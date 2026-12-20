@@ -52,7 +52,11 @@ typedef enum sony2fuji_gpu_fallback_reason {
     SONY2FUJI_GPU_FALLBACK_COOLDOWN = 11,
     SONY2FUJI_GPU_FALLBACK_DEVICE_ERROR = 12,
     SONY2FUJI_GPU_FALLBACK_FILTER_ERROR = 13,
-    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14
+    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14,
+    // No GPU execution tier fits the VRAM budget, including after the runtime device
+    // out-of-memory step-down (T0 -> T1 -> T2) ran out of tiers: Auto renders on the CPU,
+    // Force fails with SONY2FUJI_STATUS_UNSUPPORTED.
+    SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET = 15
 } sony2fuji_gpu_fallback_reason;
 
 // ============================================================================
@@ -66,6 +70,27 @@ typedef enum sony2fuji_input_type {
     // rendering only re-encodes sRGB; no RAW baseline or scene view curve.
     SONY2FUJI_INPUT_DISPLAY_BUFFER = 2
 } sony2fuji_input_type;
+
+typedef enum sony2fuji_file_kind {
+    SONY2FUJI_FILE_KIND_UNKNOWN = 0,
+    SONY2FUJI_FILE_KIND_RAW = 1,
+    SONY2FUJI_FILE_KIND_RASTER = 2
+} sony2fuji_file_kind;
+
+typedef enum sony2fuji_file_container {
+    SONY2FUJI_FILE_CONTAINER_UNKNOWN = 0,
+    SONY2FUJI_FILE_CONTAINER_JPEG = 1,
+    SONY2FUJI_FILE_CONTAINER_PNG = 2,
+    SONY2FUJI_FILE_CONTAINER_HEIF = 3,
+    SONY2FUJI_FILE_CONTAINER_TIFF = 4,
+    SONY2FUJI_FILE_CONTAINER_DNG = 5,
+    SONY2FUJI_FILE_CONTAINER_X3F = 6,
+    SONY2FUJI_FILE_CONTAINER_RAF = 7,
+    SONY2FUJI_FILE_CONTAINER_CRW = 8,
+    SONY2FUJI_FILE_CONTAINER_CR3 = 9,
+    SONY2FUJI_FILE_CONTAINER_RAW_TIFF = 10,
+    SONY2FUJI_FILE_CONTAINER_SPECIAL_RAW = 11
+} sony2fuji_file_container;
 
 typedef enum sony2fuji_pixel_format {
     SONY2FUJI_PIXEL_RGB8 = 0,
@@ -628,6 +653,28 @@ sony2fuji_status sony2fuji_load_display_preview(
 // Inspects a display file for JPEG MPF secondary images (image count > 1 for MPF, 0 for single-image/non-MPF, -1 = error).
 int32_t sony2fuji_inspect_sdr_jpeg_mpf(const char* path);
 
+// Classifies a photo file on disk by content first (magic bytes and TIFF IFD0 DNGVersion tag),
+// using optional UTF-8 hint_name (defaults to path basename) and hint_mime to resolve ambiguous
+// TIFF-container RAWs vs raster TIFFs and extension/MIME fallback. out_container may be NULL.
+sony2fuji_status sony2fuji_detect_file_kind(
+    const char* path,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
+
+// Classifies an in-memory buffer or streaming prefix by content. For TIFF prefixes whose IFD0
+// lies beyond size_bytes, returns UNKNOWN/TIFF unless CR2 or a RAW hint already identifies RAW.
+sony2fuji_status sony2fuji_detect_bytes_kind(
+    const void* data,
+    size_t size_bytes,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
+
 sony2fuji_status sony2fuji_session_destroy(sony2fuji_session* session);
 
 // Explicit offline XML file/directory; NULL loads the system database. Failed loads preserve state.
@@ -744,6 +791,40 @@ sony2fuji_gpu_fallback_reason sony2fuji_session_get_gpu_fallback_reason(const so
 // UTF-8 diagnostic detail for the last GPU fallback or Force GPU failure on this session.
 // Valid until the next getter call on the calling thread; always returns a non-null string.
 const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* session);
+
+// GPU execution tier of the last render on this session (diagnostics only). The values are the
+// tier numbers T0..T3 of the shared VRAM planner; NOT_PLANNED means the last render did not consult
+// it (GPU off, CPU-only stages, or a backend without tiers yet: today only Direct3D 11 plans tiers).
+typedef enum sony2fuji_gpu_execution_tier {
+    SONY2FUJI_GPU_TIER_RESIDENT = 0,          // T0: whole image resident on the GPU
+    SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT = 1,  // T1: pre-look linear stages resident, the rest in bands
+    SONY2FUJI_GPU_TIER_BANDED = 2,            // T2: GPU bands
+    SONY2FUJI_GPU_TIER_CPU = 3,               // T3: no GPU tier fit; Auto rendered on the CPU, Force failed
+    SONY2FUJI_GPU_TIER_NOT_PLANNED = 4
+} sony2fuji_gpu_execution_tier;
+
+#define SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION 1u
+typedef struct sony2fuji_gpu_execution_report_v1 {
+    uint32_t version;      // SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION
+    uint32_t struct_size;  // >= sizeof(sony2fuji_gpu_execution_report_v1)
+    sony2fuji_gpu_execution_tier tier;          // Tier the last render finished on (CPU when the GPU did not finish it).
+    sony2fuji_gpu_execution_tier planned_tier;  // Tier chosen up front, before any device out-of-memory retry.
+    uint32_t retries;          // Device out-of-memory step-down retries, 0..2.
+    uint32_t band_height;      // Planned output rows per band for T1/T2; 0 otherwise.
+    uint32_t halo_rows;        // Extra rows read above and below each band for T1/T2; 0 otherwise.
+    uint32_t work_width;       // Processing size the plan was made for.
+    uint32_t work_height;
+    uint32_t reserved;         // Written as 0.
+    uint64_t planned_peak_bytes;  // Planned device-local peak of the last plan.
+    uint64_t budget_bytes;        // Resident VRAM budget the plan used.
+} sony2fuji_gpu_execution_report_v1;
+
+// Fills out_report for the last render on this session. The caller sets version and struct_size;
+// all other fields are written (NOT_PLANNED and zeros when no tier was planned).
+sony2fuji_status sony2fuji_session_get_gpu_execution_report(
+    const sony2fuji_session* session,
+    sony2fuji_gpu_execution_report_v1* out_report
+);
 // RAW decodes stored into this session's cache, including half-size proxy and exposure-anchor decodes.
 // A render that reuses the decoded cache does not increment it, so repeated previews and the export
 // that follows can be checked for re-decoding.
@@ -879,6 +960,82 @@ sony2fuji_status sony2fuji_sample_region_bsh(
     const sony2fuji_buffer* image,
     const sony2fuji_bsh_sample_query* query,
     sony2fuji_bsh_sample_result* out_result
+);
+
+// 暗房助手（#784）get_scopes 指标。推导规则与阈值只在核心维护，客户端原样透传；
+// 定义见 docs/design/agent-ipc-v1.md 的 get_scopes 一节。
+#define SONY2FUJI_AGENT_SCOPES_VERSION 1u
+#define SONY2FUJI_AGENT_HISTOGRAM_BINS 256u
+
+typedef enum sony2fuji_agent_skin_source {
+    SONY2FUJI_AGENT_SKIN_NONE = 0,
+    SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR = 1, // 调用方标为 kind == "skin" 的探针
+    SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE = 2,    // 落在肤色门限内的第一个普通探针
+    SONY2FUJI_AGENT_SKIN_ORANGE_HSL = 3       // 橙色 HSL 通道统计兜底
+} sony2fuji_agent_skin_source;
+
+// 一个画布探针的颜色样本，取自 sony2fuji_sample_agent_probe。
+typedef struct sony2fuji_agent_anchor_sample {
+    double hue_deg;        // HSB 色相 [0, 360)
+    double saturation_pct; // HSB 饱和度 [0, 100]
+    double brightness_pct; // HSB 亮度 [0, 100]
+    double luma;           // 编码后 sRGB 的 Rec.709 亮度 [0, 1]
+    int32_t is_skin;       // 1 = 显式肤色探针，0 = 普通探针
+    uint32_t reserved;     // 必须为 0
+} sony2fuji_agent_anchor_sample;
+
+typedef struct sony2fuji_agent_scopes {
+    uint32_t version;     // SONY2FUJI_AGENT_SCOPES_VERSION
+    uint32_t struct_size; // >= sizeof(sony2fuji_agent_scopes)
+    double highlight_clip_pct;        // = white_blowout_pct，三通道都 >= 254/255 的像素占比
+    double shadow_clip_pct;           // = shadow_crush_pct，三通道都 <= 1/255 的像素占比
+    double oversat_pct;               // = melting_saturation_pct
+    double luma_mean;                 // = mean_luma_0_1
+    double channel_clip_high_any_pct; // 任一通道触顶占比，仅作参考，不参与自动收敛
+    sony2fuji_agent_skin_source skin_source;
+    int32_t skin_anchor_index;        // 肤色来自探针时为其下标，否则 -1
+    int32_t skin_detected;
+    int32_t skin_in_target_window;    // 未检出时为 1
+    double skin_hue_deg;              // 以下四项未检出时为 0
+    double skin_saturation_pct;
+    double skin_lightness_pct;        // HSB 亮度百分比
+    double skin_luma;
+    uint32_t histogram_bin_count;     // 未提供 rgb_bins 时为 0，否则为 SONY2FUJI_AGENT_HISTOGRAM_BINS
+    uint32_t reserved;
+    uint32_t histogram[SONY2FUJI_AGENT_HISTOGRAM_BINS]; // Rec.709 系数合成的亮度直方图计数
+} sony2fuji_agent_scopes;
+
+// 由 BSH 诊断结果和可选探针样本推导暗房助手指标。anchors 在 anchor_count 为 0 时可为 NULL；
+// rgb_bins 可为 NULL，非空时为 sony2fuji_analyze_image 输出的 768 项通道直方图（按通道排列）。
+sony2fuji_status sony2fuji_derive_agent_scopes(
+    const sony2fuji_bsh_diagnosis* diagnosis,
+    const sony2fuji_agent_anchor_sample* anchors,
+    uint32_t anchor_count,
+    const uint32_t* rgb_bins,
+    sony2fuji_agent_scopes* out_scopes
+);
+
+#define SONY2FUJI_AGENT_PROBE_VERSION 1u
+
+// 暗房助手探针采样结果：采样半径与 Rec.709 亮度计算都在核心完成。
+typedef struct sony2fuji_agent_probe_result {
+    uint32_t version;     // SONY2FUJI_AGENT_PROBE_VERSION
+    uint32_t struct_size; // >= sizeof(sony2fuji_agent_probe_result)
+    uint32_t sample_count;
+    sony2fuji_hsl_channel nearest_hsl_channel;
+    uint32_t rgb_8bit[3];
+    uint32_t reserved;
+    sony2fuji_agent_anchor_sample anchor;
+} sony2fuji_agent_probe_result;
+
+// 使用核心唯一的探针半径（agent_policy.generated.h）在 sRGB RGB8/RGBA8/RGBA16 缓冲上
+// 采样暗房助手探针，并直接返回带 Rec.709 luma 的 sony2fuji_agent_anchor_sample。
+sony2fuji_status sony2fuji_sample_agent_probe(
+    const sony2fuji_buffer* image,
+    float norm_x,
+    float norm_y,
+    int32_t is_skin,
+    sony2fuji_agent_probe_result* out_result
 );
 
 // Does not change request v2 layout. The mode participates in the RAW cache key.
@@ -1309,6 +1466,12 @@ sony2fuji_status sony2fuji_session_migrate_processing(
 );
 
 #define SONY2FUJI_RENDER_OPTIONS_V1_VERSION 1u
+typedef enum sony2fuji_metadata_privacy_flags {
+    SONY2FUJI_METADATA_PRIVACY_NONE = 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION = 1u << 0,
+    SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS = 1u << 1
+} sony2fuji_metadata_privacy_flags;
+
 typedef struct sony2fuji_render_options_v1 {
     uint32_t version;
     uint32_t struct_size;
@@ -1335,7 +1498,7 @@ typedef struct sony2fuji_render_options_v1 {
     sony2fuji_output_format output_format;
     const char* output_path;
     uint32_t jpeg_quality;
-    uint32_t reserved2;
+    uint32_t metadata_privacy_flags;
 } sony2fuji_render_options_v1;
 
 // Stateless SDR execution entries with optional atomic CanonicalEditState JSON.
@@ -2231,14 +2394,11 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_shifted_rgb
 );
 
-// RawLab Analog host discovery, assets dir, catalog, offline license & cache trim helpers.
-// Safe no-ops / unavailable status in standalone open-source builds without a provider.
+// RawLab Analog host discovery, assets dir, catalog & cache trim helpers.
+// Safe no-ops / unavailable status when no ready Analog provider is active.
 int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
 int32_t sony2fuji_analog_set_assets_dir(const char* dir);
 int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
-int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
-int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);
-int32_t sony2fuji_analog_clear_license(void);
 void sony2fuji_analog_trim_memory(void);
 void sony2fuji_analog_free_string(char* ptr);
 
@@ -3069,6 +3229,225 @@ sony2fuji_status sony2fuji_probe_camera_input_profile(
    as a UTF-8 JSON array in out_json_blob (release via sony2fuji_release_blob). */
 sony2fuji_status sony2fuji_list_dng_embedded_profiles(
     const char* dng_path,
+    sony2fuji_blob* out_json_blob
+);
+
+/* ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ── */
+
+#define SONY2FUJI_SCOPES_CONFIG_VERSION 1u
+#define SONY2FUJI_SCOPES_RESULT_VERSION 1u
+#define SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS 4u
+
+typedef enum sony2fuji_scopes_flag {
+    SONY2FUJI_SCOPES_LUMA_WAVEFORM  = 1u << 0,
+    SONY2FUJI_SCOPES_RGB_PARADE     = 1u << 1,
+    SONY2FUJI_SCOPES_VECTORSCOPE    = 1u << 2,
+    SONY2FUJI_SCOPES_WAVEFORM_STATS = 1u << 3
+} sony2fuji_scopes_flag;
+
+typedef enum sony2fuji_scope_tone_curve_sample_mode {
+    SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT = 0,
+    SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT  = 1
+} sony2fuji_scope_tone_curve_sample_mode;
+
+typedef struct sony2fuji_scope_probe_query_v1 {
+    float norm_x;       /* [0, 1] left to right */
+    float norm_y;       /* [0, 1] top to bottom */
+    uint32_t radius_px; /* 0 = exact 1x1 pixel; >0 = box half-extent */
+    uint32_t active;    /* 0 = inactive slot, 1 = sample and project */
+} sony2fuji_scope_probe_query_v1;
+
+typedef struct sony2fuji_scope_probe_result_v1 {
+    int32_t valid;          /* 1 if sampled successfully, 0 otherwise */
+    uint32_t sample_count;  /* number of pixels averaged */
+    float rgb[3];           /* sampled sRGB [0, 1] */
+    float luma;             /* Rec.709 Y' = 0.2126R + 0.7152G + 0.0722B in [0, 1] */
+    float cb;               /* Rec.709 Cb in [-0.5, 0.5] */
+    float cr;               /* Rec.709 Cr in [-0.5, 0.5] */
+    float waveform_x;       /* [0, 1] left-to-right column position */
+    float waveform_y;       /* [0, 1] luma level (0 = black, 1 = white) */
+    float parade_x;         /* [0, 1] left-to-right column position */
+    float parade_y[3];      /* [0, 1] R, G, B levels (0 = black, 1 = white) */
+    float vectorscope_x;    /* [0, 1] 0.5 + cb * 0.8 (-Cb left, +Cb right) */
+    float vectorscope_y;    /* [0, 1] 0.5 - cr * 0.8 (+Cr top, -Cr bottom) */
+    float tone_curve_x[4];  /* [Master/Luma, R, G, B] normalized input [0, 1] */
+    float tone_curve_y[4];  /* [Master/Luma, R, G, B] normalized output [0, 1] */
+} sony2fuji_scope_probe_result_v1;
+
+typedef struct sony2fuji_scope_waveform_col_stats_v1 {
+    float min_luma;
+    float p10_luma;
+    float p50_luma;
+    float p90_luma;
+    float max_luma;
+    float mean_luma;
+} sony2fuji_scope_waveform_col_stats_v1;
+
+typedef struct sony2fuji_scope_vectorscope_target_v1 {
+    float x_75;  /* [0, 1] 75% target vectorscope x */
+    float y_75;  /* [0, 1] 75% target vectorscope y */
+    float x_100; /* [0, 1] 100% target vectorscope x */
+    float y_100; /* [0, 1] 100% target vectorscope y */
+} sony2fuji_scope_vectorscope_target_v1;
+
+typedef struct sony2fuji_scopes_config_v1 {
+    uint32_t version;           /* SONY2FUJI_SCOPES_CONFIG_VERSION */
+    uint32_t struct_size;       /* sizeof(sony2fuji_scopes_config_v1) */
+    uint32_t flags;             /* bitmask of sony2fuji_scopes_flag */
+    uint32_t sample_stride;     /* 0 = auto (1 up to 2MP, else bounded stride); 1 = exact all-pixel */
+    uint32_t waveform_cols;     /* 1..512 when LUMA_WAVEFORM or WAVEFORM_STATS enabled */
+    uint32_t waveform_rows;     /* 1..512 when LUMA_WAVEFORM enabled */
+    uint32_t parade_cols;       /* 1..512 when RGB_PARADE enabled */
+    uint32_t parade_rows;       /* 1..512 when RGB_PARADE enabled */
+    uint32_t vectorscope_size;  /* 1..512 when VECTORSCOPE enabled */
+    sony2fuji_scope_tone_curve_sample_mode tone_curve_sample_mode;
+    const sony2fuji_tone_curve_set_v2_config* tone_curve; /* nullable; NULL = identity curve */
+    uint32_t anchor_count;      /* 0..SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS */
+    uint32_t reserved0;         /* must be 0 */
+    sony2fuji_scope_probe_query_v1 anchors[SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS];
+    sony2fuji_scope_probe_query_v1 live_probe;
+} sony2fuji_scopes_config_v1;
+
+typedef struct sony2fuji_scopes_result_v1 {
+    uint32_t version;           /* SONY2FUJI_SCOPES_RESULT_VERSION */
+    uint32_t struct_size;       /* sizeof(sony2fuji_scopes_result_v1) */
+    float* luma_waveform;       /* length >= waveform_cols * waveform_rows; [row * cols + col], row 0 = 0.0 */
+    uint32_t luma_waveform_capacity;
+    uint32_t reserved0;         /* must be 0 */
+    float* parade_r;            /* length >= parade_cols * parade_rows; [row * cols + col], row 0 = 0.0 */
+    float* parade_g;            /* length >= parade_cols * parade_rows */
+    float* parade_b;            /* length >= parade_cols * parade_rows */
+    uint32_t parade_capacity;   /* capacity in floats of each parade_r/g/b buffer */
+    uint32_t reserved1;         /* must be 0 */
+    float* vectorscope;         /* length >= vectorscope_size * vectorscope_size; [y * size + x], y = 0 is +Cr top */
+    uint32_t vectorscope_capacity;
+    uint32_t reserved2;         /* must be 0 */
+    sony2fuji_scope_waveform_col_stats_v1* waveform_col_stats; /* length >= waveform_cols when WAVEFORM_STATS set */
+    uint32_t waveform_col_stats_capacity;
+    uint32_t sampled_width;
+    uint32_t sampled_height;
+    uint32_t effective_stride;
+    uint64_t sampled_pixels;
+    /* Rec.709 75% and 100% targets in [0, 1] (top-left origin): R, Yl, G, Cy, B, Mg. */
+    sony2fuji_scope_vectorscope_target_v1 vectorscope_targets[6];
+    float skin_line_x0;         /* 0.5 */
+    float skin_line_y0;         /* 0.5 */
+    float skin_line_x1;         /* circle boundary at 123 deg in (Cb, Cr) */
+    float skin_line_y1;
+    sony2fuji_scope_probe_result_v1 anchors[SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS];
+    sony2fuji_scope_probe_result_v1 live_probe;
+} sony2fuji_scopes_result_v1;
+
+/* Stateless, thread-safe read-only scope evaluation (Luma Waveform, RGB Parade,
+   Vectorscope, column stats, and up to 4 pinned anchors + 1 live probe locus).
+   Supports SONY2FUJI_PIXEL_RGB8, RGBA8, BGRA8, and RGBA16 buffers. */
+sony2fuji_status sony2fuji_compute_scopes(
+    const sony2fuji_buffer* image,
+    const sony2fuji_scopes_config_v1* config,
+    sony2fuji_scopes_result_v1* out_result
+);
+
+/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope,
+   and Tone Curve normalized input/output locus. tone_curve may be NULL (identity). */
+sony2fuji_status sony2fuji_scopes_project_rgb(
+    float r,
+    float g,
+    float b,
+    float norm_x,
+    const sony2fuji_tone_curve_set_v2_config* tone_curve,
+    sony2fuji_scope_tone_curve_sample_mode sample_mode,
+    sony2fuji_scope_probe_result_v1* out_probe
+);
+
+typedef enum sony2fuji_scope_trace_kind {
+    SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM = 0,
+    SONY2FUJI_SCOPE_TRACE_RGB_PARADE    = 1,
+    SONY2FUJI_SCOPE_TRACE_VECTORSCOPE   = 2
+} sony2fuji_scope_trace_kind;
+
+typedef enum sony2fuji_scope_trace_pixel_format {
+    SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8  = 0, /* straight [R, G, B, A], 4 bytes/pixel */
+    SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8 = 1  /* premultiplied [B, G, R, A], 4 bytes/pixel */
+} sony2fuji_scope_trace_pixel_format;
+
+/* Stateless, thread-safe colorization of normalized scope density maps into top-down
+   4-byte-per-pixel trace images (RGBA8 or premultiplied BGRA8).
+   - LUMA_WAVEFORM: plane0 = luma_waveform [rows * cols], plane1/plane2 = NULL;
+     output is width * height * 4 bytes (row 0 = top, flipped from density row 0 = bottom).
+   - RGB_PARADE: plane0/1/2 = parade_r/g/b [rows * cols];
+     output is (width * 3) * height * 4 bytes (side-by-side R | G | B, row 0 = top).
+   - VECTORSCOPE: plane0 = vectorscope [size * size] (width == height == size), plane1/2 = NULL;
+     output is width * height * 4 bytes (row 0 = +Cr top).
+   width and height must be in [1, 512]; out_pixels must not overlap input planes. */
+sony2fuji_status sony2fuji_scopes_render_trace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixel_format,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* out_pixels,
+    size_t out_size_bytes
+);
+
+/* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
+
+typedef enum sony2fuji_export_color_space {
+    SONY2FUJI_EXPORT_COLOR_SRGB = 0,
+    SONY2FUJI_EXPORT_COLOR_DISPLAY_P3 = 1,
+    SONY2FUJI_EXPORT_COLOR_ADOBE_RGB = 2,
+    SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB = 3
+} sony2fuji_export_color_space;
+
+typedef enum sony2fuji_jpeg_estimate_codec {
+    SONY2FUJI_ESTIMATE_SDR_JPEG = 0,
+    SONY2FUJI_ESTIMATE_HDR_JPEG = 1
+} sony2fuji_jpeg_estimate_codec;
+
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_CONFIG_V1_VERSION 1u
+#define SONY2FUJI_JPEG_SIZE_ESTIMATE_RESULT_V1_VERSION 1u
+
+typedef struct sony2fuji_jpeg_size_estimate_config_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t native_width;   // post-orientation, post-geometry width (> 0)
+    uint32_t native_height;  // post-orientation, post-geometry height (> 0)
+    uint32_t long_edge;      // 0 = native size; 1..65500 = LimitLongEdge (no upscale)
+    uint32_t jpeg_quality;   // 1..100 (0 or >100 -> INVALID_ARGUMENT)
+    uint32_t color_space;    // sony2fuji_export_color_space (0..3)
+    uint32_t codec;          // sony2fuji_jpeg_estimate_codec (0..1)
+    uint32_t reserved;
+} sony2fuji_jpeg_size_estimate_config_v1;
+
+typedef struct sony2fuji_jpeg_size_estimate_result_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t used_image_sample; // 1 if calibrated from preview_buffer, 0 if dimension/quality fallback
+    uint32_t reserved;
+    uint64_t estimated_bytes;
+    uint64_t min_bytes;
+    uint64_t max_bytes;
+} sony2fuji_jpeg_size_estimate_result_v1;
+
+sony2fuji_status sony2fuji_estimate_jpeg_file_size(
+    const sony2fuji_buffer* preview_buffer, // optional (NULL allowed; supports RGB8/RGBA8/BGRA8)
+    const sony2fuji_jpeg_size_estimate_config_v1* config,
+    sony2fuji_jpeg_size_estimate_result_v1* out_result
+);
+
+/* ── Source Capture Metadata Extraction (Read-Only, Bounded Seekable I/O) ─ */
+
+/* Extracts EXIF/GPS capture metadata from a RAW/DNG/TIFF/JPEG/PNG/WebP/RAF/CR3/HEIF
+   source file using bounded seekable I/O (never buffers full RAW files into memory)
+   as a UTF-8 JSON object mapping standard EXIF tag names (e.g. "Make", "Model",
+   "ExposureTime", "FNumber", "PhotographicSensitivity", "DateTimeOriginal",
+   "LensSerialNumber", "GPSLatitude") to EXIF-formatted string values.
+   Release *out_json_blob via sony2fuji_release_blob. */
+sony2fuji_status sony2fuji_extract_capture_metadata_json(
+    const char* input_path,
     sony2fuji_blob* out_json_blob
 );
 

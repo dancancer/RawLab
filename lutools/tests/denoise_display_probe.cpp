@@ -1,5 +1,5 @@
 #include "denoise_experiment_buffers.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "sony2fuji/lut_parser.h"
 
 #include <iostream>
@@ -75,7 +75,7 @@ Json renderScenario(const ImageData& input, const Json& scenario, const std::fil
     }
     return result;
 }
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

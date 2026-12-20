@@ -1,6 +1,6 @@
 #pragma once
-#include "gpu/photo_gpu.h"
-#include "core/photo_rendering.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "domain/color/photo_rendering.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -42,4 +42,4 @@ bool curveGpuBoundary(Render render) {
     std::cout << "Tone curve CPU/GPU float max=" << maximum << '\n';
     return maximum<=5e-6;
 }
-} // namespace rawlabtest
+}

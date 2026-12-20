@@ -7,7 +7,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Activity 重建时复制与历史面板回到原处；粘贴面板的载荷与预检无法还原，不保存。 */
 class AdjustmentSheetSaverTest {
     private val scope = SaverScope { true }
 

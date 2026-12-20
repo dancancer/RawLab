@@ -182,9 +182,12 @@ public enum CanonicalEditRecipe {
             }
             return true
         }
+
+        public var sendsNegativeScan: Bool {
+            filmEmulsion.enabled && filmEmulsion.usesNegativeScan
+        }
     }
 
-    // HDR 相机显影（AI 准备、自动曝光）调用：透传处理版本（v1–v4）。
     public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
         let clampedVersion = min(4, max(1, processingVersion))
         let payload = SessionProcessingPayload(
@@ -241,7 +244,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))))
+        let schemaVersion = state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))))))
         let effectiveX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         let inputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
 
@@ -1015,11 +1018,10 @@ public enum CanonicalEditRecipe {
             }
         }
 
-        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法，WP4 输入配置只在 v25 合法。
         let sessionInputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
         let sessionX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         var payload = Payload(
-            schemaVersion: state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))),
+            schemaVersion: state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))),
             x3fMode: sessionX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),

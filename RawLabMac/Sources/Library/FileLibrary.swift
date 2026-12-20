@@ -9,15 +9,19 @@ struct DirectoryContents {
     let photos: [URL]
     static let rawExtensions: Set<String> = ["arw", "arq", "dng", "nef", "nrw", "cr2", "cr3", "crw", "raf",
         "rw2", "rwl", "orf", "pef", "srw", "raw", "3fr", "fff", "iiq", "mos", "srf", "sr2", "mrw", "kdc", "dcr", "erf", "x3f"]
-    static let supportedExtensions = rawExtensions.union(["jpg", "jpeg", "png", "tif", "tiff", "heif", "heic"])
+    static let supportedExtensions = rawExtensions.union(["jpg", "jpeg", "png", "tif", "tiff", "heif", "heic", "hif"])
+
+    static func isSupportedPhotoURL(_ url: URL) -> Bool {
+        supportedExtensions.contains(url.pathExtension.lowercased()) || PhotoInputClassification.isSupportedImage(url)
+    }
 
     static func photoURLs(from urls: [URL]) -> [URL] {
         var seen = Set<URL>()
         return urls.compactMap { candidate in
             guard candidate.isFileURL else { return nil }
             let url = candidate.standardizedFileURL.resolvingSymlinksInPath()
-            guard supportedExtensions.contains(url.pathExtension.lowercased()),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  isSupportedPhotoURL(url),
                   seen.insert(url).inserted else { return nil }
             return url
         }
@@ -32,7 +36,9 @@ struct DirectoryContents {
             let values = try entry.resourceValues(forKeys: keys)
             if values.isDirectory == true && values.isSymbolicLink != true && values.isPackage != true {
                 folders.append(entry)
-            } else if values.isRegularFile == true && supportedExtensions.contains(entry.pathExtension.lowercased()) {
+            } else if values.isRegularFile == true &&
+                (supportedExtensions.contains(entry.pathExtension.lowercased()) ||
+                    (entry.pathExtension.isEmpty && PhotoInputClassification.isSupportedImage(entry))) {
                 photos.append(entry)
             }
         }
@@ -330,7 +336,9 @@ final class PhotoThumbnails: @unchecked Sendable {
 
     @Sendable private static func defaultDecodeThumbnail(url: URL, maxPixelSize: Int) -> NSImage? {
         let ext = url.pathExtension.lowercased()
-        let raster = !DirectoryContents.rawExtensions.contains(ext)
+        let detected = PhotoInputClassification.detect(url)
+        let raster = detected.flatMap { $0.kind == .unknown ? nil : ($0.kind == .raster) } ??
+            !DirectoryContents.rawExtensions.contains(ext)
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
             kCGImageSourceCreateThumbnailFromImageAlways: raster,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
@@ -339,7 +347,7 @@ final class PhotoThumbnails: @unchecked Sendable {
            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
             return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
         }
-        if ext == "x3f" || X3FEmbeddedPreview.isLikelyX3F(url),
+        if detected?.container == .x3f || ext == "x3f" || X3FEmbeddedPreview.isLikelyX3F(url),
            let x3fThumb = X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: maxPixelSize) {
             return NSImage(cgImage: x3fThumb, size: NSSize(width: x3fThumb.width, height: x3fThumb.height))
         }
@@ -457,11 +465,6 @@ final class PhotoThumbnails: @unchecked Sendable {
         insertLocked(image, for: key, cost: cost)
     }
 
-    /// Drops every cached key for `path` that cannot belong to `identity`: edited keys are
-    /// always stale once a new revision is tracked, and unedited keys decoded from a previous
-    /// file identity were rendered from different bytes. Leaving those behind makes the next
-    /// `invalidateStaleEntries` sweep report a file change for a path that already moved on,
-    /// which discards the fresh identity's active preview and counts a second invalidation.
     private func removeKeysLocked(atPath path: String, keeping identity: FileIdentity) -> Bool {
         guard var keys = keysByPath[path] else { return false }
         let removed = keys.filter { $0.appliesAdjustments || $0.fileIdentity != identity }
@@ -722,7 +725,6 @@ final class PhotoThumbnails: @unchecked Sendable {
                     _decodeCount += 1
                     if let entry = inFlight[flightKey], entry.operation === operation {
                         inFlight.removeValue(forKey: flightKey)
-                        // 编辑通知或首次渲染可能先于目录监听追踪新身份，只丢弃旧身份的解码。
                         let trackedIdentity = trackedEditStates[key.path]?.identity
                         let identityMatches = trackedIdentity == nil || trackedIdentity == key.fileIdentity
                         delivered = fileGenerations[key.path, default: 0] == fileGen && identityMatches ? result : nil

@@ -55,15 +55,10 @@ bool validateLayouts(const std::vector<StructLayout>& structs) {
     return true;
 }
 
-} // namespace
+}
 
 int main() {
-    // Ordering contract for byte-identical regeneration:
-    // 1. Complete structs from sony2fuji_c.h in header declaration order.
-    // 2. Complete structs from sony2fuji_hdr.h in header declaration order.
-    // 3. Fields within each struct in C declaration order.
     const std::vector<StructLayout> structs = {
-        // lutools/include/sony2fuji/ffi/sony2fuji_c.h
         {
             "sony2fuji_blob",
             sizeof(sony2fuji_blob),
@@ -463,6 +458,24 @@ int main() {
             },
         },
         {
+            "sony2fuji_gpu_execution_report_v1",
+            sizeof(sony2fuji_gpu_execution_report_v1),
+            {
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, version),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, struct_size),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, retries),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, band_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, halo_rows),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_width),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, reserved),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_peak_bytes),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, budget_bytes),
+            },
+        },
+        {
             "sony2fuji_bsh_diagnose_options",
             sizeof(sony2fuji_bsh_diagnose_options),
             {
@@ -555,6 +568,55 @@ int main() {
                 ABI_FIELD(sony2fuji_bsh_sample_result, srgb_rgb),
                 ABI_FIELD(sony2fuji_bsh_sample_result, hsb),
                 ABI_FIELD(sony2fuji_bsh_sample_result, rgb_8bit),
+            },
+        },
+        {
+            "sony2fuji_agent_anchor_sample",
+            sizeof(sony2fuji_agent_anchor_sample),
+            {
+                ABI_FIELD(sony2fuji_agent_anchor_sample, hue_deg),
+                ABI_FIELD(sony2fuji_agent_anchor_sample, saturation_pct),
+                ABI_FIELD(sony2fuji_agent_anchor_sample, brightness_pct),
+                ABI_FIELD(sony2fuji_agent_anchor_sample, luma),
+                ABI_FIELD(sony2fuji_agent_anchor_sample, is_skin),
+                ABI_FIELD(sony2fuji_agent_anchor_sample, reserved),
+            },
+        },
+        {
+            "sony2fuji_agent_scopes",
+            sizeof(sony2fuji_agent_scopes),
+            {
+                ABI_FIELD(sony2fuji_agent_scopes, version),
+                ABI_FIELD(sony2fuji_agent_scopes, struct_size),
+                ABI_FIELD(sony2fuji_agent_scopes, highlight_clip_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, shadow_clip_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, oversat_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, luma_mean),
+                ABI_FIELD(sony2fuji_agent_scopes, channel_clip_high_any_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_source),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_anchor_index),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_detected),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_in_target_window),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_hue_deg),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_saturation_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_lightness_pct),
+                ABI_FIELD(sony2fuji_agent_scopes, skin_luma),
+                ABI_FIELD(sony2fuji_agent_scopes, histogram_bin_count),
+                ABI_FIELD(sony2fuji_agent_scopes, reserved),
+                ABI_FIELD(sony2fuji_agent_scopes, histogram),
+            },
+        },
+        {
+            "sony2fuji_agent_probe_result",
+            sizeof(sony2fuji_agent_probe_result),
+            {
+                ABI_FIELD(sony2fuji_agent_probe_result, version),
+                ABI_FIELD(sony2fuji_agent_probe_result, struct_size),
+                ABI_FIELD(sony2fuji_agent_probe_result, sample_count),
+                ABI_FIELD(sony2fuji_agent_probe_result, nearest_hsl_channel),
+                ABI_FIELD(sony2fuji_agent_probe_result, rgb_8bit),
+                ABI_FIELD(sony2fuji_agent_probe_result, reserved),
+                ABI_FIELD(sony2fuji_agent_probe_result, anchor),
             },
         },
         {
@@ -681,7 +743,7 @@ int main() {
                 ABI_FIELD(sony2fuji_render_options_v1, output_format),
                 ABI_FIELD(sony2fuji_render_options_v1, output_path),
                 ABI_FIELD(sony2fuji_render_options_v1, jpeg_quality),
-                ABI_FIELD(sony2fuji_render_options_v1, reserved2),
+                ABI_FIELD(sony2fuji_render_options_v1, metadata_privacy_flags),
             },
         },
         {
@@ -1051,8 +1113,142 @@ int main() {
                 ABI_FIELD(sony2fuji_camera_input_profile_info, reserved),
             },
         },
+        {
+            "sony2fuji_scope_probe_query_v1",
+            sizeof(sony2fuji_scope_probe_query_v1),
+            {
+                ABI_FIELD(sony2fuji_scope_probe_query_v1, norm_x),
+                ABI_FIELD(sony2fuji_scope_probe_query_v1, norm_y),
+                ABI_FIELD(sony2fuji_scope_probe_query_v1, radius_px),
+                ABI_FIELD(sony2fuji_scope_probe_query_v1, active),
+            },
+        },
+        {
+            "sony2fuji_scope_probe_result_v1",
+            sizeof(sony2fuji_scope_probe_result_v1),
+            {
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, valid),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, sample_count),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, rgb),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, luma),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, cb),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, cr),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, waveform_x),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, waveform_y),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, parade_x),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, parade_y),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, vectorscope_x),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, vectorscope_y),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, tone_curve_x),
+                ABI_FIELD(sony2fuji_scope_probe_result_v1, tone_curve_y),
+            },
+        },
+        {
+            "sony2fuji_scope_waveform_col_stats_v1",
+            sizeof(sony2fuji_scope_waveform_col_stats_v1),
+            {
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, min_luma),
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, p10_luma),
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, p50_luma),
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, p90_luma),
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, max_luma),
+                ABI_FIELD(sony2fuji_scope_waveform_col_stats_v1, mean_luma),
+            },
+        },
+        {
+            "sony2fuji_scope_vectorscope_target_v1",
+            sizeof(sony2fuji_scope_vectorscope_target_v1),
+            {
+                ABI_FIELD(sony2fuji_scope_vectorscope_target_v1, x_75),
+                ABI_FIELD(sony2fuji_scope_vectorscope_target_v1, y_75),
+                ABI_FIELD(sony2fuji_scope_vectorscope_target_v1, x_100),
+                ABI_FIELD(sony2fuji_scope_vectorscope_target_v1, y_100),
+            },
+        },
+        {
+            "sony2fuji_scopes_config_v1",
+            sizeof(sony2fuji_scopes_config_v1),
+            {
+                ABI_FIELD(sony2fuji_scopes_config_v1, version),
+                ABI_FIELD(sony2fuji_scopes_config_v1, struct_size),
+                ABI_FIELD(sony2fuji_scopes_config_v1, flags),
+                ABI_FIELD(sony2fuji_scopes_config_v1, sample_stride),
+                ABI_FIELD(sony2fuji_scopes_config_v1, waveform_cols),
+                ABI_FIELD(sony2fuji_scopes_config_v1, waveform_rows),
+                ABI_FIELD(sony2fuji_scopes_config_v1, parade_cols),
+                ABI_FIELD(sony2fuji_scopes_config_v1, parade_rows),
+                ABI_FIELD(sony2fuji_scopes_config_v1, vectorscope_size),
+                ABI_FIELD(sony2fuji_scopes_config_v1, tone_curve_sample_mode),
+                ABI_FIELD(sony2fuji_scopes_config_v1, tone_curve),
+                ABI_FIELD(sony2fuji_scopes_config_v1, anchor_count),
+                ABI_FIELD(sony2fuji_scopes_config_v1, reserved0),
+                ABI_FIELD(sony2fuji_scopes_config_v1, anchors),
+                ABI_FIELD(sony2fuji_scopes_config_v1, live_probe),
+            },
+        },
+        {
+            "sony2fuji_scopes_result_v1",
+            sizeof(sony2fuji_scopes_result_v1),
+            {
+                ABI_FIELD(sony2fuji_scopes_result_v1, version),
+                ABI_FIELD(sony2fuji_scopes_result_v1, struct_size),
+                ABI_FIELD(sony2fuji_scopes_result_v1, luma_waveform),
+                ABI_FIELD(sony2fuji_scopes_result_v1, luma_waveform_capacity),
+                ABI_FIELD(sony2fuji_scopes_result_v1, reserved0),
+                ABI_FIELD(sony2fuji_scopes_result_v1, parade_r),
+                ABI_FIELD(sony2fuji_scopes_result_v1, parade_g),
+                ABI_FIELD(sony2fuji_scopes_result_v1, parade_b),
+                ABI_FIELD(sony2fuji_scopes_result_v1, parade_capacity),
+                ABI_FIELD(sony2fuji_scopes_result_v1, reserved1),
+                ABI_FIELD(sony2fuji_scopes_result_v1, vectorscope),
+                ABI_FIELD(sony2fuji_scopes_result_v1, vectorscope_capacity),
+                ABI_FIELD(sony2fuji_scopes_result_v1, reserved2),
+                ABI_FIELD(sony2fuji_scopes_result_v1, waveform_col_stats),
+                ABI_FIELD(sony2fuji_scopes_result_v1, waveform_col_stats_capacity),
+                ABI_FIELD(sony2fuji_scopes_result_v1, sampled_width),
+                ABI_FIELD(sony2fuji_scopes_result_v1, sampled_height),
+                ABI_FIELD(sony2fuji_scopes_result_v1, effective_stride),
+                ABI_FIELD(sony2fuji_scopes_result_v1, sampled_pixels),
+                ABI_FIELD(sony2fuji_scopes_result_v1, vectorscope_targets),
+                ABI_FIELD(sony2fuji_scopes_result_v1, skin_line_x0),
+                ABI_FIELD(sony2fuji_scopes_result_v1, skin_line_y0),
+                ABI_FIELD(sony2fuji_scopes_result_v1, skin_line_x1),
+                ABI_FIELD(sony2fuji_scopes_result_v1, skin_line_y1),
+                ABI_FIELD(sony2fuji_scopes_result_v1, anchors),
+                ABI_FIELD(sony2fuji_scopes_result_v1, live_probe),
+            },
+        },
+        {
+            "sony2fuji_jpeg_size_estimate_config_v1",
+            sizeof(sony2fuji_jpeg_size_estimate_config_v1),
+            {
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, version),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, struct_size),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, native_width),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, native_height),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, long_edge),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, jpeg_quality),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, color_space),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, codec),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_config_v1, reserved),
+            },
+        },
+        {
+            "sony2fuji_jpeg_size_estimate_result_v1",
+            sizeof(sony2fuji_jpeg_size_estimate_result_v1),
+            {
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, version),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, struct_size),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, output_width),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, output_height),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, used_image_sample),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, reserved),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, estimated_bytes),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, min_bytes),
+                ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, max_bytes),
+            },
+        },
 
-        // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {
             "sony2fuji_hdr_diagnostic_v1",
             sizeof(sony2fuji_hdr_diagnostic_v1),
@@ -1319,6 +1515,14 @@ int main() {
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, quality),
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, metadata_source_path),
                 ABI_FIELD(sony2fuji_hdr_sdr_export_config_v1, source_sha256),
+            },
+        },
+        {
+            "sony2fuji_hdr_sdr_export_config_v2",
+            sizeof(sony2fuji_hdr_sdr_export_config_v2),
+            {
+                ABI_FIELD(sony2fuji_hdr_sdr_export_config_v2, base),
+                ABI_FIELD(sony2fuji_hdr_sdr_export_config_v2, metadata_policy),
             },
         },
         {

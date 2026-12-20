@@ -464,6 +464,7 @@
     <string name="message_temperature">"Temperatur"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"Das Ergebnis des letzten Speichervorgangs ist ungewiss. Prüfen Sie zuerst die Galerie oder das Ausgabeverzeichnis."</string>
     <string name="message_the_task_source_or_look_file_is">"Die vom Auftrag verwendete Look-Datei ist nicht verfügbar. Bitte erstellen Sie den Auftrag neu."</string>
+    <string name="message_tiff16_decode_limit">"16-Bit-TIFF überschreitet die Dekodierungsgrenze von 32 Megapixeln."</string>
     <string name="message_tint">"Tönung"</string>
     <string name="message_unable_to_read_batch_task">"Der letzte Stapel-Export konnte nicht gelesen werden: %1$s"</string>
     <string name="message_unable_to_read_file">"Datei konnte nicht gelesen werden"</string>
@@ -589,6 +590,7 @@
     <string name="tether_unknown">"Das Aufnahmeergebnis ist noch nicht bestätigt. Prüfen Sie die Kamera. Eine erneute Verbindung setzt nur den Empfang der Originale fort."</string>
     <string name="tether_unsupported">"Tether-Aufnahmen werden für diese Kamera oder Firmware nicht unterstützt."</string>
     <string name="tether_waiting">"Warten, bis die Kamera speichert"</string>
+    <string name="third_party_notices">"Hinweise zu Drittanbietern"</string>
     <string name="tiff">"16-Bit-TIFF"</string>
     <string name="tint">"Tönung"</string>
     <string name="tone_curve">"S-Kurve"</string>

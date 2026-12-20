@@ -50,17 +50,11 @@ data class UsageRecord(
     val group: String = "usage",
 )
 
-// ============================================================================
-//  本机存储：同意值与安装标识，同在一个 SharedPreferences 文件
-//  （正式 usage_analytics；本地验证构建用独立文件，见 BuildConfig.USAGE_PREFERENCES）
-// ============================================================================
-
 interface UsageConsentStore {
     fun load(): Boolean
     fun save(enabled: Boolean)
 }
 
-/** 没存过选择 → defaultEnabled；存为关闭 → 关闭；类型损坏读不出 → 抛出，调用方按关闭处理并提示 */
 class SharedPreferencesUsageConsentStore(
     private val preferences: SharedPreferences,
     private val defaultEnabled: Boolean = true,
@@ -73,9 +67,7 @@ class SharedPreferencesUsageConsentStore(
     private companion object { const val KEY_ENABLED = "enabled" }
 }
 
-/** 统计活跃设备数用的安装标识：应用自己随机生成，不读取任何硬件编号 */
 interface UsageInstallId {
-    /** 已有则沿用；没有或不是 UUID v4 就生成新的并保存 */
     fun obtain(): String
     fun delete()
 }
@@ -96,10 +88,6 @@ class SharedPreferencesUsageInstallId(private val preferences: SharedPreferences
     private companion object { const val KEY_INSTALL_ID = "install_id" }
 }
 
-// ============================================================================
-//  传输层：带 SDK 的构建是 RumUsageAnalyticsTransport，其余是 UnavailableUsageTransport
-// ============================================================================
-
 interface UsageAnalyticsTransport {
     val isAvailable: Boolean
     fun start(installId: String)
@@ -115,7 +103,6 @@ object UnavailableUsageTransport : UsageAnalyticsTransport {
     override fun stop() = Unit
 }
 
-/** disablesProcess：本进程的统计从此不可用；只是标记，绝不改写用户的同意值 */
 enum class UsageIssue(@StringRes val message: Int, val disablesProcess: Boolean) {
     STORAGE_FAILED(R.string.usage_storage_failed, false),
     START_FAILED(R.string.usage_start_failed, true),
@@ -125,19 +112,11 @@ enum class UsageIssue(@StringRes val message: Int, val disablesProcess: Boolean)
     RESTART_REQUIRED(R.string.usage_restart_required, true),
 }
 
-/** enabled 是用户的同意值；available 是本进程能否真正统计，两者互不改写 */
 data class UsageAnalyticsState(
     val available: Boolean,
     val enabled: Boolean,
     val issue: UsageIssue? = null,
 )
-
-// ============================================================================
-//  同意与生命周期
-//  - 开启且可用时，会话开始即启动一次传输层，并只记一次 app_started
-//  - 关闭：停止传输、保存关闭、删除安装标识；重新开启时生成新的安装标识
-//  - 故障只把本进程标为不可用，不写入同意值：一次偶发故障不该永久关掉统计
-// ============================================================================
 
 class UsageAnalytics(
     private val store: UsageConsentStore,
@@ -159,7 +138,6 @@ class UsageAnalytics(
             false
         }
         mutableState.update { it.copy(enabled = stored) }
-        // 关闭状态下不应留有安装标识：补删上次关闭时没能删掉的
         if (!stored) runCatching { installId.delete() }
     }
 
@@ -169,7 +147,6 @@ class UsageAnalytics(
         startIfAllowed()
     }
 
-    /** 返回用户的选择是否已保存；启动等故障另由 state.issue 说明 */
     fun setEnabled(enabled: Boolean): Boolean = if (enabled) enable() else disable()
 
     fun record(event: UsageEvent) {
@@ -196,7 +173,6 @@ class UsageAnalytics(
         }
     }
 
-    // 进程级故障的说明保留：关闭后仍要告诉用户为什么不能再开
     private fun disable(): Boolean {
         mutableState.update { it.copy(enabled = false, issue = it.issue?.takeIf(UsageIssue::disablesProcess)) }
         stop()

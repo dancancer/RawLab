@@ -34,7 +34,9 @@ import com.rawlab.android.batch.publish.BatchOutputPublisher
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportSize
+import com.rawlab.android.format.JpegSizeEstimate
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
@@ -50,10 +52,6 @@ import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.adjustments.AdjustmentTransferException
-
-// ============================================================================
-//  批量导出界面的状态与生命周期
-// ============================================================================
 
 enum class BatchPhase { SELECTING, PREPARING, RUNNING, CANCELLED, COMPLETE, FAILED }
 
@@ -82,15 +80,24 @@ data class BatchExportState(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
     ): BatchExportState {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         require(job.settingsMode != BatchSettingsMode.PER_TARGET_FROZEN ||
             (format == job.outputFormat && longEdge == job.outputLongEdge &&
                 effectiveSharpening == job.effectiveOutputSharpening &&
                 effectiveCompression == job.effectiveTiffCompression &&
                 effectiveColorSpace == job.effectiveExportColorSpace &&
+                effectiveJpegQuality == job.effectiveJpegQuality &&
+                effectiveIncludeLocation == job.effectiveIncludeLocation &&
+                effectiveIncludeSerialNumbers == job.effectiveIncludeSerialNumbers &&
                 destination?.toString() == job.destination)) {
             "Frozen export settings cannot be changed"
         }
@@ -99,6 +106,9 @@ data class BatchExportState(
             outputSharpening = effectiveSharpening,
             tiffCompression = effectiveCompression,
             exportColorSpace = effectiveColorSpace,
+            jpegQuality = effectiveJpegQuality,
+            includeLocation = effectiveIncludeLocation,
+            includeSerialNumbers = effectiveIncludeSerialNumbers,
             rows = job.rows.map { if (it.status == BatchRowStatus.SUCCESS) it else it.copy(outputName = it.outputName.substringBeforeLast('.') + format.suffix) }),
         phase = BatchPhase.PREPARING, outputFormat = format, destination = destination, error = null, stopping = false)
     }
@@ -117,7 +127,6 @@ internal class BatchCancellation {
         reason.compareAndSet(null, if (interrupted) UsageBatchOutcome.Interrupted else UsageBatchOutcome.Cancelled)
     }
 
-    // 预检尚未产生 CANCELLED 行，需要直接读取首次停止请求的原因。
     fun cancellationOutcome(): UsageBatchOutcome = reason.get() ?: UsageBatchOutcome.Interrupted
 
     fun outcome(job: BatchJob): UsageBatchOutcome = when {
@@ -227,7 +236,10 @@ class BatchExportModel(
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
                     outputSharpening = current.job.outputSharpening,
                     tiffCompression = current.job.tiffCompression,
-                    exportColorSpace = current.job.exportColorSpace),
+                    exportColorSpace = current.job.exportColorSpace,
+                    jpegQuality = current.job.jpegQuality,
+                    includeLocation = current.job.includeLocation,
+                    includeSerialNumbers = current.job.includeSerialNumbers),
                     phase = BatchPhase.SELECTING, stopping = false, error = error)
             }
         }
@@ -242,9 +254,66 @@ class BatchExportModel(
                     outputLongEdge = current.job.outputLongEdge, destination = current.job.destination,
                     outputSharpening = current.job.outputSharpening,
                     tiffCompression = current.job.tiffCompression,
-                    exportColorSpace = current.job.exportColorSpace))
+                    exportColorSpace = current.job.exportColorSpace,
+                    jpegQuality = current.job.jpegQuality,
+                    includeLocation = current.job.includeLocation,
+                    includeSerialNumbers = current.job.includeSerialNumbers))
             }
         }
+    }
+
+    private val targetDimensionsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    internal suspend fun estimateJpegSize(
+        format: ExportFormat,
+        longEdge: Int?,
+        jpegQuality: Int,
+        colorSpace: ExportColorSpace,
+    ): JpegSizeEstimate? = withContext(Dispatchers.Default) {
+        if (!format.supportsJpegSizeEstimation) return@withContext null
+        val snapshot = mutable.value.job
+        if (snapshot.rows.isEmpty()) return@withContext null
+        val resolveX3f = x3fModeResolver()
+        var totalEstimated = 0L
+        var totalMin = 0L
+        var totalMax = 0L
+        var lastWidth = 0
+        var lastHeight = 0
+        var anySample = false
+        for (row in snapshot.rows) {
+            val target = row.target
+            val settings = snapshot.settingsFor(target, resolveX3f)
+            val dimKey = "${target.id}|${target.sourceFile.length()}|${target.sourceFile.lastModified()}|${settings.geometry}|${settings.x3fMode}|${settings.processing.version}"
+            val dims = targetDimensionsCache[dimKey]
+                ?: NativeProcessor.probeNativeDimensions(target.sourceFile, target.inputKind, settings)?.also {
+                    targetDimensionsCache[dimKey] = it
+                } ?: return@withContext null
+            val targetFormat = target.frozen?.outputFormat ?: format
+            val estimateInput = targetFormat.resolveJpegSizeEstimateInput(settings.isHDREditing, colorSpace)
+            val est = NativeProcessor.estimateJpegFileSize(
+                previewBitmap = null,
+                nativeWidth = dims.first,
+                nativeHeight = dims.second,
+                longEdge = longEdge,
+                jpegQuality = jpegQuality,
+                colorSpace = estimateInput.colorSpace,
+                isHdr = estimateInput.isHdr,
+            ) ?: return@withContext null
+            totalEstimated += est.estimatedBytes
+            totalMin += est.minBytes
+            totalMax += est.maxBytes
+            lastWidth = est.outputWidth
+            lastHeight = est.outputHeight
+            anySample = anySample || est.usedImageSample
+        }
+        JpegSizeEstimate(
+            outputWidth = lastWidth,
+            outputHeight = lastHeight,
+            estimatedBytes = totalEstimated,
+            minBytes = totalMin,
+            maxBytes = totalMax,
+            usedImageSample = anySample,
+        )
     }
 
     fun start(
@@ -254,8 +323,12 @@ class BatchExportModel(
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
         exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
     ) {
-        startInternal(format, destination, longEdge, outputSharpening, tiffCompression, exportColorSpace, retry = false)
+        startInternal(format, destination, longEdge, outputSharpening, tiffCompression,
+            exportColorSpace, jpegQuality, includeLocation, includeSerialNumbers, retry = false)
     }
 
     private fun startInternal(
@@ -265,17 +338,26 @@ class BatchExportModel(
         outputSharpening: OutputSharpening,
         tiffCompression: TiffCompression,
         exportColorSpace: ExportColorSpace,
+        jpegQuality: Int,
+        includeLocation: Boolean,
+        includeSerialNumbers: Boolean,
         retry: Boolean,
     ) {
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
         val validationError = when {
             mutable.value.job.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN &&
                 (format != mutable.value.job.outputFormat || longEdge != mutable.value.job.outputLongEdge ||
                     effectiveSharpening != mutable.value.job.effectiveOutputSharpening ||
                     effectiveCompression != mutable.value.job.effectiveTiffCompression ||
                     effectiveColorSpace != mutable.value.job.effectiveExportColorSpace ||
+                    effectiveJpegQuality != mutable.value.job.effectiveJpegQuality ||
+                    effectiveIncludeLocation != mutable.value.job.effectiveIncludeLocation ||
+                    effectiveIncludeSerialNumbers != mutable.value.job.effectiveIncludeSerialNumbers ||
                     destination?.toString() != mutable.value.job.destination) -> "Frozen export settings cannot be changed"
             mutable.value.job.source.settings.isHDREditing && format == ExportFormat.TIFF ->
                 AppStrings.text(R.string.hdr_tiff_unsupported)
@@ -290,6 +372,7 @@ class BatchExportModel(
         val previous = mutable.getAndUpdate {
             if (it.canStart(retry)) it.configuredFor(
                 format, destination, longEdge, effectiveSharpening, effectiveCompression, effectiveColorSpace,
+                effectiveIncludeLocation, effectiveIncludeSerialNumbers, effectiveJpegQuality,
             ) else it
         }
         if (!previous.canStart(retry)) return
@@ -402,14 +485,18 @@ class BatchExportModel(
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
             current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
-            current.job.effectiveExportColorSpace, retry = false)
+            current.job.effectiveExportColorSpace, current.job.effectiveJpegQuality,
+            current.job.effectiveIncludeLocation,
+            current.job.effectiveIncludeSerialNumbers, retry = false)
     }
 
     fun retryFailed() {
         val current = mutable.value
         startInternal(current.outputFormat, current.destination, current.job.outputLongEdge,
             current.job.effectiveOutputSharpening, current.job.effectiveTiffCompression,
-            current.job.effectiveExportColorSpace, retry = true)
+            current.job.effectiveExportColorSpace, current.job.effectiveJpegQuality,
+            current.job.effectiveIncludeLocation,
+            current.job.effectiveIncludeSerialNumbers, retry = true)
     }
 
     fun cancel(forBackground: Boolean = false) {
@@ -431,46 +518,40 @@ class BatchExportModel(
         if (!destination.exists()) {
             val expectedBytes = WorkingCopy.declaredBytes(resolver, uri)
             val rawInput = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
-            val buffered = java.io.BufferedInputStream(rawInput, PhotoFiles.SNIFF_FAST_BYTES)
-            var prefix: ByteArray
-            val resolvedKind: PhotoInputKind?
-            try {
-                prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
-                if (PhotoFiles.isTiffHeader(prefix) && !com.rawlab.android.format.RawFiles.hasExtension(name) &&
-                    !com.rawlab.android.format.RawFiles.hasMime(mime) && !PhotoFiles.isTiffOutput(name, mime)
-                ) {
-                    val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - prefix.size)
-                    if (extra.isNotEmpty()) prefix += extra
+            rawInput.use { stream ->
+                val buffered = java.io.BufferedInputStream(stream, PhotoFiles.SNIFF_FAST_BYTES)
+                val prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
+                val precheckedKind = if (PhotoFiles.isTiffHeader(prefix)) {
+                    null
+                } else {
+                    PhotoFiles.sniffNonTiffPrefixKind(prefix)
+                        ?: PhotoFiles.kind(name, mime)
+                        ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
                 }
-                resolvedKind = PhotoFiles.sniffContentKind(prefix, name, mime)
-                    ?: PhotoFiles.kind(name, mime)
-            } catch (error: Throwable) {
-                buffered.close()
-                throw error
+                val replay = java.io.SequenceInputStream(java.io.ByteArrayInputStream(prefix), buffered)
+                try {
+                    WorkingCopy.copyTo(
+                        destination = destination,
+                        input = replay,
+                        expectedBytes = expectedBytes,
+                        spaceDirectory = destination.parentFile ?: File("."),
+                    )
+                    val resolvedKind = precheckedKind
+                        ?: PhotoFiles.classifyFile(destination, name, mime)
+                        ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+                    inputKind = resolvedKind
+                    val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
+                    val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
+                    obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
+                } catch (error: Throwable) {
+                    destination.delete()
+                    throw error
+                }
             }
-            if (resolvedKind == null) {
-                buffered.close()
-                throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
-            }
-            inputKind = resolvedKind
-            val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
-            val replay = java.io.SequenceInputStream(java.io.ByteArrayInputStream(prefix), buffered)
-            try {
-                WorkingCopy.copyTo(
-                    destination = destination,
-                    input = replay,
-                    expectedBytes = expectedBytes,
-                    spaceDirectory = destination.parentFile ?: File("."),
-                )
-                val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
-                obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
-            } catch (error: Exception) { destination.delete(); throw error }
         } else {
-            val resolvedKind = PhotoFiles.kind(name, mime) ?: destination.inputStream().use { existing ->
-                val prefix = PhotoFiles.readPrefix(existing, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES)
-                PhotoFiles.sniffContentKind(prefix, name, mime)
-            }
-            inputKind = resolvedKind ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+            inputKind = PhotoFiles.classifyFile(destination, name, mime)
+                ?: PhotoFiles.kind(name, mime)
+                ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
         }
         val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
         val hdrInfo = com.rawlab.android.engine.NativeHDRBridge.probeSource(destination, inputKind == PhotoInputKind.RAW)
@@ -518,12 +599,10 @@ class BatchExportModel(
     }
 
     suspend fun preview(target: BatchTarget): android.graphics.Bitmap = withContext(Dispatchers.IO) {
-        // 取消对话框不能中断 JNI；所有预览仍由 model 持有，关闭后等它们退出再删输入。
         val work = scope.async(Dispatchers.IO) {
             val snapshot = mutable.value.job
             snapshot.validate()
             if (snapshot.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN) target.frozen!!.verifyFiles(target.sourceFile)
-            // 效果查看先限长再降噪，最终导出仍保留完整质量。
             processorFactory(gpuMode, storage.lensDatabase()).use {
                 val prepared=if(snapshot.settingsMode==BatchSettingsMode.UNIFORM_FROZEN && snapshot.source.settings.isHDREditing)
                     hdrPreparation(snapshot.source).prepare(target,0,snapshot.outputFormat,snapshot.outputLongEdge,snapshot.effectiveOutputSharpening) else target.frozen
@@ -670,7 +749,6 @@ internal suspend fun prepareBatchStart(
     journalRoot: File,
     materialize: (BatchJob) -> BatchJob,
 ): BatchJob {
-    // 确认任务也需要这把锁，必须先等全部已提交确认，再读取最新状态。
     confirmations.awaitPending()
     return confirmations.lock.withLock {
         val materialized = materialize(state.value.job)
@@ -737,8 +815,6 @@ internal fun discardBatchDraftOrCompleted(
     onDiscarding: (CompletableDeferred<Unit>) -> Unit = {},
     closeModel: () -> Unit,
 ): CompletableDeferred<Unit> {
-    // 失败 phase 不代表已持久化；journal 决定副本是否需要保留。
-    // 仅在确实触发清理时通过 onDiscarding 缓存 completion，避免未完成持久化任务的空操作毒化后续 discard()。
     val completion = CompletableDeferred<Unit>()
     ioScope.launch {
         try {
@@ -750,7 +826,6 @@ internal fun discardBatchDraftOrCompleted(
                 }
             }
             if (shouldDiscard) {
-                // running 可能还要拿确认锁，等模型退出时不能持锁。
                 rootJob.join()
                 confirmations.lock.withLock { BatchJournal(journalRoot).discard(initialJobId) }
             }

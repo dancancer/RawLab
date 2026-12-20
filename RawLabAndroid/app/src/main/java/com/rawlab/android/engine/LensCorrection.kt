@@ -11,7 +11,6 @@ data class LensCandidate(val id: String, val maker: String, val model: String,
 data class LensInfo(val state: Int, val detectedLens: String, val selectedLens: String,
     val appliedDistortion: Boolean, val appliedTca: Boolean, val cropScale: Float,
     val candidates: List<LensCandidate>, val camera: String? = null, val focalLength: Float? = null, val aperture: Float? = null, val appliedVignetting: Boolean = false) {
-    /** Native status values are stable; keep them as integers at this boundary. */
     val message: String get() = when (state) {
         STATE_OFF -> AppStrings.text(R.string.lens_off)
         STATE_APPLIED -> if (appliedDistortion || appliedTca || appliedVignetting) {

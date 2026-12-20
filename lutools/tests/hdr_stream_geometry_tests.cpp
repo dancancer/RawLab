@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/hdr_rendering.h"
+#include "pipeline/hdr/hdr_rendering.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -33,7 +33,6 @@ void compare(const HDRImagePair& source, const HDRRenderOptions& options) {
     for (const bool hdr : {true, false}) {
         const auto& input = hdr ? source.hdr : source.sdr;
         ImageData edited(input.width, input.height);
-        // 行块尾部故意不整除；颜色必须在全局几何之前完成。
         for (int top = 0; top < input.height; top += 17) {
             ImageData strip(input.width, std::min(17, input.height - top));
             std::copy_n(input.pixels.data() + size_t(top) * input.width, strip.pixels.size(), strip.pixels.data());

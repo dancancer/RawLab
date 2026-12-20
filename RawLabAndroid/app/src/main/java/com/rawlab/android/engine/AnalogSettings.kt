@@ -12,8 +12,8 @@ data class AnalogHighlightRecoverySettings(
 
 data class OpticalDiffusionSettings(
     val enabled: Boolean = false,
-    val family: String = "Black Pro-Mist",
-    val preset: String = "Quarter",
+    val family: String = "Shadow-Retaining Mist",
+    val preset: String = "Light 1/4",
     val intensity: Double = 1.0,
     val focalMm: Double? = null,
     val edgeMode: String = "mirrored",
@@ -87,8 +87,8 @@ data class OpticalDiffusionSettings(
 
             return OpticalDiffusionSettings(
                 enabled = obj.optBoolean("enabled", false),
-                family = obj.optString("family", "Black Pro-Mist").ifEmpty { "Black Pro-Mist" },
-                preset = obj.optString("preset", "Quarter").ifEmpty { "Quarter" },
+                family = obj.optString("family", "Shadow-Retaining Mist").ifEmpty { "Shadow-Retaining Mist" },
+                preset = obj.optString("preset", "Light 1/4").ifEmpty { "Light 1/4" },
                 intensity = obj.optDouble("intensity", 1.0).let { if (it.isFinite()) it.coerceIn(0.0, 3.0) else 1.0 },
                 focalMm = focal,
                 edgeMode = edge,
@@ -130,6 +130,35 @@ data class AnalogAcutanceSettings(
     val ringing: Double = 0.25,
 )
 
+data class AnalogNegativeScanSettings(
+    val redNm: Double = 650.0,
+    val greenNm: Double = 545.0,
+    val blueNm: Double = 450.0,
+    val bandwidthNm: Double = 40.0,
+    val autoWb: String = "off",
+    val exposureEv: Double = 0.0,
+    val contrast: Double = 1.0,
+    val cyan: Double = 0.0,
+    val magenta: Double = 0.0,
+    val yellow: Double = 0.0,
+) {
+    val isDefault: Boolean
+        get() = sameDouble(redNm, DEFAULT.redNm) &&
+            sameDouble(greenNm, DEFAULT.greenNm) &&
+            sameDouble(blueNm, DEFAULT.blueNm) &&
+            sameDouble(bandwidthNm, DEFAULT.bandwidthNm) &&
+            autoWb == DEFAULT.autoWb &&
+            sameDouble(exposureEv, DEFAULT.exposureEv) &&
+            sameDouble(contrast, DEFAULT.contrast) &&
+            sameDouble(cyan, DEFAULT.cyan) &&
+            sameDouble(magenta, DEFAULT.magenta) &&
+            sameDouble(yellow, DEFAULT.yellow)
+
+    companion object {
+        val DEFAULT = AnalogNegativeScanSettings()
+    }
+}
+
 data class FilmEmulsionSettings(
     val enabled: Boolean = false,
     val stock: String = "Portra 160",
@@ -141,7 +170,12 @@ data class FilmEmulsionSettings(
     val grain: AnalogGrainSettings = AnalogGrainSettings(),
     val lab: AnalogLabSettings = AnalogLabSettings(),
     val acutance: AnalogAcutanceSettings = AnalogAcutanceSettings(),
+    val outputMode: String = "print",
+    val negativeScan: AnalogNegativeScanSettings = AnalogNegativeScanSettings(),
 ) {
+    val usesNegativeScan: Boolean
+        get() = outputMode == "negative_scan" || !negativeScan.isDefault
+
     val usesProAdvanced: Boolean
         get() = abs(lab.vibrance) > 1e-4 || abs(lab.density) > 1e-4 ||
             abs(lab.separation) > 1e-4 || (acutance.enabled && acutance.amount > 1e-4)
@@ -167,7 +201,8 @@ data class FilmEmulsionSettings(
             acutance.enabled ||
             !sameDouble(acutance.amount, DEFAULT.acutance.amount) ||
             !sameDouble(acutance.radius, DEFAULT.acutance.radius) ||
-            !sameDouble(acutance.ringing, DEFAULT.acutance.ringing)
+            !sameDouble(acutance.ringing, DEFAULT.acutance.ringing) ||
+            usesNegativeScan
         ) {
             return false
         }
@@ -220,6 +255,29 @@ data class FilmEmulsionSettings(
         ao.put("ringing", acutance.ringing.coerceIn(0.0, 1.0))
         obj.put("acutance", ao)
 
+        if (usesNegativeScan) {
+            obj.put("output_mode", if (outputMode in VALID_OUTPUT_MODES) outputMode else "print")
+            if (!negativeScan.isDefault) {
+                val nso = obj.optJSONObject("negative_scan") ?: JSONObject()
+                nso.put("red_nm", negativeScan.redNm.coerceIn(590.0, 700.0))
+                nso.put("green_nm", negativeScan.greenNm.coerceIn(500.0, 590.0))
+                nso.put("blue_nm", negativeScan.blueNm.coerceIn(410.0, 495.0))
+                nso.put("bandwidth_nm", negativeScan.bandwidthNm.coerceIn(10.0, 100.0))
+                nso.put("auto_wb", if (negativeScan.autoWb in VALID_SCAN_AUTOWB_MODES) negativeScan.autoWb else "off")
+                nso.put("exposure_ev", negativeScan.exposureEv.coerceIn(-4.0, 4.0))
+                nso.put("contrast", negativeScan.contrast.coerceIn(0.5, 2.0))
+                nso.put("cyan", negativeScan.cyan.coerceIn(-1.0, 1.0))
+                nso.put("magenta", negativeScan.magenta.coerceIn(-1.0, 1.0))
+                nso.put("yellow", negativeScan.yellow.coerceIn(-1.0, 1.0))
+                obj.put("negative_scan", nso)
+            } else {
+                obj.remove("negative_scan")
+            }
+        } else {
+            obj.remove("output_mode")
+            obj.remove("negative_scan")
+        }
+
         return obj.toString()
     }
 
@@ -227,11 +285,14 @@ data class FilmEmulsionSettings(
         val DEFAULT = FilmEmulsionSettings()
         val STANDARD_FORMATS = listOf("8mm", "16mm", "35mm", "120", "65mm")
         val VALID_FORMATS = setOf("8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5")
+        val VALID_OUTPUT_MODES = setOf("print", "negative_scan")
+        val VALID_SCAN_AUTOWB_MODES = setOf("off", "smaller_cast")
 
         fun fromJson(raw: String?): FilmEmulsionSettings {
             if (raw.isNullOrBlank()) return DEFAULT
             val obj = try { JSONObject(raw) } catch (_: Exception) { return DEFAULT }
             val fmt = obj.optString("format", "35mm").takeIf { it in VALID_FORMATS } ?: "35mm"
+            val outputMode = obj.optString("output_mode", "print").takeIf { it in VALID_OUTPUT_MODES } ?: "print"
             val ho = obj.optJSONObject("halation")
             val hal = if (ho != null) {
                 AnalogHalationSettings(
@@ -278,6 +339,22 @@ data class FilmEmulsionSettings(
                 )
             } else AnalogAcutanceSettings()
 
+            val nso = obj.optJSONObject("negative_scan")
+            val ns = if (nso != null) {
+                AnalogNegativeScanSettings(
+                    redNm = nso.optDouble("red_nm", 650.0).let { if (it.isFinite()) it.coerceIn(590.0, 700.0) else 650.0 },
+                    greenNm = nso.optDouble("green_nm", 545.0).let { if (it.isFinite()) it.coerceIn(500.0, 590.0) else 545.0 },
+                    blueNm = nso.optDouble("blue_nm", 450.0).let { if (it.isFinite()) it.coerceIn(410.0, 495.0) else 450.0 },
+                    bandwidthNm = nso.optDouble("bandwidth_nm", 40.0).let { if (it.isFinite()) it.coerceIn(10.0, 100.0) else 40.0 },
+                    autoWb = nso.optString("auto_wb", "off").takeIf { it in VALID_SCAN_AUTOWB_MODES } ?: "off",
+                    exposureEv = nso.optDouble("exposure_ev", 0.0).let { if (it.isFinite()) it.coerceIn(-4.0, 4.0) else 0.0 },
+                    contrast = nso.optDouble("contrast", 1.0).let { if (it.isFinite()) it.coerceIn(0.5, 2.0) else 1.0 },
+                    cyan = nso.optDouble("cyan", 0.0).let { if (it.isFinite()) it.coerceIn(-1.0, 1.0) else 0.0 },
+                    magenta = nso.optDouble("magenta", 0.0).let { if (it.isFinite()) it.coerceIn(-1.0, 1.0) else 0.0 },
+                    yellow = nso.optDouble("yellow", 0.0).let { if (it.isFinite()) it.coerceIn(-1.0, 1.0) else 0.0 },
+                )
+            } else AnalogNegativeScanSettings()
+
             return FilmEmulsionSettings(
                 enabled = obj.optBoolean("enabled", false),
                 stock = obj.optString("stock", "Portra 160").ifEmpty { "Portra 160" },
@@ -289,6 +366,8 @@ data class FilmEmulsionSettings(
                 grain = grain,
                 lab = lab,
                 acutance = ac,
+                outputMode = outputMode,
+                negativeScan = ns,
             )
         }
     }
@@ -304,12 +383,16 @@ private val KNOWN_DIFFUSION_HR_KEYS = setOf("enabled", "radius", "saturation", "
 
 private val KNOWN_FILM_ROOT_KEYS = setOf(
     "enabled", "stock", "print_profile", "format", "strength", "exposure_ev",
-    "halation", "grain", "lab", "acutance",
+    "halation", "grain", "lab", "acutance", "output_mode", "negative_scan",
 )
 private val KNOWN_FILM_HALATION_KEYS = setOf("enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio")
 private val KNOWN_FILM_GRAIN_KEYS = setOf("enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed")
 private val KNOWN_FILM_LAB_KEYS = setOf("vibrance", "density", "separation")
 private val KNOWN_FILM_ACUTANCE_KEYS = setOf("enabled", "amount", "radius", "ringing")
+private val KNOWN_FILM_NEG_SCAN_KEYS = setOf(
+    "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+    "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow",
+)
 
 private fun JSONObject.hasKeyOutside(allowed: Set<String>): Boolean {
     val iter = keys()
@@ -335,6 +418,7 @@ private fun hasUnknownFilmKeys(raw: String?): Boolean {
     if (obj.optJSONObject("grain")?.hasKeyOutside(KNOWN_FILM_GRAIN_KEYS) == true) return true
     if (obj.optJSONObject("lab")?.hasKeyOutside(KNOWN_FILM_LAB_KEYS) == true) return true
     if (obj.optJSONObject("acutance")?.hasKeyOutside(KNOWN_FILM_ACUTANCE_KEYS) == true) return true
+    if (obj.optJSONObject("negative_scan")?.hasKeyOutside(KNOWN_FILM_NEG_SCAN_KEYS) == true) return true
     return false
 }
 
@@ -361,6 +445,10 @@ data class AnalogStockCatalogItem(
     val nativeIso: Double,
     val grainFactor: Double,
     val tier: String,
+    val displayName: String = name,
+    val unbackedHalation: Boolean = false,
+    val halationDefaultAmount: Double = 0.65,
+    val halationDefaultAmber: Double = 0.26,
 ) {
     val isFree: Boolean get() = tier.equals("free", ignoreCase = true)
 }
@@ -376,18 +464,4 @@ data class AnalogCatalog(
     fun findDiffusion(family: String, preset: String): AnalogDiffusionCatalogItem? =
         diffusion.firstOrNull { it.family == family && it.preset == preset }
     fun findStock(name: String): AnalogStockCatalogItem? = stocks.firstOrNull { it.name == name }
-}
-
-data class AnalogLicenseStatus(
-    val licensed: Boolean,
-    val edition: String,
-    val uid: String?,
-    val maxMajor: Int?,
-    val issuedAt: Long?,
-    val expiresAt: Long?,
-    val reason: String,
-) {
-    companion object {
-        val UNLICENSED = AnalogLicenseStatus(false, "free", null, null, null, null, "unlicensed")
-    }
 }

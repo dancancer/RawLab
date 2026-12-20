@@ -16,14 +16,13 @@ extension EditorModel {
 
     var canUndoAdjustment: Bool {
         _ = adjustmentHistoryRevision
-        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
     var canRedoAdjustment: Bool {
         _ = adjustmentHistoryRevision
-        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
-    // 一个正式提交入口；失败保留当前 UI / 草稿，成功回执成为下一次保存的前态。
     @discardableResult func commitAdjustment(_ candidate: MacPhotoEditState,
                                              clearsProcessingMigration: Bool = false) -> Bool {
         guard let file else { return false }
@@ -33,7 +32,6 @@ extension EditorModel {
                 committedEdit = try editStore!.readState(for: file)
             }
             var persisted = candidate
-            // 降级会话只编辑 SDR 层，不能覆盖新系统保存的 HDR 模式和参数。
             if sourceUsesSDRFallback { persisted.settings.hdr = committedEdit?.state?.settings.hdr }
             let outcome = session.commitEdit(expected: committedEdit!, state: persisted,
                                              clearsProcessingMigration: clearsProcessingMigration)
@@ -71,19 +69,24 @@ extension EditorModel {
             }
             var persisted = candidate
             if sourceUsesSDRFallback { persisted.settings.hdr = committedEdit?.state?.settings.hdr }
-            let previous = committedEdit?.state
-            let savedPendingAllResetRevision = pendingAllResetRevision
-            let savedMigrationReceipt = processingMigrationReceipt
+            var previous: MacPhotoEditState?
+            var savedPendingAllResetRevision: UUID?
+            var savedMigrationReceipt: ProcessingMigrationReceipt<PhotoEditState>?
             let clearToken = clearsProcessingMigration ? UUID() : nil
-            if let clearToken {
-                pendingMigrationClearToken = clearToken
-            }
             let commitToken = UUID()
-            unsettledAsyncCommitTokens.append(commitToken)
             let outcome = session.commitEditAsync(
                 expected: committedEdit!,
                 state: persisted,
                 clearsProcessingMigration: clearsProcessingMigration,
+                onWillEnqueue: {
+                    previous = self.committedEdit?.state
+                    savedPendingAllResetRevision = self.pendingAllResetRevision
+                    savedMigrationReceipt = self.processingMigrationReceipt
+                    if let clearToken {
+                        self.pendingMigrationClearToken = clearToken
+                    }
+                    self.unsettledAsyncCommitTokens.append(commitToken)
+                },
                 completion: { [weak self] finalOutcome, rolledBackRecord in
                     guard let self else { return }
                     switch finalOutcome.status {
@@ -192,7 +195,7 @@ extension EditorModel {
     func redoAdjustment() { changeAdjustmentHistory(undo: false) }
 
     private func changeAdjustmentHistory(undo: Bool) {
-        guard geometryDraft == nil, !exporting, !scheduler.interacting, !aiState.isRunning, adjustmentSheet == nil, let file,
+        guard geometryDraft == nil, !exporting, !scheduler.interacting, !aiState.isRunning, !isAgentTakeoverLocked, adjustmentSheet == nil, let file,
               ParameterValueField.resolvePendingInputs() else { return }
         guard saveEdits(), let session = adjustmentSession else { return }
         guard let id = session.photoHistoryID(file, undo: undo) else { return }

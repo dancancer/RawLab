@@ -100,7 +100,6 @@ class ParamsBinaryTlvTest {
         val bb = ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(1, bb.int)
         assertEquals(52, rec.payload.size)
-        // offset 4 + 24 = variance (19f), offset 4 + 28 = range (77f)
         assertEquals(19f, bb.getFloat(4 + 24), 1e-6f)
         assertEquals(77f, bb.getFloat(4 + 28), 1e-6f)
         assertEquals(1.toByte(), rec.payload[4 + 44])
@@ -172,7 +171,6 @@ class ParamsBinaryTlvTest {
         assertEquals(0, binaryCalls)
         assertSame(s0, shadow.snapshot())
 
-        // Simulated native failure must preserve s0 in shadow.
         assertThrows(IllegalStateException::class.java) {
             shadow.apply(s1, interactive = true, applyJson = { jsonCalls += 1 }, applyBinary = {
                 binaryCalls += 1
@@ -182,7 +180,6 @@ class ParamsBinaryTlvTest {
         assertSame(s0, shadow.snapshot())
         assertEquals(1, binaryCalls)
 
-        // Next interactive patch still diffs cleanly from s0 -> s2!
         var observedPatch: ByteArray? = null
         shadow.apply(s2, interactive = true, applyJson = { jsonCalls += 1 }, applyBinary = {
             binaryCalls += 1
@@ -246,7 +243,6 @@ class ParamsBinaryTlvTest {
         val stateV3On = ParamsCanonicalState.fromSdr(v3On, isRaster = false)
         val stateRasterOff = ParamsCanonicalState.fromSdr(v4Off, isRaster = true)
 
-        // Full snapshot: v4+off emits SCHEMA_VERSION=23 and RAW_DETAIL=0; v4+on and v3+on omit RAW_DETAIL.
         val fullV4Off = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateV4Off)).records
         assertEquals(23L, u32Of(fullV4Off.first { it.tag == TlvTag.SCHEMA_VERSION }))
         assertEquals(4L, u32Of(fullV4Off.first { it.tag == TlvTag.PROCESSING_VERSION }))
@@ -261,11 +257,9 @@ class ParamsBinaryTlvTest {
         assertFalse(fullV3On.any { it.tag == TlvTag.RAW_DETAIL })
         assertEquals(3L, u32Of(fullV3On.first { it.tag == TlvTag.PROCESSING_VERSION }))
 
-        // Raster ignores rawDetail.
         val fullRasterOff = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(stateRasterOff)).records
         assertFalse(fullRasterOff.any { it.tag == TlvTag.RAW_DETAIL })
 
-        // Incremental patches: v4+on -> v4+off emits RAW_DETAIL=0; v4+off -> v4+on emits RAW_DETAIL=1; v4+off -> v3 emits PROCESSING_VERSION=3 + RAW_DETAIL=1.
         val patchOnToOff = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(stateV4On, stateV4Off))).records
         assertEquals(0L, u32Of(patchOnToOff.first { it.tag == TlvTag.RAW_DETAIL }))
 
@@ -276,7 +270,6 @@ class ParamsBinaryTlvTest {
         assertEquals(3L, u32Of(patchOffToV3.first { it.tag == TlvTag.PROCESSING_VERSION }))
         assertEquals(1L, u32Of(patchOffToV3.first { it.tag == TlvTag.RAW_DETAIL }))
 
-        // HDR rejects SDR-only RAW_DETAIL tag and preserves camera processing version 1..4 (clamping >4 to 4).
         val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
         assertThrows(IllegalArgumentException::class.java) {
             hdrFb.addU32(TlvTag.RAW_DETAIL, 0L)
@@ -302,7 +295,6 @@ class ParamsBinaryTlvTest {
                 .getInt("processing_version"),
         )
 
-        // Canonical SDR JSON emits root-level raw_detail="off" and schema_version=23 only for v4+off RAW.
         fun validateWithPaths(recipe: JSONObject) {
             val copy = JSONObject(recipe.toString())
             copy.getJSONObject("input").put("path", "test.dng")
@@ -345,7 +337,6 @@ class ParamsBinaryTlvTest {
         val sV4Off = ParamsCanonicalState.fromHdr(hdr, isCameraRaw = true, camera = cam, cameraProcessingVersion = 4, cameraRawDetail = false)
         val sV3 = ParamsCanonicalState.fromHdr(hdr, isCameraRaw = true, camera = cam, cameraProcessingVersion = 3, cameraRawDetail = false)
 
-        // Full snapshot: sparse default omits 0x080F on v4+on and v3; emits 0x080F=0 on v4+off.
         val fullV4On = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(sV4On)).records
         assertEquals(4L, u32Of(fullV4On.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
         assertFalse(fullV4On.any { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL })
@@ -358,7 +349,6 @@ class ParamsBinaryTlvTest {
         assertEquals(3L, u32Of(fullV3.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
         assertFalse(fullV3.any { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL })
 
-        // Incremental patches: v4+on -> v4+off (0), v4+off -> v4+on (1), v4+off -> v3 (atomic 0x080E=3 + 0x080F=1).
         val patchOnToOff = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(sV4On, sV4Off))).records
         assertEquals(listOf(TlvTag.HDR_CAMDEV_RAW_DETAIL), patchOnToOff.map { it.tag })
         assertEquals(0L, u32Of(patchOnToOff[0]))
@@ -371,7 +361,6 @@ class ParamsBinaryTlvTest {
         assertEquals(3L, u32Of(patchOffToV3.first { it.tag == TlvTag.HDR_CAMDEV_PROCESSING_VERSION }))
         assertEquals(1L, u32Of(patchOffToV3.first { it.tag == TlvTag.HDR_CAMDEV_RAW_DETAIL }))
 
-        // FrameBuilder rejects 0x080F in SDR frames and after HDR_CAMDEV_PRESENT=false.
         val sdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.SDR)
         assertThrows(IllegalArgumentException::class.java) {
             sdrFb.addU32(TlvTag.HDR_CAMDEV_RAW_DETAIL, 0L)
@@ -426,7 +415,6 @@ class ParamsBinaryTlvTest {
             hdrFb.addU32(TlvTag.EXPORT_COLOR_SPACE, 1L)
         }
 
-        // Verify schema 25 (WP4 input_profile) coexists with TIFF (0x000C) and wide-gamut (0x000D) tags.
         val v25TiffState = ParamsCanonicalState.fromSdr(
             EditSettings(
                 processing = ProcessingIdentity.V4,

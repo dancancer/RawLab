@@ -9,7 +9,6 @@ protocol CameraByteChannel: AnyObject {
 
 extension CameraByteChannel { func beginEventLoop() {} }
 
-/// command 仅由同一串行 owner 调用；event 使用独立读取线程，关闭可从任何线程发起。
 final class CameraPTPClient {
     let command: CameraByteChannel
     private var event: CameraByteChannel?

@@ -1,0 +1,300 @@
+namespace RawLab.Windows.Agent;
+
+public sealed record DarkroomStepTrace(
+    int StepIndex,
+    bool IsConvergencePass,
+    string Reasoning,
+    string Mode,
+    IReadOnlyDictionary<string, object?> AppliedChanges,
+    IReadOnlyList<string> ClampedOrScrubbedFields,
+    bool PreservedExistingMasks,
+    AgentScopesMetrics? ScopesAfter);
+
+public sealed record DarkroomAgentRunResult(
+    bool Succeeded,
+    bool ZeroWritePreview,
+    bool CancelledByUser,
+    string? FailureReason,
+    IReadOnlyList<DarkroomStepTrace> Steps,
+    IReadOnlyDictionary<string, object?> FinalUiState,
+    IReadOnlyDictionary<string, object?> NetDiff,
+    IReadOnlyList<string> AllClampedOrScrubbedFields,
+    bool PreservedExistingMasks,
+    Adjustments FinalSettings,
+    string? FinalFilmId);
+
+public interface IDarkroomEnvironmentAdapter
+{
+    Adjustments CaptureCurrentSettings();
+    string? CaptureCurrentFilmId();
+    Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
+        Adjustments candidateSettings,
+        string? candidateFilmId,
+        IReadOnlyList<AgentRegionAnchor> anchors,
+        CancellationToken cancellationToken);
+    Task<bool> CommitSettingsAsync(
+        Adjustments targetSettings,
+        string? targetFilmId,
+        IReadOnlyDictionary<string, object?> netDiffChanges,
+        string summaryLabel,
+        CancellationToken cancellationToken);
+}
+
+public sealed class DarkroomAgentOrchestrator
+{
+    public const int MaxReasoningSteps = AgentPolicy.NominalMaxPlanSteps;
+    public const int MaxConvergencePasses = AgentPolicy.MaxAutoConvergenceSteps;
+
+    private readonly IAgentVlmClient vlmClient;
+    private readonly IDarkroomEnvironmentAdapter environment;
+
+    public DarkroomAgentOrchestrator(IAgentVlmClient vlmClient, IDarkroomEnvironmentAdapter environment)
+    {
+        this.vlmClient = vlmClient ?? throw new ArgumentNullException(nameof(vlmClient));
+        this.environment = environment ?? throw new ArgumentNullException(nameof(environment));
+    }
+
+    public async Task<DarkroomAgentRunResult> RunAsync(
+        string userGoal,
+        AgentVlmProviderConfig providerConfig,
+        string? apiKey,
+        bool zeroWritePreview,
+        IReadOnlyList<AgentRegionAnchor>? anchors = null,
+        Func<Task<bool>>? requestCloudUploadConsentAsync = null,
+        Func<AgentJumpCheckResult, Task<bool>>? confirmLargeJumpAsync = null,
+        Action<DarkroomStepTrace>? onStepCompleted = null,
+        int maxSteps = MaxReasoningSteps, string? skillProfile = null, string? customSkillMarkdown = null,
+        CancellationToken cancellationToken = default)
+    {
+        var boundedMaxSteps = Math.Clamp(maxSteps, 1, MaxReasoningSteps);
+        var activeAnchors = anchors ?? [];
+
+        HttpAgentVlmClient.ValidatePreconditions(providerConfig, apiKey);
+
+        var effectiveConfig = providerConfig;
+        if (providerConfig.ProviderKind.IsCloud() && !providerConfig.CloudUploadConsentGranted)
+        {
+            var granted = requestCloudUploadConsentAsync != null &&
+                          await requestCloudUploadConsentAsync().ConfigureAwait(false);
+            if (!granted)
+            {
+                return BuildAbortedResult(environment.CaptureCurrentSettings(), environment.CaptureCurrentFilmId(),
+                    zeroWritePreview, cancelled: true, "Cloud preview upload consent was declined.");
+            }
+            effectiveConfig = providerConfig with { CloudUploadConsentGranted = true };
+        }
+
+        var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
+        var workingFilmId = environment.CaptureCurrentFilmId();
+        var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
+        var steps = new List<DarkroomStepTrace>();
+        var allClampedOrScrubbed = new List<string>();
+        var preservedAnyMasks = false;
+
+        try
+        {
+            var (previewJpeg, currentScopes) = await environment.RenderAndDiagnoseAsync(
+                workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
+
+            var totalStepLimit = boundedMaxSteps + MaxConvergencePasses;
+            var convergenceUsed = 0;
+
+            for (var step = 1; step <= totalStepLimit; step++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var isConvergence = step > boundedMaxSteps;
+                if (isConvergence)
+                {
+                    if (convergenceUsed >= MaxConvergencePasses || !currentScopes.HasRemainingAnomaly)
+                        break;
+                    convergenceUsed++;
+                }
+
+                var currentUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
+                var netDiff = ComputeNetDiff(initialUiState, currentUiState);
+                var planRequest = new AgentVlmPlanRequest(
+                    userGoal, step, boundedMaxSteps, isConvergence, previewJpeg, currentScopes,
+                    currentUiState, netDiff, workingSettings.IsHDREditing, effectiveConfig, apiKey,
+                    activeAnchors, skillProfile, customSkillMarkdown);
+
+                var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+                    plan.Changes,
+                    plan.Mode,
+                    currentUiState,
+                    workingSettings.IsHDREditing,
+                    allowLocalMasks: true);
+
+                var clampedThisStep = report.ClampedFields.Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList();
+                allClampedOrScrubbed.AddRange(clampedThisStep);
+
+                var hadMasksBefore = !workingSettings.LocalMasks.IsDefault;
+                var jumpCheck = AgentV25ParameterMapper.CheckLargeJump(report.SanitizedChanges, plan.Mode, workingSettings);
+                if (jumpCheck.RequiresConfirmation)
+                {
+                    var confirmed = confirmLargeJumpAsync != null &&
+                                    await confirmLargeJumpAsync(jumpCheck).ConfigureAwait(false);
+                    if (!confirmed)
+                    {
+                        var traceDenied = new DarkroomStepTrace(
+                            step, isConvergence, plan.Reasoning, plan.Mode,
+                            new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes);
+                        steps.Add(traceDenied);
+                        onStepCompleted?.Invoke(traceDenied);
+                        return new DarkroomAgentRunResult(
+                            Succeeded: false,
+                            ZeroWritePreview: zeroWritePreview,
+                            CancelledByUser: true,
+                            FailureReason: "Large parameter jump rejected by guardrail.",
+                            Steps: steps,
+                            FinalUiState: AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId),
+                            NetDiff: ComputeNetDiff(initialUiState, AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId)),
+                            AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
+                            PreservedExistingMasks: preservedAnyMasks || hadMasksBefore,
+                            FinalSettings: workingSettings,
+                            FinalFilmId: workingFilmId);
+                    }
+                }
+
+                var preserveMasksOnReplace = string.Equals(plan.Mode, "replace", StringComparison.OrdinalIgnoreCase) &&
+                                             hadMasksBefore && !report.HasLocalMaskOverride;
+                if (preserveMasksOnReplace) preservedAnyMasks = true;
+
+                if (report.SanitizedChanges.Count > 0)
+                {
+                    AgentV25ParameterMapper.ApplyChanges(
+                        report.SanitizedChanges,
+                        workingSettings,
+                        ref workingFilmId,
+                        films: null,
+                        mode: plan.Mode,
+                        units: "ui",
+                        preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
+                }
+
+                if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)
+                {
+                    preservedAnyMasks = true;
+                }
+
+                (previewJpeg, currentScopes) = await environment.RenderAndDiagnoseAsync(
+                    workingSettings, workingFilmId, activeAnchors, cancellationToken).ConfigureAwait(false);
+
+                var trace = new DarkroomStepTrace(
+                    step,
+                    isConvergence,
+                    plan.Reasoning,
+                    plan.Mode,
+                    report.SanitizedChanges,
+                    clampedThisStep,
+                    preservedAnyMasks,
+                    currentScopes);
+                steps.Add(trace);
+                onStepCompleted?.Invoke(trace);
+
+                if (plan.Done && !currentScopes.HasRemainingAnomaly)
+                    break;
+                if (step >= boundedMaxSteps && !currentScopes.HasRemainingAnomaly)
+                    break;
+            }
+
+            var finalUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
+            var finalNetDiff = ComputeNetDiff(initialUiState, finalUiState);
+
+            if (!zeroWritePreview && finalNetDiff.Count > 0)
+            {
+                await environment.CommitSettingsAsync(
+                    workingSettings,
+                    workingFilmId,
+                    finalNetDiff,
+                    string.IsNullOrWhiteSpace(userGoal) ? "Darkroom Assistant" : userGoal,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return new DarkroomAgentRunResult(
+                Succeeded: true,
+                ZeroWritePreview: zeroWritePreview,
+                CancelledByUser: false,
+                FailureReason: null,
+                Steps: steps,
+                FinalUiState: finalUiState,
+                NetDiff: finalNetDiff,
+                AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
+                PreservedExistingMasks: preservedAnyMasks,
+                FinalSettings: workingSettings,
+                FinalFilmId: workingFilmId);
+        }
+        catch (OperationCanceledException)
+        {
+            var finalUi = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
+            return new DarkroomAgentRunResult(
+                Succeeded: false,
+                ZeroWritePreview: zeroWritePreview,
+                CancelledByUser: true,
+                FailureReason: "Cancelled by user.",
+                Steps: steps,
+                FinalUiState: finalUi,
+                NetDiff: ComputeNetDiff(initialUiState, finalUi),
+                AllClampedOrScrubbedFields: allClampedOrScrubbed.Distinct(StringComparer.Ordinal).ToList(),
+                PreservedExistingMasks: preservedAnyMasks,
+                FinalSettings: workingSettings,
+                FinalFilmId: workingFilmId);
+        }
+    }
+
+    public static Dictionary<string, object?> ComputeNetDiff(
+        IReadOnlyDictionary<string, object?> initialUi,
+        IReadOnlyDictionary<string, object?> currentUi)
+    {
+        var diff = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, currVal) in currentUi)
+        {
+            if (!key.Contains('.', StringComparison.Ordinal))
+                continue;
+            if (!initialUi.TryGetValue(key, out var initVal))
+            {
+                if (currVal != null) diff[key] = currVal;
+                continue;
+            }
+            if (AgentV25ParameterMapper.TryGetFiniteDouble(initVal, out var iNum) &&
+                AgentV25ParameterMapper.TryGetFiniteDouble(currVal, out var cNum))
+            {
+                var delta = Math.Round(cNum - iNum, 4);
+                if (Math.Abs(delta) > 1e-6)
+                    diff[key] = delta;
+            }
+            else if (!string.Equals(
+                System.Text.Json.JsonSerializer.Serialize(initVal),
+                System.Text.Json.JsonSerializer.Serialize(currVal),
+                StringComparison.Ordinal))
+            {
+                diff[key] = currVal;
+            }
+        }
+        return diff;
+    }
+
+    private static DarkroomAgentRunResult BuildAbortedResult(
+        Adjustments settings,
+        string? filmId,
+        bool zeroWritePreview,
+        bool cancelled,
+        string reason)
+    {
+        var ui = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        return new DarkroomAgentRunResult(
+            Succeeded: false,
+            ZeroWritePreview: zeroWritePreview,
+            CancelledByUser: cancelled,
+            FailureReason: reason,
+            Steps: [],
+            FinalUiState: ui,
+            NetDiff: new Dictionary<string, object?>(),
+            AllClampedOrScrubbedFields: [],
+            PreservedExistingMasks: false,
+            FinalSettings: settings,
+            FinalFilmId: filmId);
+    }
+}

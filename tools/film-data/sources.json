@@ -1,0 +1,529 @@
+{
+  "schema_version": 1,
+  "documents": [
+    {
+      "id": "kodak-e4050-2025-01",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4050",
+      "title": "KODAK PROFESSIONAL PORTRA 400 Film",
+      "revision": "Revised 1-25 (January 2025)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4050.pdf",
+      "mirror": false,
+      "sha256": "70b15171673c5d01505f58ace448995ad72acbe5e401d1966563a61ac0712838",
+      "bytes": 359671,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-portra-400"
+      ]
+    },
+    {
+      "id": "kodak-e4070-2017-12",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4070",
+      "title": "KODAK PROFESSIONAL ENDURA Premier Paper",
+      "revision": "Revised 12-17 (December 2017)",
+      "url": "https://business.kodakmoments.com/sites/default/files/files/products/e4070.pdf",
+      "mirror": false,
+      "sha256": "94ead00f26a4bbf8ce1a991ff73add049514e38f32d6e88aa7a8a1e3e2d7982e",
+      "bytes": 299452,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-endura-premier"
+      ],
+      "note": "Kodak Alaris 自己的 business.kodakmoments.com 站点。2026-12-16 查过 kodakprofessional.com，没有收录 E-4070（2025-07 目录下的 e4070.pdf 返回 404）；这是能找到的最新修订版。"
+    },
+    {
+      "id": "kodak-e4051-2025-01",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4051",
+      "title": "KODAK PROFESSIONAL PORTRA 160 Film",
+      "revision": "Revised 1-25 (January 2025)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4051.pdf",
+      "mirror": false,
+      "sha256": "1f3430cd8e1b4ad370d8bbf8c648f6f5871a9911dfd5794613e9bbf3bbf9cb82",
+      "bytes": 344440,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-portra-160"
+      ],
+      "note": "官网资源页现行版。2016 版（Revised 2-16）已被替代。"
+    },
+    {
+      "id": "kodak-e4040-2025-01",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4040",
+      "title": "KODAK PROFESSIONAL PORTRA 800 Film",
+      "revision": "Revised 1-25 (January 2025)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4040.pdf",
+      "mirror": false,
+      "sha256": "13581198dffa01c5a2a38ab87d96a73cf2e2755b6514d55c65206fe621a60b5a",
+      "bytes": 426886,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-portra-800"
+      ],
+      "note": "5 页，比 160/400 多一页推冲曲线。"
+    },
+    {
+      "id": "kodak-e4046-2025-01",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4046",
+      "title": "KODAK PROFESSIONAL EKTAR 100 Film",
+      "revision": "Revised 1/25 (January 2025)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/2025-07/e4046.pdf",
+      "mirror": false,
+      "sha256": "38a41d47ad006cd563793033f83c8f9ef6cdd3c8300695c31facfc71d368f8db",
+      "bytes": 328465,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-ektar-100"
+      ]
+    },
+    {
+      "id": "kodak-e7022-2023-06",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-7022",
+      "title": "KODAK GOLD 200 Film",
+      "revision": "Revised 06-23 (© 2023)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/wysiwyg/pro/resources/E7022%20Gold%20tech%20sheet.pdf",
+      "mirror": false,
+      "sha256": "8f20aa3ca762c898591f30479ead35587adf43eecc22a5a49acc48e54745f062",
+      "bytes": 73660,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-gold-200"
+      ],
+      "note": "现行最新版（产品页链接）。整份文件没有文本层：文字都转成了轮廓，pdfminer 读不到图题和刻度数字，坐标轴只能按图表定义里手填的刻度值校准；已用 PDFKit 渲染核对修订号 06-23。没有 MTF 图。"
+    },
+    {
+      "id": "kodak-e4000-2018-08",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "E-4000",
+      "title": "KODAK PROFESSIONAL EKTACHROME Film E100",
+      "revision": "Revised 8-18 (August 2018)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/wysiwyg/pro/resources/e4000_ektachrome_100.pdf",
+      "mirror": false,
+      "sha256": "d6e6fa1497c4fc16010997b1a8510d9df3b4692e34c48599c8a4338d5768fab6",
+      "bytes": 188792,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-ektachrome-e100"
+      ],
+      "note": "与 business.kodakmoments.com 上的同名文件逐字节相同。"
+    },
+    {
+      "id": "kodak-f4017-2016-12",
+      "publisher": "Kodak Alaris Inc.",
+      "document_number": "F-4017",
+      "title": "KODAK PROFESSIONAL TRI-X 320 and 400 Films",
+      "revision": "Revised 12-16 (December 2016)",
+      "url": "https://www.kodakprofessional.com/sites/default/files/wysiwyg/pro/resources/f4017_trix_320400_0.pdf",
+      "mirror": false,
+      "sha256": "9c71b8b077f59bbbc6d941afd26b4b988bd0a28c603a2315e92170091c397c73",
+      "bytes": 594960,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-tri-x-400"
+      ],
+      "note": "产品页链接的版本；资源页还链接一份 Revised 2-16 的旧版（f4017_TriX.pdf，sha256 51d738f4…），以 12-16 为准。一份手册同时覆盖 320 和 400，取点时只取 TX 400 的图。"
+    },
+    {
+      "id": "kodak-h1-5203-2026-03",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-5203",
+      "title": "KODAK VISION3 50D Color Negative Film 5203 / 7203",
+      "revision": "Revised 3-26 (March 2026)",
+      "url": "https://www.kodak.com/content/pdfs/motion/KODAK-VISION3-50D-5203-7203-technical-information.pdf",
+      "mirror": false,
+      "sha256": "b4613661abed641671329eff3bd7d5686b268eb26b954ef1c27ea68f363caca6",
+      "bytes": 701126,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-vision3-50d-5203"
+      ],
+      "note": "现行最新版。正文写明“An Anti-halation undercoat replaces the traditional remjet backing layer”，即 2026 版换了防光晕结构，曲线是否随之变化未知。所有图表都是位图。2022-03 版（kodak.com/content/products-brochures/Film/…）同样是位图。"
+    },
+    {
+      "id": "kodak-h1-5213-2026-03",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-5213",
+      "title": "KODAK VISION3 200T Color Negative Film 5213 / 7213",
+      "revision": "Revised 3-26 (March 2026)",
+      "url": "https://www.kodak.com/content/pdfs/motion/KODAK-VISION3-200T-5213-7213-technical-information.pdf",
+      "mirror": false,
+      "sha256": "6208b3938416434bb74fc628d102b59cd60cb1704510202496b46197796ec624",
+      "bytes": 705407,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-vision3-200t-5213"
+      ],
+      "note": "现行最新版。正文写明“An Anti-halation undercoat replaces the traditional remjet backing layer”，即 2026 版换了防光晕结构，曲线是否随之变化未知。所有图表都是位图。"
+    },
+    {
+      "id": "kodak-h1-5207-2026-03",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-5207",
+      "title": "KODAK VISION3 250D Color Negative Film 5207 / 7207",
+      "revision": "Revised 3-26 (March 2026)",
+      "url": "https://www.kodak.com/content/pdfs/motion/KODAK-VISION3-250D-5207-7207-technical-information.pdf",
+      "mirror": false,
+      "sha256": "70adb298a7aabb285d986b720e07c87c27eb2361f0925aea2b15903c08282e16",
+      "bytes": 684722,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-vision3-250d-5207"
+      ],
+      "note": "现行最新版。正文写明“An Anti-halation undercoat replaces the traditional remjet backing layer”，即 2026 版换了防光晕结构，曲线是否随之变化未知。所有图表都是位图。2022-03 版（kodak.com/content/products-brochures/Film/…）同样是位图。"
+    },
+    {
+      "id": "kodak-h1-5219-2026-03",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-5219",
+      "title": "KODAK VISION3 500T Color Negative Film 5219 / 7219",
+      "revision": "Revised 3-26 (March 2026)",
+      "url": "https://www.kodak.com/content/pdfs/motion/KODAK-VISION3-500T-5219-7219-technical-information.pdf",
+      "mirror": false,
+      "sha256": "6d037d8090373ee50d10bedfff3df14777a575dd107c50edcafc7ec5862d0972",
+      "bytes": 747860,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-vision3-500t-5219"
+      ],
+      "note": "现行最新版。正文写明“An Anti-halation undercoat replaces the traditional remjet backing layer”，即 2026 版换了防光晕结构，曲线是否随之变化未知。所有图表都是位图。2022-03 版（kodak.com/content/products-brochures/Film/…）同样是位图。"
+    },
+    {
+      "id": "kodak-h1-2383-2026-08",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-2383",
+      "title": "KODAK VISION Color Print Film 2383 / 3383",
+      "revision": "Revised 8-26 (August 2026)",
+      "url": "https://www.kodak.com/content/products-brochures/motion-picture/KODAK-VISION-Color-Print-Film-2383-3383-technical-information.pdf",
+      "mirror": false,
+      "sha256": "a72fa4482ebd891a9ac4a823cafe740e3587c56470f27e4dfd4391f5c3e5a207",
+      "bytes": 620812,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "kodak-vision-2383"
+      ],
+      "note": "现行最新版（kodak.com 产品页链接）。2022-03 版（products-brochures/Film/…data-sheet.pdf）同样是位图。图注仍写 ECP-2D。National Archives 有一份 2005 年的旧版（archives.gov），本次未下载、未核对是否矢量。"
+    },
+    {
+      "id": "fujifilm-af3-0221e2",
+      "publisher": "FUJIFILM Corporation",
+      "document_number": "AF3-0221E2",
+      "title": "FUJICHROME Velvia 50 Professional [RVP 50] Product Information Bulletin",
+      "revision": "Ref. No. AF3-0221E2 (KAMIQ-07.3-FP)；PDF 生成于 2007-02-26",
+      "url": "https://asset.fujifilm.com/www/us/files/2020-03/742f83fe2440fce58fbcc08f7370a7e6/AF3-0221E2Velvia50PIB.pdf",
+      "mirror": false,
+      "sha256": "bebfb4305fd3edc5e3505a9a0f4a0a1078da1db7672aacb4aa1bac1de3d64cfd",
+      "bytes": 524708,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "fujifilm-velvia-50"
+      ],
+      "note": "Fujifilm 美国站支持页链接的版本，与 ishootfujifilm.com 上的文件逐字节相同。EMEA 站另有同编号文件（films_velvia-50_datasheet_01.pdf，sha256 668844e4…），差别只在首页图片，图表同样是位图。"
+    },
+    {
+      "id": "fujifilm-af3-202e",
+      "publisher": "FUJIFILM Corporation",
+      "document_number": "AF3-202E",
+      "title": "FUJICHROME Velvia 100 Professional [RVP100] Product Information Bulletin",
+      "revision": "Ref. No. AF3-202E (EIGI-05.2-FG(HB))；PDF 生成于 2005-02-09",
+      "url": "https://asset.fujifilm.com/www/us/files/2020-03/0a569e6e2a9921af89a81a75a526611c/AF3-202E.pdf",
+      "mirror": false,
+      "sha256": "3c240d39b747bfc0538fbb68fd669954ae53e3112657d140bec9040c44452abf",
+      "bytes": 353833,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "fujifilm-velvia-100"
+      ],
+      "note": "Fujifilm 美国站支持页链接的版本。EMEA 站另有同编号文件（films_velvia-100_datasheet_01.pdf，sha256 4c57a27b…），第 8 页同样是矢量。E-6 / CR-56。"
+    },
+    {
+      "id": "fujifilm-af3-036e",
+      "publisher": "FUJIFILM Corporation",
+      "document_number": "AF3-036E",
+      "title": "FUJICHROME PROVIA 100F Professional [RDP III] Product Information Bulletin",
+      "revision": "Ref. No. AF3-036E (EIGI-00.10-HB)；PDF 生成于 2002-09-06",
+      "url": "https://asset.fujifilm.com/www/us/files/2020-03/dc6e1c21c643f82b7fb393cef94d524a/Provia100FAF3-036E.pdf",
+      "mirror": false,
+      "sha256": "e28d54e76e8fcdf44c8ffacc930b5b8f2ea54a7cdaeedfcc91790e68eb599de8",
+      "bytes": 215262,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "fujifilm-provia-100f"
+      ],
+      "note": "美国站与 EMEA 站文件逐字节相同。"
+    },
+    {
+      "id": "fujifilm-af3-0258e-2020-02",
+      "publisher": "FUJIFILM Corporation",
+      "document_number": "AF3-0258E",
+      "title": "NEOPAN 100 ACROS II (135) Product Information Bulletin",
+      "revision": "Ref.No. AF3-0258E (20.02-BX)",
+      "url": "https://asset.fujifilm.com/www/us/files/2020-08/73080443d0289b1a7b116add14a9bdfc/films_neopan100acros2_135_01_0.pdf",
+      "mirror": false,
+      "sha256": "afb5e24db0d9b7a219b6682b640237a525b7927e8cf1b95ba2299c0be6385cdd",
+      "bytes": 1028398,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "fujifilm-acros-100-ii"
+      ],
+      "note": "美国站与加拿大站文件逐字节相同。120 版是 AF3-0259E（sha256 27cd7f8c…，与澳洲站文件相同），日文版 datasheet_neopan100acros2_135_01.pdf（sha256 f0536da0…）。没有 MTF 和光谱染料密度图（黑白片不需要后者）。"
+    },
+    {
+      "id": "fujifilm-af3-0250u2-2018-11",
+      "publisher": "FUJIFILM North America Corporation",
+      "document_number": "AF3-0250U2",
+      "title": "FUJICOLOR CRYSTAL ARCHIVE PAPER Type CA",
+      "revision": "November 2018",
+      "url": "https://asset.fujifilm.com/www/co/files/2020-02/9251484a0eda6ebb4b47cc6fec73173a/Fujicolor_Crystal_Archive_Type-CA-Data-Specs.pdf",
+      "mirror": false,
+      "sha256": "e53c0940b9d9237a31684b14f1bb525eda4cf6350d572206c38f588e5958a0ba",
+      "bytes": 571101,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "fujifilm-crystal-archive"
+      ],
+      "note": "Crystal Archive 候选。所有现行版本都只有光谱染料密度和光谱感光度两张图，没有特性曲线、没有密度类型说明。推荐：说明书写明可用于模拟（光学放大）和数码两类印放机，最接近“胶片印放到相纸”的用法。挂在 Fujifilm 哥伦比亚站，属于官方域名。"
+    },
+    {
+      "id": "harman-mgrc-2020-10",
+      "publisher": "HARMAN technology Limited (ILFORD)",
+      "document_number": "MULTIGRADE RC PAPERS Technical Information",
+      "title": "ILFORD MULTIGRADE RC PAPERS (MULTIGRADE RC DELUXE / PORTFOLIO), Technical Information",
+      "revision": "Oct 2020",
+      "url": "https://www.ilfordphoto.com/wp/wp-content/uploads/2021/01/MULTIGRADE-RC-Papers-J20.pdf",
+      "mirror": false,
+      "sha256": "62c93069b0ae5dc340444651dbbe8e1b17102f7e25f12449297504a8e1d391e1",
+      "bytes": 263179,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "ilford-multigrade-rc-deluxe"
+      ],
+      "note": "ilfordphoto.com 的 wp-content 目录没有被 Cloudflare 拦截，所以能直接从官网下载。Ilford 加拿大站提到还有一份 “241019” 的更新版，本次没找到下载地址。"
+    },
+    {
+      "id": "kodak-h1-2393t-1998-09",
+      "publisher": "Eastman Kodak Company",
+      "document_number": "H-1-2393t",
+      "title": "KODAK VISION Premier Color Print Film / 2393",
+      "revision": "September 1998",
+      "url": "https://125px.com/docs/motionpicture/kodak/lab/lab_h12393t.pdf",
+      "mirror": true,
+      "mirror_reason": "Kodak 已停产 2393，kodak.com 现行印片胶片页只列 2383，未找到官方地址；125px.com 存档",
+      "sha256": "4161603879617d1d1e91478a22368e18ccb9247dfe3d3ee10d5afda7a0a978a7",
+      "bytes": 103440,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库（本文件取自镜像，内容版权仍属厂商）。",
+      "used_for": [
+        "kodak-vision-premier-2393"
+      ],
+      "note": "页面是 792×792 的方形版式。用户 2026-12-16 同意按镜像使用。"
+    },
+    {
+      "id": "harman-hp5plus-2018-11",
+      "publisher": "HARMAN technology Limited (ILFORD)",
+      "document_number": "HP5 PLUS Technical Information",
+      "title": "ILFORD HP5 PLUS, Technical Information",
+      "revision": "Nov 2018",
+      "url": "https://www.ilfordphoto.com/amfile/file/download/file/1903/product/691/",
+      "mirror": false,
+      "sha256": "f06f383d714bc9d13033f9e30a6aedf29d9b9f4d25c4a353d69e6526cb2f037f",
+      "bytes": 395876,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "ilford-hp5-plus"
+      ],
+      "note": "ilfordphoto.com 用 Cloudflare 拦截了我们的网络（命令行和浏览器都被拦），2026-12-16 由维护者在浏览器里从官方地址下载，sha256 与 Internet Archive 对同一官方地址的存档一致。重新下载需要换网络，或把文件手动放进缓存。"
+    },
+    {
+      "id": "harman-delta400-2018-11",
+      "publisher": "HARMAN technology Limited (ILFORD)",
+      "document_number": "DELTA 400 PROFESSIONAL Technical Information",
+      "title": "ILFORD DELTA 400 PROFESSIONAL, Technical Information",
+      "revision": "Nov 2018",
+      "url": "https://www.ilfordphoto.com/amfile/file/download/file/1915/product/684/",
+      "mirror": false,
+      "sha256": "92d4b9765382a3803c11510e3fc7d43f14cb2011b5ea3cfc79ae5e5d3f6acdb4",
+      "bytes": 596282,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "ilford-delta-400"
+      ],
+      "note": "ilfordphoto.com 用 Cloudflare 拦截了我们的网络（命令行和浏览器都被拦），2026-12-16 由维护者在浏览器里从官方地址下载，sha256 与 Internet Archive 对同一官方地址的存档一致。重新下载需要换网络，或把文件手动放进缓存。"
+    },
+    {
+      "id": "harman-mgfb-classic-2013-10",
+      "publisher": "HARMAN technology Limited (ILFORD)",
+      "document_number": "MULTIGRADE FB CLASSIC Technical Information",
+      "title": "ILFORD MULTIGRADE FB CLASSIC, Technical Information",
+      "revision": "Oct 2013",
+      "url": "https://www.ilfordphoto.com/amfile/file/download/file/1748/product/1735/",
+      "mirror": false,
+      "sha256": "c0bb9a78a81b96059a8823f0244b6efcca24e5c5b8b9e251ce34f72272f624ac",
+      "bytes": 52379,
+      "retrieved": "2026-12-16",
+      "kind": "manufacturer-datasheet",
+      "license_note": "厂商技术资料，未声明再分发许可；只发布我们数字化的数值，手册本身不进仓库。",
+      "used_for": [
+        "ilford-multigrade-fb-classic"
+      ],
+      "note": "ilfordphoto.com 用 Cloudflare 拦截了我们的网络（命令行和浏览器都被拦），2026-12-16 由维护者在浏览器里从官方地址下载，sha256 与 Internet Archive 对同一官方地址的存档一致。重新下载需要换网络，或把文件手动放进缓存。"
+    },
+    {
+      "id": "luce-develop-iso5-3-status-am",
+      "publisher": "Dy Mokomi (GitHub dymokomi/luce-develop)",
+      "document_number": "src/densitometry.lucb",
+      "title": "ISO 5-3 Status A (Table 3) and Status M (Table 4) log10 spectral products with tail slopes, transcribed from ANSI/NAPM IT2.18-1996",
+      "revision": "commit a7276fd348d8e3d65022a86fc3fd170d878ed250 (2026-10-14)",
+      "url": "https://raw.githubusercontent.com/dymokomi/luce-develop/a7276fd348d8e3d65022a86fc3fd170d878ed250/src/densitometry.lucb",
+      "mirror": false,
+      "sha256": "c1e06a9ee78edcfc0f861ed41a88354a19739a15435a2a1e0b456178cec0aa91",
+      "bytes": 8838,
+      "retrieved": "2026-12-16",
+      "kind": "secondary",
+      "license_note": "仓库同时提供 LICENSE-MIT 和 LICENSE-APACHE（Copyright (c) 2026 Dy Mokomi）；随数据保留版权声明和许可文本。只取数值，不引入代码。",
+      "used_for": [
+        "status-a",
+        "status-m"
+      ],
+      "approved_by": "项目维护者（D6：别人的转录可用性高且没有授权问题就直接使用）",
+      "approved_on": "2026-12-16",
+      "note": "源头 ISO 5-3:2009 要付费。本条的 77 个表内值和 12 个表外斜率与 IT2.18-1996 扫描件（Public.Resource.Org）Table 3/4 逐个相同，扫描件经过逐个目视校对；另一份独立转抄（fotufilm-engine，转自 Hunt《The Reproduction of Colour》第 6 版表 14.1）77 个值也相同。ISO 5-3:2009 引言 0.3 写明 10 nm 的相对光谱乘积没有变。python-colormath 的转录有一处错误（Status A 蓝 480 nm），不用。"
+    },
+    {
+      "id": "cie-ds-xvudnb9b",
+      "publisher": "International Commission on Illumination (CIE)",
+      "document_number": "DOI 10.25039/CIE.DS.xvudnb9b",
+      "title": "Colour-matching functions of CIE 1931 standard colorimetric observer",
+      "revision": "2019；360–830 nm，1 nm；原始出处 CIE 018:2019 表 6",
+      "url": "https://files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv",
+      "mirror": false,
+      "sha256": "fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1",
+      "bytes": 24021,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "CC BY-SA 4.0：许可写在 CIE 元数据 JSON 的 rightsList 里（\"Creative Commons Attribution-ShareAlike 4.0 International\"）；数据表网页本身只有站点版权行 \"Copyright © 2026 CIE\"。使用时要署名 CIE 并标 DOI，衍生数据按相同许可共享",
+      "used_for": [
+        "colorimetry"
+      ],
+      "note": "许可写在 CIE 元数据 https://files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv_metadata.json 的 rightsList 里；sha256 与元数据里的校验值一致。"
+    },
+    {
+      "id": "cie-ds-hjfjmt59",
+      "publisher": "International Commission on Illumination (CIE)",
+      "document_number": "DOI 10.25039/CIE.DS.hjfjmt59",
+      "title": "CIE standard illuminant D65",
+      "revision": "2019（元数据 v2）；300–830 nm，1 nm；原始出处 ISO/CIE 11664-2:2022 表 B.1",
+      "url": "https://files.cie.co.at/Publications-datasets/CIE_std_illum_D65.csv",
+      "mirror": false,
+      "sha256": "e76f210bffff3d552ef7113025da5f325d5dfec200dd4b878b1a2f3a507032cb",
+      "bytes": 6820,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "CC BY-SA 4.0：许可写在 CIE 元数据 JSON 的 rightsList 里（\"Creative Commons Attribution-ShareAlike 4.0 International\"）；数据表网页本身只有站点版权行 \"Copyright © 2026 CIE\"。使用时要署名 CIE 并标 DOI，衍生数据按相同许可共享",
+      "used_for": [
+        "illuminants"
+      ],
+      "note": "许可写在 CIE 元数据 https://files.cie.co.at/Publications-datasets/CIE_std_illum_D65.csv_metadata_v2.json 的 rightsList 里；sha256 与元数据里的校验值一致。"
+    },
+    {
+      "id": "cie-ds-8jsxjrsn",
+      "publisher": "International Commission on Illumination (CIE)",
+      "document_number": "DOI 10.25039/CIE.DS.8jsxjrsn",
+      "title": "CIE standard illuminant A - 1 nm",
+      "revision": "2018（元数据 v2）；300–830 nm，1 nm；原始出处 ISO/CIE 11664-2:2022 表 A.1",
+      "url": "https://files.cie.co.at/Publications-datasets/CIE_std_illum_A_1nm.csv",
+      "mirror": false,
+      "sha256": "61ef23fe146b8b665c74706717ab28cec7db6c9022993490bdc71991f43cb59b",
+      "bytes": 6843,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "CC BY-SA 4.0：许可写在 CIE 元数据 JSON 的 rightsList 里（\"Creative Commons Attribution-ShareAlike 4.0 International\"）；数据表网页本身只有站点版权行 \"Copyright © 2026 CIE\"。使用时要署名 CIE 并标 DOI，衍生数据按相同许可共享",
+      "used_for": [
+        "illuminants"
+      ],
+      "note": "许可写在 CIE 元数据 https://files.cie.co.at/Publications-datasets/CIE_std_illum_A_1nm.csv_metadata_v2.json 的 rightsList 里；sha256 与元数据里的校验值一致。"
+    },
+    {
+      "id": "cie-ds-w7zunnny",
+      "publisher": "International Commission on Illumination (CIE)",
+      "document_number": "DOI 10.25039/CIE.DS.w7zunnny",
+      "title": "Components S0, S1, S2 of the relative spectral distribution of daylight",
+      "revision": "2018（元数据 v2）；文件实为 300–830 nm、5 nm 步长（元数据描述写 360–830 nm、1 nm，与列头和文件不符）；原始出处 CIE 015:2018 表 6",
+      "url": "https://files.cie.co.at/Publications-datasets/CIE_illum_Dxx_comp.csv",
+      "mirror": false,
+      "sha256": "4056cf7c1afb23fb8820ff9cbc383a80005acdffe1c0a6945c6032616e08c6be",
+      "bytes": 2433,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "CC BY-SA 4.0：许可写在 CIE 元数据 JSON 的 rightsList 里（\"Creative Commons Attribution-ShareAlike 4.0 International\"）；数据表网页本身只有站点版权行 \"Copyright © 2026 CIE\"。使用时要署名 CIE 并标 DOI，衍生数据按相同许可共享",
+      "used_for": [
+        "illuminants"
+      ],
+      "note": "许可写在 CIE 元数据 https://files.cie.co.at/Publications-datasets/CIE_illum_Dxx_comp.csv_metadata_v2.json 的 rightsList 里；sha256 与元数据里的校验值一致。"
+    },
+    {
+      "id": "rawtoaces-training-spectra-2017",
+      "publisher": "Academy Software Foundation (rawtoaces-data)",
+      "document_number": "data/training/training_spectral.json",
+      "title": "190-patch measured spectral reflectance training dataset",
+      "revision": "commit e9b8503cf8a0641f40e5345d9757bde60c15f423 (2017-04-16)",
+      "url": "https://raw.githubusercontent.com/AcademySoftwareFoundation/rawtoaces-data/e9b8503cf8a0641f40e5345d9757bde60c15f423/data/training/training_spectral.json",
+      "mirror": false,
+      "sha256": "1b63cc85f7cf521bf80450fc60172a424a551cc690fdb05313b2cfa7aaa66da1",
+      "bytes": 297706,
+      "retrieved": "2026-12-16",
+      "kind": "standard-dataset",
+      "license_note": "Apache-2.0（Academy Software Foundation rawtoaces-data）；用于构建 u'v' 光谱反射率先验表，随包附 Apache-2.0 声明与版权信息。",
+      "used_for": [
+        "reflectance-prior"
+      ],
+      "note": "380–780 nm，5 nm 步长，190 条实测物体与色卡反射率光谱。"
+    }
+  ]
+}

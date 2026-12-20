@@ -165,7 +165,6 @@ class CameraImportAuditTest {
             val bytes = payloads.getValue(asset.name)
             output.write(bytes); sha256(bytes)
         }
-        // The old handles now point to different photos. Identity must follow metadata, not slot order.
         reconnected.listed = listOf(3, 1, 2).mapIndexed { index, original ->
             reconnected.asset(index + 1, "DSC%05d.ARW".format(original), created = baseCaptureMillis + original * 1_000L)
         }
@@ -332,8 +331,6 @@ class CameraImportAuditTest {
                 output.write(bytes); sha256(bytes)
             })
             if (case.damageLocal) {
-                // 真实本地损伤（拔卡/外部改写）必然改动 mtime；同秒内改写属于指纹信任的已登记 crypto 降级取舍。
-                // 复位 mtime 之外再改一字节，让 savedStat 指纹失配 → 回落 validContent 整文件摘要抓伤 → 整盘重下。
                 val damaged = media.file(saved.items.single().saved!!.uri)
                 damaged.writeBytes(bytes.copyOf().apply { this[100_000]++ })
                 assertTrue(damaged.setLastModified(damaged.lastModified() + 5_000))
@@ -688,7 +685,6 @@ class CameraImportAuditTest {
         assertFalse(partial.job.committed)
         assertTrue(committedIncrementalCheckpoints(listOf(partial.job)).isEmpty())
 
-        // Verify Retry path: fixing photo 2 and resuming downloads only photo 2 and completes checkpoint at photo 3.
         val retryRoot = File(root, "retry-copy").apply { mkdirs() }
         val retryMedia = TestMedia(File(retryRoot, "media").apply { mkdirs() })
         val retryStore = CameraImportStore(File(retryRoot, "jobs"), File(retryRoot, "partial"), retryMedia) { null }
@@ -735,7 +731,6 @@ class CameraImportAuditTest {
             committedIncrementalCheckpoints(listOf(retried.job))[CameraImportFormat.RAW]?.dateMillis,
         )
 
-        // Verify Skip path: skipping failed photo 2 commits checkpoint strictly at photo 1 (before photo 2).
         val skipped = skipFailedCameraItems(store, partial.job)
         assertTrue(skipped.items[1].skipped)
         assertEquals(CameraJobStatus.PAUSED, skipped.status)
@@ -755,7 +750,6 @@ class CameraImportAuditTest {
             savedKeys = setOf(photos[0].key, photos[2].key),
             sessionOwner = owner,
         )
-        // Photo 1 is before checkpoint, photo 3 is already saved, and photo 2 was NOT silently crossed by checkpoint.
         assertEquals(listOf(photos[1]), scanAfterSkip.assets)
     }
 
@@ -806,7 +800,6 @@ class CameraImportAuditTest {
             assertEquals(mode.name, "DSC00002.ARW", state.photos.last().name)
         }
 
-        // Session remains open and usable for both preview and importing from the retained recent photos.
         val newestAsset = connected.listing.assets.first()
         assertArrayEquals(previewBytes, session.preview(newestAsset, false))
 
@@ -839,7 +832,6 @@ class CameraImportAuditTest {
     }
 
     @Test fun p3_27_openSavedAndOpenTetherSavedResetPreparingOnEarlyReturnAndException() = runBlocking {
-        // 1. 提前 return（job 切换）时，preparing 和 opening 必须复位。
         var opening: String? = "req-1"
         var currentJobId: String? = "job-1"
         var preparing = true
@@ -863,7 +855,6 @@ class CameraImportAuditTest {
         assertNull(opening)
         assertEquals(0, readyCalls)
 
-        // 2. 新请求接管 opening 后，旧请求不得误清新请求的 preparing。
         opening = "req-2"
         preparing = true
         executeOpenSaved(
@@ -881,7 +872,6 @@ class CameraImportAuditTest {
         assertTrue(preparing)
         assertEquals("req-2", opening)
 
-        // 3. loadUris 抛出异常时，openSaved 与 openTetherSaved 都必须复位 preparing。
         opening = "req-3"
         preparing = true
         val savedError = runCatching {

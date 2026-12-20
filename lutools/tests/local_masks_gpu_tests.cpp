@@ -1,16 +1,16 @@
-#include "core/photo_local_masks.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/pipeline.h"
-#include "core/pipeline_runtime.h"
-#include "core/render_params.h"
-#include "gpu/photo_gpu.h"
-#include "gpu/photo_local_masks_shader.h"
+#include "domain/effects/photo_local_masks.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline.h"
+#include "pipeline/sdr/pipeline_runtime.h"
+#include "domain/recipe/render_params.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "backends/gpu/common/photo_local_masks_shader.h"
 #include "native_gpu_test_support.h"
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>
@@ -58,7 +58,6 @@ sony2fuji::LocalMaskStackOptions buildRichMaskStack() {
     using namespace sony2fuji;
     LocalMaskStackOptions opts;
 
-    // Layer 0: Linear + Radial + Inverted Sub + Non-spatial all-tonal/curve/HSL
     LocalMaskLayer l0;
     l0.id = "l0";
     MaskComponent cLin;
@@ -93,7 +92,6 @@ sony2fuji::LocalMaskStackOptions buildRichMaskStack() {
     l0.adjustments.toneCurve.points[2] = {1.0, 1.0};
     opts.layers.push_back(l0);
 
-    // Layer 1: Edge-Aware Brush + ColorRange + Spatial Ops (dehaze, denoise, clarity, texture, sharpening)
     LocalMaskLayer l1;
     l1.id = "l1";
     MaskComponent cBr;
@@ -158,7 +156,6 @@ void testDescriptorPackingAndMaxCapBudget() {
 
 void testGpuCurveGatingAndSupportsQuery() {
     using namespace sony2fuji;
-    // Degenerate zero-width segment curve -> gpuSupported() == false
     LocalMaskStackOptions degStack;
     LocalMaskLayer l;
     l.id = "deg";
@@ -166,9 +163,8 @@ void testGpuCurveGatingAndSupportsQuery() {
     l.adjustments.toneCurve.mode = ToneCurveMode::Custom;
     l.adjustments.toneCurve.count = 3;
     l.adjustments.toneCurve.points[0] = {0.0, 0.0};
-    l.adjustments.toneCurve.points[1] = {0.0, 0.5}; // dx == 0 when float-rounded or invalid
-    // Actually valid strictly increasing double distance smaller than float min or steep > 16 slope:
-    l.adjustments.toneCurve.points[1] = {0.01, 0.5}; // dy/dx = 50 -> slope > 16/3 -> gpuSupported == false!
+    l.adjustments.toneCurve.points[1] = {0.0, 0.5};
+    l.adjustments.toneCurve.points[1] = {0.01, 0.5};
     l.adjustments.toneCurve.points[2] = {1.0, 1.0};
     degStack.layers.push_back(l);
     check(degStack.valid() && !degStack.gpuSupported(), "Steep local mask curve disables GPU support");
@@ -194,7 +190,6 @@ void testResidentParityAndBypass() {
     params.processingVersion = ProcessingVersion::C5V2;
     params.localMasks = stack;
 
-    // Both CPU reference chain and renderPhotoMetalWithOutcome take & return linear sRGB ImageData.
     ImageData cpuImg = input;
     CpuStagePass cpuPass;
     cpuPass.displayInput = true;
@@ -232,7 +227,6 @@ void testResidentParityAndBypass() {
         if (outcome.succeeded()) {
             compareGpuVsCpu(gpuOut, "Metal");
         }
-        // Oversized non-resident Force GPU fails explicitly!
         Pipeline pipe;
         pipe.setGpuConfig(GpuMode::Force);
         const uint32_t bigW = 16384u;
@@ -257,11 +251,11 @@ void testResidentParityAndBypass() {
                 "supportsFastFullResGpu returns false for oversized pre-look RAW");
             ImageData bigGpuOut;
             const GpuRenderOutcome bigOutcome = renderPhotoMetalWithOutcome(
-                input, ColorSpace::sRGB, params, bigW, bigH, bigGpuOut);
+                input, ColorSpace::sRGB, params, 65536u, 65536u, bigGpuOut);
             check(!bigOutcome.succeeded() &&
                   bigOutcome.failure == GpuFailureKind::Unsupported &&
                   bigOutcome.fault == GpuBackendFault::UnsupportedCapability,
-                "Metal oversized !fullResident with active local masks fails explicitly with UnsupportedCapability");
+                "Metal out-of-limits image with active local masks fails explicitly with UnsupportedCapability");
         }
     }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
@@ -312,7 +306,6 @@ void testResidentParityAndBypass() {
 void testExtreme16OperatorsAndPipelineGpuParity() {
     using namespace sony2fuji;
     const int w = 96, h = 72;
-    // Include saturated colors, darks, midtones, checkerboard texture, AND RAW highlight headroom > 1.0f!
     ImageData input(w, h);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -323,7 +316,7 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
             float g = std::max(0.005f, 0.06f + 1.8f * v * v - chk);
             float b = std::max(0.005f, 0.04f + 1.6f * (1.0f - u) + 0.5f * v);
             if (x > w * 3 / 4 && y < h / 4) {
-                r = 3.2f; g = 2.6f; b = 2.1f; // strong RAW highlight headroom > 1.0
+                r = 3.2f; g = 2.6f; b = 2.1f;
             }
             input.at(x, y) = RGB(r, g, b);
         }
@@ -460,7 +453,6 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
         runSingleOpCase("steep_free_curve", a);
     }
     {
-        // All 16 extreme combined + >1.0 highlights
         LocalMaskAdjustments a;
         a.exposureEv = 1.5f;
         a.temperature = 65.0f;
@@ -488,7 +480,6 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
 #if defined(SONY2FUJI_ENABLE_METAL)
     const PhotoGpuCapabilities caps = queryMetalPhotoCapabilities(uint32_t(w), uint32_t(h));
     if (caps.ready) {
-        // Full Pipeline parity: GpuMode::Force vs GpuMode::Off with BasicV3 + Calibration + Defringe + Atmosphere + LocalMasks
         std::vector<uint8_t> dispBuf(size_t(w) * h * 3u);
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
@@ -562,10 +553,9 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
             check(maxDiff <= 2, "Full pipeline Metal Force vs CPU <= 2 DN");
         }
 
-        // Photo switch on Metal GPU (same dims, different content) + Final intent memory reclaim + re-render
         std::vector<uint8_t> dispBufB(size_t(w) * h * 3u, 200u);
         ro.inputPixels = dispBufB.data();
-        ro.intent = RenderIntent::Final; // triggers workspace/cache reclaim in finishOutput
+        ro.intent = RenderIntent::Final;
         OwnedPixelBuffer gpuOutB;
         check(gpuPipe.renderWithOptions(ro, fullPipeJson, &gpuOutB) == RenderStatus::Ok &&
               gpuPipe.lastBackend() == RenderBackend::Metal, "Metal photo switch + Final reclaim succeeds");
@@ -580,13 +570,11 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
             }
             check(maxDiff <= 2, "Metal photo switch matches CPU <= 2 DN");
         }
-        // Re-render after Final reclaim must succeed cleanly
         ro.intent = RenderIntent::Preview;
         OwnedPixelBuffer gpuOutAfterReclaim;
         check(gpuPipe.renderWithOptions(ro, fullPipeJson, &gpuOutAfterReclaim) == RenderStatus::Ok &&
               gpuPipe.lastBackend() == RenderBackend::Metal, "Metal re-render after workspace reclaim succeeds");
 
-        // 16 layers x 16 components max-cap stack runs cleanly on Metal GPU
         LocalMaskStackOptions max16;
         for (int li = 0; li < int(kLocalMaskMaxLayers); ++li) {
             LocalMaskLayer l;
@@ -614,7 +602,6 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
             input, ColorSpace::sRGB, maxParams, uint32_t(w), uint32_t(h), maxGpuOut);
         check(maxOutcome.succeeded(), "Metal 16x16 max-cap stack executes cleanly");
 
-        // Steep GPU-unsupported curve: Auto falls back to CPU cleanly, Force rejects explicitly
         const char* steepJson = R"json({
             "schema_version": 22,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -640,7 +627,6 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
         check(forcePipe.renderWithOptions(ro, steepJson, &forceOut) == RenderStatus::Unsupported,
             "Force GPU explicitly rejects steep local mask curve");
 
-        // Zero-overhead bypass on Metal: disabled mask stack produces 0 DN diff vs legacy recipe
         const char* legacyJson = R"json({
             "schema_version": 20,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -664,7 +650,6 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
               std::memcmp(legM.data, disM.data, legM.sizeBytes) == 0,
               "Metal disabled mask stack produces 0 DN bit-identical output vs legacy recipe");
 
-        // Metal Force ViewportROI parity with autoMask brush + spatial ops + photo switch
         {
             Pipeline::RenderExecutionOptions roiRo = ro;
             roiRo.inputPixels = dispBuf.data();
@@ -731,7 +716,7 @@ void testExtreme16OperatorsAndPipelineGpuParity() {
 #endif
 }
 
-} // namespace
+}
 
 int main() {
     testDescriptorPackingAndMaxCapBudget();

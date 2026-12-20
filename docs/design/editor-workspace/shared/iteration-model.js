@@ -1,4 +1,3 @@
-// 本轮新增设计的场景目录；只登记可实际打开的稿件，不代表原生实现。
 (() => {
   const D = RawLabDesign;
   D.tools.looks.push(["user-presets", "我的预设"]);

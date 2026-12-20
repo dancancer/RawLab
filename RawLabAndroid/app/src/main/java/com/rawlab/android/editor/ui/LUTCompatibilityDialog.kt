@@ -183,7 +183,7 @@ internal fun LUTCompatibilityDialog(pending: PendingLookCompatibility, photo: Im
                     state.errors[draft.previewKey()]?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     TextButton(onClick = { referenceExpanded = !referenceExpanded }, modifier = Modifier.testTag("lut-reference-section")) { Text(stringResource(R.string.lut_reference_section)) }
                     if (referenceExpanded) {
-                        OutlinedButton(onClick = { chooseReference.launch(arrayOf("image/jpeg", "image/png", "image/heic", "image/heif")) }, modifier = Modifier.testTag("lut-reference-picker")) { Text(stringResource(R.string.lut_reference_choose)) }
+                        OutlinedButton(onClick = { chooseReference.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("lut-reference-picker")) { Text(stringResource(R.string.lut_reference_choose)) }
                         state.referenceName?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                         Text(stringResource(R.string.lut_reference_help), style = MaterialTheme.typography.bodySmall)
                         ReferenceCheck(stringResource(R.string.lut_reference_same_source), conditions.sameSource) { conditions = conditions.copy(sameSource = it) }

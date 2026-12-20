@@ -185,7 +185,6 @@ class EditorUiSmokeTest {
             compose.onNodeWithText(compose.activity.getString(R.string.editor_compare_wipe)).performClick()
             compose.onNodeWithTag("comparison-wipe").assertIsDisplayed()
 
-            // 直方图浮层是独立窗口，盖住按钮就点不到：两者在屏幕上不得相交。
             compose.openWorkbenchTool(2)
             compose.toggleWorkbenchHistogram()
             fun screenBounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().let {
@@ -206,7 +205,6 @@ class EditorUiSmokeTest {
     }
 
     @Test fun comparisonLabelsStayClearOfCanvasControls() {
-        // 竖幅照片会铺到画布底边，标签贴底时正好落在撤销与对比操作条下面。
         val source = rasterFixture("comparison-labels", width = 64, height = 96)
         val model = compose.activity.model
         try {

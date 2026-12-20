@@ -41,7 +41,10 @@ final class IOSHDRBatchPreparation {
     func prepare(_ target: BatchTarget,ordinal: Int,format: BatchOutputFormat,longEdge: Int?,
                  outputSharpening: OutputSharpening = .off,
                  tiffCompression: TiffCompression = .deflate,
-                 exportColorSpace: ExportColorSpace = .sRGB) throws -> BatchFrozenSettings {
+                 exportColorSpace: ExportColorSpace = .sRGB,
+                 jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                 includeLocation: Bool = false,
+                 includeSerialNumbers: Bool = false) throws -> BatchFrozenSettings {
         guard let store else { throw EditPersistenceError.corruptStore }
         let record=try store.readState(for:target.identity, isX3f: target.isX3f)
         let info=try HDRSourceInfo.probe(target.sourceURL)
@@ -79,13 +82,16 @@ final class IOSHDRBatchPreparation {
             lookName:settings.isHDREditing ? "HDR" : settings.masterRecipe?.name,outputFormat:format,longEdge:longEdge,
             outputSharpening:format == .renderedDNG || outputSharpening == .off ? nil : outputSharpening,
             tiffCompression: format == .tiff && tiffCompression != .deflate ? tiffCompression : nil,
-            exportColorSpace: (!settings.isHDREditing && format.supportsExportColorSpace && exportColorSpace != .sRGB) ? exportColorSpace : nil)
+            exportColorSpace: (!settings.isHDREditing && format.supportsExportColorSpace && exportColorSpace != .sRGB) ? exportColorSpace : nil,
+            jpegQuality: format.supportsJpegQuality ? ExportJPEGQuality.clamped(jpegQuality) : nil,
+            includeLocation: (format != .renderedDNG && includeLocation) ? true : nil,
+            includeSerialNumbers: (format != .renderedDNG && includeSerialNumbers) ? true : nil)
     }
 }
 
 enum BatchExportRenderPayload {
     case encodedData(Data)
-    case developedBuffer(result: Sony2FujiProcessor.ProcessResult, sourceURL: URL, isRaw: Bool, exportColorSpace: ExportColorSpace = .sRGB)
+    case developedBuffer(result: Sony2FujiProcessor.ProcessResult, sourceURL: URL, isRaw: Bool, exportColorSpace: ExportColorSpace = .sRGB, jpegQuality: Int = ExportJPEGQuality.defaultQuality, includeLocation: Bool = false, includeSerialNumbers: Bool = false)
 }
 
 extension BatchExportModel {
@@ -97,12 +103,16 @@ extension BatchExportModel {
         format: BatchOutputFormat = .jpeg,
         outputSharpening: OutputSharpening = .off,
         tiffCompression: TiffCompression = .deflate,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) throws -> BatchExportRenderPayload {
         if settings.isHDREditing && format == .tiff {
             throw BatchExportError.target(L10n.text("HDR 模式暂不支持 16-bit TIFF 导出。"))
         }
         guard let hdrFormat = format.hdrPhotoFormat else { throw CocoaError(.fileWriteUnsupportedScheme) }
+        let effectiveJpegQuality = format.supportsJpegQuality ? ExportJPEGQuality.clamped(jpegQuality) : ExportJPEGQuality.defaultQuality
         return try autoreleasepool {
             let processor = Sony2FujiProcessor()
             if let hdr = settings.hdr, settings.isHDREditing {
@@ -111,6 +121,8 @@ extension BatchExportModel {
                 try processor.exportHDR(url: target.sourceURL, settings: hdr, output: output, longEdge: longEdge,
                     outputSharpening: outputSharpening,
                     processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                    jpegQuality: effectiveJpegQuality,
+                    includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                     cancelled: { self.isCancellationRequested })
                 return .encodedData(try Data(contentsOf: output))
             }
@@ -126,7 +138,9 @@ extension BatchExportModel {
                                              outputURL: output, exportLongEdge: longEdge,
                                              outputSharpening: outputSharpening,
                                              tiffCompression: effectiveCompression,
-                                             exportColorSpace: effectiveColorSpace)
+                                             exportColorSpace: effectiveColorSpace,
+                                             includeLocation: includeLocation,
+                                             includeSerialNumbers: includeSerialNumbers)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 if format == .png {
@@ -135,7 +149,9 @@ extension BatchExportModel {
                     try processor.exportPNG(url: target.sourceURL, settings: settings, lutURL: look,
                                             outputURL: output, exportLongEdge: longEdge,
                                             outputSharpening: outputSharpening,
-                                            exportColorSpace: effectiveColorSpace)
+                                            exportColorSpace: effectiveColorSpace,
+                                            includeLocation: includeLocation,
+                                            includeSerialNumbers: includeSerialNumbers)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 result = try processor.processRaw(url: target.sourceURL, settings: settings,
@@ -152,7 +168,9 @@ extension BatchExportModel {
                                              sourceURL: target.sourceURL, outputURL: output,
                                              exportLongEdge: longEdge, outputSharpening: outputSharpening,
                                              tiffCompression: effectiveCompression,
-                                             exportColorSpace: effectiveColorSpace)
+                                             exportColorSpace: effectiveColorSpace,
+                                             includeLocation: includeLocation,
+                                             includeSerialNumbers: includeSerialNumbers)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 if format == .png {
@@ -161,7 +179,9 @@ extension BatchExportModel {
                     try processor.exportPNG(buffer: raster.buffer, settings: settings, lutURL: look,
                                             sourceURL: target.sourceURL, outputURL: output,
                                             exportLongEdge: longEdge, outputSharpening: outputSharpening,
-                                            exportColorSpace: effectiveColorSpace)
+                                            exportColorSpace: effectiveColorSpace,
+                                            includeLocation: includeLocation,
+                                            includeSerialNumbers: includeSerialNumbers)
                     return .encodedData(try Data(contentsOf: output))
                 }
                 let buffer = try processor.processBuffer(buffer: raster.buffer, settings: settings,
@@ -171,7 +191,15 @@ extension BatchExportModel {
                                                          exportColorSpace: effectiveColorSpace)
                 result = Sony2FujiProcessor.ProcessResult(buffer: buffer, orientation: .up, rawWhiteBalance: nil)
             }
-            return .developedBuffer(result: result, sourceURL: target.sourceURL, isRaw: target.sourceKind == .raw, exportColorSpace: effectiveColorSpace)
+            return .developedBuffer(
+                result: result,
+                sourceURL: target.sourceURL,
+                isRaw: target.sourceKind == .raw,
+                exportColorSpace: effectiveColorSpace,
+                jpegQuality: effectiveJpegQuality,
+                includeLocation: includeLocation,
+                includeSerialNumbers: includeSerialNumbers
+            )
         }
     }
 
@@ -179,15 +207,17 @@ extension BatchExportModel {
         switch payload {
         case .encodedData(let data):
             return data
-        case .developedBuffer(let result, let sourceURL, let isRaw, let exportColorSpace):
+        case .developedBuffer(let result, let sourceURL, let isRaw, let exportColorSpace, let jpegQuality, let includeLocation, let includeSerialNumbers):
             return try autoreleasepool {
                 try Sony2FujiProcessor().makeJPEGData(
                     from: result.buffer,
                     sourceURL: sourceURL,
                     orientation: result.orientation,
-                    quality: 0.92,
+                    quality: CGFloat(ExportJPEGQuality.clamped(jpegQuality)) / 100.0,
                     sourceIsRaw: isRaw,
-                    exportColorSpace: exportColorSpace
+                    exportColorSpace: exportColorSpace,
+                    includeLocation: includeLocation,
+                    includeSerialNumbers: includeSerialNumbers
                 )
             }
         }
@@ -196,7 +226,10 @@ extension BatchExportModel {
     func render(target: BatchTarget, settings: RawSettings, look: URL?, longEdge: Int?,
                 format: BatchOutputFormat = .jpeg, outputSharpening: OutputSharpening = .off,
                 tiffCompression: TiffCompression = .deflate,
-                exportColorSpace: ExportColorSpace = .sRGB) throws -> Data {
+                exportColorSpace: ExportColorSpace = .sRGB,
+                jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                includeLocation: Bool = false,
+                includeSerialNumbers: Bool = false) throws -> Data {
         let payload = try renderDevelopPayload(
             target: target,
             settings: settings,
@@ -205,7 +238,10 @@ extension BatchExportModel {
             format: format,
             outputSharpening: outputSharpening,
             tiffCompression: tiffCompression,
-            exportColorSpace: exportColorSpace
+            exportColorSpace: exportColorSpace,
+            jpegQuality: jpegQuality,
+            includeLocation: includeLocation,
+            includeSerialNumbers: includeSerialNumbers
         )
         return try encodeRenderPayload(payload)
     }

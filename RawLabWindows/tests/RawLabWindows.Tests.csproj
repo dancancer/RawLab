@@ -20,4 +20,7 @@
     <ProjectReference Include="../RawLabWindows.csproj" AdditionalProperties="RawLabRumSdk=false" />
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Media.EnableHardwareAccelerationInRdp" Value="true" />
   </ItemGroup>
+  <Target Name="StripTestAnalogAssets" AfterTargets="Build">
+    <RemoveDir Directories="$(TargetDir)AnalogAssets" />
+  </Target>
 </Project>

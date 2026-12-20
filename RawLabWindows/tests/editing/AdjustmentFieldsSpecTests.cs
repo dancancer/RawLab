@@ -105,7 +105,6 @@ public sealed class AdjustmentFieldsSpecTests
 
         JsonElement WinModel(string fid) => specById[fid].GetProperty("model").GetProperty("windows");
 
-        // Adjustments + ParameterSpec.All
         var adjustments = new Adjustments();
         var paramBindings = new (Parameter Param, string FieldId)[]
         {
@@ -129,7 +128,6 @@ public sealed class AdjustmentFieldsSpecTests
             Assert.Equal(m.GetProperty("default").GetDouble(), adjustments[param]);
         }
 
-        // PhotoEffectsSettings + PhotoEffectSpec.All
         var effects = new PhotoEffectsSettings();
         var effectBindings = new (PhotoEffectParameter Param, string FieldId)[]
         {
@@ -153,7 +151,6 @@ public sealed class AdjustmentFieldsSpecTests
         }
         Assert.Throws<ArgumentOutOfRangeException>(() => new PhotoEffectsSettings(VignetteMidpoint: -1).NativeConfig());
 
-        // ToneControlsSettings & AtmosphereSettings
         var tone = new ToneControlsSettings();
         Assert.Equal(WinModel("tone.black_point").GetProperty("default").GetDouble(), tone.BlackPoint);
         Assert.Equal(WinModel("tone.white_point").GetProperty("default").GetDouble(), tone.WhitePoint);
@@ -165,7 +162,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(WinModel("effects.dehaze").GetProperty("default").GetDouble(), atmosphere.Dehaze);
         Assert.Throws<ArgumentOutOfRangeException>(() => new AtmosphereSettings(Dehaze: -101).NativeConfig());
 
-        // GeometrySettings
         var geo = new GeometrySettings();
         Assert.Equal(WinModel("geometry.crop.x").GetProperty("default").GetDouble(), geo.CropX);
         Assert.Equal(WinModel("geometry.crop.y").GetProperty("default").GetDouble(), geo.CropY);
@@ -179,7 +175,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(WinModel("geometry.perspective.vertical").GetProperty("default").GetDouble(), geo.PerspectiveVertical);
         Assert.Throws<ArgumentOutOfRangeException>(() => new GeometrySettings(QuarterTurns: 4).NativeConfig());
 
-        // ColorGradingSettings, ToneCurveSettings, DenoiseSettings, HDRSettings + HDRRenditionSpec.All
         var grading = new ColorGradingSettings();
         Assert.True(grading.IsValid);
         Assert.False(new ColorGradingWheel(360, 0).IsValid);
@@ -217,7 +212,6 @@ public sealed class AdjustmentFieldsSpecTests
             Assert.Equal(m.GetProperty("max").GetDouble(), spec.Max);
         }
 
-        // v0.14.0 models & SubFields
         Assert.Equal(WinModel("effects.texture").GetProperty("default").GetDouble(), atmosphere.Texture);
         Assert.Throws<ArgumentOutOfRangeException>(() => new AtmosphereSettings(Texture: 101).NativeConfig());
 
@@ -272,8 +266,11 @@ public sealed class AdjustmentFieldsSpecTests
     [Trait("Category", "Model")]
     public void AnalogCopyPastePresetRoundTripSummaryAndValidation()
     {
+        Assert.Equal("Shadow-Retaining Mist", OpticalDiffusionSettings.Default.Family);
+        Assert.Equal("Light 1/4", OpticalDiffusionSettings.Default.Preset);
+
         var diff = new OpticalDiffusionSettings(
-            Enabled: true, Family: "Black Pro-Mist", Preset: "Quarter", Intensity: 1.25,
+            Enabled: true, Family: "Shadow-Retaining Mist", Preset: "Light 1/4", Intensity: 1.25,
             FocalMm: 50.0, EdgeMode: "repeated", EdgeGain: 1.15, HighlightBoostEv: 0.5,
             HighlightRecovery: new AnalogHighlightRecoverySettings(Enabled: true, Radius: 10.0, Saturation: 1.75, ClipStart: 1.0));
         var film = new FilmEmulsionSettings(
@@ -300,8 +297,16 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(film, FilmEmulsionSettings.FromJson(applied.Settings.FilmEmulsion));
 
         var summary = new AdjustmentSummary(decoded, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key, analogAvailable: true);
-        Assert.Equal("Black Pro-Mist · Quarter · 125%", summary.ValueText(AdjustmentField.OpticalDiffusion));
+        Assert.Equal("Shadow-Retaining Mist · Light 1/4 · 125%", summary.ValueText(AdjustmentField.OpticalDiffusion));
         Assert.Equal("Portra 400 · 35mm · 85%", summary.ValueText(AdjustmentField.FilmEmulsion));
+
+        var omittedDiffPayload = new AdjustmentPayload(
+            new AdjustmentSource("omitted.ARW", IsRaw: true, ProcessingVersion: 3),
+            new Dictionary<AdjustmentField, JsonElement> {
+                [AdjustmentField.OpticalDiffusion] = AdjustmentPayload.Value(new { enabled = true })
+            });
+        var omittedSummary = new AdjustmentSummary(omittedDiffPayload, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), key => key, analogAvailable: true);
+        Assert.Equal("Shadow-Retaining Mist · Light 1/4 · 100%", omittedSummary.ValueText(AdjustmentField.OpticalDiffusion));
 
         var clearPayload = new AdjustmentPayload(
             new AdjustmentSource("clear.ARW", IsRaw: true, ProcessingVersion: 3),
@@ -353,7 +358,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal("Portra 400", appliedFilm.Stock);
         Assert.False(appliedFilm.EffectiveGrain.Enabled);
 
-        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
         var disabledPayload = new AdjustmentPayload(source, new Dictionary<AdjustmentField, JsonElement> {
             [AdjustmentField.OpticalDiffusion] = AdjustmentPayload.Value(new { enabled = false }),
             [AdjustmentField.FilmEmulsion] = AdjustmentPayload.Value(new { enabled = false })
@@ -382,6 +386,30 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(OptDouble(json, "hdr_max"), actual.HdrMax);
         Assert.Equal(OptDouble(json, "hdr_default"), actual.HdrDefaultNumber);
         Assert.Equal(OptString(json, "hdr_scale_from_protocol"), actual.HdrScaleFromProtocol);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void V25SelfDescribingCapabilitiesAndDescriptorsMatchSingleSourceSpec()
+    {
+        var caps = AdjustmentFieldSpec.V25Capabilities;
+        Assert.Equal(25, caps.RecipeSchemaVersion);
+        Assert.Equal(1, caps.IpcProtocolVersion);
+        Assert.Equal(120, caps.TotalParameters);
+        Assert.Equal(117, caps.TransferableParameters);
+        Assert.Equal(3, caps.LocalOnlyParameters);
+        Assert.Equal(["user", "agent_mcp", "agent_cli", "agent_assistant"], caps.ProvenanceSources);
+
+        var exposure = Assert.IsType<AdjustmentParameterDescriptorV25>(caps.DescriptorForId("light.exposure"));
+        Assert.False(exposure.Readonly);
+        Assert.True(exposure.Transferable);
+        Assert.Equal("EV", exposure.WindowsUI.Unit);
+        Assert.Equal(-5.0, exposure.WindowsUI.Min);
+        Assert.Equal(5.0, exposure.WindowsUI.Max);
+        Assert.Equal(0.01, exposure.WindowsUI.Step);
+
+        var curve = Assert.IsType<AdjustmentParameterDescriptorV25>(caps.DescriptorForId("light.curve"));
+        Assert.Equal(0.001, curve.WindowsUI.SubSteps["coordinate"]);
     }
 
     private static void AssertProtocolRuntimeAcceptance(AdjustmentField field, JsonElement proto)

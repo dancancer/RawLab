@@ -1,4 +1,3 @@
-"""Independent display-domain noise-aware sharpening experiment, not a renderer."""
 
 import math
 
@@ -31,7 +30,6 @@ def ordinary_sharpen(image, amount):
 
 
 def equivalent_strength(response, target):
-    """Invert a measured monotonic response, never silently saturating a target."""
     values = np.asarray(response, dtype=np.float64)
     if (values.ndim != 2 or values.shape[1] != 2 or len(values) < 2 or
             not np.isfinite(values).all() or not math.isfinite(target) or target < 0 or
@@ -63,12 +61,10 @@ def noise_aware_sharpen(image, amount):
                    "candidate": CANDIDATE_ID, "strength_semantics": STRENGTH_SEMANTICS}
     if amount == 0:
         return image.copy(), {**diagnostics, "enabled": False}
-    # 色调/LUT 可产生显示范围外的值；先确定 SDR 基线，避免不可行的共同增量区间。
     image = np.clip(image, 0, 1)
     height, width = image.shape[:2]
     luminance = luma(image)
     residual = luminance - cv2.blur(luminance, (3, 3), borderType=cv2.BORDER_REPLICATE)
-    # 估计的是当前显示域残差，不复用 RAW 线性域的 a/b，也不读取干净参考。
     tile = 64
     sigma = np.empty(((height + tile - 1) // tile, (width + tile - 1) // tile), dtype=np.float32)
     for row, y in enumerate(range(0, height, tile)):
@@ -82,7 +78,6 @@ def noise_aware_sharpen(image, amount):
     kernel = np.ones((3, 3), dtype=np.uint8)
     lower = cv2.erode(image, kernel, borderType=cv2.BORDER_REPLICATE)
     upper = cv2.dilate(image, kernel, borderType=cv2.BORDER_REPLICATE)
-    # 限制共同亮度增量，而非逐通道裁剪，避免局部边界把亮度锐化变成色度变化。
     lower_delta = np.max(np.maximum(lower, 0) - image, axis=2)
     upper_delta = np.min(np.minimum(upper, 1) - image, axis=2)
     gx = cv2.Sobel(luminance, cv2.CV_32F, 1, 0, ksize=3, scale=.125, borderType=cv2.BORDER_REPLICATE)
@@ -97,7 +92,6 @@ def noise_aware_sharpen(image, amount):
     peak = cv2.dilate(magnitude, np.ones((9, 9), np.uint8), borderType=cv2.BORDER_REPLICATE)
     core = np.clip((magnitude / np.maximum(peak, 1e-12) - .2) / .2, 0, 1)
     core = core * core * (3 - 2 * core) * (coherence > .75)
-    # 通道裁切会把共同增量变成单向移动；保持这些邻域的 SDR 基线，不尝试重建。
     in_gamut = np.all((image > 0) & (image < 1), axis=2).astype(np.uint8)
     core *= cv2.erode(in_gamut, kernel, borderType=cv2.BORDER_REPLICATE)
     requested *= core
@@ -112,21 +106,17 @@ def noise_aware_sharpen(image, amount):
     coherent = edge & (before > 2 * sigma_map) & (after > 2 * sigma_map)
     left, right, up, down = _neighbors(addition)
     previous_delta, following_delta = np.where(horizontal, left, up), np.where(horizontal, right, down)
-    # 强边缘允许使用相邻像素已有的移动空间，但不能跨过其结果形成反向梯度。
     floor = np.minimum(direction * previous_delta - before, 0)
     ceiling = np.maximum(direction * following_delta + after, 0)
     relaxed = direction * np.minimum(np.maximum(direction * requested, floor), ceiling)
     addition = np.where(coherent, relaxed, addition)
     gamut_low, gamut_high = -image.min(axis=2), 1 - image.max(axis=2)
     addition = np.minimum(np.maximum(addition, gamut_low), gamut_high)
-    # 弱斜率尾部只容许一个显示量化级的移动；强边缘仍保留完整增益空间。
     addition = np.where(magnitude < .75 * peak, np.clip(addition, -1 / 255, 1 / 255), addition)
     step_peak = cv2.dilate(np.maximum(np.abs(before), np.abs(after)),
                           np.ones((9, 9), np.uint8), borderType=cv2.BORDER_REPLICATE)
-    # 保护峰值附近的斜率；肩部仍须能变平，否则会反过来限制中心锐化。
     before_floor = np.where(before >= .9 * step_peak, 0, np.maximum(before, 0))
     after_floor = np.where(after >= .9 * step_peak, 0, np.maximum(after, 0))
-    # 只收回会新增反向梯度的增量；不为了满足邻点而强迫原图产生新的移动。
     for _ in range(2):
         left, right, up, down = _neighbors(addition)
         previous_delta, following_delta = np.where(horizontal, left, up), np.where(horizontal, right, down)

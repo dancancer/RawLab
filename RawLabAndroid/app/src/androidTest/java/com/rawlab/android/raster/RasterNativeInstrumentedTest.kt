@@ -227,8 +227,6 @@ class RasterNativeInstrumentedTest {
                 processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
             }
             NativeProcessor(NativeProcessor.FORCE).use { processor ->
-                // Default raster input is admitted on GLES 3.1 GPU; on devices/emulators without
-                // GLES compute support it still surfaces UNSUPPORTED_FORCE_GPU rather than CPU.
                 try {
                     val forced = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
                     assertEquals(2, forced.backend)
@@ -240,8 +238,6 @@ class RasterNativeInstrumentedTest {
                     assertEquals(AppStrings.text(R.string.force_gpu_unsupported), error.message)
                 }
 
-                // Active geometry on raster is admitted on GLES 3.1 GPU within resident limits;
-                // without GLES compute support it surfaces UNSUPPORTED_FORCE_GPU rather than CPU.
                 val geometrySettings = EditSettings(geometry = GeometrySettings(straightenDegrees = 3.5f))
                 val geometryCpu = NativeProcessor(NativeProcessor.CPU).use { cpuProc ->
                     cpuProc.preview(input, null, geometrySettings, 1600, false, PhotoInputKind.RASTER)
@@ -257,8 +253,6 @@ class RasterNativeInstrumentedTest {
                     assertEquals(AppStrings.text(R.string.force_gpu_unsupported), error.message)
                 }
 
-                // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound
-                // and remains strictly rejected under Force GPU on all devices.
                 val steepCurveSettings = geometrySettings.copy(
                     curve = ToneCurveSettings(
                         mode = ToneCurveMode.CUSTOM,

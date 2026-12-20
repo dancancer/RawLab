@@ -1,0 +1,420 @@
+#include "sony2fuji/color_converter.h"
+#include "domain/color/photo_log_math.h"
+#include "base/parallel_pixels.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <iostream>
+#include <limits>
+#include <vector>
+
+namespace sony2fuji {
+
+RGB ColorConverter::convert(const RGB& input, ColorSpace from, ColorSpace to) const {
+    if (from == to) {
+        return input;
+    }
+
+    Matrix3x3 matrix = getConversionMatrix(from, to);
+    return applyMatrix(input, matrix);
+}
+
+ErrorCode ColorConverter::convertImage(ImageData& image, ColorSpace from, ColorSpace to) const {
+    if (image.pixels.empty()) {
+        return ErrorCode::ProcessingError;
+    }
+
+    if (from == to) {
+        return ErrorCode::Success;
+    }
+
+    Matrix3x3 matrix = getConversionMatrix(from, to);
+
+    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            image.pixels[i] = applyMatrix(image.pixels[i], matrix);
+        }
+    });
+
+    return ErrorCode::Success;
+}
+
+ErrorCode ColorConverter::convertImage(
+    ImageData& image,
+    const Matrix3x3& fromToXYZ,
+    ColorSpace fromWhitePoint,
+    ColorSpace to
+) const {
+    if (image.pixels.empty()) {
+        return ErrorCode::ProcessingError;
+    }
+
+    Matrix3x3 matrix = getConversionMatrix(fromToXYZ, fromWhitePoint, to);
+
+    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            image.pixels[i] = applyMatrix(image.pixels[i], matrix);
+        }
+    });
+
+    return ErrorCode::Success;
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getConversionMatrix(ColorSpace from, ColorSpace to) {
+    Matrix3x3 fromToXYZ;
+    Matrix3x3 xyzToTarget;
+    Matrix3x3 adaptation;
+
+    switch (from) {
+        case ColorSpace::SonyNative:
+            fromToXYZ = getSonyNativeToXYZ();
+            break;
+        case ColorSpace::FujiFilm_FGamut:
+            fromToXYZ = getFGamutToXYZ();
+            break;
+        case ColorSpace::ACES2065_1:
+            fromToXYZ = getACES2065ToXYZ();
+            break;
+        case ColorSpace::ACEScg:
+            fromToXYZ = getACEScgToXYZ();
+            break;
+        case ColorSpace::BT709:
+            fromToXYZ = getBT709ToXYZ();
+            break;
+        case ColorSpace::ProPhotoRGB:
+            fromToXYZ = getProPhotoToXYZ();
+            break;
+        case ColorSpace::AdobeRGB:
+            fromToXYZ = getAdobeRGBToXYZ();
+            break;
+        case ColorSpace::sRGB:
+            fromToXYZ = getSRGBToXYZ();
+            break;
+        case ColorSpace::DisplayP3:
+            fromToXYZ = getDisplayP3ToXYZ();
+            break;
+    }
+
+    xyzToTarget = getXYZToColorSpace(to);
+    adaptation = getChromaticAdaptationMatrix(from, to);
+
+    return multiplyMatrices(xyzToTarget, multiplyMatrices(adaptation, fromToXYZ));
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getConversionMatrix(
+    const Matrix3x3& fromToXYZ,
+    ColorSpace fromWhitePoint,
+    ColorSpace to
+) {
+    Matrix3x3 xyzToTarget = getXYZToColorSpace(to);
+    Matrix3x3 adaptation = getChromaticAdaptationMatrix(fromWhitePoint, to);
+
+    return multiplyMatrices(xyzToTarget, multiplyMatrices(adaptation, fromToXYZ));
+}
+
+RGB ColorConverter::applyMatrix(const RGB& rgb, const Matrix3x3& matrix) {
+    float r = matrix[0][0] * rgb.r + matrix[0][1] * rgb.g + matrix[0][2] * rgb.b;
+    float g = matrix[1][0] * rgb.r + matrix[1][1] * rgb.g + matrix[1][2] * rgb.b;
+    float b = matrix[2][0] * rgb.r + matrix[2][1] * rgb.g + matrix[2][2] * rgb.b;
+
+    return RGB(r, g, b);
+}
+
+ColorConverter::Matrix3x3 ColorConverter::multiplyMatrices(const Matrix3x3& a, const Matrix3x3& b) {
+    Matrix3x3 result;
+
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            result[i][j] = 0;
+            for (int k = 0; k < 3; ++k) {
+                result[i][j] += a[i][k] * b[k][j];
+            }
+        }
+    }
+
+    return result;
+}
+
+ColorConverter::Matrix3x3 ColorConverter::invertMatrix(const Matrix3x3& m) {
+    Matrix3x3 inv;
+
+    float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+              - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+              + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+
+    if (std::abs(det) < 1e-10) {
+        throw std::runtime_error("矩阵不可逆");
+    }
+
+    float invDet = 1.0f / det;
+
+    inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * invDet;
+    inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * invDet;
+    inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * invDet;
+
+    inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) * invDet;
+    inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * invDet;
+    inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * invDet;
+
+    inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * invDet;
+    inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * invDet;
+    inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * invDet;
+
+    return inv;
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getSonyNativeToXYZ() {
+    throw std::invalid_argument("Camera-native RGB requires an explicit camera matrix");
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getFGamutToXYZ() {
+    return Matrix3x3{{
+        {0.6369580f, 0.1446169f, 0.1688810f},
+        {0.2627002f, 0.6779981f, 0.0593017f},
+        {0.0000000f, 0.0280727f, 1.0609851f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getACES2065ToXYZ() {
+    return Matrix3x3{{
+        {0.9525524f, 0.0000000f, 0.0000937f},
+        {0.3439664f, 0.7281661f, -0.0721325f},
+        {0.0000000f, 0.0000000f, 1.0088252f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getACEScgToXYZ() {
+    return Matrix3x3{{
+        {0.6624542f, 0.1340042f, 0.1561877f},
+        {0.2722287f, 0.6740818f, 0.0536895f},
+        {-0.0055746f, 0.0040607f, 1.0103391f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getBT709ToXYZ() {
+    return Matrix3x3{{
+        {0.4124564f, 0.3575761f, 0.1804375f},
+        {0.2126729f, 0.7151522f, 0.0721750f},
+        {0.0193339f, 0.1191920f, 0.9503041f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getProPhotoToXYZ() {
+    return Matrix3x3{{
+        {0.7976749f, 0.1351917f, 0.0313534f},
+        {0.2880402f, 0.7118741f, 0.0000857f},
+        {0.0000000f, 0.0000000f, 0.8252100f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getAdobeRGBToXYZ() {
+    return Matrix3x3{{
+        {0.5767309f, 0.1855540f, 0.1881852f},
+        {0.2973769f, 0.6273491f, 0.0752741f},
+        {0.0270343f, 0.0706872f, 0.9911085f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getSRGBToXYZ() {
+    return Matrix3x3{{
+        {0.4124564f, 0.3575761f, 0.1804375f},
+        {0.2126729f, 0.7151522f, 0.0721750f},
+        {0.0193339f, 0.1191920f, 0.9503041f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getDisplayP3ToXYZ() {
+    return Matrix3x3{{
+        {0.4865688f, 0.2656727f, 0.1982285f},
+        {0.2289736f, 0.6917516f, 0.0792748f},
+        {0.0000000f, 0.0451142f, 1.0437158f}
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getXYZToColorSpace(ColorSpace cs) {
+    Matrix3x3 toXYZ;
+
+    switch (cs) {
+        case ColorSpace::SonyNative:
+            toXYZ = getSonyNativeToXYZ();
+            break;
+        case ColorSpace::FujiFilm_FGamut:
+            toXYZ = getFGamutToXYZ();
+            break;
+        case ColorSpace::ACES2065_1:
+            toXYZ = getACES2065ToXYZ();
+            break;
+        case ColorSpace::ACEScg:
+            toXYZ = getACEScgToXYZ();
+            break;
+        case ColorSpace::BT709:
+            toXYZ = getBT709ToXYZ();
+            break;
+        case ColorSpace::ProPhotoRGB:
+            toXYZ = getProPhotoToXYZ();
+            break;
+        case ColorSpace::AdobeRGB:
+            toXYZ = getAdobeRGBToXYZ();
+            break;
+        case ColorSpace::sRGB:
+            toXYZ = getSRGBToXYZ();
+            break;
+        case ColorSpace::DisplayP3:
+            toXYZ = getDisplayP3ToXYZ();
+            break;
+    }
+
+    return invertMatrix(toXYZ);
+}
+
+ColorConverter::Matrix3x3 ColorConverter::identityMatrix() {
+    return Matrix3x3{{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+}
+
+ColorConverter::XYZ ColorConverter::getWhitePointXYZ(ColorSpace cs) {
+    constexpr XYZ kD65{{0.95047f, 1.00000f, 1.08883f}};
+    constexpr XYZ kD50{{0.96422f, 1.00000f, 0.82521f}};
+    constexpr XYZ kAcesD60{{0.9520f, 1.0000f, 1.0080f}};
+    switch (cs) {
+        case ColorSpace::ACEScg:
+        case ColorSpace::ACES2065_1:
+            return kAcesD60;
+        case ColorSpace::ProPhotoRGB:
+            return kD50;
+        case ColorSpace::SonyNative:
+        case ColorSpace::FujiFilm_FGamut:
+        case ColorSpace::BT709:
+        case ColorSpace::AdobeRGB:
+        case ColorSpace::sRGB:
+        case ColorSpace::DisplayP3:
+            return kD65;
+    }
+    return kD65;
+}
+
+ColorConverter::XYZ ColorConverter::multiplyXYZ(const Matrix3x3& matrix, const XYZ& value) {
+    return XYZ{{
+        matrix[0][0] * value[0] + matrix[0][1] * value[1] + matrix[0][2] * value[2],
+        matrix[1][0] * value[0] + matrix[1][1] * value[1] + matrix[1][2] * value[2],
+        matrix[2][0] * value[0] + matrix[2][1] * value[1] + matrix[2][2] * value[2]
+    }};
+}
+
+ColorConverter::Matrix3x3 ColorConverter::getChromaticAdaptationMatrix(
+    ColorSpace fromWhitePoint,
+    ColorSpace toWhitePoint
+) {
+    if (fromWhitePoint == toWhitePoint) {
+        return identityMatrix();
+    }
+
+    const Matrix3x3 bradford = Matrix3x3{{
+        {0.8951f, 0.2664f, -0.1614f},
+        {-0.7502f, 1.7135f, 0.0367f},
+        {0.0389f, -0.0685f, 1.0296f}
+    }};
+    Matrix3x3 bradfordInv = invertMatrix(bradford);
+
+    XYZ src = getWhitePointXYZ(fromWhitePoint);
+    XYZ dst = getWhitePointXYZ(toWhitePoint);
+    XYZ srcCone = multiplyXYZ(bradford, src);
+    XYZ dstCone = multiplyXYZ(bradford, dst);
+
+    Matrix3x3 scale = Matrix3x3{{
+        {dstCone[0] / srcCone[0], 0.0f, 0.0f},
+        {0.0f, dstCone[1] / srcCone[1], 0.0f},
+        {0.0f, 0.0f, dstCone[2] / srcCone[2]}
+    }};
+
+    return multiplyMatrices(bradfordInv, multiplyMatrices(scale, bradford));
+}
+
+float GammaConverter::applyGamma(float linear, float gamma) {
+    if (linear <= 0.0f) return 0.0f;
+    return std::pow(linear, 1.0f / gamma);
+}
+
+float GammaConverter::removeGamma(float encoded, float gamma) {
+    if (encoded <= 0.0f) return 0.0f;
+    return std::pow(encoded, gamma);
+}
+
+float GammaConverter::applySRGBGamma(float linear) {
+    if (linear <= 0.0031308f) {
+        return 12.92f * linear;
+    } else {
+        return 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+    }
+}
+
+float GammaConverter::removeSRGBGamma(float encoded) {
+    if (encoded <= 0.04045f) {
+        return encoded / 12.92f;
+    } else {
+        return std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+    }
+}
+
+float GammaConverter::applyFLog2(float linear) {
+    return detail::flog2(linear);
+}
+
+RGB GammaConverter::applyFLog2ToRGB(const RGB& rgb) {
+    return RGB(
+        applyFLog2(rgb.r),
+        applyFLog2(rgb.g),
+        applyFLog2(rgb.b)
+    );
+}
+
+GammaConverter::FLog2Diagnostics GammaConverter::applyFLog2ToImage(
+    ImageData& image,
+    const FLog2Options& options
+) {
+    FLog2Diagnostics result;
+    if (!options.enableDiagnostics) {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                image.pixels[i] = applyFLog2ToRGB(image.pixels[i]);
+            }
+        });
+        return result;
+    }
+    if (image.pixels.empty()) return result;
+    result.min_linear = std::numeric_limits<float>::max();
+    result.max_linear = std::numeric_limits<float>::lowest();
+    for (size_t i = 0; i < image.pixels.size(); ++i) {
+        if (i % 4096 == 0) checkProcessingCancellation();
+        auto& pixel = image.pixels[i];
+        float low = std::min({pixel.r, pixel.g, pixel.b});
+        float high = std::max({pixel.r, pixel.g, pixel.b});
+        result.min_linear = std::min(result.min_linear, low);
+        result.max_linear = std::max(result.max_linear, high);
+        result.negative_pixels += low < 0;
+        result.over_pixels += high > 1;
+        pixel = applyFLog2ToRGB(pixel);
+    }
+    return result;
+}
+
+RGB GammaConverter::applyGammaToRGB(const RGB& rgb, float gamma) {
+    return RGB(
+        applyGamma(rgb.r, gamma),
+        applyGamma(rgb.g, gamma),
+        applyGamma(rgb.b, gamma)
+    );
+}
+
+RGB GammaConverter::removeGammaFromRGB(const RGB& rgb, float gamma) {
+    return RGB(
+        removeGamma(rgb.r, gamma),
+        removeGamma(rgb.g, gamma),
+        removeGamma(rgb.b, gamma)
+    );
+}
+
+}

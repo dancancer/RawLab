@@ -33,7 +33,6 @@ def inputs(case):
         mosaic = np.asarray(raw.raw_image_visible)
         pattern = raw.raw_pattern
         red_y, red_x = np.argwhere(pattern == 0)[0]
-        # 偶数起点加相位偏移，取同一个 RGGB 上下文给两个后端。
         top = max(0, (mosaic.shape[0] // 2 - 640) // 2 * 2) + int(red_y)
         left = max(0, (mosaic.shape[1] // 2 - 640) // 2 * 2) + int(red_x)
         crop = mosaic[top:top+1280, left:left+1280].astype(np.float32)

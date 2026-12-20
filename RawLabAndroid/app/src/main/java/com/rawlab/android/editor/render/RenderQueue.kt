@@ -8,7 +8,6 @@ internal class RenderQueue<T, R>(
     private val release: () -> Unit,
     private val discard: (R) -> Unit = {},
     private val discardPending: (T) -> Unit = {},
-    /** 「取消类」判据：代次失效时仅这类结果可吞；其余失败（如 BatchPublicationUncertain）仍须上抛。 */
     private val isCancellation: (Throwable) -> Boolean = { isExportCancellation(it) },
     private val canFinishInFlight: (T, T) -> Boolean = { _, _ -> false },
 ) : AutoCloseable {
@@ -39,7 +38,6 @@ internal class RenderQueue<T, R>(
         revision
     }
 
-    /** 失效旧帧而不启动新渲染；已提交的新设置可以等待编辑页恢复。 */
     fun invalidate(): Long = synchronized(lock) {
         check(!closed)
         revision += 1
@@ -61,20 +59,15 @@ internal class RenderQueue<T, R>(
             val result = runCatching { render(task.value, task.cancellation) }
             val accepted = synchronized(lock) {
                 active = null
-                // 连续预览只保留一个最新 pending，但允许兼容的在途帧先交付像素。
-                // 取消已锁存的帧不能因后来的兼容请求而重新有效。
                 val progress = result.isSuccess && !task.cancellation.isCancelled &&
                     pending?.let { canFinishInFlight(task.value, it.value) } == true
                 if (!closed && (task.revision == revision || progress)) { publish(task.revision, result); true } else false
             }
-            // Q12（不确定≠取消）：代次失效只吞「取消类」结果；取消类之外的失败（如发布结果不确定，
-            // 文件可能已落盘）仍以旧代次上抛，由消费方上屏并保留清理入口。close 路径消费者正在拆除，维持吞弃。
             if (!accepted) result.fold({ discard(it) },
                 { error -> if (!closed && !isCancellation(error)) publish(task.revision, result) })
         }
     }
 
-    /** 生命周期操作与渲染串行，但不能像预览请求一样被合并丢弃。 */
     fun performAfterPending(work: () -> Unit) = synchronized(lock) {
         check(!closed)
         worker.execute(work)

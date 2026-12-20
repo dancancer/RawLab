@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise RawLabAndroid/scripts/smoke-release-apk.sh with stubbed Android CLI tools."""
 
 from __future__ import annotations
 

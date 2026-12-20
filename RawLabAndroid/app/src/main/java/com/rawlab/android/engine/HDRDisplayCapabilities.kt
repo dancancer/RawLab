@@ -69,7 +69,6 @@ private class AndroidHDRWindowHost(private val window: Window) : HDRWindowHost {
     }
 }
 
-/** Runtime gate for the FP16/scRGB display path; every failure is an explicit SDR fallback. */
 internal class HDRDisplayController internal constructor(private val host: HDRWindowHost) : AutoCloseable {
     constructor(window: Window) : this(AndroidHDRWindowHost(window))
 

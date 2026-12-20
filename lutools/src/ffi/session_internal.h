@@ -2,8 +2,8 @@
 
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "ffi/hdr_session.h"
-#include "core/pipeline.h"
-#include "core/pixel_buffer.h"
+#include "pipeline/sdr/pipeline.h"
+#include "base/pixel_buffer.h"
 #include <memory>
 
 namespace sony2fuji::hdr { struct RoiSessionCache; }

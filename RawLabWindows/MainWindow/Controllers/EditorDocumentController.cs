@@ -28,6 +28,9 @@ internal sealed class EditorDocumentController : IDisposable
     private OutputSharpening exportOutputSharpening = OutputSharpening.Off;
     private TiffCompression exportTiffCompression = TiffCompression.Deflate;
     private ExportColorSpace exportColorSpace = ExportColorSpace.Srgb;
+    private ExportPreferenceStore exportPreferenceStore;
+    private bool exportIncludeLocation, exportIncludeSerialNumbers;
+    private int exportJpegQuality = ExportJpegQuality.Default;
     private string? lastExportedPath;
     private PhotoInfo? photoInfo;
     private PhotoInfoMode photoInfoMode;
@@ -64,6 +67,11 @@ internal sealed class EditorDocumentController : IDisposable
         this.persistence = new EditorPersistenceCoordinator(editStore, storeFactory, scheduleUi);
         this.batchJournal = batchJournal ?? new BatchJournal(this.appPaths.BatchDirectory);
         this.diagnosticSession = diagnosticSession ?? new DiagnosticSessionStore(this.appPaths.DiagnosticsDirectory);
+        this.exportPreferenceStore = new ExportPreferenceStore(this.appPaths.ExportPreferencesPath);
+        var privacyPreferences = this.exportPreferenceStore.Read();
+        this.exportIncludeLocation = privacyPreferences.IncludeLocation;
+        this.exportIncludeSerialNumbers = privacyPreferences.IncludeSerialNumbers;
+        this.exportJpegQuality = ExportJpegQuality.Clamp(privacyPreferences.JpegQuality);
     }
 
     internal AppPaths Paths { get => appPaths; set => appPaths = value; }
@@ -92,13 +100,43 @@ internal sealed class EditorDocumentController : IDisposable
     internal bool ExactReady { get => exactReady; set => exactReady = value; }
     internal bool RenderFailed { get => renderFailed; set => renderFailed = value; }
     internal bool AutoExposing { get => autoExposing; set => autoExposing = value; }
-    // The modeless batch owns its lifetime; foreground completion must not clear it.
     internal bool Exporting => foregroundBusy || batchWindow?.Busy == true;
 
     internal int? ExportLongEdge { get => exportLongEdge; set => exportLongEdge = value; }
     internal OutputSharpening ExportOutputSharpening { get => exportOutputSharpening; set => exportOutputSharpening = value; }
     internal TiffCompression ExportTiffCompression { get => exportTiffCompression; set => exportTiffCompression = value; }
     internal ExportColorSpace ExportColorSpace { get => exportColorSpace; set => exportColorSpace = value; }
+    internal bool ExportIncludeLocation
+    {
+        get => exportIncludeLocation;
+        set
+        {
+            if (exportIncludeLocation == value) return;
+            exportIncludeLocation = value;
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
+        }
+    }
+    internal bool ExportIncludeSerialNumbers
+    {
+        get => exportIncludeSerialNumbers;
+        set
+        {
+            if (exportIncludeSerialNumbers == value) return;
+            exportIncludeSerialNumbers = value;
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
+        }
+    }
+    internal int ExportJpegQualityValue
+    {
+        get => exportJpegQuality;
+        set
+        {
+            var clamped = ExportJpegQuality.Clamp(value);
+            if (exportJpegQuality == clamped) return;
+            exportJpegQuality = clamped;
+            exportPreferenceStore.Write(new ExportPrivacyPreferences(exportIncludeLocation, exportIncludeSerialNumbers, exportJpegQuality));
+        }
+    }
     internal string? LastExportedPath { get => lastExportedPath; set => lastExportedPath = value; }
     internal PhotoInfo? PhotoInfo { get => photoInfo; set => photoInfo = value; }
     internal PhotoInfoMode PhotoInfoMode { get => photoInfoMode; set => photoInfoMode = value; }
@@ -320,7 +358,6 @@ internal sealed class EditorDocumentController : IDisposable
             onDeferredReloadReady);
     }
 
-    // 重置全部调整经确认后显式清除该照片的处理迁移回执；随后撤销只恢复调整参数，不恢复已清除的迁移回执（回退仍保持已过期）。
     internal AdjustmentOutcome CommitResetEdit(
         AdjustmentSnapshot snapshot,
         Func<OriginalIdentity> getOrReadViewSource,
@@ -389,8 +426,6 @@ internal sealed class EditorDocumentController : IDisposable
         try
         {
             nextRecord = activeStore.ReadState(input);
-            // New HDR sources start in HDR mode; an existing snapshot without HDR
-            // remains the legacy SDR record by construction.
             nextSettings = nextRecord.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(input);
             if (nextRecord.Edit != null && nextSettings.IsHDREditing)
             {
@@ -630,8 +665,6 @@ internal sealed class EditorDocumentController : IDisposable
         try
         {
             var currentSettings = settings.Capture();
-            // Native WB metadata may hydrate AsShot after the old frame is displayed;
-            // it is not a user edit and is intentionally excluded from this guard.
             currentSettings = currentSettings with { AsShotTemperature = expectedSettings.AsShotTemperature, AsShotTint = expectedSettings.AsShotTint };
             if (!currentSettings.SameAs(expectedSettings)) return false;
         }
@@ -759,6 +792,10 @@ internal sealed class EditorDocumentController : IDisposable
         persistence.RebindStore(new EditStore(editDirectory ?? isolatedPaths.EditsDirectory));
         batchJournal = new BatchJournal(isolatedPaths.BatchDirectory);
         diagnosticSession = new DiagnosticSessionStore(isolatedPaths.DiagnosticsDirectory);
+        exportPreferenceStore = new ExportPreferenceStore(isolatedPaths.ExportPreferencesPath);
+        var privacyPreferences = exportPreferenceStore.Read();
+        exportIncludeLocation = privacyPreferences.IncludeLocation;
+        exportIncludeSerialNumbers = privacyPreferences.IncludeSerialNumbers;
     }
 
     public void Dispose()

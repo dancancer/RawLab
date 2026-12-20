@@ -58,8 +58,6 @@ class JpegMetadataInstrumentedTest {
     @Test fun customMatrixRgbIccAndCoexistingPngCicpDecodeCleanly() {
         val root = testRoot(InstrumentationRegistry.getInstrumentation().targetContext, "custom-icc-png")
         try {
-            // Custom bounded matrix-TRC RGB ICC profile (custom primaries not matching Android ColorSpace.Named,
-            // so Android names the decoded ColorSpace.Rgb "Unknown").
             val customSpace = android.graphics.ColorSpace.Rgb(
                 "CustomCameraRGB",
                 floatArrayOf(0.66f, 0.32f, 0.25f, 0.68f, 0.15f, 0.07f),
@@ -75,7 +73,6 @@ class JpegMetadataInstrumentedTest {
                 assertEquals(4, decoded.width)
                 assertEquals(3, decoded.height)
             }
-            // Add coexisting Display P3 cICP chunk alongside the PNG's iCCP profile (macOS/iOS/Photoshop pattern).
             val bytes = customPng.readBytes()
             val withCicp = bytes.copyOfRange(0, 33) +
                 makePngChunk("cICP", byteArrayOf(12, 13, 0, 1)) +

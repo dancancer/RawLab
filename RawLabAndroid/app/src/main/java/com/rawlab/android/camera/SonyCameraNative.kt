@@ -257,7 +257,6 @@ internal object SonyCameraNative {
 
     @JvmStatic
     fun encodeNumericPropertyTable(entries: List<LongArray>): ByteArray {
-        // Each entry is [code, writable(0/1), enabled, numberValue].
         val buf = ByteBuffer.allocate(8 + entries.size * 23).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(entries.size.toLong())
         for (e in entries) {

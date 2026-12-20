@@ -1,7 +1,7 @@
-#include "core/wavelet_denoise.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
+#include "domain/effects/wavelet_denoise.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
 #include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -60,7 +60,6 @@ float maxAbsDiff(const ImageData& a, const ImageData& b) {
 }
 
 void testMultiTileSeamParityAndCacheReuse() {
-    // 1089x577 exercises 2x2 outer tiles (>512px centerSize) with odd dimensions.
     const ImageData src = makeNoisyFixture(1089, 577, 20261204);
     const sony2fuji::WaveletDenoiseOptions opts1{true, 35.0f, 65.0f, 80.0f, sony2fuji::ProcessingVersion::C5V2};
     const sony2fuji::WaveletDenoiseOptions opts2{true, 70.0f, 25.0f, 40.0f, sony2fuji::ProcessingVersion::C5V2};
@@ -90,7 +89,6 @@ void testMultiTileSeamParityAndCacheReuse() {
     require(diff1 < 2e-6f, "GPU C5 multi-tile cold parity < 2e-6 NORM_INF");
     require(diff2 < 2e-6f, "GPU C5 multi-tile warm parity < 2e-6 NORM_INF");
 
-    // Verify cache handoff GPU -> CPU Off reuses analysis cleanly.
     ImageData offAfterGpu = src;
     sony2fuji::WaveletDenoiseDiagnostics dOff{};
     require(sony2fuji::applyWaveletDenoise(offAfterGpu, opts2, &dOff, sony2fuji::GpuMode::Off, &cache, "multi-tile-c5") ==
@@ -224,7 +222,7 @@ void testMetalArchiveCache() {
 }
 #endif
 
-} // namespace
+}
 
 int main() {
     try {

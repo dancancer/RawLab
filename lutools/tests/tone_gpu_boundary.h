@@ -1,7 +1,7 @@
 #pragma once
 
-#include "gpu/photo_gpu.h"
-#include "core/photo_rendering.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "domain/color/photo_rendering.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -46,4 +46,4 @@ bool toneGpuBoundary(Render render) {
     std::cout<<"Tone endpoint/vibrance CPU/GPU float max="<<maximum<<'\n';
     return maximum<=5e-5f;
 }
-} // namespace rawlabtest
+}

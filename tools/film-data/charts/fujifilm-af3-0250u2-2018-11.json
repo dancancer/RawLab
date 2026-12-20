@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "doc_id": "fujifilm-af3-0250u2-2018-11",
+  "materials": {
+    "fujifilm-crystal-archive": {
+      "manufacturer": "FUJIFILM",
+      "product": "FUJICOLOR CRYSTAL ARCHIVE Paper Type CA",
+      "type": "paper",
+      "density_type": "Status A"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "fujifilm-af3-0250u2-2018-11-spectral-dye-density",
+      "material_id": "fujifilm-crystal-archive",
+      "page": 3,
+      "kind": "spectral_dye_density",
+      "title": "Spectral Dye Density Curves",
+      "bitmap": {
+        "image": "Image45",
+        "approx_frame_px": [54, 65, 675, 449],
+        "grid_mode": "full",
+        "curve_mode": "color",
+        "mask_boxes": [
+          {"box": [415, 70, 535, 96], "reason": "Process: CP48S text inside top frame"},
+          {"box": [105, 165, 165, 195], "reason": "Yellow label inside frame"},
+          {"box": [285, 165, 350, 195], "reason": "Magenta label inside frame"},
+          {"box": [455, 165, 510, 195], "reason": "Cyan label inside frame"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [400.0, 750.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0250U2 axis labels are rasterized inside JPEG image Image45"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "Spectral reflection density",
+        "scale": "linear",
+        "range": [0.0, 1.2],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0250U2 axis labels are rasterized inside JPEG image Image45"
+        }
+      },
+      "curves": [
+        {"label": "yellow_dye", "printed_label": "Yellow", "match": {"rgb": [249, 250, 25], "color_tol": 75}},
+        {"label": "magenta_dye", "printed_label": "Magenta", "match": {"rgb": [232, 12, 224], "color_tol": 75}},
+        {"label": "cyan_dye", "printed_label": "Cyan", "match": {"rgb": [20, 245, 245], "color_tol": 75}}
+      ],
+      "conditions": {
+        "printed": "Process: CP48S",
+        "process": "CP48S"
+      }
+    },
+    {
+      "chart_id": "fujifilm-af3-0250u2-2018-11-spectral-sensitivity",
+      "material_id": "fujifilm-crystal-archive",
+      "page": 3,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity Curves",
+      "bitmap": {
+        "image": "Image46",
+        "approx_frame_px": [64, 69, 651, 434],
+        "grid_mode": "full",
+        "curve_mode": "color",
+        "mask_boxes": [
+          {"box": [420, 72, 645, 125], "reason": "Densitometry/Density annotation block inside top-right frame"}
+        ]
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [400.0, 750.0],
+        "ticks": [400.0, 500.0, 600.0, 700.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0250U2 axis labels are rasterized inside JPEG image Image46"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative sensitivity",
+        "scale": "linear",
+        "range": [0.0, 1.2],
+        "ticks": [0.0, 0.5, 1.0],
+        "edge_ticks": [true, false],
+        "label_check": {
+          "enabled": false,
+          "reason": "Fujifilm AF3-0250U2 axis labels are rasterized inside JPEG image Image46"
+        }
+      },
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Blue Sensitive Layer", "match": {"rgb": [20, 15, 185], "color_tol": 80}},
+        {"label": "magenta_forming_layer", "printed_label": "Green Sensitive Layer", "match": {"rgb": [40, 200, 45], "color_tol": 80}},
+        {"label": "cyan_forming_layer", "printed_label": "Red Sensitive Layer", "match": {"rgb": [196, 28, 33], "color_tol": 80}}
+      ],
+      "conditions": {
+        "printed": "Densitometry : Status A  Density : 1.0 above Dmin",
+        "densitometry": "Status A",
+        "criterion_density": "1.0 above Dmin"
+      }
+    }
+  ],
+  "notes": "AF3-0250U2 publishes Spectral Dye Density and Spectral Sensitivity only; no characteristic curve is present in any Fujifilm Crystal Archive datasheet (deferred to A1 inferred_rules per approved A0c plan)."
+}

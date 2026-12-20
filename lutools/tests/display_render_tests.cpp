@@ -64,8 +64,6 @@ int main() {
         passed = false;
     }
     sony2fuji_release_buffer(&output);
-    // These 16-bit grays (0x27b0 = 39.53, 0x28a0 = 40.47) both round to 40 at 8 bits,
-    // yet separate by > 1.2 LSB after +1 EV (~57.57 vs ~58.82) under ±0.498 LSB dithering.
     unsigned char fineInput[] = {
         0xb0, 0x27, 0xb0, 0x27, 0xb0, 0x27, 0xff, 0xff,
         0xa0, 0x28, 0xa0, 0x28, 0xa0, 0x28, 0xff, 0xff

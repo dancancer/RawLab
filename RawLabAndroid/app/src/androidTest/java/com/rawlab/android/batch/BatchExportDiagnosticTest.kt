@@ -21,7 +21,6 @@ import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.SettingsCodec
 
-/** DSC00316.ARW native control; the production batch test keeps its own timeout unchanged. */
 class BatchExportDiagnosticTest {
     @get:Rule val budget = Timeout(240, TimeUnit.SECONDS)
 
@@ -68,7 +67,6 @@ class BatchExportDiagnosticTest {
                     NativeProcessor.FORCE -> assertEquals(2, frame.backend)
                     else -> assertTrue(frame.backend in listOf(0, 2))
                 }
-                // Batch export creates a fresh processor, separate from its target preview.
                 NativeProcessor(mode, storage.lensDatabase()).use { processor ->
                     val settings = EditSettings(exposure = .5f, contrast = 1.2f,
                         temperature = frame.temperature, tint = frame.tint,

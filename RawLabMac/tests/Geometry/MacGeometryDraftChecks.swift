@@ -70,9 +70,13 @@ extension MacGeometryDraftTests {
             guard let firstField = nativeFields(host).first(where: { $0.accessibilityIdentifier() == "geometry.value.cropX" }) else {
                 throw Failure(description: "precise crop first row is missing")
             }
-            // The disclosure is 32 points above the first precise row in this fixed-size host.
             let row = firstField.convert(firstField.bounds, to: host)
-            let point = host.convert(NSPoint(x: 19, y: row.midY + (host.isFlipped ? -32 : 32)), to: nil)
+            let disclosureButtonX: CGFloat = 19
+            let disclosureHeaderOffsetY: CGFloat = 32
+            let point = host.convert(
+                NSPoint(x: disclosureButtonX, y: row.midY + (host.isFlipped ? -disclosureHeaderOffsetY : disclosureHeaderOffsetY)),
+                to: nil
+            )
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -290,7 +294,7 @@ extension MacGeometryDraftTests {
         try check(model.beginGeometryDraft(tab: .perspective), "a new draft begins from the applied transaction")
         try wait(model, draft: true, "cancel test draft")
         model.updateGeometryDraft { $0.quarterTurns = 2; $0.perspectiveHorizontal = -0.4; $0.perspectiveVertical = 0.3 }
-        settle(0.17) // Allow the exact-pass debounce to start pending native work before cancel.
+        settle(0.17)
         final class SizeBox: @unchecked Sendable { var sizes: [CGSize] = []; var active = true }
         let sizeBox = SizeBox()
         func observeResult() {
@@ -414,7 +418,6 @@ extension MacGeometryDraftTests {
         model.open(a)
         try check(model.file == a && model.geometryDraft == draft && !model.geometryDraftDeparturePending,
                   "clicking the already-open photo preserves its draft without a departure prompt")
-        // FileBrowser passes its open callback directly to EditorModel.open.
         model.open(b)
         try check(model.file == a && model.geometryDraft == draft && model.geometryDraftDeparturePending,
                   "file browser open protects a changed draft instead of discarding it automatically")

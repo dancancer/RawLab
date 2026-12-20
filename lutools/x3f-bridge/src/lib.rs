@@ -1,4 +1,5 @@
 mod dp1s;
+mod highlight_extend;
 mod native;
 mod native_settings;
 mod settings;
@@ -20,6 +21,8 @@ use std::{
     },
 };
 use x3f_core::{DenoiseBackend, SceneLinearOptions};
+
+pub(crate) const MAX_SOURCE_PIXELS: u64 = 200_000_000;
 
 static X3F_MAX_THREADS: AtomicUsize = AtomicUsize::new(0);
 
@@ -143,19 +146,12 @@ fn decode(
     pipeline: u32,
     orientation: u32,
     cancel: &AtomicBool,
-) -> Result<(Vec<f32>, u32, u32, u32), String> {
+) -> Result<(Vec<f32>, u32, u32, u32, u32), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("X3F conversion cancelled".into());
     }
     if pipeline > 2 || !(1..=8).contains(&orientation) {
         return Err("Invalid X3F pipeline or orientation".into());
-    }
-    // 不能清除宿主环境中的变量；拒绝会暗改固定显影身份的研究开关。
-    if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("X3F_")) {
-        return Err(
-            "X3F research environment overrides are not supported by the fixed RawLab renderer"
-                .into(),
-        );
     }
     let mut header = [0_u8; 424];
     File::open(path)
@@ -171,29 +167,27 @@ fn decode(
     } else {
         None
     };
-    if pipeline == 1 {
-        native_settings::validate_quattro(path)?;
-    }
     if pipeline == 0 {
         return run_in_bounded_pool(|| {
             let settings = settings::parse(&header)?;
-            let capture_iso =
-                native::read_capture_iso(path, cancel).map_err(|e| e.to_string())?;
+            let (capture_iso, is_true_engine) =
+                native::read_classic_probe(path, cancel).map_err(|e| e.to_string())?;
+            // Classic TRUE sensors (DP1/DP1S/DP1X/DP2/DP2S/DP2X/SD15) use pre-dark-subtracted
+            // counts handled by `classic_highlight` when `highlight_recovery` is false.
+            // Pre-TRUE sensors (SD9/SD10/SD14) are not pre-dark-subtracted and benefit from
+            // `highlight_recovery = true` to eliminate clipped-highlight magenta artifacts.
             let scene = x3f_core::prepare_scene_linear(
                 path,
                 &SceneLinearOptions {
                     denoise_backend: DenoiseBackend::Cpu,
                     denoise_intensity: 10,
-                    highlight_recovery: false,
+                    highlight_recovery: !is_true_engine,
                     ..Default::default()
                 },
                 cancel,
                 |_| {},
             )
             .map_err(|e| e.to_string())?;
-            if (scene.width, scene.height) != (settings.width, settings.height) {
-                return Err("DP1S active crop does not match its saved settings".into());
-            }
             let pixels = dp1s::render(
                 &scene.data,
                 scene.width as usize,
@@ -208,13 +202,49 @@ fn decode(
                 270 => 8,
                 _ => 1,
             };
-            Ok((pixels, scene.width, scene.height, orientation))
+            if highlight_extend::has_bright_highlights(&pixels) {
+                let gain = dp1s::scene_gain(&settings)?;
+                let extended =
+                    highlight_extend::extend_srgb_to_linear(&pixels, &scene.data, gain, cancel)?;
+                Ok((extended, scene.width, scene.height, orientation, 2))
+            } else {
+                Ok((pixels, scene.width, scene.height, orientation, 1))
+            }
         });
     }
     let (pixels, width, height) = run_in_bounded_pool(|| {
         native::render(path, merrill.as_ref(), cancel).map_err(|e| e.to_string())
     })?;
-    Ok((pixels, width, height, orientation))
+    if highlight_extend::has_bright_highlights(&pixels) {
+        let scene_res = run_in_bounded_pool(|| {
+            x3f_core::prepare_scene_linear(
+                path,
+                &SceneLinearOptions {
+                    denoise_backend: DenoiseBackend::Cpu,
+                    denoise_intensity: 10,
+                    highlight_recovery: true,
+                    ..Default::default()
+                },
+                cancel,
+                |_| {},
+            )
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err("X3F conversion cancelled".into());
+        }
+        if let Ok(scene) = scene_res {
+            if scene.width == width && scene.height == height {
+                let extended = highlight_extend::extend_srgb_to_linear(
+                    &pixels,
+                    &scene.data,
+                    [1.0; 3],
+                    cancel,
+                )?;
+                return Ok((extended, width, height, orientation, 2));
+            }
+        }
+    }
+    Ok((pixels, width, height, orientation, 1))
 }
 
 fn format_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -240,7 +270,7 @@ unsafe fn rawlab_x3f_decode_with<F>(
     run: F,
 ) -> i32
 where
-    F: FnOnce(&Path, &AtomicBool) -> Result<(Vec<f32>, u32, u32, u32), String>,
+    F: FnOnce(&Path, &AtomicBool) -> Result<(Vec<f32>, u32, u32, u32, u32), String>,
 {
     if handle.is_null() || output.is_null() {
         return 1;
@@ -280,7 +310,9 @@ where
         return 4;
     }
     match result {
-        Ok(Ok((pixels, width, height, orientation))) if pixels.iter().all(|v| v.is_finite()) => {
+        Ok(Ok((pixels, width, height, orientation, encoding)))
+            if pixels.iter().all(|v| v.is_finite()) =>
+        {
             handle.pixels = pixels;
             unsafe {
                 ptr::write(
@@ -290,7 +322,7 @@ where
                         sample_count: handle.pixels.len(),
                         width,
                         height,
-                        encoding: 1,
+                        encoding,
                         orientation,
                     },
                 );

@@ -153,7 +153,6 @@ struct MacProbe {
                 var settings = Adjustments()
                 settings.exposure = 0.15
 
-                // Probe 1: includeClipping = false (or baseline 1-arg analyze)
                 let engineOff = try RenderEngine(
                     gpuMode: SONY2FUJI_GPU_AUTO,
                     statisticsProvider: { buf in
@@ -177,7 +176,6 @@ struct MacProbe {
                 hi = imgOff.highlights
                 backend = backendString(engineOff.lastBackend)
 
-                // Probe 2: includeClipping = true
                 let engineOn = try RenderEngine(
                     gpuMode: SONY2FUJI_GPU_AUTO,
                     statisticsProvider: { buf in

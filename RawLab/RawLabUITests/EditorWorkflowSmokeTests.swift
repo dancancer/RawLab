@@ -166,7 +166,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         let detailCaption = editor.app.staticTexts["processing.rawDetail.caption"].firstMatch
         XCTAssertTrue(detailCaption.waitForExistence(timeout: 5), editor.app.debugDescription)
 
-        // Toggle RAW detail off
         let innerSwitch = detailSwitch.switches.firstMatch
         if innerSwitch.exists {
             innerSwitch.tap()
@@ -175,14 +174,12 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         }
         editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "0" }
 
-        // Switch processing version from v4+off to v3 -> toggle hides
         versionPicker.tap()
         let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
         XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
         v3Option.tap()
         editor.waitForCondition(timeout: 5) { !detailSwitch.exists }
 
-        // Switch back to v4 -> toggle reappears reset to on
         versionPicker.tap()
         let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
         XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
@@ -213,7 +210,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
                     editor.app.buttons.matching(NSPredicate(format: "label CONTAINS 'HDR RAW'")).firstMatch.exists
                 )
             }
-            // activateHDRMode opens the exposure draft tool directly; close sheet, cancel draft, then reopen sheet.
             editor.closeProcessingSettings()
             if editor.app.buttons["adjustment.value"].waitForExistence(timeout: 5) {
                 editor.cancelDraft()
@@ -222,7 +218,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
             editor.openProcessingSettings()
         }
 
-        // Expand sheet to large detent so HDR 编辑, HDR RAW, 处理版本, and RAW 细节优化 are all visible together.
         let grabber = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["表单控制柄", "Sheet grabber"])).firstMatch
         if grabber.exists {
             grabber.tap()
@@ -255,7 +250,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotOn.lifetime = .keepAlways
         add(shotOn)
 
-        // Toggle RAW detail off in Camera RAW HDR v4
         let innerSwitch = detailSwitch.switches.firstMatch
         if innerSwitch.exists {
             innerSwitch.tap()
@@ -269,7 +263,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotOff.lifetime = .keepAlways
         add(shotOff)
 
-        // Switch processing version from v4+off to v3 -> toggle hides while picker stays visible
         versionPicker.tap()
         let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
         XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
@@ -282,7 +275,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotV3.lifetime = .keepAlways
         add(shotV3)
 
-        // Switch back to v4 -> toggle reappears reset to on
         versionPicker.tap()
         let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
         XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
@@ -290,6 +282,75 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         XCTAssertTrue(detailSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
         editor.waitForCondition(timeout: 8) { (detailSwitch.value as? String) == "1" }
 
+        let hdrSwitchReset = editor.app.switches["hdr.editMode"].firstMatch
+        XCTAssertTrue(hdrSwitchReset.waitForExistence(timeout: 5), editor.app.debugDescription)
+        if (hdrSwitchReset.value as? String) == "1" {
+            let innerReset = hdrSwitchReset.switches.firstMatch
+            if innerReset.exists {
+                innerReset.tap()
+            } else {
+                hdrSwitchReset.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            }
+            editor.waitForCondition(timeout: 15) { (hdrSwitchReset.value as? String) == "0" }
+        }
         editor.closeProcessingSettings()
+        if editor.app.buttons["editor.draft.cancel"].waitForExistence(timeout: 3) {
+            editor.cancelDraft()
+        }
+    }
+
+    func testAnalogDarkroomOutputModeAndNoticesSmoke() throws {
+        let (importer, editor) = try launchWithSeededPhoto()
+        editor.openTool("film", in: "looks")
+        let analogTab = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Analog Darkroom", "光学暗房"])).firstMatch
+        XCTAssertTrue(analogTab.waitForExistence(timeout: 8), editor.app.debugDescription)
+        analogTab.tap()
+
+        let filmSwitch = editor.app.switches["analog.film.enabled"].firstMatch
+        XCTAssertTrue(filmSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
+        let innerFilmSwitch = filmSwitch.switches.firstMatch
+        if (filmSwitch.value as? String) != "1" {
+            if innerFilmSwitch.exists { innerFilmSwitch.tap() } else { filmSwitch.tap() }
+        }
+
+        let stockPicker = editor.app.descendants(matching: .any)["analog.film.stock"].firstMatch
+        XCTAssertTrue(stockPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        stockPicker.tap()
+        let halationFreeOption = editor.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "800T Halation-Free")).firstMatch
+        XCTAssertTrue(halationFreeOption.waitForExistence(timeout: 5), editor.app.debugDescription)
+        halationFreeOption.tap()
+
+        let scanSegment = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Negative Scan", "负片扫描"])).firstMatch
+        XCTAssertTrue(scanSegment.waitForExistence(timeout: 5), editor.app.debugDescription)
+        scanSegment.tap()
+
+        let scanPresetPicker = editor.app.descendants(matching: .any)["analog.film.scanPreset"].firstMatch
+        XCTAssertTrue(scanPresetPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        scanPresetPicker.tap()
+        let cyanPreset = editor.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Cyan +0.50 (Auto WB On)")).firstMatch
+        XCTAssertTrue(cyanPreset.waitForExistence(timeout: 5), editor.app.debugDescription)
+        cyanPreset.tap()
+
+        editor.waitForCondition(timeout: 15) { editor.app.buttons["editor.draft.apply"].isEnabled }
+        let analogShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        analogShot.name = "ios-analog-presets"
+        analogShot.lifetime = .keepAlways
+        add(analogShot)
+
+        editor.cancelDraft()
+
+        importer.openMenuAction(identifier: "editor.about.open", labels: ["About RawLab", "关于 RawLab"])
+        let noticesButton = editor.app.buttons["about.notices"].firstMatch
+        XCTAssertTrue(noticesButton.waitForExistence(timeout: 5), editor.app.debugDescription)
+        noticesButton.tap()
+        let noticesSheet = editor.app.descendants(matching: .any)["notices.sheet"].firstMatch
+        XCTAssertTrue(noticesSheet.waitForExistence(timeout: 5), editor.app.debugDescription)
+        let noticesShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        noticesShot.name = "ios-notices"
+        noticesShot.lifetime = .keepAlways
+        add(noticesShot)
+
+        let closeButton = editor.app.buttons["notices.close"].firstMatch
+        if closeButton.exists { closeButton.tap() }
     }
 }

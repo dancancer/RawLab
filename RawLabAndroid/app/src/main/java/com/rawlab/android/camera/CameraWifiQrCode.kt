@@ -12,15 +12,6 @@ internal data class CameraWifiQrCredentials(
     enum class Format { SONY_W01, STANDARD_WIFI }
 }
 
-/**
- * Parses camera Wi-Fi QR code payloads without persisting or logging credentials.
- *
- * Supported formats:
- * - Sony Imaging Edge / Smartphone Connection QR:
- *   `W01:S:<suffix-or-ssid>;P:<password>;C:<model>;M:<mac>;`
- * - Standard Wi-Fi QR:
- *   `WIFI:T:WPA;S:<ssid>;P:<password>;;`
- */
 internal object CameraWifiQrCode {
     private const val MAX_PAYLOAD_LENGTH = 1024
     private val ALLOWED_WIFI_SECURITY = setOf("", "WPA", "WPA2", "WPA3", "SAE", "WPA/WPA2", "WPA2/WPA3")
@@ -38,7 +29,6 @@ internal object CameraWifiQrCode {
         }
     }
 
-    /** Redacted structural summary safe for diagnostics (contains zero SSID/password/MAC bytes). */
     fun safeSummary(raw: String): String {
         val trimmed = raw.trim()
         val upper = trimmed.uppercase(Locale.ROOT)
@@ -62,8 +52,6 @@ internal object CameraWifiQrCode {
             "WIFI" -> KNOWN_WIFI_KEYS
             else -> emptySet()
         }
-        // Only emit whitelisted tag names; malformed/unescaped payloads can turn password
-        // fragments into field keys, so summarize unrecognized tags as a count only.
         val keys = parsedKeys.filter { it in knownTagSet }.sorted().joinToString(",")
         val otherKeys = parsedKeys.count { it !in knownTagSet }
         val parsed = parse(trimmed)

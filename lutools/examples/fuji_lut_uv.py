@@ -10,9 +10,6 @@ import rawpy
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
-# =============================
-# DEFAULT PATHS
-# =============================
 DEFAULT_LUT = ROOT_DIR / "F-Log2" / "X100VI_FLog2_FGamut_to_ETERNA_BT.709_33grid_V.1.00.cube"
 DEFAULT_OUTPUT = ROOT_DIR / "output_eterna_uv.jpg"
 

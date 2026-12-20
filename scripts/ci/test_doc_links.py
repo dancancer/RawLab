@@ -169,12 +169,10 @@ class DocLinksTests(unittest.TestCase):
             )
             self.assertEqual(find_dead_links(root), [])
 
-            # Inject a dead relative link and confirm detection.
             guide = root / "docs/design/guide.md"
             guide.write_text(guide.read_text(encoding="utf-8") + "[Broken](no-such-file.md)\n", encoding="utf-8")
             self.assertEqual(find_dead_links(root), ["docs/design/guide.md:11: no-such-file.md"])
 
-            # Inject a repo-escaping relative link and confirm detection.
             guide.write_text("[Escape](../../../outside.md)\n", encoding="utf-8")
             self.assertEqual(find_dead_links(root), ["docs/design/guide.md:1: ../../../outside.md"])
 

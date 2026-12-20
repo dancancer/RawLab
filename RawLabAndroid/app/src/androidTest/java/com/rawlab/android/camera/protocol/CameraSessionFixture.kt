@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
-/** 用本机 PTP responder 驱动真实会话，记录是否错误地开始下载；不连接实体相机。 */
 internal class CameraSessionFixture(private val malformedPreview: Boolean = false) : Closeable {
     private val server = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
     private val failure = AtomicReference<Throwable>()

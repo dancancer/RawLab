@@ -1,6 +1,6 @@
 #include "sony2fuji/edit_recipe.h"
-#include "core/edit_recipe_params.h"
-#include "core/photo_tone_curve.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -78,7 +78,6 @@ bool validAbiToneCurve(const sony2fuji_tone_curve_config& config, ToneCurveEndpo
     return validToneCurve(toCoreToneCurve(config), endpoints);
 }
 
-// HDR 文档 v16 / SDR 文档 v17 只放开端点 y；HDR v19 / SDR v18 起端点 x 也放开。
 ToneCurveEndpoints recipeCurveEndpoints(const EditRecipe& recipe) {
     const auto schema = recipe.schemaVersion;
     if (recipe.hdr) {
@@ -755,7 +754,6 @@ std::string serializeHDR(const EditRecipe& recipe) {
             {"dehaze", h.dehaze}, {"denoise", h.denoise}};
     if (recipe.schemaVersion >= 13 && !recipe.lookPath.empty())
         result["edits"]["look"] = {{"path", recipe.lookPath}, {"sha256", h.lookSHA256}, {"strength", recipe.lookStrength}};
-    // Validate through the canonical single-source-of-truth parser.
     CanonicalEditState validated;
     std::string error;
     const std::string dumped = result.dump(2) + "\n";
@@ -1070,11 +1068,11 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     return parsed;
 }
 
-} // namespace
+}
 
 bool parseEditRecipe(const std::string& document, EditRecipe& recipe, std::string& error) {
     CanonicalEditState state;
-    if (!parseCanonicalEditState(document, state, error, {RecipeParseMode::FileRecipe, /*allowRasterLensCorrection=*/false})) {
+    if (!parseCanonicalEditState(document, state, error, {RecipeParseMode::FileRecipe, false})) {
         return false;
     }
     recipe = fromCoreEditState(state);
@@ -1102,7 +1100,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1169,17 +1167,22 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             throw std::invalid_argument("edits.input_profile has unsupported source");
         }
     }
-    // raw_detail 缺省为开，只有关闭时需要 v23；TIFF 导出需要 v24；input_profile 需要 v25；其余按最低兼容版本写出。
-    const uint32_t emittedSchema = requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
+    const bool requiresV26 = recipe.analog.filmPresent &&
+        (recipe.analog.filmJson.find("\"output_mode\"") != std::string::npos ||
+         recipe.analog.filmJson.find("\"negative_scan\"") != std::string::npos);
+    if (requiresV26 && recipe.schemaVersion < 26)
+        throw std::invalid_argument("edits.film_emulsion negative_scan requires schema_version 26");
+    const uint32_t emittedSchema = requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
                 : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
-                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25)
+                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25 ||
+                    recipe.schemaVersion == 26)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                    : recipe.schemaVersion)))));
+                    : recipe.schemaVersion))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1318,7 +1321,6 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         if (emittedSchema >= 5) {
             edits["tone"]["curve"] = writeToneCurves(recipe, allowV12);
         }
-        // Identity omits additive keys so existing normalized recipes stay byte-identical.
         if (controls.black_point != 0) edits["tone"]["black_point"] = controls.black_point;
         if (controls.white_point != 0) edits["tone"]["white_point"] = controls.white_point;
         if (controls.vibrance != 0) edits["color"]["vibrance"] = controls.vibrance;
@@ -1634,4 +1636,4 @@ sony2fuji_hdr_request_v9 EditRecipe::toHDRRenderRequestV9() const {
     return v9;
 }
 
-} // namespace sony2fuji
+}

@@ -262,7 +262,6 @@ final class RawEditorViewModel {
             resetUnusableImportRecord = nil
         }
     }
-    // Q3/Q4：粘贴提示（已翻译文案）。非阻塞：粘贴 Sheet 打开时由 Sheet 展示，否则由根视图横幅展示。
     var transferResultNotices: [String] {
         get { statusState.transferResultNotices }
         set { statusState.transferResultNotices = newValue }
@@ -338,7 +337,6 @@ final class RawEditorViewModel {
     @ObservationIgnored var hslSourceRevision: UInt64 = 1
     @ObservationIgnored var hslFrameRevision: UInt64 = 0
     @ObservationIgnored var acceptedPreviewRequest: PreviewRequest?
-    /// 画布在吸管开始前量出的显示长边，只供下一次白平衡取样使用。
     @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
@@ -453,7 +451,6 @@ final class RawEditorViewModel {
         var basePreviewImage: UIImage?
         let basePreviewSurface: IOSurfaceFrame?
         var histogram: Sony2FujiProcessor.RGBHistogram?
-        // CGImage retains the same pixel data; keep its buffer metadata until analysis finishes.
         var histogramInput: Sony2FujiProcessor.Buffer?
         let baseHistogram: Sony2FujiProcessor.RGBHistogram?
         let nativeImageSize: CGSize?

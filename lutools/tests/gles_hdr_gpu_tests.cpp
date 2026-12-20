@@ -1,19 +1,23 @@
 #define SONY2FUJI_GLES_VM_IMPLEMENT
 #include "gles_spirv_vm.h"
 
-#include "gpu/hdr_gpu.h"
-#include "core/hdr_detail.h"
-#include "core/hdr_display.h"
-#include "core/hdr_half.h"
-#include "core/hdr_look.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_types.h"
+#include "backends/gpu/common/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
+#include "domain/hdr/hdr_detail.h"
+#include "domain/hdr/hdr_display.h"
+#include "base/hdr_half.h"
+#include "domain/hdr/hdr_look.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "base/hdr_types.h"
+#include "base/processing_cancellation.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -209,7 +213,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const int wInt = src.hdr.width;
     const int hInt = src.hdr.height;
 
-    // 1. Direct detail pass
     HDRDetailOptions detailOpts;
     detailOpts.sharpening = 1.1f;
     detailOpts.clarity = 0.45f;
@@ -226,7 +229,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const float detailErr = maxRelDiff(gpuDetail, cpuDetail);
     require(detailErr <= 1e-6f, "GLES detail parity <= 1e-6f, got " + std::to_string(detailErr));
 
-    // 2. Direct output sharpening
     ImageData cpuOutSharp(wInt, hInt);
     ImageData gpuOutSharp(wInt, hInt);
     renderHDROutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
@@ -238,7 +240,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const float sharpErr = maxRelDiff(gpuOutSharp, cpuOutSharp);
     require(sharpErr <= 1e-6f, "GLES output sharpen parity <= 1e-6f, got " + std::to_string(sharpErr));
 
-    // 3. Analyze luminance
     LuminanceStatistics cpuStats{};
     LuminanceStatistics gpuStats{};
     require(analyzeLuminance(
@@ -256,7 +257,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         require(gpuStats.bins[i] == cpuStats.bins[i], "bin " + std::to_string(i) + " matches CPU");
     }
 
-    // 4. Display mapping: RGBA16F HDR, RGBA16F ClampSdr, BGRA8 sRGB, FalseColor, unaligned stride, NonFinite, Unrepresentable
     const uint32_t w = static_cast<uint32_t>(wInt);
     const uint32_t h = static_cast<uint32_t>(hInt);
     for (uint32_t flags : {
@@ -300,7 +300,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         }
     }
 
-    // Unaligned stride rejected cleanly with supported=false
     {
         std::vector<uint8_t> oddBuf(static_cast<size_t>(w * 8u + 2u) * h, 0u);
         DisplayResult oddRes = DisplayResult::Ok;
@@ -310,7 +309,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         require(!ok && !oddOutcome.supported, "unaligned stride rejected cleanly");
     }
 
-    // NonFinite & Unrepresentable checks
     {
         HDRImagePair bad = makePatternPair(8, 8);
         bad.hdr.pixels[5].r = std::numeric_limits<float>::quiet_NaN();
@@ -341,7 +339,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
             "GLES display preserves earlier NonFinite over later Unrepresentable");
     }
 
-    // Banded streaming under tight SSBO limit (12288 B < 48384 B full plane) + single-row overflow rejection (512 B < 864 B)
     {
         rawlabtest::glesVmConfig().maxSsboBytes = 12288;
         const uint64_t beforeBands = detail::glesHdrBandedDispatchCount();
@@ -415,7 +412,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         const uint64_t afterBands = detail::glesHdrBandedDispatchCount();
         require(afterBands > beforeBands + 10u, "GLES banded path exercised multiple dispatches");
 
-        // Single-row overflow (< 864 B row) must still cleanly reject as unsupported
         rawlabtest::glesVmConfig().maxSsboBytes = 512;
         HDRImagePair rejected;
         HdrGpuOutcome rejOut;
@@ -434,12 +430,209 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
               << "), gles_analyze, gles_display, ssbo_limit\n";
 }
 
-} // namespace
+struct CancelOnPoll {
+    int cancelAt = 2;
+    std::atomic<int> polls{0};
+    static int32_t poll(void* opaque) {
+        auto* self = static_cast<CancelOnPoll*>(opaque);
+        return self->polls.fetch_add(1, std::memory_order_relaxed) + 1 >= self->cancelAt ? 1 : 0;
+    }
+};
+
+std::string describeGpuReturn(bool ok, const HdrGpuOutcome& outcome) {
+    return "returned ok=" + std::to_string(ok) + " executed=" + std::to_string(outcome.executed) +
+        " supported=" + std::to_string(outcome.supported) + " message=\"" + outcome.message + "\"";
+}
+
+void expectCancelled(std::vector<std::string>& failures, const std::string& label,
+                     const std::function<std::string()>& run) {
+    CancelOnPoll probe;
+    std::string observed;
+    try {
+        const ProcessingCancellationScope scope(ProcessingCancellation{&CancelOnPoll::poll, &probe});
+        observed = run();
+    } catch (const ProcessingCancelled&) {
+        std::cout << "  " << label << ": ProcessingCancelled at poll " << probe.polls.load() << '\n';
+        return;
+    } catch (const std::exception& e) {
+        observed = std::string("threw non-cancellation exception: ") + e.what();
+    }
+    failures.push_back(label + ": expected ProcessingCancelled, " + observed +
+        " (cancellation polls=" + std::to_string(probe.polls.load()) + ")");
+}
+
+void testCancellationPropagates() {
+    rawlabtest::glesVmConfig().maxSsboBytes = 12288;
+    const HDRImagePair src = makePatternPair(72, 56);
+    const int wInt = src.hdr.width;
+    const int hInt = src.hdr.height;
+    const uint32_t w = static_cast<uint32_t>(wInt);
+    const uint32_t h = static_cast<uint32_t>(hInt);
+    std::vector<std::string> failures;
+
+    HDRRenderOptions o;
+    o.processingVersion = kHdrProcessingEffectsVersion;
+    o.exposureEV = 0.2f;
+    o.detail.sharpening = 25.0f;
+    o.detail.clarity = 15.0f;
+    const HdrGpuRenderPlan hdrPlan = buildHdrGpuRenderPlan(src.hdr.width, src.hdr.height, o, true);
+    const HdrGpuRenderPlan sdrPlan = buildHdrGpuRenderPlan(src.sdr.width, src.sdr.height, o, false);
+    expectCancelled(failures, "gles_render_pair", [&] {
+        HDRImagePair out;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderPair(src, nullptr, o, hdrPlan, sdrPlan, out, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    HDRDetailOptions detailOpts;
+    detailOpts.sharpening = 1.1f;
+    detailOpts.clarity = 0.45f;
+    const HDRDetailPlan plan = planHDRDetail(wInt, hInt, detailOpts, 4.0,
+        [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * wInt + x]; });
+    std::vector<RGB> scratch(src.hdr.pixels.size());
+    expectCancelled(failures, "gles_render_detail", [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), scratch.data(), outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "gles_output_sharpening", [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderOutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
+            src.hdr.pixels.data(), scratch.data(), outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "gles_analyze_luminance", [&] {
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrAnalyzeLuminance(
+            reinterpret_cast<const float*>(src.hdr.pixels.data()), w, h, stats, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    std::vector<uint8_t> dst(static_cast<size_t>(w) * h * 8u);
+    expectCancelled(failures, "gles_map_display", [&] {
+        DisplayResult result = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrMapDisplay(src.hdr.pixels.data(), src.sdr.pixels.data(), w, h,
+            dst.data(), w * 8u, 4.0f, 4.0f, 0u, result, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    {
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrAnalyzeLuminance(
+            reinterpret_cast<const float*>(src.hdr.pixels.data()), w, h, stats, outcome);
+        require(ok && outcome.executed, "GLES HDR stays usable after cancellation: " + describeGpuReturn(ok, outcome));
+    }
+    rawlabtest::glesVmConfig().maxSsboBytes = 0;
+
+    for (const auto& f : failures) std::cerr << "  FAIL " << f << '\n';
+    require(failures.empty(), std::to_string(failures.size()) + " GLES HDR entries did not propagate cancellation");
+    std::cout << "  PASS gles cancellation propagates through every entry\n";
+}
+
+struct ScopedGlesEnvVar {
+    const char* name;
+    std::string previous;
+    bool hadPrevious = false;
+    ScopedGlesEnvVar(const char* n, const char* value) : name(n) {
+        if (const char* cur = std::getenv(name)) {
+            hadPrevious = true;
+            previous = cur;
+        }
+#if defined(_WIN32)
+        _putenv_s(name, value);
+#else
+        setenv(name, value, 1);
+#endif
+    }
+    ~ScopedGlesEnvVar() {
+#if defined(_WIN32)
+        _putenv_s(name, hadPrevious ? previous.c_str() : "");
+#else
+        if (hadPrevious) setenv(name, previous.c_str(), 1);
+        else unsetenv(name);
+#endif
+    }
+};
+
+void testGlesBandDispatchCounts() {
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "10000");
+        const HDRImagePair src = makePatternPair(200, 150);
+        HDRDetailOptions opts;
+        opts.clarity = 0.45f;
+        const HDRDetailPlan plan = planHDRDetail(200, 150, opts, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 200 + x]; });
+        require(plan.halo == 2, "200x150 clarity halo == 2");
+        ImageData cpuOut(200, 150);
+        ImageData gpuOut(200, 150);
+        renderHDRDetail(plan, src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) &&
+            outcome.executed, "GLES scaled clarity detail executed: " + outcome.message);
+        const uint64_t dispatches = detail::glesHdrBandedDispatchCount() - before;
+        require(dispatches == 76u,
+            "GLES scaled clarity expected 76 dispatches (38 bands), got " + std::to_string(dispatches));
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES scaled clarity parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "12000");
+        const HDRImagePair src = makePatternPair(200, 150);
+        ImageData cpuOut(200, 150);
+        ImageData gpuOut(200, 150);
+        renderHDROutputSharpening(OutputSharpening::High, 200, 150, 4.0,
+            src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderOutputSharpening(OutputSharpening::High, 200, 150, 4.0,
+            src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) && outcome.executed,
+            "GLES scaled output sharpen executed: " + outcome.message);
+        const uint64_t dispatches = detail::glesHdrBandedDispatchCount() - before;
+        require(dispatches == 50u,
+            "GLES scaled output sharpen expected 50 dispatches (50 bands), got " + std::to_string(dispatches));
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES scaled output sharpen parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "8192");
+        const HDRImagePair src = makePatternPair(96, 80);
+        HDRDetailOptions dehazeOnly;
+        dehazeOnly.dehaze = 0.45f;
+        const HDRDetailPlan plan = planHDRDetail(96, 80, dehazeOnly, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 96 + x]; });
+        require(plan.halo == 0, "GLES dehaze-only detail halo == 0");
+        ImageData cpuOut(96, 80);
+        ImageData gpuOut(96, 80);
+        renderHDRDetail(plan, src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) &&
+            outcome.executed, "GLES banded dehaze-only detail executed: " + outcome.message);
+        require(detail::glesHdrBandedDispatchCount() > before + 2u,
+            "GLES dehaze-only detail exercised multiple bands");
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES banded dehaze-only (halo==0) parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    std::cout << "  PASS gles band dispatch counts (clarity=76, output_sharpen=50, dehaze_only_halo0)\n";
+}
+
+}
 
 int main() {
     std::cout << "Running GLES HDR SPIR-V VM tests...\n";
     testAllStagesParity();
     testDetailOutputSharpenAnalyzeAndDisplay();
+    testCancellationPropagates();
+    testGlesBandDispatchCounts();
     std::cout << "PASS gpu_gles_hdr\n";
     return 0;
 }

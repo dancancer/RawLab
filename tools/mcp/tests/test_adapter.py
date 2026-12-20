@@ -670,7 +670,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         def slow_copy(source, output):
             loop.call_soon_threadsafe(copy_started.set)
-            # 超时只为错误的同步实现兜底；正常路径由事件循环确认后放行。
             release.wait(1)
             output.write(source.read())
             copy_finished.set()
@@ -1032,7 +1031,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_image.result["long_edge"], 640)
         self.assertEqual(by_image.result["samples"], [{"raw": "0.5,0.5,center"}, {"raw": "0.2,0.3,sky"}])
 
-        # Recipe mode does not require write_root output parent to exist
         doc = json.loads(self.recipe_path.read_text(encoding="utf-8"))
         doc["output"]["path"] = "/nonexistent-dir/out.jpg"
         self.recipe_path.write_text(json.dumps(doc), encoding="utf-8")
@@ -1103,7 +1101,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Melting saturation risk", alerts[2])
         self.assertIn("Midtone neutral cast detected (green_cast", alerts[3])
 
-        # Also verify shadow crush + magenta cast branch
         payload["clipping"]["shadow_crush_pct"] = 4.5
         payload["color_balance"]["cast_hint"] = "magenta_cast"
         adapter2 = self.adapter(
@@ -1138,7 +1135,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(hamada["available_on_disk"])
 
     async def test_gui_sync_tools_require_opt_in_and_enforce_controlled_data_dir(self):
-        # Default config disables GUI sync tools
         adapter = self.adapter()
         await adapter.start()
         denied_preset = await adapter.save_preset(name="Test", values={"light.exposure": 0.5})
@@ -1164,7 +1160,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         })
         await gui_adapter.start()
 
-        # Adapter forwards save_preset request via --save-preset --request ... --json
         created = await gui_adapter.save_preset(
             name="  Agent  Look\u00a0",
             values={
@@ -1180,7 +1175,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(argv_logged[1], "--request")
         self.assertEqual(argv_logged[-1], "--json")
 
-        # Symlink escape in Presets/ must be rejected before invoking CLI
         outside = self.root / "outside-presets"
         outside.mkdir()
         escaped_data = self.root / "escaped-appdata"
@@ -1199,7 +1193,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(symlink_rejected.error.code, "invalid_argument")
         self.assertFalse((outside / "presets.json").exists())
 
-        # Symlink escapes on SQLite WAL / notify / properties store files must also be rejected before CLI
         for store_sub, store_file in (
             ("Presets", "presets.db"),
             ("Presets", "presets.db-wal"),
@@ -1229,7 +1222,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(res.ok, f"Expected symlink rejection for {store_sub}/{store_file}")
             self.assertEqual(res.error.code, "invalid_argument")
 
-        # Adapter forwards CLI error status cleanly
         err_adapter = CliAdapter(gui_config, environment={
             "FAKE_ARGV_LOG": str(self.argv_log),
             "FAKE_RECIPE_LOG": str(self.recipe_log),
@@ -1242,7 +1234,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dup_err.error.code, "invalid_argument")
         self.assertEqual(dup_err.error.status, 2)
 
-        # Adapter forwards sync_photo_edit via --sync-photo-edit --request ... --json and enforces read_roots
         outside_photo = self.root / "outside-photo.ARW"
         outside_photo.write_bytes(b"RAW")
         out_of_root = await gui_adapter.sync_photo_edit(photo_path=str(outside_photo), adjustments={"exposure": 0.5})
@@ -1441,7 +1432,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         for fid in v014_fields:
             self.assertIn(fid, specs, f"Missing v0.14.0 field in transfer_field_specs: {fid}")
 
-        # Verify SavePresetArguments & SyncPhotoEditArguments validate nested v0.14.0 payloads cleanly
         parsed_preset = SavePresetArguments(
             name="v0.14.0 Master Check",
             values={
@@ -1495,7 +1485,6 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("local_masks", parsed_sync.adjustments)
         self.assertIn("spot_heal", parsed_sync.adjustments)
 
-        # Tool descriptions reflect v0.14.0 & v0.16.0 capabilities
         self.assertIn("point_color", READ_ONLY_TOOL_SPECS["diagnose_image"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["save_preset"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["sync_photo_edit"][2])
@@ -1626,24 +1615,38 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(v_res.ok)
             p_res = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev.png", long_edge=320)
             self.assertTrue(p_res.ok)
+            p_res2 = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev-2.png", long_edge=640)
+            self.assertTrue(p_res2.ok)
+            recipe_path_2 = self.recipe_dir / "edit-2.json"
+            recipe_path_2.write_text(json.dumps({
+                "schema_version": 4,
+                "input": {"path": self.input_path.name},
+                "edits": {"exposure": {"mode": "scene"}},
+                "output": {"path": "../../write/export-2.jpg", "format": "jpeg"},
+            }), encoding="utf-8")
             e_res = await adapter.export_photo(self.recipe_path)
-            self.assertTrue(e_res.ok)
+            self.assertTrue(e_res.ok, e_res.error)
+            e_res2 = await adapter.export_photo(recipe_path_2)
+            self.assertTrue(e_res2.ok, e_res2.error)
             i_res = await adapter.image_info(self.input_path)
             self.assertTrue(i_res.ok)
             a_res = await adapter.diagnose_image(image_path=self.input_path)
             self.assertTrue(a_res.ok)
 
-            # All 5 tool calls (including validate + preview + export) reused a single worker process!
             pids = [int(line) for line in spawn_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-            self.assertEqual(len(pids), 1, f"Expected single worker spawn, got {pids}")
+            self.assertEqual(len(pids), 1, f"Expected spawn_count == 1 across session, got {pids}")
 
-            # Cancellation stops the worker process cleanly and respawns a fresh worker on next call.
+            await adapter._stop_worker()
+            r_res = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev-respawn.png", long_edge=320)
+            self.assertTrue(r_res.ok)
+            pids_after_respawn = [int(line) for line in spawn_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(pids_after_respawn), 2, f"Expected spawn_count == 2 after respawn, got {pids_after_respawn}")
+
             adapter.environment["WORKER_SLEEP"] = "5"
-            # Force respawn with WORKER_SLEEP=5 by stopping current worker
             await adapter._stop_worker()
             task = asyncio.create_task(adapter.render_preview(self.recipe_path, self.write_root / "w-cancel.png"))
             async with asyncio.timeout(3):
-                while len(spawn_log.read_text(encoding="utf-8").splitlines()) < 2:
+                while len(spawn_log.read_text(encoding="utf-8").splitlines()) < 3:
                     await asyncio.sleep(0.01)
             cancelled_pid = int(spawn_log.read_text(encoding="utf-8").splitlines()[-1])
             task.cancel()
@@ -1686,13 +1689,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         )
         await enabled.start()
 
-        # Read-root escape rejected before CLI
         outside = self.root / "outside.arw"
         esc = await enabled.list_edit_snapshots(photo_key=str(outside))
         self.assertFalse(esc.ok)
         self.assertEqual(esc.error.code, "invalid_argument")
 
-        # NaN payload rejected before CLI
         nan_err = await enabled.create_edit_snapshot(
             photo_key=str(self.input_path), rendition="sdr", name="NanTest",
             payload={"settings": {"exposure": float("nan")}},

@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "../src/core/edit_recipe_params.h"
-#include "../src/core/pipeline.h"
+#include "../src/domain/recipe/edit_recipe_params.h"
+#include "../src/pipeline/sdr/pipeline.h"
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -73,7 +73,6 @@ int runJsonOverheadBenchmark() {
     sony2fuji::CanonicalEditState parsed;
     std::string err;
 
-    // Warmup
     if (!sony2fuji::parseCanonicalEditState(sdrJson, parsed, err, {sony2fuji::RecipeParseMode::SessionState, true})) return 1;
     if (pipeline.applyEditState(parsed) != sony2fuji::RenderStatus::Ok) return 1;
 
@@ -94,7 +93,6 @@ int runJsonOverheadBenchmark() {
     const double hdrTotalMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hdrStart).count();
     const double hdrUs = (hdrTotalMs * 1000.0) / kIterations;
 
-    // Baseline legacy C struct marshalling
     const auto structStart = std::chrono::steady_clock::now();
     volatile float sink = 0.0f;
     for (int i = 0; i < kIterations; ++i) {
@@ -119,7 +117,7 @@ int runJsonOverheadBenchmark() {
     return 0;
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "--json-overhead") == 0)) {

@@ -329,18 +329,15 @@ class SonyCameraConnectionTest {
 
         deliverCredentials(platform, gatt)
 
-        // waitForAccessPoint closes GATT and transitions to WIFI_CONFIRMATION once fresh AP is found.
         assertTrue("GATT must be disconnected and closed once Wi-Fi credentials are read", gatt.disconnected && gatt.closed)
         assertEquals(SonyCameraConnection.Stage.WIFI_CONFIRMATION, listener.stages.last())
         assertTrue(listener.failures.isEmpty())
 
-        // Late BLE disconnect callback during WIFI_CONFIRMATION must not fail or tear down networkCallback.
         gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
         platform.drain()
         assertTrue(listener.failures.isEmpty())
         assertFalse(platform.networkHandleClosed)
 
-        // Connect Wi-Fi to Stage.NETWORK, then simulate another BLE disconnect: Wi-Fi transfer stays intact.
         val network = stubNetwork()
         val props = stubLinkProperties()
         val gateway = InetAddress.getByName("192.168.122.1") as Inet4Address
@@ -351,7 +348,7 @@ class SonyCameraConnectionTest {
         assertEquals(SonyCameraConnection.Stage.NETWORK, listener.stages.last())
         assertEquals(1, listener.connected.size)
 
-        gatt.callback!!.onConnectionStateChange(gatt, 8 /* GATT_CONN_TIMEOUT */, BluetoothProfile.STATE_DISCONNECTED)
+        gatt.callback!!.onConnectionStateChange(gatt, 8 , BluetoothProfile.STATE_DISCONNECTED)
         platform.drain()
         assertTrue(listener.failures.isEmpty())
         assertFalse(platform.networkHandleClosed)
@@ -368,12 +365,10 @@ class SonyCameraConnectionTest {
         advanceToWifiStarting(conn, platform, gatt)
         assertEquals(SonyCameraConnection.Stage.WIFI_STARTING, listener.stages.last())
 
-        // Disconnect BEFORE password is read -> must fail with BLUETOOTH.
         gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
         platform.drain()
         assertEquals(listOf(SonyCameraConnection.Failure.BLUETOOTH), listener.failures)
 
-        // Also verify disconnect during Stage.BLUETOOTH fails with BLUETOOTH.
         val listener2 = RecordingListener()
         val gatt2 = FakeGatt()
         val (conn2, _) = createConnection(platform, listener2)
@@ -407,11 +402,9 @@ class SonyCameraConnectionTest {
         advanceToWifiStarting(conn, platform, gatt)
         assertTrue(gatt.writeWifiOnCalled)
 
-        // Before 45s -> still waiting.
         platform.advanceBy(44_999L)
         assertTrue(listener.failures.isEmpty())
 
-        // At 45s -> Stage.WIFI_STARTING times out with Failure.WIFI and closes GATT.
         platform.advanceBy(1L)
         assertEquals(listOf(SonyCameraConnection.Failure.WIFI), listener.failures)
         assertTrue(gatt.disconnected && gatt.closed)
@@ -419,7 +412,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun requestWifiConfirmationTimeoutFiresFailureWifiAndUnregistersCallback() {
-        // Case A: no callbacks at all
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -447,7 +439,6 @@ class SonyCameraConnectionTest {
             assertTrue(platform.networkHandleClosed)
         }
 
-        // Case B: onAvailable fires without default IPv4 gateway route
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -477,7 +468,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun requestWifiTimeoutIsCancelledOnNetworkUnavailableAndClose() {
-        // 1) Cancelled on Stage.NETWORK
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -505,7 +495,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // 2) Cancelled on onUnavailable()
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -528,7 +517,6 @@ class SonyCameraConnectionTest {
             assertEquals(0, platform.pendingDelayCount())
         }
 
-        // 3) Cancelled on close()
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -555,7 +543,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun wifiStartScanReturningFalseFallsBackToSsidOnlyAndUsesCachedBssidWhenFresh() {
-        // Case A: startScan() == false and no fresh AP -> falls back immediately to SSID-only WifiNetworkSpecifier
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -575,7 +562,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Case B: startScan() == false but fresh AP is already cached -> proceeds to WIFI_CONFIRMATION with BSSID
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -657,7 +643,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun transientBleEstablishmentFailureRetriesAndRecoversOrFailsAfterLimit() {
-        // Part A: attempt 1 fails with status=133 -> retries after 400ms and recovers on attempt 2
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -706,7 +691,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Part B: 3 consecutive status=62 (0x3e) failures fail with Failure.BLUETOOTH after attempt 3
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -735,19 +719,16 @@ class SonyCameraConnectionTest {
             platform.drain()
             assertEquals(1, connectCount)
 
-            // Attempt 1 (t = 0)
             gattList[0].callback!!.onConnectionStateChange(gattList[0], 62, BluetoothProfile.STATE_DISCONNECTED)
             platform.drain()
             assertTrue(listener.failures.isEmpty())
 
-            // Attempt 2 (+400ms)
             platform.advanceBy(400L)
             assertEquals(2, connectCount)
             gattList[1].callback!!.onConnectionStateChange(gattList[1], 62, BluetoothProfile.STATE_DISCONNECTED)
             platform.drain()
             assertTrue(listener.failures.isEmpty())
 
-            // Attempt 3 (+800ms) -> exhausted MAX_GATT_CONNECT_ATTEMPTS, fails immediately
             platform.advanceBy(800L)
             assertEquals(3, connectCount)
             gattList[2].callback!!.onConnectionStateChange(gattList[2], 62, BluetoothProfile.STATE_DISCONNECTED)
@@ -787,7 +768,6 @@ class SonyCameraConnectionTest {
         assertEquals(SonyCameraConnection.WifiSecurity.WPA3, selectWifiSecurity("[RSN-SAE-CCMP][ESS]"))
         assertEquals(SonyCameraConnection.WifiSecurity.WPA2, selectWifiSecurity("[WPA2-PSK+SAE-CCMP][ESS]"))
 
-        // 1. Pure WPA3-SAE chooses WPA3 immediately.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -807,7 +787,6 @@ class SonyCameraConnectionTest {
             assertTrue(listener.failures.isEmpty())
         }
 
-        // 2. WPA2/WPA3 transition tries WPA2 first, then retries once with WPA3 onUnavailable().
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -832,13 +811,11 @@ class SonyCameraConnectionTest {
             )
             assertTrue(listener.failures.isEmpty())
 
-            // Second onUnavailable fails with Failure.WIFI (no infinite retry).
             platform.activeWifiCallbacks!!.onUnavailable()
             platform.drain()
             assertEquals(listOf(SonyCameraConnection.Failure.WIFI), listener.failures)
         }
 
-        // 3. WPA2-only fails immediately onUnavailable without WPA3 retry.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -860,7 +837,6 @@ class SonyCameraConnectionTest {
             assertEquals(listOf(SonyCameraConnection.Failure.WIFI), listener.failures)
         }
 
-        // 4. SSID-only fallback still picks up cached SAE capabilities while keeping bssid = null.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -871,7 +847,7 @@ class SonyCameraConnectionTest {
                 SonyCameraConnection.WifiApResult(
                     ssid = "DIRECT-x123:ILCE-7CM2",
                     bssid = "12:34:56:78:9a:bc",
-                    timestampMicros = 0L, // stale BSSID must not be used
+                    timestampMicros = 0L,
                     capabilities = "[RSN-SAE-CCMP][ESS]",
                 ),
             )
@@ -881,7 +857,6 @@ class SonyCameraConnectionTest {
             assertEquals(SonyCameraConnection.WifiSecurity.WPA3, platform.requestedSecurity)
         }
 
-        // 5. Unknown/blank scan capabilities fall back once to WPA3 onUnavailable(), then fail on second onUnavailable().
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -911,7 +886,6 @@ class SonyCameraConnectionTest {
         fun ipv4(s: String): Inet4Address = InetAddress.getByName(s) as Inet4Address
         val phoneIp = Ipv4LinkCandidate(ipv4("192.168.122.15"), 24)
 
-        // 1. Default route wins first.
         assertEquals(
             ipv4("192.168.122.1"),
             resolveCameraIpv4Gateway(
@@ -922,7 +896,6 @@ class SonyCameraConnectionTest {
             ),
         )
 
-        // 2. No default route -> DHCP server wins.
         assertEquals(
             ipv4("192.168.122.1"),
             resolveCameraIpv4Gateway(
@@ -933,7 +906,6 @@ class SonyCameraConnectionTest {
             ),
         )
 
-        // 3. No default route or DHCP -> non-default private route gateway wins.
         assertEquals(
             ipv4("192.168.122.1"),
             resolveCameraIpv4Gateway(
@@ -947,7 +919,6 @@ class SonyCameraConnectionTest {
             ),
         )
 
-        // 4. Same-subnet private DNS wins over public DNS or own IP.
         assertEquals(
             ipv4("192.168.122.1"),
             resolveCameraIpv4Gateway(
@@ -958,7 +929,6 @@ class SonyCameraConnectionTest {
             ),
         )
 
-        // 5. No route, no DHCP, only public DNS -> infers .1 of RFC1918 /24 subnet.
         assertEquals(
             ipv4("192.168.122.1"),
             resolveCameraIpv4Gateway(
@@ -969,7 +939,6 @@ class SonyCameraConnectionTest {
             ),
         )
 
-        // Does not infer .1 when phone itself holds .1.
         assertNull(
             resolveCameraIpv4Gateway(
                 routes = emptyList(),
@@ -984,7 +953,6 @@ class SonyCameraConnectionTest {
     fun manualWifiSelectorPrefersDualWlanCameraApAndHandlesRedactedBssid() {
         fun ipv4(s: String): Inet4Address = InetAddress.getByName(s) as Inet4Address
 
-        // Scenario A: Home Wi-Fi (validated) arrives first; Dual-WLAN camera AP arrives at +150ms -> camera AP wins.
         val dualSelector = ManualWifiSelector(dualWlanSettleDelayMs = 400L, bssidGraceDelayMs = 2_000L)
         dualSelector.update(
             ManualWifiObservation(
@@ -1014,7 +982,6 @@ class SonyCameraConnectionTest {
         assertEquals("net-cam", picked.first.networkKey)
         assertEquals("sony-wifi:aa:bb:cc:dd:ee:ff", picked.second)
 
-        // Scenario B: BSSID redacted to 02:00:00:00:00:00 -> waits grace then falls back to sony-wifi-ssid:<ssid>.
         val redactedSelector = ManualWifiSelector(dualWlanSettleDelayMs = 400L, bssidGraceDelayMs = 2_000L)
         redactedSelector.update(
             ManualWifiObservation(
@@ -1031,7 +998,6 @@ class SonyCameraConnectionTest {
         val fallbackPicked = redactedSelector.pollSelected(nowMs = 3_000L)!!
         assertEquals("sony-wifi-ssid:DIRECT-a7m5:ILCE-7M5", fallbackPicked.second)
 
-        // Scenario C: Redacted both SSID & BSSID -> falls back to sony-wifi-route:<gateway>.
         val routeOnlySelector = ManualWifiSelector(dualWlanSettleDelayMs = 400L, bssidGraceDelayMs = 2_000L)
         routeOnlySelector.update(
             ManualWifiObservation(
@@ -1045,7 +1011,6 @@ class SonyCameraConnectionTest {
         )
         assertEquals("sony-wifi-route:192.168.122.1", routeOnlySelector.pollSelected(nowMs = 2_000L)!!.second)
 
-        // Scenario D: Real BSSID arrives before grace ends -> upgrades immediately.
         val upgradeSelector = ManualWifiSelector(dualWlanSettleDelayMs = 400L, bssidGraceDelayMs = 2_000L)
         upgradeSelector.update(
             ManualWifiObservation(
@@ -1073,8 +1038,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun unbondedCameraWithoutRequiredCharacteristicsFallsBackToManualWifiWithoutBonding() {
-        // Case A: ZV-E10 advertises BLE, is unbonded, negotiates small MTU (23), and lacks 8000cc00/8000ee00.
-        // Must probe GATT first, NEVER call createBond(), close GATT, and switch directly to MANUAL_WIFI.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1126,7 +1089,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Case B: requestMtu() returns false -> still discovers services and falls back cleanly to MANUAL_WIFI.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1167,7 +1129,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun unbondedCameraWithRequiredCharacteristicsDiscoversServicesThenBondsAndProceeds() {
-        // Case A: GATT stays up across BOND_BONDED -> proceeds directly to writePairingInit + writeWifiOn.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1213,7 +1174,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Case B: GATT drops during PAIRING -> does not fail; reopens GATT on BOND_BONDED without re-bonding.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1248,7 +1208,6 @@ class SonyCameraConnectionTest {
             assertEquals(SonyCameraConnection.Stage.PAIRING, listener.stages.last())
             assertEquals(1, createBondCalls)
 
-            // Disconnect during PAIRING must close stale GATT without failing the bond attempt.
             gatt1.callback!!.onConnectionStateChange(gatt1, 19, BluetoothProfile.STATE_DISCONNECTED)
             platform.drain()
             assertTrue(listener.failures.isEmpty())
@@ -1269,7 +1228,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Case C: Bonding rejected (BOND_NONE) -> fails with Failure.PAIRING and dedicated pairing failure string.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1302,7 +1260,6 @@ class SonyCameraConnectionTest {
             assertNotEquals(R.string.camera_connection_failed, cameraFailureMessage(SonyCameraConnection.Failure.PAIRING))
         }
 
-        // Case D: Bonded camera WITH required services but small MTU (<67) still fails with Failure.BLUETOOTH.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1331,7 +1288,6 @@ class SonyCameraConnectionTest {
             assertFalse(gatt.writePairingInitCalled)
         }
 
-        // Case E: Reused pre-bond GATT fails ee01 with GATT_INSUFFICIENT_AUTHENTICATION (5) -> retries once on fresh post-bond GATT.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1398,7 +1354,6 @@ class SonyCameraConnectionTest {
         store.setRecordingEnabled(true)
         CameraDiagnostics.storeOverride = store
         try {
-            // 1. ZV-E10 manual Wi-Fi fallback records breadcrumbs without leaking MAC or raw custom ad name.
             run {
                 val platform = FakePlatform()
                 val listener = RecordingListener()
@@ -1429,7 +1384,6 @@ class SonyCameraConnectionTest {
                 conn.close()
             }
 
-            // 2. Pairing rejection records recent-error entry under operation "camera".
             run {
                 val platform = FakePlatform()
                 val listener = RecordingListener()
@@ -1456,7 +1410,6 @@ class SonyCameraConnectionTest {
                 platform.drain()
             }
 
-            // 3. Wi-Fi credential exchange never leaks SSID, password, or IPv4 addresses.
             run {
                 val platform = FakePlatform()
                 val listener = RecordingListener()
@@ -1690,7 +1643,6 @@ class SonyCameraConnectionTest {
         platform.drain()
         assertNotNull("Bond receiver must be registered before GATT opens", platform.onBondChangedCallback)
 
-        // Camera initiates SMP security request during GATT connect / discovery.
         gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
         platform.drain()
         liveBondState = BluetoothDevice.BOND_BONDING
@@ -1718,7 +1670,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun alreadyBondedAtDiscoveryDespiteUnbondedScanEntryContinuesWithoutCreateBond() {
-        // Case A: device bonded after advertisement was cached, before connect().
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1753,7 +1704,6 @@ class SonyCameraConnectionTest {
             conn.close()
         }
 
-        // Case B: live bondState becomes BOND_BONDED by discovery even if no broadcast arrived.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1823,7 +1773,6 @@ class SonyCameraConnectionTest {
         platform.drain()
         assertEquals(1, gatt.discoverServicesCalls)
 
-        // BOND_BONDED arrives while service discovery is still in flight.
         liveBondState = BluetoothDevice.BOND_BONDED
         platform.onBondChangedCallback!!.invoke(gatt.address, BluetoothDevice.BOND_BONDED)
         platform.drain()
@@ -1832,7 +1781,6 @@ class SonyCameraConnectionTest {
         assertTrue(platform.bondReceiverClosed)
         assertTrue(listener.failures.isEmpty())
 
-        // Once discovery finishes, flow continues directly without createBond().
         gatt.callback!!.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
         platform.drain()
 
@@ -1846,7 +1794,6 @@ class SonyCameraConnectionTest {
 
     @Test
     fun unbondedAtDiscoveryCallsCreateBondAndFailsWhenFalseAndUnregistersOnManualFallback() {
-        // Case A: unbonded -> createBond() called, returning false fails with PAIRING and unregisters receiver.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1878,7 +1825,6 @@ class SonyCameraConnectionTest {
             assertTrue(platform.bondReceiverClosed)
         }
 
-        // Case B: camera without cc08 falls back to MANUAL_WIFI without bonding and unregisters receiver.
         run {
             val platform = FakePlatform()
             val listener = RecordingListener()
@@ -1930,13 +1876,11 @@ class SonyCameraConnectionTest {
         )
         platform.drain()
 
-        // 首次探询应在 500ms 触发，而非等待 3,000ms。
         platform.advanceBy(499L)
         assertFalse("First SSID probe should wait until 500ms", gatt.readSsidCalled)
         platform.advanceBy(1L)
         assertTrue("First SSID probe should fire at 500ms", gatt.readSsidCalled)
 
-        // 返回 status=157（相机 Wi-Fi 尚未就绪）后，第 2 次在 +500ms、第 3 次在 +1000ms 触发。
         gatt.readSsidCalled = false
         gatt.callback!!.onCharacteristicRead(
             gatt,

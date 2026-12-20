@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "constants": [
+    {
+      "id": "acescct_log_transform",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "Academy S-2016-001 (ACEScct logarithmic working color space constants: break=0.0078125, slope=10.5402377416545, offset=0.0729055341958355, log2_bias=9.72, log2_scale=1/17.52)",
+      "value": {
+        "linear_break": 0.0078125,
+        "toe_slope": 10.5402377416545,
+        "toe_offset": 0.0729055341958355,
+        "log2_bias": 9.72,
+        "log2_span": 17.52
+      }
+    },
+    {
+      "id": "linear_srgb_to_rec2020",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "IEC 61966-2-1 (sRGB D65) to ITU-R BT.2020 (D65) derived 3x3 chromaticity matrix",
+      "value": [
+        [0.6274039, 0.3292830, 0.0433131],
+        [0.0690973, 0.9195404, 0.0113623],
+        [0.0163914, 0.0880133, 0.8955953]
+      ]
+    },
+    {
+      "id": "srgb_transfer_function",
+      "location": "lutools/src/analog/{cpu,gpu}/film_*",
+      "classification": "public-standard",
+      "provenance": "IEC 61966-2-1 sRGB OETF (linear threshold 0.0031308, slope 12.92, gamma 1/2.4, offset 0.055)",
+      "value": {
+        "threshold": 0.0031308,
+        "linear_slope": 12.92,
+        "gamma_reciprocal": 2.4,
+        "alpha_offset": 0.055
+      }
+    },
+    {
+      "id": "luma_weights_rec709",
+      "location": "lutools/src/analog/{analog_engine.h,cpu/*,gpu/*}",
+      "classification": "public-standard",
+      "provenance": "ITU-R BT.709-6 relative luminance coefficients for D65 sRGB/Rec.709 primaries",
+      "value": [0.2126, 0.7152, 0.0722]
+    },
+    {
+      "id": "film_gate_short_edge_mm",
+      "location": "lutools/src/analog/analog_engine.h::gateShortEdgeMm",
+      "classification": "public-standard",
+      "provenance": "Standard motion picture / still-camera aperture short-edge dimensions (35mm 24.0mm full-frame reference; SMPTE/ISO film gauges)",
+      "value": {
+        "8mm": 4.22,
+        "16mm": 7.41,
+        "35mm": 24.0,
+        "120": 41.5,
+        "65mm": 56.0,
+        "4x5": 95.0
+      }
+    },
+    {
+      "id": "format_grain_amp_scale",
+      "location": "lutools/src/analog/analog_engine.h::formatGrainAmpScale",
+      "classification": "calibrated",
+      "provenance": "Empirical aperture-area exponent (24.0 / gateMm)^0.36 clamped to [0.60, 1.85] calibrated against full-res grain RMS across 8mm..4x5 gates",
+      "value": "clamp(pow(24.0 / max(gateMm, 3.0), 0.36), 0.60, 1.85)"
+    },
+    {
+      "id": "diffusion_clip_start",
+      "location": "lutools/src/analog/analog_engine.h::ParsedDiffusionParams",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: near-specular linear sRGB/Rec.709 threshold 0.94f above which highlight scatter boost applies",
+      "value": 0.94
+    },
+    {
+      "id": "diffusion_sigma_factor",
+      "location": "lutools/src/analog/analog_engine.h::diffusionSigmaFactor",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: angular PSF scaling (frameLongEdgePx / 512.0) * (clamp(focalMm, 12.0, 300.0) / 50.0) conserving blur angle across focal lengths",
+      "value": "(frameLongEdgePx / 512.0) * (clamp(focalMm, 12.0, 300.0) / 50.0)"
+    },
+    {
+      "id": "diffusion_scatter_knees",
+      "location": "lutools/src/analog/{cpu/diffusion_cpu.cpp,gpu/*analog*}",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A5: smoothstep soft-knee highlight scatter boost [luma_gain=0.84, start=0.70, span=1.00] preserving shadow black floor",
+      "value": {
+        "luma_gain": 0.84,
+        "smoothstep_start": 0.70,
+        "smoothstep_span": 1.00
+      }
+    },
+    {
+      "id": "halation_psf_neutral_placeholders",
+      "location": "lutools/src/analog/analog_engine.h::{kHalationRedSigmas,kHalationRedWeights,kHalationGreenSigmaMul}",
+      "classification": "calibrated",
+      "provenance": "Calibrated geometric multi-scale red-orange halation PSF weights/sigmas in 1080p 35mm reference pixels with Rec.709/0.64 peak pierce and 0.88 highlight mask",
+      "value": {
+        "red_sigmas_px": [2.4, 6.8, 17.5],
+        "red_weights": [0.50, 0.34, 0.16],
+        "green_sigma_mul": 1.58,
+        "pierce_max_ch_mul": 0.64,
+        "highlight_mask_k": 0.88
+      }
+    },
+    {
+      "id": "grain_neutral_iso_ref",
+      "location": "lutools/src/analog/{cpu/film_cpu.cpp,gpu/*analog*}",
+      "classification": "calibrated",
+      "provenance": "Independent 48um diffuse microdensitometry physical anchor (ref_density_amp=0.00705 at RMS 10.0 across 2.75 optical density span and 17.4um dye-cloud pitch), paired with digitized RMS/PGI curves, 1380 grains/short-edge on 35mm, and ITU-R BT.601 shared luma weights 0.299/0.587/0.114",
+      "value": {
+        "ref_iso": 400.0,
+        "iso_freq_exponent": 0.31,
+        "iso_amp_exponent": 0.33,
+        "grains_per_35mm_short": 1380.0,
+        "ref_density_amp": 0.00705,
+        "microdensitometer_aperture_um": 48.0,
+        "normalized_density_span": 2.75,
+        "shared_luma_weights_bt601": [0.299, 0.587, 0.114]
+      }
+    },
+    {
+      "id": "a3_negative_scan_spectral_cineon",
+      "location": "lutools/src/analog/{analog_engine.h,analog_provider.cpp,cpu/film_cpu.cpp,gpu/*analog*}",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A3: physical LED scanner nominal 650/545/450nm FWHM 40nm on 380..780nm 10nm grid, canonical printing density D_PRINT_MID=1.15 / D_PRINT_SPAN=2.40, row-normalized spectral dye demix beta=0.25 (0 for reversal/B&W), smooth dual-slope Kodak Cineon per-channel base+fog subtraction (smoothstep [-0.06,+0.06]), Rec.709-luma-neutral CMY filtration (-0.20 log10/unit), highlight soft shoulder (0.55 / 1.45), and decoupled smaller_cast auto-WB with vegetation & night low-luma guards",
+      "value": {
+        "nominal_rgb_nm": [650.0, 545.0, 450.0],
+        "nominal_fwhm_nm": 40.0,
+        "spectral_grid_nm": [380.0, 780.0, 10.0],
+        "d_print_mid": 1.15,
+        "d_print_span": 2.40,
+        "color_neg_demix_beta": 0.25,
+        "dual_gamma_smoothstep_half_width": 0.06,
+        "cmy_log10_scale": -0.20,
+        "highlight_shoulder_knee": 0.55,
+        "highlight_shoulder_rolloff": 1.45,
+        "auto_wb_gain_clamp": [0.92, 1.09],
+        "auto_wb_night_bright_frac_range": [0.15, 0.30]
+      }
+    },
+    {
+      "id": "a2_emulsion_halation_mm",
+      "location": "lutools/src/analog/{analog_engine.h,roi_halo.cpp,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/pack_v4.py",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: 35mm physical emulsion halation radii aligned with approved W1-3 1080p/24mm scale ([2.4,6.8,17.5]/45 = [0.053333,0.151111,0.388889] mm, scaling physically by 24/gateMm without duplicate unbacked boost), linear-sRGB->Rec.2020->layer-H spectral coupling preserving W1-3 broadband red energy (~0.71) and per-stock green/blue emulsion co-exposure (W1-3 multi-scale weights [0.50,0.34,0.16]; B&W panchromatic symmetric), executed on a <=2048px unified spatial canvas",
+      "value": {
+        "sigma_mm_35mm": [0.053333, 0.151111, 0.388889],
+        "scale_weights": [0.50, 0.34, 0.16],
+        "green_sigma_mul": 1.58,
+        "g_over_r_bounds": [0.12, 0.72],
+        "blue_leak_bounds": [0.06, 0.45],
+        "unified_spatial_canvas_px": 2048
+      }
+    },
+    {
+      "id": "a2_mtf_and_dir_spatial",
+      "location": "lutools/src/analog/{analog_engine.h,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/spectral_model.py",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: per-layer exponential optical MTF PSF sigma_mm = 1/(2*pi*f50) derived from digitized manufacturer MTF charts (symmetric [0.0018,0.0065] mm clamp on B&W stocks) paired with 2-pass half-resolution Jacobi DIR adjacency inhibition (radius 0.032 mm)",
+      "value": {
+        "color_sigma_mm_bounds": {
+          "red": [0.0020, 0.0065],
+          "green": [0.0018, 0.0052],
+          "blue": [0.0016, 0.0045]
+        },
+        "bw_sigma_mm_bounds": [0.0018, 0.0065],
+        "mtf_strength": 0.32,
+        "dir_radius_mm": 0.032,
+        "dir_interlayer_color_neg": [0.76, 0.16, 0.08],
+        "dir_interlayer_reversal": [0.80, 0.14, 0.06],
+        "dir_interlayer_bw": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "id": "a2_raw_shooting_wb_metamerism",
+      "location": "lutools/src/analog/{analog_engine.h,analog_provider.cpp} + tools/film-data/film_data/spectral_model.py::bake_uv_exposure_table",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: physical emulsion-vs-ITU-R-BT.2020-camera illuminant mired sensitivity slope log2((f_3200/f_6500)/(c_3200/c_6500)) per 100 mired anchored at Green=0 (0 on monochrome stocks), opt-in via scene_illuminant='as_shot' (default 'white_balanced' yields exact [1,1,1] gain because RAW pipeline already white-balances camera input), pure mired coupling at 0.22x with +-0.45 EV clamp and zero synthetic tint shift",
+      "value": {
+        "default_scene_illuminant": "white_balanced",
+        "mired_reference_k": 5500.0,
+        "mired_coupling": 0.22,
+        "gain_clamp_ev": [-0.45, 0.45]
+      }
+    },
+    {
+      "id": "a2_uv_chromaticity_and_print_lut",
+      "location": "lutools/src/analog/{analog_provider.cpp,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/{spectral_prior.py,spectral_model.py,pack_v4.py}",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: 192x192 CIE 1976 (u',v') spectral layer-exposure table (u',v' in [0,0.65], uv_scale_max=32.0 with smooth multiplicative local D65 white-point calibration sigma=0.025 preserving chroma slope + runtime neutral anchor sigma=0.0025), external-u'v' dark-toe floor max(1e-4, 0.0015*h_max), paired with 65^3 print LUTs (PACK_FLAG_PRINT_LUT_65)",
+      "value": {
+        "uv_grid_n": 192,
+        "uv_bounds": [0.0, 0.65],
+        "uv_scale_max": 32.0,
+        "bake_d65_calibration_sigma": 0.025,
+        "d65_neutral_anchor_sigma": 0.0025,
+        "external_uv_dark_toe_abs_floor": 0.0001,
+        "external_uv_dark_toe_rel_floor": 0.0015,
+        "print_lut_size": 65
+      }
+    }
+  ]
+}

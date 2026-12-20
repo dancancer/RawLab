@@ -46,7 +46,6 @@ struct MacUpdateTrust {
             certificate: bundle.object(forInfoDictionaryKey: "RawLabUpdateCertificateSHA256") as? String,
             team: bundle.object(forInfoDictionaryKey: "RawLabUpdateTeamID") as? String)
         let trust = MacUpdateTrust(feed: feed, mode: mode, architecture: architecture, bundle: bundle)
-        // 普通启动只读取签名身份；完整代码校验与系统策略检查留到检查更新及升级首启。
         _ = try trust.signingRequirement(for: bundle)
         try trust.validateLocation()
         return trust
@@ -96,7 +95,6 @@ struct MacUpdateTrust {
         try validateLocation()
     }
 
-    // 更新包必须符合正在运行版本的信任配置，不能自行声明新的固定证书。
     func validateCode(in bundle: Bundle) throws {
         let (code, requirement) = try signingRequirement(for: bundle)
         guard SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate), requirement) == errSecSuccess else {

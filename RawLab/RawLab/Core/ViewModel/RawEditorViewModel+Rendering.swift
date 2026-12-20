@@ -39,7 +39,6 @@ extension RawEditorViewModel {
     }
 
     var viewportPreviewLimit: Int {
-        // Keep the larger working image bounded on iPad, including at extreme zoom.
         if UIDevice.current.userInterfaceIdiom == .pad, sourceKind == .raster, !sourceIsHDR {
             return 4096
         }
@@ -55,7 +54,6 @@ extension RawEditorViewModel {
 
     var viewportPreviewSourceSize: CGSize? {
         guard let image = hdrPresentation?.image else { return nil }
-        // HDR 的长边请求缩放整张源图，按交付帧的旋转方向计算 Fit。
         let source = CGSize(width: image.nativeWidth, height: image.nativeHeight)
         return basePreviewGeometry.quarterTurns.isMultiple(of: 2)
             ? source : CGSize(width: source.height, height: source.width)
@@ -134,8 +132,6 @@ extension RawEditorViewModel {
         viewportEngine.invalidatePreviewCacheIfLookChanged(settings: settings, lut: cacheKey.lut)
         let degradedNoticeText = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
         if sdrMissingLook {
-            // 保留 V-UIIOS P1-05：退役上一帧的 HDR 缺资源警告缓存，确保同图切回 HDR 时重新提示；
-            // 同时以中性外观（lutURL == nil）继续渲染其余调整，且不写入持久化已编辑缩略图或完成帧缓存。
             hdrResourceNotice = hdrResourceNotice.afterUndeliveredFrame
             let noticeKey = "\(sourceRevision):\(settings.masterRecipeID ?? ""):\(settings.lutID ?? "")"
             if sdrDegradedLookNoticeKey != noticeKey {

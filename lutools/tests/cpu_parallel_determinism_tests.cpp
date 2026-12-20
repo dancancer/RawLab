@@ -4,14 +4,14 @@
 #include "sony2fuji/lut_applicator.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/parallel_pixels.h"
-#include "core/photo_color.h"
-#include "core/photo_color_grading.h"
-#include "core/photo_effects.h"
-#include "core/photo_geometry.h"
-#include "core/photo_lut.h"
-#include "core/photo_tone_controls.h"
-#include "core/processing_cancellation.h"
+#include "base/parallel_pixels.h"
+#include "domain/color/photo_color.h"
+#include "domain/color/photo_color_grading.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/color/photo_lut.h"
+#include "domain/tone/photo_tone_controls.h"
+#include "base/processing_cancellation.h"
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include <opencv2/core/utility.hpp>
 #endif
@@ -121,7 +121,7 @@ bool imagesBitEqual(const sony2fuji::ImageData& a, const sony2fuji::ImageData& b
 
 struct ForeignWorkerException {};
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     int failures = 0;
@@ -210,7 +210,6 @@ int main(int argc, char** argv) {
         sony2fuji::applyGeometry(img, opts);
     });
 
-    // C ABI GPU=OFF buffer pipeline parity (1 vs mt threads)
     {
         auto runCAbi = [&](int threads, int width, int height, sony2fuji_pixel_format inFmt,
                            sony2fuji_output_format outFmt, const std::string& lutPath,
@@ -312,17 +311,15 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Worker-thread cancellation & one-shot bare processingCancellation check (multi-threaded)
     {
         ThreadCountGuard g(mt);
         {
-            // One-shot callback WITHOUT ProcessingCancellationScope (latch == nullptr)
             struct OneShot {
                 std::atomic<int> count{0};
             } state;
             auto oneShotCb = +[](void* ctx) -> int32_t {
                 const int n = static_cast<OneShot*>(ctx)->count.fetch_add(1) + 1;
-                return n == 5 ? 1 : 0; // returns 1 ONLY once, inside worker loop!
+                return n == 5 ? 1 : 0;
             };
             const auto prev = sony2fuji::processingCancellation;
             sony2fuji::processingCancellation = {oneShotCb, &state, nullptr};
@@ -347,7 +344,6 @@ int main(int argc, char** argv) {
             check(rowCancelled, "Bare one-shot cancellation in parallelRowRanges worker is not swallowed");
         }
 
-        // Foreign exception from worker callback must rethrow on calling thread, never std::terminate
         {
             std::atomic<int> count{0};
             auto throwAt5 = +[](void* ctx) -> int32_t {
@@ -383,7 +379,6 @@ int main(int argc, char** argv) {
             check(caughtRow, "Foreign exception on parallelRowRanges worker rethrows on calling thread");
         }
 
-        // Core parallelized stages interrupt cleanly when cancelled mid-worker
         auto checkStageCancel = [&](const char* label, auto fn) {
             sony2fuji::ImageData image = makePatternImage(512, 256);
             std::atomic<int> remaining{5};
@@ -414,7 +409,6 @@ int main(int argc, char** argv) {
         });
     }
 
-    // Optional real RAW determinism check when SONY2FUJI_TEST_RAW is provided as argv[1]
     if (argc > 1 && argv[1] && argv[1][0] != '\0') {
         const std::string rawPath = argv[1];
         if (!std::filesystem::exists(rawPath)) {

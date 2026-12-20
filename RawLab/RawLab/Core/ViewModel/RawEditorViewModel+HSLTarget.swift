@@ -62,7 +62,6 @@ extension RawEditorViewModel {
         }
         let file = sourceFile, raw = sourceKind == .raw, input = draftBuffer ?? draftPreviewBuffer
         let source = sourceRevision, look = lutURL(for: settings)
-        // 取样范围按屏幕上的显示尺寸换算；放大看细节时基础预览长边偏小，会把吸管变成一大片。
         let probeEdge = CGFloat(displayLongEdge ?? request.longEdge)
         renderQueue.async { [weak self] in
             guard let self else { return }

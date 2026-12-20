@@ -69,7 +69,7 @@ class BundledAssetBytesTests(unittest.TestCase):
     def test_mcp_catalog_matches_repo_sources_without_external_paths(self):
         import sys
         sys.path.insert(0, str(ROOT / "tools/mcp/src"))
-        from rawlab_mcp import catalog  # noqa: E402
+        from rawlab_mcp import catalog
 
         catalog_src = (ROOT / "tools/mcp/src/rawlab_mcp/catalog.py").read_text(encoding="utf-8")
         self.assertNotIn(".gemini", catalog_src)

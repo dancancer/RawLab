@@ -1,4 +1,3 @@
-"""CLI protocol regressions; temporary outputs never modify the RAW fixture."""
 import argparse
 import json
 import os
@@ -74,7 +73,6 @@ class RecipeCLI(unittest.TestCase):
     def test_real_raw_legacy_parity_and_relative_paths(self):
         if RAW is None:
             self.skipTest("real RAW fixture not provided")
-        # A temporary copy exercises recipe-relative input without touching the original.
         shutil.copyfile(RAW, self.root / "photo.DNG")
         self.document["input"]["path"] = "photo.DNG"
         for mode in ("scene", "preview", "sensor"):
@@ -338,7 +336,6 @@ class RecipeCLI(unittest.TestCase):
         }
         self.document = base_doc
         self.write()
-        # Run --print-transfer
         pt = self.run_cli("--recipe", self.recipe, "--print-transfer", "--json")
         self.assertEqual(pt.returncode, 0, pt.stderr)
         pt_json = json.loads(pt.stdout)
@@ -346,7 +343,6 @@ class RecipeCLI(unittest.TestCase):
         self.assertEqual(pt_json["result"]["values"]["light.curve.apply_to_luminosity"], True)
         self.assertEqual(pt_json["result"]["values"]["color.grading.blending"], 72.0)
 
-        # Run --analyze + --sample (verify diagnostics without mutating export destination)
         res1 = self.run_cli("--recipe", self.recipe, "--analyze", "--sample", "0.5,0.5,center", "--json")
         self.assertEqual(res1.returncode, 0, res1.stderr)
         env1 = json.loads(res1.stdout)
@@ -355,20 +351,17 @@ class RecipeCLI(unittest.TestCase):
         self.assertEqual(env1["result"]["samples"][0]["label"], "center")
         self.assertFalse(std_out.exists())
 
-        # Run full JPEG export and verify APP2 ICC_PROFILE + deterministic 8-bit output
         res_exp = self.run_cli("--recipe", self.recipe, "--json")
         self.assertEqual(res_exp.returncode, 0, res_exp.stderr)
         bytes1 = std_out.read_bytes()
         self.assertIn(b"ICC_PROFILE\x00\x01\x01", bytes1)
 
-        # Verify 8-bit deterministic dithering + output repeatability
         self.document["output"]["path"] = "combined_standard_repeat.jpg"
         self.write()
         res_rep = self.run_cli("--recipe", self.recipe, "--json")
         self.assertEqual(res_rep.returncode, 0, res_rep.stderr)
         self.assertEqual(bytes1, std_out_repeat.read_bytes())
 
-        # Verify output_sharpening: "off" produces distinct bytes
         self.document["output"]["path"] = "combined_off.jpg"
         self.document["output"]["output_sharpening"] = "off"
         self.write()

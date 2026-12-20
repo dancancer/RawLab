@@ -90,7 +90,6 @@ class DCPMathTests(unittest.TestCase):
     def test_value_hue_saturation_axes_have_independent_weights(self):
         table = identity_table(4, 3, 3)
         table[1, 1, 2, 0] = 120
-        # H=90 degrees, S=1, V=.5 selects exactly that non-symmetric cell.
         actual = apply_look_table(np.array([[.25, .5, 0]]), table, 0)
         np.testing.assert_allclose(actual, [[0, .25, .5]], atol=1e-6)
 
@@ -98,7 +97,6 @@ class DCPMathTests(unittest.TestCase):
         table = identity_table(4, 2, 1)
         table[0, 3, :, 0] = 120
         actual = apply_look_table(np.array([[.5, 0, .25]]), table, 0)
-        # H=330 interpolates 1/3 of the 120-degree shift, producing H=10.
         np.testing.assert_allclose(actual, [[.5, 1 / 12, 0]], atol=1e-6)
 
     def test_tone_curve_uses_natural_cubic_not_linear_interpolation(self):
@@ -152,7 +150,6 @@ class DCPFileTests(unittest.TestCase):
             50722: (10, rationals(np.eye(3))),
             50965: (10, rationals(PROPHOTO_TO_XYZ)),
         }))
-        # This virtual camera measures XYZ channels, normalized to a D65 white.
         virtual_camera = (rgb @ SRGB_TO_XYZ.T) / D65
         expected = np.clip(srgb_encode(virtual_camera @ np.linalg.inv(SRGB_TO_PROPHOTO).T), 0, 1)
         np.testing.assert_allclose(profile.evaluate(rgb), expected, atol=3e-6)
@@ -313,7 +310,6 @@ class DCPFileTests(unittest.TestCase):
     def test_real_canon_profile_does_not_turn_dji_blue_sky_purple(self):
         profile = DCPProfile.read(os.environ["RAWLAB_TEST_CANON_DCP"])
         self.assertEqual(profile.source_model, "Canon EOS R5")
-        # Mean scene-linear RGB from the DJI regression's blue-sky region.
         sky = np.array([[.04202286899, .09458850324, .26337432861]])
         hue = colorsys.rgb_to_hsv(*profile.evaluate(sky)[0])[0] * 360
         self.assertGreater(hue, 190)

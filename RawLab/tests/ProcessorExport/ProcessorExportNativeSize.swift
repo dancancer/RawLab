@@ -11,9 +11,6 @@ extension ProcessorExportTests {
         check(dimensions.width > 0 && dimensions.height > 0, "native RAW fixture dimensions are available")
         let metadata = try processor.loadMetadata(from: denoiseRaw)
         let sourceOrientation = metadata.orientation ?? .up
-        // =====================================================================
-        // 期望值来自输入 RAW；正向像素在 EXIF 方向 5...8 时交换宽高。
-        // =====================================================================
         let swapsAxes = [CGImagePropertyOrientation.leftMirrored, .right, .rightMirrored, .left].contains(sourceOrientation)
         let expectedWidth = Int(swapsAxes ? dimensions.height : dimensions.width)
         let expectedHeight = Int(swapsAxes ? dimensions.width : dimensions.height)

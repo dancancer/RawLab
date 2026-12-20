@@ -1,13 +1,13 @@
-#include "gpu/metal_denoise_shader.h"
-#include "gpu/metal_eaw_shader.h"
-#include "gpu/metal_dcp_shader.h"
-#include "gpu/metal_effects_shader.h"
-#include "gpu/metal_hdr_shader.h"
-#include "gpu/metal_lut_shader.h"
-#include "gpu/metal_sharpen_shader.h"
-#include "gpu/metal_stats_shader.h"
-#include "gpu/photo_film_optics_shader.h"
-#include "gpu/photo_metal_shaders.h"
+#include "backends/gpu/metal/metal_denoise_shader.h"
+#include "backends/gpu/metal/metal_eaw_shader.h"
+#include "backends/gpu/metal/metal_dcp_shader.h"
+#include "backends/gpu/metal/metal_effects_shader.h"
+#include "backends/gpu/metal/metal_hdr_shader.h"
+#include "backends/gpu/metal/metal_lut_shader.h"
+#include "backends/gpu/metal/metal_sharpen_shader.h"
+#include "backends/gpu/metal/metal_stats_shader.h"
+#include "backends/gpu/common/photo_film_optics_shader.h"
+#include "backends/gpu/metal/photo_metal_shaders.h"
 
 #include <filesystem>
 #include <fstream>

@@ -134,7 +134,6 @@ struct NativeValueWheel: View {
     }
 }
 
-// MARK: - Measure the presenting window rather than the popover content
 
 private struct WheelPresentationSpace: Equatable {
     let availableHeight: CGFloat
@@ -189,7 +188,6 @@ private struct WheelPresentationSpaceReader: UIViewRepresentable {
     }
 }
 
-// MARK: - Single complete-value column
 
 private struct WholeValuePicker: UIViewRepresentable {
     @Binding var value: Double

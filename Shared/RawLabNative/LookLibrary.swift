@@ -277,11 +277,6 @@ public final class LookLibrary {
         if exists { try? manager.removeItem(at: staging) }
     }
 
-    // 坏条目按原文精确删除；仅当文件名安全（无路径分隔与扩展名白名单）、前缀是 UUID
-    // 且不被任何存活条目引用时才清理实体文件，防止误删有效外观的文件。
-    // APFS 默认大小写不敏感：归属判重必须折叠大小写（Windows #314 同用 OrdinalIgnoreCase），
-    // `X.CUBE` 与 `x.cube` 是同一个实体文件；且只清理普通文件，同名目录不得整树搬走
-    //（对齐 Android isFile / Windows File.Exists）。
     public func remove(_ look: UnreadableLook) throws {
         guard let index = unreadableLooks.firstIndex(of: look) else { throw LookLibraryError.missingLook }
         var changed = unreadableLooks
@@ -307,7 +302,6 @@ public final class LookLibrary {
         if exists, let staging { try? manager.removeItem(at: staging) }
     }
 
-    // 大小写不敏感卷上文件属性查询失败按「不可动」处理：只认真正的普通文件。
     private func isRegularFile(at url: URL) -> Bool {
         guard let type = (try? manager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType else { return false }
         return type == .typeRegular
@@ -327,7 +321,6 @@ public final class LookLibrary {
                   UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil,
                   isRegularFile(at: staged) else { continue }
             let original = directory.appendingPathComponent(fileName)
-            // registry 的原子写入是提交点：提交前恢复文件，提交后完成清理。
             if activeFiles.contains(fileName.lowercased()) {
                 if !manager.fileExists(atPath: original.path) { try manager.moveItem(at: staged, to: original) }
             } else {

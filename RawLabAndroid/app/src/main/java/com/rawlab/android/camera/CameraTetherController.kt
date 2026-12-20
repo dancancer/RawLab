@@ -63,7 +63,6 @@ internal data class CameraTetherState(
     val receiving: Boolean get() = phase == CameraTetherPhase.RECEIVING
     val active: Boolean get() = phase !in setOf(CameraTetherPhase.IDLE, CameraTetherPhase.PAUSED)
     val canResume: Boolean get() = failure != CameraTetherFailure.SOURCE && run?.recoveryJobs(jobs) != null
-    // 「确认结果后继续」入口：无法续接的暂停 run（快门结果已在机身核对，或列表只保留最近窗口）先结束再开始新会话。
     val canConfirmAndContinue: Boolean get() = !active && run != null && !canResume &&
         failure in setOf(CameraTetherFailure.UNKNOWN_SHOT, CameraTetherFailure.PHOTO_LIMIT)
     val saved: List<CameraTetherSaved> get() {
@@ -78,7 +77,6 @@ internal data class CameraTetherState(
     }
 }
 
-/** Activity 的相机 owner 创建并持有本控制器，存储实例和锁与选片导入完全共用。 */
 internal class CameraTetherController(private val scope: CoroutineScope, private val store: CameraImportStore,
     private val journal: CameraTetherJournal, private val storeLock: Mutex,
     private val onJob: (CameraImportJob) -> Unit,
@@ -295,7 +293,6 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                     }
                 }
             } catch (_: CancellationException) {
-                // 停止只使旧代次失效，已经发生的曝光和已准入的发布不会回滚。
             } catch (error: Exception) {
                 if (com.rawlab.android.BuildConfig.DEBUG && !current.stopped) {
                     val response = if (error is SonyTetherSession.RemoteResponseException) " op=${error.operation} code=${error.code}" else ""
@@ -350,7 +347,6 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
         if (current.shutter.trySend(Unit).isFailure) { current.shutterPending.set(false); ready(current) }
     }
 
-    /** 用户已在相机上核对结果：结束无法续接的暂停 run 并清掉待确认快门，之后可开始新的联机会话。 */
     fun confirmPausedRun() {
         if (active != null) return
         val paused = mutable.value.run ?: return
@@ -466,7 +462,6 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
         var receivedNewOriginal = false
         storeLock.withLock {
             current.permit.check()
-            // 恢复先核实原件；活动接收不反复散列历史媒体，打开编辑前会再次核实目标文件。
             if (current.initialObservation) {
                 val jobs = store.load()
                 jobs.forEach(::updateJob)
@@ -529,10 +524,8 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
         return receivedNewOriginal
     }
 
-    /** 列表超限是运行期属性：持续提示直到新会话开始，避免被下一次增量轮询清掉。 */
     private fun publishLimitNotice(truncated: Boolean) {
         mutable.update { it.copy(failure = when {
-            // 超限是持续的运行期提示，但不得覆盖待确认快门、机身设置等更高优先级的动作失败。
             truncated -> if (it.failure == null || it.failure == CameraTetherFailure.PHOTO_LIMIT)
                 CameraTetherFailure.PHOTO_LIMIT else it.failure
             it.failure == CameraTetherFailure.PHOTO_LIMIT -> null
@@ -706,7 +699,6 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                     }
                 }
             } catch (_: Exception) {
-                // HTTP 异常可能携带带令牌的 URL；只向 UI 发布固定错误类型。
                 if (!current.stopped && token == current.liveGeneration) {
                     current.liveFailure = true
                     mutable.update { it.copy(live = false) }
@@ -739,14 +731,11 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
 }
 
 internal fun monotonicMillis() = System.nanoTime() / 1_000_000
-/** 只结束本连接中已确认请求的收片等待；恢复旧任务不能代替未知快门结果的人工确认。 */
 internal fun canFinishShutterWait(acknowledged: Boolean, priorBatches: Set<String>?, job: CameraImportJob): Boolean =
     acknowledged && priorBatches != null && job.id !in priorBatches && job.status == CameraJobStatus.COMPLETE
-/** 快门请求本身也是核对线索，不能因 host 通知缺失而一直等到空闲周期；首检未见到新片时按有界间隔重试，避免单次过早切卡后干等超时。 */
 internal fun needsCardReconciliation(model: SonyCameraModel, hostPending: Boolean, now: Long, lastCheck: Long, requestedAt: Long, legacyContents: Boolean = model == SonyCameraModel.ZVE10): Boolean {
     val requestedFirstCheck = requestedAt > lastCheck && now - requestedAt >= if (legacyContents) 6_000L else 3_000L
     val requestedRetryCheck = requestedAt != 0L && lastCheck >= requestedAt && now - lastCheck >= if (legacyContents) 8_000L else 1_500L
-    // ZV 逐对象核对会暂停取景；有拍摄线索时立即处理，空闲时降低完整核对频率。
     return hostPending || requestedFirstCheck || requestedRetryCheck || now - lastCheck >= if (legacyContents) 120_000L else 1_500L
 }
 private class CameraTetherLiveException : IOException("Camera live view unavailable")

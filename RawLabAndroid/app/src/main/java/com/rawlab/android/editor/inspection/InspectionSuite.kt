@@ -502,12 +502,6 @@ internal data class ReferenceInspectionTarget(
     val isSnapshot: Boolean,
 )
 
-/**
- * Maps an [InspectionAnchor] (stored in active-photo source normalized coordinates) onto the
- * output-normalized coordinates `[0, 1]^2` of [reference].
- * - For saved snapshots of the same photo, maps through [reference]'s own geometry via `lutools`.
- * - For album/external reference photos, uses the active photo's output-normalized coordinate when inside `[0, 1]^2`.
- */
 internal fun resolveReferenceAnchorOutput(
     anchor: InspectionAnchor,
     activeSourceWidth: Int,
@@ -540,12 +534,6 @@ internal fun resolveReferenceAnchorOutput(
     }
 }
 
-/**
- * Projects a live output-normalized point `[0, 1]^2` from the active image onto [reference]'s output `[0, 1]^2`.
- * - For saved snapshots of the same photo, maps `active output -> source -> reference output` via `lutools`.
- * - Returns `null` when the projected coordinate lies outside [reference]'s cropped bounds.
- * - For album/external reference photos, returns the active output coordinate as-is when in `[0, 1]^2`.
- */
 internal fun resolveReferenceLiveOutput(
     activeOutX: Float,
     activeOutY: Float,
@@ -580,12 +568,6 @@ internal fun resolveReferenceLiveOutput(
     return if (refOut.first in 0f..1f && refOut.second in 0f..1f) refOut else null
 }
 
-/**
- * Projects a touch/hover output-normalized point `[0, 1]^2` from the left [reference] pane back onto the
- * active image's output `[0, 1]^2` so probing the reference pane moves the active probe consistently.
- * - For saved snapshots of the same photo, maps `reference output -> source -> active output` via `lutools`.
- * - Returns `null` when the projected coordinate lies outside the active crop bounds.
- */
 internal fun resolveActiveOutputFromReference(
     refOutX: Float,
     refOutY: Float,

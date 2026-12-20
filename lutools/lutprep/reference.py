@@ -1,5 +1,3 @@
-"""Named native-look samples and explicitly declared external reference comparison."""
-
 import argparse
 import hashlib
 import json

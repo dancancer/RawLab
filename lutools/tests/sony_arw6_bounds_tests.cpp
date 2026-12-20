@@ -56,7 +56,6 @@ void checkContainers() {
             throw std::runtime_error("Large ARW6 coefficients must decode or fail as corrupt data");
         ++(status == LIBRAW_SUCCESS ? decoded : rejected);
     };
-    // 18/50 行走保护行重建分支，32 行走对齐分支；50 行才会执行高位优先逆变换的中间行。
     for (int rows : {32, 18, 50}) {
         sony_arw6_fixture::sweepLargeCoefficients(rows, check);
         sony_arw6_fixture::randomLargeCoefficients(rows, 2000, check);
@@ -66,7 +65,7 @@ void checkContainers() {
     std::cout << "PASS ARW6 container-to-pixel reconstruction: " << decoded << " decoded, "
               << rejected << " refused without undefined behavior\n";
 }
-} // namespace
+}
 
 int main() {
     try {

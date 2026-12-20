@@ -73,9 +73,33 @@ enum HDRSourceProbeTests {
         }
         try require(supported?.native.width == 42, "successful HDR probes retain source information")
         try cameraProbePassesV4Through()
+        try outOfMemoryProbeAttachesShortfall()
     }
 
-    // HDR 相机显影已接入 v4：v4 照片的相机 RAW 探测必须原样透传 v4，不得再降级为 v3。
+    private static func outOfMemoryProbeAttachesShortfall() throws {
+        let url = URL(fileURLWithPath: "/probe-oom.jpg")
+        let neededBytes: UInt64 = 768 * 1024 * 1024
+        let availableBytes: UInt64 = 512 * 1024 * 1024
+        do {
+            _ = try HDRSourceInfo.probe(url, supportsHDR: true, shortfallReader: { outNeeded, outAvailable in
+                outNeeded?.pointee = neededBytes
+                outAvailable?.pointee = availableBytes
+                return 1
+            }) { _, _, diagnostic in
+                diagnostic!.pointee.reason = UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY)
+                return SONY2FUJI_STATUS_OUT_OF_MEMORY
+            }
+            throw NSError(domain: "OOM probe must throw HDRNativeError", code: 1)
+        } catch let error as HDRNativeError {
+            let desc = error.errorDescription ?? ""
+            try require(error.neededBytes == neededBytes && error.availableBytes == availableBytes &&
+                        error.neededLabel == "768 MiB" && error.availableLabel == "512 MiB" &&
+                        desc.contains("768 MiB") && desc.contains("512 MiB") &&
+                        desc.contains("SDR") && desc.contains("尺寸"),
+                        "OOM probe attaches shortfall counts and actionable description: \(desc)")
+        }
+    }
+
     private static func cameraProbePassesV4Through() throws {
         guard #available(macOS 15, iOS 18, *) else { print("SKIP: camera RAW probe needs macOS 15"); return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).ARW")
@@ -110,7 +134,6 @@ enum HDRSourceProbeTests {
             CGImageDestinationAddImage(destination, image, nil)
             try require(CGImageDestinationFinalize(destination), "gain-map declaration fixture is generated")
             var data = try Data(contentsOf: url)
-            // 模拟旧系统已识别声明但不提供辅助字典的边界，保留可读取的 SDR 基图。
             data.append(Data(declaration.utf8))
             try data.write(to: url)
             var notices = 0

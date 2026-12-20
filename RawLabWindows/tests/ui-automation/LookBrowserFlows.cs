@@ -11,7 +11,6 @@ internal static partial class Program
         private void LookBrowserFlow()
         {
             OpenPhoto(raw);WaitReady();
-            // 新宿主默认打开光线组；直接切组，避免在隐藏子树上做全窗口查询。
             Invoke(FindById(main,"editor.group.looks")!);Trace("looks-group");
             var browser=main;
             Trace("looks-browser");
@@ -20,11 +19,9 @@ internal static partial class Program
             if(phase=="first") {
                 SetForegroundWindow(new IntPtr(main.Current.NativeWindowHandle));search.SetFocus();
                 Keys(0x11,0x41);foreach(var key in new byte[]{0x41,0x43,0x52,0x4f,0x53})Keys(key);
-                // 中文 IME 的组合文本先提交，随后焦点才可离开搜索框。
                 Keys(0x0d);
                 Wait(()=>((ValuePattern)search.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Equals("acros",StringComparison.OrdinalIgnoreCase));
                 Check(true,"Keyboard search reaches the fixed look field");
-                // 每次输入都会重建卡片；完整输入落定后再获取可操作的元素。
                 var acros=Wait(()=>browser.FindFirst(TreeScope.Descendants,new AndCondition(
                     new PropertyCondition(AutomationElement.NameProperty,"ACROS"),
                     new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button))))!;

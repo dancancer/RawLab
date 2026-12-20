@@ -483,10 +483,10 @@ class EditRecordFixtureContracts(unittest.TestCase):
         apple_sh = APPLE_MODELS.read_text(encoding="utf-8")
         mac_block = apple_sh.split("macos)", 1)[1].split(";;", 1)[0]
         ios_block = apple_sh.split("ios)", 1)[1].split(";;", 1)[0]
-        self.assertIn("RawLabMac/tests/edit-records.sh", mac_block)
-        self.assertIn("RawLab/tests/edit-records.sh", ios_block)
-        self.assertTrue((ROOT / "RawLabMac" / "tests" / "edit-records.sh").is_file())
-        self.assertTrue((ROOT / "RawLab" / "tests" / "edit-records.sh").is_file())
+        self.assertIn("RawLabMac/tests/editing/edit-records.sh", mac_block)
+        self.assertIn("RawLab/tests/editing/edit-records.sh", ios_block)
+        self.assertTrue((ROOT / "RawLabMac" / "tests" / "editing" / "edit-records.sh").is_file())
+        self.assertTrue((ROOT / "RawLab" / "tests" / "editing" / "edit-records.sh").is_file())
 
         win_prog = WINDOWS_PROGRAM.read_text(encoding="utf-8")
         self.assertIn("EditRecordFixtureChecks.Run();", win_prog)

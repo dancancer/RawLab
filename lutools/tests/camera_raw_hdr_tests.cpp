@@ -1,11 +1,15 @@
 #include "test_harness.h"
-#include "core/hdr_pipeline.h"
-#include "core/raw_processor_roi.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "pipeline/hdr/hdr_pipeline.h"
+#include "codecs/raw/raw_processor_roi.h"
+#include "backends/gpu/common/hdr_gpu.h"
+#include "codecs/hdr/hdr_image.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <cstdlib>
@@ -17,6 +21,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -64,7 +69,6 @@ void unavailableTemperatureWB(const std::string& fixture) {
         if (integer(entry, 2) != 50728) continue;
         require(integer(entry + 2, 2) == 5 && integer(entry + 4, 4) == 3, "Unexpected AsShotNeutral layout");
         const size_t offset = integer(entry + 8, 4);
-        // 保留可显影的正增益，但让拍摄中性色落到相机色温模型之外。
         for (int c = 0; c < 3; ++c) for (int part = 0; part < 2; ++part) {
             const uint32_t value = c == 0 && part == 0 ? 1000 : 1;
             for (int byte = 0; byte < 4; ++byte) bytes.at(offset + c * 8 + part * 4 + byte) = uint8_t(value >> (byte * 8));
@@ -125,8 +129,6 @@ void unavailableTemperatureWB(const std::string& fixture) {
         &calibrated.value, &diagnostic) == SONY2FUJI_STATUS_OK && calibrated.value.owner_token && calibrated.value.hdr.data,
         "A supplied D65 profile was blocked by the source's unavailable camera white balance");
 
-    // v4 + D65 camera profile runs capture sharpening using balancedToSrgb (raw_detail on != off),
-    // while v3 keeps Legacy AHD without sharpening.
     auto fullOpts = init<sony2fuji_hdr_decode_options_v1>();
     fullOpts.intent = SONY2FUJI_INTENT_FINAL;
     auto jsonEscape = [](const std::string& value) {
@@ -192,8 +194,6 @@ void verifyHEIFRenditions(const sony2fuji_hdr_image_pair_v1& expected,
     }
     const double p95 = percentile(ev,.95), mae = std::accumulate(base.begin(),base.end(),0.0)/base.size(), p99 = percentile(base,.99);
     std::cout << "HEIF HDR P95 EV " << p95 << ", SDR MAE " << mae << ", SDR P99 " << p99 << ", peak " << peak << '\n';
-    // 这张去马赛克夹具处处是纹理，没有 A08 要求的平坦色块；整图 SDR P99 反映的是系统 HEVC 编码器在纹理上的损失
-    // （arm64 约 7.8、x86_64 约 8.2），只记录不设门槛。A08 的 P99 由 numeric_acceptance.h 的色块样本检查 HEIF。
     require(p95 <= .10 && mae <= 2,"HEIF readback exceeded HDR/SDR numeric tolerances");
     if (expected.hdr.content_headroom > 1.05f) require(peak > 1.05,"HEIF readback lost its super-white luminance");
 }
@@ -491,7 +491,6 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
         }
     }
     if (withHighlightSpot) {
-        // Localized highlight patch in [300..396, 180..276] peaking near saturation (16383).
         for (int y = 180; y < 276; ++y) {
             for (int x = 300; x < 396; ++x) {
                 const int dy = std::abs(y - 228);
@@ -504,14 +503,13 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
     }
 
     std::vector<uint8_t> cmBytes;
-    // Identity-like XYZ->camera 3x3 matrix * 10000 as SRATIONAL
     const int32_t cm[9] = {10000, 0, 0, 0, 10000, 0, 0, 0, 10000};
     for (int i = 0; i < 9; ++i) {
         appendI32(cmBytes, cm[i]);
         appendI32(cmBytes, 10000);
     }
     std::vector<uint8_t> wbBytes;
-    const uint32_t wbRat[6] = {500, 1000, 1000, 1000, 700, 1000}; // AsShotNeutral -> WB ~ {2.0, 1.0, 1.43}
+    const uint32_t wbRat[6] = {500, 1000, 1000, 1000, 700, 1000};
     for (uint32_t v : wbRat) appendU32(wbBytes, v);
 
     std::vector<IfdEntry> entries{
@@ -523,7 +521,7 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
         {262, 3, 1, 32803, {}},
         {271, 2, 5, 0, makeAscii("Test")},
         {272, 2, 10, 0, makeAscii("TestBayer")},
-        {273, 4, 1, 0, {}}, // StripOffsets patched below
+        {273, 4, 1, 0, {}},
         {277, 3, 1, 1, {}},
         {278, 4, 1, uint32_t(height), {}},
         {279, 4, 1, stripBytes, {}},
@@ -600,7 +598,6 @@ static void singleDemosaicHighlightRoiRegression() {
                     const float norm = std::max((float(pixels[size_t(y) * src.width + x]) - black) /
                                                     (src.white - black),
                                                 1e-8f);
-                    // Mild synthetic denoising: perturb dark/mid values slightly so override measurably modifies non-highlights.
                     ov.normalizedMosaic[size_t(y) * src.width + x] = norm * 0.92f;
                 }
             }
@@ -608,7 +605,6 @@ static void singleDemosaicHighlightRoiRegression() {
         };
     };
 
-    // 1. All-dark frame: conservative raw upper bound is below 0.5f, so reference demosaic MUST be skipped entirely.
     {
         sony2fuji::hdr::CameraRawDevelopmentSpec aiSpec;
         aiSpec.useAi = true;
@@ -622,7 +618,6 @@ static void singleDemosaicHighlightRoiRegression() {
                 "dark frame unexpectedly ran a reference demosaic");
     }
 
-    // 2. Localized highlight frame: ROI reference demosaic runs on sub-frame highlight block ONLY and yields exact parity.
     {
         sony2fuji::hdr::CameraRawDevelopmentSpec ordSpec;
         const auto ordinary = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), ordSpec);
@@ -638,8 +633,6 @@ static void singleDemosaicHighlightRoiRegression() {
         require(stats.roiPixels > 0 && stats.roiPixels < uint64_t(kWidth) * kHeight,
                 "localized highlight ROI demosaiced the full frame");
 
-        // Under HDR v4 + useAi, capture sharpening is skipped (rawDetail on == off bit-for-bit)
-        // and highlight-protection ROI succeeds cleanly.
         {
             sony2fuji::hdr::CameraRawDevelopmentSpec v4AiOn = aiSpec;
             v4AiOn.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
@@ -690,6 +683,443 @@ static void singleDemosaicHighlightRoiRegression() {
     }
 }
 
+static void lazySdrAndSinglePlaneExportTests(const char* input) {
+    using sony2fuji::hdr::PairSnapshot;
+    using sony2fuji::hdr::BufferViewDescriptor;
+    auto toSnapshot = [](const sony2fuji_hdr_image_pair_v1& p) {
+        auto toBuf = [](const sony2fuji_hdr_buffer_v1& b) {
+            BufferViewDescriptor d;
+            d.version = b.version;
+            d.structSize = b.struct_size;
+            d.data = b.data;
+            d.sizeBytes = b.size_bytes;
+            d.width = b.width;
+            d.height = b.height;
+            d.strideBytes = b.stride_bytes;
+            d.pixelFormat = b.pixel_format;
+            d.colorEncoding = b.color_encoding;
+            d.isLinearFloat = (b.pixel_format == SONY2FUJI_HDR_RGB32F_LINEAR &&
+                               b.color_encoding == SONY2FUJI_HDR_LINEAR_SRGB);
+            d.isDisplaySrgb8 = false;
+            d.contentHeadroom = b.content_headroom;
+            d.headroomKind = b.headroom_kind;
+            return d;
+        };
+        PairSnapshot s;
+        s.ownerToken = p.owner_token;
+        s.hdr = toBuf(p.hdr);
+        s.sdr = toBuf(p.sdr);
+        s.identity.nativeWidth = p.native_width;
+        s.identity.nativeHeight = p.native_height;
+        s.identity.outputNativeWidth = p.output_native_width;
+        s.identity.outputNativeHeight = p.output_native_height;
+        s.identity.orientationApplied = p.orientation_applied;
+        s.identity.sourceIntent = p.source_intent;
+        s.identity.renderIntent = p.render_intent;
+        s.identity.isProxy = p.is_proxy;
+        s.identity.decodeRevision = p.decode_revision;
+        s.identity.sourceHeadroom = p.source_headroom;
+        s.identity.sourceHeadroomKind = p.source_headroom_kind;
+        std::copy_n(p.source_sha256, 32, s.sourceSha256.begin());
+        return s;
+    };
+    auto readFileBytes = [](const std::filesystem::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        require(bool(f), "cannot read test output file");
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+    };
+
+    TemporaryDirectory dir;
+    Session session;
+    auto diagnostic = init<sony2fuji_hdr_diagnostic_v1>();
+    auto decodeOpts = init<sony2fuji_hdr_decode_options_v1>();
+    decodeOpts.intent = SONY2FUJI_INTENT_FINAL;
+
+    Pair eager, lazy;
+    require(sony2fuji_hdr_decode_camera_raw_json(session.value, input, &decodeOpts, nullptr, &eager.value, &diagnostic)
+                == SONY2FUJI_STATUS_OK, "eager camera RAW decode failed");
+    require(sony2fuji_hdr_decode_camera_raw_lazy_json(session.value, input, &decodeOpts, nullptr, &lazy.value, &diagnostic)
+                == SONY2FUJI_STATUS_OK, "lazy camera RAW decode failed");
+    require(lazy.value.hdr.data != nullptr && lazy.value.hdr.size_bytes == eager.value.hdr.size_bytes,
+            "lazy camera RAW decode returned invalid HDR buffer");
+    require(lazy.value.sdr.data == nullptr && lazy.value.sdr.size_bytes == 0 &&
+                lazy.value.sdr.width == 0 && lazy.value.sdr.height == 0,
+            "lazy camera RAW decode eagerly populated sdr descriptor");
+    require(std::memcmp(lazy.value.hdr.data, eager.value.hdr.data, eager.value.hdr.size_bytes) == 0,
+            "lazy camera RAW HDR plane differed from eager decode");
+    {
+        auto owned = sony2fuji::hdr::acquirePairRecord(toSnapshot(lazy.value));
+        require(owned->pixels.derivedSdr && owned->pixels.sdr.pixels.empty() && owned->materializedSdr.pixels.empty(),
+                "lazy camera RAW decode eagerly allocated SDR pixels in OwnedPairRecord");
+    }
+
+    float autoEvEager = 0.0f, autoEvLazy = 0.0f;
+    require(sony2fuji_hdr_estimate_auto_exposure(&eager.value, 6500.0f, 0.0f, &autoEvEager, &diagnostic) == SONY2FUJI_STATUS_OK &&
+            sony2fuji_hdr_estimate_auto_exposure(&lazy.value, 6500.0f, 0.0f, &autoEvLazy, &diagnostic) == SONY2FUJI_STATUS_OK &&
+            autoEvEager == autoEvLazy,
+            "auto exposure differed between eager and lazy sources");
+
+    auto previewOpts = init<sony2fuji_hdr_render_options_v1>();
+    previewOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+    previewOpts.long_edge = 64;
+    sony2fuji_hsl_probe* probe = nullptr;
+    require(sony2fuji_hdr_create_hsl_probe_json(session.value, &lazy.value, &previewOpts, nullptr, 1, 1, &probe, &diagnostic)
+                == SONY2FUJI_STATUS_OK && probe != nullptr,
+            "create_hsl_probe_json failed on lazy camera RAW source");
+    sony2fuji_hsl_probe_destroy(probe);
+
+    const std::string simpleEdit = R"({"schema_version":16,"processing":{"family":"rawlab_hdr","version":9,"quality":"standard"},"edits":{"exposure":{"ev":-0.5},"tone":{"contrast":1.12,"highlights":-0.15,"shadows":0.18,"saturation":1.08}}})";
+    const std::string richEdit = R"({"schema_version":16,"processing":{"family":"rawlab_hdr","version":9,"quality":"standard"},"edits":{"exposure":{"ev":-0.35},"white_balance":{"mode":"relative","relative_temperature":6800,"relative_tint":8},"tone":{"contrast":1.15,"highlights":-0.2,"shadows":0.12,"saturation":1.06},"color":{"vibrance":0.12},"effects":{"vignette_amount":-12,"grain_amount":8,"grain_size":37},"detail":{"sharpening":0.4,"clarity":0.14,"dehaze":0.1,"denoise":0.0},"geometry":{"crop":{"x":0.05,"y":0.05,"width":0.85,"height":0.85},"quarter_turns":1}},"output":{"output_sharpening":"low"}})";
+    auto renderOpts = init<sony2fuji_hdr_render_options_v1>();
+    renderOpts.intent = SONY2FUJI_INTENT_FINAL;
+
+    auto gpuCfg = init<sony2fuji_gpu_config>();
+    for (sony2fuji_gpu_mode mode : {SONY2FUJI_GPU_OFF, SONY2FUJI_GPU_AUTO}) {
+        gpuCfg.mode = mode;
+        require(sony2fuji_session_set_gpu_config(session.value, &gpuCfg) == SONY2FUJI_STATUS_OK, "set gpu config failed");
+        for (const auto& edit : {simpleEdit, richEdit}) {
+            Pair refEdited, lazyEdited;
+            const auto refSt = sony2fuji_hdr_render_json(session.value, &eager.value, &renderOpts, edit.c_str(), &refEdited.value, &diagnostic);
+            if (refSt != SONY2FUJI_STATUS_OK) {
+                throw std::runtime_error("ref render_json failed: status=" + std::to_string(refSt) +
+                    " reason=" + std::to_string(diagnostic.reason) + " field=" + std::to_string(diagnostic.field) +
+                    " edit=" + edit);
+            }
+            const auto lazySt = sony2fuji_hdr_render_json(session.value, &lazy.value, &renderOpts, edit.c_str(), &lazyEdited.value, &diagnostic);
+            if (lazySt != SONY2FUJI_STATUS_OK) {
+                throw std::runtime_error("lazy render_json failed: status=" + std::to_string(lazySt) +
+                    " reason=" + std::to_string(diagnostic.reason) + " field=" + std::to_string(diagnostic.field) +
+                    " edit=" + edit);
+            }
+            require(refEdited.value.hdr.size_bytes == lazyEdited.value.hdr.size_bytes &&
+                    std::memcmp(refEdited.value.hdr.data, lazyEdited.value.hdr.data, refEdited.value.hdr.size_bytes) == 0 &&
+                    refEdited.value.sdr.size_bytes == lazyEdited.value.sdr.size_bytes &&
+                    std::memcmp(refEdited.value.sdr.data, lazyEdited.value.sdr.data, refEdited.value.sdr.size_bytes) == 0,
+                    "lazy render_json output differed byte-for-byte from eager render_json");
+        }
+    }
+
+    {
+        auto ownedEager = sony2fuji::hdr::acquirePairRecord(toSnapshot(eager.value));
+        const auto expectedJpeg = sony2fuji::hdr::encodeJPEG(ownedEager->pixels, 92, SONY2FUJI_HDR_COLOR_DISPLAY_P3);
+        int live = 0, maxConcurrent = 0;
+        bool hdrAliveAtSdrStart = false;
+        bool hdrProduced = false, sdrProduced = false;
+        struct PlaneGuard {
+            int& live;
+            explicit PlaneGuard(int& count) : live(count) { ++live; }
+            ~PlaneGuard() { --live; }
+        };
+        const auto planeJpeg = sony2fuji::hdr::encodeJPEGPlanes(
+            uint32_t(ownedEager->pixels.hdr.width), uint32_t(ownedEager->pixels.hdr.height),
+            92, SONY2FUJI_HDR_COLOR_DISPLAY_P3,
+            [&](bool hdr, const std::function<void(sony2fuji::ImageData)>& consume) {
+                PlaneGuard guard(live);
+                maxConcurrent = std::max(maxConcurrent, live);
+                if (hdr) {
+                    hdrProduced = true;
+                    consume(ownedEager->pixels.hdr);
+                } else {
+                    if (hdrProduced && live > 1) hdrAliveAtSdrStart = true;
+                    sdrProduced = true;
+                    consume(ownedEager->pixels.sdr);
+                }
+            });
+        require(hdrProduced && sdrProduced && maxConcurrent == 1 && !hdrAliveAtSdrStart,
+                "encodeJPEGPlanes held HDR and SDR planes concurrently");
+        require(planeJpeg == expectedJpeg, "encodeJPEGPlanes bytes differed from encodeJPEG");
+    }
+
+    auto hdrExportCfg = init<sony2fuji_hdr_export_config_v1>();
+    hdrExportCfg.jpeg_quality = 92;
+    hdrExportCfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
+    hdrExportCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+    for (sony2fuji_gpu_mode mode : {SONY2FUJI_GPU_OFF, SONY2FUJI_GPU_AUTO}) {
+        gpuCfg.mode = mode;
+        require(sony2fuji_session_set_gpu_config(session.value, &gpuCfg) == SONY2FUJI_STATUS_OK, "set gpu config failed");
+        for (size_t idx = 0; idx < 2; ++idx) {
+            const auto& edit = idx == 0 ? simpleEdit : richEdit;
+            Pair refEdited;
+            require(sony2fuji_hdr_render_json(session.value, &eager.value, &renderOpts, edit.c_str(), &refEdited.value, &diagnostic)
+                        == SONY2FUJI_STATUS_OK, "reference render_json failed");
+            const auto tag = std::to_string(uint32_t(mode)) + "-" + std::to_string(idx);
+            const auto refHdrPath = dir.path / ("ref-hdr-" + tag + ".jpg");
+            const auto directHdrPath = dir.path / ("direct-hdr-" + tag + ".jpg");
+            require(sony2fuji_hdr_export_jpeg(&refEdited.value, &hdrExportCfg, refHdrPath.u8string().c_str(), &diagnostic)
+                        == SONY2FUJI_STATUS_OK, "reference export_jpeg failed");
+            float directHeadroom = 0.0f;
+            sony2fuji::hdr::resetExportPlaneTelemetry();
+            require(sony2fuji_hdr_render_export_jpeg_json(session.value, &lazy.value, &renderOpts, edit.c_str(),
+                        &hdrExportCfg, directHdrPath.u8string().c_str(), &directHeadroom, &diagnostic) == SONY2FUJI_STATUS_OK,
+                    "render_export_jpeg_json failed");
+            const auto tel = sony2fuji::hdr::exportPlaneTelemetry();
+            require(tel.hdrProduced == 1 && tel.sdrProduced == 1 && tel.maxConcurrentEdited == 1,
+                    "render_export_jpeg_json retained edited HDR+SDR planes concurrently");
+            require(directHeadroom == refEdited.value.hdr.content_headroom,
+                    "render_export_jpeg_json out_edited_headroom differed from render_json");
+            require(readFileBytes(directHdrPath) == readFileBytes(refHdrPath),
+                    "render_export_jpeg_json bytes differed from render_json + export_jpeg");
+
+            for (uint32_t fmt : {uint32_t(SONY2FUJI_OUTPUT_JPEG), uint32_t(SONY2FUJI_OUTPUT_PNG), uint32_t(SONY2FUJI_OUTPUT_DNG)}) {
+                auto sdrCfg = init<sony2fuji_hdr_sdr_export_config_v1>();
+                sdrCfg.output_format = fmt;
+                sdrCfg.quality = 92;
+                const std::string ext = fmt == SONY2FUJI_OUTPUT_JPEG ? ".jpg" : (fmt == SONY2FUJI_OUTPUT_PNG ? ".png" : ".dng");
+                const auto refSdrPath = dir.path / ("ref-sdr-" + tag + ext);
+                const auto directSdrPath = dir.path / ("direct-sdr-" + tag + ext);
+                require(sony2fuji_hdr_export_sdr(&refEdited.value, &sdrCfg, refSdrPath.u8string().c_str(), &diagnostic)
+                            == SONY2FUJI_STATUS_OK, "reference export_sdr failed");
+                sony2fuji::hdr::resetExportPlaneTelemetry();
+                require(sony2fuji_hdr_render_export_sdr_json(session.value, &lazy.value, &renderOpts, edit.c_str(),
+                            &sdrCfg, directSdrPath.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+                        "render_export_sdr_json failed");
+                const auto sdrTel = sony2fuji::hdr::exportPlaneTelemetry();
+                require(sdrTel.hdrProduced == 0 && sdrTel.sdrProduced == 1 && sdrTel.maxConcurrentEdited == 1,
+                        "render_export_sdr_json produced HDR plane or held multiple edited planes");
+                require(readFileBytes(directSdrPath) == readFileBytes(refSdrPath),
+                        "render_export_sdr_json bytes differed from render_json + export_sdr");
+            }
+
+            if (sony2fuji_hdr_heif_export_available() && idx == 0) {
+                auto heifCfg = hdrExportCfg;
+                heifCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO;
+                const auto refHeifPath = dir.path / ("ref-hdr-" + tag + ".heic");
+                const auto directHeifPath = dir.path / ("direct-hdr-" + tag + ".heic");
+                require(sony2fuji_hdr_export_heif(&refEdited.value, &heifCfg, refHeifPath.u8string().c_str(), &diagnostic)
+                            == SONY2FUJI_STATUS_OK, "reference export_heif failed");
+                float heifHeadroom = 0.0f;
+                sony2fuji::hdr::resetExportPlaneTelemetry();
+                require(sony2fuji_hdr_render_export_heif_json(session.value, &lazy.value, &renderOpts, edit.c_str(),
+                            &heifCfg, directHeifPath.u8string().c_str(), &heifHeadroom, &diagnostic) == SONY2FUJI_STATUS_OK,
+                        "render_export_heif_json failed");
+                const auto heifTel = sony2fuji::hdr::exportPlaneTelemetry();
+                require(heifTel.hdrProduced == 1 && heifTel.sdrProduced == 1 && heifTel.maxConcurrentEdited == 1,
+                        "render_export_heif_json retained edited HDR+SDR planes concurrently");
+                require(heifHeadroom == refEdited.value.hdr.content_headroom,
+                        "render_export_heif_json out_edited_headroom differed from render_json");
+                Pair decodedDirect;
+                require(sony2fuji_hdr_decode(directHeifPath.u8string().c_str(), &decodeOpts, &decodedDirect.value, &diagnostic)
+                            == SONY2FUJI_STATUS_OK, "direct HEIF decode failed");
+                verifyHEIFRenditions(refEdited.value, decodedDirect.value);
+            }
+        }
+    }
+
+    {
+        const auto idRefHdr = dir.path / "id-ref.jpg";
+        const auto idLazyHdr = dir.path / "id-lazy.jpg";
+        require(sony2fuji_hdr_export_jpeg(&eager.value, &hdrExportCfg, idRefHdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK &&
+                sony2fuji_hdr_export_jpeg(&lazy.value, &hdrExportCfg, idLazyHdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK &&
+                readFileBytes(idRefHdr) == readFileBytes(idLazyHdr),
+                "identity lazy export_jpeg bytes differed from eager");
+        for (uint32_t fmt : {uint32_t(SONY2FUJI_OUTPUT_JPEG), uint32_t(SONY2FUJI_OUTPUT_PNG), uint32_t(SONY2FUJI_OUTPUT_DNG)}) {
+            auto sdrCfg = init<sony2fuji_hdr_sdr_export_config_v1>();
+            sdrCfg.output_format = fmt;
+            sdrCfg.quality = 92;
+            const std::string ext = fmt == SONY2FUJI_OUTPUT_JPEG ? ".jpg" : (fmt == SONY2FUJI_OUTPUT_PNG ? ".png" : ".dng");
+            const auto idRefSdr = dir.path / ("id-ref-sdr" + ext);
+            const auto idLazySdr = dir.path / ("id-lazy-sdr" + ext);
+            require(sony2fuji_hdr_export_sdr(&eager.value, &sdrCfg, idRefSdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK &&
+                    sony2fuji_hdr_export_sdr(&lazy.value, &sdrCfg, idLazySdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK &&
+                    readFileBytes(idRefSdr) == readFileBytes(idLazySdr),
+                    "identity lazy export_sdr bytes differed from eager");
+        }
+    }
+
+    {
+        auto owned = sony2fuji::hdr::acquirePairRecord(toSnapshot(lazy.value));
+        require(owned->materializedSdr.pixels.empty(),
+                "render/probe/auto-exposure/export unexpectedly materialized lazy SDR");
+    }
+
+    {
+        std::atomic<int> cancelFlag{0};
+        sony2fuji_session_set_cancellation_callback(session.value,
+            [](void* ctx) -> int32_t { return static_cast<std::atomic<int>*>(ctx)->load(); }, &cancelFlag);
+        sony2fuji_session_set_hdr_progress_callback(session.value,
+            [](void* ctx, uint32_t done, uint32_t) {
+                if (done >= 50) static_cast<std::atomic<int>*>(ctx)->store(1);
+            }, &cancelFlag);
+        const auto cancelPath = dir.path / "cancelled.jpg";
+        const auto status = sony2fuji_hdr_render_export_jpeg_json(session.value, &lazy.value, &renderOpts,
+            simpleEdit.c_str(), &hdrExportCfg, cancelPath.u8string().c_str(), nullptr, &diagnostic);
+        sony2fuji_session_set_hdr_progress_callback(session.value, nullptr, nullptr);
+        sony2fuji_session_set_cancellation_callback(session.value, nullptr, nullptr);
+        require(status == SONY2FUJI_STATUS_CANCELLED && !std::filesystem::exists(cancelPath),
+                "cancelled render_export_jpeg_json did not abort cleanly without output");
+    }
+
+    {
+        std::array<sony2fuji_hdr_buffer_v1, 4> buffers{};
+        std::array<sony2fuji_status, 4> statuses{};
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i) {
+            threads.emplace_back([&, i] {
+                auto localDiag = init<sony2fuji_hdr_diagnostic_v1>();
+                buffers[i] = init<sony2fuji_hdr_buffer_v1>();
+                statuses[i] = sony2fuji_hdr_ensure_sdr(&lazy.value, &buffers[i], &localDiag);
+            });
+        }
+        for (auto& t : threads) t.join();
+        for (int i = 0; i < 4; ++i) {
+            require(statuses[i] == SONY2FUJI_STATUS_OK &&
+                        buffers[i].data != nullptr &&
+                        buffers[i].data == buffers[0].data &&
+                        buffers[i].size_bytes == eager.value.sdr.size_bytes &&
+                        std::memcmp(buffers[i].data, eager.value.sdr.data, eager.value.sdr.size_bytes) == 0,
+                    "concurrent ensure_sdr failed or diverged from eager SDR");
+        }
+        require(lazy.value.sdr.data == nullptr && lazy.value.sdr.size_bytes == 0,
+                "ensure_sdr mutated the caller's value snapshot");
+    }
+
+    std::cout << "PASS lazy SDR on-demand allocation, single-plane export telemetry, cancellation, concurrency, and byte-for-byte parity\n";
+}
+
+struct MemoryBudgetScope {
+    static inline uint64_t gAvailable = 0;
+    static uint64_t provide() { return gAvailable; }
+    explicit MemoryBudgetScope(uint64_t avail) {
+        gAvailable = avail;
+        sony2fuji::hdr::availableMemoryTestOverride = &provide;
+    }
+    ~MemoryBudgetScope() { sony2fuji::hdr::availableMemoryTestOverride = nullptr; }
+};
+
+void pairStreamingFallbackTests() {
+    using namespace sony2fuji;
+    using BudgetScope = MemoryBudgetScope;
+    auto readBytes = [](const std::filesystem::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+    };
+
+    constexpr int kW = 4000, kH = 2500;
+    HDRImagePair src;
+    src.hdr = ImageData(kW, kH);
+    src.nativeWidth = kW;
+    src.nativeHeight = kH;
+    src.derivedSdr = true;
+    src.sourceHeadroom = 4.0f;
+    src.sourceQuality = HDRQuality::Final;
+    src.renderQuality = HDRQuality::Final;
+    src.decodeRevision = 1;
+    for (int y = 0; y < kH; ++y) {
+        const float gy = 0.05f + 0.55f * float(y) / float(kH - 1);
+        RGB* row = src.hdr.pixels.data() + size_t(y) * kW;
+        for (int x = 0; x < kW; ++x) {
+            const float gx = 0.04f + 0.65f * float(x) / float(kW - 1);
+            const float boost = (x > kW / 2 && y > kH / 2) ? 3.2f : 1.0f;
+            row[x] = {gx * boost, gy * boost, 0.14f * boost};
+        }
+    }
+
+    TemporaryDirectory dir;
+    hdr::ExportSourceMetadata meta{};
+    HDRExportConfig cfg{};
+    cfg.jpegQuality = 90;
+    cfg.baseColor = kHdrColorDisplayP3;
+    cfg.metadataPolicy = kHdrMetadataIsoXmp;
+
+    HDRRenderOptions editOpts;
+    editOpts.intent = HDRQuality::Final;
+    editOpts.exposureEV = 0.25f;
+    editOpts.contrast = 10.0f;
+
+    const auto refRender = dir.path / "ref-render.jpg";
+    float refHeadroom = 0.0f;
+    hdr::resetExportPlaneTelemetry();
+    {
+        const hdr::ScopedHdrGpuMode cpuScope(GpuMode::Off);
+        hdr::renderAndExportJPEG(src, meta, editOpts, cfg, refRender.u8string().c_str(), &refHeadroom);
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 0,
+            "unconstrained renderAndExportJPEG unexpectedly took streaming fallback");
+
+    const auto streamedRender = dir.path / "streamed-render.jpg";
+    float streamedHeadroom = 0.0f;
+    hdr::resetExportPlaneTelemetry();
+    {
+        BudgetScope tight(860ull << 20);
+        const hdr::ScopedHdrGpuMode autoScope(GpuMode::Auto);
+        hdr::renderAndExportJPEG(src, meta, editOpts, cfg, streamedRender.u8string().c_str(), &streamedHeadroom);
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 1,
+            "renderAndExportJPEG did not fall back to streaming when admission rejected");
+    require(streamedHeadroom == refHeadroom,
+            "streamed renderAndExportJPEG headroom differed from in-memory reference");
+    require(readBytes(streamedRender) == readBytes(refRender),
+            "streamed renderAndExportJPEG output differed from in-memory reference");
+
+    const auto forceOut = dir.path / "force-gpu.jpg";
+    hdr::resetExportPlaneTelemetry();
+    bool forceRejected = false;
+    {
+        BudgetScope tight(860ull << 20);
+        const hdr::ScopedHdrGpuMode forceScope(GpuMode::Force);
+        try {
+            hdr::renderAndExportJPEG(src, meta, editOpts, cfg, forceOut.u8string().c_str(), nullptr);
+        } catch (const hdr::Error& err) {
+            forceRejected = (err.status == RenderStatus::OutOfMemory || err.status == RenderStatus::Unsupported);
+        }
+    }
+    require(forceRejected && hdr::exportPlaneTelemetry().streamedFallbackCount == 0 && !std::filesystem::exists(forceOut),
+            "GPU Force mode silently fell back to CPU streaming");
+
+    const auto oomRender = dir.path / "oom-render.jpg";
+    bool gotRenderOom = false;
+    {
+        BudgetScope tiny(400ull << 20);
+        const hdr::ScopedHdrGpuMode autoScope(GpuMode::Auto);
+        try {
+            hdr::renderAndExportJPEG(src, meta, editOpts, cfg, oomRender.u8string().c_str(), nullptr);
+        } catch (const hdr::Error& err) {
+            const std::string msg(err.what());
+            gotRenderOom = err.status == RenderStatus::OutOfMemory &&
+                           err.reason == kHdrReasonOutOfMemory &&
+                           err.hasMemoryBudget &&
+                           err.neededBytes > err.availableBytes &&
+                           msg.find("SDR export") != std::string::npos &&
+                           msg.find("smaller size") != std::string::npos;
+        }
+    }
+    require(gotRenderOom && !std::filesystem::exists(oomRender),
+            "exhausted streaming fallback did not return H2 OOM error or wrote partial output");
+
+    const auto refPair = dir.path / "ref-pair.jpg";
+    const auto streamedPair = dir.path / "streamed-pair.jpg";
+    const auto oomPair = dir.path / "oom-pair.jpg";
+    hdr::resetExportPlaneTelemetry();
+    hdr::exportImagePairJPEG(src, meta, cfg, refPair.u8string().c_str());
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 0,
+            "unconstrained exportImagePairJPEG unexpectedly took streaming fallback");
+    hdr::resetExportPlaneTelemetry();
+    {
+        BudgetScope tight(860ull << 20);
+        hdr::exportImagePairJPEG(src, meta, cfg, streamedPair.u8string().c_str());
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 1,
+            "exportImagePairJPEG did not fall back to streaming when admission rejected");
+    require(readBytes(streamedPair) == readBytes(refPair),
+            "streamed exportImagePairJPEG output differed from in-memory reference");
+
+    bool gotPairOom = false;
+    {
+        BudgetScope tiny(400ull << 20);
+        try {
+            hdr::exportImagePairJPEG(src, meta, cfg, oomPair.u8string().c_str());
+        } catch (const hdr::Error& err) {
+            gotPairOom = err.status == RenderStatus::OutOfMemory &&
+                         err.reason == kHdrReasonOutOfMemory &&
+                         err.hasMemoryBudget &&
+                         err.neededBytes > err.availableBytes;
+        }
+    }
+    require(gotPairOom && !std::filesystem::exists(oomPair),
+            "exhausted exportImagePairJPEG fallback did not return H2 OOM error");
+    std::cout << "PASS pair streaming fallback (10 MP byte-identical, Force-GPU guard, H2 OOM)\n";
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 5 && std::string(argv[1]) == "--calibrated") {
@@ -707,6 +1137,7 @@ int main(int argc, char** argv) {
         const auto fixture = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
         unavailableTemperatureWB(fixture);
         singleDemosaicHighlightRoiRegression();
+        lazySdrAndSinglePlaneExportTests(fixture.c_str());
         const auto* external = std::getenv("RAWLAB_TEST_CAMERA_HDR");
         const auto* input = external ? external : fixture.c_str();
         auto info = init<sony2fuji_hdr_source_info_v1>();
@@ -907,6 +1338,9 @@ int main(int argc, char** argv) {
                   << ", JPEG headroom " << reimport.value.hdr.content_headroom
                   << ", ms preview/final/edit/export " << previewMs << '/' << finalMs << '/'
                   << renderMs << '/' << exportMs << '\n';
+        if (!external) {
+            pairStreamingFallbackTests();
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

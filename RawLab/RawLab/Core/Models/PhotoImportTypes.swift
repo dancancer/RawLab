@@ -60,7 +60,6 @@ struct ImagePhotoFile: Transferable {
 struct PhotoImportFile: Transferable {
     let source: PhotoImportSource
 
-    // 系统拖放统一走一个 FileRepresentation，避免同一画布注册两个 dropDestination 后互相覆盖。
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .data) { file in
             PhotoImportFile(source: try retainSource(file.file))
@@ -68,7 +67,6 @@ struct PhotoImportFile: Transferable {
     }
 
     static var directory: URL { FileManager.default.temporaryDirectory.appendingPathComponent("RawLabImports", isDirectory: true) }
-    // Files may advertise an arbitrary type for a renamed photo.
     static let photoPickerContentTypes: [UTType] = [.data]
     static let supportedLookContentTypes: [UTType] =
         ["cube", "vlt", "rlook", "dcp"].compactMap { UTType(filenameExtension: $0) } +
@@ -101,7 +99,6 @@ struct PhotoImportFile: Transferable {
         let originalName = source.lastPathComponent
         let identified = try identifyRetainedSource(retained, originalName: originalName)
         if isApplicationInboxFile(source, documentsDirectory: documentsDirectory) {
-            // iOS 在 LSSupportsOpeningDocumentsInPlace=false 时把原文件放进应用 Inbox；确认副本可读后再清理它。
             try? FileManager.default.removeItem(at: source)
         }
         return identified
@@ -116,7 +113,6 @@ struct PhotoImportFile: Transferable {
         return candidate.path.hasPrefix(inbox.path + "/")
     }
 
-    // Transferable 已完成私有副本；队列接管同一临时目录，只改文件名，不再复制整张 RAW。
     static func renameRetainedSource(_ source: URL, filename: String) throws -> URL {
         let folder = source.deletingLastPathComponent()
         guard folder.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
@@ -146,10 +142,9 @@ struct PhotoImportFile: Transferable {
 
     private static func identifyRetainedSource(_ url: URL, originalName: String) throws -> PhotoImportSource {
         do {
-            let format = try detectFormat(at: url)
+            let format = try detectFormat(at: url, originalName: originalName)
             var suffix = format.suffix
             if suffix == "raw" {
-                // Keep an ImageIO decoder hint for RAW formats whose container alone is ambiguous.
                 let hint = (originalName as NSString).pathExtension.lowercased()
                 if !["arw", "dng", "x3f"].contains(hint),
                    UTType(filenameExtension: hint)?.conforms(to: .rawImage) == true {
@@ -165,14 +160,42 @@ struct PhotoImportFile: Transferable {
         }
     }
 
-    private static func detectFormat(at url: URL) throws -> (isRaw: Bool, suffix: String) {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let header = try file.read(upToCount: 8) ?? Data()
-        if header.starts(with: "FOVb".utf8) { return (true, "x3f") }
-        if try containsDNGVersion(header, in: file) { return (true, "dng") }
+    private static func detectFormat(at url: URL, originalName: String) throws -> (isRaw: Bool, suffix: String) {
+        let detected: CoreFileDetection?
+        #if os(iOS)
+        var kind = SONY2FUJI_FILE_KIND_UNKNOWN
+        var container = SONY2FUJI_FILE_CONTAINER_UNKNOWN
+        let status = url.path.withCString { pathPtr in
+            originalName.withCString { namePtr in
+                sony2fuji_detect_file_kind(pathPtr, namePtr, nil, &kind, &container)
+            }
+        }
+        if status == SONY2FUJI_STATUS_OK {
+            detected = CoreFileDetection(
+                kind: CoreFileKind(rawValue: Int32(kind.rawValue)) ?? .unknown,
+                container: CoreFileContainer(rawValue: Int32(container.rawValue)) ?? .unknown
+            )
+        } else {
+            detected = nil
+        }
+        #else
+        detected = PhotoInputClassification.detect(url, hintName: originalName)
+        #endif
 
-        // The retained input has no extension while ImageIO inspects the container.
+        if let detected, detected.container != .unknown {
+            switch detected.container {
+            case .x3f: return (true, "x3f")
+            case .dng: return (true, "dng")
+            case .raf: return (true, "raf")
+            case .crw: return (true, "crw")
+            case .cr3: return (true, "cr3")
+            case .jpeg: return (false, "jpg")
+            case .png: return (false, "png")
+            case .heif: return (false, "heic")
+            default: break
+            }
+        }
+
         let type = CGImageSourceCreateWithURL(url as CFURL, nil)
             .flatMap { CGImageSourceGetType($0) as String? }
             .flatMap { UTType($0) }
@@ -190,33 +213,15 @@ struct PhotoImportFile: Transferable {
         }
         #endif
 
+        if let detected, detected.container != .unknown {
+            if detected.kind == .raw { return (true, "raw") }
+            if detected.kind == .raster && detected.container == .tiff {
+                return (false, "tiff")
+            }
+        }
+
         if type == .tiff { return (false, "tiff") }
         throw PhotoImportError.unsupportedItem
-    }
-
-    private static func containsDNGVersion(_ header: Data, in file: FileHandle) throws -> Bool {
-        guard header.count == 8 else { return false }
-        let littleEndian = header.starts(with: [0x49, 0x49, 42, 0])
-        guard littleEndian || header.starts(with: [0x4d, 0x4d, 0, 42]) else { return false }
-
-        func number<T: FixedWidthInteger>(_ bytes: Data, at offset: Int, as type: T.Type) -> T {
-            let value = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: type) }
-            return littleEndian ? T(littleEndian: value) : T(bigEndian: value)
-        }
-
-        // DNGVersion is a four-byte field in the first TIFF directory.
-        let directoryOffset = number(header, at: 4, as: UInt32.self)
-        guard directoryOffset >= 8 else { return false }
-        try file.seek(toOffset: UInt64(directoryOffset))
-        guard let count = try file.read(upToCount: 2), count.count == 2 else { return false }
-        let entrySize = 12
-        let length = Int(number(count, at: 0, as: UInt16.self)) * entrySize
-        guard length > 0, let entries = try file.read(upToCount: length), entries.count == length else { return false }
-        return stride(from: 0, to: length, by: entrySize).contains { offset in
-            number(entries, at: offset, as: UInt16.self) == 50706 &&
-                number(entries, at: offset + 2, as: UInt16.self) == 1 &&
-                number(entries, at: offset + 4, as: UInt32.self) == 4
-        }
     }
 
     static func retain(_ source: URL, filename: String? = nil) throws -> URL {
@@ -236,7 +241,6 @@ struct PhotoImportFile: Transferable {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    // 导入副本只活在单次作用域内；须在应用启动、尚无导入时调用，清掉崩溃或强杀遗留的副本。
     static func removeStaleImports(in root: URL = directory) {
         let entries = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         for entry in entries { try? FileManager.default.removeItem(at: entry) }

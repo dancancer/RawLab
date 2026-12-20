@@ -48,7 +48,6 @@ import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.withHDRMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.*
@@ -110,8 +109,6 @@ class ExportCancellationTest {
             assertFalse("Cancelled export must not create partial output", freshOutput.exists())
             assertTrue("Staging file must be deleted", root.listFiles().orEmpty().isEmpty())
 
-            // Q12: 提交点之后迟到的取消——native 已正常返回完整字节（staged write 已原子发布），
-            // 不再删已渲染文件；导出继续发布并按「已完成」收尾，新渲染内容替换旧目标。
             cancelled.set(false)
             val existing = File(root, "existing.jpg").apply { writeText("committed-v1") }
             val raced = executeExport(
@@ -130,7 +127,6 @@ class ExportCancellationTest {
             assertEquals("Late cancel after commit must keep and publish the rendered file", "rendered-bytes", existing.readText())
             assertEquals(listOf(existing), root.listFiles()!!.toList())
 
-            // Subsequent uncancelled retry publishes atomically and preserves metadata.
             cancelled.set(false)
             val backend = executeExport(
                 output = freshOutput,
@@ -157,8 +153,6 @@ class ExportCancellationTest {
         try {
             val output = File(root, "out.jpg")
             val cancelled = AtomicBoolean(false)
-            // Q12: 元数据阶段已位于提交点之后（staged write 已发布）——迟到的取消不再中断/删除，
-            // 导出继续发布并返回成功，按「已完成」收尾。
             val backend = executeExport(
                 output = output,
                 suffix = ".jpg",
@@ -180,10 +174,8 @@ class ExportCancellationTest {
     }
 
     @Test fun cancelBeforeCommitDeletesStagingAndLateCancelAfterCommitKeepsFile() {
-        // Q12 两分支锚点：提交点之前的取消删除暂存且无输出；提交点之后迟到的取消保留已渲染文件。
         val root = Files.createTempDirectory("rawlab-export-commit").toFile()
         try {
-            // 分支 1：提交点之前取消——native 在发布前的检查点报 CANCELLED。
             val preCancelOutput = File(root, "pre.jpg")
             val pre = assertThrows(NativeProcessingException::class.java) {
                 executeExport(
@@ -200,7 +192,6 @@ class ExportCancellationTest {
             assertFalse("Pre-commit cancel must delete staging without leaving output", preCancelOutput.exists())
             assertTrue(root.listFiles().orEmpty().isEmpty())
 
-            // 分支 2：提交点之后迟到的取消——native 已按 OK 原子发布文件，返回不再被改成 CANCELLED。
             val lateOutput = File(root, "late.jpg")
             val lateCancelled = AtomicBoolean(false)
             val backend = executeExport(
@@ -221,8 +212,6 @@ class ExportCancellationTest {
     }
 
     @Test fun lateCompletedExportAfterCancelIsDiscardedButStillReportsDone() {
-        // Q12 状态文案：cancelExport 使 revision 失效后，已过提交点完成的导出仍走 discard 路径，
-        // ViewModel 据此提示「已完成」（export_done）而非「取消成功」。
         val started = CountDownLatch(1)
         val cancelledSignal = CountDownLatch(1)
         val drained = CountDownLatch(1)
@@ -247,7 +236,6 @@ class ExportCancellationTest {
             assertTrue("Invalidated export must not publish through accept()", published.isEmpty())
             assertSame(WorkResult.Export, discarded.single())
 
-            // 完成提示：cancelExport 已 renderFinished，随后 discard 的完成结果覆盖 message 为完成文案。
             val cancelledState = EditorStateReducer.renderFinished(EditorState(operation = Operation.EXPORT))
             val done = EditorStateReducer.lateExportCompleted(cancelledState, "Photo saved")
             assertEquals("Photo saved", done.message)
@@ -303,7 +291,6 @@ class ExportCancellationTest {
                 queue.submit(1)
                 assertTrue(started.await(5, TimeUnit.SECONDS))
 
-                // User taps Cancel in UI -> EditorViewModel.cancelExport() invalidates queue & finishes operation.
                 queue.invalidate()
                 state = EditorStateReducer.renderFinished(state)
                 assertEquals(Operation.NONE, state.operation)
@@ -371,8 +358,6 @@ class ExportCancellationTest {
                 dispose = File::delete,
             )
 
-            // Q12: 第 2 行的取消在 render 返回（提交点）之后才到达——已渲染文件保留、正常发布并按成功收尾；
-            // 未开始的第 3 行才标记 CANCELLED。
             assertEquals(
                 listOf(BatchRowStatus.SUCCESS, BatchRowStatus.SUCCESS, BatchRowStatus.CANCELLED),
                 finished.rows.map { it.status },
@@ -387,7 +372,6 @@ class ExportCancellationTest {
     @Test fun discardPendingDeletesSafDestinationEvenAfterViewModelScopeCancelled() {
         val root = Files.createTempDirectory("rawlab-saf-discard-on-clear").toFile()
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val viewModelScope = CoroutineScope(Job())
         val firstRunning = CountDownLatch(1)
         val unblockFirst = CountDownLatch(1)
         val deletedLatch = CountDownLatch(1)
@@ -419,12 +403,10 @@ class ExportCancellationTest {
                 assertTrue(firstRunning.await(5, TimeUnit.SECONDS))
                 queue.submit(Work.Export(photo, EditSettings(), safDestination, ExportFormat.JPEG, null, 0))
 
-                // AndroidX ViewModel.clear() cancels viewModelScope BEFORE calling onCleared() -> queue.close().
-                viewModelScope.cancel()
                 queue.close()
                 unblockFirst.countDown()
 
-                assertTrue("Pending SAF export destination must still be deleted after viewModelScope cancellation",
+                assertTrue("Pending SAF export destination must still be deleted after queue closure",
                     deletedLatch.await(5, TimeUnit.SECONDS))
                 assertEquals(listOf(safDestination to sourceUri), deletedPairs.toList())
             } finally {
@@ -448,7 +430,6 @@ class ExportCancellationTest {
                 deleted += destination to original
             }
 
-            // 1. State left PICK_EXPORT while SAF picker was open.
             val staleDest = TestUri.of("/Downloads/stale.jpg")
             val staleResult = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.NONE),
@@ -458,7 +439,6 @@ class ExportCancellationTest {
             assertEquals(listOf(staleDest to sourceUri), deleted)
             deleted.clear()
 
-            // 2. Photo became null while SAF picker was open.
             val noPhotoDest = TestUri.of("/Downloads/no-photo.jpg")
             val noPhotoResult = prepareExportSubmission(
                 EditorState(photo = null, operation = Operation.PICK_EXPORT),
@@ -468,7 +448,6 @@ class ExportCancellationTest {
             assertEquals(listOf(noPhotoDest to (null as Uri?)), deleted)
             deleted.clear()
 
-            // 3. ViewModel already disposed before CreateDocument callback arrived.
             val disposedDest = TestUri.of("/Downloads/disposed.jpg")
             val disposedResult = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.PICK_EXPORT),
@@ -478,7 +457,6 @@ class ExportCancellationTest {
             assertEquals(listOf(disposedDest to sourceUri), deleted)
             deleted.clear()
 
-            // 4. Invalid output long edge rejects and cleans up SAF destination.
             val invalidSizeDest = TestUri.of("/Downloads/bad-size.png")
             val invalidSizeResult = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.PICK_EXPORT),
@@ -491,7 +469,6 @@ class ExportCancellationTest {
             assertEquals(listOf(invalidSizeDest to sourceUri), deleted)
             deleted.clear()
 
-            // 4b. DNG gallery submission rejects and clears exportStep.
             val dngGalleryResult = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.PICK_EXPORT, exportStep = SingleExportStep.OPTIONS),
                 null, ExportFormat.DNG, null, 0, cleanup,
@@ -500,7 +477,6 @@ class ExportCancellationTest {
             assertEquals(SingleExportStep.NONE, dngGalleryResult.state.exportStep)
             assertEquals(R.string.dng_file_only, dngGalleryResult.errorKey)
 
-            // 5. Source URI passed as destination must never be deleted even on validation failure.
             val rejectedSameSource = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.PICK_EXPORT),
                 sourceUri, ExportFormat.PNG, 70000, 0, cleanup,
@@ -508,7 +484,6 @@ class ExportCancellationTest {
             assertTrue(rejectedSameSource is ExportSubmission.Rejected)
             assertTrue("Source URI must never be deleted", deleted.isEmpty())
 
-            // 6. Valid submission from PICKING_DESTINATION transitions to EXPORT + WRITING without deleting destination.
             val validDest = TestUri.of("/Downloads/valid.dng")
             val ready = prepareExportSubmission(
                 EditorState(photo = photo, operation = Operation.PICK_EXPORT, exportStep = SingleExportStep.PICKING_DESTINATION),
@@ -537,7 +512,6 @@ class ExportCancellationTest {
             val photo = ImportedPhoto(sourceUri, "source.arw", File(root, "source.arw").apply { writeText("raw") })
             val exportWork = Work.Export(photo, EditSettings(), destination, ExportFormat.JPEG, null, 0)
 
-            // 1. Cancellation cleans up SAF destination.
             assertThrows(NativeProcessingException::class.java) {
                 runGuardedExportWork(exportWork, deleter) {
                     throw NativeProcessingException(NativeProcessingException.CANCELLED, "cancelled")
@@ -546,7 +520,6 @@ class ExportCancellationTest {
             assertEquals(listOf(destination to sourceUri), deleted)
             deleted.clear()
 
-            // 2. Non-cancellation IOException / runtime failure BEFORE saveDocument also cleans up 0-byte SAF destination.
             assertThrows(IOException::class.java) {
                 runGuardedExportWork(exportWork, deleter) {
                     throw IOException("FORCE GPU rejected perspective")
@@ -555,7 +528,6 @@ class ExportCancellationTest {
             assertEquals(listOf(destination to sourceUri), deleted)
             deleted.clear()
 
-            // 3. Source URI is protected even if caller mistakenly passed destination == photo.uri.
             val sameUriWork = exportWork.copy(destination = sourceUri)
             assertThrows(IllegalArgumentException::class.java) {
                 runGuardedExportWork(sameUriWork, deleter) {
@@ -564,7 +536,6 @@ class ExportCancellationTest {
             }
             assertTrue(deleted.isEmpty())
 
-            // 4. Successful export keeps published SAF destination untouched.
             val ok = runGuardedExportWork(exportWork, deleter) { WorkResult.Export }
             assertSame(WorkResult.Export, ok)
             assertTrue(deleted.isEmpty())

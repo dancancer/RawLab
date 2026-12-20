@@ -11,8 +11,10 @@ import java.io.ByteArrayInputStream
 import com.rawlab.android.R
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportMetadata
 import com.rawlab.android.format.ExportSize
+import com.rawlab.android.format.JpegSizeEstimate
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
@@ -40,7 +42,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
-// 原生层对外观文件的识别结果：格式与 RLOOK 版本
 enum class LookFormat(val extension: String) {
     UNKNOWN(""), CUBE("cube"), RLOOK("rlook"), VLT("vlt");
 
@@ -180,7 +181,7 @@ class NativeProcessor(
     }
 
     private fun awaitAnalogReadyIfNeeded() {
-        if (AnalogBridge.isAvailable()) AnalogBridge.awaitReady()
+        AnalogBridge.awaitReady()
     }
 
     private fun resolveInputProfile(
@@ -228,9 +229,10 @@ class NativeProcessor(
         nativeWidth: Int = 0,
         nativeHeight: Int = 0,
         maxPixels: Int = 0,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
     ): Boolean {
         check(handle != 0L) { "Processor is closed" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         awaitAnalogReadyIfNeeded()
         if (settings.isHDREditing || inputKind != PhotoInputKind.RAW) return false
         val effective = settings.effectiveFor(inputKind)
@@ -266,6 +268,7 @@ class NativeProcessor(
         interactive: Boolean,
         isExport: Boolean = false,
     ): String? {
+        MemoryHintBridge.refreshBeforeWork(force = isExport)
         val (ipPath, ipInclude) = resolveInputProfile(settings, isRaster = isRaster, isExport = isExport)
         val canonical = ParamsCanonicalState.fromSdr(
             settings = settings,
@@ -368,7 +371,7 @@ class NativeProcessor(
 
     @Synchronized
     fun preview(input: File, lut: File?, settings: EditSettings, edge: Int, interactive: Boolean,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L, reusableBitmap: Bitmap? = null,
         preferHardwareBuffer: Boolean = false): NativeFrame {
         check(handle != 0L) { "Processor is closed" }
@@ -431,7 +434,7 @@ class NativeProcessor(
         val resolvedFrame = frame ?: checkNotNull(nativeProcessCommitted(
             handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, null, ExportFormat.JPEG.nativeValue, edge, 0,
-            interactive, edge > 0, reusableBitmap, cancellationGeneration, null,
+            interactive, edge > 0, reusableBitmap, cancellationGeneration, null, 0, ExportJpegQuality.DEFAULT,
         )).also { produced ->
             if (sizeKey != null && produced.width > 0 && produced.height > 0) {
                 surfaceSizeCache[sizeKey] = produced.width to produced.height
@@ -460,7 +463,7 @@ class NativeProcessor(
         x1: Float,
         y1: Float,
         maxOutputLongEdge: Int,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L,
     ): NativeRoiFrame {
         check(handle != 0L) { "Processor is closed" }
@@ -487,7 +490,6 @@ class NativeProcessor(
         return result
     }
 
-    // 仅供独立兼容预览实例使用，固定基础处理，不接触编辑器的调整或外观库。
     @Synchronized
     fun previewCompatibility(input: File, inputKind: PhotoInputKind, lut: File?, configuration: String?): NativeFrame {
         check(handle != 0L)
@@ -548,7 +550,6 @@ class NativeProcessor(
         y: Float,
         windowSize: Int = 3,
         cancellationGeneration: Long = -1L,
-        // 大于 0 时只用来换算取样范围；栅格仍按 edge 解码，避免为一次取样重新解码大图。
         probeEdge: Int = 0,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
@@ -641,7 +642,7 @@ class NativeProcessor(
         settings: EditSettings,
         edge: Int,
         interactive: Boolean = false,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         layerIndex: Int = -1,
         layerId: String? = null,
         opacity: Float = 0.55f,
@@ -693,11 +694,14 @@ class NativeProcessor(
 
     @Synchronized
     fun export(input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat, longEdge: Int? = null,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB): Int {
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false): Int {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
         require(format != ExportFormat.HDR_JPEG) { "HDR JPEG requires HDR editing" }
@@ -707,6 +711,10 @@ class NativeProcessor(
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val effectiveCompression = if (format == ExportFormat.TIFF) tiffCompression else TiffCompression.DEFLATE
         val effectiveColorSpace = if (format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB
+        val effectiveJpegQuality = if (format.supportsJpegQuality) ExportJpegQuality.clamped(jpegQuality) else ExportJpegQuality.DEFAULT
+        val effectiveIncludeLocation = format != ExportFormat.DNG && includeLocation
+        val effectiveIncludeSerialNumbers = format != ExportFormat.DNG && includeSerialNumbers
+        val privacyFlags = (if (effectiveIncludeLocation) 1 else 0) or (if (effectiveIncludeSerialNumbers) 2 else 0)
         val generation = if (cancellationGeneration >= 0L) cancellationGeneration else -1L
         val cancelled = { generation >= 0L && cancellationGeneration() != generation }
         return executeExport(
@@ -742,7 +750,7 @@ class NativeProcessor(
                 nativeProcessCommitted(
                     handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
                     pixels?.pixelFormat ?: 0, staging.path, format.nativeValue, 0, longEdge ?: 0,
-                    false, false, null, generation, backend,
+                    false, false, null, generation, backend, privacyFlags, effectiveJpegQuality,
                 )
                 check(backend[0] >= 0) { "Native export did not report a backend" }
                 backend[0]
@@ -752,8 +760,9 @@ class NativeProcessor(
                     ExportMetadata.preserve(
                         input,
                         staging,
-                        allowUnreadableSource = PhotoFiles.isX3f(input),
                         exportColorSpace = effectiveColorSpace,
+                        includeLocation = effectiveIncludeLocation,
+                        includeSerialNumbers = effectiveIncludeSerialNumbers,
                     )
                 }
             },
@@ -762,7 +771,7 @@ class NativeProcessor(
 
     @Synchronized
     fun autoExposure(input: File, settings: EditSettings,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
@@ -879,16 +888,32 @@ class NativeProcessor(
     internal fun exportProRAW(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
         edits: EditSettings, output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long = -1L,
         lookDirectory: File? = null, progress: HDRProgressListener? = null,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF) {
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false) {
         check(handle != 0L) { "Processor is closed" }
         edits.requireProRAWDecoder()
         NativeHDRBridge.exportProRAW(handle, file, info, requireNotNull(edits.hdr).copy(geometry = edits.geometry),
-            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening,
+            jpegQuality, includeLocation, includeSerialNumbers)
+    }
+
+    internal fun exportRasterStream(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
+        edits: EditSettings, output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long = -1L,
+        lookDirectory: File? = null, progress: HDRProgressListener? = null,
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false) {
+        check(handle != 0L) { "Processor is closed" }
+        NativeHDRBridge.exportRasterStream(handle, file, info, requireNotNull(edits.hdr).copy(geometry = edits.geometry),
+            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening,
+            jpegQuality, includeLocation, includeSerialNumbers)
     }
 
     internal fun sessionHandle(): Long = handle
 
-    // 取消不能等待 preview 的 Java monitor 或 native session 渲染锁。
     internal fun cancellationGeneration(): Long = nativeCancellationGeneration(handle)
     internal fun cancelPreview() { nativeCancelPreview(handle) }
 
@@ -1038,7 +1063,8 @@ class NativeProcessor(
     private external fun nativeProcessCommitted(handle: Long, inputPath: String?,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, outputPath: String?, format: Int,
         edge: Int, longEdge: Int, interactive: Boolean, viewportPreview: Boolean,
-        reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?): NativeFrame?
+        reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?,
+        metadataPrivacyFlags: Int, jpegQuality: Int): NativeFrame?
     private external fun nativeProcessRoi(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
@@ -1080,12 +1106,24 @@ class NativeProcessor(
             inputPath: String,
             metaOut: IntArray,
         ): ByteArray?
+        @JvmStatic private external fun nativeExtractCaptureMetadataJson(
+            inputPath: String,
+        ): String?
         @JvmStatic private external fun nativeRenderSharpenMaskPreview(
             sourceBitmap: Bitmap,
             radius: Float,
             masking: Float,
             reusableBitmap: Bitmap?,
         ): Bitmap?
+        @JvmStatic private external fun nativeEstimateJpegFileSize(
+            previewBitmap: Bitmap?,
+            nativeWidth: Int,
+            nativeHeight: Int,
+            longEdge: Int,
+            jpegQuality: Int,
+            colorSpace: Int,
+            codec: Int,
+        ): LongArray?
         const val CPU = 0
         const val AUTO = 1
         const val FORCE = 2
@@ -1136,6 +1174,36 @@ class NativeProcessor(
             )
         }
 
+        internal fun extractCaptureMetadata(input: File): Map<String, String>? {
+            if (!input.isFile) return null
+            val json = try {
+                nativeExtractCaptureMetadataJson(input.path)
+            } catch (_: Throwable) {
+                return null
+            } ?: return null
+            return parseCaptureMetadataJson(json)
+        }
+
+        internal fun parseCaptureMetadataJson(json: String): Map<String, String> {
+            val obj = try {
+                org.json.JSONObject(json)
+            } catch (_: Throwable) {
+                return emptyMap()
+            }
+            val result = LinkedHashMap<String, String>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (!obj.isNull(key)) {
+                    val value = obj.opt(key)
+                    if (value is String) {
+                        result[key] = value
+                    }
+                }
+            }
+            return result
+        }
+
         fun renderSharpenMaskPreview(
             sourceBitmap: Bitmap,
             radius: Float,
@@ -1152,6 +1220,97 @@ class NativeProcessor(
             } finally {
                 if (readable !== sourceBitmap) readable.recycle()
             }
+        }
+
+        private val sizeEstimateCache = java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<String, JpegSizeEstimate>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JpegSizeEstimate>?): Boolean = size > 32
+            }
+        )
+
+        internal fun clearJpegSizeEstimateCache() {
+            sizeEstimateCache.clear()
+        }
+
+        internal fun cachedJpegSizeEstimate(key: String): JpegSizeEstimate? = sizeEstimateCache[key]
+
+        internal fun cacheJpegSizeEstimate(key: String, estimate: JpegSizeEstimate) {
+            sizeEstimateCache[key] = estimate
+        }
+
+        internal fun estimateJpegFileSize(
+            previewBitmap: Bitmap?,
+            nativeWidth: Int,
+            nativeHeight: Int,
+            longEdge: Int?,
+            jpegQuality: Int,
+            colorSpace: ExportColorSpace,
+            isHdr: Boolean,
+        ): JpegSizeEstimate? {
+            if (nativeWidth <= 0 || nativeHeight <= 0) return null
+            val readable = if (previewBitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                previewBitmap.config == Bitmap.Config.HARDWARE) {
+                runCatching { previewBitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+            } else {
+                previewBitmap
+            }
+            return try {
+                val result = nativeEstimateJpegFileSize(
+                    readable,
+                    nativeWidth,
+                    nativeHeight,
+                    (longEdge ?: 0).coerceAtLeast(0),
+                    ExportJpegQuality.clamped(jpegQuality),
+                    colorSpace.nativeValue,
+                    if (isHdr) 1 else 0,
+                ) ?: return null
+                if (result.size < 6) return null
+                JpegSizeEstimate(
+                    outputWidth = result[3].toInt(),
+                    outputHeight = result[4].toInt(),
+                    estimatedBytes = result[0],
+                    minBytes = result[1],
+                    maxBytes = result[2],
+                    usedImageSample = result[5] != 0L,
+                )
+            } finally {
+                if (readable != null && readable !== previewBitmap) readable.recycle()
+            }
+        }
+
+        fun probeNativeDimensions(
+            file: File,
+            inputKind: PhotoInputKind,
+            settings: EditSettings,
+        ): Pair<Int, Int>? {
+            if (inputKind == PhotoInputKind.RASTER) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, opts)
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    val rotation = runCatching { ExifInterface(file).rotationDegrees }.getOrDefault(0)
+                    val orientedW = if (rotation == 90 || rotation == 270) opts.outHeight else opts.outWidth
+                    val orientedH = if (rotation == 90 || rotation == 270) opts.outWidth else opts.outHeight
+                    val sized = runCatching {
+                        NativeHDRBridge.geometrySize(orientedW, orientedH, settings.geometry)
+                    }.getOrNull()
+                    if (sized != null && sized.size == 2 && sized[0] > 0 && sized[1] > 0) {
+                        return sized[0] to sized[1]
+                    }
+                    return orientedW to orientedH
+                }
+            }
+            val info = runCatching {
+                NativeHDRBridge.probeSource(file, inputKind == PhotoInputKind.RAW, settings.processing.version)
+            }.getOrNull()
+            if (info != null && info.width > 0 && info.height > 0) {
+                val sized = runCatching { NativeHDRBridge.geometrySize(info, settings.geometry) }.getOrNull()
+                if (sized != null && sized.size == 2 && sized[0] > 0 && sized[1] > 0) {
+                    return sized[0] to sized[1]
+                }
+                val swap = info.orientation >= 5
+                return (if (swap) info.height else info.width) to (if (swap) info.width else info.height)
+            }
+            return null
         }
 
         fun x3fDefaultMode(input: File): X3fMode = when (nativeX3fDefaultMode(input.path)) {
@@ -1404,7 +1563,6 @@ internal fun stage4ProbeSettings(
         curve = com.rawlab.android.settings.ToneCurveSettings(),
         localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
         spotHeal = settings.spotHeal,
-        // 胶片显影（Hook 2）在 Stage 4 之后；光学柔光（Hook 1）在其之前，需保留。
         filmEmulsionJson = null,
     )
 }

@@ -110,7 +110,7 @@ sony2fuji_status writeLensInspection(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
+}
 
 sony2fuji_status sony2fuji_session_set_lens_database(sony2fuji_session* handle, const char* path) {
     SessionLease lease;

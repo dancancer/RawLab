@@ -1,9 +1,9 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/inspection_overlay.h"
-#include "core/photo_geometry.h"
-#include "core/pixel_buffer.h"
-#include "core/processing_cancellation.h"
+#include "domain/geometry/inspection_overlay.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/pixel_buffer.h"
+#include "base/processing_cancellation.h"
 
 #include <cmath>
 #include <cstdint>
@@ -63,7 +63,7 @@ bool validDim(uint32_t dim) noexcept {
     return dim > 0 && dim <= static_cast<uint32_t>(std::numeric_limits<int>::max());
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -272,4 +272,4 @@ sony2fuji_status sony2fuji_inspection_render_overlay(
     }
 }
 
-} // extern "C"
+}

@@ -138,7 +138,6 @@ replace_libraw(src/tables/colordata.cpp
 	{ LIBRAW_CAMERAMAKER_Canon, "PowerShot Pro1", 0, 0,
 ]=])
 
-# 单一型号的 feature row 必须唯一，避免宽泛锚点把补丁插入整个相机表。
 file(READ "${LIBRAW_SOURCE_DIR}/src/metadata/sony.cpp" sony_metadata)
 string(REGEX MATCHALL "\\{SonyID_ILCE_1M2, sbfILCE_FF," a1_rows "${sony_metadata}")
 list(LENGTH a1_rows a1_count)

@@ -186,6 +186,12 @@ struct BatchCollectionExportView: View {
     @State private var outputSharpening: OutputSharpening = .off
     @State private var tiffCompression: TiffCompression = .deflate
     @State private var exportColorSpace: ExportColorSpace = .sRGB
+    @State private var jpegQuality: Int = ExportJPEGQuality.defaultQuality
+    @State private var sizeEstimateState: JpegSizeEstimateState = .idle
+    @State private var estimateTask: DispatchWorkItem?
+    @State private var estimateGeneration = UUID()
+    @State private var includeLocation = false
+    @State private var includeSerialNumbers = false
     @State private var directory: URL?
     @State private var skipped = Set<String>()
     @State private var message: String?
@@ -223,11 +229,29 @@ struct BatchCollectionExportView: View {
                     .disabled(!adaptiveJPEG && format == .renderedDNG)
                     if !adaptiveJPEG && format == .tiff {
                         TiffCompressionPicker(compression: $tiffCompression)
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 160, alignment: .leading)
                     }
                     if !adaptiveJPEG && format.supportsExportColorSpace {
                         ExportColorSpacePicker(colorSpace: $exportColorSpace)
-                            .frame(width: 160, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(alignment: .top, spacing: 24) {
+                    if adaptiveJPEG || format.supportsJpegQuality {
+                        JpegQualityPicker(
+                            quality: $jpegQuality,
+                            estimateState: (adaptiveJPEG || format.supportsJpegSizeEstimation) ? sizeEstimateState : nil,
+                            isBatch: true
+                        )
+                        .frame(width: 320, alignment: .leading)
+                    }
+                    if adaptiveJPEG || format != .renderedDNG {
+                        MetadataPrivacyPicker(
+                            includeLocation: $includeLocation,
+                            includeSerialNumbers: $includeSerialNumbers
+                        )
+                        .padding(.top, 2)
                     }
                     Spacer(minLength: 0)
                 }
@@ -266,16 +290,19 @@ struct BatchCollectionExportView: View {
                     .accessibilityIdentifier("collection.export.start")
             }
         }.padding(24).frame(width: 870).tint(.yellow).preferredColorScheme(.dark)
-        .onAppear { invalidate() }
-        .onDisappear { model.cancelCollectionExportPreparation() }
-        .onChange(of: format) { _, _ in invalidate() }
-        .onChange(of: adaptiveJPEG) { _, _ in invalidate() }
-        .onChange(of: longEdge) { _, _ in invalidate() }
+        .onAppear { invalidate(); scheduleEstimate() }
+        .onDisappear { cancelEstimate(); model.cancelCollectionExportPreparation() }
+        .onChange(of: format) { _, _ in invalidate(); scheduleEstimate() }
+        .onChange(of: adaptiveJPEG) { _, _ in invalidate(); scheduleEstimate() }
+        .onChange(of: longEdge) { _, _ in invalidate(); scheduleEstimate() }
         .onChange(of: outputSharpening) { _, _ in invalidate() }
         .onChange(of: tiffCompression) { _, _ in invalidate() }
-        .onChange(of: exportColorSpace) { _, _ in invalidate() }
-        .onChange(of: model.batchSelection.selected) { _, _ in invalidate() }
-        .onChange(of: model.sourceRevision) { _, _ in invalidate() }
+        .onChange(of: exportColorSpace) { _, _ in invalidate(); scheduleEstimate() }
+        .onChange(of: jpegQuality) { _, _ in invalidate(); scheduleEstimate() }
+        .onChange(of: includeLocation) { _, _ in invalidate() }
+        .onChange(of: includeSerialNumbers) { _, _ in invalidate() }
+        .onChange(of: model.batchSelection.selected) { _, _ in invalidate(); scheduleEstimate() }
+        .onChange(of: model.sourceRevision) { _, _ in invalidate(); scheduleEstimate() }
         .onChange(of: model.adjustmentHistoryRevision) { _, _ in model.cancelCollectionExportPreparation() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didHideNotification))) { _ in
@@ -291,7 +318,7 @@ struct BatchCollectionExportView: View {
                 PhotoLocationButton(url: photo.url)
                 Spacer()
                 Toggle(L10n.text("跳过本次导出"), isOn: Binding(get: { skipped.contains(photo.id) }, set: {
-                    if $0 { skipped.insert(photo.id) } else { skipped.remove(photo.id) }; invalidate()
+                    if $0 { skipped.insert(photo.id) } else { skipped.remove(photo.id) }; invalidate(); scheduleEstimate()
                 })).toggleStyle(.checkbox).fixedSize()
             }
             if model.collectionHasDraft(photo.id), !skipped.contains(photo.id) {
@@ -324,6 +351,72 @@ struct BatchCollectionExportView: View {
     private func invalidate() {
         model.cancelCollectionExportPreparation(); message = nil
     }
+    private func cancelEstimate() {
+        estimateTask?.cancel()
+        estimateTask = nil
+        estimateGeneration = UUID()
+        sizeEstimateState = .idle
+    }
+    private func scheduleEstimate() {
+        estimateTask?.cancel()
+        estimateTask = nil
+        let generation = UUID()
+        estimateGeneration = generation
+        guard adaptiveJPEG || format.supportsJpegSizeEstimation else {
+            sizeEstimateState = .idle
+            return
+        }
+        let targets = model.collectionEstimateInputs(skipping: skipped)
+        guard !targets.isEmpty else {
+            sizeEstimateState = .idle
+            return
+        }
+        sizeEstimateState = .estimating
+        let selectedAdaptive = adaptiveJPEG
+        let selectedFormat = format
+        let selectedLongEdge = longEdge
+        let selectedQuality = ExportJPEGQuality.clamped(jpegQuality)
+        let selectedColorSpace = exportColorSpace
+        let probeHDR = model.probeHDRSource
+        let work = DispatchWorkItem {
+            var totalBytes: UInt64 = 0
+            var totalMin: UInt64 = 0
+            var totalMax: UInt64 = 0
+            var count = 0
+            for target in targets {
+                guard let effectiveSettings = target.settings ?? {
+                    var sdrFallback = false
+                    let isHDR = (try? probeHDR(target.url) { sdrFallback = true }) != nil && !sdrFallback
+                    return try? RenderEngine.defaultSettings(for: target.url, sourceIsHDR: isHDR)
+                }() else { continue }
+                let itemFormat: ExportFormat = selectedAdaptive ? (effectiveSettings.isHDREditing ? .hdrJPEG : .jpeg) : selectedFormat
+                guard itemFormat.supportsJpegSizeEstimation else { continue }
+                guard let size = RenderEngine.probeExportNativeSize(for: target.url, settings: effectiveSettings) else { continue }
+                let colorSpace: ExportColorSpace = (!effectiveSettings.isHDREditing && itemFormat.supportsExportColorSpace) ? selectedColorSpace : .sRGB
+                if let estimate = JpegSizeEstimatorNative.estimate(
+                    nativeWidth: size.width,
+                    nativeHeight: size.height,
+                    longEdge: selectedLongEdge,
+                    jpegQuality: selectedQuality,
+                    colorSpace: colorSpace,
+                    isHDR: itemFormat == .hdrJPEG
+                ) {
+                    totalBytes += estimate.estimatedBytes
+                    totalMin += estimate.minBytes
+                    totalMax += estimate.maxBytes
+                    count += 1
+                }
+            }
+            DispatchQueue.main.async {
+                guard estimateGeneration == generation else { return }
+                sizeEstimateState = count > 0
+                    ? .ready(JpegSizeEstimate(outputWidth: 0, outputHeight: 0, estimatedBytes: totalBytes, minBytes: totalMin, maxBytes: totalMax, usedImageSample: false))
+                    : .unavailable
+            }
+        }
+        estimateTask = work
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
+    }
     private func start() {
         guard let directory else { return }
         message = nil
@@ -332,6 +425,9 @@ struct BatchCollectionExportView: View {
                                     outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
                                     tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
                                     exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
+                                    jpegQuality: (adaptiveJPEG || format.supportsJpegQuality) ? jpegQuality : ExportJPEGQuality.defaultQuality,
+                                    includeLocation: (adaptiveJPEG || format != .renderedDNG) && includeLocation,
+                                    includeSerialNumbers: (adaptiveJPEG || format != .renderedDNG) && includeSerialNumbers,
                                     completed: { _ in
             dismiss(); openWindow(id: "batch-export")
         })

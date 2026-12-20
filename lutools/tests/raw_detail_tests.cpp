@@ -1,11 +1,9 @@
-// v4 “RAW 细节优化”开关（配方根字段 raw_detail，schema 23；RFB1 标签 0x000B）：解析、写出、二进制往返、
-// 会话里切换后重新解码且不串用缓存、预览曝光锚点共用，以及 v1–v3 拒绝该字段。
 #include "test_harness.h"
 #include "raw_quality_scenes.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/params_binary_tlv.h"
-#include "core/pipeline.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "pipeline/sdr/pipeline.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -125,7 +123,6 @@ void binaryFrames() {
     requirePass(!tlv::decodeEditStateBinaryFrame(hdrFrame.data(), hdrFrame.size(), false, {}, decoded, op, &error),
                 "TAG_RAW_DETAIL is SDR-only");
 
-    // HDR camera_development raw_detail (RFB1 tag 0x080F)
     CanonicalEditState hdrState{};
     hdrState.isHdr = true;
     hdrState.schemaVersion = 19;
@@ -149,7 +146,6 @@ void binaryFrames() {
                 decoded.hdr.cameraDevelopment.rawDetail,
                 "HDR frame without 0x080F defaults raw_detail to on");
 
-    // Incremental patch transitions for 0x080F
     const CanonicalEditState hdrCommittedOff = hdrState;
     {
         tlv::FrameBuilder patchOn(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
@@ -210,7 +206,6 @@ struct Session {
         requirePass(sony2fuji_session_set_gpu_config(handle, &gpu) == SONY2FUJI_STATUS_OK, "GPU off");
     }
     ~Session() { sony2fuji_session_destroy(handle); }
-    // 句柄不是裸指针，必须经 SessionLease 取得内部管线。
     uint64_t anchorEstimates() const {
         SessionLease lease;
         requirePass(SessionLease::acquire(handle, lease), "session lease");
@@ -310,7 +305,6 @@ void sessionToggle(const std::string& path) {
 }
 
 void hdrSessionAndRoiToggle(const std::string& path) {
-    // 1. Probe capability flags on Bayer DNG (both default and versioned probe).
     for (int pv : {0, 3, 4}) {
         sony2fuji_hdr_camera_source_info_v1 info{};
         info.base.version = SONY2FUJI_HDR_VERSION;
@@ -385,7 +379,6 @@ void hdrSessionAndRoiToggle(const std::string& path) {
     requirePass(v4Off != v4On, "HDR v4 raw_detail=off differs from raw_detail=on (capture sharpening active)");
     requirePass(v4Off != v3Json, "HDR v4 raw_detail=off differs from HDR v3 (DualAAHDVNG active)");
 
-    // Committed RFB1 decode matches JSON bit-for-bit for v4+on and v4+off.
     for (bool detailOn : {true, false}) {
         CanonicalEditState st{};
         st.isHdr = true;
@@ -419,7 +412,6 @@ void hdrSessionAndRoiToggle(const std::string& path) {
                     "HDR decode_camera_raw_committed matches _json bit-for-bit");
     }
 
-    // ROI cache isolation on a single session: v3 -> v4+on -> v4+off -> v3.
     auto renderRoi = [&](const std::string& json) {
         sony2fuji_hdr_render_options_v1 execOpts{};
         execOpts.version = SONY2FUJI_HDR_VERSION;
@@ -460,14 +452,13 @@ void hdrSessionAndRoiToggle(const std::string& path) {
     requirePass(roiV4Off != roiV3First, "ROI cache isolates v4+off from v3");
 }
 
-} // namespace
+}
 
 int main() {
     try {
         fileRecipes();
         binaryFrames();
         namespace q = rawlab::quality;
-        // 每次运行用独立目录：并行的 ctest 或同机的多个构建不会互相覆盖或删掉对方的文件；失败时也清理。
         struct TempDir {
             std::filesystem::path path;
             TempDir() {

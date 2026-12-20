@@ -1,23 +1,18 @@
 package com.rawlab.android.editor.panels
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -25,15 +20,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import kotlin.math.abs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +38,6 @@ import com.rawlab.android.engine.AnalogBridge
 import com.rawlab.android.engine.FilmEmulsionSettings
 import com.rawlab.android.engine.OpticalDiffusionSettings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -53,25 +46,18 @@ internal fun AnalogDarkroomControls(
     diffusionJson: String?,
     filmJson: String?,
     exifFocal35mm: Float?,
-    licenseVersion: Int,
     enabled: Boolean,
     onChange: (String?, String?, Boolean) -> Unit,
-    onOpenLicenseDialog: () -> Unit,
 ) {
     val catalog by AnalogBridge.catalogFlow.collectAsState()
-    val license by AnalogBridge.licenseFlow.collectAsState()
-    LaunchedEffect(licenseVersion) {
+    LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             if (AnalogBridge.catalogFlow.value == null) AnalogBridge.catalog()
-            AnalogBridge.licenseStatus()
         }
     }
     val diffusion = remember(diffusionJson) { OpticalDiffusionSettings.fromJson(diffusionJson) }
     val film = remember(filmJson) { FilmEmulsionSettings.fromJson(filmJson) }
     val activeStock = remember(catalog, film.stock) { catalog?.findStock(film.stock) }
-    val activeDiff = remember(catalog, diffusion.family, diffusion.preset) {
-        catalog?.findDiffusion(diffusion.family, diffusion.preset)
-    }
 
     var showDiffAdvanced by rememberSaveable { mutableStateOf(false) }
     var showFilmAdvanced by rememberSaveable { mutableStateOf(false) }
@@ -110,40 +96,18 @@ internal fun AnalogDarkroomControls(
                 }
             }
 
-            OutlinedButton(
-                onClick = onOpenLicenseDialog,
-                modifier = Modifier.testTag("analog.license.badge"),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (license.licensed) R.string.analog_license_active else R.string.analog_license_free_cta,
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-
             HorizontalDivider()
 
-            // Stage 1: Optical Diffusion
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.analog_stage_diffusion),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (diffusion.enabled && activeDiff != null) {
-                        Text(
-                            text = if (activeDiff.isFree) stringResource(R.string.analog_tier_free) else "Pro",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.analog_stage_diffusion),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Switch(
                     checked = diffusion.enabled,
                     onCheckedChange = { on -> emitDiffusion(diffusion.copy(enabled = on), false) },
@@ -153,16 +117,11 @@ internal fun AnalogDarkroomControls(
             }
 
             if (diffusion.enabled) {
-                val families = catalog?.diffusionFamilies ?: listOf("Black Pro-Mist", "Glimmer Glass")
-                val freeTag = stringResource(R.string.analog_tier_free)
-                val hasFreeTag = stringResource(R.string.analog_has_free)
+                val families = catalog?.diffusionFamilies ?: listOf("Shadow-Retaining Mist", "Sparkle Highlight Veil")
                 AnalogDropdownRow(
                     label = stringResource(R.string.analog_filter_family),
                     selectedValue = diffusion.family,
-                    options = families.map { fam ->
-                        val hasFree = catalog?.presetsForFamily(fam)?.any { it.isFree } == true
-                        fam to if (hasFree) "$fam · $hasFreeTag" else fam
-                    },
+                    options = families.map { fam -> fam to fam },
                     enabled = enabled,
                     tag = "analog.diffusion.family",
                     onSelect = { fam ->
@@ -175,7 +134,7 @@ internal fun AnalogDarkroomControls(
                 AnalogDropdownRow(
                     label = stringResource(R.string.analog_filter_grade),
                     selectedValue = diffusion.preset,
-                    options = presets.map { p -> p.preset to if (p.isFree) "${p.preset} [$freeTag]" else "${p.preset} [Pro]" },
+                    options = presets.map { p -> p.preset to p.preset },
                     enabled = enabled,
                     tag = "analog.diffusion.preset",
                     onSelect = { preset -> emitDiffusion(diffusion.copy(preset = preset), false) },
@@ -297,26 +256,16 @@ internal fun AnalogDarkroomControls(
 
             HorizontalDivider()
 
-            // Stage 2: Film Emulsion
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.analog_stage_film),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (film.enabled && activeStock != null) {
-                        Text(
-                            text = if (activeStock.isFree) stringResource(R.string.analog_tier_free) else "Pro",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.analog_stage_film),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Switch(
                     checked = film.enabled,
                     onCheckedChange = { on -> emitFilm(film.copy(enabled = on), false) },
@@ -326,17 +275,50 @@ internal fun AnalogDarkroomControls(
             }
 
             if (film.enabled) {
-                val freeTag = stringResource(R.string.analog_tier_free)
                 AnalogDropdownRow(
                     label = stringResource(R.string.analog_film_stock),
                     selectedValue = film.stock,
-                    options = (catalog?.stocks.orEmpty()).map { s ->
-                        s.name to if (s.isFree) "${s.name} [$freeTag]" else "${s.name} [Pro]"
-                    },
+                    options = (catalog?.stocks.orEmpty()).map { s -> s.name to s.displayName },
                     enabled = enabled,
                     tag = "analog.film.stock",
-                    onSelect = { stock -> emitFilm(film.copy(stock = stock), false) },
+                    onSelect = { stock ->
+                        val oldAmount = activeStock?.halationDefaultAmount ?: 0.65
+                        val oldAmber = activeStock?.halationDefaultAmber ?: 0.26
+                        val nextStock = catalog?.findStock(stock)
+                        var nextHal = film.halation
+                        if (nextStock != null) {
+                            if (abs(nextHal.amount - oldAmount) < 1e-4) {
+                                nextHal = nextHal.copy(amount = nextStock.halationDefaultAmount)
+                            }
+                            if (abs(nextHal.amberRatio - oldAmber) < 1e-4) {
+                                nextHal = nextHal.copy(amberRatio = nextStock.halationDefaultAmber)
+                            }
+                        }
+                        emitFilm(film.copy(stock = stock, halation = nextHal), false)
+                    },
                 )
+
+                AnalogDropdownRow(
+                    label = stringResource(R.string.analog_output_mode),
+                    selectedValue = film.outputMode,
+                    options = listOf(
+                        "print" to stringResource(R.string.analog_output_mode_print),
+                        "negative_scan" to stringResource(R.string.analog_output_mode_negative_scan),
+                    ),
+                    enabled = enabled,
+                    tag = "analog.film.outputMode",
+                    onSelect = { mode -> emitFilm(film.copy(outputMode = mode), false) },
+                )
+
+                if (film.outputMode == "negative_scan") {
+                    AnalogNegativeScanControls(
+                        scan = film.negativeScan,
+                        enabled = enabled,
+                        onUpdate = { nextScan, dragging ->
+                            emitFilm(film.copy(negativeScan = nextScan), dragging)
+                        },
+                    )
+                }
 
                 val formats = catalog?.formats?.takeIf { it.isNotEmpty() } ?: FilmEmulsionSettings.STANDARD_FORMATS
                 AnalogDropdownRow(
@@ -376,19 +358,21 @@ internal fun AnalogDarkroomControls(
                     Text(stringResource(R.string.analog_film_advanced))
                 }
                 if (showFilmAdvanced) {
-                    val printOptions = buildList {
-                        add("auto" to stringResource(R.string.analog_print_auto))
-                        add("none" to stringResource(R.string.analog_print_none))
-                        catalog?.prints?.forEach { add(it to it) }
+                    if (film.outputMode != "negative_scan") {
+                        val printOptions = buildList {
+                            add("auto" to stringResource(R.string.analog_print_auto))
+                            add("none" to stringResource(R.string.analog_print_none))
+                            catalog?.prints?.forEach { add(it to it) }
+                        }
+                        AnalogDropdownRow(
+                            label = stringResource(R.string.analog_print_profile),
+                            selectedValue = film.printProfile,
+                            options = printOptions,
+                            enabled = enabled,
+                            tag = "analog.film.print",
+                            onSelect = { p -> emitFilm(film.copy(printProfile = p), false) },
+                        )
                     }
-                    AnalogDropdownRow(
-                        label = stringResource(R.string.analog_print_profile),
-                        selectedValue = film.printProfile,
-                        options = printOptions,
-                        enabled = enabled,
-                        tag = "analog.film.print",
-                        onSelect = { p -> emitFilm(film.copy(printProfile = p), false) },
-                    )
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.analog_halation_toggle), style = MaterialTheme.typography.bodyMedium)
@@ -399,16 +383,17 @@ internal fun AnalogDarkroomControls(
                         )
                     }
                     if (film.halation.enabled) {
+                        val halDefaultPct = ((activeStock?.halationDefaultAmount ?: 0.65) * 100.0).toFloat()
                         NumericControl(
                             label = R.string.analog_halation_amount,
                             value = (film.halation.amount * 100.0).toFloat(),
                             range = 0f..250f,
                             unit = "%",
                             enabled = enabled,
-                            defaultValue = 65f,
+                            defaultValue = halDefaultPct,
                             stepOverride = 1f,
                             onValue = { v, d -> emitFilm(film.copy(halation = film.halation.copy(amount = (v / 100.0).coerceIn(0.0, 2.5))), d) },
-                            onReset = { emitFilm(film.copy(halation = film.halation.copy(amount = 0.65)), false) },
+                            onReset = { emitFilm(film.copy(halation = film.halation.copy(amount = activeStock?.halationDefaultAmount ?: 0.65)), false) },
                         )
                         NumericControl(
                             label = R.string.analog_halation_threshold,
@@ -570,30 +555,12 @@ internal fun AnalogDarkroomControls(
                     }
                 }
             }
-
-            if (AnalogBridge.requiresProLicenseForExport(diffusion, film, catalog, license)) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.analog_pro_export_notice),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        TextButton(onClick = onOpenLicenseDialog) {
-                            Text(stringResource(R.string.analog_activate_pro_cta))
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun AnalogDropdownRow(
+internal fun AnalogDropdownRow(
     label: String,
     selectedValue: String,
     options: List<Pair<String, String>>,
@@ -638,143 +605,4 @@ private fun AnalogDropdownRow(
             }
         }
     }
-}
-
-/** 激活失败提示：资源 id 与可选的原因码参数。 */
-internal data class AnalogLicenseFailureText(@StringRes val resId: Int, val reason: String? = null)
-
-// 凭据库存不下授权码时单独说明原因；其他原因码照旧附在通用提示后。
-internal fun analogLicenseFailureText(reason: String): AnalogLicenseFailureText =
-    if (reason == AnalogBridge.CREDENTIAL_STORE_UNAVAILABLE) {
-        AnalogLicenseFailureText(R.string.analog_license_credential_store_unavailable)
-    } else {
-        AnalogLicenseFailureText(R.string.analog_license_failed, reason.ifEmpty { "invalid_token" })
-    }
-
-@Composable
-internal fun AnalogLicenseDialog(
-    licenseVersion: Int,
-    onDismiss: () -> Unit,
-    onLicenseChanged: () -> Unit,
-) {
-    val status by AnalogBridge.licenseFlow.collectAsState()
-    LaunchedEffect(licenseVersion) {
-        withContext(Dispatchers.IO) { AnalogBridge.licenseStatus() }
-    }
-    val coroutineScope = rememberCoroutineScope()
-    var tokenInput by rememberSaveable { mutableStateOf("") }
-    var feedback by remember { mutableStateOf<String?>(null) }
-    var feedbackIsError by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val emptyError = stringResource(R.string.analog_license_empty_error)
-    val activatedMsg = stringResource(R.string.analog_license_activated_ok)
-    val clearedMsg = stringResource(R.string.analog_license_cleared_ok)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.analog_license_dialog_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (status.licensed) {
-                        stringResource(
-                            R.string.analog_license_status_active_detail,
-                            status.uid ?: "Pro",
-                            "v${status.maxMajor ?: 1}",
-                        )
-                    } else {
-                        stringResource(R.string.analog_license_status_free_detail)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = stringResource(R.string.analog_license_dialog_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = tokenInput,
-                    onValueChange = { tokenInput = it },
-                    enabled = !busy,
-                    label = { Text(stringResource(R.string.analog_license_paste_label)) },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().testTag("analog.license.tokenInput"),
-                )
-                feedback?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (feedbackIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (status.licensed) {
-                    Spacer(Modifier.height(2.dp))
-                    TextButton(
-                        enabled = !busy,
-                        onClick = {
-                            if (busy) return@TextButton
-                            busy = true
-                            coroutineScope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { AnalogBridge.clearLicense() }
-                                    feedback = clearedMsg
-                                    feedbackIsError = false
-                                    onLicenseChanged()
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("analog.license.clear"),
-                    ) {
-                        Text(stringResource(R.string.analog_license_clear))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !busy,
-                onClick = {
-                    if (busy) return@TextButton
-                    val trimmed = tokenInput.trim()
-                    if (trimmed.isEmpty()) {
-                        feedback = emptyError
-                        feedbackIsError = true
-                    } else {
-                        busy = true
-                        coroutineScope.launch {
-                            try {
-                                val (ok, result) = withContext(Dispatchers.IO) { AnalogBridge.activateLicense(trimmed) }
-                                if (ok && result.licensed) {
-                                    tokenInput = ""
-                                    feedback = activatedMsg
-                                    feedbackIsError = false
-                                    onLicenseChanged()
-                                } else {
-                                    val failure = analogLicenseFailureText(result.reason)
-                                    feedback = failure.reason?.let { context.getString(failure.resId, it) }
-                                        ?: context.getString(failure.resId)
-                                    feedbackIsError = true
-                                }
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.testTag("analog.license.activate"),
-            ) {
-                Text(stringResource(R.string.analog_license_activate))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.message_close))
-            }
-        },
-    )
 }

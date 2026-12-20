@@ -196,7 +196,6 @@ struct AdjustmentTransferView: View {
                     }
                 }
                 if !pasteResults.isEmpty && !model.adjustmentPasteNotices.isEmpty {
-                    // Q3/Q4：提示随实际生效的粘贴结果展示在面板内，3 秒状态条超时后仍可见。
                     Text(model.adjustmentPasteNotices.map { L10n.text($0.promptKey) }.joined(separator: "；"))
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("adjustment.paste.notices")

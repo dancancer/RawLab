@@ -5,3 +5,5 @@ Shared/BundledLooks/HDR/* -text
 Shared/BundledLooks/*.cube -text
 lutools/flog-2-new/*.cube -text
 RawLabMac/Resources/MasterRecipes/*.cube -text
+# JIT 钩子脚本由 Git Bash / bash 执行，在 Windows 检出或归档时必须保持 LF 换行。
+scripts/ci/jit/*.sh text eol=lf

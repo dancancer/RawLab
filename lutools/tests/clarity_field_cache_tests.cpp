@@ -1,4 +1,4 @@
-#include "core/pipeline.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/common.h"
 
 #include <algorithm>
@@ -52,7 +52,6 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
     cached.setInteractivePreview(true);
     cached.setViewportPreview(true);
 
-    // 1. Initial clarity render builds ClarityField once.
     require(cached.setAtmosphere(AtmosphereOptions{0.45f, 0.0f, 0.0f}) == RenderStatus::Ok, "setAtmosphere 1");
     const auto p1 = makePreviewParams(rawPath, 0.0f, 1.0f);
     OwnedPixelBuffer out1;
@@ -60,7 +59,6 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
     require(cached.clarityFieldBuilds() == 1,
         "first clarity render must build ClarityField once (got " + std::to_string(cached.clarityFieldBuilds()) + ")");
 
-    // 2. Tweaking clarity / texture / sharpening reuses ClarityField without rebuilding.
     require(cached.setAtmosphere(AtmosphereOptions{0.85f, 0.0f, 0.35f}) == RenderStatus::Ok, "setAtmosphere 2");
     auto p2 = makePreviewParams(rawPath, 0.0f, 1.0f);
     p2.sharpening = 0.45f;
@@ -70,7 +68,6 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
         "clarity/texture/sharpening drag must reuse ClarityField cache (builds=" +
         std::to_string(cached.clarityFieldBuilds()) + ")");
 
-    // Parity against fresh uncached pipeline.
     Pipeline fresh;
     fresh.setGpuConfig(GpuMode::Off);
     require(fresh.setProcessingVersion(ProcessingVersion::BasicV3) == RenderStatus::Ok, "fresh setProcessingVersion");
@@ -83,7 +80,6 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
     require(diff2 <= maxAllowedDiff,
         "cached clarity output matches CPU reference (maxDiff=" + std::to_string(diff2) + ")");
 
-    // 3. Changing pre-clarity contrast invalidates ClarityField and triggers rebuild (count -> 2).
     const auto p3 = makePreviewParams(rawPath, 0.0f, 1.25f);
     OwnedPixelBuffer out3;
     require(cached.process(p3, &out3) == RenderStatus::Ok, "third clarity render failed");
@@ -91,7 +87,6 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
         "pre-clarity contrast edit must invalidate ClarityField (builds=" +
         std::to_string(cached.clarityFieldBuilds()) + ")");
 
-    // Parity on invalidated rebuild too.
     OwnedPixelBuffer cpuRef3;
     require(fresh.process(p3, &cpuRef3) == RenderStatus::Ok, "fresh CPU reference 3 failed");
     const int diff3 = maxByteDiff(out3, cpuRef3);
@@ -99,7 +94,7 @@ void verifyClarityCacheMode(const std::string& rawPath, GpuMode mode, int maxAll
         "rebuilt clarity output matches CPU reference (maxDiff=" + std::to_string(diff3) + ")");
 }
 
-} // namespace
+}
 
 int main() {
     try {

@@ -41,6 +41,9 @@ extension RawEditorViewModel {
                                   outputSharpening: OutputSharpening = .off,
                                   tiffCompression: TiffCompression = .deflate,
                                   exportColorSpace: ExportColorSpace = .sRGB,
+                                  jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                                  includeLocation: Bool = false,
+                                  includeSerialNumbers: Bool = false,
                                   completion: @escaping (Result<IOSCollectionExportReview, Error>) -> Void) {
         guard let store = editPersistence else { completion(.failure(EditPersistenceError.corruptStore)); return }
         let collection = batchSelection.exportInput
@@ -52,6 +55,9 @@ extension RawEditorViewModel {
                 outputSharpening: outputSharpening,
                 tiffCompression: tiffCompression,
                 exportColorSpace: exportColorSpace,
+                jpegQuality: jpegQuality,
+                includeLocation: includeLocation,
+                includeSerialNumbers: includeSerialNumbers,
                 x3fDefaultMode: { try Sony2FujiProcessor().x3fDefaultMode(for: $0) },
                 probeHDR: { try HDRSourceInfo.probe($0) != nil },
                 validateActive: active, resolveLook: { settings in
@@ -88,6 +94,9 @@ extension RawEditorViewModel {
                                outputSharpening: OutputSharpening = .off,
                                tiffCompression: TiffCompression = .deflate,
                                exportColorSpace: ExportColorSpace = .sRGB,
+                               jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                               includeLocation: Bool = false,
+                               includeSerialNumbers: Bool = false,
                                completed: @escaping (BatchExportJob, BatchJournalStore, Bool) -> Void) {
         guard !collectionExportPreparing, !collectionExportFreezing else { return }
         cancelCollectionExportPreparation()
@@ -100,7 +109,9 @@ extension RawEditorViewModel {
         }
         collectionExportPreparing = true
         prepareCollectionExport(skipping: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
-                                tiffCompression: tiffCompression, exportColorSpace: exportColorSpace) { [weak self] result in
+                                tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                jpegQuality: jpegQuality,
+                                includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers) { [weak self] result in
             guard let self, self.collectionExportGeneration == generation else { return }
             guard isCurrent() else {
                 self.collectionExportPreparing = false
@@ -117,7 +128,6 @@ extension RawEditorViewModel {
                     self.collectionExportPreparing = false
                     switch result {
                     case .success(let value):
-                        // 发布后交接不能被页面取消吞掉；过期请求只取消自动启动权。
                         completed(value.0, value.1, isCurrent())
                     case .failure(let error):
                         if self.collectionExportGeneration == generation {

@@ -64,7 +64,7 @@ function Run([string]$Selection,[string]$Failure,[string]$FixtureName='fixture.a
         if($Failure -in @('timeout','msbuild-timeout')){$arguments+=@('-CheckTimeoutSeconds','3')}
         & powershell.exe @arguments 2>&1 | Out-File $log -Encoding utf8 -Width 4096
         $code=$LASTEXITCODE
-    }finally{$ErrorActionPreference=$preference}
+    }finally{$ErrorActionPreference=$preference;$global:LASTEXITCODE=0}
     $calls=@();if(Test-Path -LiteralPath $env:RAWLAB_RUNNER_CALLS){$calls=@(Get-Content -LiteralPath $env:RAWLAB_RUNNER_CALLS)}
     [pscustomobject]@{Code=$code;Rows=@(Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json | ForEach-Object {$_});Calls=$calls;Text=(Get-Content $log -Raw)}
 }
@@ -134,5 +134,3 @@ try{
     Write-Output "PASS $checks runner selection checks; fixtures: $root"
 }
 finally{foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key])}}
-# 失败探针会留下非零 LASTEXITCODE；只有全部断言通过才向 CI 返回成功。
-exit 0

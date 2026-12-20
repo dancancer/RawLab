@@ -12,7 +12,6 @@ RawDimensions rawlab_get_raw_dimensions(const char *path) {
         return dims;
     }
 
-    // 冻结的 sony2fuji_c.h 尚无原生尺寸查询 ABI，先以 header-only inspectFile 避免完整像素解包。
     sony2fuji::RAWProcessor processor;
     sony2fuji::ErrorCode result = processor.inspectFile(std::string(path));
     if (result != sony2fuji::ErrorCode::Success) {

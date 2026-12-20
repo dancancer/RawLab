@@ -59,7 +59,6 @@ class InspectionSuiteTest {
         session = session.toggleNeutralGray50()
         assertEquals(InspectionOverlayMode.WARM_COOL_BW, session.overlay)
 
-        // Zero EditSettings / CanonicalEditRecipe pollution
         val edits = EditSettings(
             exposure = 0.4f,
             contrast = 1.25f,
@@ -163,7 +162,6 @@ class InspectionSuiteTest {
         assertEquals(4000, proj.outputWidth)
         assertEquals(3000, proj.outputHeight)
 
-        // FocusPointOverlayEnabled persists across rotation save/restore and clears on resetForNewSource()
         var session = InspectionSessionState(focusPointOverlayEnabled = true).pinAnchor(0.3f, 0.4f)
         val restored = InspectionSessionState.restoreFromList(session.saveToList())
         assertTrue(restored.focusPointOverlayEnabled)
@@ -214,7 +212,6 @@ class InspectionSuiteTest {
                 },
             )
 
-            // 1. Open Photo A, enable focus point overlay, wait for inspect A to enter background thread
             val mainThreadName = harness.onMain { Thread.currentThread().name }
             harness.onMain { model.importPhoto(uriA) }
             harness.awaitState(model) { it.photo?.file?.name == photoA.name && it.preview != null }
@@ -225,18 +222,15 @@ class InspectionSuiteTest {
                 inspectThreads.get() != mainThreadName,
             )
 
-            // 2. Switch to Photo B BEFORE inspect A completes -> stale completion from A must be discarded
             harness.onMain { model.importPhoto(uriB) }
             harness.awaitState(model) { it.photo?.file?.name == photoB.name && it.preview != null }
             releaseInspectA.countDown()
             harness.drainMain()
-            // Wait briefly for any stale task to settle; focus point stays disabled after photo switch
             Thread.sleep(60)
             harness.drainMain()
             assertNull("Stale A completion must not populate projection after switching to B", model.focusPointState.value.projection)
             assertNull(model.focusPointState.value.unavailableStatus)
 
-            // 3. Enable focus point on Photo B -> honest MANUAL_FOCUS unavailable status
             harness.onMain { model.setFocusPointOverlayEnabled(true) }
             val deadline = System.currentTimeMillis() + 5000L
             while (System.currentTimeMillis() < deadline && model.focusPointState.value.unavailableStatus == null) {
@@ -245,7 +239,6 @@ class InspectionSuiteTest {
             assertEquals(FocusPointStatus.MANUAL_FOCUS, model.focusPointState.value.unavailableStatus)
             assertNull(model.focusPointState.value.projection)
 
-            // 4. Trim memory clears cached focus point state; re-toggling re-inspects
             val countBeforeTrim = inspectCount.get()
             harness.onMain {
                 model.clearTransientCaches()
@@ -263,7 +256,6 @@ class InspectionSuiteTest {
             }
             assertTrue("Cache cleared on trim must trigger fresh inspection", inspectCount.get() > countBeforeTrim)
 
-            // 5. onCleared() clears state
             harness.onMain {
                 val m = EditorViewModel::class.java.getDeclaredMethod("onCleared")
                 m.isAccessible = true

@@ -93,7 +93,7 @@ struct Png16 {
         if (width <= 0 || height <= 0) throw std::runtime_error("invalid PNG dimensions");
     }
 };
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 4) {

@@ -44,6 +44,17 @@ extension EditorModel {
         return inspection.pinAnchor(atSourcePoint: srcPoint)
     }
 
+    func handleInspectionAnchorCanvasTap(index: Int, optionClick: Bool) {
+        let zeroBased = index - 1
+        guard inspection.anchors.indices.contains(zeroBased) else { return }
+        let anchor = inspection.anchors[zeroBased]
+        if optionClick || (inspection.selectedAnchorID == anchor.id && inspection.pinModeEnabled) {
+            inspection.removeAnchor(id: anchor.id)
+        } else {
+            inspection.selectedAnchorID = anchor.id
+        }
+    }
+
     func inspectionDisplayPoint(for anchor: InspectionAnchor) -> CGPoint? {
         guard let sourceSize = effectiveInspectionSourceSize else { return nil }
         return GeometryCoordinateMapper.sourceNormToOutputNorm(
@@ -137,7 +148,6 @@ extension EditorModel {
         inspectionReferenceLiveSample()?.luminance
     }
 
-    // MARK: - Transient RAW Focus Point Inspection & Projection
 
     var cachedFocusPointInfo: FocusPointInfo? {
         get { documentState.cachedFocusPointInfo }

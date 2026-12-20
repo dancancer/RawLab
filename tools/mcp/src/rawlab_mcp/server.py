@@ -7,8 +7,16 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .adapter import AdapterError, CliAdapter, Envelope, failure
+from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25
 from .config import ServerConfig
+
+
+_AGENT_SPEC_V25 = load_agent_spec_v25()
+_V25_CAPABILITIES = _AGENT_SPEC_V25["capabilities"]
+_V25_PARAMETERS = _AGENT_SPEC_V25["parameters"]
+_V25_TRANSFERABLE_FIELDS = tuple(
+    fid for fid, desc in _V25_PARAMETERS.items() if desc.get("transferable")
+)
 
 
 class Arguments(BaseModel):
@@ -20,7 +28,7 @@ class RecipeArguments(Arguments):
         min_length=1,
         description=(
             "Absolute path to an existing recipe JSON file in a version advertised by the capabilities tool "
-            "(up to SDR v22, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal; optical_diffusion and film_emulsion from v21)"
+            "(up to SDR v25, including calibration, point_color, selective_color, bw, texture, grain presets, halation, bloom, sharpen_v2, defringe, local_masks, spot_heal, raw_detail, tiff_export, and input_profile; optical_diffusion and film_emulsion from v21)"
         ),
     )
 
@@ -122,7 +130,11 @@ class SavePresetArguments(Arguments):
             "detail.sharpening.{luminance_v2,radius,detail,masking}, and "
             "geometry.lens.{defringe_purple_amount,defringe_purple_hue,defringe_green_amount,defringe_green_hue}."
         ),
-        json_schema_extra={"x_v014_transfer_fields": list(_V014_TRANSFER_FIELDS)},
+        json_schema_extra={
+            "x_v014_transfer_fields": list(_V014_TRANSFER_FIELDS),
+            "x_v25_capabilities": _V25_CAPABILITIES,
+            "x_v25_transfer_fields": list(_V25_TRANSFERABLE_FIELDS),
+        },
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
     processing_version: int = Field(default=3, ge=1, le=4, description="RawLab SDR processing version of the source (1..4)")
@@ -152,10 +164,39 @@ class SyncPhotoEditArguments(Arguments):
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),
             "x_v016_adjustment_keys": list(_V016_ADJUSTMENT_KEYS),
+            "x_v25_capabilities": _V25_CAPABILITIES,
         },
     )
     film_id: str = Field(default="", description="Optional film LUT identifier (empty, builtin:<name>, or managed UUID)")
     master_recipe_id: str | None = Field(default=None, description="Optional MasterRecipe ID (e.g. hamada_daylight_v2)")
+    source_kind: Literal["user", "agent_mcp", "agent_cli", "agent_assistant"] = Field(
+        default="agent_mcp",
+        description="Provenance source_kind recorded on edit_records (defaults to 'agent_mcp')",
+    )
+    source_note: str | None = Field(
+        default=None,
+        max_length=512,
+        description="Optional provenance note (valid UTF-8 without NUL bytes, max 512 Unicode characters)",
+    )
+    source_timestamp_ms: int | None = Field(
+        default=None,
+        ge=0,
+        description="Optional non-negative Unix millisecond timestamp for provenance",
+    )
+    auto_snapshot: bool | None = Field(
+        default=None,
+        description="Optional pre-apply auto-snapshot toggle (defaults to true for agent source_kind, false for user)",
+    )
+    snapshot_session_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Optional session ID to record at most 1 pre-session baseline snapshot",
+    )
+    snapshot_name: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Optional auto-snapshot display name (defaults to 'Before agent edit')",
+    )
 
 
 _SNAPSHOT_PLATFORMS = Literal["canonical", "macos", "ios", "windows", "android"]
@@ -177,7 +218,7 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=25, description="Edit/Transfer schema version (1..25)")
+    schema_version: int = Field(default=23, ge=1, le=26, description="Edit/Transfer schema version (1..26)")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
@@ -291,15 +332,121 @@ GUI_SYNC_TOOL_SPECS = {
     ),
 }
 
+class TakeoverWindowArguments(Arguments):
+    window_id: str | None = Field(default=None, min_length=1, description="Optional desktop window ID for multi-window disambiguation")
+
+
+class TakeoverCapabilitiesArguments(TakeoverWindowArguments):
+    include_local_spec: bool = Field(default=False, description="Return local v25 self-describing parameter spec without requiring a running window")
+
+
+class TakeoverApplyEditsArguments(TakeoverWindowArguments):
+    session_id: str | None = Field(default=None, min_length=1, description="Active window takeover session ID")
+    target_photo_path: str | None = Field(default=None, min_length=1, description="Optional target photo path check")
+    mode: Literal["diff", "absolute"] = Field(default="diff", description="Edit application mode: 'diff' or 'absolute'")
+    units: Literal["ui", "protocol"] = Field(default="ui", description="Value coordinate space: 'ui' (recommended) or 'protocol'")
+    changes: dict[str, Any] = Field(
+        min_length=1,
+        description="Map of v25 field_id -> value (validated against agent_spec_v25.json parameter descriptors)",
+        json_schema_extra={"x_v25_parameters": sorted(_V25_PARAMETERS.keys())},
+    )
+    mask_stack: list[dict[str, Any]] | None = Field(default=None, description="Optional Mask Stack v1 mutations bundled in the same atomic Undo transaction")
+    confirm_large_jump: bool = Field(default=False, description="Explicit user confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
+    provenance: dict[str, Any] | None = Field(default=None, description="Provenance metadata {source_kind, source_note, source_timestamp_ms}")
+    undo_group_label: str | None = Field(default=None, min_length=1, description="Human-readable label for the single-step atomic Undo group")
+
+
+class TakeoverRenderPreviewArguments(TakeoverWindowArguments):
+    target_photo_path: str | None = Field(default=None, min_length=1, description="Optional target photo path")
+    max_edge_px: int | None = Field(default=None, ge=1, le=16384, description="Maximum preview long edge in pixels")
+    format: Literal["png", "jpeg"] | None = Field(default=None, description="Preview image format")
+    adjustments_override: dict[str, Any] | None = Field(default=None, description="Temporary zero-write adjustment override {units, changes, mask_stack}")
+
+
+class TakeoverGetScopesArguments(TakeoverWindowArguments):
+    target_photo_path: str | None = Field(default=None, min_length=1, description="Optional target photo path")
+    roi_normalized: dict[str, float] | None = Field(default=None, description="Optional normalized ROI {x, y, w, h}")
+    include_histogram: bool = Field(default=True, description="Include histogram telemetry")
+    include_skin_anchor: bool = Field(default=True, description="Include skin anchor evaluation")
+
+
+class TakeoverSessionArguments(TakeoverWindowArguments):
+    session_id: str | None = Field(default=None, min_length=1, description="Optional takeover session ID")
+
+
+class DarkroomAssistArguments(TakeoverWindowArguments):
+    intent: str = Field(min_length=1, description="Natural-language #784 darkroom adjustment request")
+    session_id: str = Field(default="darkroom-assist-1", min_length=1, description="Session ID for single pre-session baseline snapshot")
+    provider: Literal["openai_compatible", "local_vlm", "anthropic", "gemini"] = Field(
+        default="local_vlm",
+        description="VLM backend provider (local_vlm uses localhost; cloud BYOK requires offline_only=false and upload_consent_granted=true)",
+    )
+    endpoint: str = Field(default="http://127.0.0.1:11434/v1/chat/completions", min_length=1, description="VLM HTTP endpoint URL")
+    model: str = Field(default="qwen2.5-vl:7b", min_length=1, description="VLM model name")
+    api_key: str | None = Field(default=None, description="Optional BYOK API key (never logged or returned)")
+    offline_only: bool = Field(default=True, description="Enforce zero outbound network calls (blocks cloud VLM endpoints)")
+    upload_consent_granted: bool = Field(default=False, description="Explicit first-upload consent flag for cloud VLM providers")
+    region_anchors: list[dict[str, Any]] | None = Field(default=None, max_length=4, description="Up to 4 normalized {x, y, label} region anchors")
+    confirm_large_jump: bool = Field(default=False, description="Explicit confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
+    skill_profile: Literal[
+        "auto", "portrait_skin", "landscape_depth", "japanese_airy", "analog_film", "night_cinema", "monochrome_zen"
+    ] = Field(default="auto", description="Built-in B->S->H darkroom grading skill scene profile")
+    custom_skill_path: str | None = Field(default=None, description="Optional path to a custom Markdown skill file within an allowed read root")
+
+
+TAKEOVER_TOOL_SPECS = {
+    "takeover_capabilities": (
+        TakeoverCapabilitiesArguments,
+        "takeover_capabilities",
+        "Query v25 self-describing capabilities and parameter descriptors from a live desktop window takeover IPC session (requires --enable-takeover).",
+    ),
+    "takeover_get_state": (
+        TakeoverWindowArguments,
+        "takeover_get_state",
+        "Read current photo state, provenance, and active session info from a live desktop window (requires --enable-takeover).",
+    ),
+    "takeover_apply_edits": (
+        TakeoverApplyEditsArguments,
+        "takeover_apply_edits",
+        "Apply UI/protocol edits with provenance and pre-session baseline auto-snapshot via desktop window takeover IPC (requires --enable-takeover).",
+    ),
+    "takeover_render_preview": (
+        TakeoverRenderPreviewArguments,
+        "takeover_render_preview",
+        "Render a zero-write preview from a live desktop window with optional adjustments_override (requires --enable-takeover).",
+    ),
+    "takeover_get_scopes": (
+        TakeoverGetScopesArguments,
+        "takeover_get_scopes",
+        "Inspect live desktop scopes (clipping, oversaturation, luma, skin anchor, histogram) via IPC (requires --enable-takeover).",
+    ),
+    "takeover_release": (
+        TakeoverSessionArguments,
+        "takeover_release",
+        "Release the active window takeover session and unlock desktop editing controls (requires --enable-takeover).",
+    ),
+    "takeover_stop": (
+        TakeoverSessionArguments,
+        "takeover_stop",
+        "Stop the active window takeover session and unlock desktop editing controls (requires --enable-takeover).",
+    ),
+    "darkroom_assist": (
+        DarkroomAssistArguments,
+        "darkroom_assist",
+        "Run #784 natural-language darkroom orchestrator over a live desktop takeover session with 4-fold guardrails and bounded auto-convergence (requires --enable-takeover).",
+    ),
+}
+
+
 TOOL_SPECS = READ_ONLY_TOOL_SPECS
 
 
 def create_server(adapter: CliAdapter) -> Server:
-    active_tools = (
-        {**READ_ONLY_TOOL_SPECS, **GUI_SYNC_TOOL_SPECS}
-        if adapter.config.enable_gui_sync
-        else dict(READ_ONLY_TOOL_SPECS)
-    )
+    active_tools = dict(READ_ONLY_TOOL_SPECS)
+    if adapter.config.enable_gui_sync:
+        active_tools.update(GUI_SYNC_TOOL_SPECS)
+    if adapter.config.enable_takeover:
+        active_tools.update(TAKEOVER_TOOL_SPECS)
 
     @asynccontextmanager
     async def lifespan(server):

@@ -123,7 +123,7 @@ jobject makeConversionResult(
     return result;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rawlab_android_engine_NativeXmpBridge_inspectFile(

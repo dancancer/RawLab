@@ -7,9 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RAW_EXTENSIONS = {
     "arw", "arq", "dng", "nef", "nrw", "cr2", "cr3", "crw", "raf",
-    "rw2", "rwl", "orf", "pef", "srw", "raw", "3fr", "fff", "iiq", "mos", "x3f",
+    "rw2", "rwl", "orf", "pef", "srw", "raw", "3fr", "fff", "iiq", "mos",
+    "srf", "sr2", "mrw", "kdc", "dcr", "erf", "x3f",
 }
-RASTER_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "heif", "heic"}
+RASTER_EXTENSIONS = {"jpg", "jpeg", "png", "tif", "tiff", "heif", "heic", "hif"}
 
 
 class SystemOpenDocumentTests(unittest.TestCase):

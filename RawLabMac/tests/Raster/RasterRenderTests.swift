@@ -193,12 +193,10 @@ func writeNonHDRJPEG(to url: URL, width: Int, height: Int) throws {
     }
 }
 
-/// 吸管按整张图的显示长边换算取样范围：同一个基础预览，100% 显示时只取光标下的源像素。
 func testWBProbeFollowsDisplayedEdge(_ context: RasterContext, engine: RenderEngine) throws {
     let center = CGPoint(x: 0.5, y: 0.5)
     let fit = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512,
                                        interactive: false, point: center)
-    // 显示长边不小于原图时，3x3 窗口就是 3x3 个源像素。
     let actual = try engine.sampleWBProbe(context.raw, settings: Adjustments(), lut: nil, edge: 512, probeEdge: 65535,
                                           interactive: false, point: center)
     try check(fit.availability == SONY2FUJI_WB_PROBE_AVAILABLE && fit.validPixelCount > 9,

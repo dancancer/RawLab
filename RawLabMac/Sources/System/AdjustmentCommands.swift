@@ -2,7 +2,6 @@ import RawLabKit
 import AppKit
 import SwiftUI
 
-// 文本框的 UndoManager 拥有输入草稿；只有离开文本编辑器才路由到照片历史。
 final class AdjustmentTextUndoObserver: ObservableObject {
     @Published private(set) var revision = 0
     private var tokens: [NSObjectProtocol] = []
@@ -102,8 +101,9 @@ struct FileMenuCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button(L10n.text("打开照片"), action: model.openPanel).keyboardShortcut("o")
+                .disabled(model.exporting || model.isAgentTakeoverLocked)
             Button(L10n.text("导入外观…"), action: model.importLUT)
-                .disabled(model.lookLibraryBusy || model.exporting || model.geometryDraft != nil)
+                .disabled(model.lookLibraryBusy || model.exporting || model.geometryDraft != nil || model.isAgentTakeoverLocked)
             Divider()
             if Self.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .hdrJPEG {
                 Button(L10n.text("导出 HDR JPEG…")) { model.export(format: .hdrJPEG) }
@@ -126,7 +126,7 @@ struct FileMenuCommands: Commands {
             Button(L10n.text("使用当前调整批量导出…")) {
                 if model.prepareBatch() { openBatchExport() }
             }.disabled(!model.canExport)
-            Button(L10n.text("批量编辑…"), action: openBatchSelection).disabled(model.exporting)
+            Button(L10n.text("批量编辑…"), action: openBatchSelection).disabled(model.exporting || model.isAgentTakeoverLocked)
             Button(L10n.text("查看批量任务…"), action: openBatchExport).disabled(model.batch == nil)
         }
     }

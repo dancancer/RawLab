@@ -42,6 +42,22 @@ enum class ProbeSizeResult {
     OpenFailed,
 };
 
+struct RawIdentificationMetadata {
+    std::string cameraMake;
+    std::string cameraModel;
+    std::string lensModel;
+    float focalLengthMm = 0.0f;
+    uint32_t identifiedWidth = 0;
+    uint32_t identifiedHeight = 0;
+    int orientation = -1; // LibRaw sizes.flip in [0, 7], or -1 when unavailable
+    float iso = 0.0f;
+    float aperture = 0.0f;
+    float shutterSeconds = 0.0f;
+    bool hasBaselineExposure = false;
+    float baselineExposureEv = 0.0f;
+    std::string errorMessage;
+};
+
 // 有效 sensor 区域，尚未白平衡或旋转。相机标定与原始 RAW 一起保存。
 struct RAWBayerSource {
     int width = 0, height = 0, flip = 0;
@@ -245,8 +261,11 @@ public:
     bool supportsCameraHDRCaptureSharpening() const;
     bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
+    bool isMonochrome() const;
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
+    // Identification metadata only (no pixel unpack); routes through the shared RAW open helper.
+    static ErrorCode inspectIdentificationMetadata(const std::string& filepath, RawIdentificationMetadata& metadata);
     LensCorrectionReport getLensCorrectionReport() const;
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
     RAWDualDemosaicReport getDualDemosaicReport() const;

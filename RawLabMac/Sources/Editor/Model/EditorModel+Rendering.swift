@@ -10,8 +10,6 @@ extension EditorModel {
         scheduler.setInteracting(value)
         guard file != nil else { refreshBusy(); return }
         if geometryDraft != nil {
-            // Focus and crop-only edits reuse the transformed canvas. Transform
-            // updates schedule their own exact pass; ending a gesture flushes it.
             if !value && !geometryDraftPreviewReady { schedule(forceExact: true) }
             refreshBusy()
             return
@@ -43,7 +41,6 @@ extension EditorModel {
         viewportResizeWork = nil
         let holdProxy = settings.isDenoiseEnabled && result?.isFullResolution == false && !fullResolution
         if holdProxy {
-            // 连续改变布局时沿用当前降噪尺度，停稳后只计算最后一个尺寸。
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.viewportResizeWork = nil
@@ -93,11 +90,9 @@ extension EditorModel {
         _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: work.pass)
         error = nil
         if interactive || exactPreviewCache.frames(for: work) != nil {
-            // 拖动时由串行队列限流。命中精确帧时也可以直接发布。
             if !workerActive { launchNextRender() }
             else { refreshBusy() }
         } else if immediate {
-            // 首次打开跳过 150ms 防抖，在当前主线程事务末尾（0ms）立即启动渲染，同时合并同帧同步参数更新。
             busy = true
             if !immediateRenderScheduled {
                 immediateRenderScheduled = true
@@ -115,12 +110,12 @@ extension EditorModel {
 
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
-        let degradedLook = missingFilm || missingMasterRecipe
-        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
+        let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
+        let effectiveLUT: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
-        // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
-        let scope: MacExactPreviewCache.Scope? = !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        let scope: MacExactPreviewCache.Scope? = activeAgentPreviewSettings == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
             source.modified != nil && source.size != nil && (effectiveLUT == nil || lookIdentity != nil)
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
@@ -173,8 +168,6 @@ extension EditorModel {
                 let sourceReplaced: Bool
                 if let previous = self.originalCache?.key.source,
                    previous.url == work.source.url, previous != work.source {
-                    // The core RAW cache omits inode. A same-path replacement must
-                    // cross a client session boundary even when size/mtime agree.
                     sourceReplaced = true
                 } else {
                     sourceReplaced = false
@@ -206,20 +199,14 @@ extension EditorModel {
                     DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil,probedCameraHDR:hdrProbe) }
                     return
                 }
-                // nil edge requests the immutable baseline; Q8 caps its long edge (never enlarges).
                 let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.settings.neutralSettings, edge: nil)
                 let needOriginal = self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3
-                // Q8：SDR 参考帧是与面板尺寸无关的固定封顶基准（edge: nil + 长边上限），
-                // 缓存键必须同样用 edge: nil——渲染、键与 canServe 判定三者对齐；
-                // 否则面板尺寸每变一次都会重渲染同一张封顶基准并清空核内 RAW 缓存。
                 let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
                 let result: RenderedImage?
                 let neutral: RenderedImage?
                 let origSize: CGSize?
                 let resolvedCameraHDR: HDRSourceInfo??
                 if needOriginal && !work.editingGeometry {
-                    // 打开新图时先渲染并立即发布当前可见预览 result，不等 4096px original/neutral 阻塞首帧；
-                    // 若期间已有更新请求（例如快速切图或拖动滑杆），直接跳过不再需要的 4096px 参考帧渲染。
                     result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
@@ -375,7 +362,6 @@ extension EditorModel {
             let degradedLook = missingFilm || missingMasterRecipe
             guard sameFile, request.value.draftEpoch == geometryDraftEpoch,
                   (!degradedLook || request.value.lut == nil) else { break }
-            // 拖动仍可显示较早参数，但窗口尺寸变化后不能发布旧尺寸。
             if completion == .publishInteractive && request.value.edge != renderPreviewLongEdge { break }
             if let failure {
                 if completion == .publishExact || scheduler.latest?.id == request.id {
@@ -418,8 +404,6 @@ extension EditorModel {
                 if let draft = geometryDraft,
                    request.value.settings.geometrySettings == draft.previewGeometry,
                    request.value.settings.lensSettings == draft.lens {
-                    // A new orientation/perspective/lens canvas can change its
-                    // physical aspect. Keep the user's chosen ratio in that canvas.
                     if previousCanvas != geometryCanvasSize, let ratio = cropAspectRatio {
                         let rect = CropInteraction.dragging(CropInteraction.rect(from: draft.geometry), handle: .bottomRight,
                             translation: .zero, canvasSize: geometryCanvasSize, ratio: ratio)
@@ -452,6 +436,7 @@ extension EditorModel {
                 }
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
+                refreshScopesIfNeeded()
                 if completion == .publishInteractive {
                     statusState = .interactive(result.pixelWidth, result.pixelHeight)
                 } else {
@@ -647,15 +632,11 @@ struct MacExactPreviewCache {
         guard work.pass == .exact, scope != nil, work.previewScope == scope,
               (result.hdr != nil || result.histogram.count == 3),
               (neutral.hdr != nil || neutral.histogram.count == 3) else { return }
-        // Q8：SDR 对照帧已按长边上限封顶，按封顶后的实际尺寸计入预算；条目本身只记
-        // 结果帧字节，共享的基准帧由 totalBytes 按图像对象身份去重后计费一次，
-        // 避免同一张基准在多个档位条目里被乘算（Should#3）。
         entries.removeAll { $0.edge == work.edge }
         entries.append((work.edge, neutral, result, Self.bytes(result)))
         while entries.count > 3 || totalBytes > Self.budget { entries.removeFirst() }
     }
 
-    /// 预算核算视角：结果帧合计 + 每张不同的共享基准帧计费一次（含封顶后的参考帧尺寸）。
     var totalBytes: Int {
         var countedNeutrals = Set<ObjectIdentifier>()
         return entries.reduce(0) { $0 + $1.bytes }
@@ -705,8 +686,6 @@ final class MacViewportTileEngine {
             _ = cache.resetIfFrameChanged(nil)
         }
         if forNewSource {
-            // Keep `tileEngine` strictly confined to the serial tile queue so
-            // `releaseSurfaceCaches()` cannot mutate dictionaries during an in-flight tile render.
             queue.async { [weak self] in
                 guard let self else { return }
                 self.tileEngine?.releaseSurfaceCaches()

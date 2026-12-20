@@ -1,5 +1,5 @@
-#include "core/noise_aware_sharpen.h"
-#include "gpu/metal_sharpen.h"
+#include "pipeline/sdr/noise_aware_sharpen.h"
+#include "backends/gpu/metal/metal_sharpen.h"
 
 #include <algorithm>
 #include <array>
@@ -100,7 +100,6 @@ void exceptionFailure(const sony2fuji::ImageData& source, const sony2fuji::Image
 }
 }
 
-// 只替换此独立测试进程的 C++ 分配，不给生产核心增加故障开关。
 void* operator new(std::size_t size) {
     if (failAllocation) {
         failAllocation = false;
@@ -116,7 +115,6 @@ void operator delete[](void* value) noexcept { std::free(value); }
 void operator delete(void* value, std::size_t) noexcept { std::free(value); }
 void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
 
-// 链接替身仅验证调用方的回退和提交时机，不作为 GPU 画质或硬件证据。
 namespace sony2fuji {
 bool metalNoiseAwareSharpen(const float*, const float*, const float*, const float*,
                            int width, int height, float, float* output) {

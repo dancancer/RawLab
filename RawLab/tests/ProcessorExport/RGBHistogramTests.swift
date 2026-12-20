@@ -8,7 +8,6 @@ extension ProcessorExportTests {
         expected[0] = 2; expected[64] = 1; expected[255] = 3
         expected[256] = 3; expected[256 + 128] = 1; expected[256 + 255] = 2
         expected[512] = 4; expected[512 + 192] = 1; expected[512 + 255] = 1
-        // 照片即使选择 Force，CPU 上的显示统计也不依赖 Metal。
         let processor = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_FORCE)
         for channels in [3, 4] {
             let stride = 3 * channels + 4

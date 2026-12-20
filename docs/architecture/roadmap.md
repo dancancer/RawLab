@@ -1,106 +1,94 @@
-# RawLab 产品与技术演进路线图（`v0.15.0` → `v1.0.0`）
+# RawLab 产品与技术演进路线图（`v0.18.0` → `v1.0.0`）
 
-> **同步基线**：`origin/development` @ `0b9b0559c`（**`v0.15.0`，build `28`**，见 [version.json](../../Shared/version.json)、[v0.15.0.md](../releases/v0.15/v0.15.0.md)、[baseline.md](baseline.md)）。  
-> **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786`）；历史 `v0.15` 之前旧版路线图可通过 `git show 079a60a7b:docs/architecture/roadmap.md` 查阅。  
-> **定位提醒**：路线图条目记录已确认的规划意图，**不代表已实现或已通过真机/GPU 验收**；已发布能力边界以对应版本 Release Notes 与 [PRODUCT.md](../../PRODUCT.md) 为准。
-
----
-
-## 1. 已确认的演进决策（2026-12-06）
-
-1. **先做局部蒙版**：`v0.16.0` 直接主攻 **`Mask Stack v1` 非破坏性局部蒙版与轻量污点修复 v1**；随后 `v0.17.0` 交付广色域 / `16-bit` TIFF 与快照/样片对照；`v0.18.0` 交付原生智能暗房助手（上线即一步联动全局滑块、参数化局部蒙版与快照保护，避免二次重构协议）。
-2. **原生智能暗房助手桌面先行**：`v0.18.0` 由 **macOS + Windows 桌面端**首发，同步将编排协议、Schema 与四重安全护栏沉淀在共享层，移动端后续按需接入。
-3. **`v0.15.1` 单独发版**：Windows GPU 适配器加固与 `v0.14.0` 遗留已知问题独立走维护版发布，不与 `v0.16.0` 混包；在途 PR `#767`（`feature/rawlab-analog`）继续占用 **SDR Edit JSON schema `v21`**，`v0.16.0` 新特性从 **`v22`** 起步。
-4. **Android 同期开放 `16-bit TIFF`**：`v0.17.0` 广色域导出与 `16-bit` 无损压缩 TIFF 在 macOS / Windows / iOS / Android **四端同期开放**（Android 侧采用分条流式写盘与显式原生内存上限预检）。
-5. **RAW 对焦点显示纳入 `v0.17.0`（2026-12-07 增补）**：作为与 `v0.16.0` 正交的只读画布检视能力分阶段交付——首版基于 `lutools` 内置 **LibRaw 0.22.2** 支持主流品牌单点坐标与基础 `AFInfo` 解析，后续扩展多点合焦框与人脸/眼控框。
-6. **Adobe XMP 只读兼容分阶段纳入 `v0.17.0`（2026-12-14 增补）**：采用「显式、只读导入、转化即脱离 XMP」原则，坚持 `edits.db` / `presets.db` 作为运行时唯一真源、不默认创建 sidecar 且不承诺与 Lightroom 像素级等价——Phase 1 交付 `.xmp` 预设与 Enhanced Profile 单向导入；Phase 2 随交付与选片能力补齐导出标准元数据透传与 `xmp:Rating` / `xmp:Label` 只读读取。
+> **同步基线**：`origin/development` @ `3904b70bd`（**`v0.18.0`，build `35`**，见 [version.json](../../Shared/version.json)、[v0.18.0.md](../releases/v0.18/v0.18.0.md)、[baseline.md](baseline.md)）。
+>
+> **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786`）。
+>
+> **定位提醒**：未交付的路线图与候选条目记录已确认的规划意图，**不代表已实现或已通过真机/GPU 验收**；已发布能力边界以对应版本 Release Notes 与 [PRODUCT.md](../../PRODUCT.md) 为准。
 
 ---
 
-## 2. 演进总览与 GitHub 追踪索引
+## 1. 演进总览与里程碑状态
 
 ```mermaid
 flowchart LR
-    V150["v0.15.0 已发布\n全驻留 GPU + SQLite WAL\n+ v0.14 色彩光学 + HDR GPU"]
-    V151["v0.15.1 维护版\nWindows GPU 加固\n+ 遗留缺陷清零"]
-    V160["v0.16.0 局部光影\nMask Stack v1\n+ 污点修复 v1"]
-    V170["v0.17.0 交付与对照\n广色域 / 16-bit TIFF\n+ 快照 / 对焦点 / XMP 只读导入"]
-    V180["v0.18.0 智能暗房\nAgent Mode v1\n(Mac / Win 先行)"]
+    V172["v0.15.0 – v0.17.2 已发布\nGPU全驻留 · Mask Stack v1 · FrontEndV4\nDCP输入 · 广色域/16-bit TIFF · 快照 · 对焦点/XMP · AI降噪v2"]
+    V180["v0.18.0 已就绪\nAnalog O1+A0–A6 & 负片扫描\n暗房助手/IPC · 专业示波器 · 200MP/显存规划"]
     V190["v0.19.0 AI 蒙版\n语义与人像五官\n+ 三维景深蒙版"]
     V100["v1.0.0 旗舰收官\nAI 2x 超分 + HDR 齐平\n+ 多相机定量校准"]
-    V150 --> V151 --> V160 --> V170 --> V180 --> V190 --> V100
+    V172 --> V180 --> V190 --> V100
+    ANA["并行轨道 · Analog\nO1/A0–A6 已并仓\n扫描仪风格模拟待评估"]
+    V180 -.-> ANA
 ```
 
-| 里程碑 | 阶段主题 | 追踪 Issue | 核心交付摘要 |
+| 里程碑 | 状态 | 追踪 Issue | 核心交付 / 规划摘要 |
 | :--- | :--- | :--- | :--- |
-| **`v0.15.1`** | 独立维护与 GPU 加固 | [#776](https://github.com/dancancer/RawLab/issues/776) | Windows DXGI/D3D11 适配器策略加固（关联 `#147`）、`v0.14.0` 遗留已知问题（[v0.14.0.md](../releases/v0.14/v0.14.0.md)）、`#768` 评估 |
-| **`v0.16.0`** | 局部二次布光与污点修复 | Epic [#781](https://github.com/dancancer/RawLab/issues/781)（W0 [#777](https://github.com/dancancer/RawLab/issues/777) · W1A [#778](https://github.com/dancancer/RawLab/issues/778) · W1B [#779](https://github.com/dancancer/RawLab/issues/779) · W2 [#780](https://github.com/dancancer/RawLab/issues/780)） | `Mask Stack v1`（线性/径向/边缘画笔 + 亮度/颜色/低饱和保护 + 布尔组合 + 三端 GPU 多 Pass）+ `Spot Heal / Clone v1` |
-| **`v0.17.0`** | 专业交付与对照工作流 | [#782](https://github.com/dancancer/RawLab/issues/782) · [#783](https://github.com/dancancer/RawLab/issues/783)（对焦点 / XMP 待建 Issue） | 广色域导出与 `16-bit` 无损压缩 TIFF（**四端同期含 Android**）+ SQLite 命名快照与同屏样片对照 + **RAW 对焦点显示**（首版主流品牌单点/`AFInfo`，后续补多点与人脸眼控框）+ **Adobe XMP 只读兼容**（Phase 1 `.xmp` 预设/Profile 单向导入，Phase 2 导出元数据透传与选片标记只读） *(与 `v0.16.0` 正交，可并行)* |
-| **`v0.18.0`** | 原生智能暗房助手 v1 | [#784](https://github.com/dancancer/RawLab/issues/784) | macOS / Windows 桌面端先行，BYOK 云端 + 本地离线 VLM，首版联动全局 + `Mask Stack v1` 渐变/范围蒙版与单步 Undo |
-| **`v0.19.0`** | 端侧 AI 语义与景深蒙版 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄原生/单目 `16-bit` 深度蒙版 + `catalog.json` v2 |
-| **`v1.0.0`** | 全平台旗舰收官 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
+| **`v0.15.0`–`v0.17.2`** | **已发布** | [#776](https://github.com/dancancer/RawLab/issues/776)–[#783](https://github.com/dancancer/RawLab/issues/783) | 全驻留 GPU + SQLite WAL + `RFB1` TLV；`Mask Stack v1` + `Spot Heal v1`；`FrontEndV4`（AAHD+VNG、捕获锐化、场景端 `OkLCh_LMSReg` 色域压缩）、DCP 输入配置、广色域 & `16-bit` TIFF、命名快照与样片对照、RAW 对焦点 Phase 1、XMP 只读导入 Phase 1、`rawlab-ai-denoise-v2` |
+| **`v0.18.0`** | **待发版就绪** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片 / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；原生智能暗房助手 v1（BYOK + 本地 VLM）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁 |
+| **`v0.19.0`** | 规划中 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄/单目 `16-bit` 深度蒙版 + AI 蒙版随编辑记录持久化 |
+| **`v1.0.0`** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
+| **并行轨道 · Analog** | O1/A0–A6 已并仓 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化、`Shared/AnalogAssets/` 洁净资产、A2 逐层空间光扩散、A3 负片扫描（`v26`）与 A4 颗粒物理锚点均已合入；后续按需评估扫描仪/扫描软件风格模拟 |
 
 ---
 
-## 3. 已交付基线回顾（`v0.11` – `v0.15.0`）
+## 2. 已交付基线回顾（`v0.11` – `v0.17.2`）
 
-以下早期路线图核心能力均已交付并合入 `development`（详见 [CHANGELOG.md](../../CHANGELOG.md)）：
+以下早期路线图核心能力均已交付并合入 `development`（详见 [CHANGELOG.md](../../CHANGELOG.md) 与 `docs/releases/`）：
 
-- **曲线与分级（`v0.11`–`v0.13`）**：四端四通道（RGB / R / G / B）Tone Curve v2、自由端点 `X/Y`、Luminosity 仅明度模式、4 分区参数曲线与画布靶向拖拽；三区 Color Grading v2（独立明亮度、全局轮、混合、平衡）。
-- **白平衡、降噪与定量检视（`v0.12`–`v0.13`）**：画布白平衡吸管（含死白保护）、SDR 光栅相对白平衡、桌面 DualDn `0–100%` 连续线性残差混合、实时 `RGB + HSB` 采样（4 几何锚点 + 直方图游标）与 5 种无损诊断视图。
-- **交付与 Agent 遥测底座（`v0.12`–`v0.15`）**：JPEG `sRGB IEC61966-2.1` `APP2 ICC_PROFILE`、8-bit 确定性抖动、缩放后输出锐化、四端 `16-bit` 无损 PNG 导出（`libspng` 加速）；原生 `B→S→H` 诊断 C ABI、CLI `--analyze` / `--sample`、`rawlab_mcp` 与 `--worker` 常驻进程、桌面热重载。
-- **色彩科学、胶片光学与空间细节（`v0.14.0`）**：Camera Calibration、Point Color（8 swatch + `variance` 收敛）、Selective Color（9 CMYK 组）、Classic B&W 8 通道混色器、Halation、Bloom、非对称负片颗粒（135/120）、Texture、明度 USM v2（四端边缘蒙版预览）、去紫/绿边与桌面端 AI 降噪模型按需下载。
-- **性能与存储重构（`v0.15.0`）**：Metal（含嵌入式预编译 `.metallib`）/ D3D11 / GLES 3.1 全驻留 SDR GPU 管线、`DisplayBuffer` 与 1:1 `ViewportROI` 上 GPU、三端 HDR GPU 加速（[hdr_gpu.cpp](../../lutools/src/gpu/hdr_gpu.cpp)）、Google Highway SIMD 分条滤波、桌面三阶段并发批导、`SQLite 3.54.1` WAL 统一存储（[edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)）与 `RFB1` 二进制 TLV 参数通道（[params_binary_tlv.h](../../lutools/src/core/params_binary_tlv.h)）。
-
----
-
-## 4. 下一核心里程碑：`v0.16.0` 执行波次（`Mask Stack v1` + `Spot Heal v1`）
-
-1. **Wave 0 · 共享契约锁定（[#777](https://github.com/dancancer/RawLab/issues/777)）**
-   - 预留 SDR Edit JSON schema `v21` 给 PR `#767`，定义 `edit-json-v22.schema.json`（空蒙版/空修瑕时继续输出最低兼容 schema 版本）。
-   - 所有控制点、画笔笔触与修复点统一存于**归一化未裁切源图坐标系 `[0, 1]²`**，正逆几何映射严格收敛在 `lutools`。
-   - 经 `sony2fuji_apply_params` 与 `RFB1` 二进制 TLV 事务提交（非法输入原子回滚）；**禁止新增冻结 `sony2fuji_session_set_*` setter**。
-   - 初版容量上限：`<= 16` 蒙版层、`<= 16` 子组件/层、`<= 128` 污点修复点；[adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json) 保持 `divergent_fields <= 60`（零新增分歧）。
-2. **Wave 1A · `Mask Stack v1` 核心与三端 GPU（[#778](https://github.com/dancancer/RawLab/issues/778)）**
-   - 子组件：线性渐变、双圈羽化径向渐变、边缘感知画笔、亮度范围、颜色范围、低饱和保护；支持 `Add / Subtract / Intersect / Invert` 布尔合成与洋红遮罩染色预览。
-   - 14 项局部算子（曝光、对比度、高光、阴影、黑白场、色温/色调、曲线、饱和度、色相偏移、纹理、清晰度、去朦胧、锐化、降噪），无激活蒙版时零额外 GPU Pass。
-   - Metal / D3D11 / GLES 3.1 全驻留多 Pass 合成 + CPU 参考实现，误差 `<= 2` RGB8 DN，`Force GPU` 诚实准入。
-3. **Wave 1B · `Spot Heal / Clone v1` 核心算子（[#779](https://github.com/dancancer/RawLab/issues/779)）**
-   - 圆形与胶囊涂抹修复点（`Heal` / `Clone`、半径、羽化、不透明度、自动纹理相似寻源 + 手动源点）。
-   - 置于去马赛克 / WB / 镜头几何之后、局部蒙版与全局色调曲线之前，支持 ROI 瓦片一致求值。
-4. **Wave 2 · 四端原生画布 UX 与传输（[#780](https://github.com/dancancer/RawLab/issues/780)）**
-   - 四端原生图层栈、手柄/画笔/吸管交互、洋红预览开关、Undo/Redo 与草稿状态保留。
-   - 复制/粘贴调整新增 `masks` / `heal` 独立勾选组（**默认不勾选**）；补齐 6 语种文案与 CLI/MCP `v22` 支持。
-5. **Wave 3 · 终验门禁**
-   - 连续旋转/裁切/拉直/透视后，预览、1:1 ROI 与全尺寸导出对齐误差 `<= 1 px`；
-   - 无蒙版历史配方零偏差且 `tests/e2e_perf/` 性能无退化；
-   - 切图与内存压力时释放所有遮罩/临时 GPU 缓存；四端本地真包启动冒烟。
+- **曲线、分级与色彩科学（`v0.11`–`v0.14`）**：四端四通道 Tone Curve v2、三区 Color Grading v2、Camera Calibration、Point Color、Selective Color、Classic B&W 8 通道混色器、Halation / Bloom / 非对称负片颗粒、Texture、明度 USM v2、去紫/绿边、原生 `B→S→H` 诊断 C ABI 与 `rawlab_mcp` 常驻 `--worker`。
+- **全驻留 GPU 与存储底座（`v0.15.0`–`v0.15.1`）**：Metal / D3D11 / GLES 3.1 全驻留 SDR 与 HDR GPU 管线（[hdr_gpu.cpp](../../lutools/src/backends/gpu/common/hdr_gpu.cpp)）、Google Highway SIMD 分条滤波、`SQLite 3.54.1` WAL 统一存储（[edit_store_sqlite.cpp](../../lutools/src/domain/store/edit_store_sqlite.cpp)）与 `RFB1` 二进制 TLV 参数通道（[params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h)）。
+- **局部光影与画布交互（`v0.16.0`–`v0.16.1`）**：`Mask Stack v1`（6 类参数/手绘子组件 + 布尔合成 + 16 项局部算子 + 三端 GPU 多 Pass）、`Spot Heal / Clone v1`、23 款洁净室参数化 Kodak 风格 LUT（[docs/luts/README.md](../luts/README.md)）与 Classic X3F 高光肩部保护。
+- **专业显影 v4、广色域交付与对照工作流（`v0.17.0`–`v0.17.2`）**：
+  - `FrontEndV4`（AAHD + VNG 噪声自适应双去马赛克、捕获锐化 `raw_detail`、场景端 `OkLCh_LMSReg` 保色相色域压缩，见 [adr-2026-12-11-working-color-space.md](adr-2026-12-11-working-color-space.md)）；
+  - **DCP 相机输入配置**（[camera-input-profile.md](../../lutools/docs/camera-input-profile.md)）；
+  - **广色域导出**（`sRGB` / `Display P3` / `Adobe RGB` / `ProPhoto RGB`）与四端 **`16-bit` 无损压缩 TIFF**；
+  - **命名快照**（`edits.db` `schema_version = 2`）与**只读参考样片分屏对照**；
+  - **RAW 对焦点显示 Phase 1** 与 **Adobe `.xmp` 只读导入 Phase 1**；
+  - **AI 降噪 v2**（`rawlab-ai-denoise-v2` 双模式硬件 GPU 推理）。
+- **已并仓底座与 `v0.18.0` 收口（`O1` / `A0`–`A6` / `#784` / `#933`）**：`lutools/src/analog/` 静态并入核心并清除历史授权校验（[test_analog_open_source.py](../../scripts/ci/test_analog_open_source.py)）；`tools/film-data/` 完成 23 份厂商手册数字化、`Shared/AnalogAssets/`（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`）通过 [test_a6_license_audit.py](../../scripts/ci/test_a6_license_audit.py) 全量溯源与零商标审计；`A2` 逐层空间 GPU/CPU 光扩散、`A3` 物理负片扫描（`edit-json-v26` 与 `8` 快捷模式）、`A4` 颗粒锚点、`#784` 暗房助手与 `agent-ipc-v1` 接管、专业示波器、导出隐私开关与 `200 MP` 分层显存预算规划均已合入 `development`。
 
 ---
 
-## 5. 后续里程碑关键架构要点
+## 3. 后续里程碑关键架构约束
 
-- **`v0.17.0` 广色域与 `16-bit` TIFF（[#782](https://github.com/dancancer/RawLab/issues/782)）**：复用仓内已链接的 `libtiff`、`libspng`（`spng_set_iccp`）、`rawlab_lcms`（非 Apple）/`ColorSync`（Apple）与 `ColorConverter` 矩阵（[common.h](../../lutools/include/sony2fuji/common.h)）。**前置必查**：审计线性 sRGB 管线各阶段 clamp 点，避免将 sRGB 截断数据套入广色域容器；Classic TIFF 强制 `< 4 GiB` 溢出预检；Android 端分条流式写盘并校验原生内存预算。
-- **`v0.17.0` 快照与同屏样片对照（[#783](https://github.com/dancancer/RawLab/issues/783)）**：在 `edits.db` 新增 `edit_snapshots` 表（SDR / HDR 独立），复用 `ScopedFileLock` + `.notify` / 纪元围栏；恢复快照走单步 Undo；参考样片严格只读不落库，切图/内存压力立即释放缓存。
-- **`v0.17.0` RAW 对焦点显示（只读叠加检视，分阶段交付，待建 Issue）**：元数据解析与坐标映射严格收敛在 `lutools`（复用固定版本 **LibRaw 0.22.2**，见 [libraw README](../../lutools/third_party/libraw/README.md)，零新增第三方依赖起步），通过只读查询接口同步供四端画布叠加与 `raw_info` CLI/MCP 使用；纯视图层叠加，不写入编辑参数与导出成片，切图与内存压力时释放缓存。
-  - **Phase 1（首版）**：读取 LibRaw 直接解出的坐标（Sony `FocusLocation` / `FlexibleSpotPosition`、Fujifilm `FocusPixel`、Olympus `AFPointSelected` / `AFAreas`、Pentax `AFPointSelected` / `AFPointsInFocus`），按版本解析 `makernotes.common.afdata` 中的 Canon（`0x0012`/`0x0026`/`0x003c`）与 Nikon（`0x0088`/`0x00b7`）基础 `AFInfo` 合焦点，并通过 `set_exifparser_handler` 兜底标准 EXIF `SubjectArea`（`0x9214`）及 Panasonic 等单点 tag；统一归一化至未裁切源图坐标系 `[0, 1]²`，复用 `lutools` 正逆几何映射以对齐 EXIF `Orientation`、机内画幅/APS-C 裁切及旋转/裁剪/拉直/镜头畸变校正；手动对焦、转接无触点镜头或缺失 MakerNotes 时诚实提示不可用（不伪造默认值）。
-  - **Phase 2（后续扩展）**：补齐各厂商多点合焦框、追焦框与人脸/眼控识别框解码，并按需扩展其余机型 MakerNotes 与 DNG `DNGPrivateData` 覆盖。
-- **`v0.17.0` Adobe XMP 只读兼容（分阶段交付，待建 Issue）**：XML/RDF 解析与参数映射严格收敛在 `lutools`（优先引入轻量 `MIT` 许可 XML 解析器如 `pugixml`，按 [许可与归属](../reference/licensing.md) 登记归属，不引入重型 Adobe XMP Toolkit SDK 或 Exiv2；严格防御 XXE、实体膨胀与超大输入），通过稳定 C ABI 供四端客户端与 CLI 复用；运行时坚持以 `edits.db` / `presets.db` 为唯一真源，不改写原始照片，也不默认向照片目录生成 sidecar。
-  - **Phase 1（`.xmp` 预设与 Enhanced Profile 单向导入）**：
-    - **Enhanced Profile（含内嵌 3D LUT / Look Table）**：解包并转为 RawLab 受管外观，复用现有外观库事务安装与 [LUT 色彩契约 v1](../reference/formats/lut-color-contract-v1.md) 的「近似 / Appearance unverified」诚实标识体系，不宣称与 Adobe 私有配置像素一致。
-    - **参数型 `.xmp` 预设（`crs:*`）**：将可对应的基础光影、白平衡相对偏移、Tone Curve、8 色 HSL、Color Grading、Camera Calibration、暗角、颗粒、纹理/清晰度/去雾等字段经 `lutools` 声明式映射转为 RawLab 用户预设写入 `presets.db`；导入交互复用现有「忽略并提示」契约，显式列出**已近似映射项**与**跳过/不支持项**（如 Adobe 私有 Camera Profile、AI 语义蒙版、Adaptive Presets、早期 Process Version 差异等），转化完成后彻底脱离 `.xmp`。
-  - **Phase 2（导出标准元数据透传与选片标记只读读取）**：
-    - **交付元数据透传**：配合 `v0.17.0` 广色域与 `16-bit` TIFF / JPEG / PNG / DNG 导出链路，支持可选保留源图或相邻 `.xmp` sidecar 中的标准非调色 XMP 元数据（如 `dc:*` / `xmpRights:*` / `photoshop:*` 中的版权、作者、标题、描述、关键词），同时确保不破坏 JPEG MPF / HDR Gain-Map 段及渲染型 DNG 的中性 `crs:*` 契约。
-    - **选片标记只读导入**：与 Select 工作区演进联动，按需支持只读读取外部软件（Photo Mechanic / Bridge / Lightroom 等）写入相邻 `.xmp` 的 `xmp:Rating`（星级）与 `xmp:Label`（色标），严格只读，绝不回写覆盖原有 `.xmp`。
-- **`v0.18.0` 原生智能暗房助手 v1（[#784](https://github.com/dancancer/RawLab/issues/784)）**：默认离线；云端 BYOK 密钥存 Keychain / DPAPI（日志脱敏），首次外发图像须显式知情同意；本地 VLM 结合 `B→S→H` 遥测；2–3 步有界推演 + 最多 1 次自动收敛；四重护栏（Schema 钳位防 `NaN/Inf`、激进跃变二次确认、零落盘分屏试看、单步原子 Undo）。
-- **`v0.19.0` AI 语义与景深蒙版（[#785](https://github.com/dancancer/RawLab/issues/785)）**：仅硬件加速后端（Apple Vision/Core ML、Windows DirectML、Android GPU/NNAPI），**绝不静默回退 CPU 神经网络推理**；扩展 [catalog.json](../../Shared/ai-models/catalog.json) v2 前须完成权重许可证审计（优先系统原生 API 或商用友好许可，与 `GPL-3.0-only` 核心隔离）。
-- **`v1.0.0` 收官（[#786](https://github.com/dancancer/RawLab/issues/786)）**：AI 2× 超分复用 DualDn 分块调度与硬件专用边界；HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）择优补齐 `v0.14` 色彩/光学算子与 `Mask Stack`；主流相机同场景受控 `ΔE` 校准验证。
+- **`v0.18.0` 原生智能暗房助手 v1（[#784](https://github.com/dancancer/RawLab/issues/784)）**：
+  - **安全与隐私边界**：默认离线；云端 BYOK 密钥存 Keychain / DPAPI（日志脱敏），首次外发图像须显式知情同意；本地 VLM 结合 `B→S→H` 与 `sony2fuji_derive_agent_scopes` 遥测；四重护栏（Schema 钳位防 `NaN/Inf`、激进跃变二次确认、零落盘 `render_preview` 试看、单步原子 Undo + 自动基线快照）。
+  - **协同协议**：区分后台批处理与 `window_takeover` 实时窗口接管，协议契约与 JSON-RPC 2.0 接口见 [agent-ipc-v1.md](../design/agent-ipc-v1.md)。
+- **`v0.17` 延后子项（按需排期）**：
+  - **RAW 对焦点 Phase 2**：扩展多点合焦框、追焦框与人脸/眼控识别框解码。
+  - **Adobe XMP Phase 2**：交付导出非调色标准元数据透传（`dc:*` / `xmpRights:*` / `photoshop:*`）与只读选片星级/色标（`xmp:Rating` / `xmp:Label`）读取；坚持不回写 `.xmp` sidecar。
+  - **HDR 局部编辑与 HDR 目标色域映射（`#821`）**：在独立 HDR 契约版本中对齐目标色域映射与 `Mask Stack`。
+- **`v0.19.0` AI 语义与景深蒙版（[#785](https://github.com/dancancer/RawLab/issues/785)）**：
+  - 仅硬件加速后端（Apple Vision / Core ML、Windows DirectML、Android GPU / NNAPI），**绝不静默回退 CPU 神经网络推理**；扩展 [catalog.json](../../Shared/ai-models/catalog.json) 前须完成权重许可证审计。
+  - 确认后的 AI 蒙版随编辑记录或配套蒙版资源持久化；后续渲染只读已存结果，确保无 AI 运行环境的设备也可一致出图。
+- **`v1.0.0` 收官（[#786](https://github.com/dancancer/RawLab/issues/786)）**：
+  - AI 2× 超分复用 DualDn 分块调度与硬件专用边界；HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）择优补齐 `v0.14` 色彩/光学算子与 `Mask Stack`；多相机同场景定量 `ΔE` 校准验证。
+- **并行轨道 · Analog 后续演进（`A2`–`A4`）**：
+  - **A2 逐层空间效果**：拆分为逐点曝光 → 逐层光扩散与光晕 → 两步显影抑制 → 65³ 印片表，三端 GPU 与 CPU 参照并存并复用 ROI 光晕留边。
+  - **A3 负片扫描输出**与 **A4 颗粒物理标定**：补齐扫描光谱输出与 RMS/PGI 颗粒锚点标定；每次像素改动须出 200% 并排对比图逐款目视签字。
 
 ---
 
-## 6. 治理与不变量护栏
+## 4. 候选能力与画质算法评估队列
+
+本节记录候选演进项，不代表已批准排期。**凡涉及画质或像素结果的算法候选，均须遵循「先对比、再决策」原则：先以独立原型或测试选项在代表性样张上完成 200% 并排对比与数值初筛，确认明显更优后再立项新处理版本与三端 GPU 实现。**
+
+| 候选项 | 关联阶段 | 规模 | 准则与状态 |
+| :--- | :--- | :--- | :--- |
+| 导出隐私选项（GPS 开关 + 默认剥离机身/镜头序列号） | 已合入 `v0.18.0` | 小 | 四端统一导出字段与预设，覆盖全部导出格式（含 Android `0xA435`） |
+| 专业示波器与取色联动（波形图、RGB 分量图、矢量示波器） | 已合入 `v0.18.0` | 中 | 像素统计收敛在 `lutools` 后台线程，macOS/Windows 已交付 4 锚点曲线联动 |
+| LMMSE 去马赛克评估 | 画质算法评估 | 中 | 基于 Zhang & Wu (2005) 与现行 v4 `AAHD+VNG` 做 200% 对比原型 |
+| 高光重建：局部截断高斯估计评估 | 画质算法评估 | 中到大 | 优先候选（Zhang & Brainard, 2004），开工前复核专利状态并做 200% 对比 |
+| 保色相统一显示变换评估 | `v1.0.0` | 大 | 评估以亮度映射原型替代分通道显示曲线及 SDR/HDR 统一变换的可行性 |
+| 局部调整算子补齐 | `Mask Stack` 后续 | 每项中等 | 不引入节点式调色图；按需补齐并评估三端 GPU 多 Pass 开销 |
+| 编辑历史存盘 | 不限版本 | 中 | 若立项则采用有限长度线性历史写入 `edits.db`，不做复杂版本树 |
+| 常见负片扫描设备与扫描软件风格模拟评估（先出 200% 对比原型再决策） | 未来独立项目 | 中到中大 | 200% 并排对比原型先行；预设保持无商标描述性命名 |
+
+---
+
+## 5. 治理与不变量护栏
 
 - 遵循 [AGENTS.md](../../AGENTS.md)、[color-contract.md](../../lutools/docs/color-contract.md) 与 [integration-workflow.md](../process/integration-workflow.md)。
-- 触及 [CODEOWNERS](../../.github/CODEOWNERS) 路径的 PR 强制要求绑定当前 head/base SHA 的独立复核。
-- 所有发版（含 `v0.15.1` 维护版）遵循 [release-packaging-guide.md](../process/release-packaging-guide.md) 并完成真包本地启动冒烟。
-- **产品边界（明确不做）**：不做像素图层合成、手工高低频磨皮画笔、液化塑形与生成式 AI 扩图/换天；重度像素精修通过 `v0.17.0` 的 `16-bit` 广色域 TIFF 交由外部软件接力。**Adobe XMP 边界**：不做 `crs:*` 调色参数的实时双向同步、不默认向照片原目录写入 sidecar，也不承诺与 Lightroom / ACR 像素级一致（运行时持久化坚持以 SQLite `edits.db` / `presets.db` 为唯一真源；跨机便携配方迁移如需支持，仅通过显式导出/导入独立 `rawlab:` 命名空间或配方包实现）。
+- 触及 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 路径的 PR 受 `R-GOV-1`（`test_contract_monotonicity.py`）保护，强制要求绑定当前 head/base SHA 的独立 / carbon 复核。
+- 所有发版遵循 [release-packaging-guide.md](../process/release-packaging-guide.md) 并完成真包本地启动冒烟。
+- **产品与架构明确不做**：不做像素图层合成、手工磨皮画笔、液化与生成式 AI 扩图/换天；不做 Adobe `crs:*` 双向实时同步或默认写 `.xmp` sidecar；保留跨平台多 GPU 后端与 CPU 兜底，不引入节点式调色图、通用图库或神经网络替代去马赛克。

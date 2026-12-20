@@ -1,5 +1,4 @@
 #pragma once
-// 合成 Sony ARW6 容器与码流，只用于解码器边界回归，不含个人照片或内嵌 JPEG。
 // 解码器会展开 LibRaw 的 width/height 等短宏，因此本文件须在解码器源码之前包含。
 #include <cstddef>
 #include <cstdint>
@@ -54,7 +53,6 @@ inline int bitLength(int value) {
     return count;
 }
 
-// 一行系数：x 为 0 时整行为零；否则以 19 位宽写入 x，fullRow 决定只写首个系数还是整行。
 inline void encodeRow(BitWriter& bits, int samples, uint32_t x, bool negative, bool fullRow) {
     const int groups = (samples + 3) / 4;
     auto zeroRun = [&](int remaining) {
@@ -105,8 +103,6 @@ inline Bytes packet(int type, const std::vector<Record>& records) {
     return out;
 }
 
-// 指定 (group, index, record, component) 位置的首个系数；record 为 -1 时写入每条记录。
-// shift 为该分量的选择位。
 struct Coefficient {
     int group, index, record, component;
     uint32_t x;
@@ -115,7 +111,6 @@ struct Coefficient {
     bool fullRow;
 };
 
-// columns 为 16 的倍数；rows 为逻辑行数（Bayer 行），即码流 coded_half_height 的两倍。
 inline Bytes arw6Stream(int columns, int rows, const std::vector<Coefficient>& coefficients = {}) {
     const int blocks = (rows + 15) / 16 + 1;
     Bytes out(0x80, 0);
@@ -160,7 +155,6 @@ inline Bytes arw6Stream(int columns, int rows, const std::vector<Coefficient>& c
     return out;
 }
 
-// 单 tile 表，码流位于 0x200。
 inline Bytes arw6Strip(const Bytes& stream, int tileColumns, int tileRows) {
     Bytes out(0x200, 0);
     putLe32(out, 0, 1);
@@ -171,7 +165,6 @@ inline Bytes arw6Strip(const Bytes& stream, int tileColumns, int tileRows) {
     return out;
 }
 
-// 最小 Sony ILCE-7M5 TIFF，单条带位于 1024。
 inline Bytes arw6Tiff(uint32_t columns, uint32_t rows, const Bytes& strip, unsigned compression = 32766) {
     Bytes bytes(1024, 0);
     bytes[0] = bytes[1] = 'I'; putLe16(bytes, 2, 42); putLe32(bytes, 4, 8);
@@ -198,9 +191,6 @@ inline Bytes tiledArw6(int tileColumns, int tileRows, const std::vector<Coeffici
         arw6Strip(arw6Stream(tileColumns, tileRows, coefficients), tileColumns, tileRows));
 }
 
-// 遍历各子带、记录和分量的正负大系数，覆盖逆小波、边缘细节、绿色重建和输出合成；
-// 每条记录都写入时相邻行同时取大值。
-// 32768 对应评审中的 1073758208，65535 对应不超过 INT32_MAX 的最大可编码幅值。
 template <typename Decode>
 void sweepLargeCoefficients(int tileRows, Decode&& decode) {
     for (int group = 0; group <= 4; ++group)
@@ -214,7 +204,6 @@ void sweepLargeCoefficients(int tileRows, Decode&& decode) {
                                     {{group, index, record, component, x, 15, negative, fullRow}}));
 }
 
-// 固定种子的多系数组合，覆盖需要多个子带同时取大值的重建路径。
 // 只用 mt19937 原始输出取模，保证各标准库实现生成相同序列。
 template <typename Decode>
 void randomLargeCoefficients(int tileRows, int count, Decode&& decode) {
@@ -227,7 +216,6 @@ void randomLargeCoefficients(int tileRows, int count, Decode&& decode) {
             c.index = c.group == 4 ? 0 : pick(3);
             c.record = pick((tileRows + 15) / 16 + 2) - 1;
             c.component = c.group == 4 ? 0 : pick(3);
-            // 幅值 ((2x + 1) << (shift - 1)) - (x & 1) 不超过 INT32_MAX，跨越 2^28 到 2^31。
             c.x = 32768u + static_cast<uint32_t>(pick(32768));
             c.shift = 12u + static_cast<unsigned>(pick(4));
             c.negative = pick(2) != 0;
@@ -236,4 +224,4 @@ void randomLargeCoefficients(int tileRows, int count, Decode&& decode) {
         decode(tiledArw6(64, tileRows, coefficients));
     }
 }
-} // namespace sony_arw6_fixture
+}

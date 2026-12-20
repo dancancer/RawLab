@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/cpu_executor.h"
+#include "base/cpu_executor.h"
 #include <libraw/libraw.h>
 
 #include <algorithm>
@@ -184,8 +184,6 @@ public:
             libraw_internal_data.unpacker_data.fuji_layout = 0;
         }
 
-        // Fill deterministic values where adjacent rows (2k, 2k+1) strongly differ
-        // so any parallel overwrite race on shared half-size pixels changes the hash.
         uint32_t seed = 0x243f6a88U;
         for (int y = 0; y < rawHeight; ++y) {
             for (int x = 0; x < rawWidth; ++x) {
@@ -194,7 +192,7 @@ public:
                 seed ^= seed << 5;
                 const uint32_t rowBias = (y & 1) ? 17000U : 3000U;
                 const uint32_t val = (y == topMargin && x == leftMargin)
-                    ? 200U  // Exercise below-black clamping to 0.
+                    ? 200U
                     : (rowBias + (seed & 0x3fffU));
                 rawStorage_[size_t(y) * size_t(rawWidth) + size_t(x)] = static_cast<ushort>(val);
             }
@@ -297,12 +295,11 @@ auto runWithMode(int maxThreads, bool useCpuExecutorHook, Runner&& fn) {
     return result;
 }
 
-} // namespace
+}
 
 int main() {
     rawlab::test::resetFailures();
     try {
-        // Test unaligned dimensions (257x263) across every mobile-parallelized LibRaw path.
         constexpr int kW = 257;
         constexpr int kH = 263;
 
@@ -343,7 +340,6 @@ int main() {
             return raw.hashImage();
         });
 
-        // Verify AHD cancellation callback propagation under multi-threaded CpuExecutor.
         bool cancelled = false;
         runWithMode(4, true, [&]() {
             SyntheticMosaicRaw raw(513, 517, SyntheticMosaicRaw::Pattern::Bayer, false);

@@ -1,4 +1,3 @@
-// 可评审的本地交互稿。没有图像处理、磁盘写入、网络下载或原生安装。
 window.RawLabIteration = (() => {
   const D = RawLabDesign;
   let ctx,
@@ -439,7 +438,6 @@ window.RawLabIteration = (() => {
     skipIncompatible = false,
   ) {
     const payload = activePayload() || capture();
-    // 新操作使用新结果表；集合保留原同步表及照片历史中的同一记录引用。
     if (!retry) results = new Map();
     for (const p of currentTargets()) {
       if (retry && results.get(p.id)?.status !== "failed") continue;

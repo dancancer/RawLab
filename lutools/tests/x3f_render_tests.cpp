@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/processing_cancellation.h"
-#include "core/x3f_processor.h"
+#include "base/processing_cancellation.h"
+#include "codecs/raw/x3f_processor.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -164,9 +164,18 @@ sony2fuji_x3f_mode defaultMode(const char* path) {
 }
 
 void familyDispatchCapabilities() {
-    require(sony2fuji::x3fModelSupported("DP1S") == (sony2fuji_x3f_available() != 0),
-            "DP1S uses Normal when that renderer is available");
-    require(!sony2fuji::x3fModelSupported("SD14"), "SD14 uses Legacy");
+    const bool available = sony2fuji_x3f_available() != 0;
+    for (const char* supported : {
+             "DP1", "SIGMA DP1", "DP1S", "SIGMA DP1S", "DP1X", "SIGMA DP1X",
+             "DP2", "SIGMA DP2", "DP2S", "SIGMA DP2S", "DP2X", "SIGMA DP2X",
+             "SD9", "SIGMA SD9", "SD10", "SIGMA SD10", "SD14", "SIGMA SD14", "SD15", "SIGMA SD15",
+             "SD1", "SIGMA SD1", "DP2 Merrill", "SIGMA SD1 Merrill",
+             "dp2 Quattro", "sd Quattro H"}) {
+        require(sony2fuji::x3fModelSupported(supported) == available,
+                "Sigma Foveon Classic/Merrill/Quattro models use Normal when available");
+    }
+    require(!sony2fuji::x3fModelSupported("x530"), "Polaroid x530 uses Legacy");
+    require(!sony2fuji::x3fModelSupported("Polaroid x530"), "Polaroid x530 uses Legacy");
 }
 
 void errorSemantics(const char* path) {

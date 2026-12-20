@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNativeTypes
 import PhotosUI
 import SwiftUI
 
@@ -280,6 +281,12 @@ private struct IOSCollectionExportView: View {
     @State private var outputSharpening = OutputSharpening.off
     @State private var tiffCompression = TiffCompression.deflate
     @State private var exportColorSpace = ExportColorSpace.sRGB
+    @State private var jpegQuality = ExportJPEGQuality.defaultQuality
+    @State private var sizeEstimateState: JpegSizeEstimateState = .idle
+    @State private var estimateTask: DispatchWorkItem?
+    @State private var estimateGeneration = UUID()
+    @State private var includeLocation = false
+    @State private var includeSerialNumbers = false
     @State private var sizeValid = true
     @State private var skipped = Set<String>()
     private var review: IOSCollectionExportReview? { model.collectionExportReview }
@@ -305,6 +312,14 @@ private struct IOSCollectionExportView: View {
                         }
                     }.accessibilityIdentifier("collection.export.format")
                     ExportSizePicker(longEdge: $longEdge, onValidityChanged: { sizeValid = $0 })
+                    if format.supportsJpegQuality {
+                        JpegQualityPicker(
+                            quality: $jpegQuality,
+                            estimateState: format.supportsJpegSizeEstimation ? sizeEstimateState : nil,
+                            isBatch: true,
+                            embedded: true
+                        )
+                    }
                     Picker(L10n.text("输出锐化"), selection: Binding(
                         get: { format == .renderedDNG ? .off : outputSharpening },
                         set: { outputSharpening = $0 }
@@ -326,6 +341,18 @@ private struct IOSCollectionExportView: View {
                     if format.supportsExportColorSpace {
                         ExportColorSpacePicker(colorSpace: $exportColorSpace)
                             .accessibilityIdentifier("collection.export.colorSpace")
+                    }
+                }
+                if format != .renderedDNG {
+                    Section {
+                        Toggle(L10n.text("包含位置信息 (GPS)"), isOn: $includeLocation)
+                            .accessibilityIdentifier("collection.export.includeLocation")
+                        Toggle(L10n.text("包含相机与镜头序列号"), isOn: $includeSerialNumbers)
+                            .accessibilityIdentifier("collection.export.includeSerialNumbers")
+                    } header: {
+                        Text(L10n.text("元数据隐私"))
+                    } footer: {
+                        Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
                     }
                 }
                 Section {
@@ -353,18 +380,21 @@ private struct IOSCollectionExportView: View {
                         if close { dismiss() }
                     }.accessibilityIdentifier("collection.export.cancel")
                 } }
-                .onAppear { invalidate() }
-                .onDisappear { model.cancelCollectionExportPreparation() }
-                .onChange(of: format) { _, _ in invalidate() }
-                .onChange(of: longEdge) { _, _ in invalidate() }
+                .onAppear { invalidate(); scheduleEstimate() }
+                .onDisappear { cancelEstimate(); model.cancelCollectionExportPreparation() }
+                .onChange(of: format) { _, _ in invalidate(); scheduleEstimate() }
+                .onChange(of: longEdge) { _, _ in invalidate(); scheduleEstimate() }
                 .onChange(of: outputSharpening) { _, _ in invalidate() }
                 .onChange(of: tiffCompression) { _, _ in invalidate() }
-                .onChange(of: exportColorSpace) { _, _ in invalidate() }
-                .onChange(of: skipped) { _, _ in invalidate() }
-                .onChange(of: collection.selection.selected) { _, _ in invalidate() }
-                .onChange(of: model.sourceRevision) { _, _ in invalidate() }
+                .onChange(of: exportColorSpace) { _, _ in invalidate(); scheduleEstimate() }
+                .onChange(of: jpegQuality) { _, _ in invalidate(); scheduleEstimate() }
+                .onChange(of: includeLocation) { _, _ in invalidate() }
+                .onChange(of: includeSerialNumbers) { _, _ in invalidate() }
+                .onChange(of: skipped) { _, _ in invalidate(); scheduleEstimate() }
+                .onChange(of: collection.selection.selected) { _, _ in invalidate(); scheduleEstimate() }
+                .onChange(of: model.sourceRevision) { _, _ in invalidate(); scheduleEstimate() }
                 .onChange(of: model.adjustmentHistoryRevision) { _, _ in model.cancelCollectionExportPreparation() }
-                .onChange(of: scenePhase) { _, phase in if phase != .active { invalidate() } }
+                .onChange(of: scenePhase) { _, phase in if phase != .active { invalidate(); cancelEstimate() } }
         }.interactiveDismissDisabled(busy)
     }
     private func target(_ photo: IOSCollectionPhoto) -> some View {
@@ -402,12 +432,81 @@ private struct IOSCollectionExportView: View {
     private func invalidate() {
         model.cancelCollectionExportPreparation(); message = nil
     }
+    private func cancelEstimate() {
+        estimateTask?.cancel()
+        estimateTask = nil
+        estimateGeneration = UUID()
+        sizeEstimateState = .idle
+    }
+    private func scheduleEstimate() {
+        estimateTask?.cancel()
+        estimateTask = nil
+        let generation = UUID()
+        estimateGeneration = generation
+        guard format.supportsJpegSizeEstimation else {
+            sizeEstimateState = .idle
+            return
+        }
+        let targetPhotos = collection.selection.targets().compactMap { id -> IOSCollectionPhoto? in
+            guard !skipped.contains(id) else { return nil }
+            return collection.photos[id]
+        }
+        guard !targetPhotos.isEmpty else {
+            sizeEstimateState = .idle
+            return
+        }
+        sizeEstimateState = .estimating
+        let selectedFormat = format
+        let selectedLongEdge = longEdge
+        let selectedQuality = ExportJPEGQuality.clamped(jpegQuality)
+        let selectedColorSpace = format.supportsExportColorSpace ? exportColorSpace : .sRGB
+        let store = model.editPersistence
+        let work = DispatchWorkItem {
+            var totalBytes: UInt64 = 0
+            var totalMin: UInt64 = 0
+            var totalMax: UInt64 = 0
+            var count = 0
+            for item in targetPhotos {
+                guard let file = item.photo.file else { continue }
+                let saved = try? store?.readState(for: item.photo.identity, requiringLegacyDecision: false, isX3f: item.photo.isX3f).state?.settings
+                let itemGeometry = saved?.geometrySettings ?? GeometrySettings()
+                let itemProcessing = saved?.processing.core ?? RawSettings().processing.core
+                guard let size = file.withReadAccess({ JpegSizeEstimatorNative.probeNativeSize(url: $0, geometry: itemGeometry, processing: itemProcessing) }) else {
+                    continue
+                }
+                if let estimate = JpegSizeEstimatorNative.estimate(
+                    nativeWidth: size.width,
+                    nativeHeight: size.height,
+                    longEdge: selectedLongEdge,
+                    jpegQuality: selectedQuality,
+                    colorSpace: selectedColorSpace,
+                    isHDR: selectedFormat == .hdrJPEG
+                ) {
+                    totalBytes += estimate.estimatedBytes
+                    totalMin += estimate.minBytes
+                    totalMax += estimate.maxBytes
+                    count += 1
+                }
+            }
+            DispatchQueue.main.async {
+                guard estimateGeneration == generation else { return }
+                sizeEstimateState = count > 0
+                    ? .ready(JpegSizeEstimate(outputWidth: 0, outputHeight: 0, estimatedBytes: totalBytes, minBytes: totalMin, maxBytes: totalMax, usedImageSample: false))
+                    : .unavailable
+            }
+        }
+        estimateTask = work
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
+    }
     private func start() {
         message = nil
         model.startCollectionExport(skipping: skipped, format: format, longEdge: longEdge,
                                     outputSharpening: format == .renderedDNG ? .off : outputSharpening,
                                     tiffCompression: format == .tiff ? tiffCompression : .deflate,
                                     exportColorSpace: format.supportsExportColorSpace ? exportColorSpace : .sRGB,
+                                    jpegQuality: format.supportsJpegQuality ? jpegQuality : ExportJPEGQuality.defaultQuality,
+                                    includeLocation: format != .renderedDNG && includeLocation,
+                                    includeSerialNumbers: format != .renderedDNG && includeSerialNumbers,
                                     completed: created)
     }
 }

@@ -1,4 +1,3 @@
-"""Ownership and zero-hand-copied-list contract tests for Apple SPM and shell harnesses."""
 import json
 import os
 from pathlib import Path
@@ -30,12 +29,11 @@ OWNER_DOCS_AND_RUNNERS = (
 )
 
 _CI_EXEC_SHELL_SCRIPT_RE = re.compile(
-    r"^\s*(?:ci_timed\s+\S+\s+)?(?:env\s+(?:\S+=\S+\s+)*)?bash\s+((?:Shared|RawLab|RawLabMac)/tests/[A-Za-z0-9_.-]+\.sh)\b"
+    r"^\s*(?:ci_timed\s+\S+\s+)?(?:env\s+(?:\S+=\S+\s+)*)?bash\s+((?:Shared|RawLab|RawLabMac)/tests/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.sh)\b"
 )
 
 
 def _ci_executed_apple_scripts(workflow_text: str) -> str:
-    """Return only Apple test shell scripts actually executed by workflow run steps (not notice/echo text)."""
     workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
     executed: list[str] = []
     for job in (workflow.get("jobs") or {}).values():
@@ -70,7 +68,7 @@ class AppleShellOwnershipTests(unittest.TestCase):
         manifest_scripts = _load_manifest_scripts()
         unowned = []
         for directory in SHELL_TEST_DIRS:
-            for script in sorted((ROOT / directory).glob("*.sh")):
+            for script in sorted((ROOT / directory).rglob("*.sh")):
                 rel = str(script.relative_to(ROOT))
                 if rel in manifest_scripts:
                     continue
@@ -115,11 +113,9 @@ class AppleShellOwnershipTests(unittest.TestCase):
         gate_script = "RawLabMac/tests/dualdn-api-package.sh"
         gate_cmd = f"bash {gate_script}"
 
-        # Non-executing notice text in ci.yml must not count as workflow ownership.
         ci_executed = _ci_executed_apple_scripts((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         self.assertNotIn(gate_script, ci_executed, "ci.yml notice text must not count as script ownership")
 
-        # Both release documents must name the hardware gate command in their mandatory pre-publish sections.
         packaging_text = (ROOT / "docs/process/release-packaging-guide.md").read_text(encoding="utf-8")
         mac_accept_match = re.search(r"### 4\.1 macOS[\s\S]*?4\. \*\*验收\*\*：([\s\S]*?)(?:\n### |\Z)", packaging_text)
         self.assertIsNotNone(mac_accept_match, "release-packaging-guide.md missing macOS 4. 验收 section")
@@ -143,12 +139,12 @@ class AppleShellOwnershipTests(unittest.TestCase):
             str(p.relative_to(ROOT))
             for d in SHELL_TEST_DIRS
             for p in (ROOT / d).rglob("*.sh")
-            if p.parent != ROOT / d
+            if p.parent.name == "lib"
         )
         self.assertEqual(lib_scripts, sorted(HELPER_LIBS), f"Unexpected nested Apple shell scripts: {lib_scripts}")
 
         corpus_by_dir = {
-            d: "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / d).glob("*.sh")))
+            d: "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / d).rglob("*.sh")))
             for d in SHELL_TEST_DIRS
         }
         all_corpus = "\n".join(corpus_by_dir.values())
@@ -193,13 +189,12 @@ class AppleShellOwnershipTests(unittest.TestCase):
 
         expected_full_app = sorted(
             [p for p in (ROOT / "RawLabMac/Sources").rglob("*.swift") if p.name != "RawLabMacApp.swift"]
-            + list((ROOT / "Shared").glob("*.swift"))
-            + list((ROOT / "Shared/Native").glob("*.swift"))
+            + list((ROOT / "Shared/RawLabAppleUI").glob("*.swift"))
         )
         self.assertEqual(resolved_by_name["rawlab_mac_full_app_sources"], expected_full_app)
 
     def test_no_shell_script_hand_copies_rawlabkit_swift_files(self):
-        rawlabkit_files = sorted(p.name for p in (ROOT / "Shared/RawLabKit").glob("*.swift"))
+        rawlabkit_files = sorted(p.name for p in (ROOT / "Shared/RawLabKit").rglob("*.swift"))
         self.assertGreater(len(rawlabkit_files), 0)
         moved_pat = re.compile(
             r"(?:Shared/RawLabKit/|\$ROOT[\"']?/Shared/(?:"
@@ -224,7 +219,7 @@ class AppleShellOwnershipTests(unittest.TestCase):
     def test_ci_and_model_runner_do_not_reference_deleted_shell_scripts(self):
         for runner in (".github/workflows/ci.yml", "scripts/ci/apple-models.sh"):
             text = (ROOT / runner).read_text(encoding="utf-8")
-            refs = sorted(set(re.findall(r"(?:Shared|RawLab|RawLabMac)/tests/[A-Za-z0-9_.-]+\.sh", text)))
+            refs = sorted(set(re.findall(r"(?:Shared|RawLab|RawLabMac)/tests/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.sh", text)))
             missing = [ref for ref in refs if not (ROOT / ref).is_file()]
             self.assertEqual(missing, [], f"{runner} references missing scripts: {missing}")
 

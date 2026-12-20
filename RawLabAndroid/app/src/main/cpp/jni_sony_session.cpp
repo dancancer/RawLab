@@ -18,7 +18,7 @@ void throwSessionError(
     rawlab::jni_domain::throwNativeException(env, kSonySessionExceptionClass, status, msg);
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_rawlab_android_camera_SonySessionNative_nativeCreate(

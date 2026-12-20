@@ -1,4 +1,3 @@
-"""Test-only fixed-weight RawNIND adapters; never imported by product code."""
 
 from pathlib import Path
 
@@ -6,7 +5,6 @@ import cv2
 import numpy as np
 
 
-# Native sRGB-to-XYZ and the pinned upstream demo's XYZ-to-linear-Rec.2020.
 _SRGB_TO_2020 = np.asarray([
     [1.71666343, -.35567332, -.25336809],
     [-.66667384, 1.61645574, .0157683],
@@ -88,7 +86,6 @@ def input_anchor(packed, method):
 
 
 def match_input_gain(output, anchor):
-    """Normalize arbitrary signed model scale, not physical exposure or camera gain."""
     mean = float(np.asarray(output).mean(dtype=np.float64))
     if not np.isfinite(anchor) or anchor <= 0 or not np.isfinite(mean) or abs(mean) <= 1e-12:
         raise ValueError("degenerate input/output gain")
@@ -168,7 +165,6 @@ def camera_to_native(camera_rgb, metadata):
 
 
 def clipped_input_weight(packed_unclipped, sensor_shape, offset, radius=8):
-    # 只由传感器饱和决定保护区域，不查看模型误差或低 ISO 参考。
     clipped = np.any(packed_unclipped >= .995, axis=0).astype(np.float32)
     clipped = cv2.dilate(clipped, np.ones((3, 3), dtype=np.uint8))
     enlarged = np.repeat(np.repeat(clipped, 2, axis=0), 2, axis=1)

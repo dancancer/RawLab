@@ -527,7 +527,6 @@ extension ContentView {
         }
     }
 
-    // 底部说明：RAW 缺少相机校准时提示；有校准时给出拍摄时数值作参照
     private var whiteBalanceNote: String? {
         guard viewModel.sourceKind == .raw && !workingSettings.isHDREditing else { return nil }
         guard let camera = viewModel.rawWhiteBalance else { return L10n.text("缺少有效相机校准，保留拍摄时白平衡") }

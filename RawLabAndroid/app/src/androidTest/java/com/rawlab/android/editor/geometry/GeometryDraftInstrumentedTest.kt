@@ -47,7 +47,6 @@ class GeometryDraftInstrumentedTest {
         instrumentation.context.assets.open("sample.RAW").use { from -> source.outputStream().use { from.copyTo(it) } }
         val store = ViewModelStore()
         lateinit var model: EditorViewModel
-        // 由测试独占预览尺寸请求，避免画布按屏幕尺寸再次提交需求。
         compose.runOnUiThread {
             model = EditorViewModel(compose.activity.application)
             store.put("original-ratio", model)
@@ -251,7 +250,6 @@ class GeometryDraftInstrumentedTest {
             ready()
             assertEquals(expected, model.state.value.edits)
         } finally {
-            // prepare 保留测试专属输入，供宿主 force-stop 后的新进程恢复验证。
             if (phase != "prepare") root.deleteRecursively()
         }
     }

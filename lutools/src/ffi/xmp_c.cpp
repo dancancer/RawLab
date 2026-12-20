@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/xmp_import.h"
+#include "codecs/raster/xmp_import.h"
 #include "../../third_party/nlohmann/json.hpp"
 
 #include <cstdlib>
@@ -66,7 +66,7 @@ void clearOptionalBlob(sony2fuji_blob* blob) {
     if (blob) sony2fuji_release_blob(blob);
 }
 
-} // namespace
+}
 
 sony2fuji_status sony2fuji_xmp_inspect_file(
     const char* path,

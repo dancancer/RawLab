@@ -1,4 +1,4 @@
-#include "core/photo_atmosphere.h"
+#include "domain/effects/photo_atmosphere.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -85,7 +85,6 @@ static void clarityScaleAndProtection() {
 static void hazeDirectionAndCache() {
     ImageData clear(1024,256), fog(1024,256);
     for(int y=0;y<256;++y) for(int x=0;x<1024;++x) {
-        // 灰色纹理、暗目标和远处白色空气光区域提供已知 I=Jt+A(1-t)。
         const float j=y<32?.8f:((x%64)<10?.005f:.08f+.32f*(x%64)/63);
         const float t=y<32?1.f:.55f;
         const float c=encode(j), f=encode(j*t+.8f*(1-t));
@@ -125,7 +124,6 @@ static void smoothSkyNoise() {
 static void extendedWorkingContinuity() {
     for(float amount : {-1.f,1.f}) for(int control=0;control<2;++control) {
         auto inside=wave(512,64,.3f,.04f),outside=inside;
-        // 同一邻域跨过显示色域边界；旧 tone 和 LUT 允许有限扩展工作值。
         inside.at(175,64)=RGB(.999999f,.45f,.25f);outside.at(175,64)=RGB(1.000001f,.45f,.25f);
         inside.at(287,64)=RGB(.000001f,.45f,.25f);outside.at(287,64)=RGB(-.000001f,.45f,.25f);
         if(control==0) {applyClarity(inside,amount);applyClarity(outside,amount);}
@@ -150,7 +148,6 @@ static void scaleCacheAndGradients() {
             difference=std::max(difference,std::abs(small.at(x,64).r-(large.at(2*x,128).r+large.at(2*x+1,128).r)*.5f));
         require(difference<.002,"source-relative spatial scale remains stable at twice resolution");
     }
-    // 缓存身份是算法的分析输入；分析桶内部重排仍必须与新 session 逐像素相同。
     doubled.at(200,128)=RGB(.2,.3,.4);doubled.at(201,128)=RGB(.7,.6,.5);
     DehazeAnalysis cache;auto previous=doubled;applyDehaze(previous,1,&cache);
     std::swap(doubled.at(200,128),doubled.at(201,128));

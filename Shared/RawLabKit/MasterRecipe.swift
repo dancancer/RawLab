@@ -7,12 +7,12 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let summary: String
     public let lutFileName: String?
     public let legacyLutFileName: String?
-    public let exposureDelta: Double       // EV offset, e.g. +0.40 EV
-    public let shadowsDelta: Double        // Shadows offset, e.g. +20.0
-    public let highlightsDelta: Double     // Highlights offset, e.g. -15.0
-    public let contrastDelta: Double       // Contrast offset, e.g. -15.0
-    public let saturationDelta: Double     // Saturation offset, e.g. -8.0
-    public let tintDelta: Double           // Tint offset, e.g. +5.0
+    public let exposureDelta: Double
+    public let shadowsDelta: Double
+    public let highlightsDelta: Double
+    public let contrastDelta: Double
+    public let saturationDelta: Double
+    public let tintDelta: Double
     public let hsl: HSLSettings
     public let settingsVersion: Int?
     public let tone: ToneControlsSettings?
@@ -23,7 +23,6 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let selectiveColor: SelectiveColorSettings?
     public let filmOptics: FilmOpticsSettings?
     public let grain: GrainSettings?
-    // 仅供无版本旧记录的一次性迁移；新配方校准不能改写历史基值。
     public let legacyDefaults: LegacyDefaults?
 
     public struct GrainSettings: Hashable, Codable, Sendable {
@@ -68,7 +67,6 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
         }
     }
 
-    // 界面显示用的名称：汉字写的人名按当前语言显示（翻译目录以原名为键）
     public var title: String { L10n.text(name) }
 
     public var migrationDefaults: LegacyDefaults {

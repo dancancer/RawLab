@@ -217,23 +217,6 @@ struct ContentView: View {
             .preferredColorScheme(.dark)
             .tint(.yellow)
         }
-        .sheet(isPresented: $coordinator.showingAnalogLicenseSheet) {
-            IOSAnalogLicenseSheet(licenseVersion: $coordinator.analogLicenseVersion)
-        }
-        .alert(L10n.text("需要 RawLab Analog Pro 授权"), isPresented: Binding(
-            get: { coordinator.analogLicensePromptMessage != nil },
-            set: { if !$0 { coordinator.analogLicensePromptMessage = nil } }
-        )) {
-            Button(L10n.text("输入离线授权码…")) {
-                coordinator.analogLicensePromptMessage = nil
-                coordinator.showingAnalogLicenseSheet = true
-            }
-            Button(L10n.text("取消"), role: .cancel) {
-                coordinator.analogLicensePromptMessage = nil
-            }
-        } message: {
-            Text(coordinator.analogLicensePromptMessage ?? "")
-        }
         .fileImporter(isPresented: $coordinator.showingDocumentImporter,
                       allowedContentTypes: importKind.contentTypes,
                       allowsMultipleSelection: importKind.allowsMultipleSelection) { result in
@@ -484,7 +467,6 @@ struct ContentView: View {
             if active {
                 coordinator.photoViewing.sourceChanged()
                 photoComparisonControlBounds = .zero
-                // 裁切 controller 使用 fit 画布，进入时显式收敛唯一视口。
                 coordinator.photoViewport = PhotoViewport()
             }
             if coordinator.isAdjustingSlider { setSliderEditing(false) }
@@ -545,8 +527,6 @@ struct ContentView: View {
     private func applyEditorSheets<Content: View>(to content: Content) -> some View {
         content
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Q3/Q4：快捷预设（无粘贴 Sheet）用非阻塞横幅展示提示，数秒后自动消失；
-            // Sheet 打开时不显示横幅，提示保留在属性里，由 Sheet 内嵌提示行呈现。
             if viewModel.transferResultNotices.isEmpty || adjustmentSheet != nil {
                 Color.clear.frame(height: 0)
             } else {
@@ -617,15 +597,22 @@ struct ContentView: View {
                             outputSharpening: $coordinator.exportOutputSharpening,
                             tiffCompression: $coordinator.exportTiffCompression,
                             exportColorSpace: $coordinator.exportColorSpace,
+                            jpegQuality: $coordinator.exportJpegQuality,
+                            includeLocation: $coordinator.exportIncludeLocation,
+                            includeSerialNumbers: $coordinator.exportIncludeSerialNumbers,
+                            format: format,
+                            estimateState: format.supportsJpegSizeEstimation ? coordinator.exportSizeEstimateState : nil,
                             showOutputSharpening: format != .renderedDNG,
                             showTiffCompression: format == .tiff,
                             showColorSpace: showColorSpace,
+                            showPrivacyOptions: format != .renderedDNG,
                             availableColorSpaces: ExportColorSpace.available(isHDR: settings.isHDREditing, format: format),
                             title: format == .renderedDNG ? "导出渲染型 DNG" :
                                 format == .hdrHEIF ? format.title :
                                 format == .tiff ? "16-bit TIFF" :
                                 format == .png ? BatchOutputFormat.png.title : "保存当前照片") {
                 coordinator.showingExportSize = false
+                coordinator.clearExportSizeEstimate()
                 if format == .renderedDNG {
                     exportDNG(longEdge: coordinator.exportLongEdge)
                 } else {
@@ -633,16 +620,23 @@ struct ContentView: View {
                                 format: format,
                                 outputSharpening: coordinator.exportOutputSharpening,
                                 tiffCompression: format == .tiff ? coordinator.exportTiffCompression : .deflate,
-                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB)
+                                exportColorSpace: showColorSpace ? coordinator.exportColorSpace : .sRGB,
+                                jpegQuality: coordinator.exportJpegQuality,
+                                includeLocation: coordinator.exportIncludeLocation,
+                                includeSerialNumbers: coordinator.exportIncludeSerialNumbers)
                 }
             }
+            .onAppear { scheduleExportSizeEstimate() }
+            .onDisappear { coordinator.clearExportSizeEstimate() }
+            .onChange(of: coordinator.exportLongEdge) { _, _ in scheduleExportSizeEstimate() }
+            .onChange(of: coordinator.exportJpegQuality) { _, _ in scheduleExportSizeEstimate() }
+            .onChange(of: coordinator.exportColorSpace) { _, _ in scheduleExportSizeEstimate() }
         }
         .sheet(item: $coordinator.fileExportRequest) { request in
             FileExportPicker(urls: request.urls) { exported in
                 coordinator.fileExportRequest = nil
                 if exported && request.recordsPhotoExport {
                     UsageAnalytics.shared.record(.exportCompleted)
-                    // Q6（B1）：Files 另存成功 = 真实外部出口，登记源照片内容标识。
                     ExportEvidenceStore.shared.record(contentIdentifiers: request.evidenceIdentifiers)
                 }
                 if request.removeAfterExport {
@@ -1190,109 +1184,6 @@ struct IOSSettingsView: View {
         if let url = shareZipURL {
             try? FileManager.default.removeItem(at: url)
             shareZipURL = nil
-        }
-    }
-}
-
-struct IOSAboutView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var localizationLocale
-    var showsDismissButton = false
-
-    private var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-    }
-
-    private static func resolveBundleIcon(bundle: Bundle = .main) -> UIImage? {
-        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
-            if let icons = bundle.infoDictionary?[key] as? [String: Any],
-               let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] {
-                if let files = primary["CFBundleIconFiles"] as? [String],
-                   let iconName = files.last,
-                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
-                    return image
-                }
-                if let iconName = primary["CFBundleIconName"] as? String,
-                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
-                    return image
-                }
-            }
-        }
-        return UIImage(named: "AppIcon", in: bundle, compatibleWith: nil)
-    }
-
-    var body: some View {
-        let _ = localizationLocale
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    if let icon = Self.resolveBundleIcon() {
-                        Image(uiImage: icon)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                            }
-                            .accessibilityHidden(true)
-                    } else {
-                        Text("R")
-                            .font(.system(size: 24, weight: .bold, design: .rounded))
-                            .foregroundStyle(.yellow)
-                            .frame(width: 48, height: 48)
-                            .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                            }
-                            .accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("RawLab")
-                            .font(.headline)
-                        Text("v\(currentVersion)")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            Section {
-                Link(destination: URL(string: "https://github.com/dancancer/RawLab")!) {
-                    HStack {
-                        Label(L10n.text("GitHub 仓库"), systemImage: "chevron.left.forwardslash.chevron.right")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityIdentifier("about.github")
-
-                Link(destination: URL(string: "https://www.xiaohongshu.com/user/profile/6474b1560000000010037c8e")!) {
-                    HStack {
-                        Label(L10n.text("作者的小红书主页"), systemImage: "person.crop.circle")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityIdentifier("about.xiaohongshu")
-            }
-        }
-        .navigationTitle(L10n.text("关于 RawLab"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if showsDismissButton {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.text("完成")) { dismiss() }
-                        .accessibilityIdentifier("about.done")
-                }
-            }
         }
     }
 }

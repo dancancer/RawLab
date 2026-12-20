@@ -44,7 +44,6 @@ enum MaskCanvasGeometry {
             return viewPoint(fromOutputNorm: outNorm, imageRect: imageRect)
         }
 
-        // Handle extended [-2, 3] mask coordinates by probing local Jacobian via GeometryCoordinateMapper.
         let anchor = CGPoint(
             x: min(0.99, max(0.01, sourcePoint.x)),
             y: min(0.99, max(0.01, sourcePoint.y))
@@ -78,7 +77,6 @@ enum MaskCanvasGeometry {
             return src
         }
 
-        // Extrapolate outside [0, 1]^2 via local Jacobian from GeometryCoordinateMapper probes.
         let anchor = CGPoint(
             x: min(0.98, max(0.02, outNorm.x)),
             y: min(0.98, max(0.02, outNorm.y))

@@ -1,7 +1,5 @@
 #pragma once
 
-// Procedural RAW quality scenes and a minimal DNG writer for the RAW front-end
-// quality gate. Everything is generated at run time; nothing here is a photo.
 
 #include <algorithm>
 #include <array>
@@ -18,7 +16,6 @@
 
 namespace rawlab::quality {
 
-// WB-balanced linear camera RGB (white = 1.0), row-major.
 struct Scene {
     std::string id;
     int width = 256, height = 256;
@@ -96,7 +93,6 @@ inline double smoothstep(double edge0, double edge1, double x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-// Value noise: random lattice values blended with a smoothstep weight.
 class ValueNoise {
 public:
     ValueNoise(DetRng& rng, int width, int height, int spacing)
@@ -120,8 +116,6 @@ private:
     std::vector<double> values_;
 };
 
-// Octaves halve both lattice spacing and amplitude. The sum is normalised to
-// [-1, 1] so each scene can map it onto an explicit value range.
 inline std::vector<double> fractalNoise(DetRng& rng, int width, int height, int firstSpacing, int octaves) {
     std::vector<double> field(size_t(width) * size_t(height), 0.0);
     double amplitude = 1.0;
@@ -155,7 +149,6 @@ inline std::array<double, 3> hsv(double hue, double saturation, double value) {
     }
 }
 
-// Coverage of a pixel by a predicate, sampled on a 4x4 grid for anti-aliasing.
 template <typename Inside>
 double coverage(int x, int y, Inside inside) {
     int hits = 0;
@@ -168,8 +161,6 @@ struct NaturalFields {
     std::vector<double> luma, chromaR, chromaB;
 };
 
-// Photo-like statistics: luma detail down to a 4 px lattice, chroma only down
-// to 16 px, because real colour varies far more slowly than brightness.
 inline NaturalFields naturalFields(int width, int height) {
     DetRng rng(1201);
     NaturalFields fields;
@@ -182,18 +173,12 @@ inline NaturalFields naturalFields(int width, int height) {
     return fields;
 }
 
-// Raised-cosine taper of the zone-plate modulation: full inside r = 80, zero
-// from r = 110. That keeps local frequency below about 0.43 cycles/px instead
-// of 0.7 in the corners, where every demosaic aliases and the score turns to noise.
 inline double zoneTaper(double radius) {
     if (radius <= 80.0) return 1.0;
     if (radius >= 110.0) return 0.0;
     return 0.5 + 0.5 * std::cos(kPi * (radius - 80.0) / 30.0);
 }
 
-// Cells of a test chart meet in a 12 px band (6 px each side of the border)
-// that blends to mid-grey 0.2 through a raised cosine, so the only hard
-// transitions are the anti-aliased edges and lines being measured.
 inline constexpr double kCellGrey = 0.2;
 inline constexpr double kCellBandHalfWidth = 6.0;
 
@@ -208,8 +193,6 @@ inline Scene zonePlate() {
         for (int x = 0; x < scene.width; ++x) {
             const double dx = x + 0.5 - scene.width / 2.0, dy = y + 0.5 - scene.height / 2.0;
             const double r2 = dx * dx + dy * dy;
-            // Peak 0.65, not the 0.75 first planned: at 0.75 VNG overshoot near
-            // the taper still crossed balanced white and was blended.
             const double v = 0.35 + 0.3 * zoneTaper(std::sqrt(r2)) * std::cos(kPi * r2 / 256.0);
             scene.balanced[size_t(y) * size_t(scene.width) + size_t(x)] = {v, v, v};
         }
@@ -230,8 +213,6 @@ inline Scene chromaZonePlate() {
 
 inline Scene colorEdges() {
     using Color = std::array<double, 3>;
-    // Quadrants in reading order; each splits two colours along an edge 5
-    // degrees off vertical through the quadrant centre.
     const std::array<std::pair<Color, Color>, 4> pairs{{
         {{0.8, 0.1, 0.1}, {0.1, 0.7, 0.7}},
         {{0.1, 0.1, 0.8}, {0.75, 0.7, 0.1}},
@@ -257,8 +238,6 @@ inline Scene colorEdges() {
 
 inline Scene fineLines() {
     Scene scene = blankScene("fine_lines");
-    // Eight cells (four angles x two widths), each 64 x 128 pixels and filled
-    // with parallel lines, so every orientation and width carries real energy.
     const std::array<double, 4> angles{0.0, 30.0, 60.0, 90.0};
     const std::array<double, 2> widths{1.0, 2.0};
     const std::array<double, 2> periods{8.0, 10.0};
@@ -287,8 +266,6 @@ inline Scene naturalTexture() {
     Scene scene = blankScene("natural_texture");
     const auto fields = naturalFields(scene.width, scene.height);
     for (size_t i = 0; i < scene.balanced.size(); ++i) {
-        // Chroma scales with luma, so G's fine detail follows Y rather than
-        // running against R and B.
         const double luma = fields.luma[i];
         const double r = luma * (1.0 + fields.chromaR[i]), b = luma * (1.0 + fields.chromaB[i]);
         const double g = (luma - 0.2126 * r - 0.0722 * b) / 0.7152;
@@ -311,7 +288,6 @@ inline Scene saturatedTexture() {
     return scene;
 }
 
-// Scales a scene so its brightest balanced value is exactly kMaxSceneBalanced.
 inline void normaliseToMax(Scene& scene) {
     double maximum = 0;
     for (const auto& pixel : scene.balanced)
@@ -436,15 +412,12 @@ inline TiffTag ascii(uint16_t id, const std::string& text) {
     return tag;
 }
 
-// Repeats a single-sample DNG tag value for every sample plane.
 inline TiffTag perSample(uint16_t id, uint16_t value, int samplesPerPixel) {
     TiffTag tag{id, 3, uint32_t(samplesPerPixel), {}};
     for (int s = 0; s < samplesPerPixel; ++s) put16(tag.data, value);
     return tag;
 }
 
-// Little-endian TIFF, one IFD, one uncompressed strip; samples are interleaved.
-// overrides replace the default tag with the same id or are added (for example ActiveArea or a black-level pattern).
 inline void writeDng(const std::filesystem::path& path, int width, int height, int samplesPerPixel,
                      uint16_t photometric, const std::vector<uint16_t>& samples,
                      const std::vector<TiffTag>& overrides = {}) {
@@ -475,7 +448,7 @@ inline void writeDng(const std::filesystem::path& path, int width, int height, i
     };
     if (photometric == 32803) {
         tags.push_back(shorts(33421, {2, 2}));
-        tags.push_back(bytesTag(33422, {0, 1, 1, 2}));  // RGGB
+        tags.push_back(bytesTag(33422, {0, 1, 1, 2}));
     }
     TiffTag matrix{50721, 10, 9, {}};
     for (int32_t value : kColorMatrix1) {
@@ -489,7 +462,7 @@ inline void writeDng(const std::filesystem::path& path, int width, int height, i
         put32(neutral.data, 10000u);
     }
     tags.push_back(std::move(neutral));
-    tags.push_back(shorts(50778, {21}));  // D65
+    tags.push_back(shorts(50778, {21}));
     for (const auto& tag : overrides) {
         auto existing = std::find_if(tags.begin(), tags.end(), [&](const TiffTag& t) { return t.id == tag.id; });
         if (existing != tags.end()) *existing = tag;
@@ -553,9 +526,8 @@ inline int reflectIndex(int i, int n) {
     return i;
 }
 
-}  // namespace detail
+}
 
-// RGGB: R at (even row, even column), B at (odd, odd), G elsewhere.
 inline int cfaChannel(int x, int y) {
     return (y & 1) == 0 ? ((x & 1) == 0 ? 0 : 1) : ((x & 1) == 0 ? 1 : 2);
 }
@@ -567,8 +539,6 @@ inline std::vector<Scene> demosaicScenes() {
     return scenes;
 }
 
-// pushEv is pinned per scene (not derived at run time) so the clipped set is
-// identical on every platform; the self-check asserts the 15-30% window.
 inline std::vector<HighlightScene> highlightScenes() {
     std::vector<HighlightScene> scenes{
         {detail::warmLamp(), 2.0},
@@ -580,8 +550,6 @@ inline std::vector<HighlightScene> highlightScenes() {
     return scenes;
 }
 
-// Bright orange-red sky whose red channel exceeds balanced white while the raw
-// data stays unclipped: correct front ends render it like the dim copy.
 inline EttrPair ettrScene() {
     EttrPair pair{detail::blankScene("ettr_bright"), detail::blankScene("ettr_dim")};
     const int width = pair.bright.width, height = pair.bright.height;
@@ -595,8 +563,6 @@ inline EttrPair ettrScene() {
     return pair;
 }
 
-// Capture-sharpening edge (WP2): a 5-degree slanted edge from balanced 0.05 to 0.5, blurred by a Gaussian
-// optical PSF of std opticalSigma (pixels), 4x4 supersampled. The edge line passes through kEdgeCentre.
 inline constexpr double kEdgeAngleDeg = 5.0;
 inline constexpr std::array<double, 2> kEdgeCentre{192.3, 191.7};
 
@@ -618,7 +584,6 @@ inline Scene slantedEdgeScene(const std::string& id, double opticalSigma) {
     return scene;
 }
 
-// Three neutral bands (balanced 0.05 / 0.18 / 0.5), 128 px wide, for flat-area noise checks.
 inline Scene flatBandsScene() {
     Scene scene = detail::blankScene("flat_bands", 384, 384);
     for (int y = 0; y < scene.height; ++y)
@@ -629,9 +594,6 @@ inline Scene flatBandsScene() {
     return scene;
 }
 
-// Adds Poisson-Gaussian sensor noise (about 2% at raw 0.18, 0.4% read noise,
-// roughly ISO 6400) to each pixel's CFA channel only; the other two channels
-// keep the clean values and are never sampled by mosaicRggb().
 inline Scene noisyCfaScene(const Scene& clean, uint64_t seed) {
     constexpr double a = (0.02 * 0.02 - 0.004 * 0.004) / 0.18, b = 0.004 * 0.004;
     DetRng rng(seed);
@@ -660,11 +622,7 @@ inline std::vector<uint16_t> mosaicRggb(const Scene& scene, const std::array<dou
     return cfa;
 }
 
-// Bilinear baseline (kernels as make_dng.py): masked planes convolved with
-// [1 2 1; 2 4 2; 1 2 1]/4 for R/B and [0 1 0; 1 4 1; 0 1 0]/4 for G. Reflect
-// borders keep the CFA phase, so each kernel still sums to one at the edges.
 inline std::vector<std::array<double, 3>> bilinearDemosaic(const std::vector<uint16_t>& cfa, int w, int h) {
-    // One-pixel reflection needs a neighbour on each axis.
     if (w < 2 || h < 2 || cfa.size() != size_t(w) * size_t(h))
         throw std::runtime_error("CFA must be at least 2x2 and match its geometry");
     static constexpr double kRb[3][3] = {{1, 2, 1}, {2, 4, 2}, {1, 2, 1}};
@@ -688,7 +646,6 @@ inline void writeCfaDng(const std::filesystem::path& path, const std::vector<uin
     detail::writeDng(path, w, h, 1, 32803, cfa);
 }
 
-// rawRgb is raw camera RGB in 0..1 (balanced x neutral), photometric LinearRaw.
 inline void writeLinearDng(const std::filesystem::path& path, const std::vector<std::array<double, 3>>& rawRgb,
                            int w, int h) {
     if (rawRgb.size() != size_t(w) * size_t(h)) throw std::runtime_error("LinearRaw size mismatch: " + path.u8string());
@@ -699,4 +656,4 @@ inline void writeLinearDng(const std::filesystem::path& path, const std::vector<
     detail::writeDng(path, w, h, 3, 34892, samples);
 }
 
-}  // namespace rawlab::quality
+}

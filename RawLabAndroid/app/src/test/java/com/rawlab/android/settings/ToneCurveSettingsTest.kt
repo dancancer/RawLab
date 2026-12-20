@@ -144,7 +144,6 @@ class ToneCurveSettingsTest {
         val xOnlyHdr = HDRSettings().withTone(HDRToneSettings(curve = ToneCurveSettings(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.15, 0.0), ToneCurvePoint(0.85, 1.0)))))
         assertEquals(10, xOnlyHdr.processingVersion); assertEquals(11, xOnlyHdr.recordVersion)
         assertEquals(xOnlyHdr, SettingsCodec.decode(SettingsCodec.encode(EditSettings(hdr = xOnlyHdr))).hdr)
-        // 已发布的 v9 只放开端点 y：端点 y 内移仍保持 v9，端点 x 内移才升到 v10。
         val yOnlyHdr = HDRSettings().withTone(HDRToneSettings(curve = ToneCurveSettings(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.1), ToneCurvePoint(1.0, 0.9)))))
         assertEquals(9, yOnlyHdr.processingVersion); assertEquals(10, yOnlyHdr.recordVersion)
         val freeXHalf = ToneCurveSettings(ToneCurveMode.CUSTOM, unpinned.points).scaled(0.5)

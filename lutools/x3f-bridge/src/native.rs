@@ -1,5 +1,3 @@
-//! Own the native reader so cancellation reaches decode and processing, without
-//! changing or depending on the private layout of x3f_core::Reader.
 use crate::native_settings::MerrillSettings;
 use std::{ffi::CString, path::Path, ptr, sync::atomic::AtomicBool};
 use x3f_sys::{self as sys, Control};
@@ -64,14 +62,17 @@ fn open(path: &Path, control: Control<'_>) -> Result<Reader, sys::Error> {
     Ok(reader)
 }
 
-pub fn render(
+fn render_attempt(
     path: &Path,
-    merrill: Option<&MerrillSettings>,
+    color_mode: Option<sys::ColorMode>,
+    spp_denoise: bool,
+    rgb_chroma_lut: bool,
+    adjustments: Option<&sys::MerrillAdjustments>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<f32>, u32, u32), sys::Error> {
     let control = Control::new(cancel).with_denoise_backend(sys::DenoiseBackend::Cpu);
-    let control = match merrill {
-        Some(settings) => control.with_merrill_adjustments(&settings.adjustments),
+    let control = match adjustments {
+        Some(adj) => control.with_merrill_adjustments(adj),
         None => control,
     };
     let reader = open(path, control)?;
@@ -101,9 +102,9 @@ pub fn render(
             i32::from((*reader.raw).header.version < 0x40000),
             ptr::null_mut(),
             sys::ProcessingOptions {
-                color_mode: Some(merrill.map_or(sys::ColorMode::AsShot, |s| s.color_mode)),
-                spp_denoise: merrill.is_some(),
-                rgb_chroma_lut: Some(merrill.is_none()),
+                color_mode,
+                spp_denoise,
+                rgb_chroma_lut: Some(rgb_chroma_lut),
                 ..Default::default()
             },
             control,
@@ -114,7 +115,7 @@ pub fn render(
         || image.columns == 0
         || image.rows == 0
         || image.data.is_null()
-        || u64::from(image.columns) * u64::from(image.rows) > 128_000_000
+        || u64::from(image.columns) * u64::from(image.rows) > crate::MAX_SOURCE_PIXELS
         || u64::from(image.row_stride) < u64::from(image.columns) * 3
     {
         return Err(sys::Error::InvalidData("invalid native X3F dimensions"));
@@ -136,38 +137,97 @@ pub fn render(
     Ok((pixels, image.columns, image.rows))
 }
 
-pub fn read_capture_iso(path: &Path, cancel: &AtomicBool) -> Result<Option<f64>, sys::Error> {
+pub fn render(
+    path: &Path,
+    merrill: Option<&MerrillSettings>,
+    cancel: &AtomicBool,
+) -> Result<(Vec<f32>, u32, u32), sys::Error> {
+    if let Some(settings) = merrill {
+        match render_attempt(
+            path,
+            Some(settings.color_mode),
+            true,
+            false,
+            Some(&settings.adjustments),
+            cancel,
+        ) {
+            Err(sys::Error::InvalidData(_)) => {
+                // Fall back to the native Merrill color-mode renderer when SPP denoise
+                // does not admit FPN/denoise-bypass or non-HI resolutions, then to universal
+                // CAMF sRGB if a color-mode table is unavailable.
+                match render_attempt(path, Some(settings.color_mode), false, true, None, cancel) {
+                    Err(sys::Error::InvalidData(_)) => {
+                        render_attempt(path, None, false, true, None, cancel)
+                    }
+                    other => other,
+                }
+            }
+            other => other,
+        }
+    } else {
+        match render_attempt(path, Some(sys::ColorMode::AsShot), false, true, None, cancel) {
+            Err(sys::Error::InvalidData(_)) => render_attempt(path, None, false, true, None, cancel),
+            other => other,
+        }
+    }
+}
+
+unsafe fn has_camf_prop_list(raw: *mut sys::x3f_t, key: &std::ffi::CStr) -> bool {
+    let mut names: *mut *mut std::ffi::c_char = ptr::null_mut();
+    let mut values: *mut *mut std::ffi::c_char = ptr::null_mut();
+    let mut num: libc::c_uint = 0;
+    unsafe {
+        sys::x3f_get_camf_property_list(
+            raw,
+            key.as_ptr().cast_mut(),
+            &mut names,
+            &mut values,
+            &mut num,
+        ) != 0
+    }
+}
+
+pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f64>, bool), sys::Error> {
     let control = Control::new(cancel);
     let reader = open(path, control)?;
+    let mut iso = None;
+    let mut is_true_engine = false;
     unsafe {
         let camf = sys::x3f_get_camf(reader.raw);
         if !camf.is_null() {
             sys::load_data(reader.raw, camf, control)?;
+            let has_cc = has_camf_prop_list(reader.raw, c"WhiteBalanceColorCorrections")
+                || has_camf_prop_list(reader.raw, c"DP1_WhiteBalanceColorCorrections");
+            let has_gains = has_camf_prop_list(reader.raw, c"WhiteBalanceGains")
+                || has_camf_prop_list(reader.raw, c"DP1_WhiteBalanceGains");
+            is_true_engine = has_cc && has_gains;
             let mut capture = 0.0_f64;
             if sys::x3f_get_camf_float(reader.raw, c"CaptureISO".as_ptr().cast_mut(), &mut capture)
                 != 0
                 && capture.is_finite()
                 && capture > 0.0
             {
-                return Ok(Some(capture));
+                iso = Some(capture);
             }
         }
-        let prop = sys::x3f_get_prop(reader.raw);
-        if !prop.is_null() {
-            sys::load_data(reader.raw, prop, control)?;
-            let mut value = ptr::null_mut();
-            if sys::x3f_get_prop_entry(reader.raw, c"ISO".as_ptr().cast_mut(), &mut value) != 0
-                && !value.is_null()
-            {
-                if let Ok(text) = std::ffi::CStr::from_ptr(value).to_str() {
-                    if let Ok(parsed) = text.trim().parse::<f64>() {
-                        if parsed.is_finite() && parsed > 0.0 {
-                            return Ok(Some(parsed));
+        if iso.is_none() {
+            let prop = sys::x3f_get_prop(reader.raw);
+            if !prop.is_null() {
+                sys::load_data(reader.raw, prop, control)?;
+                let mut value = ptr::null_mut();
+                if sys::x3f_get_prop_entry(reader.raw, c"ISO".as_ptr().cast_mut(), &mut value) != 0
+                    && !value.is_null()
+                {
+                    if let Ok(text) = std::ffi::CStr::from_ptr(value).to_str() {
+                        if let Ok(parsed) = text.trim().parse::<f64>() {
+                            if parsed.is_finite() && parsed > 0.0 {
+                                iso = Some(parsed);
+                            }
                         }
                     }
                 }
             }
         }
     }
-    Ok(None)
+    Ok((iso, is_true_engine))
 }

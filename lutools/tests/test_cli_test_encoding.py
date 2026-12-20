@@ -1,4 +1,3 @@
-"""The Agent test clients must decode protocol JSON independently of locale."""
 import importlib.util
 from pathlib import Path
 import subprocess

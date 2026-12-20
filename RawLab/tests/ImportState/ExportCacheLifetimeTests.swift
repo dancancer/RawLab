@@ -24,7 +24,6 @@ enum ExportCacheLifetimeTests {
         var outputURL: URL?
         defer { if let outputURL { try? FileManager.default.removeItem(at: outputURL) } }
 
-        /* 只暂停导出队列，让真实导入先发布 B，再允许旧导出首次读取 A。 */
         queue.suspend()
         var suspended = true
         defer { if suspended { queue.resume() } }

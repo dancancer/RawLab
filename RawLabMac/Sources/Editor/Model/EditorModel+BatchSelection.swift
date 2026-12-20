@@ -8,7 +8,7 @@ extension EditorModel {
         var errors = [String]()
         for url in urls {
             do {
-                guard DirectoryContents.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                guard DirectoryContents.isSupportedPhotoURL(url) else {
                     throw RenderError.failed(L10n.text("不是支持的图像文件"))
                 }
                 let input = file.flatMap { (try? MacBatchExportItem.resourceKey($0)) == (try? MacBatchExportItem.resourceKey(url)) ? $0 : nil } ?? url
@@ -43,7 +43,6 @@ extension EditorModel {
         return dirty || hasPendingEditCommits || geometryDraft != nil || scheduler.interacting || ParameterValueField.hasPendingInputs
     }
 
-    // 所有窗口共享同一个 EditorModel；集合导航也经过该编辑器的草稿与保存守卫。
     func editCollectionPhoto(_ id: String, completion: @escaping () -> Void = {}) {
         guard !exporting, let photo = batchSelectionPhotos[id] else { return }
         if let failure = collectionFailure(id) { collectionError = failure.localizedDescription; return }
@@ -138,11 +137,27 @@ extension EditorModel {
         pendingAdjustmentHistory = nil; adjustmentSheetInCollection = true; adjustmentSheet = .synchronize
     }
 
+    func collectionEstimateInputs(skipping: Set<String>) -> [(url: URL, settings: Adjustments?)] {
+        batchSelection.targets().compactMap { id -> (url: URL, settings: Adjustments?)? in
+            guard !skipping.contains(id), let photo = batchSelectionPhotos[id] else { return nil }
+            let resolvedSettings: Adjustments?
+            if file == photo.url {
+                resolvedSettings = settings
+            } else {
+                resolvedSettings = try? editStore?.readState(for: photo.url).state?.settings
+            }
+            return (url: photo.url, settings: resolvedSettings)
+        }
+    }
+
     private func collectionExportPreparation(skipping: Set<String>, format: ExportFormat, longEdge: Int?,
                                              directory: URL, adaptiveJPEG: Bool = false,
                                              outputSharpening: OutputSharpening = .off,
                                              tiffCompression: TiffCompression = .deflate,
-                                             exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportPreparation {
+                                             exportColorSpace: ExportColorSpace = .sRGB,
+                                             jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                                             includeLocation: Bool = false,
+                                             includeSerialNumbers: Bool = false) throws -> MacCollectionExportPreparation {
         _ = editStore?.flushPendingCommits()
         let session = try requireAdjustmentSession()
         let selection = batchSelection.targets()
@@ -151,6 +166,8 @@ extension EditorModel {
             activeRevision: editRevision, activeAIBusy: aiState.isRunning, store: editStore!, films: films,
             skipped: skipping, format: format, longEdge: longEdge, outputSharpening: outputSharpening,
             tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+            jpegQuality: jpegQuality,
+            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
             directory: directory, adaptiveJPEG: adaptiveJPEG,
             probeHDRSource: probeHDRSource, editGeneration: session.editGeneration(for:))
     }
@@ -159,10 +176,15 @@ extension EditorModel {
                                  directory: URL, adaptiveJPEG: Bool = false,
                                  outputSharpening: OutputSharpening = .off,
                                  tiffCompression: TiffCompression = .deflate,
-                                 exportColorSpace: ExportColorSpace = .sRGB) throws -> MacCollectionExportReview {
+                                 exportColorSpace: ExportColorSpace = .sRGB,
+                                 jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                                 includeLocation: Bool = false,
+                                 includeSerialNumbers: Bool = false) throws -> MacCollectionExportReview {
         try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                         adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
-                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace).prepare()
+                                        tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                        jpegQuality: jpegQuality,
+                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers).prepare()
     }
 
     func cancelCollectionExportPreparation() {
@@ -174,6 +196,9 @@ extension EditorModel {
                                outputSharpening: OutputSharpening = .off,
                                tiffCompression: TiffCompression = .deflate,
                                exportColorSpace: ExportColorSpace = .sRGB,
+                               jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                               includeLocation: Bool = false,
+                               includeSerialNumbers: Bool = false,
                                observeFreezeStage: ((String, Bool) -> Void)? = nil,
                                completed: @escaping (UUID) -> Void = { _ in }) {
         guard !collectionExportPreparing, !exporting else { return }
@@ -182,7 +207,9 @@ extension EditorModel {
             _ = editStore?.flushPendingCommits()
             let input = try collectionExportPreparation(skipping: skipping, format: format, longEdge: longEdge, directory: directory,
                                                        adaptiveJPEG: adaptiveJPEG, outputSharpening: outputSharpening,
-                                                       tiffCompression: tiffCompression, exportColorSpace: exportColorSpace)
+                                                       tiffCompression: tiffCompression, exportColorSpace: exportColorSpace,
+                                                       jpegQuality: jpegQuality,
+                                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
             let generation = collectionExportGeneration, source = sourceRevision, revision = editRevision
             let prepare = prepareCollectionExportOperation
             let session = try requireAdjustmentSession(), journal = batchJournal
@@ -190,14 +217,13 @@ extension EditorModel {
             collectionExportQueue.async { [weak self] in
                 let result: Result<(MacCollectionExportReview, MacFrozenCollectionExport?), Error> = Result { try prepare(input) }.flatMap { review in
                     guard review.ready else { return .success((review, nil)) }
-                    // 冻结（前后双遍全集重验 + 每目标 look 副本拷贝）留在后台队列，主线程只接收结果。
                     return Result { try MacCollectionExportFreeze(session: session, drafts: input.drafts,
                         activeFile: input.activeFile, activeRevision: input.activeRevision, journal: journal,
                         observeStage: observeFreezeStage).freeze(review) }.map { (review, Optional($0)) }
                 }
                 DispatchQueue.main.async {
                     guard let self, self.collectionExportGeneration == generation else {
-                        Self.releaseFrozenLooks(result)   // 取消后的迟到冻结不 attach，look 副本当场释放，日志保持未写。
+                        Self.releaseFrozenLooks(result)
                         return
                     }
                     self.collectionExportPreparing = false
@@ -214,11 +240,10 @@ extension EditorModel {
                         self.collectionExportReview = nil
                         self.collectionExportError = self.adjustmentErrorMessage(error)
                     case .success((let review, nil)):
-                        self.collectionExportReview = review   // 未就绪：只呈现确认表，不冻结。
+                        self.collectionExportReview = review
                     case .success((let review, let frozen?)):
                         self.collectionExportReview = review
                         do {
-                            // 与 UI 状态原子的复核保留在主线程：会话代次、实时草稿与批次占用随 attach 一次判定。
                             guard review.snapshots.allSatisfy({ !self.collectionHasDraft($0.photo.id)
                                     && session.editGeneration(for: $0.photo.url) == $0.editGeneration }) else { throw AdjustmentCommitError.expired }
                             guard !self.collectionExportBlockedByTask else {
@@ -252,8 +277,6 @@ extension EditorModel {
             batch.job.succeededCount != batch.job.selectedCount
     }
 
-    // 主线程同步冻结（模型测试与直接调用方使用）：与异步路径共用冻结核心，语义一致——
-    // 前后双遍全集重验、look 副本拷贝、日志落盘、隔离提示、上一任务释放与 attach。
     func freezeCollectionExport(_ review: MacCollectionExportReview) throws -> MacBatchExportJob {
         _ = editStore?.flushPendingCommits()
         guard review.ready, !exporting, batchSelection.targets() == review.selection else { throw AdjustmentCommitError.expired }
@@ -267,7 +290,6 @@ extension EditorModel {
         return try attachFrozenCollectionExport(frozen, snapshots: review.snapshots)
     }
 
-    // 日志落盘、隔离提示、上一任务释放与 attach 在主线程一次完成，与 UI 切换保持原子。
     private func attachFrozenCollectionExport(_ frozen: MacFrozenCollectionExport,
                                               snapshots: [MacCollectionExportReview.Snapshot] = []) throws -> MacBatchExportJob {
         do {

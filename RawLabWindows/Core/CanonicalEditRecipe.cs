@@ -121,8 +121,6 @@ internal static class CanonicalEditRecipe
             }
         }
 
-        // Preserve Stage 1-4 (Exposure, WhiteBalance, Calibration, Highlights, Shadows, Defringe/Lens,
-        // SpotHeal, Geometry, Denoise) while stripping Look/LUT and Stage 5+ tone/color/effects/masks.
         var renderedCalibration = settings.RenderCalibration;
         snap = snap with
         {
@@ -136,7 +134,6 @@ internal static class CanonicalEditRecipe
             ColorGrading = null,
             Effects = null,
             FilmOptics = null,
-            // film_emulsion 是 Stage 4 之后的 Hook 2；optical_diffusion 是 Stage 4 之前的 Hook 1，探针要保留。
             FilmEmulsion = null,
             Curve = null,
             ToneControls = null,
@@ -263,6 +260,7 @@ internal static class CanonicalEditRecipe
         var opticalDiffusionElement = ParseEnabledAnalogJson(settings.OpticalDiffusionJson);
         var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
         var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
+        var hasNegativeScan = filmEmulsionElement.HasValue && FilmEmulsionSettings.FromJson(filmEmulsionElement).UsesNegativeScan;
 
         var resolvedOutputFormat = outputFormat ?? (outputPath != null ? ExportFormatExtensions.FromPath(outputPath) : null);
         var outputFormatWire = resolvedOutputFormat switch
@@ -307,7 +305,7 @@ internal static class CanonicalEditRecipe
                 LookTable: activeInputProfile.LookTable,
                 ToneCurve: activeInputProfile.ToneCurve);
         var payload = new Payload(
-            SchemaVersion: hasInputProfile ? 25 : hasV24OutputOptions ? 24 : rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (hasInputProfile ? "legacy" : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy")),
             RawDetail: rawDetailOff ? "off" : null,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),

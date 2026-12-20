@@ -9,7 +9,6 @@ import org.junit.Test
 
 class EditorAdjustmentRulesTest {
     private val rules = EditorAdjustmentRules
-    // IDs are read from the packaged catalog instead of maintaining a second recipe list.
     private val recipeId = java.io.File("../../Shared/master-recipes.json").readText()
         .let { Regex("\\\"id\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").find(it)!!.groupValues[1] }
     private fun context(input: PhotoInputKind = PhotoInputKind.RAW, shot: AsShotWhiteBalance? = null) =

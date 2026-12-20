@@ -28,7 +28,6 @@ inline ColorConverter::Matrix3x3 photoLUTInputMatrix(LUTTransfer transfer) {
     if (transfer != LUTTransfer::FLog2C) {
         return ColorConverter::getConversionMatrix(ColorSpace::sRGB, ColorSpace::FujiFilm_FGamut);
     }
-    // 由原厂 F-Log2C Data Sheet v1.0 的原色和 D65 白点推导，不是 F-Gamut 矩阵。
     const ColorConverter::Matrix3x3 fgamutCToXYZ = {{
         {{0.78927497f, 0.02004023f, 0.14114073f}},
         {{0.28500701f, 0.74194570f, -0.02695271f}},
@@ -53,7 +52,6 @@ inline void encodePhotoLUTInput(ImageData& image, LUTTransfer transfer) {
 
 inline void renderPhotoLUTOutput(ImageData& image, LUTTransfer transfer) {
     if (transfer == LUTTransfer::Display) return;
-    // 合同已要求输出 BT.709/D65；Log 解码后可直接使用线性 sRGB 显示转换。
     const size_t count = image.pixels.size();
 #ifdef _OPENMP
 #pragma omp parallel for if (count >= (1u << 16))
@@ -65,4 +63,4 @@ inline void renderPhotoLUTOutput(ImageData& image, LUTTransfer transfer) {
     }
 }
 
-} // namespace sony2fuji
+}

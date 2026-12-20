@@ -1,7 +1,3 @@
-"""Regenerate the synthetic Bayer fixture; requires numpy and tifffile.
-
-This generated image has no photographic source or camera-calibration meaning.
-"""
 import sys
 from pathlib import Path
 

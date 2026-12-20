@@ -47,7 +47,7 @@ class AnalogSettingsTest {
     @Test
     fun lookDraftProjectsOpticalDiffusionAndFilmEmulsion() {
         val original = EditSettings()
-        val diffJson = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Quarter").toJson()
+        val diffJson = OpticalDiffusionSettings(enabled = true, family = "Shadow-Retaining Mist", preset = "Light 1/4").toJson()
         val filmJson = FilmEmulsionSettings(enabled = true, stock = "Portra 160", format = "120").toJson()
         val draftValue = original.copy(opticalDiffusionJson = diffJson, filmEmulsionJson = filmJson)
         val projected = AdjustmentGroup.LOOK.project(draftValue, original, original)
@@ -78,34 +78,6 @@ class AnalogSettingsTest {
     }
 
     @Test
-    fun freemiumExportEntitlementDetectsFreeVsPro() {
-        val catalog = AnalogCatalog(
-            diffusion = listOf(
-                AnalogDiffusionCatalogItem("Black Pro-Mist", "Quarter", 3, "free"),
-                AnalogDiffusionCatalogItem("Glimmer Glass", "One", 3, "pro"),
-            ),
-            stocks = listOf(
-                AnalogStockCatalogItem("Portra 160", "kodak", "auto", false, false, 160.0, 1.0, "free"),
-                AnalogStockCatalogItem("500T", "kodak", "auto", false, false, 500.0, 1.2, "pro"),
-            ),
-            prints = listOf("vv83_v3_std"),
-            formats = listOf("35mm", "120"),
-        )
-        val freeDiff = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Quarter")
-        val freeFilm = FilmEmulsionSettings(enabled = true, stock = "Portra 160")
-        assertFalse(AnalogBridge.requiresProLicenseForExport(freeDiff, freeFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val proFilm = FilmEmulsionSettings(enabled = true, stock = "500T")
-        assertTrue(AnalogBridge.requiresProLicenseForExport(freeDiff, proFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val proLabFilm = freeFilm.copy(lab = AnalogLabSettings(vibrance = 0.25))
-        assertTrue(AnalogBridge.requiresProLicenseForExport(freeDiff, proLabFilm, catalog, AnalogLicenseStatus.UNLICENSED))
-
-        val licensed = AnalogLicenseStatus(true, "pro", "dev", 2, 1000L, null, "ok")
-        assertFalse(AnalogBridge.requiresProLicenseForExport(freeDiff, proFilm, catalog, licensed))
-    }
-
-    @Test
     fun defaultStateToggleNormalizesToNullAndPreservesUnknownFields() {
         val diffEnabledJson = OpticalDiffusionSettings(enabled = true).toNormalizedJson(null)
         assertTrue(diffEnabledJson != null)
@@ -119,7 +91,6 @@ class AnalogSettingsTest {
         assertTrue(filmToggledOff.isDefault(filmEnabledJson))
         assertNull(filmToggledOff.toNormalizedJson(filmEnabledJson))
 
-        // Unknown future fields must prevent collapsing to null so cross-version edits stay lossless.
         val futureDiff = """{"enabled":false,"future_diff_flag":true}"""
         val parsedFutureDiff = OpticalDiffusionSettings.fromJson(futureDiff)
         assertFalse(parsedFutureDiff.isDefault(futureDiff))
@@ -149,8 +120,8 @@ class AnalogSettingsTest {
     fun analogCopyPastePresetRoundTripSummaryAndValidation() {
         val diff = OpticalDiffusionSettings(
             enabled = true,
-            family = "Black Pro-Mist",
-            preset = "Quarter",
+            family = "Shadow-Retaining Mist",
+            preset = "Light 1/4",
             intensity = 1.25,
             focalMm = 50.0,
             edgeMode = "repeated",
@@ -184,7 +155,7 @@ class AnalogSettingsTest {
         assertEquals(film, FilmEmulsionSettings.fromJson(applied.filmEmulsionJson))
 
         val summary = AdjustmentSummary(decoded, java.util.Locale.SIMPLIFIED_CHINESE)
-        assertEquals("Black Pro-Mist · Quarter · 125%", summary.valueText(AdjustmentField.OPTICAL_DIFFUSION))
+        assertEquals("Shadow-Retaining Mist · Light 1/4 · 125%", summary.valueText(AdjustmentField.OPTICAL_DIFFUSION))
         assertEquals("Portra 400 · 35mm · 85%", summary.valueText(AdjustmentField.FILM_EMULSION))
 
         val clearPayload = AdjustmentPayload(
@@ -239,7 +210,6 @@ class AnalogSettingsTest {
         assertEquals("Portra 400", appliedFilm.stock)
         assertFalse(appliedFilm.grain.enabled)
 
-        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
         val disabledPayload = AdjustmentPayload(
             source,
             mapOf(
@@ -300,7 +270,7 @@ class AnalogSettingsTest {
         val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE) + AdjustmentField.ANALOG),
             analogEdits.copy(exposure = 0.5f), withEngine)
         val target = EditSettings(
-            opticalDiffusionJson = OpticalDiffusionSettings(enabled = true, family = "Black Pro-Mist", preset = "Half").toJson(),
+            opticalDiffusionJson = OpticalDiffusionSettings(enabled = true, family = "Shadow-Retaining Mist", preset = "Medium 1/2").toJson(),
             filmEmulsionJson = null,
         )
         val result = AdjustmentTransfer.prepare(payload, target, AdjustmentTransferContext("dst.ARW", true, analogAvailable = false))
@@ -324,14 +294,12 @@ class AnalogSettingsTest {
     @Test
     fun looksGroupDotIgnoresAnalogWithoutEngine() {
         val scope = EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)
-        // enabled=false 但参数非默认，也不能让“外观”亮起。
         val dormant = EditSettings(opticalDiffusionJson = OpticalDiffusionSettings(enabled = false, intensity = 1.7).toJson())
         fun ctx(available: Boolean) = EditorResetContext(PhotoInputKind.RAW, EditSettings(), analogAvailable = available)
         assertFalse(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(false)))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, analogEdits, ctx(false)))
         assertFalse(EditorAdjustmentRules.isModified(scope, dormant, ctx(false)))
         assertTrue(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(true)))
-        // 其他外观参数仍然生效，且复位不改动已存的 Analog 数据。
         val mixed = analogEdits.copy(strength = 0.5f)
         assertTrue(EditorAdjustmentRules.isModified(scope, mixed, ctx(false)))
         val ready = EditorAdjustmentRules.prepareReset(scope, mixed, ctx(false)) as EditorResetResult.Ready
@@ -360,5 +328,42 @@ class AnalogSettingsTest {
             AdjustmentTransfer.prepare(onlyAnalog, EditSettings(), AdjustmentTransferContext("dst.ARW", isRaw = true, analogAvailable = false))
         }.exceptionOrNull() as? AdjustmentTransferException
         assertEquals(AdjustmentFailure.EMPTY_SCOPE, error?.reason)
+    }
+
+    @Test
+    fun legacyDiffusionAliasesLoadAndOmittedFieldsUseDescriptiveDefaults() {
+        val defaults = OpticalDiffusionSettings()
+        assertEquals("Shadow-Retaining Mist", defaults.family)
+        assertEquals("Light 1/4", defaults.preset)
+
+        val omittedPayload = AdjustmentPayload(
+            AdjustmentSource("omitted.ARW", isRaw = true, processingVersion = 3),
+            mapOf(AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true)))),
+        )
+        assertEquals(
+            "Shadow-Retaining Mist · Light 1/4 · 100%",
+            AdjustmentSummary(omittedPayload, java.util.Locale.SIMPLIFIED_CHINESE).valueText(AdjustmentField.OPTICAL_DIFFUSION),
+        )
+
+        val legacyRaw = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val legacy = OpticalDiffusionSettings.fromJson(legacyRaw)
+        assertEquals("Black Pro-Mist", legacy.family)
+        assertEquals("Quarter", legacy.preset)
+        assertFalse(legacy.isDefault(legacyRaw))
+    }
+
+    @Test
+    fun negativeScanEightPresetsAndCustomFallback() {
+        assertEquals(8, AnalogNegativeScanPreset.entries.size)
+        for (preset in AnalogNegativeScanPreset.entries) {
+            assertEquals(preset, AnalogNegativeScanPreset.matching(preset.settings))
+            assertEquals(preset.id, AnalogNegativeScanPreset.selectionId(preset.settings))
+        }
+        val within = AnalogNegativeScanPreset.EXPOSURE_PLUS_07.settings.copy(exposureEv = 0.7 + 5e-5)
+        assertEquals(AnalogNegativeScanPreset.EXPOSURE_PLUS_07, AnalogNegativeScanPreset.matching(within))
+
+        val custom = AnalogNegativeScanPreset.EXPOSURE_PLUS_07.settings.copy(exposureEv = 0.7 + 2e-4)
+        assertNull(AnalogNegativeScanPreset.matching(custom))
+        assertEquals(AnalogNegativeScanPreset.CUSTOM_ID, AnalogNegativeScanPreset.selectionId(custom))
     }
 }

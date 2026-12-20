@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "protocol": "jsonrpc-2.0",
+  "ipc_protocol_version": 1,
+  "recipe_schema_version": 25,
+  "max_frame_bytes": 16777216,
+  "modes": {
+    "batch": {
+      "transport": "direct_sqlite_wal",
+      "ui_lock_required": false,
+      "allowed_source_kinds": ["agent_mcp", "agent_cli"],
+      "auto_snapshot_policy": "one_pre_apply_per_mutation"
+    },
+    "window_takeover": {
+      "transport": "local_ipc_jsonrpc",
+      "ui_lock_required": true,
+      "allowed_source_kinds": ["agent_assistant", "agent_cli", "agent_mcp"],
+      "auto_snapshot_policy": "one_pre_session_baseline_per_session",
+      "first_takeover_modal_required": true,
+      "modal_timeout_seconds": 60
+    }
+  },
+  "transports": {
+    "macos": {
+      "kind": "unix_domain_socket",
+      "framing": "ndjson",
+      "directory_mode_octal": "0700",
+      "file_mode_octal": "0600",
+      "default_dir": "~/Library/Application Support/RawLab/Agent",
+      "env_override": "RAWLAB_AGENT_IPC_DIR",
+      "window_file_pattern": "window-<window_id>.json",
+      "active_file": "active.json",
+      "socket_pattern": "rawlab-agent-v1-<pid>-<window_id>.sock"
+    },
+    "windows": {
+      "kind": "named_pipe",
+      "framing": "ndjson",
+      "security": "current_user_sid_dacl_only",
+      "first_pipe_instance_flag": true,
+      "default_dir": "%LOCALAPPDATA%\\RawLab\\Agent",
+      "env_override": "RAWLAB_AGENT_IPC_DIR",
+      "window_file_pattern": "window-<window_id>.json",
+      "active_file": "active.json",
+      "pipe_pattern": "\\\\.\\pipe\\RawLab-Agent-v1-<pid>-<window_id>"
+    }
+  },
+  "discovery_schema": {
+    "required_keys": [
+      "version",
+      "pid",
+      "endpoint",
+      "token",
+      "window_id",
+      "active_photo_path",
+      "started_at_ms"
+    ],
+    "version": 1,
+    "min_token_length": 32,
+    "liveness": {
+      "verify_pid_alive": true,
+      "verify_endpoint_connectable": true,
+      "unlink_stale_on_discovery": true
+    },
+    "disambiguation": {
+      "explicit_window_id_flag": "--window-id",
+      "fallback_pointer": "active.json",
+      "multiple_windows_without_pointer_error": "ambiguous_window"
+    }
+  },
+  "authorization": {
+    "outcomes": {
+      "allow": {
+        "issues_session_id": true,
+        "locks_controls": true
+      },
+      "deny": {
+        "error_name": "user_revoked",
+        "jsonrpc_code": -32010
+      },
+      "timeout": {
+        "error_name": "user_revoked",
+        "jsonrpc_code": -32010
+      },
+      "stop_button": {
+        "error_name": "user_revoked",
+        "jsonrpc_code": -32010
+      }
+    },
+    "error_codes": {
+      "invalid_params": -32602,
+      "method_not_found": -32601,
+      "ambiguous_window": -32004,
+      "window_not_found": -32004,
+      "user_revoked": -32010,
+      "permission_denied": -32011,
+      "unsupported": -32012,
+      "jump_confirmation_required": -32013,
+      "user_declined_jump": -32014,
+      "busy": -32015
+    }
+  },
+  "ui_controls_during_takeover": {
+    "locked": [
+      "adjustment_sliders",
+      "tone_curves",
+      "color_grading_wheels",
+      "point_and_selective_color",
+      "analog_film_and_optics",
+      "local_masks_inspector",
+      "crop_and_geometry",
+      "preset_apply_and_save",
+      "snapshot_apply_and_delete",
+      "export_panel",
+      "active_photo_switch"
+    ],
+    "retained": [
+      "viewport_pan_and_zoom",
+      "before_after_ab_toggle",
+      "scopes_histogram_parade_vectorscope",
+      "stop_revoke_agent_button"
+    ]
+  },
+  "methods": {
+    "capabilities": {
+      "mutates_state": false,
+      "requires_session_lock": false
+    },
+    "get_state": {
+      "mutates_state": false,
+      "requires_session_lock": false
+    },
+    "apply_edits": {
+      "mutates_state": true,
+      "requires_session_lock": true,
+      "provenance_required": true
+    },
+    "render_preview": {
+      "mutates_state": false,
+      "requires_session_lock": false,
+      "zero_write": true
+    },
+    "get_scopes": {
+      "mutates_state": false,
+      "requires_session_lock": false
+    },
+    "release": {
+      "mutates_state": false,
+      "requires_session_lock": false
+    },
+    "stop": {
+      "mutates_state": false,
+      "requires_session_lock": false
+    }
+  },
+  "provenance_contract": {
+    "source_kinds": ["user", "agent_mcp", "agent_cli", "agent_assistant"],
+    "max_source_note_codepoints": 512,
+    "require_valid_utf8": true,
+    "disallow_nul_byte": true
+  },
+  "sample_messages": {
+    "discovery_macos": {
+      "version": 1,
+      "pid": 48210,
+      "endpoint": "~/Library/Application Support/RawLab/Agent/rawlab-agent-v1-48210-win-01.sock",
+      "token": "0123456789abcdef0123456789abcdef0123456789abcdef",
+      "window_id": "win-01",
+      "active_photo_path": "/Pictures/RawLab/DSC01042.ARW",
+      "started_at_ms": 1765800000000
+    },
+    "apply_edits_request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "apply_edits",
+      "params": {
+        "session_id": "takeover-win-01-a1",
+        "mode": "diff",
+        "units": "ui",
+        "changes": {
+          "light.exposure": 1.1,
+          "light.shadows": 28.0
+        },
+        "confirm_large_jump": false,
+        "provenance": {
+          "source_kind": "agent_assistant",
+          "source_note": "Lift shadows on backlit portrait",
+          "source_timestamp_ms": 1765800001200
+        },
+        "undo_group_label": "Agent: Lift shadows on backlit portrait"
+      }
+    },
+    "user_revoked_error": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "error": {
+        "code": -32010,
+        "message": "Agent takeover was denied or stopped by the user",
+        "data": {
+          "reason": "user_revoked",
+          "window_id": "win-01"
+        }
+      }
+    }
+  }
+}

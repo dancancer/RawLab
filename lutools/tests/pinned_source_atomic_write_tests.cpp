@@ -1,7 +1,7 @@
-#include "core/atomic_output_transaction.h"
-#include "core/output_file_mode.h"
-#include "core/pinned_source_file.h"
-#include "core/processing_cancellation.h"
+#include "base/atomic_output_transaction.h"
+#include "base/output_file_mode.h"
+#include "base/pinned_source_file.h"
+#include "base/processing_cancellation.h"
 #include "nlohmann/json.hpp"
 #include "test_harness.h"
 
@@ -106,7 +106,6 @@ int countStagingFiles(const fs::path& dir, const std::string& prefix) {
     return count;
 }
 
-// Global state for fn-ptr sony2fuji::sourceReadTestHook (WF-MUT-1).
 fs::path gHookSwapFrom;
 fs::path gHookSwapTo;
 bool gHookFired = false;
@@ -122,7 +121,6 @@ void testPinnedSourceTamperClamping() {
     TempDir dir("rawlab_pinned_src");
     const std::vector<uint8_t> payload(64 * 1024, 0x5A);
 
-    // 1. Atomic rename swap of an identical-size/content file during sourceReadTestHook (WF-MUT-1).
     {
         const fs::path source = dir.path / "source.bin";
         const fs::path staged = dir.path / "staged.bin";
@@ -152,7 +150,6 @@ void testPinnedSourceTamperClamping() {
             "rejected pinAndRead must abort before hashing");
     }
 
-    // 2. In-place modification during read via onReadChunkTestHook.
     {
         const fs::path source = dir.path / "inplace-during-read.bin";
         writeBytes(source, payload);
@@ -176,7 +173,6 @@ void testPinnedSourceTamperClamping() {
             "pinAndRead must detect in-place modification during read even with restored mtime");
     }
 
-    // 3. Single-pass hash invariant, expectedSha256 mismatch, and verifyUnchanged tamper detection.
     {
         const fs::path source = dir.path / "valid.bin";
         writeBytes(source, payload);
@@ -196,7 +192,6 @@ void testPinnedSourceTamperClamping() {
         RAWLAB_CHECK(sony2fuji::sourceHashPassCount() == 1,
             "verifyUnchanged does not re-hash the file");
 
-        // Matching expectedSha256 succeeds; mismatched expectedSha256 returns SourceChanged.
         std::array<uint8_t, 32> expected = pinned.sha256();
         opts.expectedSha256 = expected.data();
         PinnedSourceFile matched;
@@ -209,7 +204,6 @@ void testPinnedSourceTamperClamping() {
         RAWLAB_CHECK(PinnedSourceFile::pinAndRead(source, opts, mismatched, outMismatch) == SourcePinStatus::SourceChanged,
             "mismatched expectedSha256 returns SourceChanged");
 
-        // Replace file with identical size/content & restored mtime -> verifyUnchanged must return false.
         const auto mtime = fs::last_write_time(source);
         const fs::path replacement = dir.path / "replacement.bin";
         writeBytes(replacement, payload);
@@ -219,7 +213,6 @@ void testPinnedSourceTamperClamping() {
             "verifyUnchanged must reject atomic replacement even with identical size/bytes/mtime");
     }
 
-    // 4. pinIdentity does zero hashing and detects in-place overwrite with restored mtime.
     {
         const fs::path source = dir.path / "identity.bin";
         writeBytes(source, payload);
@@ -243,7 +236,6 @@ void testPinnedSourceTamperClamping() {
             "pinIdentity + verifyUnchanged detects in-place write with restored mtime (ctime/ChangeTime)");
     }
 
-    // 5. pinAndHash streams 1 MiB chunks with zero full-buffer alloc and matches pinAndRead SHA-256.
     {
         const fs::path source = dir.path / "hashed.bin";
         writeBytes(source, payload);
@@ -274,7 +266,6 @@ void testPinnedSourceTamperClamping() {
         RAWLAB_CHECK(PinnedSourceFile::pinAndHash(source, matchOpts, mismatched) == SourcePinStatus::SourceChanged,
             "pinAndHash rejects mismatched expectedSha256");
 
-        // Atomic swap during pinAndHash via sourceReadTestHook returns SourceChanged with 0 hash passes.
         const fs::path staged = dir.path / "hash-staged.bin";
         writeBytes(staged, payload);
         gHookSwapFrom = staged;
@@ -293,7 +284,6 @@ void testPinnedSourceTamperClamping() {
             "pinAndHash rejects atomic swap during read with 0 sourceHashPassCount");
     }
 
-    // 6. Symlink rejection vs allowed symlink and isSameFile.
     {
         const fs::path realFile = dir.path / "real.bin";
         writeText(realFile, "hello");
@@ -327,7 +317,6 @@ void testPinnedSourceTamperClamping() {
 void testAtomicOutputTransaction() {
     TempDir dir("rawlab_atomic_tx");
 
-    // 1. Foreign staging collision protection + 64-attempt exhaustion safety (WF-MUT-2).
     {
         const fs::path colDir = dir.path / "collision";
         fs::create_directories(colDir);
@@ -366,7 +355,6 @@ void testAtomicOutputTransaction() {
                 "AtomicOutputTransaction must never truncate or delete foreign staging files (WF-MUT-2)");
         }
 
-        // Exhaustion test: pre-plant all 64 next candidates; begin() fails without touching any of them.
         const std::string probe2 = sony2fuji::stagingSuffix();
         const uint64_t next2 = std::stoull(probe2.substr(probe2.find('-') + 1)) + 1;
         std::vector<fs::path> all64;
@@ -388,7 +376,6 @@ void testAtomicOutputTransaction() {
         }
     }
 
-    // 2. Symlink target rejection (when rejectSymlinkTarget=true) vs replacement (when false).
     {
         const fs::path symDir = dir.path / "symlink";
         fs::create_directories(symDir);
@@ -425,7 +412,6 @@ void testAtomicOutputTransaction() {
         }
     }
 
-    // 3. Pre-commit tamper rejection and ProcessingCancelled rollback (WF-MUT-3).
     {
         const fs::path preDir = dir.path / "precommit";
         fs::create_directories(preDir);
@@ -461,7 +447,6 @@ void testAtomicOutputTransaction() {
             "ProcessingCancelled during writeAll cleans up staging and preserves destination");
     }
 
-    // 4. Directory target & missing parent failure.
     {
         const fs::path blockDir = dir.path / "blocked-dir";
         fs::create_directories(blockDir);
@@ -486,7 +471,6 @@ void testAtomicOutputTransaction() {
             "missing parent with createParentDirs=false returns IoError without creating directories");
     }
 
-    // 5. openStdioWrite() & external owner handle/fd handoff + commit.
     {
         const fs::path ioDir = dir.path / "stdio_ext";
         fs::create_directories(ioDir);
@@ -533,7 +517,6 @@ void testAtomicOutputTransaction() {
         }
     }
 
-    // 6. Cross-platform Unicode/CJK UTF-8 paths + nlohmann::json serialization round-trip.
     {
         const fs::path unicodeDir = dir.path / fs::u8path("测试目录 UTF8");
         const fs::path unicodeTarget = unicodeDir / fs::u8path("输出文件 样片.dat");
@@ -560,7 +543,6 @@ void testAtomicOutputTransaction() {
     }
 
 #ifndef _WIN32
-    // 7. POSIX permission preservation (0640) and mid-write RLIMIT_FSIZE failure safety.
     {
         const fs::path posixDir = dir.path / "posix";
         fs::create_directories(posixDir);
@@ -579,7 +561,6 @@ void testAtomicOutputTransaction() {
         RAWLAB_CHECK(fileMode(permTarget) == 0640u && readText(permTarget) == replacement,
             "PreserveDestinationOrUmask retains 0640 mode");
 
-        // RLIMIT_FSIZE mid-write failure in forked child preserves existing target and leaks zero staging files.
         const fs::path rlimitTarget = posixDir / "rlimit.dat";
         writeText(rlimitTarget, "KEEP_BEFORE_RLIMIT");
         const pid_t child = ::fork();
@@ -618,7 +599,7 @@ void testAtomicOutputTransaction() {
 #endif
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     testPinnedSourceTamperClamping();

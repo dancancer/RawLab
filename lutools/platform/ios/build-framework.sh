@@ -8,10 +8,8 @@ SOURCES="${RAWLAB_IOS_SOURCE_CACHE:-$BASE/sources}"
 DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-18.0}"
 JOBS="${JOBS:-6}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
-# Forward optional cache overrides, for example a local extracted DNG SDK:
-#
-#   bash .../build-framework.sh \
-#     -DFETCHCONTENT_SOURCE_DIR_RAWLAB_DNG_SOURCE=/path/to/dng_sdk_1_7_1
+REQUIRE_EMBEDDED_METAL=OFF
+if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
 mkdir -p "$SOURCES" "$ROOT/build-ios"
 
 fetch() {
@@ -57,17 +55,15 @@ build_slice() {
         -DBUILD_SHARED_LIBS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_OPENMP=OFF
         -DENABLE_LCMS=OFF -DENABLE_JASPER=OFF
         -DSONY2FUJI_ENABLE_DNGSDK=ON
+        -DSONY2FUJI_REQUIRE_EMBEDDED_METAL="$REQUIRE_EMBEDDED_METAL"
         -DSONY2FUJI_LIBRAW_TARGET=raw_r
         -DSONY2FUJI_DNGSDK_TARGET=rawlab_dng_sdk)
-    # LibRaw and the Adobe DNG SDK are built by the shared core wrapper so the
-    # static decoder and its SDK support use the same target architecture.
     core="$BASE/core-$config"
     cmake -S "$ROOT" -B "$core" -GXcode "${common[@]}" "$@" \
         -DIOS=ON -DBUILD_SHARED_LIB=ON -DBUILD_CLI=OFF -DBUILD_TESTING=OFF \
         -DSONY2FUJI_ENABLE_X3F=ON -DRAWLAB_X3F_RUST_TARGET="$rust_target" \
         -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_BUILD_LENS_DEPS=ON \
         -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_GPU=ON \
-        -DRAWLAB_ANALOG_DIR="${RAWLAB_ANALOG_DIR:-}" \
         -DSONY2FUJI_BUILD_TIFF_DEPS=ON \
         -DSONY2FUJI_ENABLE_WAVELET_DENOISE=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_BUILD_DENOISE_DEPS=ON \
         -DFETCHCONTENT_SOURCE_DIR_RAWLAB_OPENCV_CONTRIB="$SOURCES/opencv_contrib-4.12.0" \
@@ -113,17 +109,13 @@ build_slice() {
     test -d "$core/licenses/dng-sdk"
     cp -R "$core/licenses/dng-sdk" "$framework/Licenses/"
     rm -rf "$framework/AnalogAssets"
-    if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-        mkdir -p "$framework/AnalogAssets"
-        cp "$RAWLAB_ANALOG_DIR/assets/diffusion_catalog.roptics" "$framework/AnalogAssets/"
-        cp "$RAWLAB_ANALOG_DIR/assets/film_pack_v3.rfilm" "$framework/AnalogAssets/"
-    fi
+    mkdir -p "$framework/AnalogAssets"
+    cp "$ROOT/../Shared/AnalogAssets/film_pack_v4.rfilm" \
+       "$ROOT/../Shared/AnalogAssets/diffusion_catalog.roptics" \
+       "$framework/AnalogAssets/"
 }
 
 SLICES=(iphoneos-arm64 iphonesimulator-arm64 iphonesimulator-x86_64)
-# Slices share only the verified sources above; each has its own build tree and Cargo target
-# directory. CMake's Xcode configure is mostly serial try_compile latency (~8 min per slice),
-# so RAWLAB_IOS_PARALLEL_SLICES=1 overlaps the slices; each slice still uses -j "$JOBS".
 if [ "${RAWLAB_IOS_PARALLEL_SLICES:-0}" = 1 ]; then
     logs="$ROOT/build-ios/slice-logs"
     rm -rf "$logs"
@@ -166,8 +158,7 @@ lipo -create \
 xcodebuild -create-xcframework \
     -framework "$BASE/core-iphoneos-arm64/output/sony2fuji.framework" \
     -framework "$stage/sony2fuji.framework" -output "$stage/sony2fuji.xcframework"
-RAWLAB_ANALOG_EXPECTED="$([ -n "${RAWLAB_ANALOG_DIR:-}" ] && echo 1 || echo 0)" \
-    bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
+RAWLAB_RELEASE="${RAWLAB_RELEASE:-0}" bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
 destination="$ROOT/build-ios/sony2fuji.xcframework"
 if [ -d "$destination" ]; then
     backup="$(mktemp -d "$ROOT/build-ios/previous.XXXXXX")"

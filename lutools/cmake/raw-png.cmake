@@ -19,8 +19,6 @@ FetchContent_Declare(rawlab_spng
     SOURCE_SUBDIR rawlab-no-upstream-build)
 FetchContent_MakeAvailable(rawlab_spng)
 
-# 以 OBJECT 目标内联编译单源 spng.c，静态归档 libsony2fuji_core.a 自动包含符号，
-# 避免 Apple/Android/Windows 手工链接脚本额外维护第三方静态库路径。
 add_library(rawlab_spng OBJECT "${rawlab_spng_SOURCE_DIR}/spng/spng.c")
 set_target_properties(rawlab_spng PROPERTIES
     C_STANDARD 99

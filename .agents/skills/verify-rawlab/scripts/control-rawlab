@@ -1,0 +1,823 @@
+#!/usr/bin/env python3
+"""Isolated control harness for driving RawLab user surfaces and capturing proof."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from typing import Any
+
+
+SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SEEDED_FIXTURES = (
+    "bayer-demosaic.dng",
+    "golden-raster.png",
+    "golden-flog2-look.cube",
+    "golden-srgb-look.cube",
+    "golden-dcp-look.rlook",
+)
+
+
+def _find_repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "AGENTS.md").is_file() and (parent / "lutools").is_dir():
+            return parent
+    raise SystemExit("Could not locate rawtools repository root from control-rawlab path. Run inside the repository.")
+
+
+def _validate_run_id(run_id: str) -> str:
+    if not SAFE_RUN_ID_RE.match(run_id):
+        raise SystemExit(
+            f"Invalid --run-id '{run_id}'. Pass 1-64 ASCII characters matching [A-Za-z0-9._-], starting alphanumeric."
+        )
+    return run_id
+
+
+def _paths_for_run(repo_root: Path, run_id: str) -> dict[str, Path]:
+    _validate_run_id(run_id)
+    base = repo_root / ".cache" / "tmp" / "verify-rawlab"
+    run_dir = base / "runs" / run_id
+    evidence_dir = base / "evidence" / run_id
+    return {
+        "base": base,
+        "run_dir": run_dir,
+        "session_file": run_dir / "session.json",
+        "data_dir": run_dir / "data",
+        "work_dir": run_dir / "work",
+        "fixtures_dir": run_dir / "work" / "fixtures",
+        "exports_dir": run_dir / "work" / "exports",
+        "evidence_dir": evidence_dir,
+    }
+
+
+def _emit_json(payload: dict[str, Any], exit_code: int = 0) -> None:
+    print(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True))
+    raise SystemExit(exit_code)
+
+
+def _git_rev(repo_root: Path) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_session(repo_root: Path, run_id: str) -> dict[str, Any]:
+    paths = _paths_for_run(repo_root, run_id)
+    session_file = paths["session_file"]
+    if not session_file.is_file():
+        _emit_json(
+            {
+                "ok": False,
+                "error": f"Run '{run_id}' is not initialized.",
+                "hint": f"Run `.agents/skills/verify-rawlab/scripts/control-rawlab launch --run-id {run_id}` first.",
+            },
+            exit_code=1,
+        )
+    return json.loads(session_file.read_text(encoding="utf-8"))
+
+
+def _expand_tokens(raw: str, session: dict[str, Any]) -> str:
+    replacements = {
+        "@FIXTURES": session["fixtures_dir"],
+        "@WORK": session["work_dir"],
+        "@EXPORTS": session["exports_dir"],
+        "@DATA": session["data_dir"],
+        "@EVIDENCE": session["evidence_dir"],
+        "@REPO": session["repo_root"],
+    }
+    out = raw
+    for token, target in replacements.items():
+        out = out.replace(token, target)
+    return out
+
+
+def _expand_obj(value: Any, session: dict[str, Any]) -> Any:
+    if isinstance(value, str):
+        return _expand_tokens(value, session)
+    if isinstance(value, list):
+        return [_expand_obj(item, session) for item in value]
+    if isinstance(value, dict):
+        return {k: _expand_obj(v, session) for k, v in value.items()}
+    return value
+
+
+def _snapshot_exports(exports_dir: Path) -> dict[str, tuple[int, int]]:
+    snap: dict[str, tuple[int, int]] = {}
+    if not exports_dir.is_dir():
+        return snap
+    for item in exports_dir.rglob("*"):
+        if item.is_file() and not item.name.startswith("."):
+            st = item.stat()
+            snap[str(item)] = (st.st_size, st.st_mtime_ns)
+    return snap
+
+
+def _collect_new_exports(
+    exports_dir: Path,
+    before: dict[str, tuple[int, int]],
+    evidence_target_dir: Path,
+) -> list[dict[str, Any]]:
+    captured: list[dict[str, Any]] = []
+    if not exports_dir.is_dir():
+        return captured
+    for item in sorted(exports_dir.rglob("*")):
+        if not item.is_file() or item.name.startswith("."):
+            continue
+        st = item.stat()
+        key = str(item)
+        if before.get(key) == (st.st_size, st.st_mtime_ns):
+            continue
+        evidence_target_dir.mkdir(parents=True, exist_ok=True)
+        rel = item.relative_to(exports_dir)
+        dest = evidence_target_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, dest)
+        captured.append(
+            {
+                "source_export": str(item),
+                "evidence_copy": str(dest),
+                "bytes": st.st_size,
+                "sha256": _sha256_file(dest),
+            }
+        )
+    return captured
+
+
+def _validate_artifact_stem(stem: str) -> str:
+    cleaned = stem.strip().strip("/")
+    if not cleaned or ".." in Path(cleaned).parts:
+        raise SystemExit(f"Invalid --artifact '{stem}'. Pass a relative stem like 'develop/raw-export'.")
+    return cleaned
+
+
+def cmd_launch(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    paths = _paths_for_run(repo_root, args.run_id)
+    if paths["session_file"].exists() and not args.force:
+        _emit_json(
+            {
+                "ok": False,
+                "error": f"Run '{args.run_id}' already exists at {paths['run_dir']}.",
+                "hint": "Choose a fresh --run-id, run `cleanup --run-id <id>` first, or pass `--force`.",
+            },
+            exit_code=1,
+        )
+    if paths["run_dir"].exists() and args.force:
+        shutil.rmtree(paths["run_dir"])
+
+    for key in ("data_dir", "work_dir", "fixtures_dir", "exports_dir", "evidence_dir"):
+        paths[key].mkdir(parents=True, exist_ok=True)
+    (paths["data_dir"] / "Edits").mkdir(exist_ok=True)
+    (paths["data_dir"] / "Presets").mkdir(exist_ok=True)
+
+    cli_path = Path(args.cli).resolve() if args.cli else (repo_root / "lutools" / "build-macos" / "sony2fuji")
+    if not cli_path.is_file():
+        build_dir = repo_root / "lutools" / "build-macos"
+        if not (build_dir / "CMakeCache.txt").is_file():
+            _emit_json(
+                {
+                    "ok": False,
+                    "error": f"CLI binary not found at {cli_path} and {build_dir} is not configured.",
+                    "hint": "Run `bash lutools/test.sh` or pass `--cli /path/to/sony2fuji`.",
+                },
+                exit_code=1,
+            )
+        build_proc = subprocess.run(
+            ["cmake", "--build", str(build_dir), "--target", "sony2fuji"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        if build_proc.returncode != 0 or not cli_path.is_file():
+            _emit_json(
+                {
+                    "ok": False,
+                    "error": "Failed to build sony2fuji target.",
+                    "stderr": build_proc.stderr[-2000:],
+                },
+                exit_code=1,
+            )
+
+    seeded: list[str] = []
+    src_fixtures = repo_root / "lutools" / "tests" / "fixtures"
+    for name in SEEDED_FIXTURES:
+        src = src_fixtures / name
+        if src.is_file():
+            dst = paths["fixtures_dir"] / name
+            shutil.copy2(src, dst)
+            seeded.append(name)
+
+    mcp_python = repo_root / "tools" / "mcp" / ".venv" / "bin" / "python"
+    if not mcp_python.is_file() and shutil.which("uv"):
+        subprocess.run(
+            ["uv", "sync", "--project", "tools/mcp", "--frozen"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    cap_proc = subprocess.run(
+        [str(cli_path), "--capabilities", "--json"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if cap_proc.returncode != 0:
+        _emit_json(
+            {
+                "ok": False,
+                "error": "sony2fuji --capabilities --json failed during launch readiness check.",
+                "exit_code": cap_proc.returncode,
+                "stderr": cap_proc.stderr,
+            },
+            exit_code=1,
+        )
+    cap_envelope = json.loads(cap_proc.stdout.splitlines()[-1])
+    if not cap_envelope.get("ok") or cap_envelope.get("protocol_version") != 1:
+        _emit_json(
+            {
+                "ok": False,
+                "error": "sony2fuji capabilities envelope reported not-ready.",
+                "envelope": cap_envelope,
+            },
+            exit_code=1,
+        )
+
+    session = {
+        "run_id": args.run_id,
+        "created_at_epoch_s": round(time.time(), 3),
+        "git_rev": _git_rev(repo_root),
+        "repo_root": str(repo_root),
+        "cli_path": str(cli_path.resolve()),
+        "mcp_python": str(mcp_python) if mcp_python.is_file() else None,
+        "run_dir": str(paths["run_dir"].resolve()),
+        "data_dir": str(paths["data_dir"].resolve()),
+        "work_dir": str(paths["work_dir"].resolve()),
+        "fixtures_dir": str(paths["fixtures_dir"].resolve()),
+        "exports_dir": str(paths["exports_dir"].resolve()),
+        "evidence_dir": str(paths["evidence_dir"].resolve()),
+        "seeded_fixtures": seeded,
+        "spawned_pids": [],
+    }
+    paths["session_file"].write_text(json.dumps(session, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (paths["evidence_dir"] / "session-manifest.json").write_text(
+        json.dumps(session, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    _emit_json(
+        {
+            "ok": True,
+            "action": "launch",
+            "run_id": args.run_id,
+            "git_rev": session["git_rev"],
+            "cli_path": session["cli_path"],
+            "mcp_ready": session["mcp_python"] is not None,
+            "data_dir": session["data_dir"],
+            "fixtures_dir": session["fixtures_dir"],
+            "exports_dir": session["exports_dir"],
+            "evidence_dir": session["evidence_dir"],
+            "seeded_fixtures": seeded,
+            "recipe_versions": cap_envelope["result"].get("recipe_versions", []),
+        }
+    )
+
+
+REQUIRED_DEP_PCS = ("libraw_r.pc", "opencv4.pc", "wavelib.pc", "rawlab-dng-sdk.pc", "libtiff-4.pc")
+
+
+def _has_all_pcs(prefix: Path, pcs: tuple[str, ...]) -> bool:
+    pc_dir = prefix / "lib" / "pkgconfig"
+    return pc_dir.is_dir() and all((pc_dir / pc).is_file() for pc in pcs)
+
+
+def _discover_mac_dep_env(repo_root: Path, cli_path: Path) -> dict[str, str]:
+    """Resolve RAWLAB_DEPENDENCY_PREFIX and RAWLAB_LENS_PREFIX from local build/ or otool -L."""
+    env_overrides: dict[str, str] = {}
+    arch = os.uname().machine
+    local_dep = repo_root / "build" / "macos-deps" / "14.0" / arch / "install"
+    local_lens = repo_root / "build" / "lensfun" / "14.0" / arch / "install"
+    dep_prefix = local_dep if _has_all_pcs(local_dep, REQUIRED_DEP_PCS) else None
+    lens_prefix = local_lens if _has_all_pcs(local_lens, ("lensfun.pc",)) else None
+
+    if (dep_prefix is None or lens_prefix is None) and sys.platform == "darwin" and cli_path.is_file():
+        try:
+            out = subprocess.check_output(["otool", "-L", str(cli_path)], text=True, stderr=subprocess.DEVNULL)
+            for raw_line in out.splitlines()[1:]:
+                dylib = raw_line.strip().split(" (", 1)[0].strip()
+                p = Path(dylib)
+                if dep_prefix is None and p.name.startswith("libraw_r.") and p.is_file():
+                    cand = p.parent.parent
+                    if _has_all_pcs(cand, REQUIRED_DEP_PCS):
+                        dep_prefix = cand
+                if lens_prefix is None and p.name.startswith("liblensfun.") and p.is_file():
+                    cand = p.parent.parent
+                    if _has_all_pcs(cand, ("lensfun.pc",)):
+                        lens_prefix = cand
+        except Exception:
+            pass
+
+    if dep_prefix is not None:
+        env_overrides["RAWLAB_DEPENDENCY_PREFIX"] = str(dep_prefix)
+    if lens_prefix is not None:
+        env_overrides["RAWLAB_LENS_PREFIX"] = str(lens_prefix)
+    return env_overrides
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    session = _load_session(repo_root, args.run_id)
+    cli_path = Path(session["cli_path"])
+    data_dir = Path(session["data_dir"]).resolve()
+    expected_prefix = (repo_root / ".cache" / "tmp" / "verify-rawlab" / "runs" / args.run_id).resolve()
+    mac_deps = _discover_mac_dep_env(repo_root, cli_path)
+
+    checks: dict[str, Any] = {
+        "cli_exists": cli_path.is_file() and os.access(cli_path, os.X_OK),
+        "data_dir_isolated": expected_prefix in data_dir.parents,
+        "fixtures_present": all((Path(session["fixtures_dir"]) / f).is_file() for f in session["seeded_fixtures"]),
+        "evidence_dir_exists": Path(session["evidence_dir"]).is_dir(),
+        "mcp_venv_ready": bool(session.get("mcp_python")) and Path(session["mcp_python"]).is_file(),
+        "mac_ui_harness_present": (repo_root / "RawLabMac" / "tests" / "mac-ui-smoke.sh").is_file(),
+        "mac_ui_deps_ready": ("RAWLAB_DEPENDENCY_PREFIX" in mac_deps and "RAWLAB_LENS_PREFIX" in mac_deps),
+    }
+
+    protocol_ok = False
+    commands: list[str] = []
+    if checks["cli_exists"]:
+        proc = subprocess.run(
+            [str(cli_path), "--capabilities", "--json"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            env = json.loads(proc.stdout.splitlines()[-1])
+            protocol_ok = bool(env.get("ok")) and env.get("protocol_version") == 1
+            commands = env.get("result", {}).get("commands", [])
+    checks["cli_protocol_v1"] = protocol_ok
+
+    healthy = (
+        checks["cli_exists"]
+        and checks["cli_protocol_v1"]
+        and checks["data_dir_isolated"]
+        and checks["fixtures_present"]
+        and checks["evidence_dir_exists"]
+    )
+    _emit_json(
+        {
+            "ok": healthy,
+            "action": "doctor",
+            "run_id": args.run_id,
+            "git_rev": session["git_rev"],
+            "current_git_rev": _git_rev(repo_root),
+            "checks": checks,
+            "cli_commands_count": len(commands),
+            "data_dir": session["data_dir"],
+            "evidence_dir": session["evidence_dir"],
+        },
+        exit_code=0 if healthy else 1,
+    )
+
+
+def cmd_write_json(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    session = _load_session(repo_root, args.run_id)
+    dest = Path(_expand_tokens(args.dest, session)).resolve()
+    work_root = Path(session["work_dir"]).resolve()
+    if dest != work_root and work_root not in dest.parents:
+        _emit_json(
+            {
+                "ok": False,
+                "error": f"--dest '{dest}' must stay inside the isolated work directory '{work_root}'.",
+                "hint": "Pass a path prefixed with `@WORK/`, for example `@WORK/recipe.json`.",
+            },
+            exit_code=1,
+        )
+    parsed = json.loads(args.json)
+    expanded = _expand_obj(parsed, session)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(expanded, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    _emit_json({"ok": True, "action": "write-json", "dest": str(dest), "content": expanded})
+
+
+def cmd_cli(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    session = _load_session(repo_root, args.run_id)
+    stem = _validate_artifact_stem(args.artifact)
+    cli_args = list(args.cli_args)
+    if cli_args and cli_args[0] == "--":
+        cli_args = cli_args[1:]
+    if not cli_args:
+        raise SystemExit("Pass sony2fuji arguments after `--`, e.g. `-- --info @FIXTURES/bayer-demosaic.dng --json`.")
+
+    resolved_args = [_expand_tokens(a, session) for a in cli_args]
+    exports_dir = Path(session["exports_dir"])
+    evidence_dir = Path(session["evidence_dir"])
+    before = _snapshot_exports(exports_dir)
+
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [session["cli_path"], *resolved_args],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=args.timeout,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    parsed_envelope = None
+    if proc.stdout.strip():
+        last_line = proc.stdout.strip().splitlines()[-1]
+        try:
+            parsed_envelope = json.loads(last_line)
+        except ValueError:
+            parsed_envelope = None
+
+    artifact_file = evidence_dir / f"{stem}.cli.json"
+    artifact_file.parent.mkdir(parents=True, exist_ok=True)
+    copied_outputs = _collect_new_exports(exports_dir, before, evidence_dir / f"{stem}_outputs")
+
+    record = {
+        "surface": "cli",
+        "run_id": args.run_id,
+        "artifact": stem,
+        "command": [session["cli_path"], *resolved_args],
+        "exit_code": proc.returncode,
+        "elapsed_ms": elapsed_ms,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+        "envelope": parsed_envelope,
+        "captured_outputs": copied_outputs,
+    }
+    artifact_file.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    expected_ok = not args.expect_error
+    passed = (proc.returncode == 0) if expected_ok else (proc.returncode != 0)
+    _emit_json(
+        {
+            "ok": passed,
+            "action": "cli",
+            "exit_code": proc.returncode,
+            "elapsed_ms": elapsed_ms,
+            "artifact_path": str(artifact_file),
+            "captured_outputs": copied_outputs,
+            "envelope": parsed_envelope,
+        },
+        exit_code=0 if passed else (proc.returncode or 1),
+    )
+
+
+_MCP_DRIVER_SNIPPET = r"""
+import asyncio, json, os, sys
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+cfg = json.loads(sys.argv[1])
+
+async def main():
+    params = StdioServerParameters(
+        command=cfg["python"],
+        args=cfg["server_args"],
+        env={**os.environ, "PYTHONPATH": cfg["pythonpath"]},
+    )
+    async with stdio_client(params) as (read_stream, write_stream):
+        async with ClientSession(read_stream, write_stream) as client:
+            init_res = await client.initialize()
+            tools_res = await client.list_tools()
+            tool_names = [t.name for t in tools_res.tools]
+            call_res = await client.call_tool(cfg["tool"], cfg["tool_args"])
+            texts = [getattr(c, "text", "") for c in (getattr(call_res, "content", None) or []) if getattr(c, "text", None)]
+            is_err = bool(getattr(call_res, "isError", getattr(call_res, "is_error", False)))
+            structured = getattr(call_res, "structuredContent", getattr(call_res, "structured_content", None))
+            print(json.dumps({
+                "server_name": getattr(getattr(init_res, "serverInfo", None), "name", "rawlab_mcp"),
+                "registered_tools": tool_names,
+                "tool": cfg["tool"],
+                "tool_args": cfg["tool_args"],
+                "is_error": is_err,
+                "structured_content": structured,
+                "text": "\n".join(texts),
+            }, ensure_ascii=False))
+
+asyncio.run(main())
+"""
+
+
+def cmd_mcp(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    session = _load_session(repo_root, args.run_id)
+    stem = _validate_artifact_stem(args.artifact)
+    mcp_python = session.get("mcp_python")
+    if not mcp_python or not Path(mcp_python).is_file():
+        _emit_json(
+            {
+                "ok": False,
+                "error": "tools/mcp/.venv/bin/python is missing.",
+                "hint": "Run `uv sync --project tools/mcp --frozen` from the repository root, then rerun launch.",
+            },
+            exit_code=1,
+        )
+
+    raw_tool_args = json.loads(args.args) if args.args else {}
+    tool_args = _expand_obj(raw_tool_args, session)
+
+    server_args = [
+        "-m",
+        "rawlab_mcp",
+        "--cli",
+        session["cli_path"],
+        "--read-root",
+        session["fixtures_dir"],
+        "--read-root",
+        session["work_dir"],
+        "--write-root",
+        session["exports_dir"],
+        "--timeout",
+        str(args.timeout),
+    ]
+    if args.enable_gui_sync:
+        server_args.extend(["--enable-gui-sync", "--data-dir", session["data_dir"]])
+
+    exports_dir = Path(session["exports_dir"])
+    evidence_dir = Path(session["evidence_dir"])
+    before = _snapshot_exports(exports_dir)
+
+    driver_cfg = {
+        "python": mcp_python,
+        "pythonpath": str(repo_root / "tools" / "mcp" / "src"),
+        "server_args": server_args,
+        "tool": args.tool,
+        "tool_args": tool_args,
+    }
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [mcp_python, "-c", _MCP_DRIVER_SNIPPET, json.dumps(driver_cfg)],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=args.timeout + 15,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if proc.returncode != 0:
+        _emit_json(
+            {
+                "ok": False,
+                "action": "mcp",
+                "error": "MCP stdio session failed.",
+                "exit_code": proc.returncode,
+                "stderr": proc.stderr,
+            },
+            exit_code=1,
+        )
+
+    mcp_payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    copied_outputs = _collect_new_exports(exports_dir, before, evidence_dir / f"{stem}_outputs")
+    artifact_file = evidence_dir / f"{stem}.mcp.json"
+    artifact_file.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "surface": "mcp",
+        "run_id": args.run_id,
+        "artifact": stem,
+        "enable_gui_sync": args.enable_gui_sync,
+        "elapsed_ms": elapsed_ms,
+        "mcp_exchange": mcp_payload,
+        "stderr": proc.stderr,
+        "captured_outputs": copied_outputs,
+    }
+    artifact_file.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    is_error = bool(mcp_payload.get("is_error"))
+    passed = is_error if args.expect_error else (not is_error)
+    _emit_json(
+        {
+            "ok": passed,
+            "action": "mcp",
+            "tool": args.tool,
+            "is_error": is_error,
+            "elapsed_ms": elapsed_ms,
+            "registered_tools": mcp_payload.get("registered_tools", []),
+            "structured_content": mcp_payload.get("structured_content"),
+            "artifact_path": str(artifact_file),
+            "captured_outputs": copied_outputs,
+        },
+        exit_code=0 if passed else 1,
+    )
+
+
+def cmd_mac_ui(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    session = _load_session(repo_root, args.run_id)
+    stem = _validate_artifact_stem(args.artifact)
+    harness = repo_root / "RawLabMac" / "tests" / "mac-ui-smoke.sh"
+    if sys.platform != "darwin" or not harness.is_file():
+        _emit_json(
+            {
+                "ok": False,
+                "action": "mac-ui",
+                "error": "macOS AppKit/SwiftUI harness is only runnable on macOS with RawLabMac/tests/mac-ui-smoke.sh.",
+            },
+            exit_code=1,
+        )
+
+    mac_deps = _discover_mac_dep_env(repo_root, Path(session["cli_path"]))
+    if "RAWLAB_DEPENDENCY_PREFIX" not in mac_deps or "RAWLAB_LENS_PREFIX" not in mac_deps:
+        _emit_json(
+            {
+                "ok": False,
+                "action": "mac-ui",
+                "error": "macOS native library prefixes (libraw_r / lensfun pkg-config) are not built yet.",
+                "hint": "Run `bash RawLabMac/scripts/build-dependencies.sh` (or `bash RawLabMac/build.sh`) first.",
+            },
+            exit_code=1,
+        )
+
+    ui_build_cache = repo_root / ".cache" / "tmp" / "verify-rawlab" / "mac-ui-build-cache"
+    ui_build_cache.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        ["bash", str(harness), str(ui_build_cache), args.scenario],
+        cwd=repo_root,
+        env={**os.environ, **mac_deps},
+        capture_output=True,
+        text=True,
+        timeout=args.timeout,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    pass_lines = [line for line in proc.stdout.splitlines() if line.startswith("PASS:")]
+
+    evidence_dir = Path(session["evidence_dir"])
+    artifact_file = evidence_dir / f"{stem}.mac-ui.json"
+    artifact_file.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "surface": "mac-ui",
+        "run_id": args.run_id,
+        "artifact": stem,
+        "scenario": args.scenario,
+        "exit_code": proc.returncode,
+        "elapsed_ms": elapsed_ms,
+        "pass_assertions": pass_lines,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+    }
+    artifact_file.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    passed = proc.returncode == 0 and len(pass_lines) > 0
+    _emit_json(
+        {
+            "ok": passed,
+            "action": "mac-ui",
+            "scenario": args.scenario,
+            "exit_code": proc.returncode,
+            "elapsed_ms": elapsed_ms,
+            "pass_assertions": pass_lines,
+            "artifact_path": str(artifact_file),
+        },
+        exit_code=0 if passed else 1,
+    )
+
+
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    repo_root = _find_repo_root()
+    paths = _paths_for_run(repo_root, args.run_id)
+    run_dir = paths["run_dir"]
+    evidence_dir = paths["evidence_dir"]
+
+    terminated_pids: list[int] = []
+    if paths["session_file"].is_file():
+        session = json.loads(paths["session_file"].read_text(encoding="utf-8"))
+        for pid in session.get("spawned_pids", []):
+            if isinstance(pid, int) and pid > 1:
+                if not args.dry_run:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                        terminated_pids.append(pid)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    terminated_pids.append(pid)
+
+    run_dir_existed = run_dir.exists()
+    if run_dir_existed and not args.dry_run:
+        shutil.rmtree(run_dir)
+
+    surviving_evidence = []
+    if evidence_dir.is_dir():
+        surviving_evidence = sorted(
+            str(p.relative_to(repo_root))
+            for p in evidence_dir.rglob("*")
+            if p.is_file()
+        )
+
+    _emit_json(
+        {
+            "ok": True,
+            "action": "cleanup",
+            "run_id": args.run_id,
+            "dry_run": args.dry_run,
+            "run_dir_removed": run_dir_existed and (not run_dir.exists()),
+            "target_run_dir": str(run_dir.relative_to(repo_root)),
+            "terminated_pids": terminated_pids,
+            "evidence_dir": str(evidence_dir.relative_to(repo_root)),
+            "surviving_evidence_count": len(surviving_evidence),
+            "surviving_evidence_files": surviving_evidence,
+        }
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="control-rawlab",
+        description=(
+            "Drive RawLab user surfaces (sony2fuji CLI, rawlab_mcp stdio server, and RawLabMac AppKit/SwiftUI UI) "
+            "inside isolated per-run directories while preserving proof artifacts outside scratch state."
+        ),
+    )
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_launch = sub.add_parser("launch", help="Initialize an isolated run directory, seed fixtures, and verify readiness.")
+    p_launch.add_argument("--run-id", required=True, help="Unique run identifier (e.g. 'smoke-01').")
+    p_launch.add_argument("--cli", help="Optional path to sony2fuji binary (defaults to lutools/build-macos/sony2fuji).")
+    p_launch.add_argument("--force", action="store_true", help="Replace an existing scratch run directory with the same ID.")
+    p_launch.set_defaults(func=cmd_launch)
+
+    p_doc = sub.add_parser("doctor", help="Run read-only health and isolation checks for an active run.")
+    p_doc.add_argument("--run-id", required=True, help="Active run identifier.")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_wj = sub.add_parser("write-json", help="Write a JSON recipe or request into @WORK with path tokens expanded.")
+    p_wj.add_argument("--run-id", required=True, help="Active run identifier.")
+    p_wj.add_argument("--dest", required=True, help="Destination inside @WORK (e.g. '@WORK/develop.json').")
+    p_wj.add_argument("--json", required=True, help="JSON string; @FIXTURES/@WORK/@EXPORTS/@DATA tokens expand automatically.")
+    p_wj.set_defaults(func=cmd_write_json)
+
+    p_cli = sub.add_parser("cli", help="Run sony2fuji CLI with isolated paths and capture structured proof.")
+    p_cli.add_argument("--run-id", required=True, help="Active run identifier.")
+    p_cli.add_argument("--artifact", required=True, help="Relative evidence stem (e.g. 'develop/raw-png').")
+    p_cli.add_argument("--timeout", type=int, default=120, help="Command timeout in seconds (default: 120).")
+    p_cli.add_argument("--expect-error", action="store_true", help="Expect a non-zero exit code (negative path proof).")
+    p_cli.add_argument("cli_args", nargs=argparse.REMAINDER, help="Arguments passed to sony2fuji after `--`.")
+    p_cli.set_defaults(func=cmd_cli)
+
+    p_mcp = sub.add_parser("mcp", help="Invoke a rawlab_mcp tool over real stdio JSON-RPC and capture proof.")
+    p_mcp.add_argument("--run-id", required=True, help="Active run identifier.")
+    p_mcp.add_argument("--artifact", required=True, help="Relative evidence stem (e.g. 'diagnose/mcp-bsh').")
+    p_mcp.add_argument("--tool", required=True, help="MCP tool name (e.g. 'render_preview', 'diagnose_image').")
+    p_mcp.add_argument("--args", default="{}", help="JSON object of tool arguments; @FIXTURES/@WORK/@EXPORTS/@DATA expand.")
+    p_mcp.add_argument("--enable-gui-sync", action="store_true", help="Enable --enable-gui-sync against isolated @DATA.")
+    p_mcp.add_argument("--timeout", type=int, default=120, help="Tool timeout in seconds (default: 120).")
+    p_mcp.add_argument("--expect-error", action="store_true", help="Expect MCP isError=true (negative path proof).")
+    p_mcp.set_defaults(func=cmd_mcp)
+
+    p_ui = sub.add_parser("mac-ui", help="Drive native RawLabMac SwiftUI/AppKit views in an isolated window.")
+    p_ui.add_argument("--run-id", required=True, help="Active run identifier.")
+    p_ui.add_argument("--artifact", required=True, help="Relative evidence stem (e.g. 'workspace/single-preview').")
+    p_ui.add_argument(
+        "--scenario",
+        default="single-preview",
+        choices=("workspace", "single-preview", "quick-preset", "edited-photo", "batch-flow", "all"),
+        help="User journey scenario in RawLabMac/tests/MacUISmokeRunner.swift.",
+    )
+    p_ui.add_argument("--timeout", type=int, default=300, help="Compile + UI run timeout in seconds (default: 300).")
+    p_ui.set_defaults(func=cmd_mac_ui)
+
+    p_clean = sub.add_parser("cleanup", help="Remove isolated scratch/data state while keeping proof artifacts intact.")
+    p_clean.add_argument("--run-id", required=True, help="Run identifier to tear down.")
+    p_clean.add_argument("--dry-run", action="store_true", help="Preview what cleanup would remove without deleting.")
+    p_clean.set_defaults(func=cmd_cleanup)
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

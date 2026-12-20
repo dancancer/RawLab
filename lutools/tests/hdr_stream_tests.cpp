@@ -1,11 +1,12 @@
 #include "test_harness.h"
-#include "core/hdr_stream.h"
-#include "core/hdr_look.h"
-#include "core/hdr_jpeg.h"
-#include "core/hdr_srgb_lut.h"
-#include "core/hdr_storage.h"
-#include "core/processing_cancellation.h"
-#include "platform/hdr_image.h"
+#include "pipeline/hdr/hdr_stream.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "domain/hdr/hdr_look.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/hdr_srgb_lut.h"
+#include "codecs/hdr/hdr_storage.h"
+#include "base/processing_cancellation.h"
+#include "codecs/hdr/hdr_image.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include <algorithm>
 #include <cmath>
@@ -56,8 +57,6 @@ void interruptSDRJPEGAfterGrowth() {
 
     bool cancel = false, cancelled = false;
     uint32_t rowsRead = 0;
-    // One scope per encode: the cancellation latch belongs to the scope's operation, so a
-    // fired pulse must not leak into the following rejection/recovery encodes.
     try {
         ProcessingCancellationScope cancellation({[](void* context) { return *static_cast<bool*>(context) ? 1 : 0; }, &cancel});
         (void)hdr::encodeSDRJPEGRows(width, height, 100, [&](uint32_t y) {
@@ -213,7 +212,6 @@ int main(int argc, char* argv[]) {
                         hdr::storage::File pixels(high ? files.hdr : files.sdr);
                         std::vector<RGB> row(plane.width);
                         require(pixels.size() == plane.pixels.size() * sizeof(RGB), "Tiled output file is incomplete");
-                        // HEIF 会随机索取区域，反向读取同时验证尾块和稳定的全局坐标。
                         for (int y = plane.height - 1; y >= 0; --y) {
                             pixels.read(uint64_t(y) * row.size() * sizeof(RGB), row.data(), row.size() * sizeof(RGB));
                             require(std::memcmp(row.data(), plane.pixels.data() + size_t(y) * plane.width, row.size() * sizeof(RGB)) == 0,

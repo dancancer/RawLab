@@ -62,7 +62,6 @@ class CameraImportInterruptionTest {
         compose.waitUntil(10_000) { !compose.activity.camera.state.value.preparing }
         val model = compose.activity.camera
         val before = model.state.value.jobs.map { it.id }.toSet()
-        // 阻塞已有存储锁来固定异步创建窗口，不给产品增加测试专用暂停逻辑。
         val lock = field<Mutex>(model, "storeLock")
         var held = false
         CameraSessionFixture().use { fixture ->

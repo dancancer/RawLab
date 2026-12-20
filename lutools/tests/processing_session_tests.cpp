@@ -113,7 +113,6 @@ static size_t differingBytes(const std::vector<uint8_t>& a, const std::vector<ui
     return count;
 }
 
-// A fresh session per render, so no cache can carry pixels from one version to another.
 static std::vector<uint8_t> renderVersion(sony2fuji_processing_version version, sony2fuji_gpu_mode gpuMode,
                                           bool allControls, const sony2fuji_request& request,
                                           sony2fuji_render_backend* backend = nullptr) {
@@ -146,18 +145,12 @@ static sony2fuji_request finalRequest(bool allControls) {
     return request;
 }
 
-// v4 changes the Bayer demosaic and adds scene-side gamut compression inside neutral display
-// (ADR-2026-12-11 D-2 #1), which is bit-identical to v3 outside the compression zone (r <= 0.90).
-// Non-Bayer inputs whose pixels lie outside the compression zone must render identically to v3
-// with every v3-only control and C5 active, on CPU and under GPU Auto; v2 differs, so a v4 that
-// fell back to the v1/v2 controls would show.
 static void nonBayerMatchesV3() {
     constexpr int width = 256, height = 192;
     std::vector<uint8_t> pixels(size_t(width) * height * 3);
     uint32_t state = 7;
     for (size_t i = 0; i < pixels.size(); ++i) {
         state = state * 1664525u + 1013904223u;
-        // Keep channels in [60, 229] (min/max >= 0.26 in sRGB, well outside v4's r > 0.90 compression zone).
         pixels[i] = uint8_t(60 + ((i / 3) % width) * 110 / (width - 1) + (state >> 24) % 60);
     }
     auto buffer = finalRequest(true);
@@ -184,8 +177,6 @@ static void nonBayerMatchesV3() {
     }
 }
 
-// The Bayer fixture must render differently under v4. At neutral controls v2 and v3 render the
-// same pixels, so a v4 that differs from both v3 (VNG) and v1 (LibRaw AHD) took a third demosaic.
 static void bayerUsesV4FrontEnd(const std::string& path) {
     auto request = finalRequest(false);
     request.input_type = SONY2FUJI_INPUT_RAW; request.input_path = path.c_str();
@@ -219,7 +210,6 @@ static void rawSourceInfoChecks(const std::string& bayerPath) {
     require(sony2fuji_session_get_raw_source_info(session.get(), &info) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "query before first render returns INVALID_ARGUMENT");
 
-    // Bayer DNG: full-size v4, half-size preview, and raw_detail=off all report Bayer + all 3 capabilities.
     require(sony2fuji_session_set_processing_version(session.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
             SONY2FUJI_STATUS_OK, "set v4");
     auto bayerReq = finalRequest(false);
@@ -234,7 +224,6 @@ static void rawSourceInfoChecks(const std::string& bayerPath) {
     require(info.cfa_kind == SONY2FUJI_RAW_CFA_BAYER && info.capabilities == allCaps,
             "bayer source reports BAYER and all 3 capabilities");
 
-    // Half-size interactive preview keeps source-level capture sharpening capability true.
     auto interactiveSession = makeSession(true, false, SONY2FUJI_EXPOSURE_SENSOR, false);
     require(sony2fuji_session_set_processing_version(interactiveSession.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
             SONY2FUJI_STATUS_OK, "interactive set v4");
@@ -249,7 +238,6 @@ static void rawSourceInfoChecks(const std::string& bayerPath) {
             (info.capabilities & SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING) != 0,
             "half-size preview preserves source capture sharpening capability");
 
-    // Turning raw_detail off keeps source-level capture sharpening capability true.
     const char* v4OffJson =
         R"({"schema_version":23,"processing":{"family":"rawlab","version":4,"quality":"standard"},"raw_detail":"off"})";
     require(sony2fuji_apply_params_json(session.get(), v4OffJson) == SONY2FUJI_STATUS_OK,
@@ -261,7 +249,6 @@ static void rawSourceInfoChecks(const std::string& bayerPath) {
             (info.capabilities & SONY2FUJI_RAW_CAP_CAPTURE_SHARPENING) != 0,
             "raw_detail=off preserves source capture sharpening capability");
 
-    // LinearRaw DNG: reports LINEAR_RAW and clears capture sharpening / dual demosaic / NR bits.
     const std::string linearPath = std::string(TEST_FIXTURE_DIR) + "/linear-uncompressed.dng";
     auto linearSession = makeSession(false, false, SONY2FUJI_EXPOSURE_SENSOR, false);
     require(sony2fuji_session_set_processing_version(linearSession.get(), SONY2FUJI_PROCESSING_FRONTEND_V4) ==
@@ -275,7 +262,6 @@ static void rawSourceInfoChecks(const std::string& bayerPath) {
     require(info.cfa_kind == SONY2FUJI_RAW_CFA_LINEAR_RAW && info.capabilities == 0,
             "LinearRaw DNG reports LINEAR_RAW with zero Bayer/sharpening capabilities");
 
-    // Raster input: returns UNSUPPORTED and zeroes cfa_kind & capabilities.
     std::vector<uint8_t> pixels(16 * 16 * 3, 128);
     auto rasterReq = finalRequest(false);
     rasterReq.input_type = SONY2FUJI_INPUT_BUFFER;
@@ -299,7 +285,6 @@ int main(int argc, char** argv) {
         rawSourceInfoChecks(path);
         nonBayerMatchesV3();
         bayerUsesV4FrontEnd(path);
-        // v4 shares the v3 controls, so every backend must take the same branches for both.
         basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_BASIC_V3);
         basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_FRONTEND_V4);
         require(sony2fuji_session_set_processing_version(nullptr, SONY2FUJI_PROCESSING_LEGACY) ==

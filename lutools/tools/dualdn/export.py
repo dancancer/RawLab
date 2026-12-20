@@ -57,7 +57,6 @@ def load_model(source, weights):
         raise ValueError("Weights SHA-256 mismatch")
     restormer = import_file("dualdn_restormer", source / "archs/backbone/restormer.py")
     pipeline = import_file("dualdn_pipeline", source / "utils/pipeline.py")
-    # 只加载固定文件中的两个定义，避免上游训练注册器引入无关依赖；不改 forward。
     path = source / "archs/DualDn_arch.py"
     tree = ast.parse(path.read_text())
     definitions = []
@@ -169,7 +168,6 @@ def export_graph(name, model, inputs, input_names, output_name, output):
 
 
 def split_reference_check(model, pipeline):
-    """Compare the graph boundaries against the untouched upstream full forward."""
     generator = torch.Generator().manual_seed(214)
     mosaic = torch.rand((1, 1, 64, 64), generator=generator) * 1.2 + 1e-8
     wb = torch.tensor([2.1, 1.0, 1.55, 1.0]).reshape(1, 1, 1, 4)
@@ -232,7 +230,6 @@ def build(args):
             "split_reference_parity": split_check, "graphs": graphs,
         }
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        # .f32 是开发用的原生回放输入；安装器只复制清单内模型和许可。
         shutil.move(str(output), args.output)
     print(json.dumps({"output": str(args.output), "split_reference_parity": split_check}), flush=True)
 

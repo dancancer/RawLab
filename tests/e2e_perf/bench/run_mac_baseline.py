@@ -82,11 +82,9 @@ def run_cli_e2e(cli_bin: Path, repo_root: Path, samples: dict[str, Path], tmp_di
     out_dir = tmp_dir / "cli_e2e"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Capabilities check
     cap_out = subprocess.run([str(cli_bin), "--capabilities", "--json"], capture_output=True, text=True, check=True)
     results["capabilities"] = json.loads(cap_out.stdout)["result"]
 
-    # 1. Legacy CLI
     leg_times = []
     leg_rss = 0.0
     for i in range(repeats):
@@ -102,7 +100,6 @@ def run_cli_e2e(cli_bin: Path, repo_root: Path, samples: dict[str, Path], tmp_di
         leg_rss = max(leg_rss, rss_mib)
     results["legacy_arw_lut_jpeg"] = {"max_rss_mib": leg_rss, "stats": compute_stats(leg_times)}
 
-    # 2. Agent --recipe SDR (schema v5)
     sdr_times = []
     sdr_rss = 0.0
     for i in range(repeats):
@@ -128,7 +125,6 @@ def run_cli_e2e(cli_bin: Path, repo_root: Path, samples: dict[str, Path], tmp_di
         sdr_rss = max(sdr_rss, rss_mib)
     results["recipe_v5_sdr_arw"] = {"max_rss_mib": sdr_rss, "stats": compute_stats(sdr_times)}
 
-    # 3. Agent --recipe X3F (schema v7)
     x3f_times = []
     x3f_rss = 0.0
     for i in range(repeats):
@@ -151,7 +147,6 @@ def run_cli_e2e(cli_bin: Path, repo_root: Path, samples: dict[str, Path], tmp_di
         x3f_rss = max(x3f_rss, rss_mib)
     results["recipe_v7_x3f"] = {"max_rss_mib": x3f_rss, "stats": compute_stats(x3f_times)}
 
-    # 4. Agent --recipe HDR ProRAW (schema v14)
     hdr_times = []
     hdr_rss = 0.0
     for i in range(repeats):
@@ -183,11 +178,9 @@ def run_cli_e2e(cli_bin: Path, repo_root: Path, samples: dict[str, Path], tmp_di
 def run_micro_benchmarks(repo_root: Path, build_dir: Path, bench_bin_dir: Path, samples: dict[str, Path]) -> dict:
     micro = {}
 
-    # 1. render_benchmark --json-overhead
     out, _, _, rss = run_with_time_l([str(build_dir / "render_benchmark"), "--json-overhead"], cwd=repo_root)
     micro["render_benchmark_json_overhead"] = {"raw_output": out.strip(), "max_rss_mib": rss}
 
-    # 2. raw_decode_benchmark (VNG=1 and Legacy=-1)
     for q_label, q_val in (("vng", "1"), ("legacy", "-1")):
         out, _, _, rss = run_with_time_l(
             [str(build_dir / "raw_decode_benchmark"), str(samples["S_ARW_STD"]), q_val, "3"],
@@ -205,7 +198,6 @@ def run_micro_benchmarks(repo_root: Path, build_dir: Path, bench_bin_dir: Path, 
             "core_process_with_preview_ms": compute_stats([r["core_process_with_preview_ms"] for r in rows]),
         }
 
-    # 3. geometry_benchmark
     out, _, _, rss = run_with_time_l([str(build_dir / "geometry_benchmark")], cwd=repo_root)
     geo_rows = []
     for line in out.strip().splitlines():
@@ -221,7 +213,6 @@ def run_micro_benchmarks(repo_root: Path, build_dir: Path, bench_bin_dir: Path, 
                 })
     micro["geometry_benchmark"] = {"max_rss_mib": rss, "cases": geo_rows}
 
-    # 4. denoise_cache_benchmark (compiled into bench_bin_dir)
     dc_bin = bench_bin_dir / "denoise_cache_benchmark"
     if dc_bin.is_file():
         out, _, _, rss = run_with_time_l([str(dc_bin), str(samples["S_ARW_STD"]), str(samples["LUT_PROVIA"])], cwd=repo_root)
@@ -240,7 +231,7 @@ def main() -> int:
 
     repo_root = Path(__file__).resolve().parents[3]
     shared_cache = resolve_common_shared_cache(repo_root)
-    build_dir = repo_root / "lutools/build-macos"
+    build_dir = Path(os.environ.get("RAWLAB_BUILD_DIR", str(repo_root / "lutools/build-macos")))
     cli_bin = build_dir / "sony2fuji"
     bench_bin_dir = Path(os.environ.get("RAWLAB_E2E_BENCH_BIN_DIR", str(repo_root / ".cache/tmp/e2e_perf_bin")))
     driver_bin = bench_bin_dir / "rawlab_perf_driver"
@@ -300,7 +291,6 @@ def main() -> int:
     with tempfile.TemporaryDirectory(dir=str(tmp_base), prefix="mac_") as run_tmp_str:
         run_tmp = Path(run_tmp_str)
 
-        # B1: Cold decode + develop
         print("[B1] Cold decode + develop...", flush=True)
         b1 = {}
         b1_matrix = [
@@ -326,7 +316,6 @@ def main() -> int:
                 b1[label][g] = run_driver(driver_bin, repo_root, cli_args, run_tmp)
         report["benchmarks"]["B1_COLD_DECODE_DEV"] = b1
 
-        # B2: Interactive slider drag 60-120 Hz
         print("[B2] Interactive slider drag loops...", flush=True)
         b2 = {}
         for scen in ("b2_drag_tone", "b2_drag_atmo", "b2_drag_curve", "b2_roi_pan"):
@@ -343,11 +332,9 @@ def main() -> int:
                 )
         report["benchmarks"]["B2_SLIDER_DRAG_60_120HZ"] = b2
 
-        # B3: CLI E2E
         print("[B3] CLI E2E...", flush=True)
         report["benchmarks"]["B3_CLI_E2E"] = run_cli_e2e(cli_bin, repo_root, samples, run_tmp, repeats=n_hires)
 
-        # B4: 5-photo heterogeneous batch export (C ABI)
         print("[B4] Batch export (C ABI)...", flush=True)
         batch_inputs = [
             samples["S_ARW_STD"], samples["S_NEF_HIRES"], samples["S_CR3_HIRES"],
@@ -369,7 +356,6 @@ def main() -> int:
             )
         report["benchmarks"]["B4_BATCH_EXPORT"] = b4
 
-        # B5: MCP stdio roundtrip
         print("[B5] MCP stdio roundtrip...", flush=True)
         mcp_out = run_tmp / "mcp_bench.json"
         _, _, mcp_wall, mcp_rss = run_with_time_l(
@@ -386,7 +372,6 @@ def main() -> int:
         mcp_data["wall_ms"] = mcp_wall
         report["benchmarks"]["B5_MCP_ROUNDTRIP"] = mcp_data
 
-        # B6: HDR pipeline
         print("[B6] HDR pipeline...", flush=True)
         b6 = {
             "proraw_final": run_driver(
@@ -416,7 +401,6 @@ def main() -> int:
         }
         report["benchmarks"]["B6_HDR_PIPELINE"] = b6
 
-        # B7: AI DualDn CoreML
         if not args.skip_ai:
             print("[B7] AI DualDn (CoreML)...", flush=True)
             b7 = {}
@@ -434,7 +418,6 @@ def main() -> int:
                 )
             report["benchmarks"]["B7_AI_DUALDN"] = b7
 
-        # B8: Mac Swift RenderEngine + PreviewStatistics + BatchExportModel
         print("[B8] Mac Swift RenderEngine & BatchExportModel...", flush=True)
         b8 = {}
         stats_out = run_tmp / "b8_stats.json"
@@ -468,12 +451,10 @@ def main() -> int:
         b8["batch_export_model_jpeg"]["time_l_max_rss_mib"] = batch_rss
         report["benchmarks"]["B8_MAC_SWIFT_ENGINE"] = b8
 
-        # Micro-benchmarks
         print("[MICRO] Existing CMake micro-benchmarks...", flush=True)
         report["benchmarks"]["MICRO_BENCHMARKS"] = run_micro_benchmarks(repo_root, build_dir, bench_bin_dir, samples)
 
     if args.mode == "strict":
-        # Enforce strict post-optimization expectations (M6 gate)
         caps = report["benchmarks"]["B3_CLI_E2E"]["capabilities"]
         if caps.get("hdr", {}).get("backend") == "cpu":
             raise AssertionError("STRICT FAILURE: CLI capabilities still reports hdr.backend == 'cpu'")

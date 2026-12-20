@@ -89,7 +89,6 @@ class ColorTests(unittest.TestCase):
         np.testing.assert_allclose(encoded, 420 / 1023, atol=4e-5)
 
     def test_slog3_gamut_conversion_does_not_mix_chromatic_adaptations(self):
-        # Sony published D65 primaries, independently converted to the documented linear-sRGB basis.
         encoded = np.full((3, 3), 95 / 1023)
         np.fill_diagonal(encoded, (420 + np.log10(1.01 / .19) * 261.5) / 1023)
         expected = {

@@ -1,0 +1,20 @@
+{
+  "repository": "dancancer/RawLab",
+  "pool": "linux",
+  "host": "vm101",
+  "slots": 2,
+  "spool": "/srv/rawlab-ci/jit/spool",
+  "runners_root": "/srv/rawlab-ci/jit/runners",
+  "work_root": "/srv/rawlab-ci/work",
+  "runner_archive": "/srv/rawlab-ci/jit/actions-runner-linux-x64.tar.gz",
+  "runner_archive_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "runner_env": {
+    "ANDROID_HOME": "/opt/android-sdk",
+    "TMPDIR": "/srv/rawlab-ci/tmp/slot{slot}",
+    "LANG": "C.UTF-8"
+  },
+  "runner_path": [],
+  "slot_dirs": [
+    "/srv/rawlab-ci/tmp/slot{slot}"
+  ]
+}

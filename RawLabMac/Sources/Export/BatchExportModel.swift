@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,9 +18,6 @@ private final class BatchCancellation {
     func cancel() { lock.lock(); value = true; let progress = progress; lock.unlock(); progress?.cancel() }
 }
 
-/// Bounded engine pool coordinating Stage 1 RAW decode handoff into Stage 2 develop/encode.
-/// Enforcing `budget.maxInFlight <= capacity` prevents resource-ordering deadlocks with
-/// `MacBatchExportRunner`'s ordered Stage 1 -> Stage 2 handoff gates while capping peak RSS.
 private final class BatchPipelineEnginePool: @unchecked Sendable {
     private let lock = NSLock()
     private let permit: DispatchSemaphore
@@ -100,7 +98,7 @@ final class MacHDRBatchPreparation {
         self.source=source; self.settings=settings; self.store=store; self.films=films
         self.probeHDRSource=probeHDRSource
     }
-    func prepare(_ item: MacBatchExportItem,ordinal: Int,format: ExportFormat,longEdge: Int?,outputSharpening: OutputSharpening? = nil,sourceIsHDR: Bool? = nil,sdrFallback: Bool = false) throws -> MacBatchFrozenSettings {
+    func prepare(_ item: MacBatchExportItem,ordinal: Int,format: ExportFormat,longEdge: Int?,outputSharpening: OutputSharpening? = nil,jpegQuality: Int? = nil,sourceIsHDR: Bool? = nil,sdrFallback: Bool = false) throws -> MacBatchFrozenSettings {
         guard try OriginalFileIdentity(item.input)==item.identity else { throw BatchExportFailure.changedInput }
         let record=try store.readState(for:item.input)
         let raster=RenderEngine.isRasterInput(item.input)
@@ -139,7 +137,8 @@ final class MacHDRBatchPreparation {
         } else { look=nil; name="neutral" }
         return MacBatchFrozenSettings(ordinal:ordinal,settings:prepared.settings,look:look,
             lookSHA256:try look.map(MacBatchFrozenSettings.checksum),lookName:name,outputFormat:format,longEdge:longEdge,
-            outputSharpening:format == .renderedDNG ? nil : outputSharpening)
+            outputSharpening:format == .renderedDNG ? nil : outputSharpening,
+            jpegQuality: format.supportsJpegQuality ? ExportJPEGQuality.normalized(jpegQuality) : nil)
     }
 }
 
@@ -210,6 +209,10 @@ final class BatchExportModel {
     @ObservationIgnored private var pendingRevalidateAfterAIModelInstall = false
     private(set) var x3fProbeStates: [UUID: X3fProbeState] = [:]
     @ObservationIgnored private var activeProbeToken: ProbeToken?
+    private(set) var batchSizeEstimateState: JpegSizeEstimateState = .idle
+    @ObservationIgnored private var batchEstimateGeneration = UUID()
+    @ObservationIgnored private var batchEstimateTask: DispatchWorkItem?
+    @ObservationIgnored private var batchTargetNativeSizes: [UUID: (width: Int, height: Int)] = [:]
     var isProbingX3fNotices: Bool { x3fProbeStates.values.contains(.pending) }
     var currentGPUMode: sony2fuji_gpu_mode { gpuModeBox.mode }
 
@@ -244,6 +247,7 @@ final class BatchExportModel {
         }
         error = job.failure
         probePendingX3fNotices()
+        scheduleBatchSizeEstimate()
     }
 
     func setGPUMode(_ mode: sony2fuji_gpu_mode) {
@@ -252,6 +256,7 @@ final class BatchExportModel {
 
     deinit {
         activeProbeToken?.cancel()
+        cancelBatchSizeEstimate(clearSizeCache: true)
     }
 
     var canRun: Bool { !running && !validating && (job.mode == .perTargetFrozen || !sourceEditingGeometry) && job.selectedCount > 0 && job.outputDirectory != nil }
@@ -362,7 +367,7 @@ final class BatchExportModel {
         var added: [MacBatchExportItem] = []
         for url in urls {
             do {
-                guard DirectoryContents.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                guard DirectoryContents.isSupportedPhotoURL(url) else {
                     throw RenderError.failed(L10n.text("不是支持的图像文件"))
                 }
                 var item = try MacBatchExportItem(url: url)
@@ -442,6 +447,7 @@ final class BatchExportModel {
             DispatchQueue.main.async {
                 self.validating = false
                 self.saveDraft(preserveNotice: true)
+                self.scheduleBatchSizeEstimate()
                 if self.pendingRevalidateAfterAIModelInstall {
                     self.pendingRevalidateAfterAIModelInstall = false
                     self.revalidateAfterAIModelInstall()
@@ -455,19 +461,23 @@ final class BatchExportModel {
         guard !validating, job.items[index].validationError == nil else { return }
         job.items[index].selected = value
         saveDraft()
+        scheduleBatchSizeEstimate()
     }
 
     func selectAll(_ selected: Bool) {
         guard job.mode == .uniformFrozen, !running, !job.started, !validating else { return }
         for index in job.items.indices { job.items[index].selected = selected && job.items[index].validationError == nil }
         saveDraft()
+        scheduleBatchSizeEstimate()
     }
 
     func remove(_ id: UUID) {
         guard job.mode == .uniformFrozen, !running, !job.started else { return }
         job.items.removeAll { $0.id == id }
         x3fProbeStates.removeValue(forKey: id)
+        batchTargetNativeSizes.removeValue(forKey: id)
         saveDraft()
+        scheduleBatchSizeEstimate()
     }
 
     func chooseDirectory() {
@@ -486,16 +496,20 @@ final class BatchExportModel {
         if value == .renderedDNG {
             job.outputSharpening = nil
             job.exportColorSpace = nil
+            job.includeLocation = nil
+            job.includeSerialNumbers = nil
         }
         if value != .tiff {
             job.tiffCompression = nil
         }
         saveDraft()
+        scheduleBatchSizeEstimate()
     }
 
     func setLongEdge(_ value: Int?) {
         guard job.mode == .uniformFrozen, !running, !job.started, value == nil || (1...65535).contains(value!) else { return }
         job.longEdge = value; saveDraft()
+        scheduleBatchSizeEstimate()
     }
 
     func setOutputSharpening(_ value: OutputSharpening) {
@@ -512,6 +526,27 @@ final class BatchExportModel {
     func setExportColorSpace(_ value: ExportColorSpace) {
         guard job.mode == .uniformFrozen, !running, !job.started else { return }
         job.exportColorSpace = value == .sRGB ? nil : value
+        saveDraft()
+        scheduleBatchSizeEstimate()
+    }
+
+    func setJpegQuality(_ value: Int) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        let clamped = ExportJPEGQuality.clamped(value)
+        job.jpegQuality = clamped == ExportJPEGQuality.defaultQuality ? nil : clamped
+        saveDraft()
+        scheduleBatchSizeEstimate()
+    }
+
+    func setIncludeLocation(_ value: Bool) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.includeLocation = (job.format != .renderedDNG && value) ? true : nil
+        saveDraft()
+    }
+
+    func setIncludeSerialNumbers(_ value: Bool) {
+        guard job.mode == .uniformFrozen, !running, !job.started else { return }
+        job.includeSerialNumbers = (job.format != .renderedDNG && value) ? true : nil
         saveDraft()
     }
 
@@ -554,7 +589,6 @@ final class BatchExportModel {
         }
         guard job.selectedCount > 0 else { error = L10n.text("尚未选择照片"); return false }
         guard job.outputDirectory != nil else { error = L10n.text("选择输出文件夹"); return false }
-        // 渲染队列先排空已取消的预览，避免同一引擎并发使用或 AI 预览挡住导出。
         closePreview()
         cancelPendingX3fProbes()
         let cancellation = BatchCancellation()
@@ -579,9 +613,10 @@ final class BatchExportModel {
                 let runSnapshot=try freezeHDRJob(snapshot,shouldCancel:{ cancellation.cancelled },onQuarantine:recordQuarantine)
                 work=runSnapshot
                 let baseBudget = BatchPipelineBudget.fromCoreExecutor()
-                let eligibleCount = work.items.filter { item in
+                let eligibleItems = work.items.filter { item in
                     item.selected && item.status != .succeeded && (scope != .failed || item.status == .failed)
-                }.count
+                }
+                let eligibleCount = eligibleItems.count
                 let resolvedAIModelDir = RenderEngine.resolvedAIModelDirectory
                 let existingPrimary: RenderEngine? = self.engineLock.withLock {
                     guard let current = self.engine, current.currentAIModelDirectory == resolvedAIModelDir else {
@@ -593,8 +628,13 @@ final class BatchExportModel {
                 }
                 var seededEngines: [RenderEngine] = existingPrimary.map { [$0] } ?? []
                 if eligibleCount > 1, (try? work.validate()) != nil {
-                    let stage1DecodeCap = max(1, min(baseBudget.stage1Concurrency, 2))
-                    let targetPoolSize = min(eligibleCount, stage1DecodeCap + 1)
+                    let maxPixels = Self.maxEstimatedBatchPixelCount(for: eligibleItems)
+                    let targetPoolSize = BatchPipelineBudget.recommendedMacPoolSize(
+                        eligibleCount: eligibleCount,
+                        coreStage1Concurrency: baseBudget.stage1Concurrency,
+                        maxPixelCount: maxPixels,
+                        physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory
+                    )
                     if seededEngines.isEmpty, let first = try? self.makeEngine() {
                         seededEngines.append(first)
                     }
@@ -674,7 +714,10 @@ final class BatchExportModel {
                         exportLongEdge:frozen.longEdge,exportFormat:frozen.outputFormat,
                         outputSharpening: frozen.outputFormat == .renderedDNG ? .off : frozen.effectiveOutputSharpening,
                         tiffCompression: frozen.effectiveTiffCompression,
-                        exportColorSpace: (!settings.isHDREditing && frozen.outputFormat.supportsExportColorSpace) ? frozen.effectiveExportColorSpace : .sRGB)
+                        exportColorSpace: (!settings.isHDREditing && frozen.outputFormat.supportsExportColorSpace) ? frozen.effectiveExportColorSpace : .sRGB,
+                        jpegQuality: frozen.effectiveJpegQuality,
+                        includeLocation: frozen.outputFormat != .renderedDNG && frozen.effectiveIncludeLocation,
+                        includeSerialNumbers: frozen.outputFormat != .renderedDNG && frozen.effectiveIncludeSerialNumbers)
                 }
             } catch {
                 failure = error.localizedDescription
@@ -704,6 +747,31 @@ final class BatchExportModel {
         return true
     }
 
+    private static func maxEstimatedBatchPixelCount(for items: [MacBatchExportItem]) -> UInt64? {
+        var largestByExt: [String: (url: URL, size: UInt64)] = [:]
+        for item in items {
+            let ext = item.input.pathExtension.lowercased()
+            let size = (try? item.input.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 > 0 ? UInt64($0) : nil } ?? 0
+            if let existing = largestByExt[ext], existing.size >= size { continue }
+            largestByExt[ext] = (item.input, size)
+        }
+        let candidates = largestByExt.values.sorted { $0.size > $1.size }.prefix(3)
+        var maxPixels: UInt64 = 0
+        for candidate in candidates {
+            if let src = CGImageSourceCreateWithURL(candidate.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+               w > 0, h > 0 {
+                let (pixels, overflow) = UInt64(w).multipliedReportingOverflow(by: UInt64(h))
+                maxPixels = max(maxPixels, overflow ? UInt64.max : pixels)
+            } else if candidate.size > 0 {
+                maxPixels = max(maxPixels, candidate.size)
+            }
+        }
+        return maxPixels > 0 ? maxPixels : nil
+    }
+
     private func freezeHDRJob(_ draft: MacBatchExportJob,shouldCancel: () -> Bool,
                               onQuarantine: (Error) -> Void = { _ in }) throws -> MacBatchExportJob {
         guard draft.mode == .uniformFrozen,draft.settings.isHDREditing else { return draft }
@@ -714,12 +782,18 @@ final class BatchExportModel {
         for index in result.items.indices {
             if shouldCancel() { throw RenderError.aiCancelled }
             let draftSharpening = draft.format == .renderedDNG ? nil : draft.outputSharpening
-            let prepared=try hdrPreparation.prepare(result.items[index],ordinal:index,format:draft.format,longEdge:draft.longEdge,outputSharpening:draftSharpening)
+            let draftQuality: Int? = draft.format.supportsJpegQuality ? draft.effectiveJpegQuality : nil
+            let prepared=try hdrPreparation.prepare(result.items[index],ordinal:index,format:draft.format,longEdge:draft.longEdge,outputSharpening:draftSharpening,jpegQuality:draftQuality)
             let look=try journal.snapshotLook(prepared.look,jobID:result.id,contentIdentifier:prepared.lookSHA256)
             if let look { owned.append(look) }
             result.items[index].frozen=MacBatchFrozenSettings(ordinal:index,settings:prepared.settings,look:look,
                 lookSHA256:prepared.lookSHA256,lookName:prepared.lookName,outputFormat:prepared.outputFormat,longEdge:prepared.longEdge,
-                outputSharpening:prepared.outputSharpening)
+                outputSharpening:prepared.outputSharpening,
+                tiffCompression: draft.format == .tiff ? draft.effectiveTiffCompression : nil,
+                exportColorSpace: draft.format.supportsExportColorSpace ? draft.effectiveExportColorSpace : nil,
+                jpegQuality: prepared.jpegQuality,
+                includeLocation: draft.effectiveIncludeLocation ? true : nil,
+                includeSerialNumbers: draft.effectiveIncludeSerialNumbers ? true : nil)
         }
         result.settingsMode = .perTargetFrozen; result.version=3
         try result.validate()
@@ -746,14 +820,105 @@ final class BatchExportModel {
         return discardTask()
     }
 
+    func cancelBatchSizeEstimate(clearSizeCache: Bool = false) {
+        batchEstimateTask?.cancel()
+        batchEstimateTask = nil
+        batchEstimateGeneration = UUID()
+        if clearSizeCache {
+            batchTargetNativeSizes.removeAll()
+        }
+    }
+
+    func scheduleBatchSizeEstimate() {
+        cancelBatchSizeEstimate()
+        let generation = UUID()
+        batchEstimateGeneration = generation
+
+        let selectedItems = job.items.filter { $0.selected && $0.validationError == nil }
+        let anyEstimated = selectedItems.contains { ($0.frozen?.outputFormat ?? job.format).supportsJpegSizeEstimation }
+        guard job.format.supportsJpegSizeEstimation || anyEstimated, !selectedItems.isEmpty else {
+            batchSizeEstimateState = .idle
+            return
+        }
+
+        batchSizeEstimateState = .estimating
+        let snapshotJob = job
+        let cachedSizes = batchTargetNativeSizes
+        let resolveX3fMode = self.resolveX3fMode
+
+        let work = DispatchWorkItem { [weak self] in
+            var probedSizes: [UUID: (width: Int, height: Int)] = [:]
+            var totalBytes: UInt64 = 0
+            var totalMin: UInt64 = 0
+            var totalMax: UInt64 = 0
+            var estimatedCount = 0
+
+            for item in selectedItems {
+                let itemFormat = item.frozen?.outputFormat ?? snapshotJob.format
+                guard itemFormat.supportsJpegSizeEstimation else { continue }
+                let itemSettings = item.frozen?.settings ?? (try? snapshotJob.settings(for: item.input, resolveX3fMode: resolveX3fMode)) ?? snapshotJob.settings
+                let size: (width: Int, height: Int)?
+                if let existing = cachedSizes[item.id] {
+                    size = existing
+                } else if let probed = RenderEngine.probeExportNativeSize(for: item.input, settings: itemSettings) {
+                    probedSizes[item.id] = probed
+                    size = probed
+                } else {
+                    size = nil
+                }
+                guard let size else { continue }
+                let itemQuality = item.frozen?.effectiveJpegQuality ?? snapshotJob.effectiveJpegQuality
+                let itemLongEdge = item.frozen?.longEdge ?? snapshotJob.longEdge
+                let itemColorSpace = (!itemSettings.isHDREditing && itemFormat.supportsExportColorSpace)
+                    ? (item.frozen?.effectiveExportColorSpace ?? snapshotJob.effectiveExportColorSpace) : .sRGB
+                if let estimate = JpegSizeEstimatorNative.estimate(
+                    nativeWidth: size.width,
+                    nativeHeight: size.height,
+                    longEdge: itemLongEdge,
+                    jpegQuality: itemQuality,
+                    colorSpace: itemColorSpace,
+                    isHDR: itemFormat == .hdrJPEG
+                ) {
+                    totalBytes += estimate.estimatedBytes
+                    totalMin += estimate.minBytes
+                    totalMax += estimate.maxBytes
+                    estimatedCount += 1
+                }
+            }
+
+            DispatchQueue.main.async {
+                guard let self, self.batchEstimateGeneration == generation else { return }
+                for (id, size) in probedSizes {
+                    self.batchTargetNativeSizes[id] = size
+                }
+                if estimatedCount > 0 {
+                    self.batchSizeEstimateState = .ready(JpegSizeEstimate(
+                        outputWidth: 0,
+                        outputHeight: 0,
+                        estimatedBytes: totalBytes,
+                        minBytes: totalMin,
+                        maxBytes: totalMax,
+                        usedImageSample: false
+                    ))
+                } else {
+                    self.batchSizeEstimateState = .unavailable
+                }
+            }
+        }
+        batchEstimateTask = work
+        validationQueue.asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
+    }
+
     func close() -> Bool {
         guard !running, !validating, !previewing else { return false }
+        cancelBatchSizeEstimate(clearSizeCache: true)
         return job.started || job.mode == .perTargetFrozen || discardDraft()
     }
 
     func discardTask() -> Bool {
         guard !running, !validating, !previewing else { return false }
         cancelPendingX3fProbes()
+        cancelBatchSizeEstimate(clearSizeCache: true)
         do {
             try journal.discard(job)
             let notice = consumeQuarantinedNotice()

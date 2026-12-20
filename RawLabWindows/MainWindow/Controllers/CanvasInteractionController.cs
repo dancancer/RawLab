@@ -740,7 +740,6 @@ internal sealed class CanvasInteractionController
             host.SetSaveNotice("调整未保存 · 重试", AdjustmentTransferPresentation.Detail(error), true);
             return false;
         }
-        // 只有候选已落盘，才能提升草稿；不再排队保存旧 committed。
         host.ClearTransferNoticesOnUserEdit();
         EndTransform(host);
         host.SetSaveNotice("调整已保存", "", false);

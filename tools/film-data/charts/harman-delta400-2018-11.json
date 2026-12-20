@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "doc_id": "harman-delta400-2018-11",
+  "materials": {
+    "ilford-delta-400": {
+      "manufacturer": "HARMAN technology / ILFORD",
+      "product": "ILFORD DELTA 400 PROFESSIONAL Film",
+      "type": "bw_negative",
+      "density_type": "Diffuse Visual"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "harman-delta400-2018-11-spectral-sensitivity",
+      "material_id": "ilford-delta-400",
+      "page": 1,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral Sensitivity",
+      "bitmap": {
+        "image": "Im2",
+        "approx_frame_px": [14, 7, 443, 192],
+        "grid_mode": "ticks_out"
+      },
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [348.0, 701.5],
+        "ticks": [400.0, 450.0, 500.0, 550.0, 600.0, 650.0],
+        "edge_ticks": [false, false],
+        "tick_side": "lo",
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford Delta 400 p1 axis labels are rasterized inside bitmap image Im2"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "relative sensitivity",
+        "scale": "linear",
+        "range": [-0.13, 1.39],
+        "ticks": [0.5, 1.0],
+        "edge_ticks": [false, false],
+        "tick_side": "hi",
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford Delta 400 p1 axis labels are rasterized inside bitmap image Im2"
+        }
+      },
+      "curves": [
+        {"label": "emulsion", "printed_label": "Spectral Sensitivity"}
+      ],
+      "conditions": {
+        "printed": "Wedge spectrogram sensitivity curve on page 1"
+      }
+    },
+    {
+      "chart_id": "harman-delta400-2018-11-characteristic",
+      "material_id": "ilford-delta-400",
+      "page": 6,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curve (ID-11 stock)",
+      "bitmap": {
+        "image": "Im10",
+        "approx_frame_px": [9, 10, 440, 294],
+        "grid_mode": "full"
+      },
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "relative log exposure",
+        "scale": "linear",
+        "range": [0.0, 4.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford Delta 400 p6 axis labels are rasterized inside bitmap image Im10"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Diffuse Visual Density",
+        "scale": "linear",
+        "range": [0.0, 3.0],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Ilford Delta 400 p6 axis labels are rasterized inside bitmap image Im10"
+        }
+      },
+      "curves": [
+        {"label": "id11_stock_9_5min", "printed_label": "DELTA 400"}
+      ],
+      "conditions": {
+        "printed": "ILFORD DELTA 400 PROFESSIONAL film developed in ID-11 (stock) for 9 1/2 minutes at 20°C/68°F with intermittent agitation",
+        "developer": "ID-11 (stock)",
+        "time": "9.5 minutes",
+        "temperature": "20°C / 68°F"
+      }
+    }
+  ]
+}

@@ -25,7 +25,6 @@
 "Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "Adobe Point Color encoding is not compatible and was skipped.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab.";
-"Analog Pro 已激活" = "Analog Pro Active";
 "C-41 彩色负片" = "C-41 Color Negative";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "The DCP uses a three-illuminant HueSatMap, which is not supported for conversion yet.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "The DCP contains unsupported spatial gains, HDR, or RGB-table processing and cannot be converted.";
@@ -86,15 +85,13 @@
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "The LUT has no reference for its color configuration and was not imported. Provide the source and usage conditions.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "The LUT’s color specifications are invalid or conflicting. It was not imported. Check the source.";
 "No image loaded." = "No Image Loaded.";
-"Pro 已激活" = "Pro Active";
-"Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.";
 "ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
+"RGB 分量" = "RGB Parade";
 "RGB 直方图" = "RGB Histogram";
 "Raster decode failed." = "Raster Decode Failed.";
-"RawLab Analog 授权" = "RawLab Analog License";
 "RawLab 中性显影（近似）" = "RawLab neutral rendering (approximate)";
 "RawLab 内的相机原件" = "Camera originals in RawLab";
 "RawLab 按相机实际提供的选项显示可调参数，不会替你更改驱动模式或保存目的地。" = "RawLab shows the adjustable options provided by the camera. It does not change the drive mode or save destination.";
@@ -161,6 +158,7 @@
 "交换横纵比例" = "Swap Aspect Orientation";
 "亮度上限" = "High";
 "亮度下限" = "Low";
+"亮度波形" = "Luma Waveform";
 "亮度范围" = "Luminance Range";
 "亮度降噪" = "Luma Noise Reduction";
 "亮部" = "Lights";
@@ -196,6 +194,8 @@
 "传统曲线" = "Legacy Curve";
 "传输格式" = "Transfer format";
 "伪红外（旧版）" = "False infrared (legacy)";
+"估算中…" = "Estimating…";
+"估算文件大小" = "Estimated file size";
 "位置与尺寸" = "Position and size";
 "低" = "Low";
 "低饱和保护" = "Low-Sat Protect";
@@ -236,6 +236,7 @@
 "停用" = "Off";
 "允许使用统计" = "Allow usage analytics";
 "元数据匹配" = "Metadata Match";
+"元数据隐私" = "Metadata Privacy";
 "先检查每张照片的草稿和已保存调整，再确认冻结任务。" = "Review each photo’s draft and saved adjustments, then confirm to freeze the task.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Compare candidate results before importing. Candidates include assumptions and do not prove that the author's look has been reproduced.";
 "光圈" = "Aperture";
@@ -245,11 +246,9 @@
 "光晕强度" = "Halation Amount";
 "光晕色相" = "Halation Hue";
 "光晕阈值" = "Halation Threshold";
+"光源光谱参数" = "Scanner Spectrum";
+"光源带宽" = "Light Bandwidth";
 "光线" = "Light";
-"免费" = "Free";
-"免费体验版" = "Free Sampler";
-"免费体验版 · 激活 Pro" = "Free Sampler · Activate Pro";
-"免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。" = "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all other presets. Paste your offline license key (RLA1-...) to unlock full export locally.";
 "全局" = "Global";
 "全选" = "Select all";
 "全部" = "All";
@@ -267,7 +266,8 @@
 "其他" = "Other";
 "兼容导入" = "Compatibility import";
 "兼容导入 · 未验证" = "Compatible · Unverified";
-"内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Not enough memory to process this HDR photo at full resolution. Close other photos and try again.";
+"内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Not enough memory for this HDR operation (needs %@, %@ available). Try exporting as SDR or using a smaller size.";
+"内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Not enough memory for this HDR operation. Try exporting as SDR or using a smaller size.";
 "内存不足，无法解码普通图片。" = "Not enough memory to decode the image.";
 "内容容量 %@ EV" = "Content Headroom %@ EV";
 "内嵌矩阵" = "Embedded Matrix";
@@ -294,7 +294,9 @@
 "删除预设？" = "Delete Preset?";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "California sunlight blended with Japanese film, diffused urban gold and clear warm glow";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.";
+"包含位置信息 (GPS)" = "Include Location (GPS)";
 "包含几何或镜头调整。" = "Geometry or lens adjustments are included.";
+"包含相机与镜头序列号" = "Include Camera & Lens Serial Numbers";
 "包含筛选范围外的已选照片" = "Includes selected photos outside the filter";
 "化学边缘锐度 (Acutance)" = "Chemical Acutance";
 "匹配内嵌预览" = "Match embedded preview";
@@ -331,6 +333,7 @@
 "参考白以上 %@" = "Above Reference White %@";
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "Reference output is sRGB or was converted to sRGB with the correct settings";
 "双击名称或轨道恢复默认值。" = "Double-tap the name or track to restore the default.";
+"反差 1.25" = "Contrast 1.25";
 "反相" = "Invert";
 "发现 %@ 个损坏快照，已隔离" = "%@ damaged snapshots isolated";
 "取景已暂停" = "Live view paused";
@@ -361,6 +364,7 @@
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
+"品红滤色" = "Magenta Filter";
 "四分之一灵敏度" = "Quarter Sensitivity";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
@@ -417,6 +421,7 @@
 "完整范围" = "Full range";
 "实时取景" = "Live view";
 "实时取景、调整参数并拍摄" = "Use live view, adjust settings, and shoot";
+"宽带 80nm" = "Wideband 80nm";
 "宽度" = "Width";
 "密码" = "Password";
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Password copied (local device only; clears in 2 minutes).";
@@ -545,7 +550,6 @@
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Rendered DNG Files Created: %@ (Not Saved to the Selected Location)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Rendered DNG Created, but Not Saved to the Selected Location.";
 "已确认相机同时将原件保存到存储卡。" = "I confirmed that the camera also saves originals to its memory card.";
-"已移除授权，恢复为免费体验版。" = "License removed. Reverted to Free Sampler.";
 "已编辑" = "Edited";
 "已编辑缩略图缓存" = "Edited Thumbnail Cache";
 "已自动升级，原设置已保留。" = "Updated automatically. Original settings are saved.";
@@ -591,10 +595,8 @@
 "当前构建未配置使用统计，未采集或上报。" = "Usage analytics is not configured in this build; nothing is collected or reported.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "Force GPU is unavailable for this photo, look, or processing mode. Switch to Auto to fall back.";
 "当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Camera input profiles are not supported for this photo (standard 3-channel RAW only).";
-"当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.";
 "当前照片或调整记录无效，无法安全重置。" = "The current photo or edit record is invalid and cannot be reset safely.";
 "当前照片的设置尚不可用。" = "The settings for the current photo are not available yet.";
-"当前状态" = "Current Status";
 "当前状态下相机未接受对焦点设置。" = "The camera did not accept the focus point in its current state.";
 "当前画笔笔触已达上限。" = "Maximum brush strokes reached for this mask.";
 "当前相机开启了交互式访问验证（keyboard-interactive），iOS 暂不支持该验证方式。" = "This camera requires interactive SSH authentication (keyboard-interactive), which is not supported on iOS yet.";
@@ -604,6 +606,7 @@
 "当前编辑" = "Current Edit";
 "当前蒙版画笔点数已达上限。" = "Maximum brush points reached for this mask.";
 "当前配方不可用，无法安全重置外观。" = "The current recipe is unavailable, so its look cannot be reset safely.";
+"当前配方暂时无法导出。" = "The current recipe can’t be exported right now.";
 "径向渐变" = "Radial Gradient";
 "待处理" = "Needs attention";
 "待导入 %@ 个文件" = "%@ files to import";
@@ -641,7 +644,11 @@
 "打开系统设置" = "Open System Settings";
 "打开编辑" = "Open in editor";
 "打开设置…" = "Open Settings…";
+"扫描反差" = "Scan Contrast";
+"扫描曝光" = "Scan Exposure";
 "扫描相机二维码" = "Scan camera QR code";
+"扫描自动白平衡" = "Scan Auto WB";
+"扫描预设" = "Scan Preset";
 "批量导出" = "Batch Export";
 "批量编辑" = "Batch editing";
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
@@ -669,12 +676,6 @@
 "损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
 "授权核对相册中的保存结果" = "Authorize Access to Verify Saved Results in Photos";
-"授权状态" = "License Status";
-"授权码格式无效，应以 RLA1- 开头。" = "Invalid license key format. Keys must start with RLA1-.";
-"授权码签名校验失败，请检查是否完整复制。" = "License signature verification failed. Please check that the full key was copied.";
-"授权类型" = "License Tier";
-"授权编号" = "License ID";
-"授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。" = "License verified. All RawLab Analog Pro exports are now unlocked.";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "Order does not indicate accuracy. Unidentified color spaces, ranges, and base images remain hypotheses.";
 "控制点 %d" = "Point %d";
 "插值方式" = "Interpolation";
@@ -752,7 +753,6 @@
 "无法加入最近打开：%@" = "Could not add to recently opened: %@";
 "无法加载参考图像" = "Unable to Load Reference Image";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Unable to Retrieve the Original RAW. Authorize Access to This Photo in System Settings, Then Try Again.";
-"无法在本机安全保存授权码，请稍后重试。" = "Couldn't store the license code securely on this device. Try again later.";
 "无法导出诊断包。" = "Could not export the diagnostic package.";
 "无法导出错误日志。" = "Could not export the error log.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "Unable to restore the edit draft; applied adjustments were kept.";
@@ -819,6 +819,7 @@
 "暂无编辑历史。" = "No edit history yet.";
 "暖调日系 · 漫射金光" = "Warm Japanese · diffused golden light";
 "暖金光影 · 质感人像" = "Warm golden light · textured portrait";
+"暗房印片" = "Darkroom Print";
 "暗角" = "Vignette";
 "暗角中点" = "Vignette Midpoint";
 "暗角圆度" = "Vignette Roundness";
@@ -831,6 +832,7 @@
 "暗部羽化" = "Low Feather";
 "暮色黄昏 · 相邻色过渡" = "Twilight dusk · adjacent-color transition";
 "曝光" = "Exposure";
+"曝光 +0.7 EV" = "Exposure +0.7 EV";
 "曝光基准" = "Exposure reference";
 "曝光模式" = "Exposure mode";
 "曝光联动强度" = "Exposure Coupling";
@@ -844,7 +846,6 @@
 "最近打开" = "Recently opened";
 "最近照片" = "Recent photos";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
-"有效期至" = "Valid Until";
 "有文件超出相机导入上限，请调整起点或格式。" = "Some files exceed the import limit. Change the start time or format.";
 "有未提交调整。" = "There are uncommitted adjustments.";
 "未包含几何与镜头。" = "Geometry and lens are not included.";
@@ -891,6 +892,7 @@
 "查看调整前" = "Show before";
 "查看调整范围" = "View Adjustment Scope";
 "标准" = "Standard";
+"标准中性直扫" = "Neutral Direct Scan";
 "标准显影" = "Standard development";
 "标准灵敏度" = "Standard Sensitivity";
 "核对 DNG 文件" = "Verify DNG Files";
@@ -952,8 +954,6 @@
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
 "此快照已损坏并被隔离，无法应用。" = "This snapshot is damaged and isolated, so it cannot be applied.";
-"此授权码不支持当前主版本。" = "This license key does not cover the current major version.";
-"此授权码已过期。" = "This license key has expired.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Only adjustments in the %@ group will be reset. Other groups will stay unchanged.";
 "此操作已过期，请重新操作。" = "This operation is out of date. Start it again.";
 "此照片或构建尚不能使用 AI 降噪。" = "AI denoising is unavailable for this photo or build.";
@@ -977,7 +977,6 @@
 "水平位置" = "Horizontal position";
 "水平翻转" = "Flip horizontal";
 "水平透视" = "Horizontal perspective";
-"永久离线授权" = "Perpetual Offline License";
 "污点修复" = "Spot Heal";
 "污点修复数量已达上限。" = "Maximum number of spot heal items reached.";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "No candidates match this photo type. Choose another photo or check Advanced settings.";
@@ -1111,21 +1110,21 @@
 "相机配置文件的色调曲线无效。" = "The camera profile contains an invalid tone curve.";
 "相机配置文件过大（上限 128 MB）。" = "The camera profile file is too large (128 MB limit).";
 "省略自动黑位" = "Omit automatic black rendering";
+"矢量示波器" = "Vectorscope";
 "确定" = "OK";
 "确认兼容导入" = "Import with these settings";
 "确认并冻结任务" = "Confirm and freeze task";
 "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。" = "Clear exported camera originals? Afterwards these originals can no longer be opened in the app; exported photos are unaffected.";
 "离开前应用更改？" = "Apply changes before leaving?";
-"离线激活" = "Activate Offline";
 "移除" = "Remove";
 "移除 %@" = "Remove %@";
 "移除“%@”？" = "Remove \"%@\"?";
 "移除外观…" = "Remove Look…";
-"移除当前授权" = "Remove License";
 "空气清透 · 少女淡蓝" = "Airy clarity · soft blue";
 "童话油画 · 梦幻微光" = "Fairy-tale oil painting · dreamy glow";
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Fairy-tale picture-book oil painting, deep quiet shadows, enveloping warm-gold light and diffuse glow";
 "端点固定" = "Endpoints are fixed";
+"第三方开源声明" = "Third-Party Notices";
 "等待导出" = "Waiting to Export";
 "等待相机保存" = "Waiting for camera to save";
 "等效焦距：%.0fmm（手动）" = "35mm Equiv. Focal: %.0fmm (Manual)";
@@ -1145,10 +1144,13 @@
 "紫边数量" = "Purple Defringe Amount";
 "紫边色相" = "Purple Defringe Hue";
 "红" = "Red";
+"红光 670nm" = "Red 670nm";
+"红光波长" = "Red Wavelength";
 "红原色" = "Red Primary";
 "红原色色相" = "Red Primary Hue";
 "红原色饱和度" = "Red Primary Saturation";
 "红色" = "Reds";
+"约 ~%@" = "Approx. ~%@";
 "纯预览" = "Preview";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "New York cinema · dramatic light";
@@ -1166,6 +1168,7 @@
 "继续未完成的 %@ 张" = "Continue Unfinished Photos (%@)";
 "继续编辑" = "Keep Editing";
 "绿" = "Green";
+"绿光波长" = "Green Wavelength";
 "绿原色" = "Green Primary";
 "绿原色色相" = "Green Primary Hue";
 "绿原色饱和度" = "Green Primary Saturation";
@@ -1193,8 +1196,9 @@
 "胶片模拟" = "Film simulation";
 "自动" = "Auto";
 "自动 HDR" = "Automatic HDR";
-"自动匹配" = "Automatic Matching";
+"自动匹配" = "Auto Match";
 "自动源" = "Auto Source";
+"自动白平衡直扫" = "Auto WB Direct Scan";
 "自动蒙版" = "Auto Mask";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
@@ -1231,6 +1235,7 @@
 "蒙版名称" = "Mask Name";
 "蒙版强度" = "Mask Amount";
 "蓝" = "Blue";
+"蓝光波长" = "Blue Wavelength";
 "蓝原色" = "Blue Primary";
 "蓝原色色相" = "Blue Primary Hue";
 "蓝原色饱和度" = "Blue Primary Saturation";
@@ -1321,6 +1326,7 @@
 "调整记录暂不可用，请稍后重试。" = "Adjustment records are temporarily unavailable. Try again later.";
 "调整轴" = "Adjustment axis";
 "调色快照" = "Edit Snapshots";
+"负片扫描" = "Negative Scan";
 "负片非对称" = "Negative Asymmetric";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
 "跟随系统" = "Follow system";
@@ -1332,14 +1338,13 @@
 "输入 Wi-Fi 名称与密码" = "Enter Wi-Fi Name & Password";
 "输入参考" = "Input reference";
 "输入坐标" = "Input";
-"输入离线授权码" = "Enter Offline License Key";
-"输入离线授权码…" = "Enter Offline License Key…";
 "输入范围" = "Input range";
 "输入调整" = "Input adjustments";
 "输入颜色" = "Input color space";
 "输出" = "Output";
 "输出参考" = "Output reference";
 "输出坐标" = "Output";
+"输出模式" = "Output Mode";
 "输出范围" = "Output range";
 "输出锐化" = "Output Sharpening";
 "输出颜色" = "Output color space";
@@ -1469,12 +1474,15 @@
 "隐私设置" = "Privacy settings";
 "隐藏密码" = "Hide password";
 "隐藏照片信息" = "Hide Photo Information";
-"需要 RawLab Analog Pro 授权" = "RawLab Analog Pro License Required";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "Camera permission is required to scan the camera QR code. Allow camera access or connect to Wi-Fi manually below.";
 "霓虹都市 · 冷青粉紫" = "Neon city · cool cyan and pink-purple";
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"青色 +0.50（关自动白平衡）" = "Cyan +0.50 (Auto WB Off)";
+"青色 +0.50（开自动白平衡）" = "Cyan +0.50 (Auto WB On)";
+"青色滤色" = "Cyan Filter";
+"预估总计 ~%@" = "Estimated total ~%@";
 "预览" = "Preview";
 "预览不可用" = "Preview unavailable";
 "预览不能用于导出，请从原始照片重新生成。" = "A preview cannot be exported. Render again from the original photo.";
@@ -1526,6 +1534,7 @@
 "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应" = "Soft twilight glow, warm-gold highlights and gentle blue-cyan shadows, low-contrast oil-painted portraits with adjacent-color harmony";
 "黄色" = "Yellows";
 "黄色 (Y)" = "Yellow (Y)";
+"黄色滤色" = "Yellow Filter";
 "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓" = "Golden-hour feature-film look, luminous subjects in high contrast, deep shadows and golden hair rim light";
 "黑场" = "Black point";
 "黑白" = "B&W";
@@ -1538,4 +1547,5 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Default: %@; range: %@ to %@; increment: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Off by default. Turn this on when troubleshooting to reproduce an issue, then save the diagnostic package to your device or upload it.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Offline by default. Future natural-language grading suggestions and BYOK API keys will be configured here without uploading original photos.";
+"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "Location (GPS) and body/lens serial numbers & owner info are stripped by default for privacy.";
 "默认降噪设置" = "Default denoise settings";

@@ -55,8 +55,6 @@ Bytes zeroStream(unsigned width, unsigned height, unsigned black = 1008, bool se
     segment(out, 0xff12, pih);
     segment(out, 0xff13, {14, 0x11, 0x51, 14, 0x11, 0x51, 14, 0x11, 0, 14, 0x11, 0x51});
     segment(out, 0xff14, Bytes(50, 0));
-    // Independent packet lengths for plane widths 64 and 66. The latter has
-    // partial trailing coefficient groups at several wavelet levels.
     const std::vector<unsigned> lengths =
         width == 128 ? std::vector<unsigned>{9, 9, 8, 9, 8, 8, 8, 8} : std::vector<unsigned>(8, 9);
     const unsigned count = height / 4;
@@ -91,7 +89,7 @@ Bytes zeroStream(unsigned width, unsigned height, unsigned black = 1008, bool se
         out.push_back(static_cast<uint8_t>(payload.size() >> 16));
         out.push_back(static_cast<uint8_t>(payload.size() >> 8));
         out.push_back(static_cast<uint8_t>(payload.size()));
-        out.insert(out.end(), 9, 0); // Qp, Rp, then 25 two-bit modes, aligned.
+        out.insert(out.end(), 9, 0);
         out.insert(out.end(), payload.begin(), payload.end());
     }
     word(out, 0xff11);
@@ -109,7 +107,7 @@ void rejects(const Bytes &bytes, size_t width, size_t height) {
     }
     require(rejected, "invalid codestream must fail");
 }
-} // namespace
+}
 
 int main() {
     try {
@@ -128,8 +126,6 @@ int main() {
         require(
             std::all_of(shiftedRaw.begin(), shiftedRaw.end(), [](uint16_t v) { return v == 2750; }),
             "black offset must come from each file, not a fitted constant");
-        // A constant +/-1 DC band in component 0 reconstructs a uniform +/-16
-        // Bayer plane after Fq=4; the file transfer gives these exact values.
         for (const unsigned width : {128u, 132u})
             for (const bool signs : {false, true})
                 for (const int dc : {-1, 1}) {

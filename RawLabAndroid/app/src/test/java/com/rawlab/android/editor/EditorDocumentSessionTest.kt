@@ -32,7 +32,6 @@ class EditorDocumentSessionTest {
             val session = EditorDocumentSession(harness.createDependencies(), harness.scope)
             try {
                 val collected = async { session.events.take(3).toList() }
-                // Give collector coroutine a moment to subscribe to SharedFlow.
                 kotlinx.coroutines.yield()
 
                 var syncedSource = -1L
@@ -88,7 +87,6 @@ class EditorDocumentSessionTest {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 assertTrue(session.mutable.value.committingAdjustments)
 
-                // Overlapping second commit must fail immediately with AdjustmentFailure.DRAFT.
                 session.commitAdjustments(
                     work = { "should-not-run" },
                     completed = { secondFailure = it.exceptionOrNull() },
@@ -102,7 +100,6 @@ class EditorDocumentSessionTest {
                 assertFalse(session.mutable.value.committingAdjustments)
                 assertTrue(afterUnlockCalls >= 1)
 
-                // Closing adjustmentQueue releases its StorageReleaseManifest participant.
                 assertFalse(session.storageRelease.isReleased())
                 session.adjustmentQueue.close()
                 for (participant in setOf(
@@ -162,43 +159,30 @@ class EditorDocumentSessionTest {
     }
 
     @Test
-    fun exportAnalogLicenseRequiredOpensLicenseDialogWithoutBeingOverwrittenByRenderFinished() {
+    fun exportStatusNineShowsPlainErrorWithoutBeingOverwrittenByRenderFinished() {
         EditorViewModelTestHarness().use { harness ->
-            val session = EditorDocumentSession(harness.createDependencies(), harness.scope).apply {
-                isAnalogAvailable = { true }
-            }
+            val session = EditorDocumentSession(harness.createDependencies(), harness.scope)
             val viewport = ViewportRenderEngine(session)
             val coordinator = EditorPreviewCoordinator(session, viewport)
             try {
                 session.mutable.value = session.mutable.value.copy(
                     operation = Operation.EXPORT,
                     rendering = true,
-                    showAnalogLicenseDialog = false,
                 )
-                val licenseError = NativeProcessingException(
+                val gateError = NativeProcessingException(
                     NativeProcessingException.LICENSE_REQUIRED,
-                    "Analog Pro license required",
+                    "export gate",
                 )
-                coordinator.accept(Result.failure(licenseError))
+                coordinator.accept(Result.failure(gateError))
 
                 val after = session.mutable.value
                 assertEquals(Operation.NONE, after.operation)
                 assertFalse(after.rendering)
-                assertNotNull(after.error)
-                assertTrue(
-                    "Export LICENSE_REQUIRED must set showAnalogLicenseDialog=true instead of being overwritten by renderFinished.copy(...)",
-                    after.showAnalogLicenseDialog,
+                assertEquals(
+                    "Export status 9 must surface as a plain error message instead of being overwritten by renderFinished.copy(...)",
+                    session.failure(gateError),
+                    after.error,
                 )
-
-                // Non-license failure or OSS build (analog unavailable) must not open the license dialog.
-                session.mutable.value = after.copy(showAnalogLicenseDialog = false, error = null)
-                coordinator.accept(Result.failure(NativeProcessingException(NativeProcessingException.IO_ERROR, "io error")))
-                assertFalse(session.mutable.value.showAnalogLicenseDialog)
-
-                session.isAnalogAvailable = { false }
-                session.mutable.value = session.mutable.value.copy(showAnalogLicenseDialog = false, error = null)
-                coordinator.accept(Result.failure(licenseError))
-                assertFalse(session.mutable.value.showAnalogLicenseDialog)
             } finally {
                 session.disposed = true
                 viewport.close()
@@ -262,7 +246,6 @@ class EditorDocumentSessionTest {
                     !cacheDir.exists() || cacheDir.walkTopDown().none { it.isFile },
                 )
 
-                // Live exposure draft edit succeeds while preserving missing look identity & export lock
                 harness.onMain {
                     model.beginDraft(AdjustmentGroup.EXPOSURE)
                     model.changeDraft(model.state.value.visibleEdits.copy(exposure = 1.25f), interactive = false)
@@ -281,7 +264,6 @@ class EditorDocumentSessionTest {
                 assertTrue(editedDegraded.lookDegraded)
                 assertFalse(editedDegraded.canExport)
 
-                // 1-click recovery to Neutral look unlocks export & copy while keeping exposure edit
                 assertTrue(harness.onMain { model.switchToNeutralLook() })
                 harness.awaitState(model) {
                     !it.rendering && !it.committingAdjustments && it.exact && it.edits.film == "neutral" && !it.lookDegraded
@@ -337,7 +319,6 @@ class EditorDocumentSessionTest {
                     it.operation == Operation.NONE && !it.rendering && it.photo?.identity == identity
                 }
 
-                // 1. Dirty Geometry draft must NOT be auto-committed or wiped by switchToNeutralLook()
                 harness.onMain {
                     model.beginDraft(AdjustmentGroup.GEOMETRY)
                     val dirtyGeometry = model.state.value.visibleEdits.geometry.copy(straightenDegrees = 12f)
@@ -355,7 +336,6 @@ class EditorDocumentSessionTest {
                 harness.onMain { model.discardDraft() }
                 harness.awaitState(model) { it.draft == null && !it.rendering }
 
-                // 2. Dirty Exposure draft must NOT be auto-committed or wiped by switchToNeutralLook()
                 harness.onMain {
                     model.beginDraft(AdjustmentGroup.EXPOSURE)
                     model.changeDraft(model.state.value.visibleEdits.copy(exposure = 2.25f), interactive = false)
@@ -372,7 +352,6 @@ class EditorDocumentSessionTest {
                 harness.onMain { model.discardDraft() }
                 harness.awaitState(model) { it.draft == null && !it.rendering }
 
-                // 3. Unchanged non-look draft can be cleanly cleared without projecting, committing Neutral look
                 harness.onMain { model.beginDraft(AdjustmentGroup.EXPOSURE) }
                 assertFalse(harness.onMain { model.state.value.draft!!.changed })
                 assertTrue(harness.onMain { model.switchToNeutralLook() })

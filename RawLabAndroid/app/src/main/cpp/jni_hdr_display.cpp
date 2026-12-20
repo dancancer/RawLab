@@ -10,7 +10,6 @@
 #include <new>
 #include <stdexcept>
 
-// HDR 亮度统计与显示映射的 JNI 绑定：像素数学全部在共享核心，这里只做直接 Bitmap 锁、数组钉住与状态翻译。
 namespace {
 
 using namespace rawlab::jni;
@@ -160,7 +159,7 @@ jmethodID resolveCancelRunMethod(JNIEnv* env, jobject cancelCallback, LocalRef& 
     return runMethod;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeAnalyzeLuminance(JNIEnv* env, jclass, jfloatArray values,
@@ -383,8 +382,6 @@ jobject renderHdrPairToHardwareBuffer(
                 throwDisplayStatus(env, gpuStatus);
                 return nullptr;
             }
-            // Fall back deterministically to CPU AHardwareBuffer_lock when GLES surface is unsupported
-            // or half-float mapping encounters driver fallback.
         }
 
         HardwareBufferLock lock(hwBuffer.buf, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN);

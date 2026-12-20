@@ -92,7 +92,6 @@ extension RawEditorViewModel {
         setEditNotice(.saved)
     }
 
-    // UI 先确认恢复完整旧设置；这里仍校验保存状态和原图，避免过期弹窗覆盖新照片。
     func rollbackProcessingMigration(settings: RawSettings) {
         guard processingMigrationReceipt?.status == .migrated, !matchingProcessing, !isBusy,
               !isExportingHDR, !hasAdjustmentDraft, adjustmentInteraction == nil,

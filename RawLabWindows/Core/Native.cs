@@ -51,6 +51,29 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string ProfilePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] ProfileSha256;
     }
+    internal enum FileKind : int
+    {
+        Unknown = 0,
+        Raw = 1,
+        Raster = 2,
+    }
+
+    internal enum FileContainer : int
+    {
+        Unknown = 0,
+        Jpeg = 1,
+        Png = 2,
+        Heif = 3,
+        Tiff = 4,
+        Dng = 5,
+        X3f = 6,
+        Raf = 7,
+        Crw = 8,
+        Cr3 = 9,
+        RawTiff = 10,
+        SpecialRaw = 11,
+    }
+
     internal const uint CameraInputProfileInfoVersion = 1u;
     internal const uint CameraInputProfileFlagForwardMatrix = 1u;
     internal const uint CameraInputProfileFlagHueSatMap = 2u;
@@ -154,7 +177,13 @@ internal static partial class Native
         public IntPtr ViewportRoi;
         public int OutputTarget, OutputFormat;
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string? OutputPath;
-        public uint JpegQuality, Reserved2;
+        public uint JpegQuality, MetadataPrivacyFlags;
+    }
+    internal static class MetadataPrivacyFlags
+    {
+        internal const uint None = 0u;
+        internal const uint IncludeLocation = 1u << 0;
+        internal const uint IncludeSerialNumbers = 1u << 1;
     }
     [StructLayout(LayoutKind.Sequential)]
     internal struct HDRRenderOptions
@@ -182,6 +211,12 @@ internal static partial class Native
         public uint Version, StructSize, OutputFormat, Quality;
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string? MetadataSourcePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32, ArraySubType = UnmanagedType.U1)] public byte[] SourceSha256;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HDRSdrExportConfigV2
+    {
+        public HDRSdrExportConfig Base;
+        public uint MetadataPolicy;
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int HDRReadRowsCallback(IntPtr context, uint hdr, uint firstRow, uint rowCount, IntPtr output);
@@ -640,6 +675,7 @@ internal static partial class Native
         DeviceError = 12,
         FilterError = 13,
         UnsupportedCapability = 14,
+        VramBudget = 15,
     }
     internal static string FormatErrorMessage(
         int status,
@@ -659,7 +695,7 @@ internal static partial class Native
                 ? Loc.Format("照片处理失败：{0}", gpuError)
                 : Loc.Text("照片处理失败。"),
             5 => Loc.Text("内存不足，请关闭其他大型应用或使用适合窗口预览。"),
-            9 => Loc.Text("当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"),
+            9 => Loc.Text("当前配方暂时无法导出。"),
             _ => Loc.Text("照片处理失败。")
         };
     }
@@ -694,6 +730,19 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_available();
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_default_mode(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string input, out X3fMode mode);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_file_kind(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_bytes_kind(
+        byte[]? data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_is_normal_x3f(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? input, X3fMode mode);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern IntPtr sony2fuji_session_x3f_error(Session session);
@@ -754,6 +803,9 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_json(
         Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_lazy_json(
+        Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_camera_profile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRCameraProfileInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_proraw(
@@ -762,6 +814,11 @@ internal static partial class Native
         Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDecodeOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_proraw_json(
+        Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string sourcePath, ref HDRRenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref HDRStreamResult result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_raster_stream_json(
         Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string sourcePath, ref HDRRenderOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
@@ -791,7 +848,25 @@ internal static partial class Native
         ref HDRImagePair image, ref HDRExportConfig config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_sdr(
         ref HDRImagePair image, ref HDRSdrExportConfig config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, EntryPoint = nameof(sony2fuji_hdr_export_sdr), CallingConvention=CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_export_sdr_v2(
+        ref HDRImagePair image, ref HDRSdrExportConfigV2 config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_render_export_jpeg_json(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr outEditedHeadroom, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, EntryPoint = "sony2fuji_hdr_render_export_sdr_json", CallingConvention=CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_export_sdr_json_v2(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRSdrExportConfigV2 config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void sony2fuji_hdr_release_pair(ref HDRImagePair image);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_get_last_memory_shortfall(
+        out ulong outNeededBytes, out ulong outAvailableBytes);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_format_memory_pair(
+        ulong neededBytes, ulong availableBytes,
+        [Out] byte[] outNeeded, uint neededCapacity,
+        [Out] byte[] outAvailable, uint availableCapacity);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_look(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRLookInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
@@ -898,30 +973,20 @@ internal static partial class Native
         ref PerspectiveConfig perspective,
         ref FocusPointProjection outProjection);
 
-    // RawLab Analog Extension C ABI (host discovery, catalog, offline licensing, GPU cache trim)
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_available(out uint outCapabilities);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_copy_catalog_json(out IntPtr outJson);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_copy_license_status_json(out IntPtr outJson);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_activate_license(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string token, out IntPtr outStatusJson);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int sony2fuji_analog_clear_license();
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_trim_memory();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
-
-    // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
 
     internal const int StorePlatformWindows = 3;
     internal const uint StoreNotifyDomainEdits = 0;
     internal const uint StoreNotifyDomainPresets = 1;
 
-    private static int s_nativeAvailableState = -1; // -1=unknown, 0=unavailable, 1=available
+    private static int s_nativeAvailableState = -1;
 
     internal static bool IsNativeLibraryAvailable()
     {
@@ -965,8 +1030,6 @@ internal static partial class Native
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
 
-    // ── WP4: Camera Input Profile (DCP / DNG Embedded) ───────────────────────
-
     [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ProbeCameraInputProfile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dcpPath,
@@ -977,8 +1040,6 @@ internal static partial class Native
     internal static extern int ListDngEmbeddedProfiles(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
         ref DcpBlob outJsonBlob);
-
-    // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_xmp_inspect_file(
@@ -1011,8 +1072,6 @@ internal static partial class Native
         ref DcpBlob outCubeBlob,
         ref DcpBlob outJsonBlob,
         ref DcpBlob outErrorBlob);
-
-    // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_store_open(
@@ -1113,8 +1172,6 @@ internal static partial class Native
         IntPtr store,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
         out int outDeleted);
-
-    // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_transfer_validate_json(
@@ -1329,8 +1386,6 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string rootDirUtf8,
         ref DcpBlob outRemovedPathsJson);
 
-    // ── F17: Binary TLV + JSON Applied Parameters & Committed Render ───────────
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_apply_params_json(
         Session session,
@@ -1422,8 +1477,6 @@ internal static partial class Native
         out IntPtr outProbe,
         ref HDRDiagnostic diagnostic);
 
-    // ── M5: GPU Surface Display, Resident Stats & Bounded Batch Concurrency ──
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_gpu_query_surface_caps(
         uint gpuMode,
@@ -1474,4 +1527,537 @@ internal static partial class Native
         float contentHeadroom,
         uint flags,
         ref GpuSurfaceDesc targetSurface);
+
+    internal const uint ScopesConfigVersion = 1u;
+    internal const uint ScopesResultVersion = 1u;
+    internal const uint ScopesMaxPinnedAnchors = 4u;
+
+    [Flags]
+    internal enum ScopesFlag : uint
+    {
+        LumaWaveform = 1u << 0,
+        RgbParade = 1u << 1,
+        Vectorscope = 1u << 2,
+        WaveformStats = 1u << 3,
+    }
+
+    internal enum ScopeToneCurveSampleMode : uint
+    {
+        IsOutput = 0,
+        IsInput = 1,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeProbeQueryV1
+    {
+        public float NormX;
+        public float NormY;
+        public uint RadiusPx;
+        public uint Active;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeProbeResultV1
+    {
+        public int Valid;
+        public uint SampleCount;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] Rgb;
+        public float Luma;
+        public float Cb;
+        public float Cr;
+        public float WaveformX;
+        public float WaveformY;
+        public float ParadeX;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)] public float[] ParadeY;
+        public float VectorscopeX;
+        public float VectorscopeY;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)] public float[] ToneCurveX;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)] public float[] ToneCurveY;
+
+        internal static ScopeProbeResultV1 Create() => new()
+        {
+            Rgb = new float[3],
+            ParadeY = new float[3],
+            ToneCurveX = new float[4],
+            ToneCurveY = new float[4],
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeWaveformColStatsV1
+    {
+        public float MinLuma;
+        public float P10Luma;
+        public float P50Luma;
+        public float P90Luma;
+        public float MaxLuma;
+        public float MeanLuma;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopeVectorscopeTargetV1
+    {
+        public float X75;
+        public float Y75;
+        public float X100;
+        public float Y100;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopesConfigV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Flags;
+        public uint SampleStride;
+        public uint WaveformCols;
+        public uint WaveformRows;
+        public uint ParadeCols;
+        public uint ParadeRows;
+        public uint VectorscopeSize;
+        public ScopeToneCurveSampleMode ToneCurveSampleMode;
+        public IntPtr ToneCurve;
+        public uint AnchorCount;
+        public uint Reserved0;
+        public ScopeProbeQueryV1 Anchor0;
+        public ScopeProbeQueryV1 Anchor1;
+        public ScopeProbeQueryV1 Anchor2;
+        public ScopeProbeQueryV1 Anchor3;
+        public ScopeProbeQueryV1 LiveProbe;
+
+        internal static ScopesConfigV1 Create() => new()
+        {
+            Version = ScopesConfigVersion,
+            StructSize = (uint)Marshal.SizeOf<ScopesConfigV1>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScopesResultV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public IntPtr LumaWaveform;
+        public uint LumaWaveformCapacity;
+        public uint Reserved0;
+        public IntPtr ParadeR;
+        public IntPtr ParadeG;
+        public IntPtr ParadeB;
+        public uint ParadeCapacity;
+        public uint Reserved1;
+        public IntPtr Vectorscope;
+        public uint VectorscopeCapacity;
+        public uint Reserved2;
+        public IntPtr WaveformColStats;
+        public uint WaveformColStatsCapacity;
+        public uint SampledWidth;
+        public uint SampledHeight;
+        public uint EffectiveStride;
+        public ulong SampledPixels;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget0;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget1;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget2;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget3;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget4;
+        public ScopeVectorscopeTargetV1 VectorscopeTarget5;
+        public float SkinLineX0;
+        public float SkinLineY0;
+        public float SkinLineX1;
+        public float SkinLineY1;
+        public ScopeProbeResultV1 Anchor0;
+        public ScopeProbeResultV1 Anchor1;
+        public ScopeProbeResultV1 Anchor2;
+        public ScopeProbeResultV1 Anchor3;
+        public ScopeProbeResultV1 LiveProbe;
+
+        internal static ScopesResultV1 Create() => new()
+        {
+            Version = ScopesResultVersion,
+            StructSize = (uint)Marshal.SizeOf<ScopesResultV1>(),
+            Anchor0 = ScopeProbeResultV1.Create(),
+            Anchor1 = ScopeProbeResultV1.Create(),
+            Anchor2 = ScopeProbeResultV1.Create(),
+            Anchor3 = ScopeProbeResultV1.Create(),
+            LiveProbe = ScopeProbeResultV1.Create(),
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_compute_scopes(
+        ref Buffer image,
+        ref ScopesConfigV1 config,
+        ref ScopesResultV1 outResult);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_scopes_project_rgb(
+        float r,
+        float g,
+        float b,
+        float normX,
+        IntPtr toneCurve,
+        ScopeToneCurveSampleMode sampleMode,
+        ref ScopeProbeResultV1 outProbe);
+
+    internal enum ScopeTraceKind : uint
+    {
+        LumaWaveform = 0,
+        RgbParade = 1,
+        Vectorscope = 2,
+    }
+
+    internal enum ScopeTracePixelFormat : uint
+    {
+        Rgba8 = 0,
+        Pbgra8 = 1,
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_scopes_render_trace(
+        ScopeTraceKind kind,
+        ScopeTracePixelFormat pixelFormat,
+        uint width,
+        uint height,
+        IntPtr plane0,
+        IntPtr plane1,
+        IntPtr plane2,
+        IntPtr outPixels,
+        nuint outSizeBytes);
+
+    internal const uint JpegSizeEstimateConfigVersion = 1u;
+    internal const uint JpegSizeEstimateResultVersion = 1u;
+
+    internal enum JpegEstimateCodec : uint
+    {
+        SdrJpeg = 0u,
+        HdrJpeg = 1u,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JpegSizeEstimateConfigV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint NativeWidth;
+        public uint NativeHeight;
+        public uint LongEdge;
+        public uint JpegQuality;
+        public uint ColorSpace;
+        public uint Codec;
+        public uint Reserved;
+
+        internal static JpegSizeEstimateConfigV1 Create() => new()
+        {
+            Version = JpegSizeEstimateConfigVersion,
+            StructSize = (uint)Marshal.SizeOf<JpegSizeEstimateConfigV1>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JpegSizeEstimateResultV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint OutputWidth;
+        public uint OutputHeight;
+        public uint UsedImageSample;
+        public uint Reserved;
+        public ulong EstimatedBytes;
+        public ulong MinBytes;
+        public ulong MaxBytes;
+
+        internal static JpegSizeEstimateResultV1 Create() => new()
+        {
+            Version = JpegSizeEstimateResultVersion,
+            StructSize = (uint)Marshal.SizeOf<JpegSizeEstimateResultV1>(),
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_estimate_jpeg_file_size(
+        IntPtr previewBuffer,
+        ref JpegSizeEstimateConfigV1 config,
+        ref JpegSizeEstimateResultV1 outResult);
+
+    internal const uint BshDiagnosisVersion = 1u;
+    internal const uint BshSampleVersion = 1u;
+    internal const int BshHslChannelCount = 8;
+
+    internal enum BshCastHint
+    {
+        InsufficientNeutrals = 0,
+        Balanced = 1,
+        WarmYellowAmber = 2,
+        CoolBlue = 3,
+        Green = 4,
+        Magenta = 5
+    }
+
+    internal enum BshHslChannel
+    {
+        Red = 0,
+        Orange = 1,
+        Yellow = 2,
+        Green = 3,
+        Aqua = 4,
+        Blue = 5,
+        Purple = 6,
+        Magenta = 7
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshDiagnoseOptions
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint SampleStride;
+        public uint Reserved;
+
+        internal static BshDiagnoseOptions Create(uint sampleStride = 0) => new()
+        {
+            Version = BshDiagnosisVersion,
+            StructSize = (uint)Marshal.SizeOf<BshDiagnoseOptions>(),
+            SampleStride = sampleStride,
+            Reserved = 0
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshHslChannelStats
+    {
+        public float CoveragePct;
+        public float MeanHueDeg;
+        public float MeanSatPct;
+        public float MeanBrightnessPct;
+        public int Active;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshDiagnosis
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Width;
+        public uint Height;
+        public uint BitDepth;
+        public uint Channels;
+        public ulong SampledPixels;
+
+        public float Blacks0_10Pct;
+        public float Shadows10_35Pct;
+        public float Midtones35_65Pct;
+        public float Lights65_90Pct;
+        public float Highlights90_100Pct;
+        public float MeanLuma01;
+        public float LumaP01;
+        public float LumaP05;
+        public float LumaP25;
+        public float LumaP50;
+        public float LumaP75;
+        public float LumaP95;
+        public float LumaP99;
+        public float DynamicSpreadP95MinusP05;
+
+        public float ShadowCrushPct;
+        public float WhiteBlowoutPct;
+        public float ChannelClipHighAnyPct;
+        public float ChannelClipHighRPct;
+        public float ChannelClipHighGPct;
+        public float ChannelClipHighBPct;
+
+        public float NeutralMidtoneCoveragePct;
+        public float ROverG;
+        public float BOverG;
+        public BshCastHint CastHint;
+
+        public float MeanSPct;
+        public float P95SPct;
+        public float LowSatPct;
+        public float MeltingSaturationPct;
+        public int MeltingWarning;
+        public uint Reserved;
+
+        public BshHslChannelStats HslChannel0;
+        public BshHslChannelStats HslChannel1;
+        public BshHslChannelStats HslChannel2;
+        public BshHslChannelStats HslChannel3;
+        public BshHslChannelStats HslChannel4;
+        public BshHslChannelStats HslChannel5;
+        public BshHslChannelStats HslChannel6;
+        public BshHslChannelStats HslChannel7;
+
+        internal BshHslChannelStats GetHslChannel(int index) => index switch
+        {
+            0 => HslChannel0,
+            1 => HslChannel1,
+            2 => HslChannel2,
+            3 => HslChannel3,
+            4 => HslChannel4,
+            5 => HslChannel5,
+            6 => HslChannel6,
+            7 => HslChannel7,
+            _ => default
+        };
+
+        internal static BshDiagnosis Create() => new()
+        {
+            Version = BshDiagnosisVersion,
+            StructSize = (uint)Marshal.SizeOf<BshDiagnosis>(),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshSampleQuery
+    {
+        public uint Version;
+        public uint StructSize;
+        public float NormX;
+        public float NormY;
+        public float RadiusNorm;
+        public uint Reserved;
+
+        internal static BshSampleQuery Create(float normX, float normY, float radiusNorm) => new()
+        {
+            Version = BshSampleVersion,
+            StructSize = (uint)Marshal.SizeOf<BshSampleQuery>(),
+            NormX = normX,
+            NormY = normY,
+            RadiusNorm = radiusNorm,
+            Reserved = 0
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BshSampleResult
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint Width;
+        public uint Height;
+        public uint PixelX;
+        public uint PixelY;
+        public uint SampleCount;
+        public BshHslChannel NearestHslChannel;
+
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] LinearRgb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] SrgbRgb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public float[] Hsb;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public uint[] Rgb8Bit;
+
+        internal static BshSampleResult Create() => new()
+        {
+            Version = BshSampleVersion,
+            StructSize = (uint)Marshal.SizeOf<BshSampleResult>(),
+            LinearRgb = new float[3],
+            SrgbRgb = new float[3],
+            Hsb = new float[3],
+            Rgb8Bit = new uint[3]
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diagnose_image(
+        ref Buffer image,
+        ref BshDiagnoseOptions options,
+        ref BshDiagnosis outDiagnosis);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_sample_region_bsh(
+        ref Buffer image,
+        ref BshSampleQuery query,
+        ref BshSampleResult outResult);
+
+    internal const uint AgentScopesVersion = 1u;
+    internal const int AgentHistogramBins = 256;
+
+    internal enum AgentSkinSource
+    {
+        None = 0,
+        ExplicitAnchor = 1,
+        ProbeSample = 2,
+        OrangeHsl = 3
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentAnchorSample
+    {
+        public double HueDeg;
+        public double SaturationPct;
+        public double BrightnessPct;
+        public double Luma;
+        public int IsSkin;
+        public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentScopes
+    {
+        public uint Version;
+        public uint StructSize;
+        public double HighlightClipPct;
+        public double ShadowClipPct;
+        public double OversatPct;
+        public double LumaMean;
+        public double ChannelClipHighAnyPct;
+        public AgentSkinSource SkinSource;
+        public int SkinAnchorIndex;
+        public int SkinDetected;
+        public int SkinInTargetWindow;
+        public double SkinHueDeg;
+        public double SkinSaturationPct;
+        public double SkinLightnessPct;
+        public double SkinLuma;
+        public uint HistogramBinCount;
+        public uint Reserved;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = AgentHistogramBins)]
+        public uint[] Histogram;
+
+        internal static AgentScopes Create() => new()
+        {
+            Version = AgentScopesVersion,
+            StructSize = (uint)Marshal.SizeOf<AgentScopes>(),
+            Histogram = new uint[AgentHistogramBins]
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_derive_agent_scopes(
+        ref BshDiagnosis diagnosis,
+        [In] AgentAnchorSample[]? anchors,
+        uint anchorCount,
+        [In] uint[]? rgbBins,
+        ref AgentScopes outScopes);
+
+    internal const uint AgentProbeVersion = 1u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentProbeResult
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint SampleCount;
+        public BshHslChannel NearestHslChannel;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public uint[] Rgb8Bit;
+        public uint Reserved;
+        public AgentAnchorSample Anchor;
+
+        internal static AgentProbeResult Create() => new()
+        {
+            Version = AgentProbeVersion,
+            StructSize = (uint)Marshal.SizeOf<AgentProbeResult>(),
+            Rgb8Bit = new uint[3]
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_sample_agent_probe(
+        ref Buffer image,
+        float normX,
+        float normY,
+        int isSkin,
+        ref AgentProbeResult outResult);
 }

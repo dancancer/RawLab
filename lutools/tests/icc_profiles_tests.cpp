@@ -1,6 +1,6 @@
 #include "test_harness.h"
 
-#include "core/icc_profiles.h"
+#include "codecs/raster/icc_profiles.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/raw_processor.h"
@@ -131,19 +131,16 @@ void testColorConverterDisplayP3() {
         };
     };
 
-    // Neutral white must remain neutral (1,1,1) -> (1,1,1).
     const auto whiteP3 = mul3x3(srgbToP3, {1.0f, 1.0f, 1.0f});
     require(std::abs(whiteP3[0] - 1.0f) < 1e-4f &&
             std::abs(whiteP3[1] - 1.0f) < 1e-4f &&
             std::abs(whiteP3[2] - 1.0f) < 1e-4f,
             "sRGB -> DisplayP3 must preserve D65 white", __FILE__, __LINE__);
 
-    // Pure sRGB red must become less saturated in wider Display P3 (r < 1, g > 0).
     const auto redP3 = mul3x3(srgbToP3, {1.0f, 0.0f, 0.0f});
     require(redP3[0] > 0.75f && redP3[0] < 0.90f && redP3[1] > 0.01f && redP3[1] < 0.10f,
             "sRGB red inside Display P3 should map inside P3 gamut", __FILE__, __LINE__);
 
-    // Roundtrip sRGB -> DisplayP3 -> sRGB must recover input within float precision.
     const auto roundtrip = mul3x3(p3ToSrgb, redP3);
     require(std::abs(roundtrip[0] - 1.0f) < 1e-4f &&
             std::abs(roundtrip[1]) < 1e-4f &&
@@ -220,7 +217,6 @@ void testIccMatrixAndTrcParityWithColorConverter() {
         const auto r = readIccXyzTag(icc, "rXYZ");
         const auto g = readIccXyzTag(icc, "gXYZ");
         const auto b = readIccXyzTag(icc, "bXYZ");
-        // Verify ICC primaries in D50 PCS sum to ICC D50 PCS white point (0.9642, 1.0000, 0.8249)
         // (note: Apple v2 system profiles store media D65 in wtpt rather than D50 PCS).
         constexpr double kIccD50[3] = {0.9642, 1.0000, 0.8249};
         for (int row = 0; row < 3; ++row) {
@@ -259,7 +255,6 @@ void testIccMatrixAndTrcParityWithColorConverter() {
     checkGamutMatrix(ExportColorSpace::AdobeRGB, ColorSpace::AdobeRGB);
     checkGamutMatrix(ExportColorSpace::ProPhotoRGB, ColorSpace::ProPhotoRGB);
 
-    // TRC parity checks across all 4 gamuts.
     const auto srgbIcc = iccProfileBytes(ExportColorSpace::sRGB);
     const auto p3Icc = iccProfileBytes(ExportColorSpace::DisplayP3);
     const auto adobeIcc = iccProfileBytes(ExportColorSpace::AdobeRGB);
@@ -281,7 +276,6 @@ void testIccMatrixAndTrcParityWithColorConverter() {
 }
 
 void testPngIccpAndSrgbMutualExclusion(const TempDir& dir) {
-    // 1. ImageEncoder::savePNG with default sRGB -> MUST emit sRGB chunk only (NO iCCP).
     ImageData img;
     img.width = 4;
     img.height = 4;
@@ -308,7 +302,6 @@ void testPngIccpAndSrgbMutualExclusion(const TempDir& dir) {
     require(defChunks.count("sRGB") == 1 && defChunks.count("iCCP") == 0,
             "Default sRGB PNG must emit sRGB chunk only and omit iCCP", __FILE__, __LINE__);
 
-    // 2. ImageEncoder::savePNG with custom ICC profile -> MUST emit iCCP only (NO sRGB).
     ImageEncoder::PngMetadata meta;
     meta.iccProfileName = "Display P3";
     meta.iccProfile = iccProfileBytes(ExportColorSpace::DisplayP3);
@@ -320,7 +313,6 @@ void testPngIccpAndSrgbMutualExclusion(const TempDir& dir) {
     require(customChunks.count("iCCP") == 1 && customChunks.count("sRGB") == 0,
             "Custom ICC PNG must emit iCCP only and omit sRGB", __FILE__, __LINE__);
 
-    // 3. Direct applyPngColorProfile across all 4 gamuts with caller-owned storage spanning spng_encode_image.
     for (ExportColorSpace cs : {ExportColorSpace::sRGB, ExportColorSpace::DisplayP3,
                                 ExportColorSpace::AdobeRGB, ExportColorSpace::ProPhotoRGB}) {
         spng_ctx* ctx = spng_ctx_new(SPNG_CTX_ENCODER);
@@ -387,7 +379,6 @@ void testJpegAndTiffIccEmbedding(const TempDir& dir) {
     require(extracted == iccProfileBytes(ExportColorSpace::sRGB),
             "JPEG APP2 ICC profile must match iccProfileBytes(sRGB)", __FILE__, __LINE__);
 
-    // TIFF tag 34675 helper check via libtiff
     const fs::path tifPath = dir.path / "tag34675.tif";
     TIFF* tif = TIFFOpen(tifPath.u8string().c_str(), "w");
     require(tif != nullptr, "TIFFOpen failed", __FILE__, __LINE__);
@@ -431,7 +422,7 @@ void testColorSpaceNameAndNativeRoundtrip() {
             "non-export color space should be rejected", __FILE__, __LINE__);
 }
 
-} // namespace
+}
 
 int main() {
     TempDir dir;

@@ -96,12 +96,15 @@ class SystemPhotoStoreTest {
             File(store, "raw-old.input").writeText("stale")
             File(store, "raw-old.x3f").writeText("stale")
             File(store, ".$hash.jpg.part").writeText("stale")
+            File(store, ".$hash.tif.part").writeText("stale")
             File(store, ".$hash.name.part").writeText("stale")
             File(store, "keep.txt").writeText("keep")
             SystemPhotoStore.cleanupTemporary(temporary, store)
             assertTrue(temporary.listFiles().orEmpty().none { it.name == "raw-left.input" })
             assertTrue(store.listFiles().orEmpty().none { it.name == "raw-old.input" || it.name == "raw-old.x3f" })
-            assertTrue(store.listFiles().orEmpty().none { it.name == ".$hash.jpg.part" || it.name == ".$hash.name.part" })
+            assertTrue(store.listFiles().orEmpty().none {
+                it.name == ".$hash.jpg.part" || it.name == ".$hash.tif.part" || it.name == ".$hash.name.part"
+            })
             assertTrue(File(store, "keep.txt").isFile)
         } finally {
             store.deleteRecursively()
@@ -145,6 +148,8 @@ class SystemPhotoStoreTest {
             val raw = SystemPhotoStore.retain(store, ByteArrayInputStream("FUJIFILMCCD-RAW-payload".toByteArray()), "fourth.RAF", "application/octet-stream")
             val heicHeader = byteArrayOf(0, 0, 0, 16) + "ftypheic".toByteArray() + byteArrayOf(1, 2, 3, 4)
             val heic = SystemPhotoStore.retain(store, ByteArrayInputStream(heicHeader), "fifth.heic", "image/heic")
+            val tifBytes = byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            val tif = SystemPhotoStore.retain(store, ByteArrayInputStream(tifBytes), "sixth.tif", "image/tiff")
             val upperHash = "A1B2C3D4".repeat(8)
             val upperCopy = File(store, "$upperHash.jpg").apply { writeBytes(byteArrayOf(-1, -40, -1, 99)) }
             val upperName = File(store, "$upperHash.name").apply { writeText("upper.jpg") }
@@ -155,6 +160,7 @@ class SystemPhotoStoreTest {
                 x3f, File(store, "${x3f.nameWithoutExtension}.name"),
                 raw, File(store, "${raw.nameWithoutExtension}.name"),
                 heic, File(store, "${heic.nameWithoutExtension}.name"),
+                tif, File(store, "${tif.nameWithoutExtension}.name"),
                 upperCopy, upperName,
             )
             ownedFiles.forEach { assertTrue("expected owned file: ${it.name}", it.isFile) }
@@ -279,18 +285,58 @@ class SystemPhotoStoreTest {
             val noExtDng = SystemPhotoStore.retain(root, ByteArrayInputStream(extensionlessDngBytes), "10009876", "application/octet-stream")
             assertEquals("raw", noExtDng.extension)
 
-            // Plain TIFF without DNGVersion tag must still be rejected
+            val retainedTiff = SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody + byteArrayOf(7)), "scan.tiff", "image/tiff")
+            assertEquals("tif", retainedTiff.extension)
+            assertEquals("scan.tiff", SystemPhotoStore.originalName(retainedTiff))
+
             assertThrows(UnsupportedSystemPhoto::class.java) {
-                SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody), "scan.tiff", "image/tiff")
-            }
-            assertThrows(UnsupportedSystemPhoto::class.java) {
-                SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody), "unknown.bin", "application/octet-stream")
+                SystemPhotoStore.retain(root, ByteArrayInputStream(tiffBody + byteArrayOf(9)), "unknown.bin", "application/octet-stream")
             }
 
-            // Transcoded JPEG carrying .DNG filename retains as .jpg
             val jpegBody = byteArrayOf(-1, -40, -1, -32, 0, 16, 74, 70, 73, 70)
             val transcoded = SystemPhotoStore.retain(root, ByteArrayInputStream(jpegBody), "IMGP0236.DNG", "application/octet-stream")
             assertEquals("jpg", transcoded.extension)
+
+            val hifMsf1 = byteArrayOf(0, 0, 0, 20) + "ftypmsf1".toByteArray() + byteArrayOf(0, 0, 0, 0)
+            val retainedHif = SystemPhotoStore.retain(root, ByteArrayInputStream(hifMsf1), "DSC00001.HIF", "application/octet-stream")
+            assertEquals("heic", retainedHif.extension)
+            assertEquals("DSC00001.HIF", SystemPhotoStore.originalName(retainedHif))
+
+            val eofIfdOffset = 100_000
+            fun buildEofTiffBytes(includeDng: Boolean, seed: Byte): ByteArray {
+                val buf = java.nio.ByteBuffer.allocate(eofIfdOffset + 18).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                buf.put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(eofIfdOffset)
+                buf.put(8, seed)
+                buf.position(eofIfdOffset)
+                buf.putShort(1)
+                buf.putShort((if (includeDng) 0xC612 else 0x0100).toShort())
+                buf.putShort(1).putInt(4).put(byteArrayOf(1, 4, 0, 0)).putInt(0)
+                return buf.array()
+            }
+
+            val eofExtensionlessDng = SystemPhotoStore.retain(
+                root, ByteArrayInputStream(buildEofTiffBytes(includeDng = true, seed = 1)),
+                "10008888", "application/octet-stream"
+            )
+            assertEquals("raw", eofExtensionlessDng.extension)
+
+            val eofDngNamedTif = SystemPhotoStore.retain(
+                root, ByteArrayInputStream(buildEofTiffBytes(includeDng = true, seed = 2)),
+                "misnamed.tif", "image/tiff"
+            )
+            assertEquals("raw", eofDngNamedTif.extension)
+
+            val eofScannerTiff = SystemPhotoStore.retain(
+                root, ByteArrayInputStream(buildEofTiffBytes(includeDng = false, seed = 3)),
+                "000122090009.tif", "image/tiff"
+            )
+            assertEquals("tif", eofScannerTiff.extension)
+
+            val eofXTiffMime = SystemPhotoStore.retain(
+                root, ByteArrayInputStream(buildEofTiffBytes(includeDng = false, seed = 4)),
+                "10007777", "image/x-tiff"
+            )
+            assertEquals("tif", eofXTiffMime.extension)
         } finally {
             root.deleteRecursively()
         }

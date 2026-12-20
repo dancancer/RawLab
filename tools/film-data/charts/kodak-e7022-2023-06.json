@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-e7022-2023-06",
+  "materials": {
+    "kodak-gold-200": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK GOLD 200 Film",
+      "type": "color_negative",
+      "density_type": "Status M"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-e7022-2023-06-characteristic",
+      "material_id": "kodak-gold-200",
+      "page": 4,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [81.68, 535.57, 266.18, 720.07],
+      "x": {
+        "quantity": "log_exposure",
+        "unit": "log10 lux·s",
+        "scale": "linear",
+        "range": [-3.0, 1.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "y": {
+        "quantity": "density",
+        "unit": "Status M density",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "curves": [
+        {
+          "label": "blue",
+          "printed_label": "B",
+          "monotonic_exception": {
+            "max_drop": 0.035,
+            "x_to": -2.45,
+            "reason": "Kodak E-7022 (06-23) blue toe curve dips by 0.0313 from x=-2.96 to x=-2.67 before rising past 0.993 at x=-2.48"
+          }
+        },
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "The chart labels the curves B, G, R from top to bottom; the three curves do not cross."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Log H Ref: -1.14  Densitometry: Status M",
+        "exposure": "Daylight",
+        "log_h_ref": "-1.14",
+        "densitometry": "Status M"
+      }
+    },
+    {
+      "chart_id": "kodak-e7022-2023-06-spectral-sensitivity",
+      "material_id": "kodak-gold-200",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves",
+      "approx_frame": [74.87, 322.6, 275.4, 474.12],
+      "stitch_fragments": true,
+      "ignore_curves": [
+        {
+          "x_range": [380.0, 475.0],
+          "y_range": [-0.05, 0.7],
+          "reason": "Secondary short-wavelength cyan-forming lobe (390-470 nm) separated from the main 486-690 nm curve by an unprinted below-frame dip (< 0.0) at 470-486 nm; omitted rather than linearly interpolating across the unprinted gap"
+        }
+      ],
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [250.0, 750.0],
+        "tick_step": 50.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "y": {
+        "quantity": "log_sensitivity",
+        "unit": "log10 (cm²/erg)",
+        "scale": "linear",
+        "range": [0.0, 4.0],
+        "tick_step": 1.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in that order."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Effective Exposure: 1/25 Second  Densitometry: Status M  Density: 0.2>D-min",
+        "exposure": "Daylight",
+        "effective_exposure": "1/25 Second",
+        "densitometry": "Status M",
+        "criterion_density": "0.2>D-min"
+      }
+    },
+    {
+      "chart_id": "kodak-e7022-2023-06-spectral-dye-density",
+      "material_id": "kodak-gold-200",
+      "page": 4,
+      "kind": "spectral_dye_density",
+      "title": "Spectral-Dye-Density Curves",
+      "approx_frame": [357.09, 552.25, 541.44, 736.6],
+      "x": {
+        "quantity": "wavelength",
+        "unit": "nm",
+        "scale": "linear",
+        "range": [400.0, 700.0],
+        "tick_step": 100.0,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "y": {
+        "quantity": "spectral_density",
+        "unit": "diffuse spectral density",
+        "scale": "linear",
+        "range": [0.0, 2.5],
+        "tick_step": 0.5,
+        "label_check": {
+          "enabled": false,
+          "reason": "Kodak E-7022 (06-23) converts all text to vector outlines and has no PDF text layer"
+        }
+      },
+      "curves": [
+        {"label": "midscale_neutral", "printed_label": "Midscale Neutral"},
+        {"label": "minimum_density", "printed_label": "Minimum Density"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "'Midscale Neutral' is above 'Minimum Density' and the two curves do not cross."
+      },
+      "conditions": {
+        "printed": "Typical densities for a midscale neutral subject and D-min.",
+        "isolated_dye_curves": "not published in this document"
+      }
+    }
+  ]
+}

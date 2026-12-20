@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
     assert(render() == vignetteRaw);
     request.intent = SONY2FUJI_INTENT_FINAL;
     assert(sony2fuji_session_set_lens_correction(session, &config) == SONY2FUJI_STATUS_OK);
-    assert(render() == neutralLensRaw); // The decode cache must not retain the previous color correction.
+    assert(render() == neutralLensRaw);
 #endif
     sony2fuji_session_destroy(session);
     if (!hasRaw) {

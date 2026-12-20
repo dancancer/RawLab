@@ -20,7 +20,6 @@ class CameraJPEGProcessingTest {
 
     @Test fun bitmapBudgetUsesSystemMemoryAboveLowMemoryThreshold() {
         val mb = 1024L * 1024
-        // 33 MP（7008×4672）原图按 4096 长边处理不做 inSampleSize：解码 + 缩放约 176 MB。
         val required = CameraJPEGProcessing.requiredBitmapBytes(7008, 4672, 1, 4096, 2731)
         assertTrue(required > 128 * mb)
         assertTrue(required <= CameraJPEGProcessing.bitmapBudget(2048 * mb, 216 * mb, lowMemory = false))

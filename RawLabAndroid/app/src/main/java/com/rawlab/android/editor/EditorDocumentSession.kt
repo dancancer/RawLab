@@ -208,24 +208,11 @@ internal class EditorDocumentSession(
 
     fun gpuMode(): Int = if (mutable.value.gpuEnabled) NativeProcessor.AUTO else NativeProcessor.CPU
 
-    internal var isAnalogAvailable: () -> Boolean = com.rawlab.android.engine.AnalogBridge::isAvailable
-
-    fun shouldOpenAnalogLicenseDialog(
-        error: Throwable,
-        analogAvailable: Boolean = isAnalogAvailable(),
-    ): Boolean = error is com.rawlab.android.engine.NativeProcessingException &&
-        error.isAnalogLicenseRequired &&
-        analogAvailable
-
     fun withFailure(
         state: EditorState,
         error: Throwable,
         errorMessage: String = failure(error),
-        analogAvailable: Boolean = isAnalogAvailable(),
-    ): EditorState = state.copy(
-        error = errorMessage,
-        showAnalogLicenseDialog = state.showAnalogLicenseDialog || shouldOpenAnalogLicenseDialog(error, analogAvailable),
-    )
+    ): EditorState = state.copy(error = errorMessage)
 
     fun failure(error: Throwable): String {
         val snapshot = mutable.value
@@ -261,7 +248,6 @@ internal class EditorDocumentSession(
         }
     }
 
-    // 提交期单槽契约（k161 定性，勿改为"completed 后再解锁"或计数队列）：
     fun <T> commitAdjustments(
         work: () -> T,
         publishBeforeUnlock: Boolean = false,
@@ -285,6 +271,7 @@ internal class EditorDocumentSession(
                         }
                         actions.finishAdjustmentClose()
                         actions.releaseDeferredCollections()
+                        actions.scheduleDetailIfNeeded()
                     }
                 }
             }

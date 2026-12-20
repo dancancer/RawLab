@@ -173,7 +173,6 @@ class CanonicalEditRecipeTest {
         )
         assertEquals(17, JSONObject(unpinnedChannel.toCanonicalRecipeJson(isRaster = false)).getInt("schema_version"))
 
-        // 已发布的 v17 只放开端点 y；端点 x 内移必须升到 v18。
         val freeXMaster = EditSettings(
             curve = ToneCurveSettings(
                 mode = ToneCurveMode.CUSTOM,
@@ -284,7 +283,7 @@ class CanonicalEditRecipeTest {
 
     @Test
     fun analogLosslessPassThroughRoundTripsAndEmitsV21() {
-        val diffJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val diffJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}"""
         val filmJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
         val withAnalog = EditSettings(
             opticalDiffusionJson = diffJson,
@@ -298,10 +297,18 @@ class CanonicalEditRecipeTest {
         val recipeRoot = JSONObject(decoded.toCanonicalRecipeJson(isRaster = false))
         assertEquals(21, recipeRoot.getInt("schema_version"))
         val edits = recipeRoot.getJSONObject("edits")
-        assertEquals("Black Pro-Mist", edits.getJSONObject("optical_diffusion").getString("family"))
+        assertEquals("Shadow-Retaining Mist", edits.getJSONObject("optical_diffusion").getString("family"))
+        assertEquals("Light 1/4", edits.getJSONObject("optical_diffusion").getString("preset"))
         assertEquals("Portra 160", edits.getJSONObject("film_emulsion").getString("stock"))
 
-        // Explicit JSON null for opticalDiffusion / filmEmulsion must decode cleanly to null without throwing.
+        val legacyDiffJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
+        val legacyDecoded = com.rawlab.android.settings.StructuredSettingsCodec.decode(
+            com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(opticalDiffusionJson = legacyDiffJson), "photo_edit"),
+            "photo_edit",
+        )
+        val legacyRecipe = JSONObject(legacyDecoded.toCanonicalRecipeJson(isRaster = false))
+        assertEquals("Black Pro-Mist", legacyRecipe.getJSONObject("edits").getJSONObject("optical_diffusion").getString("family"))
+
         val basePayload = JSONObject(com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(), "photo_edit").removePrefix("v3:"))
         basePayload.getJSONObject("settings").put("opticalDiffusion", JSONObject.NULL)
         basePayload.getJSONObject("settings").put("filmEmulsion", JSONObject.NULL)
@@ -309,7 +316,6 @@ class CanonicalEditRecipeTest {
         assertEquals(null, decodedNull.opticalDiffusionJson)
         assertEquals(null, decodedNull.filmEmulsionJson)
 
-        // Non-object non-null analog field must be rejected with IllegalArgumentException.
         val badPayload = JSONObject(basePayload.toString())
         badPayload.getJSONObject("settings").put("opticalDiffusion", "not-an-object")
         var rejected = false
@@ -395,7 +401,6 @@ class CanonicalEditRecipeTest {
         }
         validateWithOutputPath(tiffRoot, "out.tif")
         validateWithOutputPath(jpegProPhoto, "out.jpg")
-        // Verify schema_version=25 (WP4 input_profile) coexists with schema_version>=24 TIFF/wide-gamut output fields.
         val v25Settings = EditSettings(
             processing = ProcessingIdentity.V4,
             inputProfile = CameraInputProfileSettings(

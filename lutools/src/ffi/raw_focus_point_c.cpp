@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/photo_geometry.h"
-#include "core/raw_focus_point.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/geometry/raw_focus_point.h"
 #include "ffi/session_internal.h"
 
 #include <cmath>
@@ -125,7 +125,7 @@ void writeOutProjection(
     dst->output_height = src.outputHeight;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -250,4 +250,4 @@ sony2fuji_status sony2fuji_session_project_focus_point(
     }
 }
 
-} // extern "C"
+}

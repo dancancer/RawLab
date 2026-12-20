@@ -1,5 +1,5 @@
 #include "sony2fuji/lut_parser.h"
-#include "core/photo_lut_contract.h"
+#include "domain/color/photo_lut_contract.h"
 #include "nlohmann/json.hpp"
 #include <iomanip>
 #include <iostream>

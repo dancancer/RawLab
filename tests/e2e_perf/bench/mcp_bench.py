@@ -66,7 +66,6 @@ async def run_bench(repo_root: Path, cli_path: Path, mode: str) -> dict:
             env=env,
         )
 
-        # Measure 3 cold startups
         for _ in range(3):
             t0 = time.perf_counter()
             async with Client(params) as client:

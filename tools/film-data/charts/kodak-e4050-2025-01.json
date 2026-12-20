@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "doc_id": "kodak-e4050-2025-01",
+  "materials": {
+    "kodak-portra-400": {
+      "manufacturer": "Kodak Alaris",
+      "product": "KODAK PROFESSIONAL PORTRA 400 Film",
+      "type": "color_negative",
+      "density_type": "Status M"
+    }
+  },
+  "charts": [
+    {
+      "chart_id": "kodak-e4050-2025-01-characteristic",
+      "material_id": "kodak-portra-400",
+      "page": 4,
+      "kind": "characteristic_curve",
+      "title": "Characteristic Curves",
+      "approx_frame": [81.2, 504.6, 265.6, 689.2],
+      "x": {"quantity": "log_exposure", "unit": "log10 lux·s", "scale": "linear", "range": [-4.0, 1.0], "tick_step": 1.0},
+      "y": {"quantity": "density", "unit": "Status M density", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "The chart labels the curves B, G, R from top to bottom; the three curves do not cross."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Densitometry: Status M  Log H Ref: -1.44",
+        "exposure": "Daylight",
+        "densitometry": "Status M",
+        "log_h_ref": "-1.44",
+        "process": "not stated on this chart (the modulation transfer chart on the same page states Process: C-41)"
+      },
+      "notes": "Each curve is a polyline of straight segments in this revision. Figure code 'E4040C' is printed under the left column of charts."
+    },
+    {
+      "chart_id": "kodak-e4050-2025-01-spectral-sensitivity",
+      "material_id": "kodak-portra-400",
+      "page": 4,
+      "kind": "spectral_sensitivity",
+      "title": "Spectral-Sensitivity Curves",
+      "approx_frame": [76.2, 297.4, 276.7, 448.9],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [250.0, 750.0], "tick_step": 50.0},
+      "y": {"quantity": "log_sensitivity", "unit": "log10 (cm²/erg)", "scale": "linear", "range": [0.0, 4.0], "tick_step": 1.0},
+      "curves": [
+        {"label": "yellow_forming_layer", "printed_label": "Yellow-Forming Layer"},
+        {"label": "magenta_forming_layer", "printed_label": "Magenta-Forming Layer"},
+        {"label": "cyan_forming_layer", "printed_label": "Cyan-Forming Layer"}
+      ],
+      "order_by": {
+        "key": "x_at_max_y",
+        "descending": false,
+        "reason": "Yellow-, magenta- and cyan-forming layers peak in the blue, green and red in that order; the printed labels sit left to right in the same order."
+      },
+      "conditions": {
+        "printed": "Effective Exposure: 1/50 Second  Exposure: Daylight  Densitometry: Status M  Density: 0.2>D-min",
+        "effective_exposure": "1/50 Second",
+        "exposure": "Daylight",
+        "densitometry": "Status M",
+        "criterion_density": "0.2>D-min",
+        "sensitivity_definition": "*Sensitivity = reciprocal of exposure (erg/cm2) required to produce specified density"
+      }
+    },
+    {
+      "chart_id": "kodak-e4050-2025-01-spectral-dye-density",
+      "material_id": "kodak-portra-400",
+      "page": 4,
+      "kind": "spectral_dye_density",
+      "title": "Spectral-Dye-Density Curves",
+      "approx_frame": [357.1, 503.9, 541.8, 688.3],
+      "x": {"quantity": "wavelength", "unit": "nm", "scale": "linear", "range": [400.0, 700.0], "tick_step": 50.0},
+      "y": {"quantity": "spectral_density", "unit": "diffuse spectral density", "scale": "linear", "range": [0.0, 2.5], "tick_step": 0.5},
+      "curves": [
+        {"label": "midscale_neutral", "printed_label": "Midscale Neutral"},
+        {"label": "minimum_density", "printed_label": "Minimum Density"}
+      ],
+      "order_by": {
+        "key": "mean_y",
+        "descending": true,
+        "reason": "'Midscale Neutral' is printed above the upper curve and 'Minimum Density' above the lower one; the curves do not cross."
+      },
+      "conditions": {
+        "printed": "Typical densities for a midscale neutral subject and D-min.",
+        "isolated_dye_curves": "not published in this document"
+      }
+    },
+    {
+      "chart_id": "kodak-e4050-2025-01-mtf",
+      "material_id": "kodak-portra-400",
+      "page": 4,
+      "kind": "mtf",
+      "title": "Modulation Transfer Function",
+      "approx_frame": [348.4, 280.8, 551.7, 446.6],
+      "x": {
+        "quantity": "spatial_frequency",
+        "unit": "cycles/mm",
+        "scale": "log",
+        "range": [1.0, 600.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600]
+      },
+      "y": {
+        "quantity": "response",
+        "unit": "%",
+        "scale": "log",
+        "range": [1.0, 200.0],
+        "ticks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200]
+      },
+      "curves": [
+        {"label": "blue", "printed_label": "B"},
+        {"label": "green", "printed_label": "G"},
+        {"label": "red", "printed_label": "R"}
+      ],
+      "order_by": {
+        "key": "min_y",
+        "descending": true,
+        "reason": "At high spatial frequencies (around 100 cycles/mm) where labels B, G, R sit, the curves rank B > G > R without crossing at the right end."
+      },
+      "conditions": {
+        "printed": "Exposure: Daylight  Process: C-41",
+        "exposure": "Daylight",
+        "process": "C-41"
+      }
+    }
+  ]
+}

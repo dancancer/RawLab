@@ -49,8 +49,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import com.rawlab.android.R
 import com.rawlab.android.analytics.UsageFilmKind
@@ -67,6 +69,8 @@ import com.rawlab.android.editor.controls.LocalAdjustmentFocus
 import com.rawlab.android.editor.controls.LocalAdjustmentHapticGate
 import com.rawlab.android.editor.controls.LocalEditorHaptics
 import com.rawlab.android.editor.controls.NumericControl
+import com.rawlab.android.editor.controls.EDITOR_BOTTOM_DOCK_VERTICAL_INSET
+import com.rawlab.android.editor.controls.EDITOR_SIDE_DOCK_VERTICAL_INSET
 import com.rawlab.android.editor.controls.editorUsesSideDock
 import com.rawlab.android.editor.controls.editorDockLayout
 import com.rawlab.android.geometry.GeometryRatio
@@ -77,10 +81,6 @@ import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRRenditionSettings
 import com.rawlab.android.ui.ToolIcon
-
-// ============================================================================
-//  编辑器主界面：顶栏、画布与调整面板的布局
-// ============================================================================
 
 internal fun filmSelectionChanged(edits: EditSettings, selectedId: String): Boolean =
     edits.film != selectedId || edits.recipeID != null
@@ -156,9 +156,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     sharpenMaskOverlay: android.graphics.Bitmap? = null,
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
-    onOpenAnalogLicenseDialog: () -> Unit = {},
-    onDismissAnalogLicenseDialog: () -> Unit = {},
-    onAnalogLicenseChanged: () -> Unit = {},
     localMaskOverlay: android.graphics.Bitmap? = null,
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -318,7 +315,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     val requestReset: (EditorResetScope) -> Unit = { scope ->
         if (!pendingAll) {
             if (scope == EditorResetScope.All) {
-                // 中性且未改动的草稿原地保持，避免离开/重进产生额外预览。
                 if (state.draft?.changed == true || EditorAdjustmentRules.isModified(scope, state.edits, state.resetContext())) {
                     leave { pendingAll = true; prepareAllWhenReady = true }
                     pendingAll = true
@@ -376,13 +372,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         },
     )
-    if (state.showAnalogLicenseDialog && com.rawlab.android.engine.AnalogBridge.isAvailable()) {
-        com.rawlab.android.editor.panels.AnalogLicenseDialog(
-            licenseVersion = state.analogLicenseVersion,
-            onDismiss = onDismissAnalogLicenseDialog,
-            onLicenseChanged = onAnalogLicenseChanged,
-        )
-    }
     if (snapshotSheetOpen && state.photo != null) {
         SnapshotSheet(
             state = snapshotLibrary,
@@ -619,8 +608,14 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     val photoInfo by produceState<PhotoInfo?>(null, state.photo?.file?.absolutePath) {
         value = null
         val photo = state.photo ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            runCatching { PhotoInfoReader.read(photo.file, photo.name) }.getOrElse { PhotoInfo(fileName = photo.name) }
+        value = runInterruptible(Dispatchers.IO) {
+            try {
+                PhotoInfoReader.read(photo.file, photo.name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                PhotoInfo(fileName = photo.name)
+            }
         }
     }
     val snackbar = remember { SnackbarHostState() }
@@ -712,7 +707,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
             onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
-            onOpenAnalogLicenseDialog = onOpenAnalogLicenseDialog,
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
             onToggleMaskColorEyedropper = onToggleMaskColorEyedropper,
@@ -922,7 +916,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         }
     }
-    // 纯预览与横竖布局只移动/暂不测量同一面板，保留 fine、滚动和本地输入状态。
     val retainedDock = remember { movableContentOf<Modifier, Boolean, Boolean> { modifier, side, compact -> currentDock(modifier, side, compact) } }
     Scaffold(modifier = Modifier.pointerInput(targetMode) {
         if (targetMode) awaitPointerEventScope {
@@ -1101,8 +1094,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val density = LocalDensity.current
             val wide = editorUsesSideDock(maxWidth.value, maxHeight.value, density.fontScale)
-            // 顶部进度区与底部分隔线不属于照片/面板可分配高度。
-            val availableDockHeight = maxHeight.value - if (wide) 4f else 5f
+            val availableDockHeight = maxHeight.value - if (wide) EDITOR_SIDE_DOCK_VERTICAL_INSET else EDITOR_BOTTOM_DOCK_VERTICAL_INSET
             val dockLayout = editorDockLayout(availableDockHeight, density.fontScale, wide, expanded)
             val homeGroup = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
             val homeItemCount = mobileEditorTools(homeGroup).size + if (homeGroup == EditorAdjustmentGroup.LOOKS) 1 else 0
@@ -1352,7 +1344,6 @@ internal fun HDRCameraDevelopmentRows(settings: HDRCameraDevelopmentSettings, en
         }
     }
     Row {
-        // 只复位草稿；点「应用」后沿用既有预检与提交流程。
         TextButton(onClick = { changeDraft(HDRCameraDevelopmentSettings()) }, enabled = enabled && !draft.isDefault,
             modifier = Modifier.testTag("hdr-camera-reset")) {
             Text(stringResource(R.string.editor_reset_confirm))

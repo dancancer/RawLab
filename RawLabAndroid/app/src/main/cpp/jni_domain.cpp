@@ -47,11 +47,7 @@ jstring checkBlobResult(
     return rawlab::jni_domain::blobToJString(env, outBlob);
 }
 
-} // namespace
-
-// ============================================================================
-// AdjustmentTransfer / HDRAdjustmentTransfer / AdjustmentSummary
-// ============================================================================
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rawlab_android_engine_DomainNative_nativeTransferValidateJson(
@@ -162,10 +158,6 @@ Java_com_rawlab_android_engine_DomainNative_nativeTransferRefinementScaleJson(
     return checkBlobResult(env, st, outBlob, &errBlob, "Refinement scale failed");
 }
 
-// ============================================================================
-// CanonicalEditRecipe
-// ============================================================================
-
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_DomainNative_nativeEditRecipeValidateJson(
     JNIEnv* env, jclass, jstring recipeJson) {
@@ -206,10 +198,6 @@ Java_com_rawlab_android_engine_DomainNative_nativeEditRecipeToTransferPayloadJso
     const sony2fuji_status st = sony2fuji_edit_recipe_to_transfer_payload_json(recipe.c_str(), &outBlob.value, &errBlob.value);
     return checkBlobResult(env, st, outBlob, &errBlob, "Edit recipe to transfer payload failed");
 }
-
-// ============================================================================
-// BatchJournal
-// ============================================================================
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_rawlab_android_engine_DomainNative_nativeBatchJournalOpen(
@@ -380,10 +368,6 @@ Java_com_rawlab_android_engine_DomainNative_nativeBatchJournalLastError(JNIEnv* 
     const char* err = sony2fuji_batch_journal_last_error(toJournal(handle));
     return rawlab::jni_domain::toJString(env, err ? std::string(err) : std::string());
 }
-
-// ============================================================================
-// DiagnosticCenter
-// ============================================================================
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rawlab_android_engine_DomainNative_nativeDiagGenerateReportId(JNIEnv* env, jclass, jlong epochSeconds) {

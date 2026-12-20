@@ -1,8 +1,8 @@
 #include "test_harness.h"
 #include "native_gpu_test_support.h"
-#include "core/photo_atmosphere.h"
-#include "core/photo_defringe.h"
-#include "core/photo_sharpen_v2.h"
+#include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_defringe.h"
+#include "domain/effects/photo_sharpen_v2.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -169,7 +169,6 @@ void testForceGpuFullStackParity(const fs::path& rlookPath) {
             float r = std::clamp(0.18f + 0.35f * fx + midBand + fineTex + step, 0.01f, 0.95f);
             float g = std::clamp(0.16f + 0.25f * fy + 0.7f * midBand - 0.5f * fineTex, 0.01f, 0.95f);
             float b = std::clamp(0.22f + 0.30f * (1.0f - fx) + 0.5f * midBand + step, 0.01f, 0.95f);
-            // Inject purple/green fringe near step boundary
             if ((x == 96 || x == 97) && y > 48 && y < 144) { r = 0.80f; g = 0.12f; b = 0.85f; }
             if ((x == 160 || x == 161) && y > 48 && y < 144) { r = 0.12f; g = 0.82f; b = 0.14f; }
             const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
@@ -242,7 +241,6 @@ void testForceGpuFullStackParity(const fs::path& rlookPath) {
 }
 
 void testTextureIndependenceAndZeroBypass() {
-    // 1. Zero-value bypass check on ImageData
     sony2fuji::ImageData base(96, 96);
     for (int y = 0; y < 96; ++y) {
         for (int x = 0; x < 96; ++x) {
@@ -263,7 +261,6 @@ void testTextureIndependenceAndZeroBypass() {
     }
     checkPass(exactBypass, "applyTexture(0) performs exact bitwise bypass");
 
-    // 2. Diagonal-normalized sigma is independent of Clarity and scales smoothly with resolution
     const float sigmaViewport = sony2fuji::textureBlurSigma(512, 384);
     const float sigmaFull = sony2fuji::textureBlurSigma(4096, 3072);
     checkPass(sigmaViewport >= 0.75f && sigmaViewport <= 4.0f && sigmaFull == 4.0f && sigmaFull > sigmaViewport,
@@ -281,7 +278,6 @@ void testTextureIndependenceAndZeroBypass() {
     }
     checkPass(fineEnergyAfter > fineEnergyBefore * 1.15, "Positive Texture enhances fine high-frequency detail");
 
-    // Smooth low-frequency ramp unchanged inside flat-ramp strip
     sony2fuji::ImageData smoothRamp(96, 96);
     for (int y = 0; y < 96; ++y)
         for (int x = 0; x < 96; ++x) {
@@ -304,17 +300,14 @@ void testSkinVsEyelashMaskingAndPreview() {
         for (int x = 0; x < w; ++x) {
             float r = 0.0f, g = 0.0f, b = 0.0f;
             if (x < 56) {
-                // Smooth linear skin gradient
                 const float t = float(x) / 55.0f;
                 r = 0.65f + 0.10f * t;
                 g = 0.48f + 0.08f * t;
                 b = 0.39f + 0.06f * t;
             } else if (x >= 72) {
-                // Sharp eyelash step edge across y = 60..68
                 const bool eyelash = (y >= 60 && y <= 68);
                 r = g = b = eyelash ? 0.08f : 0.85f;
             } else {
-                // Transition strip between halves
                 const float u = float(x - 56) / 16.0f;
                 r = (1.0f - u) * 0.75f + u * 0.85f;
                 g = (1.0f - u) * 0.56f + u * 0.85f;
@@ -374,7 +367,6 @@ void testSkinVsEyelashMaskingAndPreview() {
         runBackendCheck(SONY2FUJI_GPU_FORCE, "ForceGPU");
     }
 
-    // Sharpen mask preview C ABI matches exact edge mask behavior across RGB8 and BGRA8+stride
     sony2fuji_buffer srcRgb{};
     srcRgb.data = rgb.data();
     srcRgb.size_bytes = rgb.size();
@@ -403,11 +395,9 @@ void testSkinVsEyelashMaskingAndPreview() {
                                      std::to_string(edgeMaxMask) + ")");
     sony2fuji_release_buffer(&maskRgb);
 
-    // Isoluminant chromatic edge check: no chromatic haloing
     sony2fuji::ImageData iso(64, 64);
     for (int y = 0; y < 64; ++y) {
         for (int x = 0; x < 64; ++x) {
-            // Match Rec.709 luminance (0.2126*R + 0.7152*G + 0.0722*B ~= 0.28)
             iso.at(x, y) = (x < 32) ? sony2fuji::RGB(0.90f, 0.114f, 0.10f) : sony2fuji::RGB(0.05f, 0.366f, 0.10f);
         }
     }
@@ -425,7 +415,6 @@ void testSkinVsEyelashMaskingAndPreview() {
     }
     checkPass(maxIsoShift < 0.01f, "Luminance USM v2 produces no chromatic haloing on isoluminant color edges");
 
-    // Strided BGRA8 support in mask preview C ABI
     const int bgraStride = w * 4 + 16;
     std::vector<uint8_t> bgra(static_cast<size_t>(bgraStride) * h, 0);
     for (int y = 0; y < h; ++y) {
@@ -458,15 +447,13 @@ void testDefringeEdgeVsFlatPatches() {
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             if (y < 64) {
-                // Sharp white->black steps with purple and green CA fringes along x=32..33 and x=96..97
                 if (x < 32) setPx(x, y, 240, 240, 240);
-                else if (x == 32 || x == 33) setPx(x, y, 210, 45, 225);  // Purple CA fringe
+                else if (x == 32 || x == 33) setPx(x, y, 210, 45, 225);
                 else if (x < 64) setPx(x, y, 16, 16, 16);
                 else if (x < 96) setPx(x, y, 240, 240, 240);
-                else if (x == 96 || x == 97) setPx(x, y, 45, 225, 55);   // Green CA fringe
+                else if (x == 96 || x == 97) setPx(x, y, 45, 225, 55);
                 else setPx(x, y, 16, 16, 16);
             } else {
-                // Solid non-edge purple patch (x < 64) and green patch (x >= 64)
                 if (x < 64) setPx(x, y, 180, 50, 195);
                 else setPx(x, y, 50, 195, 60);
             }
@@ -585,7 +572,7 @@ void testLegacySharpeningZeroDrift() {
     checkPass(outJson == outC, "Legacy luminanceV2=false with sharpening>0 matches pre-v0.14 bytes exactly");
 }
 
-} // namespace
+}
 
 int main() {
     TempDir tmp;

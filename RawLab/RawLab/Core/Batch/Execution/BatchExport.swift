@@ -39,6 +39,10 @@ final class BatchExportModel {
     private(set) var fileExportStatus: FileExportStatus = .none
     var shouldPresentFileExport = false
     var validationMessage: String?
+    private(set) var batchSizeEstimateState: JpegSizeEstimateState = .idle
+    @ObservationIgnored private var batchEstimateGeneration = UUID()
+    @ObservationIgnored private var batchEstimateTask: DispatchWorkItem?
+    @ObservationIgnored private var batchTargetNativeSizes: [String: (width: Int, height: Int)] = [:]
     @ObservationIgnored var onDiscard: () -> Void = { }
     @ObservationIgnored var onUsage: (UsageEvent) -> Void = { _ in }
     @ObservationIgnored var onStart: ((UUID) -> Void)?
@@ -80,7 +84,7 @@ final class BatchExportModel {
                 try BatchInputStore.prepare(&snapshot, look: look, root: journalStore.directory)
                 try journalStore.save(snapshot)
                 let prepared = snapshot
-                DispatchQueue.main.async { self?.job = prepared; self?.isPreparing = false; self?.isReady = true }
+                DispatchQueue.main.async { self?.job = prepared; self?.isPreparing = false; self?.isReady = true; self?.scheduleBatchSizeEstimate() }
             } catch {
                 let message = error.localizedDescription
                 DispatchQueue.main.async { self?.validationMessage = message; self?.isPreparing = false }
@@ -105,6 +109,7 @@ final class BatchExportModel {
             fileExportURLs = outputs.isEmpty ? nil : outputs
             fileExportStatus = outputs.isEmpty ? .none : .pending
         }
+        scheduleBatchSizeEstimate()
     }
 
     var selectedCount: Int { job.targets.count }
@@ -134,6 +139,7 @@ final class BatchExportModel {
         for target in targets where existing.insert(target.id).inserted { job.targets.append(target) }
         job.targets = OutputNameAllocator.assignUniqueNames(job.targets, suffix: job.outputFormat.suffix)
         saveJournal()
+        scheduleBatchSizeEstimate()
     }
 
     func setFormat(_ format: BatchOutputFormat) {
@@ -143,6 +149,8 @@ final class BatchExportModel {
         if resolved == .renderedDNG {
             job.outputSharpening = nil
             job.exportColorSpace = nil
+            job.includeLocation = nil
+            job.includeSerialNumbers = nil
         }
         if resolved != .tiff {
             job.tiffCompression = nil
@@ -152,6 +160,7 @@ final class BatchExportModel {
         }
         job.targets = OutputNameAllocator.assignUniqueNames(job.targets, suffix: resolved.suffix)
         saveJournal()
+        scheduleBatchSizeEstimate()
     }
 
     func setOutputSharpening(_ level: OutputSharpening) {
@@ -170,18 +179,42 @@ final class BatchExportModel {
         guard canChangeTargets, !job.source.settings.isHDREditing, job.outputFormat.supportsExportColorSpace else { return }
         job.exportColorSpace = colorSpace == .sRGB ? nil : colorSpace
         saveJournal()
+        scheduleBatchSizeEstimate()
+    }
+
+    func setJpegQuality(_ quality: Int) {
+        guard canChangeTargets, job.outputFormat.supportsJpegQuality else { return }
+        let clamped = ExportJPEGQuality.clamped(quality)
+        job.jpegQuality = clamped == ExportJPEGQuality.defaultQuality ? nil : clamped
+        saveJournal()
+        scheduleBatchSizeEstimate()
+    }
+
+    func setIncludeLocation(_ value: Bool) {
+        guard canChangeTargets, job.outputFormat != .renderedDNG else { return }
+        job.includeLocation = value ? true : nil
+        saveJournal()
+    }
+
+    func setIncludeSerialNumbers(_ value: Bool) {
+        guard canChangeTargets, job.outputFormat != .renderedDNG else { return }
+        job.includeSerialNumbers = value ? true : nil
+        saveJournal()
     }
 
     func removeTarget(id: String) {
         guard canChangeTargets else { return }
         job.targets.removeAll { $0.id == id }
+        batchTargetNativeSizes.removeValue(forKey: id)
         saveJournal()
+        scheduleBatchSizeEstimate()
     }
 
     func setLongEdge(_ value: Int?) {
         guard canChangeTargets, ExportSize.isValid(value) else { return }
         job.longEdge = value
         saveJournal()
+        scheduleBatchSizeEstimate()
     }
 
     func addPickerItems(_ items: [PhotosPickerItem]) async {
@@ -269,7 +302,7 @@ final class BatchExportModel {
         defer { if !published { for url in owned { try? FileManager.default.removeItem(at:url) } } }
         for index in result.targets.indices {
             if isCancellationRequested { throw CancellationError() }
-            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening,tiffCompression:draft.effectiveTiffCompression,exportColorSpace:.sRGB)
+            let prepared=try hdrPreparation.prepare(result.targets[index],ordinal:index,format:draft.outputFormat,longEdge:draft.longEdge,outputSharpening:draft.effectiveOutputSharpening,tiffCompression:draft.effectiveTiffCompression,exportColorSpace:.sRGB,jpegQuality:draft.effectiveJpegQuality,includeLocation:draft.effectiveIncludeLocation,includeSerialNumbers:draft.effectiveIncludeSerialNumbers)
             var frozen=prepared
             if let original=prepared.lookURL {
                 let folder=try BatchInputStore.directory(for:draft.id,root:journal.directory).deletingLastPathComponent()
@@ -372,12 +405,18 @@ final class BatchExportModel {
                             let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
                             let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
                                 ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
+                            let itemJpegQuality = target.frozen?.effectiveJpegQuality ?? runSnapshot.effectiveJpegQuality
+                            let itemIncludeLocation = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeLocation ?? runSnapshot.effectiveIncludeLocation)
+                            let itemIncludeSerials = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeSerialNumbers ?? runSnapshot.effectiveIncludeSerialNumbers)
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
                                                                  longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
                                                                  outputSharpening: itemSharpening,
                                                                  tiffCompression: itemCompression,
-                                                                 exportColorSpace: itemColorSpace)
+                                                                 exportColorSpace: itemColorSpace,
+                                                                 jpegQuality: itemJpegQuality,
+                                                                 includeLocation: itemIncludeLocation,
+                                                                 includeSerialNumbers: itemIncludeSerials)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)
@@ -401,12 +440,18 @@ final class BatchExportModel {
                             let itemCompression = target.frozen?.effectiveTiffCompression ?? runSnapshot.effectiveTiffCompression
                             let itemColorSpace: ExportColorSpace = (!resolvedSettings.isHDREditing && itemFormat.supportsExportColorSpace)
                                 ? (target.frozen?.effectiveExportColorSpace ?? runSnapshot.effectiveExportColorSpace) : .sRGB
+                            let itemJpegQuality = target.frozen?.effectiveJpegQuality ?? runSnapshot.effectiveJpegQuality
+                            let itemIncludeLocation = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeLocation ?? runSnapshot.effectiveIncludeLocation)
+                            let itemIncludeSerials = itemFormat != .renderedDNG && (target.frozen?.effectiveIncludeSerialNumbers ?? runSnapshot.effectiveIncludeSerialNumbers)
                             return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
                                                                  look: runSnapshot.look(for: target),
                                                                  longEdge: runSnapshot.longEdge(for: target), format: itemFormat,
                                                                  outputSharpening: itemSharpening,
                                                                  tiffCompression: itemCompression,
-                                                                 exportColorSpace: itemColorSpace)
+                                                                 exportColorSpace: itemColorSpace,
+                                                                 jpegQuality: itemJpegQuality,
+                                                                 includeLocation: itemIncludeLocation,
+                                                                 includeSerialNumbers: itemIncludeSerials)
                         },
                         write: { payload, name, target, checkpoint in
                             let data = try self.encodeRenderPayload(payload)
@@ -452,7 +497,6 @@ final class BatchExportModel {
                 let failed = recovered.targets.filter { attempted.contains($0.id) && $0.status == .failed }.count
                 DispatchQueue.main.async {
                     self.job = recovered
-                    // 预检没有生成或发布任何目标，保留草稿可编辑，允许改格式/移除不兼容项。
                     self.job.status = preparationFailed ? (cancelled ? .cancelled : .draft) : .interrupted
                     self.job.globalError = message
                     self.validationMessage = message
@@ -536,8 +580,6 @@ final class BatchExportModel {
     func finishFileExport(_ exported: Bool) {
         shouldPresentFileExport = false
         fileExportStatus = exported ? .exported : .cancelled
-        // Q6（B1/B4）：渲染型 DNG 落沙盒不等于导出；用户在 picker 确认另存后才逐行
-        // 登记证据（对齐单张 Files 导出 exported==true 口径），取消/未弹出不记账。
         guard job.outputFormat == .renderedDNG else { return }
         let exportedPaths = Set((fileExportURLs ?? []).map(\.path))
         ExportEvidenceStore.shared.record(contentIdentifiers: ExportEvidenceStore.renderedDNGEvidenceIdentifiers(
@@ -550,8 +592,93 @@ final class BatchExportModel {
             }))
     }
 
+    func cancelBatchSizeEstimate(clearSizeCache: Bool = false) {
+        batchEstimateTask?.cancel()
+        batchEstimateTask = nil
+        batchEstimateGeneration = UUID()
+        if clearSizeCache {
+            batchTargetNativeSizes.removeAll()
+        }
+    }
+
+    func scheduleBatchSizeEstimate() {
+        cancelBatchSizeEstimate()
+        let generation = UUID()
+        batchEstimateGeneration = generation
+
+        let targets = job.targets
+        let anyEstimated = targets.contains { ($0.frozen?.outputFormat ?? job.outputFormat).supportsJpegSizeEstimation }
+        guard job.outputFormat.supportsJpegSizeEstimation || anyEstimated, !targets.isEmpty else {
+            batchSizeEstimateState = .idle
+            return
+        }
+
+        batchSizeEstimateState = .estimating
+        let snapshotJob = job
+        let cachedSizes = batchTargetNativeSizes
+        let resolveX3fMode = BatchExportJob.x3fModeResolver(store: editPersistence)
+
+        let work = DispatchWorkItem { [weak self] in
+            var probedSizes: [String: (width: Int, height: Int)] = [:]
+            var totalBytes: UInt64 = 0
+            var totalMin: UInt64 = 0
+            var totalMax: UInt64 = 0
+            var count = 0
+
+            for target in targets {
+                let itemFormat = target.frozen?.outputFormat ?? snapshotJob.outputFormat
+                guard itemFormat.supportsJpegSizeEstimation else { continue }
+                let itemSettings = target.frozen?.settings ?? (try? snapshotJob.settings(for: target, resolveX3fMode: resolveX3fMode)) ?? snapshotJob.source.settings
+                let size: (width: Int, height: Int)?
+                if let existing = cachedSizes[target.id] {
+                    size = existing
+                } else if let probed = JpegSizeEstimatorNative.probeNativeSize(
+                    url: target.sourceURL,
+                    geometry: itemSettings.geometrySettings,
+                    processing: itemSettings.processing.core
+                ) {
+                    probedSizes[target.id] = probed
+                    size = probed
+                } else {
+                    size = nil
+                }
+                guard let size else { continue }
+                let itemQuality = target.frozen?.effectiveJpegQuality ?? snapshotJob.effectiveJpegQuality
+                let itemLongEdge = target.frozen?.longEdge ?? snapshotJob.longEdge
+                let itemColorSpace: ExportColorSpace = (!itemSettings.isHDREditing && itemFormat.supportsExportColorSpace)
+                    ? (target.frozen?.effectiveExportColorSpace ?? snapshotJob.effectiveExportColorSpace) : .sRGB
+                if let estimate = JpegSizeEstimatorNative.estimate(
+                    nativeWidth: size.width,
+                    nativeHeight: size.height,
+                    longEdge: itemLongEdge,
+                    jpegQuality: itemQuality,
+                    colorSpace: itemColorSpace,
+                    isHDR: itemFormat == .hdrJPEG
+                ) {
+                    totalBytes += estimate.estimatedBytes
+                    totalMin += estimate.minBytes
+                    totalMax += estimate.maxBytes
+                    count += 1
+                }
+            }
+
+            DispatchQueue.main.async {
+                guard let self, self.batchEstimateGeneration == generation else { return }
+                for (id, size) in probedSizes {
+                    self.batchTargetNativeSizes[id] = size
+                }
+                self.batchSizeEstimateState = count > 0
+                    ? .ready(JpegSizeEstimate(outputWidth: 0, outputHeight: 0, estimatedBytes: totalBytes, minBytes: totalMin, maxBytes: totalMax, usedImageSample: false))
+                    : .unavailable
+            }
+        }
+        batchEstimateTask = work
+        queue.asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
+    }
+
     @discardableResult func discard() -> Bool {
         guard !isRunning, !isPreparing, let journalStore else { return false }
+        cancelBatchSizeEstimate(clearSizeCache: true)
         do { try journalStore.discard(id: job.id); onDiscard(); return true }
         catch { validationMessage = error.localizedDescription; return false }
     }
@@ -601,8 +728,6 @@ final class BatchExportModel {
 
 
     private func saveJournal() {
-        // Q6（B1）：相册直出的批量导出成功逐条登记进导出证据账本（幂等，succeeded 才登记）；
-        // 渲染型 DNG 落沙盒时不记账，改由 finishFileExport 在 picker 确认另存后登记。
         if job.outputFormat.publishesToPhotos {
             ExportEvidenceStore.shared.record(contentIdentifiers: job.targets
                 .filter { $0.status == .succeeded }.compactMap(\.identity.contentIdentifier))

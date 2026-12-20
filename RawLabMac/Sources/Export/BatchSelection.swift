@@ -53,13 +53,15 @@ struct MacCollectionExportReview {
     var outputSharpening: OutputSharpening = .off
     var tiffCompression: TiffCompression = .deflate
     var exportColorSpace: ExportColorSpace = .sRGB
+    var jpegQuality: Int = ExportJPEGQuality.defaultQuality
+    var includeLocation = false
+    var includeSerialNumbers = false
     let directory: URL
     var adaptiveJPEG = false
     var snapshots: [Snapshot] { rows.compactMap(\.snapshot) }
     var ready: Bool { !snapshots.isEmpty && rows.allSatisfy { $0.skipped || $0.snapshot != nil } }
 }
 
-// 在主线程固化编辑器输入，后台检查只读取文件与这些值，不访问 SwiftUI 状态。
 struct MacCollectionExportPreparation {
     let selection: [String]
     let photos: [String: MacCollectionPhoto]
@@ -76,6 +78,9 @@ struct MacCollectionExportPreparation {
     var outputSharpening: OutputSharpening = .off
     var tiffCompression: TiffCompression = .deflate
     var exportColorSpace: ExportColorSpace = .sRGB
+    var jpegQuality: Int = ExportJPEGQuality.defaultQuality
+    var includeLocation = false
+    var includeSerialNumbers = false
     let directory: URL
     var adaptiveJPEG = false
     var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
@@ -107,6 +112,9 @@ struct MacCollectionExportPreparation {
             outputSharpening: (!adaptiveJPEG && format == .renderedDNG) ? .off : outputSharpening,
             tiffCompression: (!adaptiveJPEG && format == .tiff) ? tiffCompression : .deflate,
             exportColorSpace: (!adaptiveJPEG && format.supportsExportColorSpace) ? exportColorSpace : .sRGB,
+            jpegQuality: (adaptiveJPEG || format.supportsJpegQuality) ? ExportJPEGQuality.clamped(jpegQuality) : ExportJPEGQuality.defaultQuality,
+            includeLocation: (adaptiveJPEG || format != .renderedDNG) && includeLocation,
+            includeSerialNumbers: (adaptiveJPEG || format != .renderedDNG) && includeSerialNumbers,
             directory: directory, adaptiveJPEG: adaptiveJPEG)
     }
 
@@ -167,15 +175,11 @@ struct MacCollectionExportPreparation {
     }
 }
 
-/// 冻结产物：任务与已写进日志目录的 look 副本（未落盘前由调用方负责释放）。
 struct MacFrozenCollectionExport {
     let job: MacBatchExportJob
     var ownedLooks: [URL] = []
 }
 
-/// 冻结核心：前后双遍全集重验 + 每目标 look 副本拷贝。只读取文件、会话代次与入口固化的
-/// 主线程值（同 MacCollectionExportPreparation 不变量），可在集合导出后台队列执行；
-/// 与 UI 状态的原子性（选择、草稿、修订、批次状态）由主线程在 attachBatch 前复核。
 struct MacCollectionExportFreeze {
     let session: AdjustmentTransferSession
     let drafts: Set<String>
@@ -211,11 +215,19 @@ struct MacCollectionExportFreeze {
             ? (review.tiffCompression == .deflate ? nil : review.tiffCompression) : nil
         let effectiveColorSpace: ExportColorSpace? = (!review.adaptiveJPEG && effectiveFormat.supportsExportColorSpace && review.exportColorSpace != .sRGB)
             ? review.exportColorSpace : nil
+        let effectiveJpegQuality: Int? = (review.adaptiveJPEG || effectiveFormat.supportsJpegQuality)
+            ? (ExportJPEGQuality.clamped(review.jpegQuality) == ExportJPEGQuality.defaultQuality ? nil : ExportJPEGQuality.clamped(review.jpegQuality))
+            : nil
+        let effectiveIncludeLocation = (review.adaptiveJPEG || effectiveFormat != .renderedDNG) && review.includeLocation
+        let effectiveIncludeSerials = (review.adaptiveJPEG || effectiveFormat != .renderedDNG) && review.includeSerialNumbers
         job.format = effectiveFormat
         job.longEdge = review.longEdge
         job.outputSharpening = effectiveSharpening
         job.tiffCompression = effectiveCompression
         job.exportColorSpace = effectiveColorSpace
+        job.jpegQuality = effectiveJpegQuality
+        job.includeLocation = effectiveIncludeLocation ? true : nil
+        job.includeSerialNumbers = effectiveIncludeSerials ? true : nil
         job.outputDirectory = review.directory
         var ownedLooks = [URL]()
         do {
@@ -236,7 +248,10 @@ struct MacCollectionExportFreeze {
                     longEdge: review.longEdge,
                     outputSharpening: itemFormat == .renderedDNG ? nil : effectiveSharpening,
                     tiffCompression: itemFormat == .tiff ? effectiveCompression : nil,
-                    exportColorSpace: itemFormat.supportsExportColorSpace ? effectiveColorSpace : nil)
+                    exportColorSpace: itemFormat.supportsExportColorSpace ? effectiveColorSpace : nil,
+                    jpegQuality: itemFormat.supportsJpegQuality ? effectiveJpegQuality : nil,
+                    includeLocation: (itemFormat != .renderedDNG && effectiveIncludeLocation) ? true : nil,
+                    includeSerialNumbers: (itemFormat != .renderedDNG && effectiveIncludeSerials) ? true : nil)
                 try item.frozen!.verifyLook(); job.items.append(item)
             }
             try validate()

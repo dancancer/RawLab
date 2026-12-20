@@ -32,12 +32,13 @@ public sealed class XmpImportChecks
         "unsupported_xmp_tag",
     ];
 
-    internal static string SampleParametricReportJson(string? profileName = "暖调胶片预设") => JsonSerializer.Serialize(new
+    internal static string SampleParametricReportJson(string? profileName = "暖调胶片预设", string? dcTitle = "DC Title 预设") => JsonSerializer.Serialize(new
     {
         schema = "rawlab.xmp_import.v1",
         kind = "parametric_preset",
         kind_code = 2,
         profile_name = profileName,
+        dc_title = dcTitle,
         group = (string?)null,
         uuid = "12345678-1234-4123-8123-1234567890ab",
         copyright = "RawLab QA",
@@ -95,6 +96,11 @@ public sealed class XmpImportChecks
             "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target",
             "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)",
         },
+        warning_items = new[]
+        {
+            new { code = "raw_only_white_balance", detail = "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target" },
+            new { code = "tone_curve_adjusted_approximate", detail = "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)" },
+        },
         sidecar_written = false,
     });
 
@@ -134,6 +140,10 @@ public sealed class XmpImportChecks
         warnings = new[]
         {
             "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT",
+        },
+        warning_items = new[]
+        {
+            new { code = "enhanced_profile_companion_parameters", detail = "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT" },
         },
         sidecar_written = false,
     });
@@ -185,11 +195,13 @@ public sealed class XmpImportChecks
             Assert.Single(enhanced.LocalizedWarnings);
             Assert.Contains("LUT", enhanced.LocalizedWarnings[0], StringComparison.Ordinal);
 
-            var noProfile = XmpImporter.ParseReportJson(SampleParametricReportJson(profileName: null));
-            Assert.Equal("DC Title 预设", noProfile.ResolvedDisplayName(dcTitle: "DC Title 预设", sourcePath: @"C:\tmp\Stem.xmp"));
-            Assert.Equal("Stem", noProfile.ResolvedDisplayName(dcTitle: null, sourcePath: @"C:\tmp\Stem.xmp"));
-            Assert.Equal("FromName", noProfile.ResolvedDisplayName(dcTitle: null, sourceName: "FromName.xmp"));
-            Assert.Equal(Loc.Text("未命名 XMP"), noProfile.ResolvedDisplayName());
+            var noProfile = XmpImporter.ParseReportJson(SampleParametricReportJson(profileName: null, dcTitle: "DC Title 预设"));
+            Assert.Equal("DC Title 预设", noProfile.DcTitle);
+            Assert.Equal("DC Title 预设", noProfile.ResolvedDisplayName(sourcePath: @"C:\tmp\Stem.xmp"));
+            var noTitle = XmpImporter.ParseReportJson(SampleParametricReportJson(profileName: null, dcTitle: null));
+            Assert.Equal("Stem", noTitle.ResolvedDisplayName(sourcePath: @"C:\tmp\Stem.xmp"));
+            Assert.Equal("FromName", noTitle.ResolvedDisplayName(sourceName: "FromName.xmp"));
+            Assert.Equal(Loc.Text("未命名 XMP"), noTitle.ResolvedDisplayName());
 
             Assert.Contains("DTD", new XmpImportException(XmpImportErrorKind.SecurityLimit, "xml_doctype_rejected").Message, StringComparison.Ordinal);
             Assert.Contains("DTD", new XmpImportException(XmpImportErrorKind.SecurityLimit, "xmp_forbidden_dtd").Message, StringComparison.Ordinal);
@@ -200,7 +212,7 @@ public sealed class XmpImportChecks
             Assert.Equal(Loc.Text("此 XMP 文件没有可导入的调整参数。"), new XmpImportException(XmpImportErrorKind.NothingMappable).Message);
 
             Loc.Initialize("en");
-            Assert.Equal("Untitled XMP", noProfile.ResolvedDisplayName());
+            Assert.Equal("Untitled XMP", noTitle.ResolvedDisplayName());
             Assert.Contains("16 MiB", new XmpImportException(XmpImportErrorKind.SecurityLimit, "xmp_too_large").Message, StringComparison.Ordinal);
         }
         finally
@@ -210,59 +222,57 @@ public sealed class XmpImportChecks
     }
 
     [Fact]
-    public void ExtractDcTitle_IsDtdSafeAndResolvesXDefault()
+    public void WarningItems_LocalizeByCodeAndFallbackGracefully()
     {
-        var xxe = Encoding.UTF8.GetBytes("""
-            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
-            <x:xmpmeta xmlns:x="adobe:ns:meta/">
-             <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-              <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
-               <dc:title><rdf:Alt><rdf:li xml:lang="x-default">&xxe;</rdf:li></rdf:Alt></dc:title>
-              </rdf:Description>
-             </rdf:RDF>
-            </x:xmpmeta>
-            """);
-        Assert.Null(XmpImportReport.ExtractDcTitle(xxe));
-        Assert.Null(XmpImportReport.ExtractDcTitle([]));
-        Assert.Null(XmpImportReport.ExtractDcTitle(Encoding.UTF8.GetBytes("<broken")));
+        var previousLanguage = Loc.Preference;
+        try
+        {
+            Loc.Initialize("zh-Hans");
+            Assert.Equal(
+                Loc.Text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"),
+                new XmpWarningItem("raw_only_white_balance", "ignored English detail").LocalizedMessage);
+            Assert.Equal(
+                Loc.Text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。"),
+                new XmpWarningItem("tone_curve_adjusted_approximate", "ignored English detail").LocalizedMessage);
+            Assert.Equal(
+                Loc.Text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"),
+                new XmpWarningItem("enhanced_profile_companion_parameters", "ignored English detail").LocalizedMessage);
+            Assert.Equal("Fallback detail", new XmpWarningItem("future_warning", "Fallback detail").LocalizedMessage);
+            Assert.Equal("future_warning", new XmpWarningItem("future_warning", "").LocalizedMessage);
 
-        var xDefault = Encoding.UTF8.GetBytes("""
-            <x:xmpmeta xmlns:x="adobe:ns:meta/">
-             <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-              <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
-               <dc:title>
-                <rdf:Alt>
-                 <rdf:li xml:lang="en-US">English Title</rdf:li>
-                 <rdf:li xml:lang="x-default">Default XMP Title</rdf:li>
-                </rdf:Alt>
-               </dc:title>
-              </rdf:Description>
-             </rdf:RDF>
-            </x:xmpmeta>
-            """);
-        Assert.Equal("Default XMP Title", XmpImportReport.ExtractDcTitle(xDefault));
+            Loc.Initialize("en");
+            Assert.Contains(
+                "RAW-only white balance",
+                new XmpWarningItem("raw_only_white_balance", "ignored").LocalizedMessage,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "33 points",
+                new XmpWarningItem("tone_curve_adjusted_approximate", "ignored").LocalizedMessage,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "crs:Parameters",
+                new XmpWarningItem("enhanced_profile_companion_parameters", "ignored").LocalizedMessage,
+                StringComparison.Ordinal);
 
-        var firstLiOnly = Encoding.UTF8.GetBytes("""
-            <x:xmpmeta xmlns:x="adobe:ns:meta/">
-             <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-              <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
-               <dc:title><rdf:Alt><rdf:li xml:lang="ja-JP">富士フィルム</rdf:li></rdf:Alt></dc:title>
-              </rdf:Description>
-             </rdf:RDF>
-            </x:xmpmeta>
-            """);
-        Assert.Equal("富士フィルム", XmpImportReport.ExtractDcTitle(firstLiOnly));
-
-        var directText = Encoding.UTF8.GetBytes("""
-            <x:xmpmeta xmlns:x="adobe:ns:meta/">
-             <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-              <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
-               <dc:title>  Direct Title  </dc:title>
-              </rdf:Description>
-             </rdf:RDF>
-            </x:xmpmeta>
-            """);
-        Assert.Equal("Direct Title", XmpImportReport.ExtractDcTitle(directText));
+            var legacyJson = JsonSerializer.Serialize(new
+            {
+                schema = "rawlab.xmp_import.v1",
+                kind = "parametric_preset",
+                kind_code = 2,
+                warnings = new[] { "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target" },
+                sidecar_written = false,
+            });
+            var legacy = XmpImporter.ParseReportJson(legacyJson);
+            Assert.Null(legacy.DcTitle);
+            Assert.Empty(legacy.WarningItems);
+            Assert.Equal(
+                ["RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"],
+                legacy.LocalizedWarnings);
+        }
+        finally
+        {
+            Loc.Initialize(previousLanguage);
+        }
     }
 
     [Fact]
@@ -286,7 +296,6 @@ public sealed class XmpImportChecks
                 lookDir,
                 validateLook: _ => new LookValidation(LookFormat.Cube, 0, true, Native.LutColorApproximateBase));
 
-            // .cube/.vlt guard against unconfirmed #RawLabCompatibility: remains enforced
             var guardEx = Assert.Throws<LookLibraryException>(() => library.ImportLook(compatCube));
             Assert.Equal(LookLibraryError.MissingReference, guardEx.Error);
 
@@ -295,7 +304,6 @@ public sealed class XmpImportChecks
                 XmpImporter.ParseReportJson(SampleEnhancedReportJson("Kodak Ektar XMP")),
                 "Kodak Ektar XMP");
 
-            // Unconfirmed XMP Enhanced Profile call rejects
             var unconfirmedEx = Assert.Throws<LookLibraryException>(() =>
                 library.ImportEnhancedProfileXmp(xmpPath, conversion, confirmed: false));
             Assert.Equal(LookLibraryError.MissingReference, unconfirmedEx.Error);
@@ -316,7 +324,6 @@ public sealed class XmpImportChecks
             Assert.Equal(8, persisted.CompatibilityMode);
             Assert.True(persisted.AppearanceUnverified);
 
-            // Fallback to dc:title and stem
             var dcXmpPath = Path.Combine(sourceDir, "FallbackStem.xmp");
             File.WriteAllBytes(dcXmpPath, xmpBytes);
             var dcConversion = new XmpEnhancedProfileConversion(
@@ -335,7 +342,6 @@ public sealed class XmpImportChecks
             var stemImported = library.ImportEnhancedProfileXmp(dcXmpPath, stemConversion, confirmed: true);
             Assert.Equal("FallbackStem", stemImported.Name);
 
-            // Zero-sidecar invariant in source directory
             var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
             Assert.Equal(["CompatGuard.cube", "FallbackStem.xmp", "KodakEktar.xmp"], filesAfter);
             Assert.Equal(sourceHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(xmpPath))));
@@ -544,10 +550,20 @@ public sealed class XmpNativeChecks
     {
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms);
-        const uint divisions = 2;
-        bw.Write(1u); // btt_RGBTable
-        bw.Write(1u); // version
-        bw.Write(3u); // 3D
+        const uint tableTypeRgb = 1u;
+        const uint tableVersion = 1u;
+        const uint dimensions3D = 3u;
+        const uint divisions = 2u;
+        const uint primariesSrgb = 0u;
+        const uint gammaSrgb = 1u;
+        const uint gamutClip = 0u;
+        const double minAmount = 0.0;
+        const double maxAmount = 2.0;
+        const uint flagsNone = 0u;
+
+        bw.Write(tableTypeRgb);
+        bw.Write(tableVersion);
+        bw.Write(dimensions3D);
         bw.Write(divisions);
         ushort[] nop = [0, 65535];
         for (var r = 0; r < 2; r++)
@@ -565,12 +581,12 @@ public sealed class XmpNativeChecks
                 }
             }
         }
-        bw.Write(0u); // primaries_sRGB
-        bw.Write(1u); // gamma_sRGB
-        bw.Write(0u); // gamut_Clip
-        bw.Write(0.0);
-        bw.Write(2.0);
-        bw.Write(0u);
+        bw.Write(primariesSrgb);
+        bw.Write(gammaSrgb);
+        bw.Write(gamutClip);
+        bw.Write(minAmount);
+        bw.Write(maxAmount);
+        bw.Write(flagsNone);
         return ms.ToArray();
     }
 
@@ -622,6 +638,27 @@ public sealed class XmpNativeChecks
             Assert.True(inspected.Report.HasRawOnlyWhiteBalance);
             Assert.Equal(0.8, AdjustmentPayload.Number(inspected.Report.PresetPayload![AdjustmentField.Highlights]));
             Assert.Contains(inspected.Report.SkippedItems, s => s.Reason == "unsupported_adobe_camera_profile");
+            Assert.Contains(inspected.Report.WarningItems, w => w.Code == "raw_only_white_balance");
+
+            var dcPath = Path.Combine(sourceDir, "IgnoredStem.xmp");
+            var dcXml = """
+                <x:xmpmeta xmlns:x="adobe:ns:meta/">
+                 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                  <rdf:Description rdf:about=""
+                    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                    xmlns:dc="http://purl.org/dc/elements/1.1/"
+                    crs:ProcessVersion="15.4"
+                    crs:Exposure2012="0.25">
+                   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">DC Title 预设</rdf:li></rdf:Alt></dc:title>
+                  </rdf:Description>
+                 </rdf:RDF>
+                </x:xmpmeta>
+                """;
+            File.WriteAllText(dcPath, dcXml);
+            var dcInspected = XmpImporter.InspectFile(dcPath);
+            Assert.Equal("DC Title 预设", dcInspected.Report.DcTitle);
+            Assert.Equal("DC Title 预设", dcInspected.DcTitle);
+            Assert.Equal("DC Title 预设", dcInspected.DisplayName);
 
             var inspectedBytes = XmpImporter.InspectBytes(Encoding.UTF8.GetBytes(paramXml), "WarmFilm.xmp");
             Assert.Equal(inspected.Report.MappedFields.Count, inspectedBytes.Report.MappedFields.Count);
@@ -667,13 +704,11 @@ public sealed class XmpNativeChecks
             Assert.Equal(8, look.CompatibilityMode);
             Assert.True(look.AppearanceUnverified);
 
-            // Re-importing the managed .cube directly without compatibility must still reject
             var guardEx = Assert.Throws<LookLibraryException>(() => lookLib.ImportLook(look.Path));
             Assert.Equal(LookLibraryError.MissingReference, guardEx.Error);
 
-            // Zero-sidecar assertion
             var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
-            Assert.Equal(["BadXXE.xmp", "KodakEktar.xmp", "WarmFilm.xmp"], filesAfter);
+            Assert.Equal(["BadXXE.xmp", "IgnoredStem.xmp", "KodakEktar.xmp", "WarmFilm.xmp"], filesAfter);
             Assert.Equal(paramHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paramPath))));
         }
         finally

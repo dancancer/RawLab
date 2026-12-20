@@ -3,11 +3,6 @@ import RawLabKit
 import Foundation
 import Darwin
 
-// ----------------------------------------------------------------------------
-//  合成验证探针：经应用自己的适配层发送五条固定事件，供云端回读核对
-//  只在启动时设置 RAWLAB_RUM_VALIDATE=1 与 UUID 标记才运行；不开启日常统计，
-//  以验证标记作设备标识，不碰本机真实的安装标识
-// ----------------------------------------------------------------------------
 enum RUMValidationProbe {
     private static func report(_ message: String) {
         print(message)
@@ -58,9 +53,7 @@ enum RUMValidationProbe {
     }
 }
 
-// 应用接线：正式构建用写死的正式配置，本地验证构建用环境变量配置
 enum RawLabRUM {
-    /// 返回 true 表示本次启动只跑验证探针，不开始日常统计
     static func start(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         guard let configuration = try? configuration(environment) else {
             guard environment["RAWLAB_RUM_VALIDATE"] == "1" else { return false }

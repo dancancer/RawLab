@@ -103,7 +103,6 @@ class PhotoInfoExportTest {
             compose.onNodeWithText("2048 px").assertIsDisplayed().performClick()
             compose.onNodeWithText(context.getString(R.string.output_custom_size)).performClick()
             val input = compose.onNodeWithText(context.getString(R.string.output_long_edge))
-            // v0.8 起尺寸无效时禁用的是“导出”确认按钮，保存位置的选项仍可切换
             fun confirm() = compose.onNode(hasText(context.getString(R.string.export)) and hasClickAction())
             for (invalid in listOf("100000", "-2048", "0")) {
                 input.performTextReplacement(invalid)

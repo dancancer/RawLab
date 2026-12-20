@@ -153,7 +153,6 @@ class AdjustmentPresetStoreTest {
                 assertThrows(id, AdjustmentPresetException::class.java) { store.create("Blocked", payload()) }
                 assertArrayEquals(id, bytes, file.readBytes())
             } else {
-                // P2-16：单条目损坏只降级这一条，坏条目原文保留并可透传写回。
                 try {
                     assertTrue(id, store.list().isEmpty())
                     val unreadable = store.listUnreadable()
@@ -214,14 +213,12 @@ class AdjustmentPresetStoreTest {
             .put("updated_at", twin.updatedAt).put("payload", JSONObject(twin.payload.encode())).toString()
         File(directory, "presets.json").writeText("{\"registry_version\":1,\"presets\":[$ghost,$twinJson]}")
 
-        // EditStoreSqlite treats duplicate UUID entries in presets.json as a corrupt identity collision.
         val collided = AdjustmentPresetStore(directory, clock = { 2000 })
         assertEquals(
             PresetFailure.CORRUPT_LIBRARY,
             assertThrows(AdjustmentPresetException::class.java) { collided.list() }.reason,
         )
 
-        // Distinct unreadable preset preserves identity reservation and retires UUID once deleted.
         val isolatedDir = temporary.newFolder("twin-distinct")
         val ghostId = UUID.randomUUID().toString()
         val distinctGhost = "{\"id\":\"$ghostId\",\"name\":\"Ghost\",\"created_at\":1,\"updated_at\":1,\"payload_version\":9}"
@@ -243,7 +240,6 @@ class AdjustmentPresetStoreTest {
         assertTrue(reloaded.list().isEmpty()); assertTrue(reloaded.listUnreadable().isEmpty())
     }
 
-    // 红锚点 B2：删除 ID 已退休的坏条目不得在 retired_ids 里写出重复 UUID（与 Windows !Contains 同守）。
     @Test fun deletingRetiredUnreadableNeverDuplicatesRetiredIDs() {
         val directory = temporary.newFolder("retired-ghost")
         val file = File(directory, "presets.json")
@@ -266,7 +262,6 @@ class AdjustmentPresetStoreTest {
         assertTrue(reloaded.list().isEmpty()); assertTrue(reloaded.listUnreadable().isEmpty())
     }
 
-    // 红锚点 B4：非数组 retired_ids 属文件级损坏，整库拒绝（Windows/Swift 同语义），不得静默吞成空列表。
     @Test fun nonArrayRetiredIDsRejectTheWholeLibrary() {
         val root = temporary.newFolder("retired-shape")
         for ((idx, value) in listOf("null", "123", "{}", "\"bad\"").withIndex()) {

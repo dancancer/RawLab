@@ -1,5 +1,4 @@
-// 直接验证内部估计器，不为测试向公共渲染接口增加入口。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include "denoise_residual_metrics.h"
 #include <cassert>
 #include <cstdint>
@@ -109,7 +108,6 @@ void robustFitWithContamination() {
         near(clean.a[c], .002, 1e-7);
         near(clean.b[c], .0001, 1e-7);
     }
-    // 少数高方差图案不应把稳健拟合拉成普通最小二乘的结果。
     for (int i = 0; i < 4; ++i)
         samples.push_back({i, 1, {.2f, .2f, .2f}, {.2f, .2f, .2f}});
     const auto contaminated = fitNoise(samples);
@@ -141,7 +139,6 @@ void patternCannotSetItsOwnNoiseAllowance() {
     const auto clean = flatSamples(broadbandPatternFixture(false), cleanInfo);
     assert(clean.size() == 64);
     const auto contaminated = flatSamples(broadbandPatternFixture(true), patternInfo);
-    // 宽带图案没有单一频峰；不能靠它自身抬高的 MAD 放宽结构门。
     assert(contaminated.size() == 63);
     for (const auto& sample : contaminated) assert(sample.x != 256 || sample.y != 256);
     assert(patternInfo.rejectedStructure == 1);
@@ -234,7 +231,6 @@ void constantModelScaleCancelsThroughCalibration() {
     cv::max(source, 0, source);
     const auto original = filterWithConstantModel(source, .0001f);
     const auto rescaled = filterWithConstantModel(source, .0016f);
-    // b 的共同倍率会在归一化、band 校准和恢复之间抵消，不是降噪强度旋钮。
     assert(cv::norm(original, rescaled, cv::NORM_INF) < 2e-6);
 }
 
@@ -267,7 +263,6 @@ void nearBlackNoiseAndTexture() {
         std::cout << "Near-black mode " << mode << " outcome=" << sony2fuji::waveletDenoiseOutcomeName(info.outcome)
                   << " flat=" << info.flatTiles << " a=" << info.a[0] << " b=" << info.b[0] << std::endl;
         if (info.outcome == sony2fuji::WaveletDenoiseOutcome::LowNoise) {
-            // 对称高斯输入必须执行降噪，不能让全部模式从低噪声分支绕过效果断言。
             assert(mode != 0);
             assert(std::memcmp(source.pixels.data(), output.pixels.data(), source.pixels.size()*sizeof(sony2fuji::RGB))==0);
             continue;
@@ -333,7 +328,6 @@ void correlationControls() {
     const auto mixed = denoise_quality::residualCorrelations(correlated);
     for (int c = 0; c < 3; ++c) {
         assert(white.rgb[c] && std::abs(*white.rgb[c]) < .03);
-        // 这是真实随机噪声的线性混合，不能仅凭相关性接近 1 就判成图案。
         assert(mixed.rgb[c] && *mixed.rgb[c] > .98);
     }
     for (const auto& lag : mixed.spatial) for (const auto& value : lag)

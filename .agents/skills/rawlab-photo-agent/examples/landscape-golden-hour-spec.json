@@ -1,0 +1,67 @@
+{
+  "look": "WDR",
+  "strength_pct": 75,
+  "exposure_mode": "preview",
+  "exposure_ev": -0.10,
+  "contrast": 10,
+  "highlights": -45,
+  "shadows": 24,
+  "black_point": -8,
+  "white_point": 12,
+  "s_curve": 0,
+  "curve": {
+    "mode": "custom",
+    "apply_to_luminosity": true,
+    "points": [
+      [0.0, 0.0],
+      [0.08, 0.068],
+      [0.25, 0.238],
+      [0.50, 0.51],
+      [0.78, 0.805],
+      [0.90, 0.90],
+      [1.0, 1.0]
+    ]
+  },
+  "saturation": -2,
+  "vibrance": 12,
+  "clarity": 6,
+  "texture": 8,
+  "dehaze": 8,
+  "sharpening": 28,
+  "sharpen_v2": {
+    "luminance_v2": true,
+    "radius": 1.1,
+    "detail": 28,
+    "masking": 45
+  },
+  "calibration": {
+    "red_hue": 8,
+    "blue_hue": -14,
+    "blue_saturation": 12
+  },
+  "hsl": {
+    "orange": { "h": -2, "s": 4, "l": 2 },
+    "yellow": { "h": -8, "s": -4, "l": 0 },
+    "green": { "h": -12, "s": -10, "l": -4 },
+    "aqua": { "h": -8, "s": 6, "l": -2 },
+    "blue": { "h": -10, "s": -14, "l": -8 }
+  },
+  "color_grading": {
+    "shadows": { "hue": 212, "saturation": 6, "luminance": -2 },
+    "midtones": { "hue": 38, "saturation": 2, "luminance": 0 },
+    "highlights": { "hue": 44, "saturation": 8, "luminance": 2 },
+    "blending": 55,
+    "balance": 10
+  },
+  "vignette": {
+    "amount": -10,
+    "midpoint": 48,
+    "roundness": 0,
+    "feather": 65,
+    "highlights": 12
+  },
+  "lens_correction": {
+    "defringe_purple_amount": 3,
+    "defringe_purple_hue": 50
+  }
+}

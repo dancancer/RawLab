@@ -1,4 +1,3 @@
-// 调色控件的交互示意。曲线图与色轮仅表达输入，不渲染照片。
 window.RawLabIterationTools = (() => {
   const D = RawLabDesign;
   let ctx,

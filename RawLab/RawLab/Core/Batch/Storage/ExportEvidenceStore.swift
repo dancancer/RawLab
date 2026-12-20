@@ -1,6 +1,5 @@
 import Foundation
 
-// Q6（B1 判据）：相机原件的「已导出」= 真实外部出口成功后的持久登记，这里是唯一账本。
 public final class ExportEvidenceStore: @unchecked Sendable {
     public static let shared = ExportEvidenceStore()
 
@@ -14,7 +13,6 @@ public final class ExportEvidenceStore: @unchecked Sendable {
                                            appropriateFor: nil, create: true)
             .appendingPathComponent("RawLab/ExportEvidence.json")
     }
-    // 模型测试注入临时目录；app 用 shared。
     public init(url: URL) { self.url = url }
 
     public func record(contentIdentifier: String?) {
@@ -22,7 +20,6 @@ public final class ExportEvidenceStore: @unchecked Sendable {
         record(contentIdentifiers: [contentIdentifier])
     }
 
-    // 登记失败（磁盘写失败）不抛出：内存账本保留，下一次登记再落盘。
     public func record(contentIdentifiers: [String]) {
         let additions = contentIdentifiers.filter { !$0.isEmpty }
         guard !additions.isEmpty else { return }

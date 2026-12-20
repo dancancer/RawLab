@@ -45,7 +45,6 @@ public partial class MainWindow
 
     internal void AddCollectionPhotos(IEnumerable<string> paths) => Collection.Add(paths, documentController.File);
 
-    // 用户拒绝导航时消费请求；只有暂时阻塞或保存失败才交给定时器重试。
     internal bool TryOpenSystemPhotos(IEnumerable<string> paths)
     {
         if (System.Windows.Interop.ComponentDispatcher.IsThreadModal || !IsEnabled || CollectionBusy ||
@@ -216,7 +215,7 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
+    internal CollectionExportReview PrepareCollectionExport(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default)
     {
         var activeEditStore = documentController.Persistence.EnsureStore();
         return new BatchSelectionExport(
@@ -225,10 +224,10 @@ public partial class MainWindow
             ResolveLook,
             path => RenderEngine.ValidateAIInput(path, workspaceController.AiPreference.DeviceID, appPaths: documentController.Paths, modelStore: workspaceController.AiModelManager?.Store),
             TransferSession.EditGeneration,
-            documentController.Paths.CameraInputProfilesDirectory).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening, tiffCompression, exportColorSpace);
+            documentController.Paths.CameraInputProfilesDirectory).Prepare(Collection, skipping, format, longEdge, directory, CollectionDraftFailure, outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality);
     }
 
-    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb)
+    internal async Task<CollectionExportReview?> PrepareCollectionExportAsync(IReadOnlyCollection<string> skipping, ExportFormat format, int? longEdge, string directory, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default)
     {
         if (CollectionBusy) return null;
         var activeEditStore = documentController.Persistence.EnsureStore();
@@ -250,7 +249,7 @@ public partial class MainWindow
         inspectorController.TransferPreparing = true;
         try
         {
-            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace));
+            var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality));
             return !documentController.Closing && generation == inspectorController.TransferGeneration &&
                 opened == documentController.OpenRevision && revision == documentController.EditRevision &&
                 documentController.File == current &&
@@ -262,6 +261,43 @@ public partial class MainWindow
         {
             if (generation == inspectorController.TransferGeneration) inspectorController.TransferPreparing = false;
         }
+    }
+
+    internal JpegSizeEstimate? EstimateCollectionJpegSize(
+        IReadOnlyCollection<string> skipping,
+        ExportFormat format,
+        int? longEdge,
+        int jpegQuality,
+        ExportColorSpace colorSpace,
+        CancellationToken cancellationToken)
+    {
+        if (!format.SupportsJpegSizeEstimation()) return null;
+        var activeEditStore = documentController.Persistence.EnsureStore();
+        var skipped = skipping.ToHashSet(StringComparer.Ordinal);
+        var targets = Collection.SelectedPhotos.Where(photo => !skipped.Contains(photo.ID)).ToArray();
+        if (targets.Length == 0) return null;
+
+        ulong totalEstimated = 0, totalMin = 0, totalMax = 0;
+        int lastW = 0, lastH = 0;
+        bool anySample = false;
+        foreach (var photo in targets)
+        {
+            if (cancellationToken.IsCancellationRequested) return null;
+            var record = X3fModeReset.RepairLegacyNormalX3f(activeEditStore.ReadState(photo.Path)).State;
+            var settings = (record.Edit?.Settings ?? PhotoInput.PrepareDefaultSettings(photo.Path).Capture()).Restore();
+            var dims = RenderEngine.ProbeNativeDimensions(photo.Path, settings);
+            if (dims is not { } d) return null;
+            var estimateInput = format.ResolveJpegSizeEstimateInput(settings.IsHDREditing, colorSpace);
+            var est = RenderEngine.EstimateJpegFileSize(null, d.Width, d.Height, longEdge, jpegQuality, estimateInput.ColorSpace, estimateInput.IsHdr);
+            if (est == null) return null;
+            totalEstimated += est.EstimatedBytes;
+            totalMin += est.MinBytes;
+            totalMax += est.MaxBytes;
+            lastW = est.OutputWidth;
+            lastH = est.OutputHeight;
+            anySample = anySample || est.UsedImageSample;
+        }
+        return new JpegSizeEstimate(lastW, lastH, totalEstimated, totalMin, totalMax, anySample);
     }
 
     internal async Task<BatchJob> FreezeCollectionExportAsync(CollectionExportReview review, bool autoStart = false, Action? beforeShowBatch = null, Action<string>? observeStage = null)
@@ -282,7 +318,6 @@ public partial class MainWindow
         var revision = documentController.EditRevision;
         var current = documentController.File;
         var device = workspaceController.AiPreference.DeviceID;
-        // RequestedAIBackend 读 WPF GpuMode：在 UI 线程快照，后台派发闭包不得再触碰 DispatcherObject（同 Rendering.cs 惯例）。
         var aiBackend = RequestedAIBackend;
         var exporter = new BatchSelectionExport(
             activeEditStore,
@@ -294,10 +329,8 @@ public partial class MainWindow
         inspectorController.TransferPreparing = true;
         try
         {
-            // 冻结（前后双遍全集重验 + 每目标 look 副本拷贝）经 Task.Run 留在后台线程，UI 线程只完成原子复核、落盘与切换。
             var job = await exporter.FreezeAsync(review, selectionIDs, id => failures.GetValueOrDefault(id), validateBeforeCommit: () =>
             {
-                // 与 UI 原子的复核保留在 UI 线程：编辑窗口状态、选择与实时草稿随任务挂载一次判定。
                 if (documentController.Closing || documentController.Exporting || UpdateInstallationActive ||
                     generation != inspectorController.TransferGeneration || opened != documentController.OpenRevision ||
                     revision != documentController.EditRevision || documentController.File != current ||
@@ -306,7 +339,6 @@ public partial class MainWindow
                     throw new InvalidOperationException(Loc.Text("照片选择已变化，请重新检查。"));
             }, aiBackend: aiBackend, aiDeviceID: device, observeStage: observeStage);
             documentController.PreviousBatch = job;
-            // 任务窗口 Show() 会同步触发对话框 Deactivated；解除取消门禁的回调必须在 ShowBatch 激活新窗口之前执行。
             beforeShowBatch?.Invoke();
             ShowBatch(job, autoStart);
             return job;

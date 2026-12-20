@@ -35,8 +35,6 @@ internal sealed record ProcessingMigrationCommitResult(
     PhotoEditState? PreviousRecord = null,
     ProcessingMigrationReceipt? Receipt = null);
 
-// 纯 net8.0 持久化与热重载协调器：统一管理 EditStore 生命周期、AdjustmentTransferSession、
-// 后台保存队列与提交队列、Open/Edit/Epoch 单调失效、外部热重载串行排空及处理迁移串行化。
 internal sealed class EditorPersistenceCoordinator
 {
     private readonly Func<EditStore> storeFactory;
@@ -708,7 +706,6 @@ internal sealed class EditorPersistenceCoordinator
         }
         catch
         {
-            // ApplyResult observes and handles QueueTask exceptions on the UI thread.
         }
         var succeeded = commitQueue.ApplyResult(
             commit,

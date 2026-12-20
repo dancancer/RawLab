@@ -1,5 +1,3 @@
-// Test-only white-box probe: reuse the exact FFI decode/resize helpers without
-// changing shared source or adding a diagnostic API to the production DLL.
 #include "../../../lutools/src/ffi/sony2fuji_c.cpp"
 #include <iostream>
 #include <random>

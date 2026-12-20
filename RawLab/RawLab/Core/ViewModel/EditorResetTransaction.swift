@@ -98,7 +98,6 @@ struct PreparedEditorDraft {
     let candidate: PhotoEditState
 }
 
-// 只保留原记录的附加信息；当前参数始终来自 ContentView。
 struct EditorRecordMetadata {
     var source: EditorEditSource
     let filmID: String?

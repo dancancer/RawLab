@@ -19,7 +19,6 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
-/** 仅由 camera-media-recovery.sh 显式分阶段运行；默认设备套件跳过这些进程终止步骤。 */
 @SdkSuppress(minSdkVersion = 29)
 class CameraMediaRecoveryTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext

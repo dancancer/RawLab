@@ -10,9 +10,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>RawLab</AssemblyName>
-    <Version>0.17.2</Version>
-    <FileVersion>0.17.2.34</FileVersion>
-    <InformationalVersion>0.17.2+build.34</InformationalVersion>
+    <Version>0.18.0</Version>
+    <FileVersion>0.18.0.35</FileVersion>
+    <InformationalVersion>0.18.0+build.35</InformationalVersion>
     <RawLabUpdateTrustFile Condition="'$(RawLabUpdateTrustFile)' == ''">$(MSBuildThisFileDirectory)Updates/UpdateTrust.json</RawLabUpdateTrustFile>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RawLabPrepareBundledLuts Condition="'$(RawLabPrepareBundledLuts)' == ''">true</RawLabPrepareBundledLuts>
@@ -27,6 +27,8 @@
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Media.EnableHardwareAccelerationInRdp" Value="true" />
     <Compile Remove="Core/**/*.cs" />
     <Compile Remove="tests/**/*.cs" />
+    <Page Remove="App/App.xaml" />
+    <ApplicationDefinition Include="App/App.xaml" />
     <Content Include="../lutools/flog-2-new/*.cube" Exclude="../lutools/flog-2-new/*FLog2-709*;../lutools/flog-2-new/*WDR*" Link="LUTs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../RawLabMac/Resources/FilmIcons/*.png" Link="FilmIcons/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Shared/BundledLooks/*.cube" Link="LUTs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -35,6 +37,9 @@
     <Content Include="../Shared/ai-models/catalog.json" Link="ai-model-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Shared/BundledLooks/Artwork/*.png" Link="FilmIcons/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Shared/BundledLooks/NOTICE.md" Link="Licenses/Bundled-Looks.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Shared/AnalogAssets/film_pack_v4.rfilm" Link="AnalogAssets\film_pack_v4.rfilm" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Shared/AnalogAssets/diffusion_catalog.roptics" Link="AnalogAssets\diffusion_catalog.roptics" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="ThirdPartyNotices.md" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="../RawLabMac/Resources/AppIcon.png" Link="AppIcon.png" />
     <Content Include="../Shared/master-recipes.json" Link="master-recipes.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../lutools/third_party/lensfun/version_1/*.xml" Link="Lensfun/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

@@ -6,6 +6,7 @@ import android.net.Uri
 import com.rawlab.android.batch.*
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
@@ -129,7 +130,6 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
                     } catch (error: Exception) {
                         val id = uri.toString()
                         failures[id] = error.message ?: error.javaClass.simpleName
-                        // 保留失败 URI 的位置，恢复授权后可明确重试；该占位路径从不作为已验证输入。
                         val missing = File(journalRoot, "unavailable/${java.util.UUID.nameUUIDFromBytes(id.toByteArray())}")
                         additions += BatchTarget(PhotoIdentity(id), imported[id]?.file ?: missing,
                             imported[id]?.name ?: uri.lastPathSegment.orEmpty(), id,
@@ -157,7 +157,10 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
         completed: (CollectionExportReview?) -> Unit,
         outputSharpening: com.rawlab.android.format.OutputSharpening = com.rawlab.android.format.OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
-        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB) {
+        exportColorSpace: ExportColorSpace = ExportColorSpace.SRGB,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT) {
         if (mutable.value.busy) { completed(null); return }
         val selection = mutable.value
         mutable.update { it.copy(busy = true, error = null) }
@@ -166,7 +169,8 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
                 prepareCollectionReview(awaitPendingEdits, captureActiveValidation) { validateActive ->
                     withContext(Dispatchers.IO) { synchronized(storage) {
                         exporter.prepare(selection, skipping, format, longEdge, destination?.toString(),
-                            outputSharpening, tiffCompression, exportColorSpace, validateActive)
+                            outputSharpening, tiffCompression, exportColorSpace, jpegQuality,
+                            includeLocation, includeSerialNumbers, validateActive)
                     } }
                 }
             } catch (error: Exception) { failure(error.message); null }
@@ -199,7 +203,6 @@ data class CollectionSynchronization(val sourceIdentity: String, val sourceName:
 data class CollectionExportFlow(val preparing: Boolean = false, val freezing: Boolean = false,
     val review: CollectionExportReview? = null)
 
-// 纯模型保留可测试的错误信息；界面统一转换为应用当前语言。
 internal fun collectionMessage(message: String): String {
     val resource = when (message) {
         "Invalid output size" -> com.rawlab.android.R.string.output_size_error

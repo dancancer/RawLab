@@ -1,7 +1,7 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "../src/core/hdr_srgb_lut.h"
+#include "../src/base/hdr_srgb_lut.h"
 #include "../third_party/nlohmann/json.hpp"
 
 #include <algorithm>
@@ -162,7 +162,6 @@ void testSessionRenderRgba16DisplayBuffer() {
     require(diag.bit_depth == 16 && diag.channels == 4,
         "diagnose_image bit_depth/channels mismatch", __FILE__, __LINE__);
 
-    // Apply +1.0 EV and verify RGBA16 output actually brightens.
     req.exposure_ev = 1.0f;
     BufferGuard brightOut;
     require(sony2fuji_session_render_rgba16(session.ptr, &req, &brightOut.value) == SONY2FUJI_STATUS_OK,
@@ -244,7 +243,6 @@ void testSessionRenderRgba16FileAndBufferParity() {
     require(pngFile.gcount() == 8 && std::memcmp(sig, "\x89PNG\r\n\x1a\n", 8) == 0,
         "Written output is not a valid PNG", __FILE__, __LINE__);
 
-    // Same render targeting BUFFER must yield byte-identical RGBA16.
     sony2fuji_request bufReq = fileReq;
     bufReq.output_target = SONY2FUJI_TARGET_BUFFER;
     bufReq.output_format = SONY2FUJI_OUTPUT_RGBA8;
@@ -284,7 +282,6 @@ void testSessionRenderRgba16ValidationAndErrors() {
     require(sony2fuji_session_render_rgba16(session.ptr, &badSize, &out.value) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "truncated request struct_size rejected", __FILE__, __LINE__);
 
-    // Aliasing request and out_rgba16 must fail without corrupting request.
     struct AliasedStorage {
         union {
             sony2fuji_request req;
@@ -297,7 +294,6 @@ void testSessionRenderRgba16ValidationAndErrors() {
     require(aliased.req.version == SONY2FUJI_REQUEST_VERSION,
         "aliasing check must not zero request before rejecting", __FILE__, __LINE__);
 
-    // Unsupported buffer output format.
     auto badFmt = req;
     badFmt.intent = SONY2FUJI_INTENT_PREVIEW;
     badFmt.preview_long_edge = 8;
@@ -306,7 +302,6 @@ void testSessionRenderRgba16ValidationAndErrors() {
         "TARGET_BUFFER with OUTPUT_DNG rejected", __FILE__, __LINE__);
     require(out.value.data == nullptr, "failed render_rgba16 left non-null data", __FILE__, __LINE__);
 
-    // Missing RAW file returns IO error and keeps out empty.
     sony2fuji_request missingRaw{};
     missingRaw.version = SONY2FUJI_REQUEST_VERSION;
     missingRaw.struct_size = sizeof(missingRaw);
@@ -329,7 +324,7 @@ void testSessionRenderRgba16ValidationAndErrors() {
 void testHdrEncodeRgba16StridedAndNonfinite() {
     constexpr uint32_t kW = 4;
     constexpr uint32_t kH = 2;
-    constexpr uint64_t kStride = static_cast<uint64_t>(kW) * 12u + 16u; // 64 bytes/row with 16-byte poison pad
+    constexpr uint64_t kStride = static_cast<uint64_t>(kW) * 12u + 16u;
 
     std::vector<uint8_t> storage(static_cast<size_t>(kH) * kStride, 0xFF);
     const float qnan = std::numeric_limits<float>::quiet_NaN();
@@ -370,7 +365,6 @@ void testHdrEncodeRgba16StridedAndNonfinite() {
     require(out.value.pixel_format == SONY2FUJI_PIXEL_RGBA16,
         "hdr_encode_rgba16 output format mismatch", __FILE__, __LINE__);
 
-    // Row 0 checks: linear -> sRGB transfer
     require(readChan16(out.value, 0, 0, 0) == 0u, "0.0f -> 0", __FILE__, __LINE__);
     require(readChan16(out.value, 0, 0, 1) > 48000u && readChan16(out.value, 0, 0, 1) < 48400u,
         "0.5f linear -> ~48192 sRGB", __FILE__, __LINE__);
@@ -384,7 +378,6 @@ void testHdrEncodeRgba16StridedAndNonfinite() {
     require(readChan16(out.value, 2, 0, 0) == 65535u, "+inf -> 65535", __FILE__, __LINE__);
     require(readChan16(out.value, 2, 0, 1) == 0u, "-inf -> 0", __FILE__, __LINE__);
 
-    // Row 1 checks: stride offset respected (not confused by 16-byte poison padding on row 0)
     require(readChan16(out.value, 0, 1, 1) == readChan16(out.value, 0, 0, 1),
         "strided row 1 pixel(0,1).g must match row 0 pixel(0,0).g", __FILE__, __LINE__);
     require(readChan16(out.value, 1, 1, 0) == 0u &&
@@ -451,7 +444,6 @@ void testHdrEncodeRgba16WithHdrRender() {
     bshDiag.struct_size = sizeof(bshDiag);
     require(sony2fuji_diagnose_image(&rgba16.value, nullptr, &bshDiag) == SONY2FUJI_STATUS_OK,
         "diagnose_image on HDR-encoded SDR RGBA16 failed", __FILE__, __LINE__);
-    // 0.18 linear -> ~0.461 sRGB midtone
     require(bshDiag.mean_luma_0_1 > 0.40f && bshDiag.mean_luma_0_1 < 0.55f,
         "expected ~0.46 sRGB mid-gray luma from 0.18 linear", __FILE__, __LINE__);
 }
@@ -524,7 +516,6 @@ void testHdrEncodeRgba16ValidationAndErrors() {
         "aliasing source and out_rgba16 rejected", __FILE__, __LINE__);
     require(aliased.src.version == 1, "aliasing check must not clobber source", __FILE__, __LINE__);
 
-    // Also test source->data aliasing out_rgba16.
     std::vector<uint8_t> dataAlias(std::max<size_t>(sizeof(sony2fuji_buffer), valid.size_bytes), 0);
     auto* aliasOut = reinterpret_cast<sony2fuji_buffer*>(dataAlias.data());
     auto dataAliasSrc = valid;
@@ -535,10 +526,9 @@ void testHdrEncodeRgba16ValidationAndErrors() {
 }
 
 void testHdrEncodeDisplay8Rgba8Bgra8Into() {
-    // Exercise parallelRowRanges (> 65536 pixels across > 4 row blocks) + boundary values + padded strides.
     constexpr uint32_t kW = 260;
     constexpr uint32_t kH = 260;
-    constexpr uint32_t kSrcFloatStride = kW * 3 + 5; // non-tight float stride
+    constexpr uint32_t kSrcFloatStride = kW * 3 + 5;
     std::vector<float> srcFloats(static_cast<size_t>(kH) * kSrcFloatStride, 0.0f);
     const std::array<float, 10> samples = {
         -0.5f, -0.0f, 0.0f, 0.001f, 0.0031308f, 0.18f, 0.5f, 0.999f, 1.0f, 2.5f
@@ -607,7 +597,6 @@ void testHdrEncodeDisplay8Rgba8Bgra8Into() {
         }
     }
 
-    // BGRA8 parity in sony2fuji_analyze_image (CPU/Auto) & sony2fuji_compute_histogram.
     std::vector<uint32_t> binsRgba(768, 0), binsBgra(768, 0);
     uint32_t shRgba = 0, hiRgba = 0, shBgra = 0, hiBgra = 0;
     BufferGuard clipRgba, clipBgra;
@@ -652,7 +641,6 @@ void testHdrEncodeDisplay8ValidationAndNonfinite() {
             "rgba8_into must reject nonfinite floats with INVALID_ARGUMENT", __FILE__, __LINE__);
     }
 
-    // Validate _into buffer/stride/overlap checks.
     std::vector<float> px(4 * 2 * 3, 0.5f);
     auto valid = hdrInit<sony2fuji_hdr_buffer_v1>();
     valid.data = px.data();
@@ -676,7 +664,7 @@ void testHdrEncodeDisplay8ValidationAndNonfinite() {
         "into overlapping source struct rejected", __FILE__, __LINE__);
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     testSessionRenderRgba16DisplayBuffer();

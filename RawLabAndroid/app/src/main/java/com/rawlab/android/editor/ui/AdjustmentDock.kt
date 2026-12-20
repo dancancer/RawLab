@@ -112,10 +112,6 @@ import com.rawlab.android.looks.LookBrowserCategory
 import com.rawlab.android.looks.browseLooks
 import com.rawlab.android.settings.HDRLookSettings
 
-// ============================================================================
-//  调整面板：工具栏、当前工具的控件、胶片与大师配方选择
-// ============================================================================
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, selectTool: (Int) -> Unit,
@@ -144,7 +140,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
-    onOpenAnalogLicenseDialog: () -> Unit = {},
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -159,8 +154,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     fun ownsDraft(): Boolean = workspaceIsCurrent() && liveWorkspace && liveState.controlsEnabled && liveGroup == workspaceGroup &&
         liveState.photo?.identity == state.photo?.identity && liveState.photo?.file == state.photo?.file &&
         liveState.draft?.group == workspaceGroup
-    // Parameter callbacks never fall back to committed edits while a workspace opens/closes.
-    // Draft presence, not preview readiness, keeps continuous rendering-time edits available.
     val editParameter: (EditSettings, Boolean) -> Unit = { next, dragging ->
         if (ownsDraft()) {
             hslTarget.cancel()
@@ -200,7 +193,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     val parameterSession = listOf(state.photo?.identity, state.photo?.file?.absolutePath, tool, tool == 17 && perspective, tool == 17 && rotation,
         quickPresetsVisible, edits.isHDREditing)
     LaunchedEffect(quickPresetsVisible) { parameterScroll.scrollTo(0) }
-    // 仅实际导航后的工具身份变化会复位；离开草稿的 Stay 不改变这个 key。
     val displayLook = if (edits.isHDREditing) edits.hdr!!.lookSettings.name ?: stringResource(R.string.neutral_look)
     else recipes.firstOrNull { it.id == edits.recipeID }?.localizedName
         ?: if (edits.film == "neutral") stringResource(R.string.neutral_look)
@@ -263,7 +255,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             groupStrip()
             return@Column
         }
-        // 底栏按内容收紧；复杂工具仍受外层高度上限约束，侧栏保持填满。
         Box(Modifier.weight(1f, fill = sideDock).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
         CompositionLocalProvider(LocalAdjustmentSession provides parameterSession, LocalAdjustmentFine provides fine,
             com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32, 35, 36))) {
@@ -365,7 +356,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
                     onDeleteUnreadableLook)
-                if (com.rawlab.android.engine.AnalogBridge.isAvailable() && !edits.isHDREditing) {
+                val analogAvailable by com.rawlab.android.engine.AnalogBridge.availableFlow.collectAsState()
+                if ((analogAvailable || com.rawlab.android.engine.AnalogBridge.isAvailable()) && !edits.isHDREditing) {
                     val exifFocal = edits.lens.focalLength?.takeIf { it > 0f }?.let { fl ->
                         val crop = edits.lens.cropFactor?.takeIf { it > 0.1f } ?: 1f
                         fl * crop
@@ -374,7 +366,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         diffusionJson = edits.opticalDiffusionJson,
                         filmJson = edits.filmEmulsionJson,
                         exifFocal35mm = exifFocal,
-                        licenseVersion = state.analogLicenseVersion,
                         enabled = parameterEnabled,
                         onChange = { diffJson, filmJson, dragging ->
                             editParameter(
@@ -382,7 +373,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                                 dragging,
                             )
                         },
-                        onOpenLicenseDialog = onOpenAnalogLicenseDialog,
                     )
                 }
             }

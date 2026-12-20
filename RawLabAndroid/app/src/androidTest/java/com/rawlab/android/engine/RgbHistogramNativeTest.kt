@@ -65,7 +65,6 @@ class RgbHistogramNativeTest {
                 val settled = processor.preview(source, null, EditSettings(exposure = 1f), 1600, false, PhotoInputKind.RASTER)
                 assertCounts(settled)
                 assertFalse(frame.pixels.contentEquals(settled.pixels))
-                // 后续请求不能改写前一份 JVM 自有统计。
                 assertEquals(3L, frame.histogram!!.count(0, 255))
             }
         } finally { root.deleteRecursively() }

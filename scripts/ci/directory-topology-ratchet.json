@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "max_direct_files_per_dir": 40,
+  "shrink_step_dir_files": 10,
+  "shrinking_root_files": {
+    "Shared": [],
+    "RawLabMac": [],
+    "RawLabWindows": []
+  },
+  "oversized_directories": {
+    "experiments/x3f-spp-v1": 44,
+    "lutools/tests": 310,
+    "lutools/tests/fixtures": 43,
+    "scripts/ci": 85
+  }
+}

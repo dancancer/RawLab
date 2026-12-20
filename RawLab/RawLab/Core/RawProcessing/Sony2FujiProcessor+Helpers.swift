@@ -209,7 +209,10 @@ extension Sony2FujiProcessor {
         interactive: Bool = false,
         viewportPreview: Bool = false,
         outputTarget: sony2fuji_output_target = SONY2FUJI_TARGET_BUFFER,
-        outputFormat: sony2fuji_output_format = SONY2FUJI_OUTPUT_RGBA8
+        outputFormat: sony2fuji_output_format = SONY2FUJI_OUTPUT_RGBA8,
+        jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false
     ) -> sony2fuji_render_options_v1 {
         var options = sony2fuji_render_options_v1()
         options.version = UInt32(SONY2FUJI_RENDER_OPTIONS_V1_VERSION)
@@ -219,7 +222,17 @@ extension Sony2FujiProcessor {
         options.viewport_preview = viewportPreview ? 1 : 0
         options.output_target = outputTarget
         options.output_format = outputFormat
-        options.jpeg_quality = 95
+        options.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
+        if outputTarget == SONY2FUJI_TARGET_FILE {
+            var privacyFlags: UInt32 = UInt32(SONY2FUJI_METADATA_PRIVACY_NONE.rawValue)
+            if includeLocation {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION.rawValue)
+            }
+            if includeSerialNumbers {
+                privacyFlags |= UInt32(SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS.rawValue)
+            }
+            options.metadata_privacy_flags = privacyFlags
+        }
         if let edge = exportLongEdge {
             options.intent = SONY2FUJI_INTENT_FINAL
             options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE
@@ -476,7 +489,7 @@ extension Sony2FujiProcessor {
         request.struct_size = UInt32(MemoryLayout<sony2fuji_request>.size)
         request.output_target = SONY2FUJI_TARGET_BUFFER
         request.output_format = SONY2FUJI_OUTPUT_RGBA8
-        request.jpeg_quality = 95
+        request.jpeg_quality = UInt32(ExportJPEGQuality.defaultQuality)
         let displayInput = inputType == SONY2FUJI_INPUT_DISPLAY_BUFFER
         request.wb_mode = inputType == SONY2FUJI_INPUT_RAW && settings.whiteBalanceMode == .custom
             ? SONY2FUJI_WB_TEMPERATURE
@@ -486,9 +499,6 @@ extension Sony2FujiProcessor {
         request.brightness = 1
         request.contrast = Float(settings.contrast)
         request.saturation = Float(settings.saturation)
-        // Camera WB keeps baseline 6500/0 on the base request for both RAW
-        // (camera gains) and SDR display input (relative WB comes from
-        // applySessionParams / rasterRelativeWbActive_).
         let neutralCameraWB = request.wb_mode == SONY2FUJI_WB_CAMERA &&
             (inputType == SONY2FUJI_INPUT_RAW || displayInput)
         request.temperature = neutralCameraWB
@@ -642,7 +652,6 @@ extension Sony2FujiProcessor {
             released.data = pointer
             sony2fuji_release_buffer(&released)
         })
-        // 保留调用方 defer 的错误路径清理；成功后只由 Data 释放原生内存。
         buffer = sony2fuji_buffer()
         return Buffer(
             data: data,

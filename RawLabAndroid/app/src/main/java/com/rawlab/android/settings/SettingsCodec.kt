@@ -2,16 +2,11 @@ package com.rawlab.android.settings
 
 import com.rawlab.android.geometry.GeometrySettings
 
-// ============================================================================
-//  调整参数的紧凑编码：批量快照与日志使用，格式不随界面改变
-// ============================================================================
-
 internal object SettingsCodec {
     fun encode(settings: EditSettings): String = StructuredSettingsCodec.encode(settings, "batch_settings")
 
     fun decode(value: String): EditSettings {
         if (value.startsWith("v3:") || value.startsWith("v2:")) {
-            // 旧 film ID 也能以 v2:/v3: 开头；只有完整合法的旧记录才走此兼容分支。
             return runCatching { decodeLegacy(value) }.getOrElse {
                 StructuredSettingsCodec.decode(value, "batch_settings")
             }

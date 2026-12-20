@@ -18,7 +18,6 @@ struct IOSCameraWorkspace: View {
     @State private var handoffPasswordCopied = false
     @State private var showQRScanner = false
     private var previousCamera: CameraDeviceIdentity? { model.device ?? model.manifest.tether?.camera ?? model.manifest.jobs.last?.camera }
-    /// iOS 进入后台即断开相机（系统也会挂起网络）；连接期间禁止自动锁屏，避免停下来挑片就被迫重连。
     private var keepsScreenAwake: Bool { path.contains(where: [Route.importer, .tether].contains) && model.connected }
     private var cameraName: String { previousCamera?.model == "ILCE-7CM2" ? "α7C II" : previousCamera?.model ?? L10n.text("相机") }
     let onOpenOriginal: (URL) -> Void
@@ -378,7 +377,6 @@ struct IOSCameraWorkspace: View {
                     .font(.callout).foregroundStyle(.secondary)
                 Text(L10n.text("完整原件保存在 RawLab 的持久存储中，结束联机或清理编辑缓存不会删除它们。"))
                     .font(.callout).foregroundStyle(.secondary)
-                // Q6：相机原件不自动删；这里提供列目录与手动清理入口。
                 Text(L10n.format("共 %d 个相机原件，占用 %@。", model.storedOriginalsCount,
                                  ByteCountFormatter.string(fromByteCount: Int64(model.storedOriginalsBytes), countStyle: .file)))
                     .font(.callout).foregroundStyle(.secondary)

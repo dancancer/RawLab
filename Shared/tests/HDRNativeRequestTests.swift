@@ -35,6 +35,30 @@ import Foundation
         require(cameraError.errorDescription == L10n.text("无效或不可用的相机显影设置（白平衡或镜头校正）。"),
                 "HDR camera white-balance failures must not blame lens correction alone")
 
+        let oomWithCounts = HDRNativeError(
+            status: SONY2FUJI_STATUS_OUT_OF_MEMORY,
+            reason: UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY),
+            field: UInt32(SONY2FUJI_HDR_FIELD_PATH),
+            neededBytes: 6871947674,
+            availableBytes: 4187593114,
+            neededLabel: "6.4 GiB",
+            availableLabel: "3.9 GiB"
+        )
+        let oomText = oomWithCounts.errorDescription ?? ""
+        require(oomText.contains("6.4 GiB") && oomText.contains("3.9 GiB") &&
+                oomText.contains("SDR") && oomText.contains("尺寸"),
+                "HDR OOM message with byte counts must include needed/available memory and SDR/size actions: \(oomText)")
+
+        let oomNoCounts = HDRNativeError(
+            status: SONY2FUJI_STATUS_OUT_OF_MEMORY,
+            reason: UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY),
+            field: UInt32(SONY2FUJI_HDR_FIELD_RESULT)
+        )
+        let oomFallbackText = oomNoCounts.errorDescription ?? ""
+        require(oomFallbackText.contains("SDR") && oomFallbackText.contains("尺寸") &&
+                !oomFallbackText.contains("%@"),
+                "HDR OOM fallback message must suggest SDR/smaller size without raw placeholders: \(oomFallbackText)")
+
         var channelSettings = HDRSettings()
         channelSettings.toneSettings.curve.channels.red = .identity.inserting(x: 0.5, y: 0.6)
         let channelJSON = try CanonicalEditRecipe.hdrSessionStateJSON(settings: channelSettings)

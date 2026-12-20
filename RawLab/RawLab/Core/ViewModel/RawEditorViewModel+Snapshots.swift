@@ -214,7 +214,6 @@ extension RawEditorViewModel {
                     throw HDRSettings.ModeError.invalidSettings
                 }
             } else {
-                // Dormant HDR preservation (G5): SDR snapshot apply never clobbers dormant HDR settings.
                 let dormantHDR = expected.state?.settings.hdr ?? settings.hdr
                 targetState.settings.hdr = dormantHDR
                 if targetState.settings.hdr != nil {

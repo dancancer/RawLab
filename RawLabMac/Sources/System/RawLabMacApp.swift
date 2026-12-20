@@ -120,6 +120,7 @@ struct RawLabMacApp: App {
                 }
                 .onChange(of: installationActive) { _, active in if !active { retrySystemOpen() } }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    runtime.model?.stopAgentIpcServer()
                     UsageAnalytics.shared.endSession()
                 }
                 .onChange(of: languagePreference) { _, preference in SystemMenuLanguage.apply(preference) }
@@ -255,12 +256,10 @@ private struct MacAppMenuCommands: Commands {
     }
 }
 
-// ----------------------------------------------------------------------------
-//  系统自带的菜单项（编辑、窗口、服务、退出、关闭等）按本应用的 AppleLanguages 选语言，
-//  只改 RawLab.language 时菜单栏会中英混排。界面语言选定后同步写入，跟随系统时只撤掉
-//  自己写过的值，不动用户在"系统设置"里为本应用选的语言。启动时最先执行；运行中切换
-//  语言，系统菜单在下次启动时跟上
-// ----------------------------------------------------------------------------
+// 系统自带的菜单项（编辑、窗口、服务、退出、关闭等）按本应用的 AppleLanguages 选语言，
+// 只改 RawLab.language 时菜单栏会中英混排。界面语言选定后同步写入，跟随系统时只撤掉
+// 自己写过的值，不动用户在"系统设置"里为本应用选的语言。启动时最先执行；运行中切换
+// 语言，系统菜单在下次启动时跟上
 enum SystemMenuLanguage {
     static let managedKey = "RawLab.appleLanguagesManaged"
 

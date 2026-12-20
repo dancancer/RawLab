@@ -1,4 +1,3 @@
-"""Exact preview CLI regressions; source fixtures are never modified."""
 import argparse
 import copy
 import json

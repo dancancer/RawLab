@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNativeTypes
 import ImageIO
 import Photos
 import PhotosUI
@@ -179,13 +180,18 @@ extension ContentView {
     }
 
     func exportPhoto(longEdge: Int?, format: BatchOutputFormat, outputSharpening: OutputSharpening = .off,
-                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB) {
+                     tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB,
+                     jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                     includeLocation: Bool = false, includeSerialNumbers: Bool = false) {
         guard !isEditorDraftActive else { return }
         isSaving = true
         viewModel.exportPhoto(settings: settings, longEdge: longEdge, format: format,
                               outputSharpening: outputSharpening,
                               tiffCompression: tiffCompression,
-                              exportColorSpace: exportColorSpace) { result in
+                              exportColorSpace: exportColorSpace,
+                              jpegQuality: jpegQuality,
+                              includeLocation: includeLocation,
+                              includeSerialNumbers: includeSerialNumbers) { result in
             switch result {
             case .success(let data):
                 saveToPhotoLibrary(data, format: format)
@@ -193,8 +199,6 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
-                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
-                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderPhoto",
                                           context: ["outputFormat": format.rawValue])
@@ -221,8 +225,6 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
-                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
-                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderDNG")
                 }
@@ -558,7 +560,6 @@ extension ContentView {
         do {
             legacy = try store.unverifiedAssetEdit(for: identity)
         } catch is UnusableEditRecordError {
-            // 坏旧版资产记录交给 importImage 走单条恢复弹窗，不在入口处提前中断。
             return false
         }
         guard let legacy else { return false }
@@ -756,7 +757,6 @@ extension ContentView {
                         viewModel.reportError(error, operation: .photoExport, stage: "savePhotoLibrary")
                     } else if success {
                         UsageAnalytics.shared.record(.exportCompleted)
-                        // Q6（B1）：保存照片图库成功 = 真实外部出口，登记源照片内容标识。
                         ExportEvidenceStore.shared.record(contentIdentifier: viewModel.sourceIdentity?.contentIdentifier)
                         viewModel.statusMessage = L10n.text("已保存到照片。")
                     } else {
@@ -767,5 +767,77 @@ extension ContentView {
                 }
             })
         }
+    }
+
+    func scheduleExportSizeEstimate() {
+        let state = coordinator.exportState
+        state.exportSizeEstimateTask?.cancel()
+        state.exportSizeEstimateTask = nil
+        let generation = UUID()
+        state.exportSizeEstimateGeneration = generation
+
+        let format = coordinator.singleExportFormat
+        guard format.supportsJpegSizeEstimation, let sourceFile = viewModel.sourceFile else {
+            state.exportSizeEstimateState = .idle
+            return
+        }
+
+        let quality = ExportJPEGQuality.clamped(coordinator.exportJpegQuality)
+        let longEdge = coordinator.exportLongEdge
+        let isHDREditing = settings.isHDREditing
+        let colorSpace: ExportColorSpace = (!isHDREditing && format.supportsExportColorSpace) ? coordinator.exportColorSpace : .sRGB
+        let nativeWidth = viewModel.sourceNativeSize.map { Int($0.width) }
+        let nativeHeight = viewModel.sourceNativeSize.map { Int($0.height) }
+        let cacheKey = "\(viewModel.sourceRevision.uuidString)|\(viewModel.settingsSaveRevision)|\(format.rawValue)|\(longEdge.map(String.init) ?? "native")|\(quality)|\(colorSpace.rawValue)|\(isHDREditing)|\(nativeWidth ?? 0)x\(nativeHeight ?? 0)"
+
+        if let nativeWidth, let nativeHeight, nativeWidth > 0, nativeHeight > 0,
+           let cached = state.exportSizeEstimateCache[cacheKey] {
+            state.exportSizeEstimateState = .ready(cached)
+            return
+        }
+
+        state.exportSizeEstimateState = .estimating
+        let previewSurface = viewModel.previewSurface
+        let previewCGImage = (viewModel.previewImage ?? viewModel.basePreviewImage)?.cgImage
+        let currentGeometry = settings.geometrySettings
+        let processingCore = settings.processing.core
+        let isHDR = format == .hdrJPEG
+
+        let work = DispatchWorkItem {
+            let resolvedSize: (width: Int, height: Int)? = {
+                if let nativeWidth, let nativeHeight, nativeWidth > 0, nativeHeight > 0 {
+                    return (nativeWidth, nativeHeight)
+                }
+                return sourceFile.withReadAccess { url in
+                    JpegSizeEstimatorNative.probeNativeSize(url: url, geometry: currentGeometry, processing: processingCore)
+                }
+            }()
+            let estimate: JpegSizeEstimate? = resolvedSize.flatMap { size in
+                JpegSizeEstimatorNative.estimate(
+                    nativeWidth: size.width,
+                    nativeHeight: size.height,
+                    longEdge: longEdge,
+                    jpegQuality: quality,
+                    colorSpace: colorSpace,
+                    isHDR: isHDR,
+                    previewSurface: previewSurface,
+                    previewImage: previewCGImage
+                )
+            }
+            DispatchQueue.main.async {
+                guard state.exportSizeEstimateGeneration == generation else { return }
+                if let estimate {
+                    if state.exportSizeEstimateCache.count >= 32 {
+                        state.exportSizeEstimateCache.removeAll()
+                    }
+                    state.exportSizeEstimateCache[cacheKey] = estimate
+                    state.exportSizeEstimateState = .ready(estimate)
+                } else {
+                    state.exportSizeEstimateState = .unavailable
+                }
+            }
+        }
+        state.exportSizeEstimateTask = work
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
     }
 }

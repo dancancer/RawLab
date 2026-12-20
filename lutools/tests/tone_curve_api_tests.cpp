@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_tone_curve.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
 #include <cmath>
@@ -56,7 +56,6 @@ int main(int argc, char** argv) {
         sony2fuji::ToneCurveConfig coreCustom{sony2fuji::ToneCurveMode::Custom, 4,
             {{{0,0},{.25,.12},{.75,.88},{1,1}}}};
         sony2fuji::ToneCurve reference(coreCustom);
-        // Free-endpoint Y validation & active_ check (Wave 0).
         sony2fuji::ToneCurveConfig freeEnd{sony2fuji::ToneCurveMode::Custom, 2, {{{0, 0}, {1, 0.9}}}};
         require(!sony2fuji::validToneCurve(freeEnd, sony2fuji::ToneCurveEndpoints::Pinned), "v1 rejects unpinned endpoint Y");
         require(sony2fuji::validToneCurve(freeEnd, sony2fuji::ToneCurveEndpoints::FreeY), "v2 allows unpinned endpoint Y");
@@ -150,7 +149,6 @@ int main(int argc, char** argv) {
         require(sony2fuji_process(s,&scene,&buffer)==SONY2FUJI_STATUS_UNSUPPORTED,"precision-limited Force is honest");
         gpu.mode=SONY2FUJI_GPU_OFF;sony2fuji_session_set_gpu_config(s,&gpu);
 
-        // v2: unpinned matte-fade endpoints, Luminosity mode, Parametric + sample_tone_curve_v2, GPU channel curves, setToneCurve reset isolation
         require(sony2fuji_session_set_tone_curve(s, &reset) == SONY2FUJI_STATUS_OK, "reset before v2 checks");
         {
             const std::vector<uint8_t> v2Pixels{
@@ -184,7 +182,6 @@ int main(int argc, char** argv) {
                 return set;
             };
 
-            // 1) Unpinned matte-fade endpoints on CPU display buffer + Force GPU scene buffer
             auto matteSet = makeV2Set();
             matteSet.curves[0].mode = SONY2FUJI_CURVE_CUSTOM;
             matteSet.curves[0].count = 3;
@@ -214,7 +211,6 @@ int main(int argc, char** argv) {
                 sony2fuji_session_set_gpu_config(s, &gpu);
             }
 
-            // 2) Luminosity mode: identity bypass, hue/saturation preservation, gamut protection
             auto lumIdentity = makeV2Set();
             lumIdentity.apply_to_luminosity = 1;
             lumIdentity.parametric.split_shadow = 0.15f;
@@ -235,9 +231,7 @@ int main(int argc, char** argv) {
             sCurveSet.apply_to_luminosity = 1;
             require(sony2fuji_session_set_tone_curves_v2(s, &sCurveSet) == SONY2FUJI_STATUS_OK, "Lum S-curve setter");
             const auto lumS = render(s, v2Req);
-            // Neutral gray (128, 128, 128) at pixel index 1 (bytes 3..5) matches RGB mode
             require(std::abs(int(lumS[3]) - int(rgbS[3])) <= 1, "Luminosity gray matches RGB mode");
-            // Vivid red-orange (217, 51, 38) at pixel index 3 (bytes 9..11) differs from RGB mode
             const int maxVividDiff = std::max({
                 std::abs(int(lumS[9]) - int(rgbS[9])),
                 std::abs(int(lumS[10]) - int(rgbS[10])),
@@ -257,7 +251,6 @@ int main(int argc, char** argv) {
             const double outRatio = (outGL - outBL) / (outRL - outBL);
             require(std::abs(outRatio - inRatio) < 0.02, "Luminosity preserves linear RGB hue ratio");
 
-            // Gamut protection on (230, 38, 38) at pixel index 4 (bytes 12..14)
             auto liftSet = makeV2Set();
             liftSet.apply_to_luminosity = 1;
             liftSet.curves[0].mode = SONY2FUJI_CURVE_CUSTOM;
@@ -270,7 +263,6 @@ int main(int argc, char** argv) {
             require(lumLift[12] == 255 && std::abs(int(lumLift[13]) - int(lumLift[14])) <= 1 && lumLift[13] >= 145,
                 "Luminosity gamut clamp desaturates smoothly at constant luminance/hue");
 
-            // 3) Parametric + unpinned point composite and sony2fuji_sample_tone_curve_v2 parity
             auto compSet = makeV2Set();
             compSet.curves[0] = matteSet.curves[0];
             compSet.parametric.shadows = 45.0f;
@@ -293,7 +285,6 @@ int main(int argc, char** argv) {
                     std::abs(int(compOut[6]) - int(std::lround(ys[2] * 255.0))) <= 1,
                 "sample_tone_curve_v2 matches rendered composite output");
 
-            // Parametric-only sampling (legacy point curve + active parametric)
             auto paramOnlyCurve = makeLegacyCurve();
             double pYs[5]{};
             require(sony2fuji_sample_tone_curve_v2(&paramOnlyCurve, &compSet.parametric, xs, pYs, 5) == SONY2FUJI_STATUS_OK,
@@ -301,7 +292,6 @@ int main(int argc, char** argv) {
             require(pYs[0] == 0.0 && pYs[2] == 1.0 && pYs[1] != xs[1],
                 "parametric-only sample keeps 0/1 endpoints and shapes midtones");
 
-            // 4) Independent R/G/B + Luminosity + Parametric on Force GPU (SCENE BUFFER)
             if (available) {
                 auto fullV2 = compSet;
                 fullV2.apply_to_luminosity = 1;
@@ -334,12 +324,11 @@ int main(int argc, char** argv) {
                 sony2fuji_session_set_gpu_config(s, &gpu);
             }
 
-            // 5) Free-X clip endpoints on master + channel + luminosity on CPU and Force GPU
             {
                 const std::vector<uint8_t> clipPixels{
-                    26, 26, 26,      // ~0.102 <= 0.20 -> crushes to 0
-                    128, 128, 128,   // ~0.502 -> midtone
-                    230, 230, 230,   // ~0.902 >= 0.80 -> clips to 255
+                    26, 26, 26,
+                    128, 128, 128,
+                    230, 230, 230,
                     200, 80, 40,
                 };
                 auto clipReq = requestFor(clipPixels);
@@ -355,10 +344,8 @@ int main(int argc, char** argv) {
                 freeXSet.curves[1].points[1] = {0.85, 0.95};
                 require(sony2fuji_session_set_tone_curves_v2(s, &freeXSet) == SONY2FUJI_STATUS_OK, "v2 free-X setter");
                 const auto freeXOut = render(s, clipReq);
-                // Master crushes 26->0, red channel lifts 0->0.05 (~13 DN), G/B stay 0
                 require(freeXOut[0] == 13 && freeXOut[1] == 0 && freeXOut[2] == 0,
                     "free-X master crush + red channel lift on dark pixel");
-                // Master clips 230->255, red channel drops 1->0.95 (~242 DN), G/B stay 255
                 require(freeXOut[6] == 242 && freeXOut[7] == 255 && freeXOut[8] == 255,
                     "free-X master clip + red channel clamp on bright pixel");
 
@@ -389,7 +376,6 @@ int main(int argc, char** argv) {
                 }
             }
 
-            // 6) Pipeline::setToneCurve resets curveApplyToLuminosity_ and parametricCurve_
             require(sony2fuji_session_set_tone_curve(s, &reset) == SONY2FUJI_STATUS_OK, "legacy setToneCurve reset");
             require(render(s, v2Req) == v2Baseline, "legacy setToneCurve clears v2 luminosity and parametric state");
         }

@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_color.h"
-#include "core/photo_color_grading.h"
+#include "domain/color/photo_color.h"
+#include "domain/color/photo_color_grading.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
 #include <cmath>
@@ -73,7 +73,6 @@ int main(int argc, char** argv) {
             const auto out=sony2fuji::applyColorGrading(sony2fuji::applyHsl(p,hslOptions),grading);
             int c=0;for (float value : {out.r,out.g,out.b}) require(std::abs(int(ordered[i+c++])-int(std::lround(std::clamp(value,0.f,1.f)*255)))<=1,"native ordering is HSL then grading");
         }
-        // 旧 tone 越界后启用极小 grading 不能突然丢弃高光/负通道残差。
         request.contrast=1.8f;
         require(sony2fuji_session_set_color_grading(session,&identity)==SONY2FUJI_STATUS_OK,"clear grading");
         const auto highContrast=render(session,request);auto tiny=config;
@@ -103,7 +102,6 @@ int main(int argc, char** argv) {
         gpu.mode=SONY2FUJI_GPU_OFF;require(sony2fuji_session_set_gpu_config(session,&gpu)==SONY2FUJI_STATUS_OK,"restore CPU mode");
         require(sony2fuji_session_set_color_grading(session,&identity)==SONY2FUJI_STATUS_OK,"restore grading identity");
 
-        // Color Grading v2 C ABI: luminance, global wheel, blending, balance, validation, zero bypass, CPU/GPU parity
         sony2fuji_color_grading_v2_config v2{
             SONY2FUJI_COLOR_GRADING_V2_CONFIG_VERSION, sizeof(v2),
             220, 75, -25,
@@ -126,9 +124,7 @@ int main(int argc, char** argv) {
         require(sony2fuji_session_set_color_grading_v2(session,&v2Invalid)!=SONY2FUJI_STATUS_OK,"out-of-range balance rejected");
         v2Invalid=v2; v2Invalid.global_luminance=150;
         require(sony2fuji_session_set_color_grading_v2(session,&v2Invalid)!=SONY2FUJI_STATUS_OK,"out-of-range luminance rejected");
-        // Verify failed v2 setter didn't corrupt existing valid config
         require(render(session,scene)==v2Cpu,"failed v2 setter preserves previous valid grading");
-        // Zero-value bypass with non-zero hues and non-default blending/balance
         sony2fuji_color_grading_v2_config v2Zero{
             SONY2FUJI_COLOR_GRADING_V2_CONFIG_VERSION, sizeof(v2Zero),
             220, 0, 0,

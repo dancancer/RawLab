@@ -277,7 +277,6 @@ import Combine
         }
     }
 
-    // AppKit 的正常退出在这里等待，避免 Sparkle 将未获选择的准备任务随退出安装。
     func prepareForQuit(_ completion: @escaping (Bool) -> Void) {
         if recovering { completion(false); return }
         if [.installing, .pendingRestart].contains(state.phase) && state.choice != .none { completion(true); return }
@@ -332,7 +331,6 @@ import Combine
             next.pendingUpdate.backupPath = path.path; next.pendingUpdate.previousVersion = previous
             next.pendingUpdate.previousBuild = build; next.recoveryReceipt = nil
             guard next.pendingUpdate.installing(token: token) else { return false }
-            // 保存失败可能发生在原子替换之后；此时不能删除可能已被磁盘状态引用的备份。
             installationRecorded = true
             guard save(next) else { return false }
             try await adapter.install(restart: restart)

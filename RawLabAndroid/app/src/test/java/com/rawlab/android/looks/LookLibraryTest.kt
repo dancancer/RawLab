@@ -396,7 +396,6 @@ class LookLibraryTest {
         } finally { root.deleteRecursively() }
     }
 
-    // 红锚点 B3：删除坏外观条目先校验文件归属与安全路径——不得因路径恰好撞上而删掉存活外观文件或 registry.properties 自身。
     @Test
     fun removingUnreadableKeepsForeignAndRegistryFiles() {
         val root = Files.createTempDirectory("rawlab-look-ownership").toFile()
@@ -437,7 +436,6 @@ class LookLibraryTest {
         } finally { root.deleteRecursively(); sourceA.delete() }
     }
 
-    // 红锚点 B3：两条同键坏条目只删被点名的那一条，不得按键组一次删光。
     @Test
     fun removingUnreadableDeletesOnlyOneOfIdenticalKeyEntries() {
         val root = Files.createTempDirectory("rawlab-look-twins").toFile()
@@ -465,8 +463,6 @@ class LookLibraryTest {
         } finally { root.deleteRecursively() }
     }
 
-    // r2 红锚点 B3/S5：大小写不敏感卷上坏条目 path `<id>.CUBE` 与存活条目 `<id>.cube` 是同一
-    // 实体文件，归属判重必须 ignoreCase；共享文件只在最后一条引用删除后清理；非 UUID 遗留名不删。
     @Test
     fun removingUnreadableKeepsCaseVariantAndUnmanagedFiles() {
         val root = Files.createTempDirectory("rawlab-look-casefold").toFile()
@@ -570,13 +566,11 @@ class LookLibraryTest {
             val imported = library.importLook("valid".byteInputStream(), "cached.cube")
             assertEquals(1, validations.get())
 
-            // Same instance & fresh instance (simulating process restart): 0 full-file validations in list().
             assertTrue(library.list().single().available)
             assertTrue(library.list().single().available)
             assertTrue(LookLibrary(root, countingValidator).list().single().available)
             assertEquals(1, validations.get())
 
-            // Legacy registry entries without validatedSize/validatedModified still decode cleanly, validate once, and cache in memory.
             val registry = File(root, "registry.properties")
             val legacyProps = Properties().apply { registry.inputStream().use { load(it) } }
             legacyProps.remove("item.0.validatedSize")
@@ -588,7 +582,6 @@ class LookLibraryTest {
             assertTrue(legacyLibrary.list().single().available)
             assertEquals(2, validations.get())
 
-            // Modify managed file on disk (different length & bumped mtime) -> re-validated once and marked unavailable.
             val managedFile = imported.file(root)
             val oldModified = managedFile.lastModified()
             managedFile.writeText("corrupted-look")
@@ -597,11 +590,9 @@ class LookLibraryTest {
             assertFalse(afterModify.available)
             assertEquals(3, validations.get())
 
-            // Unchanged corrupted file stays cached as unavailable without re-validating.
             assertFalse(legacyLibrary.list().single().available)
             assertEquals(3, validations.get())
 
-            // Delete file on disk -> marked unavailable with 0 validator calls.
             assertTrue(managedFile.delete())
             assertFalse(legacyLibrary.list().single().available)
             assertEquals(3, validations.get())

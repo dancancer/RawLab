@@ -51,7 +51,6 @@ class HDRBatchPreparationTest {
         f.targets.forEach {assertEquals(before[it],f.store.readState(it.identity, isX3f = false));assertEquals(bytes[it],it.sourceFile.readBytes().toList())}
         val frozenLook=frozen.rows.last().target.frozen!!.lookFile!!
         assertNotEquals(f.look.canonicalFile,frozenLook.canonicalFile)
-        // C-03：两个共享同一 look 的目标只共享一份内容寻址副本（撤去复用必红）。
         assertEquals(1, File(f.directory, frozen.id).listFiles()!!.filter { it.name.startsWith("hdr-look-") }.size)
         assertEquals(frozen.rows[1].target.frozen!!.lookFile, frozenLook)
         f.look.writeText("new look");f.store.save(f.targets.last().identity,EditSettings(exposure=4f))

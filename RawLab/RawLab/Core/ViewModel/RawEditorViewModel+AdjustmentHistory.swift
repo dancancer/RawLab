@@ -143,7 +143,6 @@ extension RawEditorViewModel {
                   adjustmentTargetIsCurrent(result.targetID),
                   adjustmentSession?.isCurrentSave(saved) == true else { continue }
             if !quickPresetState.isPreparing { cancelQuickPreset() }
-            // 旧操作的缓存回执不能覆盖后来已保存的编辑或尚未保存的界面。
             if let state = saved.state {
                 includeIndependentRecipeLook(state.settings)
                 recordSavedLookChange(from: loadedEditRecord?.state, to: state)

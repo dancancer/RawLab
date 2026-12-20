@@ -202,7 +202,6 @@ data class HDRSettings(
         cameraDevelopment = cameraDevelopment?.let { HDRCameraDevelopmentSettings() })
     val neutralGeometrySettings: HDRSettings
         get() = reset().copy(geometry = geometry, cameraDevelopment = cameraDevelopment?.let {
-            // 对比颜色时沿用同一镜头画框，白平衡及其他显影参数仍保持中性。
             HDRCameraDevelopmentSettings(lensDistortion = it.lensDistortion, lensTca = it.lensTca, lensVignetting = it.lensVignetting,
                 lensAutoCrop = it.lensAutoCrop, lensProfile = it.lensProfile)
         })

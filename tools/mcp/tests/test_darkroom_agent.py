@@ -1,0 +1,681 @@
+"""Tests for #784 Darkroom Agent orchestrator, VLM adapters, 4-fold guardrails, and offline replay fixture."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from mcp import Client, StdioServerParameters
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+import test_adapter  # noqa: E402
+import test_ipc_takeover  # noqa: E402
+from rawlab_mcp.darkroom_agent import (  # noqa: E402
+    DarkroomAgentOrchestrator,
+    HttpVlmClient,
+    RegionAnchor,
+    VlmProviderConfig,
+    needs_auto_convergence,
+    pack_darkroom_telemetry,
+    redact_secrets,
+    sanitize_and_clamp_changes,
+)
+from rawlab_mcp.darkroom_skill import (  # noqa: E402
+    SKILL_PROFILES,
+    build_darkroom_system_prompt,
+    enrich_telemetry_with_skill,
+    infer_effective_skill_profile,
+    is_reasoning_openai_model,
+    is_text_only_image_rejection,
+    load_custom_skill_markdown,
+    normalize_openai_chat_url,
+    strip_thinking_blocks,
+    strip_yaml_frontmatter,
+)
+from rawlab_mcp.errors import AdapterError  # noqa: E402
+from rawlab_mcp.ipc_client import IpcClientError  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[3]
+REPLAY_FIXTURE_PATH = ROOT / "Shared/fixtures/agent-darkroom-replay-v1.json"
+SERVER_MODULE = "mcp_test_server_runner" if os.name == "nt" else "rawlab_mcp"
+TEST_PYTHONPATH = os.pathsep.join((str(SRC), str(Path(__file__).parent)))
+
+
+class _ReplayVlmClient:
+    def __init__(self, turns: list[dict]):
+        self._turns = list(turns)
+        self._idx = 0
+        self.observed_telemetry: list[dict] = []
+
+    def next_turn(self, telemetry: dict, step_index: int, *, convergence_requested: bool) -> dict:
+        self.observed_telemetry.append(telemetry)
+        if self._idx >= len(self._turns):
+            return {"action": "done"}
+        turn = dict(self._turns[self._idx])
+        self._idx += 1
+        return turn
+
+
+class _ReplayMockBackend:
+    def __init__(self, case: dict):
+        self.photo = case["photo"]
+        self.ui_state = dict(self.photo.get("initial_ui_state") or {})
+        self.scopes = dict(self.photo.get("initial_scopes") or {})
+        self.session_id = case["session_id"]
+        self.baseline_snapshot_count = 0
+        self.baseline_snapshot_id: str | None = None
+        self.notify_delta = 0
+        self.undo_transactions: list[dict] = []
+        self.mask_stack = None
+        self.post_scopes_queue = [
+            t["post_scopes"]
+            for t in case["mock_vlm_turns"]
+            if t.get("action") == "apply_edits" and "post_scopes" in t
+        ]
+        self.revoke_on_apply = False
+
+    def capabilities(self) -> dict:
+        return {"protocol_version": 1, "recipe_schema_version": 25}
+
+    def get_state(self) -> dict:
+        return {
+            "photo_path": self.photo["photo_path"],
+            "is_raw": self.photo.get("is_raw", True),
+            "rendition": self.photo.get("rendition", "sdr"),
+            "state_ui": dict(self.ui_state),
+        }
+
+    def render_preview(self, *, target_photo_path=None, max_edge_px=None, format=None, adjustments_override=None) -> dict:
+        return {"preview_path": "/tmp/replay-preview.png", "width": 800, "height": 600, "zero_write": True}
+
+    def apply_edits(
+        self,
+        *,
+        session_id=None,
+        target_photo_path=None,
+        mode="diff",
+        units="ui",
+        changes,
+        mask_stack=None,
+        confirm_large_jump=False,
+        provenance=None,
+        undo_group_label=None,
+    ) -> dict:
+        if self.revoke_on_apply:
+            raise IpcClientError("User clicked Stop", "user_revoked", rpc_code=-32010, data={"reason": "user_revoked"})
+        if self.baseline_snapshot_count == 0:
+            self.baseline_snapshot_count = 1
+            self.baseline_snapshot_id = f"baseline-{session_id or self.session_id}"
+        self.notify_delta += 1
+        for fid, val in changes.items():
+            if mode == "diff":
+                cur = float(self.ui_state.get(fid) or 0.0)
+                self.ui_state[fid] = round(cur + float(val), 6)
+            else:
+                self.ui_state[fid] = val
+        if mask_stack is not None:
+            self.mask_stack = mask_stack
+        self.undo_transactions.append({"changes": changes, "mask_stack": mask_stack})
+        if self.post_scopes_queue:
+            self.scopes = dict(self.post_scopes_queue.pop(0))
+        return {
+            "applied": True,
+            "baseline_snapshot_id": self.baseline_snapshot_id,
+            "undo_transaction_id": f"undo-{len(self.undo_transactions)}",
+            "clamped_fields": [],
+            "provenance": provenance,
+        }
+
+    def get_scopes(self, *, target_photo_path=None, roi_normalized=None, include_histogram=True, include_skin_anchor=True) -> dict:
+        return dict(self.scopes)
+
+
+class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
+    def test_offline_replay_fixture_v1_zero_outbound_network(self) -> None:
+        fixture = json.loads(REPLAY_FIXTURE_PATH.read_text(encoding="utf-8"))
+
+        def forbid_network(*args, **kwargs):
+            raise AssertionError("Outbound network call is forbidden during offline replay")
+
+        with patch("urllib.request.urlopen", side_effect=forbid_network):
+            for case in fixture["replay_cases"]:
+                with self.subTest(case=case["id"]):
+                    turns = case["mock_vlm_turns"]
+                    if case["id"] == "mask_stack_v1_and_large_jump_guardrail":
+                        backend_reject = _ReplayMockBackend(case)
+                        orch_reject = DarkroomAgentOrchestrator(
+                            vlm_client=_ReplayVlmClient([turns[0]]),
+                            backend=backend_reject,
+                        )
+                        res_reject = orch_reject.run(intent=case["description"], session_id=case["session_id"])
+                        self.assertFalse(res_reject.ok)
+                        self.assertEqual(res_reject.error_code, turns[0]["expect_error"]["reason"])
+                        self.assertEqual(backend_reject.baseline_snapshot_count, 0)
+                        self.assertEqual(backend_reject.notify_delta, 0)
+
+                        backend = _ReplayMockBackend(case)
+                        orch = DarkroomAgentOrchestrator(
+                            vlm_client=_ReplayVlmClient([turns[1]]),
+                            backend=backend,
+                        )
+                        res = orch.run(intent=case["description"], session_id=case["session_id"])
+                    else:
+                        backend = _ReplayMockBackend(case)
+                        orch = DarkroomAgentOrchestrator(
+                            vlm_client=_ReplayVlmClient(turns),
+                            backend=backend,
+                        )
+                        res = orch.run(intent=case["description"], session_id=case["session_id"])
+
+                    self.assertTrue(res.ok, f"{case['id']} failed: {res.error_code}: {res.error_message}")
+                    exp = case["expected"]
+                    self.assertEqual(backend.baseline_snapshot_count, exp["baseline_snapshot_count"])
+                    self.assertEqual(res.baseline_snapshot_count, exp["baseline_snapshot_count"])
+                    if "convergence_steps_executed" in exp:
+                        self.assertEqual(res.convergence_steps_executed, exp["convergence_steps_executed"])
+                    self.assertLessEqual(res.convergence_steps_executed, 1)
+                    if "undo_steps_to_initial" in exp:
+                        self.assertEqual(res.undo_steps_to_initial, exp["undo_steps_to_initial"])
+                    if exp.get("undo_reverts_mask_stack_v1"):
+                        self.assertTrue(res.undo_reverts_mask_stack_v1)
+                        self.assertIsNotNone(res.final_mask_stack)
+                    if "final_source_kind" in exp:
+                        self.assertEqual(res.final_source_kind, exp["final_source_kind"])
+                    for fid, exp_val in exp["final_ui_state"].items():
+                        self.assertAlmostEqual(res.final_ui_state[fid], exp_val, places=6)
+                    if "clamped_or_scrubbed_fields" in exp:
+                        self.assertEqual(
+                            sorted(set(res.clamped_or_scrubbed_fields)),
+                            sorted(exp["clamped_or_scrubbed_fields"]),
+                        )
+                    if "zero_write_preview_notify_delta" in exp:
+                        self.assertEqual(res.zero_write_previews_executed, 1)
+                        self.assertEqual(backend.notify_delta, 1)
+
+    def test_max_one_convergence_enforced_even_if_scopes_stay_out_of_bounds(self) -> None:
+        case = {
+            "session_id": "conv-bound",
+            "photo": {
+                "photo_path": "/Fixtures/Overblown.ARW",
+                "is_raw": True,
+                "rendition": "sdr",
+                "initial_ui_state": {"light.exposure": 0.0, "light.highlights": 0.0},
+                "initial_scopes": {"highlight_clip_pct": 0.5, "oversat_pct": 0.2, "skin_anchor": {"detected": False}},
+            },
+            "mock_vlm_turns": [
+                {
+                    "action": "apply_edits",
+                    "mode": "diff",
+                    "units": "ui",
+                    "changes": {"light.exposure": 1.0},
+                    "post_scopes": {"highlight_clip_pct": 3.5, "oversat_pct": 0.4, "skin_anchor": {"detected": False}},
+                },
+                {
+                    "action": "apply_edits",
+                    "is_convergence_step": True,
+                    "mode": "diff",
+                    "units": "ui",
+                    "changes": {"light.highlights": -25.0},
+                    "post_scopes": {"highlight_clip_pct": 2.1, "oversat_pct": 0.4, "skin_anchor": {"detected": False}},
+                },
+                {
+                    "action": "apply_edits",
+                    "is_convergence_step": True,
+                    "mode": "diff",
+                    "units": "ui",
+                    "changes": {"light.highlights": -25.0},
+                },
+            ],
+        }
+        backend = _ReplayMockBackend(case)
+        vlm = _ReplayVlmClient(case["mock_vlm_turns"])
+        res = DarkroomAgentOrchestrator(vlm_client=vlm, backend=backend).run(intent="Brighten", session_id="conv-bound")
+        self.assertTrue(res.ok)
+        self.assertEqual(res.plan_steps_executed, 1)
+        self.assertEqual(res.convergence_steps_executed, 1)
+        self.assertAlmostEqual(res.final_ui_state["light.highlights"], -25.0, places=6)
+
+    def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
+        anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
+        packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)
+        self.assertEqual(len(packed["region_anchors"]), 4)
+        with self.assertRaises(AdapterError):
+            pack_darkroom_telemetry(
+                intent="Too many",
+                photo_path="/tmp/a.ARW",
+                region_anchors=[*anchors, RegionAnchor(0.5, 0.5, "extra")],
+            )
+        with self.assertRaises(AdapterError):
+            RegionAnchor(float("nan"), 0.5).as_dict()
+
+        sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+            changes={"light.exposure": float("inf"), "light.contrast": 999.0, "light.shadows": -500.0},
+            mode="diff",
+            current_ui_state={"light.exposure": 1.0, "light.contrast": 20.0, "light.shadows": -10.0},
+        )
+        self.assertNotIn("light.exposure", sanitized)
+        self.assertEqual(next_ui["light.exposure"], 1.0)
+        self.assertEqual(next_ui["light.contrast"], 100.0)
+        self.assertEqual(next_ui["light.shadows"], -100.0)
+        self.assertEqual(sorted(clamped), ["light.contrast", "light.exposure", "light.shadows"])
+
+        case = {
+            "session_id": "jump-decline",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}},
+            "mock_vlm_turns": [{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 2.5}}],
+        }
+        backend = _ReplayMockBackend(case)
+        declined = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient(case["mock_vlm_turns"]),
+            backend=backend,
+            confirm_callback=lambda ev, sh, ch: False,
+        ).run(intent="Big lift", session_id="jump-decline")
+        self.assertFalse(declined.ok)
+        self.assertEqual(declined.error_code, "user_declined_jump")
+        self.assertEqual(backend.baseline_snapshot_count, 0)
+
+        backend.revoke_on_apply = True
+        revoked = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient([{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.5}}]),
+            backend=backend,
+        ).run(intent="Lift", session_id="rev-1")
+        self.assertFalse(revoked.ok)
+        self.assertEqual(revoked.error_code, "user_revoked")
+
+        cancelled = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient([{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.5}}]),
+            backend=backend,
+            cancel_check=lambda: True,
+        ).run(intent="Lift", session_id="cancel-1")
+        self.assertFalse(cancelled.ok)
+        self.assertEqual(cancelled.error_code, "user_revoked")
+
+        self.assertFalse(needs_auto_convergence({"highlight_clip_pct": 1.5, "oversat_pct": 2.0, "skin_anchor": {"detected": True, "in_target_window": True}})[0])
+        self.assertTrue(needs_auto_convergence({"highlight_clip_pct": 1.6})[0])
+        self.assertTrue(needs_auto_convergence({"oversat_pct": 2.1})[0])
+        self.assertTrue(needs_auto_convergence({"skin_anchor": {"detected": True, "in_target_window": False}})[0])
+
+    def test_vlm_provider_offline_consent_and_secret_redaction(self) -> None:
+        for provider in ("openai_compatible", "anthropic", "gemini"):
+            cfg = VlmProviderConfig(
+                provider=provider,
+                endpoint="https://api.example.com/v1",
+                model="test-model",
+                api_key="sk-supersecretkey123456",
+                offline_only=True,
+                upload_consent_granted=True,
+            )
+            with self.assertRaises(AdapterError) as ctx:
+                cfg.validate()
+            self.assertEqual(ctx.exception.code, "permission_denied")
+
+            cfg_no_consent = VlmProviderConfig(
+                provider=provider,
+                endpoint="https://api.example.com/v1",
+                model="test-model",
+                api_key="sk-supersecretkey123456",
+                offline_only=False,
+                upload_consent_granted=False,
+            )
+            with self.assertRaises(AdapterError) as ctx2:
+                cfg_no_consent.validate()
+            self.assertEqual(ctx2.exception.code, "permission_denied")
+
+        with self.assertRaises(AdapterError) as bad_local:
+            VlmProviderConfig(
+                provider="local_vlm",
+                endpoint="https://remote.example.com/v1/chat/completions",
+                offline_only=True,
+            ).validate()
+        self.assertEqual(bad_local.exception.code, "permission_denied")
+
+        redacted = redact_secrets(
+            "Authorization: Bearer tok_secret_999 failed with sk-abc123456789 and AIzaSyDummyKey123456",
+            extra_secrets=("my-custom-key",),
+        )
+        self.assertNotIn("tok_secret_999", redacted)
+        self.assertNotIn("sk-abc123456789", redacted)
+        self.assertNotIn("AIzaSyDummyKey123456", redacted)
+        self.assertEqual(redact_secrets("key=my-custom-key", extra_secrets=("my-custom-key",)), "key=[REDACTED]")
+
+        def fake_urlopen(req, timeout=60):
+            url = req.full_url
+            if "anthropic" in url:
+                payload = {"content": [{"type": "text", "text": '{"action":"done"}'}]}
+            elif "generativelanguage" in url:
+                payload = {"candidates": [{"content": {"parts": [{"text": '{"action":"done"}'}]}}]}
+            else:
+                payload = {"choices": [{"message": {"content": '{"action":"done"}'}}]}
+            resp = io.BytesIO(json.dumps(payload).encode("utf-8"))
+            resp.__enter__ = lambda s=resp: s
+            resp.__exit__ = lambda *a: None
+            return resp
+
+        telemetry = pack_darkroom_telemetry(intent="test", photo_path="/tmp/a.ARW", preview_image_base64="AAAA")
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            for provider, endpoint in (
+                ("openai_compatible", "https://api.openai.com/v1/chat/completions"),
+                ("anthropic", "https://api.anthropic.com/v1/messages"),
+                ("gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),
+            ):
+                client = HttpVlmClient(VlmProviderConfig(
+                    provider=provider,
+                    endpoint=endpoint,
+                    model="vision-1",
+                    api_key="sk-secret-value-1234",
+                    offline_only=False,
+                    upload_consent_granted=True,
+                ))
+                turn = client.next_turn(telemetry, 1, convergence_requested=False)
+                self.assertEqual(turn["action"], "done")
+
+    @unittest.skipUnless(os.name == "posix", "UDS + localhost VLM end-to-end test runs on POSIX")
+    async def test_mcp_darkroom_assist_end_to_end_with_local_vlm_and_uds(self) -> None:
+        fixture = test_adapter.AdapterTests()
+        fixture.setUp()
+        self.addCleanup(fixture.temporary.cleanup)
+
+        short_tmp = tempfile.TemporaryDirectory(prefix="rl-drk-", dir="/tmp")
+        self.addCleanup(short_tmp.cleanup)
+        ipc_dir = Path(short_tmp.name) / "ipc"
+        ipc_dir.mkdir(mode=0o700)
+        os.chmod(ipc_dir, 0o700)
+
+        win = test_ipc_takeover._MockUdsWindowServer(ipc_dir, "win-drk", active_photo=str(fixture.input_path))
+        win.start(write_discovery=True, write_active=True)
+        self.addCleanup(win.close)
+
+        vlm_turns = [
+            {"action": "render_preview", "adjustments_override": {"units": "ui", "changes": {"light.exposure": 0.6}}},
+            {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.6, "light.shadows": 24.0}},
+        ]
+        turn_idx = {"i": 0}
+
+        class _LocalVlmHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                i = turn_idx["i"]
+                turn_idx["i"] += 1
+                action = vlm_turns[i] if i < len(vlm_turns) else {"action": "done"}
+                body = json.dumps({"choices": [{"message": {"content": json.dumps(action)}}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args) -> None:
+                return
+
+        httpd = HTTPServer(("127.0.0.1", 0), _LocalVlmHandler)
+        port = httpd.server_address[1]
+        http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        http_thread.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close(), http_thread.join(timeout=2)))
+
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=[
+                "-m", SERVER_MODULE,
+                "--cli", str(fixture.cli),
+                "--read-root", str(fixture.read_root),
+                "--write-root", str(fixture.write_root),
+                "--enable-takeover",
+                "--ipc-dir", str(ipc_dir),
+            ],
+            env={
+                **os.environ,
+                "PYTHONPATH": TEST_PYTHONPATH,
+                "RAWLAB_MCP_TEST_CLI_SCRIPT": str(fixture.cli),
+                "FAKE_ARGV_LOG": str(fixture.argv_log),
+                "FAKE_RECIPE_LOG": str(fixture.recipe_log),
+            },
+        )
+        async with Client(params) as client:
+            res = await client.call_tool("darkroom_assist", {
+                "intent": "Lift shadows gently and brighten portrait",
+                "session_id": "mcp-drk-1",
+                "provider": "local_vlm",
+                "endpoint": f"http://127.0.0.1:{port}/v1/chat/completions",
+                "offline_only": True,
+            })
+            self.assertFalse(res.is_error, str(res))
+            payload = res.structured_content["result"]
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["baseline_snapshot_count"], 1)
+            self.assertEqual(payload["zero_write_previews_executed"], 1)
+            self.assertEqual(payload["undo_steps_to_initial"], 1)
+            self.assertAlmostEqual(payload["final_ui_state"]["light.exposure"], 0.6, places=6)
+
+    async def test_darkroom_skill_profiles_prompts_and_custom_markdown(self) -> None:
+        self.assertEqual(len(SKILL_PROFILES), 7)
+        self.assertEqual(infer_effective_skill_profile("auto", "黑白禅意风光"), "monochrome_zen")
+        self.assertEqual(infer_effective_skill_profile("auto", "Night neon street"), "night_cinema")
+        self.assertEqual(infer_effective_skill_profile("auto", "日系青空通透"), "japanese_airy")
+        self.assertEqual(infer_effective_skill_profile("auto", "Vintage Portra grain"), "analog_film")
+        self.assertEqual(infer_effective_skill_profile("auto", "Soft portrait cheek skin"), "portrait_skin")
+        self.assertEqual(infer_effective_skill_profile("auto", "雪山日落"), "landscape_depth")
+        self.assertEqual(
+            infer_effective_skill_profile("auto", "adjust gently", [RegionAnchor(0.5, 0.5, "face")]),
+            "portrait_skin",
+        )
+        self.assertEqual(infer_effective_skill_profile("night_cinema", "portrait"), "night_cinema")
+
+        frontmatter_md = "---\nname: my-skill\ndescription: demo\n---\n\n# Keep Highlights Soft\nUse bloom 8."
+        self.assertEqual(strip_yaml_frontmatter(frontmatter_md), "# Keep Highlights Soft\nUse bloom 8.")
+        prompt = build_darkroom_system_prompt(
+            requested_profile="portrait_skin",
+            custom_skill_markdown=frontmatter_md,
+            convergence_requested=True,
+        )
+        self.assertIn("CORE B->S->H DARKROOM RULES", prompt)
+        self.assertIn("SCENE PROFILE [portrait_skin]", prompt)
+        self.assertIn("NEVER subtract yellow from selective_color blacks", prompt)
+        self.assertIn("# Keep Highlights Soft", prompt)
+        self.assertNotIn("description: demo", prompt)
+        self.assertIn("CONVERGENCE PASS", prompt)
+
+        telemetry = {"scopes": {"highlight_clip_pct": 2.4, "oversat_pct": 1.8, "mids_pct": 80.0, "cast_hint": "cool", "skin_anchor": {"in_window": False}}}
+        enriched = enrich_telemetry_with_skill(telemetry, requested_profile="auto", intent="日系青空")
+        self.assertEqual(enriched["skill_profile"], "japanese_airy")
+        self.assertTrue(len(enriched["scope_hints"]) >= 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            nul_file = root / "bad.md"
+            nul_file.write_bytes(b"# title\x00bad")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(nul_file)
+            empty_file = root / "empty.md"
+            empty_file.write_text("---\nname: empty\n---\n   ", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(empty_file)
+            good_file = root / "style.md"
+            good_file.write_text(frontmatter_md, encoding="utf-8")
+            self.assertIn("Use bloom 8.", load_custom_skill_markdown(good_file))
+
+            # Validate custom_skill_path read-root enforcement through CliAdapter.darkroom_assist
+            from rawlab_mcp.adapter import CliAdapter
+            from rawlab_mcp.config import ServerConfig
+
+            read_root = root / "read"
+            write_root = root / "write"
+            read_root.mkdir()
+            write_root.mkdir()
+            outside = root / "outside.md"
+            outside.write_text("# Outside\nrule", encoding="utf-8")
+            fake_cli = root / "cli.py"
+            fake_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            os.chmod(fake_cli, 0o755)
+            cfg = ServerConfig(cli=fake_cli, read_roots=(read_root,), write_roots=(write_root,), enable_takeover=True)
+            adapter = CliAdapter(cfg)
+            env_res = await adapter.darkroom_assist(
+                intent="test",
+                endpoint="http://127.0.0.1:11434/v1/chat/completions",
+                custom_skill_path=str(outside),
+            )
+            self.assertFalse(env_res.ok)
+            self.assertIsNotNone(env_res.error)
+            self.assertEqual(env_res.error.code, "invalid_argument")
+            self.assertIn("allowed read root", env_res.error.message)
+
+    def test_deepseek_url_normalization_think_stripping_and_text_only_retry(self) -> None:
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(
+            normalize_openai_chat_url("https://api.deepseek.com/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            normalize_openai_chat_url("http://127.0.0.1:11434/v1"),
+            "http://127.0.0.1:11434/v1/chat/completions",
+        )
+        self.assertTrue(is_reasoning_openai_model("deepseek-reasoner"))
+        self.assertTrue(is_reasoning_openai_model("DeepSeek-R1-Distill"))
+        self.assertFalse(is_reasoning_openai_model("deepseek-chat"))
+        self.assertTrue(is_text_only_image_rejection('VLM HTTP 400: {"error":"image_url is not supported"}'))
+        self.assertTrue(is_text_only_image_rejection("VLM HTTP 422: expected a string for messages[1].content"))
+        self.assertFalse(is_text_only_image_rejection("VLM HTTP 401: invalid api key"))
+        self.assertEqual(
+            strip_thinking_blocks("<think>\nstep {not json}\n</think>\n```json\n{\"action\":\"done\"}\n```"),
+            "```json\n{\"action\":\"done\"}\n```",
+        )
+
+        seen: list[tuple[str, dict]] = []
+
+        def fake_urlopen(req, timeout=60):
+            payload = json.loads(req.data.decode("utf-8"))
+            seen.append((req.full_url, payload))
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"message":"image_url is not supported"}}'),
+                )
+            body = {
+                "choices": [{
+                    "message": {
+                        "content": '<think>draft {"wrong":1}</think>\n```json\n{"action":"done","changes":{"light.highlights":-20}}\n```'
+                    }
+                }]
+            }
+            resp = io.BytesIO(json.dumps(body).encode("utf-8"))
+            resp.__enter__ = lambda s=resp: s
+            resp.__exit__ = lambda *a: None
+            return resp
+
+        import urllib.error
+
+        telemetry = pack_darkroom_telemetry(intent="recover sky", photo_path="/tmp/a.ARW", preview_image_base64="AAAA")
+        client = HttpVlmClient(VlmProviderConfig(
+            provider="openai_compatible",
+            endpoint="https://api.deepseek.com/v1",
+            model="deepseek-reasoner",
+            api_key="sk-test-deepseek-1234",
+            offline_only=False,
+            upload_consent_granted=True,
+        ))
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            turn = client.next_turn(telemetry, 1, convergence_requested=False)
+
+        self.assertEqual(turn["action"], "done")
+        self.assertEqual(turn["changes"]["light.highlights"], -20)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][0], "https://api.deepseek.com/v1/chat/completions")
+        self.assertNotIn("temperature", seen[0][1])
+        self.assertIsInstance(seen[0][1]["messages"][1]["content"], list)
+        self.assertIsInstance(seen[1][1]["messages"][1]["content"], str)
+
+    def test_diff_mode_disambiguates_absolute_kelvin_and_threshold_targets(self) -> None:
+        sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 6350.0,
+                "effects.halation.threshold": 76.0,
+                "effects.bloom.threshold": 72.0,
+                "detail.sharpening.masking": 72.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 6046.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+                "detail.sharpening.masking": 72.0,
+            },
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(next_ui["color.white_balance.temperature_kelvin"], 6350.0, places=4)
+        self.assertAlmostEqual(sanitized["color.white_balance.temperature_kelvin"], 304.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.halation.threshold"], 76.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.halation.threshold"], 1.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.bloom.threshold"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.bloom.threshold"], 2.0, places=4)
+        self.assertAlmostEqual(next_ui["detail.sharpening.masking"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["detail.sharpening.masking"], 0.0, places=4)
+
+        # Signed small deltas and genuine out-of-range clamps remain intact.
+        delta_san, delta_next, delta_clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 700.0,
+                "effects.halation.threshold": -8.0,
+                "effects.bloom.threshold": 120.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 5400.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+            },
+        )
+        self.assertAlmostEqual(delta_next["color.white_balance.temperature_kelvin"], 6100.0, places=4)
+        self.assertAlmostEqual(delta_san["color.white_balance.temperature_kelvin"], 700.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.halation.threshold"], 67.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.bloom.threshold"], 100.0, places=4)
+        self.assertEqual(delta_clamped, ["effects.bloom.threshold"])
+
+    def test_geometry_crop_diff_disambiguation_and_prompt_rules(self) -> None:
+        from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
+
+        # Both target percentage (width=72 when current=100) and negative delta (height=-12) resolve cleanly.
+        san, nxt, clamped = sanitize_and_clamp_changes(
+            changes={
+                "geometry.straighten_degrees": 18.5,
+                "geometry.perspective.vertical": -22.0,
+                "geometry.crop.x": 28.0,
+                "geometry.crop.width": 72.0,
+                "geometry.crop.height": -12.0,
+            },
+            mode="diff",
+            current_ui_state={},
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(nxt["geometry.straighten_degrees"], 18.5, places=4)
+        self.assertAlmostEqual(nxt["geometry.perspective.vertical"], -22.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.x"], 28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.width"], 72.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.width"], -28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.height"], 88.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.height"], -12.0, places=4)
+
+        prompt = build_darkroom_system_prompt(requested_profile="auto", intent="fix crooked horizon and crop scaffolding")
+        self.assertIn("geometry.straighten_degrees", prompt)
+        self.assertIn("POSITIVE +deg rotates CLOCKWISE", prompt)
+        self.assertIn("geometry.crop.{x,y,width,height}", prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()

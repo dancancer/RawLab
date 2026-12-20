@@ -59,26 +59,22 @@ class CameraFocusControllerTest {
         assertEquals(0.75f, busySnap.tapV!!, 1e-6f)
         assertEquals(0, vclock.activeCount())
 
-        // Advancing time while busy must never expire the reticle.
         vclock.advanceBy(5_000L)
         assertTrue(controller.snapshot().tapActive)
         assertTrue(controller.snapshot().focusBusy)
         assertTrue(timeouts.isEmpty())
 
-        // Finish focusing -> arms exact 1800 ms timer.
         val finished = controller.onFocusFinished(succeeded = true, focusLocked = true)
         assertFalse(finished.focusBusy)
         assertTrue(finished.tapActive)
         assertTrue(finished.tapFocusLocked)
         assertEquals(1, vclock.activeCount())
 
-        // 1799 ms: still visible.
         vclock.advanceBy(1_799L)
         assertTrue(controller.snapshot().tapActive)
         assertNotNull(controller.snapshot().tapU)
         assertTrue(timeouts.isEmpty())
 
-        // +1 ms (= 1800 ms): expires reticle, keeps tapFocusLocked untouched.
         vclock.advanceBy(1L)
         val expired = controller.snapshot()
         assertFalse(expired.tapActive)
@@ -105,13 +101,11 @@ class CameraFocusControllerTest {
         vclock.advanceBy(1_000L)
         assertTrue(controller.snapshot().tapActive)
 
-        // Second tap cancels old timer & starts new generation.
         controller.onTap(CameraFocusTap(u = 0.8f, v = 0.6f, x = 512, y = 288))
         assertEquals(0, vclock.activeCount())
         controller.onFocusFinished(succeeded = true, focusLocked = true)
         assertEquals(1, vclock.activeCount())
 
-        // 800ms later (1800ms since first tap, only 800ms since second tap) -> must NOT expire.
         vclock.advanceBy(800L)
         val mid = controller.snapshot()
         assertTrue(mid.tapActive)
@@ -119,7 +113,6 @@ class CameraFocusControllerTest {
         assertEquals(0.6f, mid.tapV!!, 1e-6f)
         assertTrue(timeouts.isEmpty())
 
-        // 1000ms later (1800ms since second tap) -> expires.
         vclock.advanceBy(1_000L)
         assertFalse(controller.snapshot().tapActive)
         assertEquals(1, timeouts.size)
@@ -149,14 +142,11 @@ class CameraFocusControllerTest {
         assertFalse(liveSnap.tapActive)
         assertEquals(1, liveSnap.focusFrames.size)
         assertNotNull(liveSnap.lastFocusSquareRatio)
-        // 0.12 * (640/480) = 0.16; 0.18 * 1.0 = 0.18; mean = 0.17
         assertEquals(0.17f, liveSnap.lastFocusSquareRatio!!, 1e-5f)
 
-        // Advancing past 1800ms after live frames took over does nothing.
         vclock.advanceBy(2_000L)
         assertEquals(1, controller.snapshot().focusFrames.size)
 
-        // While busy, live frames must stay hidden, while preserving learned square ratio.
         val busyWithLive = controller.onTap(CameraFocusTap(u = 0.4f, v = 0.4f, x = 256, y = 192))
         assertTrue(busyWithLive.focusFrames.isEmpty())
         assertEquals(0.17f, busyWithLive.lastFocusSquareRatio!!, 1e-5f)
@@ -185,14 +175,12 @@ class CameraFocusControllerTest {
         controller.onLiveFrame(listOf(focusFrame), imageWidth = 640, imageHeight = 480)
         assertNotNull(controller.snapshot().lastFocusSquareRatio)
 
-        // Failed focus clears tapActive and tapFocusLocked.
         controller.onTap(CameraFocusTap(u = 0.3f, v = 0.3f, x = 192, y = 144))
         val failed = controller.onFocusFinished(succeeded = false, focusLocked = false)
         assertFalse(failed.focusBusy)
         assertFalse(failed.tapActive)
         assertFalse(failed.tapFocusLocked)
 
-        // Properties failure / cancel disappearing clears tapFocusLocked.
         controller.onTap(CameraFocusTap(u = 0.5f, v = 0.5f, x = 320, y = 240))
         controller.onFocusFinished(succeeded = true, focusLocked = true)
         controller.onProperties(canCancelTouchFocus = true, propsFocusLocked = false, propsFocusFailed = false)
@@ -200,7 +188,6 @@ class CameraFocusControllerTest {
         val cancelGone = controller.onProperties(canCancelTouchFocus = false, propsFocusLocked = false, propsFocusFailed = false)
         assertFalse(cancelGone.tapFocusLocked)
 
-        // Reset with preserveLastRatio=false clears learned ratio too.
         val wiped = controller.reset(preserveLastRatio = false)
         assertNull(wiped.lastFocusSquareRatio)
         assertFalse(wiped.tapActive)

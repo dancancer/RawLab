@@ -5,8 +5,6 @@ import CoreGraphics
 import Foundation
 import RawLabKit
 
-// MARK: - Mask Overlay FFI Wrapper
-
 public struct MaskOverlayRenderOptions: Equatable, Sendable {
     public var layerIndex: Int32
     public var layerID: String?
@@ -150,8 +148,6 @@ public enum CoreMaskOverlayBackend {
         )
     }
 }
-
-// MARK: - Stage-4 Aligned Range Eyedropper
 
 public struct Stage4RangeSample: Equatable, Sendable {
     public let r: Double
@@ -335,8 +331,6 @@ public enum CoreLocalMaskRangeSampler {
         )
     }
 }
-
-// MARK: - Geometry Handle Projection Helpers (Local Masks & Spot Heal)
 
 public struct ProjectedLinearMaskHandles: Equatable, Sendable {
     public let start: CGPoint?

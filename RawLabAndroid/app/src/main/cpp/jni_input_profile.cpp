@@ -68,7 +68,7 @@ std::string boundedCString(const char* buf, size_t capacity) {
     return std::string(buf, len);
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeCameraInputProfileBridge_probe(

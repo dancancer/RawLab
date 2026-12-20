@@ -24,10 +24,6 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 
-// ============================================================================
-//  批量输出：Stage 1 解码准备、Stage 2 显影渲染、Stage 3 并发发布与唯一命名锁
-// ============================================================================
-
 internal class BatchOutputPublisher(
     private val context: Context,
     private val storage: PhotoStorage,
@@ -110,7 +106,14 @@ internal class BatchOutputPublisher(
                             rawDetail = rawDetail,
                         )
                     } else {
-                        NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, 0L, -1L)
+                        try {
+                            NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, 0L, -1L)
+                        } catch (error: Throwable) {
+                            if (format != com.rawlab.android.format.ExportFormat.HDR_JPEG ||
+                                !HDRProcessingException.isOutOfMemory(error)
+                            ) throw error
+                            null
+                        }
                     }
                 }
             }
@@ -156,28 +159,51 @@ internal class BatchOutputPublisher(
                 if (hdrInfo.isProRAW && format in setOf(com.rawlab.android.format.ExportFormat.HDR_JPEG, com.rawlab.android.format.ExportFormat.JPEG)) {
                     processor.exportProRAW(target.sourceFile, hdrInfo, settings, temporary,
                         format == com.rawlab.android.format.ExportFormat.HDR_JPEG, edge, generation, storage.hdrLookDirectory,
-                        outputSharpening = outputSharpening)
+                        outputSharpening = outputSharpening,
+                        jpegQuality = job.jpegQualityFor(target),
+                        includeLocation = job.includeLocationFor(target),
+                        includeSerialNumbers = job.includeSerialNumbersFor(target))
                     return temporary
                 }
                 val rawDetail = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
-                val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,
-                    requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = rawDetail)
-                    else NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, processor.sessionHandle(), generation)
-                val rendered = try {
-                    processor.setGpuMode(NativeProcessor.CPU)
-                    processor.renderHDR(source, requireNotNull(settings.hdr).copy(geometry = settings.geometry), edge, generation,
-                        storage.hdrLookDirectory, outputSharpening = outputSharpening)
-                } finally {
-                    if (prepared.hdrSource == null) source.close()
-                }
+                val canStreamRaster = format == com.rawlab.android.format.ExportFormat.HDR_JPEG && !hdrInfo.isCameraRaw && !hdrInfo.isProRAW
                 try {
-                    val metadata = target.sourceFile.takeUnless { hdrInfo.isCameraRaw && !hdrInfo.isProRAW }
-                    if (format == com.rawlab.android.format.ExportFormat.HDR_JPEG)
-                        NativeHDRBridge.exportJpeg(rendered, metadata, temporary,
-                            session = processor.sessionHandle(), cancellationGeneration = generation)
-                    else NativeHDRBridge.exportSdr(rendered, metadata, temporary, format.nativeValue,
-                        session = processor.sessionHandle(), cancellationGeneration = generation)
-                } finally { rendered.close() }
+                    val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,
+                        requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = rawDetail)
+                        else NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, processor.sessionHandle(), generation)
+                    val rendered = try {
+                        processor.setGpuMode(NativeProcessor.CPU)
+                        processor.renderHDR(source, requireNotNull(settings.hdr).copy(geometry = settings.geometry), edge, generation,
+                            storage.hdrLookDirectory, outputSharpening = outputSharpening)
+                    } finally {
+                        if (prepared.hdrSource == null) source.close()
+                    }
+                    try {
+                        val metadata = target.sourceFile.takeUnless { hdrInfo.isCameraRaw && !hdrInfo.isProRAW }
+                        val includeLocation = job.includeLocationFor(target)
+                        val includeSerialNumbers = job.includeSerialNumbersFor(target)
+                        val jpegQuality = job.jpegQualityFor(target)
+                        if (format == com.rawlab.android.format.ExportFormat.HDR_JPEG)
+                            NativeHDRBridge.exportJpeg(rendered, metadata, temporary,
+                                session = processor.sessionHandle(), cancellationGeneration = generation,
+                                includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers,
+                                jpegQuality = jpegQuality)
+                        else NativeHDRBridge.exportSdr(rendered, metadata, temporary, format.nativeValue,
+                            session = processor.sessionHandle(), cancellationGeneration = generation,
+                            includeLocation = includeLocation, includeSerialNumbers = includeSerialNumbers,
+                            jpegQuality = jpegQuality)
+                    } finally { rendered.close() }
+                } catch (error: Throwable) {
+                    if (!canStreamRaster || !HDRProcessingException.isOutOfMemory(error)) throw error
+                    prepared.close()
+                    com.rawlab.android.engine.HDRSourceCache.clear()
+                    processor.exportRasterStream(target.sourceFile, hdrInfo, settings, temporary,
+                        true, edge, generation, storage.hdrLookDirectory,
+                        outputSharpening = outputSharpening,
+                        jpegQuality = job.jpegQualityFor(target),
+                        includeLocation = job.includeLocationFor(target),
+                        includeSerialNumbers = job.includeSerialNumbersFor(target))
+                }
                 return temporary
             }
             val tiffCompression = job.tiffCompressionFor(target)
@@ -188,7 +214,9 @@ internal class BatchOutputPublisher(
             }
             val backend = processor.export(target.sourceFile, job.lookFor(target), settings,
                 temporary, format, job.longEdgeFor(target), target.inputKind, cancellationGeneration,
-                outputSharpening, tiffCompression, exportColorSpace)
+                outputSharpening, tiffCompression, exportColorSpace,
+                job.jpegQualityFor(target),
+                job.includeLocationFor(target), job.includeSerialNumbersFor(target))
             android.util.Log.i("RawLabBatch", "job=${job.id} exportBackend=$backend")
             return temporary
         } catch (error: Throwable) {

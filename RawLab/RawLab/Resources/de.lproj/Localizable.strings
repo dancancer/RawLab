@@ -25,7 +25,6 @@
 "Adobe RGB (1998)" = "Adobe RGB (1998)";
 "Adobe 点颜色编码格式不兼容，已忽略。" = "Das Adobe-Punktfarben-Format ist nicht kompatibel und wurde übersprungen.";
 "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。" = "Adobe-Kameraprofile verwenden eine proprietäre Entwicklung und werden von RawLab nicht abgebildet.";
-"Analog Pro 已激活" = "Analog Pro aktiviert";
 "C-41 彩色负片" = "C-41 Farbnegativ";
 "DCP 使用三光源 HueSatMap，暂不支持转换。" = "Das DCP verwendet eine HueSatMap mit drei Lichtquellen, die für die Konvertierung noch nicht unterstützt wird.";
 "DCP 包含暂不支持的空间增益、HDR 或 RGB 表处理，无法转换。" = "Das DCP enthält nicht unterstützte räumliche Verstärkungen, HDR- oder RGB-Tabellenverarbeitung und kann nicht konvertiert werden.";
@@ -86,15 +85,13 @@
 "LUT 缺少颜色配置的参考依据，未导入。请提供来源和使用条件。" = "Für die Farbkonfiguration der LUT fehlt ein Nachweis. Sie wurde nicht importiert. Bitte Quelle und Einsatzbedingungen angeben.";
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Die Farbangaben der LUT sind ungültig oder widersprüchlich. Sie wurde nicht importiert. Bitte die Quelle prüfen.";
 "No image loaded." = "Kein Bild geladen.";
-"Pro 已激活" = "Pro aktiviert";
-"Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。" = "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.";
 "ProPhoto RGB" = "ProPhoto RGB";
 "RAW 照片" = "RAW-Foto";
 "RAW 细节优化" = "RAW-Detailoptimierung";
 "RAW 降噪" = "RAW-Rauschreduzierung";
+"RGB 分量" = "RGB-Parade";
 "RGB 直方图" = "RGB-Histogramm";
 "Raster decode failed." = "Rasterdekodierung fehlgeschlagen.";
-"RawLab Analog 授权" = "RawLab Analog-Lizenz";
 "RawLab 中性显影（近似）" = "RawLab-Neutralentwicklung (angenähert)";
 "RawLab 内的相机原件" = "Kameraoriginale in RawLab";
 "RawLab 按相机实际提供的选项显示可调参数，不会替你更改驱动模式或保存目的地。" = "RawLab zeigt die einstellbaren Optionen der Kamera. Der Antriebsmodus und das Speicherziel werden nicht geändert.";
@@ -161,6 +158,7 @@
 "交换横纵比例" = "Seitenverhältnis drehen";
 "亮度上限" = "Obergrenze";
 "亮度下限" = "Untergrenze";
+"亮度波形" = "Luma-Wellenform";
 "亮度范围" = "Luminanzbereich";
 "亮度降噪" = "Luminanz-Rauschreduzierung";
 "亮部" = "Helle Mitteltöne";
@@ -196,6 +194,8 @@
 "传统曲线" = "Klassische Kurve";
 "传输格式" = "Übertragungsformat";
 "伪红外（旧版）" = "Falsch-Infrarot (alt)";
+"估算中…" = "Wird geschätzt…";
+"估算文件大小" = "Geschätzte Dateigröße";
 "位置与尺寸" = "Position und Größe";
 "低" = "Niedrig";
 "低饱和保护" = "Schutz geringer Sättigung";
@@ -236,6 +236,7 @@
 "停用" = "Aus";
 "允许使用统计" = "Nutzungsanalyse erlauben";
 "元数据匹配" = "Metadatenübereinstimmung";
+"元数据隐私" = "Metadaten-Datenschutz";
 "先检查每张照片的草稿和已保存调整，再确认冻结任务。" = "Prüfen Sie die Entwürfe und gespeicherten Anpassungen aller Fotos und bestätigen Sie dann die Aufgabe.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Vergleichen Sie die Kandidatenergebnisse vor dem Import. Sie enthalten Annahmen und belegen nicht, dass der Look des Autors reproduziert wurde.";
 "光圈" = "Blende";
@@ -245,11 +246,9 @@
 "光晕强度" = "Halationsstärke";
 "光晕色相" = "Lichthof-Farbton";
 "光晕阈值" = "Lichthof-Schwellenwert";
+"光源光谱参数" = "Scanner-Spektrum";
+"光源带宽" = "Lichtbandbreite";
 "光线" = "Licht";
-"免费" = "Kostenlos";
-"免费体验版" = "Kostenlose Testversion";
-"免费体验版 · 激活 Pro" = "Gratis · Pro aktivieren";
-"免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。" = "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle anderen Voreinstellungen. Fügen Sie Ihren Offline-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.";
 "全局" = "Global";
 "全选" = "Alles auswählen";
 "全部" = "Alle";
@@ -267,7 +266,8 @@
 "其他" = "Andere";
 "兼容导入" = "Kompatibilitätsimport";
 "兼容导入 · 未验证" = "Kompatibel · Ungeprüft";
-"内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut.";
+"内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Nicht genügend Speicher für diesen HDR-Vorgang (benötigt %@, verfügbar %@). Versuchen Sie den Export als SDR oder eine kleinere Größe.";
+"内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Nicht genügend Speicher für diesen HDR-Vorgang. Versuchen Sie den Export als SDR oder eine kleinere Größe.";
 "内存不足，无法解码普通图片。" = "Nicht genügend Speicher zum Dekodieren des Bildes.";
 "内容容量 %@ EV" = "Inhaltsspielraum %@ EV";
 "内嵌矩阵" = "Eingebettete Matrix";
@@ -294,7 +294,9 @@
 "删除预设？" = "Vorgabe löschen?";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Kalifornisches Sonnenlicht mit japanischem Filmlook, diffuses urbanes Gold und klarer warmer Schimmer";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Enthält einen nur für RAW verfügbaren Weißabgleich (Temperatur/Farbton), der nicht auf Rasterfotos wie JPEG, PNG oder TIFF angewendet werden kann.";
+"包含位置信息 (GPS)" = "Standortdaten (GPS) einschließen";
 "包含几何或镜头调整。" = "Geometrie- oder Objektivanpassungen sind enthalten.";
+"包含相机与镜头序列号" = "Kamera- & Objektiv-Seriennummern einschließen";
 "包含筛选范围外的已选照片" = "Enthält ausgewählte Fotos außerhalb des Filters";
 "化学边缘锐度 (Acutance)" = "Chemische Kantenschärfe (Acutance)";
 "匹配内嵌预览" = "An eingebettete Vorschau anpassen";
@@ -331,6 +333,7 @@
 "参考白以上 %@" = "Über Referenzweiß %@";
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "Die Referenzausgabe ist sRGB oder wurde mit den richtigen Einstellungen in sRGB konvertiert";
 "双击名称或轨道恢复默认值。" = "Doppeltippe auf den Namen oder die Spur, um den Standardwert wiederherzustellen.";
+"反差 1.25" = "Kontrast 1,25";
 "反相" = "Invertieren";
 "发现 %@ 个损坏快照，已隔离" = "%@ beschädigte Schnappschüsse isoliert";
 "取景已暂停" = "Livebild pausiert";
@@ -361,6 +364,7 @@
 "启用黑白" = "Schwarzweiß aktivieren";
 "吸管取样" = "Pipetten-Probe";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Benannte Weißabgleich-Vorgaben können nicht direkt in Kelvin/Farbton umgerechnet werden und wurden übersprungen.";
+"品红滤色" = "Magenta-Filter";
 "四分之一灵敏度" = "Empfindlichkeit: ¼";
 "四面体" = "Tetraedrisch";
 "回到迁移前" = "Ursprüngliche Einstellungen wiederherstellen";
@@ -417,6 +421,7 @@
 "完整范围" = "Vollbereich";
 "实时取景" = "Livebild";
 "实时取景、调整参数并拍摄" = "Livebild anzeigen, Einstellungen anpassen und fotografieren";
+"宽带 80nm" = "Breitband 80 nm";
 "宽度" = "Breite";
 "密码" = "Passwort";
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Passwort kopiert (nur auf diesem Gerät, wird nach 2 Minuten gelöscht).";
@@ -545,7 +550,6 @@
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Entwickelte DNG-Dateien erstellt: %@ (nicht am gewählten Ort gespeichert)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Entwickeltes DNG erstellt, aber nicht am gewählten Ort gespeichert.";
 "已确认相机同时将原件保存到存储卡。" = "Ich habe bestätigt, dass die Kamera Originale auch auf der Speicherkarte speichert.";
-"已移除授权，恢复为免费体验版。" = "Lizenz entfernt. Auf kostenlose Testversion zurückgesetzt.";
 "已编辑" = "Bearbeitet";
 "已编辑缩略图缓存" = "Cache für bearbeitete Miniaturen";
 "已自动升级，原设置已保留。" = "Automatisch aktualisiert. Ursprüngliche Einstellungen sind gespeichert.";
@@ -591,10 +595,8 @@
 "当前构建未配置使用统计，未采集或上报。" = "Die Nutzungsanalyse ist in dieser Version nicht konfiguriert. Es werden keine Daten erfasst oder übermittelt.";
 "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。" = "GPU erzwingen ist für dieses Foto, diesen Look oder diese Verarbeitungsart nicht verfügbar. Wechseln Sie für den Fallback zu Auto.";
 "当前照片不支持相机输入配置（仅支持普通三色 RAW）。" = "Das aktuelle Foto unterstützt keine Kamera-Eingabeprofile (nur reguläres 3-Kanal-RAW).";
-"当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。" = "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.";
 "当前照片或调整记录无效，无法安全重置。" = "Das aktuelle Foto oder der gespeicherte Bearbeitungsstand ist ungültig und kann nicht sicher zurückgesetzt werden.";
 "当前照片的设置尚不可用。" = "Die Einstellungen für das aktuelle Foto sind noch nicht verfügbar.";
-"当前状态" = "Aktueller Status";
 "当前状态下相机未接受对焦点设置。" = "Die Kamera hat den Fokuspunkt im aktuellen Zustand nicht akzeptiert.";
 "当前画笔笔触已达上限。" = "Maximale Anzahl an Pinselstrichen für diese Maske erreicht.";
 "当前相机开启了交互式访问验证（keyboard-interactive），iOS 暂不支持该验证方式。" = "Diese Kamera erfordert interaktive SSH-Authentifizierung (keyboard-interactive), die unter iOS noch nicht unterstützt wird.";
@@ -604,6 +606,7 @@
 "当前编辑" = "Aktuelle Bearbeitung";
 "当前蒙版画笔点数已达上限。" = "Maximale Anzahl an Pinselpunkten für diese Maske erreicht.";
 "当前配方不可用，无法安全重置外观。" = "Das aktuelle Rezept ist nicht verfügbar. Der Look kann daher nicht sicher zurückgesetzt werden.";
+"当前配方暂时无法导出。" = "Das aktuelle Rezept kann derzeit nicht exportiert werden.";
 "径向渐变" = "Radialer Verlauf";
 "待处理" = "Aktion erforderlich";
 "待导入 %@ 个文件" = "%@ Dateien zum Importieren";
@@ -641,7 +644,11 @@
 "打开系统设置" = "Systemeinstellungen öffnen";
 "打开编辑" = "Im Editor öffnen";
 "打开设置…" = "Einstellungen öffnen…";
+"扫描反差" = "Scan-Kontrast";
+"扫描曝光" = "Scan-Belichtung";
 "扫描相机二维码" = "Kamera-QR-Code scannen";
+"扫描自动白平衡" = "Scan-Auto-WB";
+"扫描预设" = "Scan-Vorgabe";
 "批量导出" = "Stapel-Export";
 "批量编辑" = "Stapelbearbeitung";
 "找不到 HDR 相机配置，请重新导入。" = "Das HDR-Kameraprofil fehlt. Importieren Sie es erneut.";
@@ -669,12 +676,6 @@
 "损坏的快照" = "Beschädigter Schnappschuss";
 "损坏的预设" = "Beschädigte Vorgabe";
 "授权核对相册中的保存结果" = "Zugriff auf Fotos erlauben, um gespeicherte Ergebnisse zu prüfen";
-"授权状态" = "Lizenzstatus";
-"授权码格式无效，应以 RLA1- 开头。" = "Ungültiges Lizenzschlüsselformat. Schlüssel müssen mit RLA1- beginnen.";
-"授权码签名校验失败，请检查是否完整复制。" = "Signaturprüfung fehlgeschlagen. Bitte prüfen Sie, ob der Schlüssel vollständig kopiert wurde.";
-"授权类型" = "Lizenztyp";
-"授权编号" = "Lizenz-ID";
-"授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。" = "Lizenz bestätigt. Alle RawLab Analog Pro-Exporte sind nun freigeschaltet.";
 "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。" = "Die Reihenfolge sagt nichts über die Genauigkeit aus. Nicht erkannte Farbräume, Wertebereiche und Basisbilder bleiben Annahmen.";
 "控制点 %d" = "Punkt %d";
 "插值方式" = "Interpolation";
@@ -752,7 +753,6 @@
 "无法加入最近打开：%@" = "Konnte nicht zu den zuletzt geöffneten Fotos hinzugefügt werden: %@";
 "无法加载参考图像" = "Referenzbild konnte nicht geladen werden";
 "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。" = "Das originale RAW konnte nicht abgerufen werden. Erlauben Sie in den Systemeinstellungen den Zugriff auf dieses Foto und versuchen Sie es erneut.";
-"无法在本机安全保存授权码，请稍后重试。" = "Der Lizenzschlüssel konnte auf diesem Gerät nicht sicher gespeichert werden. Versuchen Sie es später erneut.";
 "无法导出诊断包。" = "Das Diagnosepaket konnte nicht exportiert werden.";
 "无法导出错误日志。" = "Das Fehlerprotokoll konnte nicht exportiert werden.";
 "无法恢复编辑草稿，已保留已应用的调整。" = "Der Bearbeitungsentwurf konnte nicht wiederhergestellt werden; die angewendeten Anpassungen wurden beibehalten.";
@@ -819,6 +819,7 @@
 "暂无编辑历史。" = "Noch kein Bearbeitungsverlauf.";
 "暖调日系 · 漫射金光" = "Warmer Japan-Look · diffuses goldenes Licht";
 "暖金光影 · 质感人像" = "Warmgoldenes Licht · charaktervolles Porträt";
+"暗房印片" = "Dunkelkammer-Abzug";
 "暗角" = "Vignettierung";
 "暗角中点" = "Vignettenmittelpunkt";
 "暗角圆度" = "Vignettenrundheit";
@@ -831,6 +832,7 @@
 "暗部羽化" = "Untere weiche Kante";
 "暮色黄昏 · 相邻色过渡" = "Abenddämmerung · Übergang benachbarter Farben";
 "曝光" = "Belichtung";
+"曝光 +0.7 EV" = "Belichtung +0,7 EV";
 "曝光基准" = "Belichtungsreferenz";
 "曝光模式" = "Belichtungsmodus";
 "曝光联动强度" = "Belichtungskopplung";
@@ -844,7 +846,6 @@
 "最近打开" = "Zuletzt geöffnet";
 "最近照片" = "Letzte Fotos";
 "有多个匹配镜头，请手动选择" = "Mehrere passende Objektive; bitte manuell auswählen";
-"有效期至" = "Gültig bis";
 "有文件超出相机导入上限，请调整起点或格式。" = "Einige Dateien überschreiten das Importlimit. Ändern Sie die Startzeit oder das Format.";
 "有未提交调整。" = "Es gibt unbestätigte Anpassungen.";
 "未包含几何与镜头。" = "Geometrie und Objektiv sind nicht enthalten.";
@@ -891,6 +892,7 @@
 "查看调整前" = "Vorher anzeigen";
 "查看调整范围" = "Anpassungsumfang anzeigen";
 "标准" = "Standard";
+"标准中性直扫" = "Neutraler Direktscan";
 "标准显影" = "Standardentwicklung";
 "标准灵敏度" = "Standardempfindlichkeit";
 "核对 DNG 文件" = "DNG-Dateien prüfen";
@@ -952,8 +954,6 @@
 "此外观已不在外观库中。" = "Dieser Look ist nicht mehr in der Look-Bibliothek enthalten.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Dieser Look kann nicht gelesen werden. Er ist möglicherweise beschädigt oder stammt aus einer inkompatiblen Version.";
 "此快照已损坏并被隔离，无法应用。" = "Dieser Schnappschuss ist beschädigt und isoliert und kann nicht angewendet werden.";
-"此授权码不支持当前主版本。" = "Dieser Lizenzschlüssel deckt die aktuelle Hauptversion nicht ab.";
-"此授权码已过期。" = "Dieser Lizenzschlüssel ist abgelaufen.";
 "此操作只恢复%@组内的调整，其他分组保持不变。" = "Nur Anpassungen in der Gruppe „%@“ werden zurückgesetzt. Andere Gruppen bleiben unverändert.";
 "此操作已过期，请重新操作。" = "Dieser Vorgang ist nicht mehr aktuell. Starten Sie ihn erneut.";
 "此照片或构建尚不能使用 AI 降噪。" = "KI-Entrauschen ist für dieses Foto oder Build nicht verfügbar.";
@@ -977,7 +977,6 @@
 "水平位置" = "Horizontale Position";
 "水平翻转" = "Horizontal spiegeln";
 "水平透视" = "Horizontale Perspektive";
-"永久离线授权" = "Dauerhafte Offline-Lizenz";
 "污点修复" = "Bereichsreparatur";
 "污点修复数量已达上限。" = "Maximale Anzahl an Bereichsreparaturen erreicht.";
 "没有与此照片类型匹配的候选，请更换照片或检查高级设置。" = "Keine Kandidaten passen zu diesem Fototyp. Wählen Sie ein anderes Foto oder prüfen Sie die erweiterten Einstellungen.";
@@ -1111,21 +1110,21 @@
 "相机配置文件的色调曲线无效。" = "Die Tonwertkurve des Kameraprofils ist ungültig.";
 "相机配置文件过大（上限 128 MB）。" = "Das Kameraprofil ist zu groß (maximal 128 MB).";
 "省略自动黑位" = "Automatische Schwarzwertkorrektur auslassen";
+"矢量示波器" = "Vektorskop";
 "确定" = "OK";
 "确认兼容导入" = "Mit diesen Einstellungen importieren";
 "确认并冻结任务" = "Bestätigen und Aufgabe festschreiben";
 "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。" = "Exportierte Kamera-Originale bereinigen? Danach lassen sich diese Originale nicht mehr in der App öffnen. Exportierte Fotos bleiben erhalten.";
 "离开前应用更改？" = "Änderungen vor dem Verlassen anwenden?";
-"离线激活" = "Offline aktivieren";
 "移除" = "Entfernen";
 "移除 %@" = "%@ entfernen";
 "移除“%@”？" = "„%@“ entfernen?";
 "移除外观…" = "Look entfernen…";
-"移除当前授权" = "Lizenz entfernen";
 "空气清透 · 少女淡蓝" = "Luftige Klarheit · zartes Blau";
 "童话油画 · 梦幻微光" = "Märchenhaftes Ölgemälde · verträumtes Leuchten";
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Ölgemälde wie ein Märchenbilderbuch, tiefe ruhige Schatten, umhüllendes Warmgold und diffuses Leuchten";
 "端点固定" = "Endpunkte sind fest";
+"第三方开源声明" = "Hinweise zu Drittanbietern";
 "等待导出" = "Warten auf Export";
 "等待相机保存" = "Warten, bis die Kamera speichert";
 "等效焦距：%.0fmm（手动）" = "35-mm-Brennweite: %.0fmm (Manuell)";
@@ -1145,10 +1144,13 @@
 "紫边数量" = "Violetter Farbsaum";
 "紫边色相" = "Farbton Violettsaum";
 "红" = "Rot";
+"红光 670nm" = "Rot 670 nm";
+"红光波长" = "Rot-Wellenlänge";
 "红原色" = "Rot-Primärfarbe";
 "红原色色相" = "Rot-Primärfarbton";
 "红原色饱和度" = "Rot-Primärsättigung";
 "红色" = "Rottöne";
+"约 ~%@" = "Ca. ~%@";
 "纯预览" = "Vorschau";
 "纹理" = "Struktur";
 "纽约电影 · 戏剧光影" = "New Yorker Filmlook · dramatisches Licht";
@@ -1166,6 +1168,7 @@
 "继续未完成的 %@ 张" = "Ausstehende Fotos fortsetzen (%@)";
 "继续编辑" = "Weiter bearbeiten";
 "绿" = "Grün";
+"绿光波长" = "Grün-Wellenlänge";
 "绿原色" = "Grün-Primärfarbe";
 "绿原色色相" = "Grün-Primärfarbton";
 "绿原色饱和度" = "Grün-Primärsättigung";
@@ -1193,8 +1196,9 @@
 "胶片模拟" = "Filmsimulation";
 "自动" = "Automatisch";
 "自动 HDR" = "Automatisches HDR";
-"自动匹配" = "Automatische Zuordnung";
+"自动匹配" = "Automatisch";
 "自动源" = "Automatische Quelle";
+"自动白平衡直扫" = "Auto-WB-Direktscan";
 "自动蒙版" = "Automatisch maskieren";
 "自动裁切" = "Automatischer Zuschnitt";
 "自动裁边" = "Automatisch beschneiden";
@@ -1231,6 +1235,7 @@
 "蒙版名称" = "Maskenname";
 "蒙版强度" = "Maskenstärke";
 "蓝" = "Blau";
+"蓝光波长" = "Blau-Wellenlänge";
 "蓝原色" = "Blau-Primärfarbe";
 "蓝原色色相" = "Blau-Primärfarbton";
 "蓝原色饱和度" = "Blau-Primärsättigung";
@@ -1321,6 +1326,7 @@
 "调整记录暂不可用，请稍后重试。" = "Die Anpassungsdaten sind vorübergehend nicht verfügbar. Versuchen Sie es später erneut.";
 "调整轴" = "Anpassungsachse";
 "调色快照" = "Bearbeitungsschnappschüsse";
+"负片扫描" = "Negativ-Scan";
 "负片非对称" = "Negativ asymmetrisch";
 "赛博朋克 · 极致反差" = "Cyberpunk · extremer Kontrast";
 "跟随系统" = "Systemsprache verwenden";
@@ -1332,14 +1338,13 @@
 "输入 Wi-Fi 名称与密码" = "WLAN-Name & Passwort eingeben";
 "输入参考" = "Eingangsreferenz";
 "输入坐标" = "Eingabe";
-"输入离线授权码" = "Offline-Lizenzschlüssel eingeben";
-"输入离线授权码…" = "Offline-Lizenzschlüssel eingeben…";
 "输入范围" = "Eingangsbereich";
 "输入调整" = "Eingangsanpassung";
 "输入颜色" = "Eingangsfarbraum";
 "输出" = "Ausgabe";
 "输出参考" = "Ausgangsreferenz";
 "输出坐标" = "Ausgabe";
+"输出模式" = "Ausgabemodus";
 "输出范围" = "Ausgangsbereich";
 "输出锐化" = "Ausgabeschärfung";
 "输出颜色" = "Ausgangsfarbraum";
@@ -1469,12 +1474,15 @@
 "隐私设置" = "Datenschutzeinstellungen";
 "隐藏密码" = "Passwort ausblenden";
 "隐藏照片信息" = "Fotoinformationen ausblenden";
-"需要 RawLab Analog Pro 授权" = "RawLab Analog Pro-Lizenz erforderlich";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "Für das Scannen des Kamera-QR-Codes ist die Kameraberechtigung erforderlich. Erlauben Sie den Kamerazugriff oder verbinden Sie sich unten manuell per WLAN.";
 "霓虹都市 · 冷青粉紫" = "Neonstadt · kühles Cyan und Pinkviolett";
 "青" = "Cyan";
 "青色" = "Cyantöne";
 "青色 (C)" = "Cyan (C)";
+"青色 +0.50（关自动白平衡）" = "Cyan +0,50 (Auto-WB Aus)";
+"青色 +0.50（开自动白平衡）" = "Cyan +0,50 (Auto-WB Ein)";
+"青色滤色" = "Cyan-Filter";
+"预估总计 ~%@" = "Geschätzt gesamt ~%@";
 "预览" = "Vorschau";
 "预览不可用" = "Vorschau nicht verfügbar";
 "预览不能用于导出，请从原始照片重新生成。" = "Eine Vorschau kann nicht exportiert werden. Rendern Sie erneut aus dem Originalfoto.";
@@ -1526,6 +1534,7 @@
 "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应" = "Sanftes Dämmerlicht, warmgoldene Lichter und weiche blau-cyane Schatten, kontrastarme Ölgemälde-Porträts mit benachbarten Farbtönen";
 "黄色" = "Gelbtöne";
 "黄色 (Y)" = "Gelb (Y)";
+"黄色滤色" = "Gelb-Filter";
 "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓" = "Hochwertiger Look zur goldenen Stunde, leuchtende Motive bei hohem Kontrast, tiefe Schatten und goldenes Haar-Kantenlicht";
 "黑场" = "Schwarzpunkt";
 "黑白" = "Schwarzweiß";
@@ -1538,4 +1547,5 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Standard: %@; Bereich: %@ bis %@; Schrittweite: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Standardmäßig deaktiviert. Aktivieren Sie diese Option zur Fehlerreproduktion und speichern Sie das Diagnosepaket anschließend auf dem Gerät oder laden Sie es hoch.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.";
+"默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "Standortdaten (GPS) sowie Kamera-/Objektiv-Seriennummern und Besitzerdaten werden standardmäßig zum Schutz der Privatsphäre entfernt.";
 "默认降噪设置" = "Standard-Rauschreduzierung";

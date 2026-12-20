@@ -1,4 +1,4 @@
-#include "ai/dualdn_bridge.h"
+#include "backends/ai/dualdn_bridge.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -21,7 +21,6 @@ int main() {
         for (auto& value : changed.values) value += .03f;
         auto correction = rgbCameraCorrection(raw, noisy, skip, changed, wb, identity);
         require(std::any_of(correction.values.begin(), correction.values.end(), [](float x) { return x != 0; }), "RGB residual discarded");
-        // 一个传感器红色样点经 WB 超白；保护邻域严格为零，不影响远处。
         raw.values[16 * 32 + 16] = .6f;
         auto protectedResult = rgbCameraCorrection(raw, noisy, skip, changed, wb, identity);
         for (int c = 0; c < 3; ++c) for (int y = 8; y <= 24; ++y) for (int x = 8; x <= 24; ++x)
@@ -53,8 +52,6 @@ int main() {
         catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "unequal green WB accepted by three-channel bridge");
 
-        // Regression test: vHGW O(1) dilation matches exact brute-force 2D radius=8 max-filter
-        // across boundary-sensitive dimensions {1, 2, 7, 17, 32, 65, 130} (remainder/single-block/multi-block).
         for (int h : {1, 2, 7, 17, 32, 65}) {
             for (int w : {1, 2, 7, 17, 32, 65, 130}) {
                 const size_t plane = size_t(h) * w;
@@ -62,10 +59,9 @@ int main() {
                 Tensor origNoisy{w, h, 1, std::vector<float>(plane, 0.1f)};
                 Tensor baseSkip{w, h, 3, std::vector<float>(plane * 3, 0.3f)};
                 Tensor res{w, h, 3, std::vector<float>(plane * 3, 0.35f)};
-                // Place sparse spots >= 0.9f on clean and noisy mosaics covering corners & mid-span blocks.
-                denoised.values[0] = 0.6f; // (0,0) R*2.0 = 1.2 >= 1.0 (full clip protection)
-                if (w > 10 && h > 10) origNoisy.values[size_t(h / 2) * w + (w / 2)] = 0.92f; // in transition band [0.85..1.0+]
-                if (w > 20 && h > 20) denoised.values[size_t(h - 3) * w + (w - 4)] = 1.1f; // full clip regardless of Bayer phase
+                denoised.values[0] = 0.6f;
+                if (w > 10 && h > 10) origNoisy.values[size_t(h / 2) * w + (w / 2)] = 0.92f;
+                if (w > 20 && h > 20) denoised.values[size_t(h - 3) * w + (w - 4)] = 1.1f;
                 const auto actual = rgbCameraCorrection(denoised, origNoisy, baseSkip, res, wb, identity);
                 const float darkVal = res.values[0] - baseSkip.values[0];
                 const float darkLinear = inverseRec709(res.values[0]) - inverseRec709(baseSkip.values[0]);
@@ -102,7 +98,6 @@ int main() {
             }
         }
 
-        // Regression test: rgbCameraCorrectionScatter matches cropped rgbCameraCorrection and preserves halo border.
         {
             const int side = 24, halo = 4, core = side - 2 * halo;
             const size_t tilePlane = size_t(side) * side;
@@ -114,7 +109,7 @@ int main() {
                 dm.values[i] += 0.0005f * float(i % 19);
                 rs.values[i] += 0.01f * float(i % 7);
             }
-            dm.values[10 * side + 11] = 0.65f; // highlight inside core that dilates within/near core
+            dm.values[10 * side + 11] = 0.65f;
             const Matrix cal{{{0.85f, 0.1f, 0.05f}, {0.05f, 0.9f, 0.05f}, {0.02f, 0.08f, 0.9f}}};
             const auto expected = rgbCameraCorrection(dm, nm, sk, rs, wb, cal);
 

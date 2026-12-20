@@ -60,7 +60,6 @@ class BundledLooksTests(unittest.TestCase):
         self.assertFalse((folder / "adaptation-report.json").exists())
         self.assertFalse((folder / "REDISTRIBUTION_BLOCKED.md").exists())
 
-        # 23 clean-room Kodak looks have GPL-3.0-only provenance and discretization reports.
         cleanroom = json.loads((ROOT / "docs/luts/cleanroom-kodak-report.json").read_text())
         self.assertEqual(len(cleanroom), 23)
         catalog_by_id = {entry["id"]: entry for entry in catalog}

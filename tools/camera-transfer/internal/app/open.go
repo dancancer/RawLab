@@ -23,7 +23,6 @@ func OpenMac(ctx context.Context, application, path string) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("source path must be absolute")
 	}
-	// No shell and no --args: this is a system file-open event, not a command line.
 	if err := exec.CommandContext(ctx, "/usr/bin/open", "-a", application, path).Run(); err != nil {
 		return errors.New("LaunchServices did not accept the open request")
 	}

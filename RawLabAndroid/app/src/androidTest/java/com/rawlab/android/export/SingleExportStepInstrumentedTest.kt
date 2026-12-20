@@ -43,13 +43,15 @@ class SingleExportStepInstrumentedTest {
 
             compose.onNodeWithContentDescription(activity.getString(R.string.export)).assertIsEnabled().performClick()
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithTag("export-format-JPEG").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithTag("export-format").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(Operation.PICK_EXPORT, model.state.value.operation)
             assertEquals(SingleExportStep.OPTIONS, model.state.value.exportStep)
             assertTrue(model.state.value.exportOptionsVisible)
 
-            compose.onNodeWithTag("export-format-PNG").performScrollTo().performClick().assertIsSelected()
+            compose.onNodeWithTag("export-format").performScrollTo().performClick()
+            compose.onNodeWithTag("export-format-PNG").performClick()
+            compose.onNodeWithTag("export-format").assert(hasText(activity.getString(R.string.png)))
 
             compose.activityRule.scenario.recreate()
             compose.activityRule.scenario.onActivity {
@@ -59,12 +61,12 @@ class SingleExportStepInstrumentedTest {
             assertEquals(Operation.PICK_EXPORT, model.state.value.operation)
             assertEquals(SingleExportStep.OPTIONS, model.state.value.exportStep)
             assertTrue(model.state.value.exportOptionsVisible)
-            compose.onNodeWithTag("export-format-JPEG").assertIsDisplayed()
-            compose.onNodeWithTag("export-format-PNG").assertIsSelected()
+            compose.onNodeWithTag("export-format").assertIsDisplayed()
+            compose.onNodeWithTag("export-format").assert(hasText(activity.getString(R.string.png)))
 
             compose.runOnUiThread { model.beginExportDestinationPick() }
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithTag("export-format-JPEG").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithTag("export-format").fetchSemanticsNodes().isEmpty()
             }
             assertEquals(Operation.PICK_EXPORT, model.state.value.operation)
             assertEquals(SingleExportStep.PICKING_DESTINATION, model.state.value.exportStep)
@@ -78,22 +80,22 @@ class SingleExportStepInstrumentedTest {
             assertEquals(Operation.PICK_EXPORT, model.state.value.operation)
             assertEquals(SingleExportStep.PICKING_DESTINATION, model.state.value.exportStep)
             assertFalse(model.state.value.exportOptionsVisible)
-            compose.onNodeWithTag("export-format-JPEG").assertDoesNotExist()
+            compose.onNodeWithTag("export-format").assertDoesNotExist()
 
             compose.runOnUiThread { model.returnToExportOptions() }
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithTag("export-format-JPEG").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithTag("export-format").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(Operation.PICK_EXPORT, model.state.value.operation)
             assertEquals(SingleExportStep.OPTIONS, model.state.value.exportStep)
             assertTrue(model.state.value.exportOptionsVisible)
-            compose.onNodeWithTag("export-format-PNG").assertIsSelected()
+            compose.onNodeWithTag("export-format").assert(hasText(activity.getString(R.string.png)))
 
             compose.onNodeWithText(activity.getString(R.string.cancel)).performClick()
             compose.waitUntil(10_000) { model.state.value.operation == Operation.NONE }
             assertEquals(SingleExportStep.NONE, model.state.value.exportStep)
             assertFalse(model.state.value.exportOptionsVisible)
-            compose.onNodeWithTag("export-format-JPEG").assertDoesNotExist()
+            compose.onNodeWithTag("export-format").assertDoesNotExist()
         } finally {
             EditStore(File(activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
             source.delete()

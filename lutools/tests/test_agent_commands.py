@@ -1,4 +1,3 @@
-"""Agent CLI contract tests; all outputs live in a temporary directory."""
 import argparse
 import errno
 import hashlib
@@ -19,11 +18,14 @@ ERROR_CODES = {
     "invalid_argument", "invalid_recipe", "io_error", "processing_error",
     "unsupported", "out_of_memory", "output_io_error",
     "cancelled", "ai_not_ready", "license_required",
+    "user_revoked", "permission_denied", "window_not_found", "ambiguous_window",
+    "jump_confirmation_required", "user_declined_jump", "busy",
+    "invalid_params", "method_not_found",
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
     "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-    "save_preset", "sync_photo_edit",
+    "save_preset", "sync_photo_edit", "takeover",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
 
@@ -72,7 +74,6 @@ class AgentCommands(unittest.TestCase):
         self.assertFalse((self.root / "out.jpg").exists())
 
     def envelope(self, process, command=None, error=None):
-        # json.loads rejects banners, LibRaw progress and a second JSON object.
         try:
             value = json.loads(process.stdout)
         except json.JSONDecodeError as failure:
@@ -126,7 +127,7 @@ class AgentCommands(unittest.TestCase):
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
-                "save_preset", "sync_photo_edit",
+                "save_preset", "sync_photo_edit", "takeover",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],
             "input_types": (["raw", "raster"] if sys.platform in ("darwin", "win32") else ["raw"])+(["hdr_raster"] if hdr else [])+(["proraw"] if proraw else []),
@@ -176,6 +177,13 @@ class AgentCommands(unittest.TestCase):
                     "recipe_min_version": 25, "processing_version": 4,
                     "sources": ["dcp_file", "dng_embedded"],
                     "options": ["hue_sat_map", "look_table", "tone_curve"]})
+                v25_caps = result["result"]["v25_capabilities"]
+                self.assertEqual(v25_caps["recipe_schema_version"], 25)
+                self.assertEqual(v25_caps["ipc_protocol_version"], 1)
+                self.assertEqual(v25_caps["total_parameters"], 120)
+                self.assertEqual(v25_caps["transferable_parameters"], 117)
+                self.assertEqual(v25_caps["local_only_parameters"], 3)
+                self.assertTrue(v25_caps["takeover"]["supported"])
                 features = result["result"]["optional_features"]
                 self.assertEqual(result["result"]["tone_controls"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
@@ -201,7 +209,7 @@ class AgentCommands(unittest.TestCase):
                     "gpu_force": expected_gpu_force, "preview": "complete_source",
                 })
                 if sys.platform in ("darwin", "win32"):
-                    self.assertEqual(result["result"]["raster_input"]["max_pixels"], 128_000_000)
+                    self.assertEqual(result["result"]["raster_input"]["max_pixels"], 200_000_000)
                     self.assertEqual(result["result"]["raster_input"]["bits_per_component"], [8, 16])
                     self.assertEqual(result["result"]["raster_input"]["tiff_bits_per_component"], [8, 16])
                     self.assertEqual(result["result"]["raster_input"]["white_balance_modes"], ["none", "relative"])
@@ -235,7 +243,6 @@ class AgentCommands(unittest.TestCase):
         bits = len(payload)
         payload.extend(struct.pack("<3H", 8, 8, 8))
         thumbnail_ifd = len(payload)
-        # IFD0 模拟 4x3 RGB 缩略图，原有 32x24 RAW 目录及像素仍通过 SubIFDs 可达。
         tags = {
             256: (4, 1, 4), 257: (4, 1, 3), 258: (3, 3, bits),
             259: (3, 1, 1), 262: (3, 1, 2), 273: (4, 1, pixels),
@@ -295,13 +302,28 @@ class AgentCommands(unittest.TestCase):
         self.write_recipe()
         self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")
         data = (self.root / "source.jpg").read_bytes()
-        for name in ("source.jfif", "source.jpe", "source"):
+        for name in ("source.jfif", "source.jpe", "source", "transcoded.DNG"):
             with self.subTest(name=name):
                 alias = self.root / name
                 alias.write_bytes(data)
                 result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
                 self.assertEqual(result["input_type"], "raster")
                 self.assertGreater(result["identified_size"]["width"], 0)
+                if name == "transcoded.DNG":
+                    analyzed = self.envelope(self.run_cli("--input", alias, "--analyze", "--json"), "analyze")["result"]
+                    self.assertGreater(analyzed["dimensions"]["width"], 0)
+
+    def test_info_and_analyze_recognize_extensionless_dng_as_raw(self):
+        source = pathlib.Path(__file__).parent / "fixtures/linear-uncompressed.dng"
+        alias = self.root / "10009876"
+        alias.write_bytes(source.read_bytes())
+        result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
+        self.assertNotEqual(result.get("input_type"), "raster")
+        self.assertEqual(result["camera"], {"make": "RawLab", "model": "Synthetic"})
+        self.assertEqual(result["identified_size"], {"width": 32, "height": 24, "orientation": 6})
+        analyzed = self.envelope(self.run_cli("--input", alias, "--analyze", "--json"), "analyze")["result"]
+        self.assertEqual(analyzed["dimensions"]["width"], 24)
+        self.assertEqual(analyzed["dimensions"]["height"], 32)
 
     def test_info_recognizes_gain_map_content_without_known_extension(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
@@ -325,16 +347,10 @@ class AgentCommands(unittest.TestCase):
                 self.assertEqual(result["input_type"], "hdr_raster")
 
     def test_hdr_print_transfer_is_accepted_by_save_preset_for_every_processing_version(self):
-        # The CLI builds HDR transfers from the store's own per-version field table, so what it
-        # prints for any hdr_processing_version must be a preset the store accepts unchanged.
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         if 19 not in capabilities["recipe_versions"]:
             self.skipTest("CLI runtime has no HDR v19 capability")
         schemas = {1: 6, 2: 8, 3: 9, 4: 10, 5: 11, 6: 12, 7: 14, 8: 15, 9: 16, 10: 19}
-        # Sample fields keyed by the processing version that introduces them (v8 and v10 add no
-        # transfer field). A field missing from the core table would drop silently from the
-        # printed transfer, so presence at and absence below each version are checked as well as
-        # store acceptance.
         introduced = {
             1: {"light.exposure", "hdr.relative_tint", "geometry.quarter_turns"},
             2: {"tone.black_point", "light.curve"},
@@ -387,7 +403,6 @@ class AgentCommands(unittest.TestCase):
                             self.assertLessEqual(fields, keys, f"v{version} fields missing at v{hdr_version}")
                         else:
                             self.assertFalse(fields & keys, f"v{version} fields present at v{hdr_version}")
-                    # Camera development is an input-type rule the CLI keeps: RAW sources only.
                     self.assertEqual("hdr.camera_development" in transfer["values"], input_type == "raw")
                     request = self.root / f"preset-{hdr_version}-{input_type}.json"
                     request.write_text(json.dumps({
@@ -402,8 +417,6 @@ class AgentCommands(unittest.TestCase):
                     self.assertEqual(saved["result"]["action"], "created")
 
     def test_print_transfer_carries_processing_version_4_and_refuses_5(self):
-        # Clients create processing v4 since WP1c, so transfers carry 1-4 through the same C ABI entry.
-        # A v5 recipe never reaches the transfer: the recipe itself is refused.
         self.document = {
             "schema_version": 23,
             "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
@@ -437,7 +450,6 @@ class AgentCommands(unittest.TestCase):
             "output": {"path": "hdr.jpg", "format": "hdr_jpeg", "base_color": "srgb"},
         }
         self.write_recipe()
-        # 外部调用方（MCP）按错误码区分参数错误与处理失败；超出 1..65535 的长边必须是参数错误。
         for mode in (("--preview", self.root / "preview.png"), ("--analyze",)):
             with self.subTest(mode=mode[0]):
                 error = self.envelope(self.run_cli("--recipe", self.recipe, *mode, "--long-edge", "70000", "--json"),
@@ -543,7 +555,6 @@ class AgentCommands(unittest.TestCase):
     def use_raw_fixture(self):
         if RAW is None:
             self.skipTest("real RAW fixture not provided")
-        # A symlink exercises recipe-relative input without copying or modifying RAWs.
         self.create_link(self.root / "photo.DNG", RAW, "symlink")
         self.document["input"]["path"] = "photo.DNG"
         self.document["output"]["size"] = {"mode": "limit_long_edge", "long_edge": 64}
@@ -577,7 +588,6 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(list(target.iterdir()), [])
 
     def test_sources_are_protected_through_output_aliases(self):
-        # The look guard originates in core-owner commit 4f95bceb.
         sources = {"recipe": self.recipe, "input": self.root / "source.DNG", "look": self.root / "look.cube"}
         sources["input"].write_bytes(b"read only input")
         sources["look"].write_bytes(b"read only look")
@@ -624,13 +634,11 @@ class AgentCommands(unittest.TestCase):
             }),
             encoding="utf-8",
         )
-        # 1. --save-preset --json
         saved_env = self.envelope(self.run_cli("--save-preset", "--request", preset_req, "--json"), "save_preset")
         self.assertEqual(saved_env["result"]["action"], "created")
         self.assertEqual(saved_env["result"]["name"], "CLI Look")
         self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
 
-        # 2. Direct invocation without --json emits protocol_version=1 JSON
         preset_req2 = self.root / "preset_req2.json"
         preset_req2.write_text(
             json.dumps({
@@ -646,17 +654,14 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(direct_json["protocol_version"], 1)
         self.assertEqual(direct_json["action"], "created")
 
-        # 3. Missing --request exits 2 (invalid_argument)
         bad_arg = self.run_cli("--save-preset", "--json")
         self.assertEqual(bad_arg.returncode, 2)
         self.envelope(bad_arg, "save_preset", "invalid_argument")
 
-        # 4. Missing request file exits 3 (io_error)
         missing_req = self.run_cli("--save-preset", "--request", self.root / "missing.json", "--json")
         self.assertEqual(missing_req.returncode, 3)
         self.envelope(missing_req, "save_preset", "io_error")
 
-        # 5. --sync-photo-edit on desktop OS or unsupported (4) on non-desktop
         photo = self.root / "sample.jpg"
         photo.write_bytes(b"fake-jpg")
         sync_req = self.root / "sync_req.json"
@@ -694,7 +699,6 @@ class AgentCommands(unittest.TestCase):
             "variance": -28.0, "range": 50.0, "hue_range": 45.0, "sat_range": 50.0, "lum_range": 50.0, "enabled": True,
         }]
 
-        # 1. v20 raster recipe with defringe & all 29 v0.14.0 fields round-trips --print-transfer -> --save-preset
         photo_link = self.root / "input.dng"
         photo_link.write_bytes(dng_src.read_bytes())
         v20_recipe = self.root / "recipe_v20.json"
@@ -754,7 +758,6 @@ class AgentCommands(unittest.TestCase):
         saved_vals = json.loads((data_dir / "Presets" / "presets.json").read_text(encoding="utf-8"))["presets"][0]["payload"]["values"]
         self.assertEqual(saved_vals["color.point_color"]["swatches"][0]["variance"], vals["color.point_color"]["swatches"][0]["variance"])
 
-        # 2. --sync-photo-edit round-trip + explicit null reset + orthogonal preservation
         photo = self.root / "sample_v20.dng"
         photo.write_bytes(dng_src.read_bytes())
         sync_req = self.root / "v20_sync.json"
@@ -895,7 +898,6 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(saved_vals["looks.optical_diffusion"], diff_obj)
         self.assertEqual(saved_vals["looks.film_emulsion"], film_obj)
 
-        # A v21 recipe omitting Analog blocks emits explicit null transfer values.
         v21_empty = self.root / "v21_empty.json"
         v21_empty.write_text(json.dumps({
             "schema_version": 21,
@@ -1048,7 +1050,6 @@ class AgentCommands(unittest.TestCase):
         }
         v22_recipe.write_text(json.dumps(v22_doc), encoding="utf-8")
 
-        # 1. --print-recipe & deterministic --preview / --export
         validated = self.envelope(self.run_cli("--recipe", v22_recipe, "--print-recipe", "--json"), "validate_recipe")["result"]
         self.assertEqual(validated["schema_version"], 22)
         self.assertEqual(len(validated["edits"]["local_masks"]["layers"][0]["components"]), 6)
@@ -1066,14 +1067,12 @@ class AgentCommands(unittest.TestCase):
         self.envelope(self.run_cli("--recipe", v22_recipe, "--json"), "export")
         self.assertEqual((self.root / "v22_export_1.png").read_bytes(), (self.root / "v22_export_2.png").read_bytes())
 
-        # 2. --print-transfer emits top-level local_masks & spot_heal while keeping values spec-compatible
         pt = self.envelope(self.run_cli("--recipe", v22_recipe, "--print-transfer", "--json"), "print_transfer")["result"]
         self.assertIn("local_masks", pt)
         self.assertIn("spot_heal", pt)
         self.assertEqual(len(pt["local_masks"]["layers"][0]["components"]), 6)
         self.assertEqual(len(pt["spot_heal"]["items"]), 2)
 
-        # 3. Bounds & HDR incompatibility rejections
         over_layers = json.loads(json.dumps(v22_doc))
         over_layers["edits"]["local_masks"]["layers"] = [
             {"id": f"l{i}", "enabled": True, "components": [], "adjustments": {"exposure_ev": 0.1}}
@@ -1106,7 +1105,6 @@ class AgentCommands(unittest.TestCase):
             hdr_bad_path.write_text(json.dumps(hdr_bad), encoding="utf-8")
             self.envelope(self.run_cli("--recipe", hdr_bad_path, "--print-recipe", "--json"), "validate_recipe", "invalid_recipe")
 
-        # 4. --sync-photo-edit round-trip + explicit null reset
         if sys.platform in ("darwin", "win32"):
             data_dir = self.root / "gui-v22"
             sync_req = self.root / "v22_sync.json"
@@ -1237,7 +1235,6 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return json.loads(proc.stdout)
 
-        # 1. Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped) & HDR snapshot with same name
         sdr_created = run_snap("--snapshots-create", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1287,7 +1284,6 @@ class AgentCommands(unittest.TestCase):
         self.assertNotEqual(hdr_id, sdr_id)
         self.assertEqual(hdr_created["rendition"], "hdr")
 
-        # Duplicate active name in same (photo_key, rendition) -> invalid_argument (status 1)
         dup_err = run_snap("--snapshots-create", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1298,7 +1294,6 @@ class AgentCommands(unittest.TestCase):
         }, expect_error="invalid_argument")
         self.assertEqual(dup_err["error"]["status"], 1)
 
-        # 2. List SDR, HDR, and all renditions
         listed_sdr = run_snap("--snapshots-list", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1318,7 +1313,6 @@ class AgentCommands(unittest.TestCase):
         self.assertIsNone(listed_all["rendition"])
         self.assertEqual({s["snapshot_id"] for s in listed_all["snapshots"]}, {sdr_id, hdr_id})
 
-        # 3. Get existing & missing UUID
         got = run_snap("--snapshots-get", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1335,7 +1329,6 @@ class AgentCommands(unittest.TestCase):
         self.assertFalse(not_found["found"])
         self.assertIsNone(not_found["snapshot"])
 
-        # 4. Rename SDR snapshot (direct output without --json also adheres to protocol_version=1)
         renamed = run_snap("--snapshots-rename", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1345,7 +1338,6 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(renamed["protocol_version"], 1)
         self.assertEqual(renamed["name"], "Cool  Film")
 
-        # 5. Delete SDR snapshot & verify HDR untouched
         deleted = run_snap("--snapshots-delete", {
             "data_dir": str(data_dir),
             "platform": "macos",
@@ -1362,7 +1354,6 @@ class AgentCommands(unittest.TestCase):
         })["result"]
         self.assertEqual([s["snapshot_id"] for s in listed_hdr_after["snapshots"]], [hdr_id])
 
-        # 6. CLI error handling: missing --request & missing file & combined store commands
         bad_arg = self.run_cli("--snapshots-list", "--json")
         self.assertEqual(bad_arg.returncode, 1)
         self.envelope(bad_arg, "snapshots_list", "invalid_argument")
@@ -1375,7 +1366,6 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(combo.returncode, 1)
         self.envelope(combo, error="invalid_argument")
 
-        # 7. Strict JSON parser rejects duplicate keys at nested depth, NaN/Inf, and NUL bytes
         for raw_bad in (
             '{"data_dir":' + json.dumps(str(data_dir))
             + ',"photo_key":' + json.dumps(photo_key)
@@ -1424,14 +1414,12 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(saved["saved_preset"]["name"], "CLI Saved")
             self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
 
-            # Passing --output-look on a parametric-only XMP fails cleanly with canonical error code
             bad_look = self.run_cli("--import-xmp", xmp, "--output-look", root / "out.cube", "--json")
             self.assertNotEqual(bad_look.returncode, 0)
             bad_look_env = self.envelope(bad_look, "import_xmp", "unsupported")
             self.assertIn("[not_enhanced_profile]", bad_look_env["error"]["message"])
             self.assertFalse((root / "out.cube").exists())
 
-            # Malformed XML fails with canonical "invalid_argument" envelope code (subcode in message)
             malformed = root / "malformed.xmp"
             malformed.write_text("<x:xmpmeta><broken", encoding="utf-8")
             bad_xml = self.run_cli("--import-xmp", malformed, "--json")
@@ -1480,7 +1468,6 @@ class AgentCommands(unittest.TestCase):
                 self.assertTrue(out_path.is_file())
                 self.assertEqual(self._read_tiff_compression(out_path), expected_tag)
 
-            # Classic CLI flags --format tiff/tif and --tiff-compression deflate/lzw + usage help.
             help_res = self.run_cli("--help")
             self.assertIn(help_res.returncode, (0, 1))
             self.assertIn("--format", help_res.stdout)
@@ -1502,7 +1489,6 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(cli_def_res.returncode, 0, cli_def_res.stderr)
             self.assertEqual(self._read_tiff_compression(cli_def), 8)
 
-            # 4B wide-gamut export: valid wide color_spaces validate and export; DNG + non-sRGB fails.
             for wide_cs in ("display_p3", "adobe_rgb", "prophoto_rgb"):
                 self.document["output"]["format"] = "tiff"
                 self.document["output"]["color_space"] = wide_cs
@@ -1532,17 +1518,15 @@ class AgentCommands(unittest.TestCase):
 
     @staticmethod
     def _build_synthetic_dcp(camera_model: str, profile_name: str) -> bytes:
-        # Minimal valid little-endian DCP (magic 0x4352): UniqueCameraModel (50708),
-        # ColorMatrix1 (50721), CalibrationIlluminant1 (50778), ProfileName (50936).
         cm1 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         cm1_bytes = b"".join(struct.pack("<ii", int(round(v * 10000)), 10000) for v in cm1)
         cam_bytes = camera_model.encode("utf-8") + b"\x00"
         name_bytes = profile_name.encode("utf-8") + b"\x00"
         entries = [
-            (50708, 2, len(cam_bytes), cam_bytes),      # UniqueCameraModel (ASCII)
-            (50721, 10, 9, cm1_bytes),                  # ColorMatrix1 (SRATIONAL x9)
-            (50778, 3, 1, struct.pack("<H", 21)),       # CalibrationIlluminant1 = D65 (SHORT)
-            (50936, 2, len(name_bytes), name_bytes),    # ProfileName (ASCII)
+            (50708, 2, len(cam_bytes), cam_bytes),
+            (50721, 10, 9, cm1_bytes),
+            (50778, 3, 1, struct.pack("<H", 21)),
+            (50936, 2, len(name_bytes), name_bytes),
         ]
         entries.sort(key=lambda item: item[0])
         header_size = 8
@@ -1566,7 +1550,6 @@ class AgentCommands(unittest.TestCase):
         fixture = pathlib.Path(__file__).resolve().parent / "fixtures" / "bayer-demosaic.dng"
         self.assertTrue(fixture.is_file(), f"Missing Bayer DNG fixture: {fixture}")
 
-        # Discover exact UniqueCameraModel from --list-dng-profiles on the fixture.
         listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
         self.assertIsInstance(listed["profiles"], list)
         self.assertGreaterEqual(len(listed["profiles"]), 1)
@@ -1585,7 +1568,6 @@ class AgentCommands(unittest.TestCase):
         dcp_bad = dcp_dir / "broken.dcp"
         dcp_bad.write_bytes(b"not a valid dcp")
 
-        # 1. --probe-input-profile standalone + with matching/mismatched RAW + malformed DCP
         probed = self.envelope(self.run_cli("--probe-input-profile", dcp_good, "--json"), "probe_input_profile")["result"]
         self.assertEqual(probed["error_code"], 0)
         self.assertEqual(probed["sha256"], dcp_good_sha)
@@ -1610,7 +1592,6 @@ class AgentCommands(unittest.TestCase):
         self.envelope(self.run_cli("--probe-input-profile", dcp_bad, "--json"),
                       "probe_input_profile", "unsupported")
 
-        # 2. --list-dng-profiles on DNG and non-DNG
         listed = self.envelope(self.run_cli("--list-dng-profiles", fixture, "--json"), "list_dng_profiles")["result"]
         self.assertIsInstance(listed["profiles"], list)
         self.assertGreaterEqual(len(listed["profiles"]), 1)
@@ -1622,7 +1603,6 @@ class AgentCommands(unittest.TestCase):
         )["result"]
         self.assertEqual(listed_non_dng["profiles"], [])
 
-        # 3. Schema v25 recipe validation, relative .dcp path resolution during export, and overwrite protection
         out_png = self.root / "v25_out.png"
         self.document = {
             "schema_version": 25,
@@ -1654,10 +1634,191 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(exported["format"], "png")
         self.assertTrue(out_png.is_file())
 
-        # Overwrite protection: output path cannot overwrite the referenced .dcp file
         self.document["output"]["path"] = "profiles/good.dcp"
         self.write_recipe()
         self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export", "invalid_argument")
+
+    def test_sync_photo_edit_provenance_and_auto_snapshot_flags(self):
+        if sys.platform not in ("darwin", "win32"):
+            return
+        data_dir = self.root / "prov-data"
+        photo = self.root / "prov.dng"
+        photo.write_bytes(pathlib.Path(__file__).parent.joinpath("fixtures/linear-uncompressed.dng").read_bytes())
+
+        req = self.root / "prov_req.json"
+        req.write_text(json.dumps({
+            "data_dir": str(data_dir),
+            "photo_path": str(photo),
+            "is_raster": False,
+            "adjustments": {"exposure": 0.45},
+        }), encoding="utf-8")
+
+        res = self.envelope(
+            self.run_cli(
+                "--sync-photo-edit", "--request", req,
+                "--source-note", "CLI contrast lift",
+                "--source-timestamp-ms", "1765800001000",
+                "--snapshot-session-id", "cli-sess-1",
+                "--json",
+            ),
+            "sync_photo_edit",
+        )["result"]
+        self.assertEqual(res["source_kind"], "agent_cli")
+        self.assertEqual(res["source_note"], "CLI contrast lift")
+        self.assertEqual(res["source_timestamp_ms"], 1765800001000)
+        self.assertTrue(res["auto_snapshot_id"])
+
+        snaps = self.envelope(
+            self.run_cli(
+                "--snapshots-list", "--request",
+                self._write_temp_json("snap_list_prov.json", {
+                    "data_dir": str(data_dir),
+                    "photo_key": res["photo_path"],
+                }),
+                "--json",
+            ),
+            "snapshots_list",
+        )["result"]["snapshots"]
+        self.assertEqual(len(snaps), 1)
+        self.assertEqual(snaps[0]["snapshot_id"], res["auto_snapshot_id"])
+
+        req_conflict = self.root / "prov_conflict.json"
+        req_conflict.write_text(json.dumps({
+            "data_dir": str(data_dir),
+            "photo_path": str(photo),
+            "is_raster": False,
+            "source_kind": "agent_mcp",
+            "adjustments": {"exposure": 0.6},
+        }), encoding="utf-8")
+        self.envelope(
+            self.run_cli("--sync-photo-edit", "--request", req_conflict, "--source-kind", "agent_cli", "--json"),
+            "sync_photo_edit",
+            "invalid_argument",
+        )
+
+    def _write_temp_json(self, filename, obj):
+        p = self.root / filename
+        p.write_text(json.dumps(obj), encoding="utf-8")
+        return p
+
+    @unittest.skipUnless(os.name == "posix", "UDS takeover test runs on POSIX")
+    def test_takeover_uds_ipc_roundtrip_and_errors(self):
+        import socket
+        import threading
+
+        short_tmp = tempfile.TemporaryDirectory(prefix="rl-cli-", dir="/tmp")
+        self.addCleanup(short_tmp.cleanup)
+        ipc_dir = pathlib.Path(short_tmp.name) / "ipc"
+        ipc_dir.mkdir(mode=0o700)
+        os.chmod(ipc_dir, 0o700)
+
+        sock_path = ipc_dir / f"rawlab-agent-v1-{os.getpid()}-win-1.sock"
+        token = "a" * 40
+        received = []
+        mode = {"behavior": "ok"}
+
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(str(sock_path))
+        os.chmod(sock_path, 0o600)
+        srv.listen(8)
+        stop_evt = threading.Event()
+
+        def serve():
+            srv.settimeout(0.05)
+            while not stop_evt.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    raw = b""
+                    while not raw.endswith(b"\n"):
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        raw += chunk
+                    if not raw:
+                        continue
+                    req = json.loads(raw.decode("utf-8"))
+                    received.append(req)
+                    auth = (req.get("params") or {}).get("_auth", {}).get("token")
+                    if auth != token:
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32011, "message": "Bad token", "data": {"reason": "permission_denied"}}}
+                    elif mode["behavior"] == "user_revoked":
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32010, "message": "User clicked Stop", "data": {"reason": "user_revoked"}}}
+                    elif mode["behavior"] == "unsupported":
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32012, "message": "HDR unsupported", "data": {"reason": "unsupported"}}}
+                    else:
+                        resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"echo_method": req["method"], "window_id": "win-1", "applied": True}}
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        try:
+            disc_path = ipc_dir / "window-win-1.json"
+            disc_path.write_text(json.dumps({
+                "version": 1,
+                "pid": os.getpid(),
+                "endpoint": str(sock_path),
+                "token": token,
+                "window_id": "win-1",
+                "active_photo_path": "/tmp/a.ARW",
+                "started_at_ms": 1765800000000,
+            }), encoding="utf-8")
+            os.chmod(disc_path, 0o600)
+
+            stale_path = ipc_dir / "window-stale.json"
+            stale_path.write_text(json.dumps({
+                "version": 1,
+                "pid": 99999999,
+                "endpoint": str(ipc_dir / "rawlab-agent-v1-99999999-stale.sock"),
+                "token": token,
+                "window_id": "stale",
+                "active_photo_path": None,
+                "started_at_ms": 1765800000000,
+            }), encoding="utf-8")
+            os.chmod(stale_path, 0o600)
+
+            apply_req = self._write_temp_json("takeover_apply.json", {
+                "mode": "diff",
+                "units": "ui",
+                "changes": {"light.exposure": 0.5},
+            })
+            ok_env = self.envelope(
+                self.run_cli(
+                    "--takeover", "--method", "apply_edits",
+                    "--ipc-dir", str(ipc_dir),
+                    "--request", str(apply_req),
+                    "--source-note", "CLI takeover test",
+                    "--json",
+                ),
+                "takeover",
+            )
+            self.assertEqual(ok_env["result"]["echo_method"], "apply_edits")
+            self.assertFalse(stale_path.exists(), "Stale discovery file must be unlinked")
+            self.assertEqual(received[-1]["params"]["provenance"]["source_kind"], "agent_cli")
+            self.assertEqual(received[-1]["params"]["provenance"]["source_note"], "CLI takeover test")
+
+            mode["behavior"] = "user_revoked"
+            rev_env = self.envelope(
+                self.run_cli("--takeover", "--method", "get_state", "--window-id", "win-1", "--ipc-dir", str(ipc_dir), "--json"),
+                "takeover",
+                "user_revoked",
+            )
+            self.assertIsNone(rev_env["error"]["status"])
+
+            mode["behavior"] = "unsupported"
+            self.envelope(
+                self.run_cli("--takeover", "--method", "get_state", "--window-id", "win-1", "--ipc-dir", str(ipc_dir), "--json"),
+                "takeover",
+                "unsupported",
+            )
+        finally:
+            stop_evt.set()
+            th.join(timeout=2)
+            srv.close()
 
 
 if __name__ == "__main__":

@@ -464,6 +464,7 @@
     <string name="message_temperature">"色温"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"上次保存结果不确定，请先核对图库或输出目录。"</string>
     <string name="message_the_task_source_or_look_file_is">"任务使用的外观文件不可用，请重新创建任务。"</string>
+    <string name="message_tiff16_decode_limit">"16 位 TIFF 超过 3200 万像素解码上限。"</string>
     <string name="message_tint">"色调"</string>
     <string name="message_unable_to_read_batch_task">"无法读取上次批量任务：%1$s"</string>
     <string name="message_unable_to_read_file">"无法读取文件"</string>
@@ -589,6 +590,7 @@
     <string name="tether_unknown">"拍摄结果尚未确认。请检查相机，重新连接只恢复原件接收。"</string>
     <string name="tether_unsupported">"此相机或固件尚不支持联机拍摄。"</string>
     <string name="tether_waiting">"等待相机保存"</string>
+    <string name="third_party_notices">"第三方开源声明"</string>
     <string name="tiff">"16 位 TIFF"</string>
     <string name="tint">"色调"</string>
     <string name="tone_curve">"S 曲线"</string>

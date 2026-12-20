@@ -50,7 +50,6 @@ class XmpImportTest {
         assertTrue(payload.source.isRaw)
         assertEquals(0.75, payload[AdjustmentField.EXPOSURE]!!.number!!, 1e-6)
         assertEquals(1.25, payload[AdjustmentField.CONTRAST]!!.number!!, 1e-6)
-        // Adobe Highlights -80 (recover) -> RawLab protocol +0.8 (inverted sign).
         assertEquals(0.8, payload[AdjustmentField.HIGHLIGHTS]!!.number!!, 1e-6)
         assertEquals(0.4, payload[AdjustmentField.SHADOWS]!!.number!!, 1e-6)
         assertEquals("temperature", payload[AdjustmentField.WHITE_BALANCE_MODE]?.text)
@@ -58,12 +57,15 @@ class XmpImportTest {
         assertEquals(-12.0, payload[AdjustmentField.TINT]!!.number!!, 1e-6)
 
         assertTrue(result.report.hasRawOnlyWhiteBalance)
-        assertTrue(result.report.localizedWarnings.isNotEmpty())
+        assertTrue(result.report.warningItems.any { it.code == "raw_only_white_balance" })
+        assertEquals(
+            listOf(XmpWarningItem("raw_only_white_balance").localizedMessage()),
+            result.report.localizedWarnings,
+        )
         assertTrue(result.report.skippedItems.any { it.key == "crs:CameraProfile" && it.reason == "unsupported_adobe_camera_profile" })
         assertTrue(result.report.skippedItems.any { it.key == "crs:UnknownFutureTag" && it.reason == "unsupported_xmp_tag" })
         assertTrue(result.report.skippedItems.all { it.localizedReason().isNotBlank() })
 
-        // Positive Adobe Highlights +60 -> RawLab protocol -0.6.
         val positiveHighlights = wrapXmp(
             """
             crs:ProcessVersion="15.4"
@@ -94,7 +96,6 @@ class XmpImportTest {
         }
         assertTrue(err.error is XmpImportError.SecurityLimit)
         assertEquals("xml_doctype_rejected", (err.error as XmpImportError.SecurityLimit).code)
-        assertNull(XmpImportReport.extractDcTitle(xxe.toByteArray(Charsets.UTF_8)))
 
         val emptyErr = assertThrows(XmpImportException::class.java) {
             XmpImport.inspectBytes(ByteArray(0), "empty.xmp")
@@ -131,8 +132,69 @@ class XmpImportTest {
         """.trimIndent()
 
         val result = XmpImport.inspectBytes(xmp.toByteArray(Charsets.UTF_8), "stem-ignored.xmp")
+        assertEquals("Fallback Title", result.report.dcTitle)
         assertEquals("Fallback Title", result.dcTitle)
         assertEquals("Fallback Title", result.displayName)
+        assertEquals("Fallback Title", result.report.resolvedDisplayName(sourceName = "stem-ignored.xmp"))
+    }
+
+    @Test
+    fun warningLocalizationUsesStructuredCodesAndFallsBackGracefully() {
+        val cases = listOf(
+            "raw_only_white_balance" to
+                "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.",
+            "tone_curve_adjusted_approximate" to
+                "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+            "enhanced_profile_companion_parameters" to
+                "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.",
+        )
+        for ((code, expected) in cases) {
+            assertEquals(expected, XmpWarningItem(code, "ignored English detail").localizedMessage())
+        }
+        assertEquals("Fallback detail", XmpWarningItem("future_warning", "Fallback detail").localizedMessage())
+        assertEquals("future_warning", XmpWarningItem("future_warning", "").localizedMessage())
+
+        val decoded = XmpImportReport.decode(
+            """
+            {
+              "schema": "rawlab.xmp_import.v1",
+              "kind": "parametric_preset",
+              "kind_code": 2,
+              "dc_title": "Decoded DC Title",
+              "warnings": ["raw english fallback"],
+              "warning_items": [
+                {"code": "tone_curve_adjusted_approximate", "detail": "ignored"},
+                {"code": "future_warning", "detail": "Future fallback"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("Decoded DC Title", decoded.dcTitle)
+        assertEquals("Decoded DC Title", decoded.resolvedDisplayName(sourceName = "Stem.xmp"))
+        assertEquals(
+            listOf(
+                "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+                "Future fallback",
+            ),
+            decoded.localizedWarnings,
+        )
+
+        val legacy = XmpImportReport.decode(
+            """
+            {
+              "schema": "rawlab.xmp_import.v1",
+              "kind": "parametric_preset",
+              "kind_code": 2,
+              "warnings": ["RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"]
+            }
+            """.trimIndent(),
+        )
+        assertNull(legacy.dcTitle)
+        assertTrue(legacy.warningItems.isEmpty())
+        assertEquals(
+            listOf("RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"),
+            legacy.localizedWarnings,
+        )
     }
 
     @Test
@@ -186,7 +248,6 @@ class XmpImportTest {
         }
         val library = LookLibrary(libraryDir, approximateValidator)
 
-        // Existing guard for raw .cube files carrying #RawLabCompatibility: remains enforced.
         assertThrows(LUTColorContractException::class.java) {
             library.importLook(conversion.cubeData.inputStream(), "unconfirmed.cube")
         }
@@ -203,7 +264,6 @@ class XmpImportTest {
         assertEquals(8, reloaded.compatibilityMode)
         assertTrue(reloaded.appearanceUnverified)
 
-        // EditorState & LookBrowser preserve compatibilityMode=8 and appearanceUnverified.
         val loadedEntries = LookLibraryEntries.load(LookLibrary(libraryDir, approximateValidator))
         val editorState = com.rawlab.android.editor.EditorStateReducer.looksLoaded(
             com.rawlab.android.editor.EditorState(),
@@ -216,7 +276,6 @@ class XmpImportTest {
         assertEquals(listOf(imported.id), browsed.map { it.look.id })
         assertEquals(8, browsed.single().look.compatibilityMode)
 
-        // Zero-sidecar invariant: source .xmp and its directory remain untouched.
         assertEquals(listOf("film-chrome.xmp"), sourceDir.listFiles()!!.map { it.name })
         assertEquals(initialSha, sha256Hex(sourceFile.readBytes()))
         assertEquals(initialMtime, sourceFile.lastModified())
@@ -250,7 +309,6 @@ class XmpImportTest {
         assertEquals(0.5, reloaded.payload[AdjustmentField.HIGHLIGHTS]!!.number!!, 1e-6)
         assertEquals(15.0, reloaded.payload[AdjustmentField.CLARITY]!!.number!!, 1e-6)
 
-        // Zero-sidecar invariant.
         assertEquals(listOf("warm-portra.xmp"), sourceDir.listFiles()!!.map { it.name })
         assertEquals(initialSha, sha256Hex(sourceFile.readBytes()))
     }
@@ -281,9 +339,9 @@ class XmpImportTest {
 
     private fun buildIdentityRgbTableBytes(divisions: Int): ByteArray {
         val buf = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(1) // btt_RGBTable
-        buf.putInt(1) // version 1
-        buf.putInt(3) // 3D
+        buf.putInt(1)
+        buf.putInt(1)
+        buf.putInt(3)
         buf.putInt(divisions)
         val count = divisions * divisions * divisions
         for (i in 0 until count) {
@@ -291,9 +349,9 @@ class XmpImportTest {
             buf.putShort(0)
             buf.putShort(0)
         }
-        buf.putInt(0) // primaries_sRGB
-        buf.putInt(1) // gamma_sRGB
-        buf.putInt(0) // gamut
+        buf.putInt(0)
+        buf.putInt(1)
+        buf.putInt(0)
         buf.putDouble(0.0)
         buf.putDouble(2.0)
         buf.putInt(0)

@@ -1,4 +1,3 @@
-// 相机 JNI 两个编译单元（协议、对焦/实时取景）共用的字节序列化与 JNI 读写辅助函数。
 #pragma once
 
 #include <jni.h>
@@ -140,4 +139,4 @@ inline std::vector<uint16_t> readU16IntArray(JNIEnv* env, jintArray arr) {
     return out;
 }
 
-} // namespace rawlab_camera_jni
+}

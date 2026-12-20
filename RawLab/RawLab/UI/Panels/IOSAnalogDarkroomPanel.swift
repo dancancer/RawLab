@@ -7,30 +7,14 @@ struct IOSAnalogDarkroomPanel: View {
     @Binding var film: FilmEmulsionSettings
     let hasLegacyLook: Bool
     let exifFocal35mm: Double?
-    let licenseVersion: Int
     let onEditingChanged: (Bool) -> Void
-    let onOpenLicense: () -> Void
     let onReset: () -> Void
 
     @State private var showDiffusionAdvanced = false
     @State private var showFilmAdvanced = false
 
-    private var catalog: AnalogCatalog? { AnalogBridge.catalog() }
-    private var licenseStatus: AnalogLicenseStatus {
-        let _ = licenseVersion
-        return AnalogBridge.licenseStatus()
-    }
-    private var selectedStockItem: AnalogStockCatalogItem? {
-        catalog?.stockItem(named: film.stock)
-    }
-    private var requiresProForExport: Bool {
-        AnalogBridge.requiresProLicenseForExport(
-            diffusion: diffusion,
-            film: film,
-            catalog: catalog,
-            status: licenseStatus
-        )
-    }
+    var catalog: AnalogCatalog? { AnalogBridge.catalog() }
+    var selectedStockItem: AnalogStockCatalogItem? { catalog?.stockItem(named: film.stock) }
 
     var body: some View {
         ScrollView {
@@ -50,24 +34,6 @@ struct IOSAnalogDarkroomPanel: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Button(action: onOpenLicense) {
-                HStack(spacing: 4) {
-                    Image(systemName: licenseStatus.licensed ? "checkmark.seal.fill" : "sparkles")
-                        .font(.caption2.weight(.semibold))
-                    Text(licenseStatus.licensed ? L10n.text("Analog Pro 已激活") : L10n.text("免费体验版 · 激活 Pro"))
-                        .font(.caption.weight(.medium))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    licenseStatus.licensed ? Color.green.opacity(0.18) : Color.yellow.opacity(0.16),
-                    in: Capsule()
-                )
-                .foregroundStyle(licenseStatus.licensed ? Color.green : Color.yellow)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("analog.license.badge")
-
             Spacer()
 
             Button(action: onReset) {
@@ -80,19 +46,13 @@ struct IOSAnalogDarkroomPanel: View {
     }
 
     private var diffusionSection: some View {
-        let families = catalog?.diffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"]
+        let families = catalog?.diffusionFamilies ?? ["Shadow-Retaining Mist", "Sparkle Highlight Veil"]
         let presets = catalog?.presets(forFamily: diffusion.family) ?? []
-        let activeItem = catalog?.diffusionItem(family: diffusion.family, preset: diffusion.preset)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Toggle(isOn: $diffusion.enabled) {
-                    HStack(spacing: 6) {
-                        Text(L10n.text("物理柔光镜")).font(.subheadline.weight(.semibold))
-                        if diffusion.enabled, let item = activeItem {
-                            tierPill(item.tier)
-                        }
-                    }
+                    Text(L10n.text("物理柔光镜")).font(.subheadline.weight(.semibold))
                 }
                 .tint(.yellow)
                 .accessibilityIdentifier("analog.diffusion.enabled")
@@ -124,8 +84,7 @@ struct IOSAnalogDarkroomPanel: View {
                     if !presets.isEmpty || !diffusion.preset.isEmpty {
                         Picker(L10n.text("档位"), selection: $diffusion.preset) {
                             ForEach(presets) { item in
-                                Text(item.tier == .free ? "\(item.preset) (\(L10n.text("免费")))" : "\(item.preset) (Pro)")
-                                    .tag(item.preset)
+                                Text(item.preset).tag(item.preset)
                             }
                             if !presets.contains(where: { $0.preset == diffusion.preset }) {
                                 Text(diffusion.preset).tag(diffusion.preset)
@@ -212,12 +171,7 @@ struct IOSAnalogDarkroomPanel: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $film.enabled) {
-                HStack(spacing: 6) {
-                    Text(L10n.text("胶片显影")).font(.subheadline.weight(.semibold))
-                    if film.enabled, let item = selectedStockItem {
-                        tierPill(item.tier)
-                    }
-                }
+                Text(L10n.text("胶片显影")).font(.subheadline.weight(.semibold))
             }
             .tint(.yellow)
             .accessibilityIdentifier("analog.film.enabled")
@@ -228,17 +182,34 @@ struct IOSAnalogDarkroomPanel: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
 
-                HStack {
-                    Text(L10n.text("胶卷")).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker(L10n.text("胶卷"), selection: $film.stock) {
+                HStack(spacing: 8) {
+                    Text(L10n.text("胶卷"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    Picker(L10n.text("胶卷"), selection: Binding(
+                        get: { film.stock },
+                        set: { newStock in
+                            let oldDefaultAmount = selectedStockItem?.halationDefaultAmount ?? 0.65
+                            let oldDefaultAmber = selectedStockItem?.halationDefaultAmber ?? 0.26
+                            film.stock = newStock
+                            if let target = catalog?.stockItem(named: newStock) {
+                                if abs(film.halation.amount - oldDefaultAmount) < 1e-4 {
+                                    film.halation.amount = target.halationDefaultAmount
+                                }
+                                if abs(film.halation.amberRatio - oldDefaultAmber) < 1e-4 {
+                                    film.halation.amberRatio = target.halationDefaultAmber
+                                }
+                            }
+                        }
+                    )) {
                         ForEach(groupedSystems, id: \.id) { grp in
                             let groupStocks = stocks.filter { $0.system == grp.id }
                             if !groupStocks.isEmpty {
                                 Section(grp.title) {
                                     ForEach(groupStocks) { st in
-                                        let badge = st.tier == .free ? L10n.text("免费") : "Pro"
-                                        Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                                        Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                                     }
                                 }
                             }
@@ -247,8 +218,7 @@ struct IOSAnalogDarkroomPanel: View {
                         let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
                         if !extraStocks.isEmpty {
                             ForEach(extraStocks) { st in
-                                let badge = st.tier == .free ? L10n.text("免费") : "Pro"
-                                Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                                Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                             }
                         }
                         if !stocks.contains(where: { $0.name == film.stock }) {
@@ -256,6 +226,7 @@ struct IOSAnalogDarkroomPanel: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    .lineLimit(1)
                     .accessibilityIdentifier("analog.film.stock")
                 }
 
@@ -270,19 +241,34 @@ struct IOSAnalogDarkroomPanel: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("analog.film.format")
 
-                HStack {
-                    Text(L10n.text("印片纸")).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker(L10n.text("印片纸"), selection: $film.printProfile) {
-                        Text(L10n.text("自动匹配")).tag("auto")
-                        ForEach(prints, id: \.self) { pr in Text(pr).tag(pr) }
-                        if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
-                            Text(film.printProfile).tag(film.printProfile)
+                Picker(L10n.text("输出模式"), selection: $film.outputMode) {
+                    Text(L10n.text("暗房印片")).tag(AnalogFilmOutputMode.print)
+                    Text(L10n.text("负片扫描")).tag(AnalogFilmOutputMode.negativeScan)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("analog.film.outputMode")
+
+                if film.outputMode == .print {
+                    HStack(spacing: 8) {
+                        Text(L10n.text("印片纸"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        Picker(L10n.text("印片纸"), selection: $film.printProfile) {
+                            Text(L10n.text("自动匹配")).tag("auto")
+                            ForEach(prints, id: \.self) { pr in Text(pr).tag(pr) }
+                            if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
+                                Text(film.printProfile).tag(film.printProfile)
+                            }
+                            Text(L10n.text("无印片")).tag("none")
                         }
-                        Text(L10n.text("无印片")).tag("none")
+                        .pickerStyle(.menu)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("analog.film.print")
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("analog.film.print")
+                } else {
+                    negativeScanSection
                 }
 
                 sliderRow(
@@ -341,10 +327,7 @@ struct IOSAnalogDarkroomPanel: View {
                             )
                         }
 
-                        HStack {
-                            Text(L10n.text("冲印暗房调色 (Lab)")).font(.caption.weight(.semibold))
-                            tierPill(.pro)
-                        }
+                        Text(L10n.text("冲印暗房调色 (Lab)")).font(.caption.weight(.semibold))
                         sliderRow(
                             title: L10n.text("染料鲜艳度"),
                             value: Binding(get: { film.lab.vibrance * 100 }, set: { film.lab.vibrance = min(1, max(-1, $0 / 100)) }),
@@ -367,12 +350,9 @@ struct IOSAnalogDarkroomPanel: View {
                             display: "\(Int(round(film.lab.separation * 100)))%"
                         )
 
-                        HStack {
-                            Toggle(L10n.text("化学边缘锐度 (Acutance)"), isOn: $film.acutance.enabled)
-                                .font(.caption)
-                                .tint(.yellow)
-                            tierPill(.pro)
-                        }
+                        Toggle(L10n.text("化学边缘锐度 (Acutance)"), isOn: $film.acutance.enabled)
+                            .font(.caption)
+                            .tint(.yellow)
                         if film.acutance.enabled {
                             sliderRow(
                                 title: L10n.text("锐度强度"),
@@ -387,136 +367,22 @@ struct IOSAnalogDarkroomPanel: View {
                 }
                 .font(.caption.weight(.medium))
             }
-
-            if requiresProForExport {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "info.circle.fill").foregroundStyle(.yellow)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.text("Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"))
-                            .font(.caption2).foregroundStyle(.secondary)
-                        Button(L10n.text("输入离线授权码…"), action: onOpenLicense)
-                            .font(.caption.weight(.medium))
-                    }
-                }
-                .padding(8)
-                .background(Color.yellow.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            }
         }
     }
 
-    private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String) -> some View {
+    func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String, identifier: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text(display).font(.caption.monospacedDigit())
             }
-            Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
-        }
-    }
-
-    private func tierPill(_ tier: AnalogTier) -> some View {
-        Text(tier == .free ? L10n.text("免费") : "Pro")
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(tier == .free ? Color.green.opacity(0.16) : Color.yellow.opacity(0.18), in: Capsule())
-            .foregroundStyle(tier == .free ? Color.green : Color.yellow)
-    }
-}
-
-struct IOSAnalogLicenseSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Binding var licenseVersion: Int
-
-    @State private var tokenInput = ""
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
-
-    private var status: AnalogLicenseStatus {
-        let _ = licenseVersion
-        return AnalogBridge.licenseStatus()
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(L10n.text("当前状态")) {
-                    HStack {
-                        Text(L10n.text("授权状态"))
-                        Spacer()
-                        Text(status.licensed ? L10n.text("Pro 已激活") : L10n.text("免费体验版"))
-                            .foregroundStyle(status.licensed ? Color.green : Color.yellow)
-                    }
-                    if status.licensed {
-                        if !status.uid.isEmpty {
-                            LabeledContent(L10n.text("授权编号"), value: status.uid)
-                        }
-                        if let exp = status.expiresAt {
-                            let date = Date(timeIntervalSince1970: TimeInterval(exp))
-                            LabeledContent(L10n.text("有效期至"), value: DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none))
-                        } else {
-                            LabeledContent(L10n.text("授权类型"), value: L10n.text("永久离线授权"))
-                        }
-                    } else {
-                        Text(L10n.text("免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section(L10n.text("输入离线授权码")) {
-                    TextEditor(text: $tokenInput)
-                        .font(.system(.caption, design: .monospaced))
-                        .frame(minHeight: 80)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("analog.license.input")
-
-                    Button(L10n.text("离线激活")) { activate() }
-                        .disabled(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("analog.license.activate")
-
-                    if let feedbackMessage {
-                        Text(feedbackMessage)
-                            .font(.caption)
-                            .foregroundStyle(feedbackIsError ? Color.red : Color.green)
-                    }
-                }
-
-                if status.licensed {
-                    Section {
-                        Button(L10n.text("移除当前授权"), role: .destructive) {
-                            AnalogBridge.clearLicense()
-                            licenseVersion &+= 1
-                            feedbackIsError = false
-                            feedbackMessage = L10n.text("已移除授权，恢复为免费体验版。")
-                        }
-                    }
-                }
+            if let identifier {
+                Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
+                    .accessibilityIdentifier(identifier)
+            } else {
+                Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
             }
-            .navigationTitle(L10n.text("RawLab Analog 授权"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L10n.text("完成")) { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .tint(.yellow)
-    }
-
-    private func activate() {
-        let result = AnalogBridge.activateLicense(tokenInput)
-        licenseVersion &+= 1
-        if result.ok {
-            feedbackIsError = false
-            feedbackMessage = L10n.text("授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。")
-            tokenInput = ""
-        } else {
-            feedbackIsError = true
-            feedbackMessage = L10n.text(result.status.activationFailureMessageKey)
         }
     }
 }

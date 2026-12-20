@@ -29,7 +29,6 @@ struct GeometryDraftProjection {
             ? source : CGSize(width: source.height, height: source.width)
         let angle = CGFloat(Float(settings.straightenDegrees)) * .pi / 180
         affine = oriented.concatenating(CGAffineTransform(rotationAngle: angle))
-        // Core 在翻转后的坐标轴做透视，再拉直。合成器使用这条逆采样映射的正向投影。
         let h = -0.5 * CGFloat(Float(settings.perspectiveHorizontal)) / rotated.width
         let v = -0.5 * CGFloat(Float(settings.perspectiveVertical)) / rotated.height
         perspective = CGPoint(x: h * oriented.a + v * oriented.b, y: h * oriented.c + v * oriented.d)
@@ -68,7 +67,6 @@ struct GeometryDraftProjection {
         let center = CGPoint(x: viewport.width / 2 - fitted.midX * scale, y: viewport.height / 2 - fitted.midY * scale)
         let placement = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: center.x, ty: center.y)
 
-        // 底图的图层尺寸固定。拖动时只更新图层变换，让 HDR 纹理也能继续使用。
         let baseScale = min(available.width / source.width, available.height / source.height)
         let imageSize = CGSize(width: source.width * baseScale, height: source.height * baseScale)
         let zoom = scale / baseScale

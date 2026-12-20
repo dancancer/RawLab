@@ -15,7 +15,6 @@ function invalidateUpdateAttempt() {
 function openUpdate() {
   RawLabDesignFlows.close();
   menu = null;
-  // 更新窗口只切换显示层，不重建照片会话或草稿。
   if (["verification-failed", "installation-failed"].includes(download)) {
     scene = "groups";
     RawLabDesignFlows.open(
@@ -66,7 +65,6 @@ let fineMode = false;
 let groupScrollLeft = 0;
 let swatchScrollLeft = 0;
 let previewBusy = false;
-// compareMode: 0 关闭，1 并排，2 分割线；lastCompare 让点按开关回到上次使用的方式。
 let compareMode = 0,
   lastCompare = 1,
   comparePosition = 50,
@@ -269,7 +267,6 @@ function desktopTitle() {
     return `<div class="os-title"><div class="traffic"><i></i><i></i><i></i></div><span class="app-title">RawLab Mac</span><span style="width:45px"></span></div>`;
   return `<div class="os-title">${icon("photo")}<span>RawLab</span><div class="win-controls"><span>−</span><span><svg viewBox="0 0 16 16"><path d="M4 4h8v8H4z" stroke="currentColor" fill="none"/></svg></span><span>×</span></div></div>`;
 }
-// WPF MainWindow.xaml 有经典菜单栏；撤销、重做和复制粘贴放在“编辑”下并标明规划状态。
 const winMenus = {
   文件: [
     ["import", "打开 RAW…", "Ctrl+O"],
@@ -355,7 +352,6 @@ function filetree() {
     ? ""
     : `<aside class="filetree"><h3>照片文件夹 <button class="icon" data-flow="library" aria-label="浏览照片文件夹">${icon("folder")}</button></h3><div class="folder">${icon("chevron")}旅行照片</div><div class="thumbs">${["瀑布.ARW", "山谷.ARW", "林间.ARW", "溪流.ARW", "晨光.ARW", "岩石.ARW"].map((name, i) => `<button class="thumbnail ${i === 0 ? "selected" : ""}" data-action="photo">${photoMarkup("photo", "照片缩略图")}<span>${name}</span></button>`).join("")}</div></aside>`;
 }
-// 示例数据：森林照片绿色集中在中间调，天空让蓝色偏向高光，红色整体偏低。
 const histogramChannels = [
   ["#ff3b30", [46, 40, 30, 22, 24, 31, 38, 41, 42, 43, 40, 37, 39, 44, 47]],
   ["#34c759", [46, 43, 34, 18, 9, 12, 20, 27, 33, 35, 31, 30, 36, 43, 47]],
@@ -433,7 +429,6 @@ function photoInfo() {
       : infoState === "capture"
         ? "拍摄参数"
         : "";
-  // 只有标题可点击，信息文字不拦截照片上的缩放与拖动。
   return `<div class="photo-info ${rows.length ? "open" : ""}"><button class="info-chip ${rows.length ? "" : "icon-only"}" data-action="photo-info" aria-label="照片信息${label ? "：" + label : ""}" aria-expanded="${!!rows.length}" title="照片信息：点击依次显示文件信息、拍摄参数，再点收起${mobile ? "" : "（I）"}">${icon("info")}${label ? `<span>${label}</span>` : ""}${rows.length ? `<small>${infoState === "file" ? "1" : "2"} / 2</small>` : ""}</button>${rows.length ? `<dl class="info-layer">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}<dt></dt><dd class="sample">示例数据</dd></dl>` : ""}</div>`;
 }
 function canvas() {
@@ -453,7 +448,6 @@ function toolChanged(id) {
   if (id === "denoise" && denoiseEnabled) return true;
   return (toolFields[id] || []).some((f) => values[f] !== defaults[f]);
 }
-// 可见标记统一为小点；完整说明只放在可访问名称和提示里，避免外语文案被截断。
 function groupMark(id) {
   if (id === "looks")
     return selectedRecipe
@@ -484,7 +478,6 @@ function tabs() {
     })
     .join("")}</div>`;
 }
-// 输入框里只放数字；单位在框外单独显示，不参与编辑。
 function displayValue(value, field, min) {
   if (field === "temperature") return String(value);
   if (field === "exposure") return fmt(Number(value).toFixed(2));
@@ -502,7 +495,6 @@ function parseParameter(raw, min, max, step, original) {
   const value = Number(text);
   if (!Number.isFinite(value) || value < min || value > max)
     return { error: "请输入范围内的数值" };
-  // 旧记录的合法小数可原样关闭；只有新的输入才按当前平台网格校验。
   if (value === original) return { value, unchanged: true };
   const grid = (value - min) / step;
   if (Math.abs(grid - Math.round(grid)) > 1e-7)
@@ -534,7 +526,6 @@ function unitOf(field) {
 function axisDefault(field) {
   return field.startsWith("hsl-") ? 0 : (defaults[field] ?? 0);
 }
-// 黄色填充从默认值画到当前值：双向参数从中点向两侧，单向参数从起点开始。
 function fillVars(value, field, min, max) {
   const d = Math.min(max, Math.max(min, axisDefault(field)));
   const p = (v) => (((v - min) / (max - min)) * 100).toFixed(2) + "%";
@@ -555,7 +546,6 @@ function hexHue(hex) {
         : (r - g) / d + 4;
   return Math.round((h * 60 + 360) % 360);
 }
-// 色相条显示当前色域向两侧邻色的偏移；饱和度从灰到纯色；明度从暗到亮。
 function hslTrack(axisIndex) {
   const h = hexHue(palettes[channel][1]);
   if (axisIndex === 0)
@@ -568,7 +558,6 @@ function ruler(value, min, max) {
   const interval = (max - min) / 40,
     px = 15,
     span = (340 / px) * interval;
-  // 视窗以当前值居中，但不越过参数范围；靠近两端时指示线移向边缘，刻度始终铺满整条。
   const start = Math.min(Math.max(value - span / 2, min), max - span);
   const x = (v) => ((v - start) / interval) * px;
   let marks = "",
@@ -582,7 +571,6 @@ function ruler(value, min, max) {
     if (v < min - 1e-6 || v > max + 1e-6) continue;
     const major = Math.abs(k / 5 - Math.round(k / 5)) < 0.01;
     marks += `<path d="M${x(v).toFixed(1)} ${major ? 4 : 10}V20" stroke="#929299" stroke-width="1"/>`;
-    // 数字按百分比定位，不随刻度尺宽度变形；两端留出字宽，避免被裁成半个字符。
     if (major && x(v) > 24 && x(v) < 316)
       labels += `<span class="tick-label" style="left:${((x(v) / 340) * 100).toFixed(2)}%">${Number(v.toFixed(2))}</span>`;
   }
@@ -612,10 +600,8 @@ function axis(
   const number = mobile
     ? `<button class="number ${changed ? "changed" : ""}" data-number="${field}" data-min="${min}" data-max="${max}" data-step="${step}" aria-label="${name}精确数值：${text}${unit}">${text}</button>`
     : `<input class="number inline-number ${changed ? "changed" : ""}" aria-label="${name}数值${unit ? "（" + unit + "）" : ""}" data-inline-field="${field}" data-min="${min}" data-max="${max}" data-step="${step}" value="${text}">`;
-  // 单位位置每行都保留，没有单位时留空，上下行的数值框保持对齐。
   return `<div class="axis" data-axis-row="${field}" title="双击名称或滑杆恢复默认"><span class="axis-name">${name}</span>${control}<span class="axis-value">${number}<span class="unit" aria-hidden="true">${unit}</span></span>${note ? `<p class="axis-note">${note}</p>` : ""}</div>`;
 }
-// 开关统一用开关组件；保留原生复选框语义，便于读屏与键盘操作。
 function switchControl(label, attrs, checked) {
   return `<label class="switch-row"><span>${label}</span><input type="checkbox" role="switch" class="switch" ${attrs} ${checked ? "checked" : ""}></label>`;
 }
@@ -676,7 +662,6 @@ function complexPanel() {
     const preset =
       Object.keys(presets).find((k) => presets[k].join() === current.join()) ||
       "custom";
-    // 与原生 Mac 一致：降噪开关加预设分段，自定义只在参数偏离预设时出现。
     extra = `<div class="option-row">${switchControl("降噪", 'id="denoise-enabled"', denoiseEnabled)}${segmented(
       "降噪预设",
       [
@@ -756,7 +741,6 @@ function editor() {
     tool === "hsl"
       ? `<button class="icon ${iteration.activeTarget() ? "yellow" : ""}" data-iter="tool:target" aria-label="图片目标调整" aria-pressed="${iteration.activeTarget()}">${icon("scope")}</button>`
       : "";
-  // 原生“精细”是拖动灵敏度降为四分之一，一个面板一个开关，不在每行重复。
   const fine =
     mobile && hasAxes()
       ? `<button class="fine-toggle" data-action="fine" aria-pressed="${fineMode}" aria-label="精细" title="精细：拖动灵敏度降为四分之一">${icon("scope")}<span>精细</span></button>`
@@ -765,7 +749,6 @@ function editor() {
   const draftBar = draft
     ? `<div class="draft-actions"><button class="secondary" data-action="discard-draft">取消</button><button class="primary" data-action="apply-draft" ${isDraftChanged() ? "" : "disabled"}>应用</button></div>`
     : "";
-  // 参数区高度固定，切换工具或出现草稿按钮都不改变照片区大小。
   const area = group ? `<div class="panel-area">${panel}${draftBar}</div>` : "";
   if (!mobile)
     return `<section class="editor ${group ? "has-group" : ""}"><div class="dock-bar">${groupNav()}<span class="space"></span>${save}${target}${reset}</div>${group ? `<div class="tool-row">${tabs()}</div>` : ""}${area}</section>`;
@@ -779,7 +762,6 @@ function windowTitlebar(title, closeAction) {
     ? `<div class="window-titlebar mac"><span class="traffic"><button class="traffic-close" data-action="${closeAction}" aria-label="关闭窗口"></button><i></i><i></i></span><span>${title}</span><span></span></div>`
     : `<div class="window-titlebar win"><span>${title}</span><button class="caption-close" data-action="${closeAction}" aria-label="关闭窗口">${icon("close")}</button></div>`;
 }
-// 更新提示只放版本、发布说明和本次选择；长期的自动检查/安装设置在“设置 → 软件更新”。
 function updateWindow() {
   if (!UPDATE_SCENES.includes(scene)) return "";
   const notes =
@@ -1015,7 +997,6 @@ function setPreviewBusy(busy) {
   if (exportButton) exportButton.disabled = draft || scene === "empty" || busy;
   updateControlAvailability();
 }
-// 每次重绘都会替换 DOM，这里记住焦点所在控件，键盘操作不会被打断。
 function focusKey(el) {
   if (!el || el === document.body) return null;
   for (const attr of [
@@ -1217,7 +1198,6 @@ function render() {
   else if (menu && keyboardUsed)
     document.querySelector(".menu-popover button:not(:disabled)")?.focus();
   else if (dialogOpen) {
-    // 打开对话框时把焦点放在对话框本身，不预先落在关闭或破坏性按钮上。
     const dialog = document.querySelector("[role=dialog]");
     dialog?.setAttribute("tabindex", "-1");
     dialog?.focus({ preventScroll: true });
@@ -1230,7 +1210,6 @@ function updateNavFade(nav) {
   );
   nav.classList.toggle("more-left", nav.scrollLeft > 2);
 }
-// 只有用键盘打开菜单时才把焦点移到第一项，指针点开时不显示焦点框。
 let keyboardUsed = false;
 document.addEventListener("keydown", () => (keyboardUsed = true), true);
 document.addEventListener("pointerdown", () => (keyboardUsed = false), true);
@@ -1422,7 +1401,6 @@ app.addEventListener("click", (e) => {
   }
   const g = e.target.closest("[data-group]");
   if (g) {
-    // 再点一次当前分组即收起面板，把空间还给照片。
     navigate(g.dataset.group === group ? null : g.dataset.group);
     return;
   }
@@ -1471,7 +1449,6 @@ app.addEventListener("click", (e) => {
   }
   const b = e.target.closest("[data-action]");
   if (!b) {
-    // 只有确实关闭了菜单才重绘；否则会替换掉刚被点击的复选框标签。
     if (hadMenu) render();
     return;
   }
@@ -1760,7 +1737,6 @@ app.addEventListener("change", (e) => {
     return;
   }
   if (RawLabDesignFlows.handleChange(e)) return;
-  // 拖动结束后再重绘，让分组与工具上的已调整小点同步。
   if (e.target.dataset.axis) {
     iteration.afterEdit();
     render();
@@ -1846,7 +1822,6 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     handleAction(e.shiftKey ? "redo" : "undo");
   }
-  // Lightroom 同款：按住反斜杠查看调整前，松开恢复。
   if (
     e.key === "\\" &&
     !e.repeat &&
@@ -1875,7 +1850,6 @@ window.addEventListener("message", (e) => {
   if (e.data?.type === "review-state") {
     large = !!e.data.largeText;
     document.body.classList.toggle("large-text", large);
-    // 设计板切换演示场景才重置更新任务；导入照片等普通导航继续后台更新。
     invalidateUpdateAttempt();
     setScene(e.data.scene || "groups");
   }
@@ -1949,7 +1923,6 @@ app.addEventListener("contextmenu", (e) => {
     RawLabDesignFlows.open("file-actions");
     render();
   } else if (e.target.closest("[data-action=compare]")) {
-    // 移动端长按（桌面右键）选择对比方式，与 Windows 现有的对比菜单一致。
     e.preventDefault();
     menu = { kind: "compare" };
     render();
@@ -1967,7 +1940,6 @@ app.addEventListener(
   true,
 );
 
-// 裁切框拖动：只在指针抬起时重绘，避免拖动过程中替换 DOM。
 function moveCrop(handle, dx, dy) {
   let { cropX: x, cropY: y, cropW: w, cropH: h } = values;
   const min = 10;
@@ -2056,7 +2028,6 @@ app.addEventListener("pointerdown", (e) => {
   }
   if (!canHoldBefore() || e.target.closest("button,input,select,textarea"))
     return;
-  // 一个指针只判断一次；移动、缩放或第二指针到来后不能在同一手势重新触发。
   if (e.target.closest("[data-photo-frame]")) {
     holdPointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
     capturePhotoPointer(e);
@@ -2133,7 +2104,6 @@ document.addEventListener(
   { passive: true },
 );
 
-// 双击（移动端双点）参数名称或滑杆恢复该项默认值，替代每行的重置按钮。
 app.addEventListener("dblclick", (e) => {
   const row = e.target.closest(".axis");
   if (

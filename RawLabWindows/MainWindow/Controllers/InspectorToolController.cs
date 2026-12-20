@@ -209,9 +209,6 @@ internal sealed class InspectorToolController
         return true;
     }
 
-    // ┌─ 当前外观的显示名：标题栏、对比标签、批量任务和导出文件名共用 ─────────────┐
-    // │ 大师配方与“中性”按界面语言显示；胶片和导入外观用自己的名字                    │
-    // └────────────────────────────────────────────────────────────────────────────┘
     internal string LookTitle(Adjustments settings, string? lut) =>
         settings.HDR is { Mode: HDRMode.Hdr } hdr
             ? (!string.IsNullOrWhiteSpace(hdr.LookSettings.Name) ? hdr.LookSettings.Name : hdr.LookSettings.IsDefault ? Loc.Text("中性") : "HDR LUT")
@@ -762,7 +759,6 @@ internal sealed class InspectorToolController
                     }
                     catch (Exception error)
                     {
-                        // 让失败保持为独立目标，预检界面才能明确显示并允许用户跳过。
                         var failure = error;
                         targets.Add(new(path, new(new(Path.GetFullPath(path), 0, 0, 0), new Adjustments().Capture(), null),
                             new(path, PhotoInput.IsRaw(path)), () => throw failure));

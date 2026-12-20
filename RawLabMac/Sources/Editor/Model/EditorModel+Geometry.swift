@@ -69,7 +69,6 @@ extension EditorModel {
         edit(&draft.geometry)
         guard draft.geometry.isValid, draft != geometryDraft else { return }
         geometryDraft = draft
-        // Crop selection is an overlay on the already rendered, transformed canvas.
         if before != draft.previewGeometry {
             geometryDraftPreviewReady = false
             schedule()
@@ -190,7 +189,6 @@ extension EditorModel {
         saveWork?.cancel()
         updatingMetadata = true; settings = committed; updatingMetadata = false
         dirty = false; saveError = nil; saveStatusKey = "调整已保存"
-        // 精确渲染完成前沿用同一底图的已裁切显示，避免闪回未旋转画面。
         pendingGeometryPresentation = draft.geometry
         clearSaveStatusLater(); endGeometryDraft(); synchronizeAI(); schedule(forceExact: true)
         return true
@@ -198,8 +196,6 @@ extension EditorModel {
 
     func cancelGeometryDraft() {
         guard geometryDraft != nil else { return }
-        // Discarding an unsaved draft restores the saved entry state, including
-        // its feedback. Do not clear an unrelated error that predated the task.
         if geometryDraftSaveFailed { saveError = geometryDraftEntrySaveError }
         result = geometryDraftEntryResult; neutral = geometryDraftEntryNeutral
         endGeometryDraft(); schedule(forceExact: true)
@@ -230,7 +226,6 @@ extension EditorModel {
 
     func requestLeavingGeometryDraft(_ action: @escaping () -> Void, onStay: @escaping () -> Void = {}) {
         guard !geometryDraftDeparturePending else { return }
-        // Navigation discards only uncommitted field text before inspecting the geometry transaction.
         ParameterValueField.cancelPendingInputs()
         if geometryDraftHasChanges {
             geometryDepartureAction = action; geometryDepartureStay = onStay

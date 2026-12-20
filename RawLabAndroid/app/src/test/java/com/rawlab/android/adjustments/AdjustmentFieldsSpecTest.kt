@@ -73,7 +73,6 @@ class AdjustmentFieldsSpecTest {
         fun androidModel(fid: String): JSONObject =
             specById.getValue(fid).getJSONObject("model").getJSONObject("android")
 
-        // EditSettings defaults & bounds
         val settings = EditSettings()
         assertEquals(androidModel("looks.strength").getDouble("default").toFloat(), settings.strength, 0f)
         assertEquals(androidModel("light.exposure").getDouble("default").toFloat(), settings.exposure, 0f)
@@ -97,7 +96,6 @@ class AdjustmentFieldsSpecTest {
         assertThrows(IllegalArgumentException::class.java) { EditSettings(exposure = expMin - 0.1f) }
         assertThrows(IllegalArgumentException::class.java) { EditSettings(exposure = expMax + 0.1f) }
 
-        // PhotoEffectsSettings & PhotoEffectParameter
         val effects = PhotoEffectsSettings()
         val effectMap = listOf(
             PhotoEffectParameter.VIGNETTE_AMOUNT to "effects.vignette.amount",
@@ -116,7 +114,6 @@ class AdjustmentFieldsSpecTest {
         }
         assertThrows(IllegalArgumentException::class.java) { PhotoEffectsSettings(vignetteMidpoint = -1f) }
 
-        // GeometrySettings
         val geo = GeometrySettings()
         assertEquals(androidModel("geometry.crop.x").getDouble("default").toFloat(), geo.cropX, 0f)
         assertEquals(androidModel("geometry.crop.y").getDouble("default").toFloat(), geo.cropY, 0f)
@@ -130,7 +127,6 @@ class AdjustmentFieldsSpecTest {
         assertEquals(androidModel("geometry.perspective.vertical").getDouble("default").toFloat(), geo.perspectiveVertical, 0f)
         assertThrows(IllegalArgumentException::class.java) { GeometrySettings(quarterTurns = 4) }
 
-        // ColorGradingSettings, ToneCurveSettings, DenoiseSettings, HDRSettings
         val grading = ColorGradingSettings()
         assertTrue(grading.isDefault)
         assertEquals(0f, grading.global.luminance, 0f)
@@ -160,7 +156,6 @@ class AdjustmentFieldsSpecTest {
         assertEquals(androidModel("hdr.sdr_saturation").getDouble("default").toFloat(), hdr.renditionSettings.sdrSaturation, 0f)
         assertThrows(IllegalArgumentException::class.java) { HDRRenditionSettings(peakLimitEV = 6.1f) }
 
-        // v0.14.0 models & SubFields
         assertEquals(androidModel("effects.texture").getDouble("default").toFloat(), settings.texture, 0f)
         assertThrows(IllegalArgumentException::class.java) { EditSettings(texture = 101f) }
         val cal = CameraCalibrationSettings()

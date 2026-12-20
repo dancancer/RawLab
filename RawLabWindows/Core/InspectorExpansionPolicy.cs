@@ -232,7 +232,6 @@ public sealed class InspectorExpansionState
                 return (keptGroup, nextTool);
             }
 
-            // Exclusive -> GroupExclusive
             expandedGroups.Clear();
             expandedTools.Clear();
             if (inModalMode)
@@ -256,7 +255,6 @@ public sealed class InspectorExpansionState
             return (null, currentTool);
         }
 
-        // GroupExclusive / MultiByType -> Exclusive
         if (inModalMode)
         {
             expandedGroups.Clear();

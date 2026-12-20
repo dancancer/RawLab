@@ -17,10 +17,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
-// ============================================================================
-//  各界面共用的小组件：带提示的图标按钮、底部面板的系统栏样式
-// ============================================================================
-
 @Composable
 fun ToolIcon(icon: ImageVector, label: Int, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) =
     ToolIcon(icon, stringResource(label), enabled, modifier, onClick)

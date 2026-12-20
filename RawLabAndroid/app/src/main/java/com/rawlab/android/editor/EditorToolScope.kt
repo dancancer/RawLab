@@ -2,7 +2,6 @@ package com.rawlab.android.editor
 
 import com.rawlab.android.settings.*
 
-/** 与导航工具 ID 对应；每个工作区只投影自己的字段。 */
 enum class AdjustmentGroup(val tool: Int) {
     LOOK(0), STRENGTH(1), EXPOSURE(2), HIGHLIGHTS(3), SHADOWS(4), CONTRAST(5), CURVE(6),
     SATURATION(7), WHITE_BALANCE(8), SHARPENING(10), DENOISE(11), VIGNETTE(12), GRAIN(13),
@@ -82,7 +81,6 @@ internal fun AdjustmentGroup.project(value: EditSettings, original: EditSettings
 }
 
 private fun projectLook(value: EditSettings, original: EditSettings, current: EditSettings): EditSettings {
-    // 配方转独立外观时会换算参数；仅这些实际变化的依赖随外观一起提交。
     fun <T> changed(before: T, after: T, committed: T): T = if (before != after) after else committed
     var result = current.copy(film = value.film, recipeID = value.recipeID, strength = value.strength,
         masterRecipeSettingsVersion = value.masterRecipeSettingsVersion,

@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/edit_store_sqlite.h"
+#include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 
 #include <cstdlib>
@@ -82,7 +82,7 @@ sony2fuji_status runStoreOp(sony2fuji_store* store, Fn&& fn) {
     }
 }
 
-} // namespace
+}
 
 extern "C" sony2fuji_status sony2fuji_store_open(
     const char* data_dir,
@@ -194,6 +194,9 @@ extern "C" sony2fuji_status sony2fuji_edits_get(
             {"is_unusable", entry.isUnusable},
             {"deleted_tombstone", entry.deletedTombstone},
             {"updated_at_ms", entry.updatedAtMs},
+            {"source_kind", entry.sourceKind},
+            {"source_note", entry.sourceNote},
+            {"source_timestamp_ms", entry.sourceTimestampMs},
         };
         return assignBlob(dumpCompactJson(j), out_blob);
     });

@@ -100,7 +100,7 @@ constexpr const char* kEditedRasterRecipe = R"({
   "output": { "path": "out.png", "format": "png", "size": { "mode": "native" } }
 })";
 
-} // namespace
+}
 
 int main() {
     constexpr uint32_t kWidth = 32;
@@ -117,16 +117,13 @@ int main() {
     gpu.mode = SONY2FUJI_GPU_OFF;
     REQUIRE(sony2fuji_session_set_gpu_config(session, &gpu) == SONY2FUJI_STATUS_OK);
 
-    // 1. Validation & null checks.
     REQUIRE(sony2fuji_apply_params(nullptr, kNeutralRasterRecipe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     REQUIRE(sony2fuji_apply_params(session, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     REQUIRE(sony2fuji_apply_params(session, "") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     REQUIRE(sony2fuji_apply_params(session, "{not-json") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     REQUIRE(sony2fuji_apply_params(session, R"({"schema_version": 999})") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
-    // HDR schema rejected on SDR apply_params
     REQUIRE(sony2fuji_apply_params(session, R"({"schema_version": 8})") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
-    // 2. Fresh neutral render baseline.
     sony2fuji_session* baselineSession = nullptr;
     REQUIRE(sony2fuji_session_create(&baselineSession) == SONY2FUJI_STATUS_OK);
     REQUIRE(sony2fuji_session_set_gpu_config(baselineSession, &gpu) == SONY2FUJI_STATUS_OK);
@@ -134,22 +131,18 @@ int main() {
     const auto baselinePixels = renderDisplay(baselineSession, inputPixels, kWidth, kHeight);
     sony2fuji_session_destroy(baselineSession);
 
-    // 3. Apply edited state, verify difference, then verify transactional rollback on failure.
     REQUIRE(sony2fuji_apply_params(session, kEditedRasterRecipe) == SONY2FUJI_STATUS_OK);
     const auto editedPixels = renderDisplay(session, inputPixels, kWidth, kHeight);
     REQUIRE(editedPixels != baselinePixels);
 
-    // Failing apply_params must leave edited state intact.
     REQUIRE(sony2fuji_apply_params(session, R"({"schema_version": 5, "processing": {"family": "rawlab", "version": 2, "quality": "standard"}, "input": {"path": "m.png", "type": "raster"}, "edits": {"exposure": {"mode": "sensor"}, "tone": {"black_point": 99.0}}, "output": {"path": "o.png", "format": "png"}})") != SONY2FUJI_STATUS_OK);
     const auto afterFailedApply = renderDisplay(session, inputPixels, kWidth, kHeight);
     REQUIRE(afterFailedApply == editedPixels);
 
-    // 4. Atomic full-state reset: omitting tone_controls, effects, geometry returns to exact neutral baseline.
     REQUIRE(sony2fuji_apply_params(session, kNeutralRasterRecipe) == SONY2FUJI_STATUS_OK);
     const auto resetPixels = renderDisplay(session, inputPixels, kWidth, kHeight);
     REQUIRE(resetPixels == baselinePixels);
 
-    // 5. Frozen legacy setter compatibility and reset by subsequent apply_params.
     sony2fuji_photo_effects_config effects{};
     effects.version = SONY2FUJI_PHOTO_EFFECTS_CONFIG_VERSION;
     effects.struct_size = sizeof(effects);
@@ -164,7 +157,6 @@ int main() {
     const auto resetAfterLegacyPixels = renderDisplay(session, inputPixels, kWidth, kHeight);
     REQUIRE(resetAfterLegacyPixels == baselinePixels);
 
-    // 6. Display lens correction allowed on raster input when display lens metadata is attached.
     sony2fuji_lens_metadata lensMeta{};
     lensMeta.version = SONY2FUJI_LENS_METADATA_VERSION;
     lensMeta.struct_size = sizeof(lensMeta);
@@ -193,7 +185,6 @@ int main() {
     REQUIRE(sony2fuji_apply_params(session, kRasterWithLens) == SONY2FUJI_STATUS_OK);
     REQUIRE(sony2fuji_session_set_display_lens_metadata(session, nullptr) == SONY2FUJI_STATUS_OK);
 
-    // 7. Schema version 7 with x3f_mode accepted for RAW.
     const char* kX3fRecipe = R"({
       "schema_version": 7,
       "x3f_mode": "normal-v1",
@@ -209,7 +200,6 @@ int main() {
     })";
     REQUIRE(sony2fuji_apply_params(session, kX3fRecipe) == SONY2FUJI_STATUS_OK);
 
-    // 8. Wave 0 v17 apply_params, raster relative WB, and additive C ABI stubs.
     const char* kV17RasterRelativeWb = R"({
       "schema_version": 17,
       "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
@@ -237,11 +227,9 @@ int main() {
     REQUIRE(sony2fuji_apply_params(session, kV17RasterRelativeWb) == SONY2FUJI_STATUS_OK);
     const auto v17WbPixels = renderDisplay(session, inputPixels, kWidth, kHeight);
     REQUIRE(v17WbPixels != baselinePixels);
-    // Reset to neutral returns exact baseline.
     REQUIRE(sony2fuji_apply_params(session, kNeutralRasterRecipe) == SONY2FUJI_STATUS_OK);
     REQUIRE(renderDisplay(session, inputPixels, kWidth, kHeight) == baselinePixels);
 
-    // Additive C ABI stubs validation & safe behavior.
     REQUIRE(sony2fuji_session_set_ai_denoise_blend(session, 0.5f) == SONY2FUJI_STATUS_OK);
     REQUIRE(sony2fuji_session_set_ai_denoise_blend(session, 1.5f) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     REQUIRE(sony2fuji_session_set_ai_denoise_blend(session, 1.0f) == SONY2FUJI_STATUS_OK);

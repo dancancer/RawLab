@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Build interactive GitHub Pages HTML manuals for RawLab with external static assets.
-
-Zero third-party dependencies required (uses Python 3 standard library; uses Pillow
-optionally only to downscale the favicon/brand icon).
-
-Generates a GitHub Pages-ready static directory containing:
-  - index.html      (automatic browser-language router with bilingual fallback)
-  - zh/index.html   (interactive Chinese manual referencing ../assets/*)
-  - en/index.html   (interactive English manual referencing ../assets/*)
-  - assets/*        (real localized UI screenshots, workflow proofs, and app icon)
-  - .nojekyll
-"""
 
 from __future__ import annotations
 
@@ -18,6 +6,7 @@ import argparse
 from dataclasses import dataclass, field
 import datetime as dt
 import html
+import importlib
 import json
 from pathlib import Path
 import re
@@ -83,13 +72,14 @@ def gh_slug(text: str) -> str:
 def stage_app_icon(assets_dir: Path) -> str:
     dest = assets_dir / "app-icon.png"
     try:
-        from PIL import Image  # type: ignore
-
-        with Image.open(APP_ICON_PATH) as img:
-            img = img.convert("RGBA").resize((96, 96), Image.Resampling.LANCZOS)
-            img.save(dest, format="PNG", optimize=True)
-    except Exception:
+        image_mod = importlib.import_module("PIL.Image")
+    except ImportError:
         shutil.copy2(APP_ICON_PATH, dest)
+        return "app-icon.png"
+
+    with image_mod.open(APP_ICON_PATH) as img:
+        img = img.convert("RGBA").resize((96, 96), image_mod.Resampling.LANCZOS)
+        img.save(dest, format="PNG", optimize=True)
     return "app-icon.png"
 
 
@@ -97,7 +87,6 @@ def stage_image_asset(src_path: Path, assets_dir: Path, copied_map: dict[Path, s
     resolved = src_path.resolve()
     if resolved in copied_map:
         return copied_map[resolved]
-    # Preserve subfolder prefix if duplicate basenames exist across readme/ and manual/
     candidate = resolved.name
     if candidate in copied_map.values():
         candidate = f"{resolved.parent.name}-{resolved.name}"

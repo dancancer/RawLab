@@ -82,7 +82,7 @@ class NativeCacheTests(unittest.TestCase):
                              ".github/workflows/ci.yml#" + platform):
                     self.assertIn(path, inputs)
                 self.assertNotIn("lutools/CMakeLists.txt", inputs)
-                self.assertNotIn("lutools/src/core/raw_processor.cpp", inputs)
+                self.assertNotIn("lutools/src/codecs/raw/raw_processor.cpp", inputs)
                 self.assertNotIn("RawLabMac/Sources/App.swift", inputs)
 
     def _copy_cache_inputs(self, dst_root):
@@ -210,7 +210,9 @@ class NativeCacheTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(yaml.safe_dump(workflow))
             before = {arch: self.cache.workflow_identity(root, 'macos', arch) for arch in ('arm64', 'x86_64')}
-            workflow['jobs']['macos']['strategy']['matrix']['include'][0]['jobs'] = '4'
+            for row in workflow['jobs']['macos']['strategy']['matrix']['include']:
+                if row['arch'] == 'arm64':
+                    row['jobs'] = '4'
             path.write_text(yaml.safe_dump(workflow))
             self.assertNotEqual(before['arm64'], self.cache.workflow_identity(root, 'macos', 'arm64'))
             self.assertEqual(before['x86_64'], self.cache.workflow_identity(root, 'macos', 'x86_64'))
@@ -223,7 +225,9 @@ class NativeCacheTests(unittest.TestCase):
     def test_dynamic_mac_matrix_hashes_resolved_architecture_configuration(self):
         before = self.cache.workflow_identity(ROOT, 'macos', 'arm64')
         rows = self.cache.macos_matrix('full')
-        rows[0]['jobs'] = '3'
+        for row in rows:
+            if row['arch'] == 'arm64':
+                row['jobs'] = '3'
         with mock.patch.object(self.cache, 'macos_matrix', return_value=rows):
             self.assertNotEqual(before, self.cache.workflow_identity(ROOT, 'macos', 'arm64'))
 
@@ -290,6 +294,25 @@ class NativeCacheTests(unittest.TestCase):
                 selected = self.cache.selected_files(root, self.cache.cache_paths(platform, "arm64"))
                 self.assertEqual({str(path.relative_to(root)) for path in selected}, set(included))
 
+    def test_windows_cache_includes_third_party_hdr_codec_but_excludes_first_party_hdr_display(self):
+        included = [
+            "build/windows-native/hdr-codec/lib/uhdr-static.lib",
+            "build/windows-native/hdr-codec/heif/libheif/Release/heif.lib",
+            "build/windows-native/hdr-codec/de265/libde265/Release/libde265.lib",
+        ]
+        excluded = [
+            "build/windows-native/hdr-display-build/Release/rawlab_hdr_display.lib",
+            "build/windows-native/core/Release/sony2fuji.dll",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in included + excluded:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            selected = self.cache.selected_files(root, self.cache.cache_paths("windows", "x86_64"))
+            self.assertEqual({path.relative_to(root).as_posix() for path in selected}, set(included))
+
 
 class DependencyArchiveKeyTests(unittest.TestCase):
     """归档缓存键只随下载归档 (URL, SHA256) pin 集合变化，与 toolchain 键解耦。"""
@@ -302,8 +325,6 @@ class DependencyArchiveKeyTests(unittest.TestCase):
 
     def test_key_covers_every_configured_archive_pin(self):
         pairs = self.cache.dependency_archives(ROOT)
-        # 4 个 cmake pin（dng/tiff/opencv/opencv_contrib）+ 5 个 hdr manifest pin；
-        # 新增或漏抓都会改变数量，强制有意识地更新归档缓存合同。
         self.assertEqual(len(pairs), 9)
         urls = {url for url, _ in pairs}
         for fragment in ("dng_sdk_1_7_1_2724_20260908.zip", "tiff-4.7.1.tar.gz",

@@ -25,8 +25,6 @@ class PreflightTests(unittest.TestCase):
             return result, calls.read_text().splitlines() if calls.exists() else []
 
     def test_failure_inside_a_step_is_not_swallowed_by_later_commands(self):
-        # generate.py --check fails but the following unittest call would succeed: the step
-        # (and the whole preflight) must still fail and later steps must not run.
         result, calls = self.run_with_fake_python("generate.py --check")
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         self.assertIn('error: release preflight step "version" failed with exit code 7', result.stderr)
@@ -44,6 +42,41 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("[preflight] PASS  version", result.stdout)
         self.assertIn("[preflight] PASS  docs", result.stdout)
+
+    def run_metal_step(self, metal_missing):
+        """Run the real Metal probe (#903) against a fake xcrun; the other python steps are no-ops."""
+        with tempfile.TemporaryDirectory(prefix="rawlab preflight metal ") as directory:
+            tools = Path(directory)
+            (tools / "python3").write_text(
+                f'#!/bin/bash\ncase "$*" in *generate_metal_libraries.py*) exec "{sys.executable}" "$@" ;; esac\nexit 0\n')
+            (tools / "xcrun").write_text(
+                f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\nargs = sys.argv[1:]\n"
+                "if os.environ['FAKE_METAL_MISSING'] == '1':\n"
+                "    sys.stderr.write('xcrun: error: unable to find utility \"metal\"\\n')\n"
+                "    sys.exit(72)\n"
+                "if '-o' in args:\n"
+                "    Path(args[args.index('-o') + 1]).write_bytes(b'MTLB')\n")
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if key != "DEVELOPER_DIR"}
+            env.update({"PYTHON": str(tools / "python3"), "PATH": f"{tools}:{os.environ['PATH']}",
+                        "FAKE_METAL_MISSING": "1" if metal_missing else "0"})
+            return subprocess.run(["/bin/bash", str(PREFLIGHT), "--skip-mac-compile", "--models", "none"],
+                                  env=env, capture_output=True, text=True)
+
+    def test_missing_metal_toolchain_fails_with_the_install_command(self):
+        result = self.run_metal_step(metal_missing=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS  docs", result.stderr)
+        self.assertIn('error: release preflight step "metal-toolchain" failed', result.stderr)
+        self.assertIn("xcodebuild -downloadComponent MetalToolchain", result.stderr)
+
+    def test_available_metal_toolchain_passes_for_mac_and_ios(self):
+        result = self.run_metal_step(metal_missing=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("[preflight] PASS  metal-toolchain", result.stdout)
+        for sdk in ("macosx", "iphoneos"):
+            self.assertIn(f"PASS: Metal Toolchain compiles and links a kernel for sdk={sdk}", result.stdout)
 
     def test_unknown_or_empty_model_platform_is_rejected(self):
         result = subprocess.run(["/bin/bash", str(PREFLIGHT), "--models", "android"], capture_output=True, text=True)
@@ -63,7 +96,7 @@ class PreflightTests(unittest.TestCase):
         inputs += re.findall(r'"\$ROOT"/\S+\.swift', app_compile)
         inputs += re.findall(r'-import-objc-header "[^"]+"', app_compile)
         inputs += re.findall(r'-fmodule-map-file=[^"]+', build)
-        self.assertGreaterEqual(len(inputs), 5, inputs)
+        self.assertGreaterEqual(len(inputs), 4, inputs)
         for item in inputs:
             self.assertIn(item, preflight, f"preflight typecheck no longer matches RawLabMac/build.sh input {item}")
 

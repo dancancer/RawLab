@@ -1,5 +1,3 @@
-/* Keep wavelib's tap order and periodic extension, but traverse columns by row
- * so neighboring pixels share cache lines and the inner loop can vectorize. */
 static void rawlab_swt_columns(int dilation, double *input, int rows, int cols,
     double *low_filter, double *high_filter, int taps, double *low, double *high) {
     if (rows % 2 || dilation * taps > rows) {

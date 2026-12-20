@@ -7,14 +7,12 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
-/** 面向用户的项数：没有 Analog 引擎时不计入物理柔光镜、胶片显影。 */
 fun AdjustmentPayload.transferItemCount(analogAvailable: Boolean): Int =
     AdjustmentField.withoutUnavailableAnalog(fields, analogAvailable).size +
         (if (localMasks != null) 1 else 0) + (if (spotHeal != null) 1 else 0)
 
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
-    /** 没有注册 Analog 引擎时为 false：分组与计数不列出物理柔光镜、胶片显影。 */
     var analogAvailable: Boolean = true
     data class Group(val id: String, val fields: List<AdjustmentField>)
 
@@ -22,7 +20,6 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
         JSONObject(DomainTransferNative.summarizePayloadJson(payload.encode()))
     }
 
-    // 保持共享摘要顺序，不改变本端参数枚举的 ordinal。
     private val fieldOrder = AdjustmentField.entries.filterNot { it.isHDRRelative || it == CLARITY || it == DEHAZE }.flatMap {
         when (it) {
             SATURATION -> listOf(it, HDR_TEMPERATURE, HDR_TINT)
@@ -63,8 +60,8 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
                 val obj = value.objectValue
                 if (obj == null || obj["enabled"]?.boolean != true) text("停用")
                 else {
-                    val family = obj["family"]?.text ?: "Black Pro-Mist"
-                    val preset = obj["preset"]?.text ?: "Quarter"
+                    val family = obj["family"]?.text ?: "Shadow-Retaining Mist"
+                    val preset = obj["preset"]?.text ?: "Light 1/4"
                     val intensity = obj["intensity"]?.number ?: 1.0
                     "$family · $preset · ${percent(intensity, false)}"
                 }

@@ -60,7 +60,6 @@ std::vector<unsigned char> sonyMetadata(const Crop& active, const Crop& camera,
     else { defaults(); privateCrop(); }
     word(8, count);
     if (previewIFD) {
-        // 另一个 IFD 的 DefaultCrop 不能成为 RAW 的有效区。
         dword(entry, 1024);
         entry = 1026; count = 0;
         tag(256, 4, 1, 32); tag(257, 4, 1, 24); tag(258, 3, 1, 8);
@@ -95,7 +94,6 @@ void metadataCases() {
         metadataCrop(active, camera, active);
         metadataCrop(active, camera, active, true);
     }
-    // 相机声明的有效区可以更小，甚至不是精确 3:2；不得套用固定机型尺寸或比例。
     metadataCrop({100, 80, 600, 400}, {134, 80, 532, 400}, {100, 80, 600, 400});
     metadataCrop({12, 8, 896, 600}, {60, 8, 800, 600}, {12, 8, 896, 600});
     const Crop camera{62, 8, 800, 600};

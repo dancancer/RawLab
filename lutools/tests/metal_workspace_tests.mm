@@ -1,7 +1,7 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
-#include "gpu/image_stats.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/metal/metal_stats.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "metal_validation_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
@@ -111,7 +111,6 @@ int main(int, char** argv) {
             ImageData expected, actual;
             budget = std::numeric_limits<size_t>::max();
             bool ok = renderPhotoMetal(input, ColorSpace::sRGB, params, width, height, expected);
-            // 驱动限制比默认块小，强制跨行块及最后一个不足整块的边界。
             budget = 512 * 1024; largest = 0; completions = 0; imageAllocations = 0;
             ok = ok && renderPhotoMetal(input, ColorSpace::sRGB, params, width, height, actual);
             ok = ok && largest <= budget && imageAllocations <= 4 && sameImage(actual, expected);
@@ -129,8 +128,6 @@ int main(int, char** argv) {
             output.pixels[0].r == -7 && output.pixels[0].g == -8 && output.pixels[0].b == -9;
         std::cout << (atomic ? "PASS" : "FAIL") << " mid-band failure preserves output\n";
         passed &= atomic;
-        // 独立 LUT 瓦片失败语义（budget 512 KiB → 每瓦片 512 KiB/12 B = 43690 px）：
-        // 瓦片仅在计算成功后回写；Auto 回退只补未提交尾部，Force 失败不得原地改动源像素。
         {
             const size_t tilePixels = (512 * 1024) / sizeof(RGB);
             const auto rampPath = std::filesystem::temp_directory_path() /
@@ -144,7 +141,7 @@ int main(int, char** argv) {
             auto ramp = std::make_shared<LUT3D>();
             bool rampOk = ramp->loadFromFile(rampPath.u8string()) == ErrorCode::Success;
             ImageData tiles(2, 1);
-            tiles.width = static_cast<int>(tilePixels + 5);  // 不可整除的尾块
+            tiles.width = static_cast<int>(tilePixels + 5);
             tiles.pixels.resize(tilePixels + 5);
             for (size_t i = 0; i < tiles.pixels.size(); ++i) {
                 const float a = float((i * 71 + 13) % 100) / 100;
@@ -152,7 +149,6 @@ int main(int, char** argv) {
             }
             ImageData tileRef = tiles;
             rampOk = rampOk && applyLUTWithConfig(ramp, tileRef, {GpuMode::Off}) == ErrorCode::Success;
-            // Auto + 第 2 块失败：已提交头部 + CPU 补齐尾部，整图仍与 CPU 参考一致。
             // 容差 8e-3（≈2DN）：已提交头部是 Metal 硬件线性采样结果，与 CPU 显式三线性
             // 存在既有 ≤2DN 差异（srgb_look 同源容差），双套 LUT 的偏差（≥0.04）必超此界。
             completions = 0; failCompletion = 2;
@@ -171,7 +167,6 @@ int main(int, char** argv) {
                       << " Metal LUT Auto fallback recomputes only the uncommitted tail (max="
                       << tileAutoMax << ")\n";
             passed &= tileAutoOk;
-            // Force + 第 2 块失败：未提交的尾部必须原样。
             completions = 0; failCompletion = 2;
             ImageData tileForced = tiles;
             const bool tileForceRejected = rampOk &&
@@ -185,7 +180,6 @@ int main(int, char** argv) {
             std::cout << (tileTailIntact ? "PASS" : "FAIL")
                       << " Metal LUT Force failure leaves uncommitted tail untouched\n";
             passed &= tileTailIntact;
-            // Force + 第 1 块失败：没有任何瓦片提交，整图（含越界像素）逐位原样。
             completions = 0; failCompletion = 1;
             ImageData tileEarly = tiles;
             const bool tileEarlyRejected = rampOk &&
@@ -200,7 +194,6 @@ int main(int, char** argv) {
             std::cout << (tileEarlyIntact ? "PASS" : "FAIL")
                       << " Metal LUT Force failure before first commit leaves source untouched\n";
             passed &= tileEarlyIntact;
-            // 提交水位契约：第 2 块失败后 completedPixels 恰为首块整块像素数。
             completions = 0; failCompletion = 2;
             ImageData tileMarked = tiles;
             size_t metalCompleted = 12345;
@@ -248,8 +241,6 @@ int main(int, char** argv) {
         lutRequest.size_mode = SONY2FUJI_SIZE_NATIVE;
         sony2fuji_session* lutSession = nullptr;
         sony2fuji_session_create(&lutSession);
-        // DisplayBuffer is admitted to the unified Metal photo pipeline; install a non-GPU-supported
-        // steep custom master curve so processImpl routes applyPhotoLook through standalone applyLutMetal.
         sony2fuji_tone_curve_config steepCurve{};
         steepCurve.version = SONY2FUJI_TONE_CURVE_CONFIG_VERSION;
         steepCurve.struct_size = sizeof(steepCurve);

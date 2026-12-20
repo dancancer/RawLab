@@ -189,7 +189,6 @@ internal static class StateMatrixChecks
         _ => throw new ArgumentException("Unknown ticket: " + ticket)
     };
 
-    // P1-24: Table-driven matrix across UpdatePhase x Failure.Stage x Crash/Restart/Rollback
     private static async Task RunStateMatrix_P1_24(Action<bool, string> check)
     {
         var launchMatrix = new LaunchMatrixRow[]
@@ -273,7 +272,6 @@ internal static class StateMatrixChecks
                      failureHeading == null),
                     label + " transition & classification");
 
-                // Verify persisted controller restart & auto-retry cell
                 var cellDir = Path.Combine(root, Guid.NewGuid().ToString("N"));
                 var store = new UpdateStore(Path.Combine(cellDir, "Updates"));
                 var now = new DateTimeOffset(2026, 11, 14, 12, 0, 0, TimeSpan.Zero);
@@ -319,7 +317,6 @@ internal static class StateMatrixChecks
                     controller.CanRestorePreviousData == (row.ExpectedRecovery && row.LaunchVersion == "0.8.2"),
                     label + " controller reload");
 
-                // Advance past backoff + daily window to confirm retry vs hold policy
                 now = now.AddDays(1).AddMinutes(1);
                 await controller.RefreshGateAsync();
                 var didRetry = adapter.Checks > 0;
@@ -327,7 +324,6 @@ internal static class StateMatrixChecks
                     label + $" auto-retry={didRetry} (expected {row.ExpectedAutoRetry})");
             }
 
-            // Explicit stale-token guard check across every failable phase
             foreach (var phase in new[] { UpdatePhase.Checking, UpdatePhase.Downloading, UpdatePhase.Verifying, UpdatePhase.ReadyToInstall, UpdatePhase.Installing })
             {
                 var prefs = BuildStateInPhase(phase);
@@ -336,7 +332,6 @@ internal static class StateMatrixChecks
                     $"P1-24 matrix guard: stale Attempt token rejected in {phase}");
             }
 
-            // Terminal phases ignore late Failure calls even with matching Attempt
             foreach (var terminal in new[] { UpdatePhase.Idle, UpdatePhase.Available, UpdatePhase.Complete, UpdatePhase.Failed })
             {
                 var prefs = BuildStateInPhase(terminal);
@@ -348,8 +343,6 @@ internal static class StateMatrixChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    // P1-06: Non-Checking failures record backoff, keep editing unlocked, auto-retry on RefreshGateAsync after backoff,
-    // fix IsRejected("interrupted"), and verify post-restart recovery without permanent lock.
     private static async Task NonCheckingFailureRecoveryChecks_P1_06(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-p1-06-" + Guid.NewGuid().ToString("N"));
@@ -357,7 +350,6 @@ internal static class StateMatrixChecks
         {
             var now = new DateTimeOffset(2026, 11, 14, 15, 0, 0, TimeSpan.Zero);
 
-            // 1. Downloading failure -> backoff -> auto recovery after 15m -> survives restart too
             var dlStore = new UpdateStore(Path.Combine(root, "download-fail"));
             var dlAdapter = new MatrixAdapter { DownloadError = new HttpRequestException("connection reset") };
             var dlController = new DesktopUpdateController(dlAdapter, new(), dlStore, "0.8.2", "14", true, () => now);
@@ -370,20 +362,17 @@ internal static class StateMatrixChecks
                 dlController.CheckFailure != null,
                 "P1-06 Downloading failure leaves editor unlocked and records retry backoff");
 
-            // Within 15m backoff: RefreshGateAsync must NOT hammer server
             now = now.AddMinutes(14).AddSeconds(59);
             await dlController.RefreshGateAsync();
             check(dlAdapter.Checks == 1, "P1-06 Downloading failure respects 15m backoff before auto-retry");
 
-            // Restart into persisted Downloading failure -> at 15m RefreshGateAsync automatically recovers
             dlAdapter.DownloadError = null;
-            var reopenedDl = new DesktopUpdateController(dlAdapter, new(), dlStore, "0.8.2", "14", false /* keep automaticCheck from disk */, () => now);
+            var reopenedDl = new DesktopUpdateController(dlAdapter, new(), dlStore, "0.8.2", "14", automaticCheck: false, () => now);
             now = now.AddSeconds(1);
             await reopenedDl.RefreshGateAsync();
             check(dlAdapter.Checks == 2 && reopenedDl.State.Phase == UpdatePhase.Available,
                 "P1-06 Persisted Downloading failure auto-retries after backoff on RefreshGateAsync and clears Failed state");
 
-            // 2. Crash-interrupted Verifying -> NOT classified as signature/package rejection; auto-recovers after backoff
             var verifyCrashStore = new UpdateStore(Path.Combine(root, "verify-crash"));
             var crashedVerify = BuildStateInPhase(UpdatePhase.Verifying);
             crashedVerify.LastCheck = now;
@@ -405,7 +394,6 @@ internal static class StateMatrixChecks
             check(verifyCrashAdapter.Checks == 1 && crashedController.State.Phase == UpdatePhase.Available,
                 "P1-06 Crash-interrupted Verifying auto-recovers once backoff expires");
 
-            // 3. ReadyToInstall pre-dispatch failure -> auto-retries after backoff
             var readyStore = new UpdateStore(Path.Combine(root, "ready-fail"));
             var readyAdapter = new MatrixAdapter { InstallError = new InvalidOperationException("Update.exe missing") };
             var readyController = new DesktopUpdateController(readyAdapter, new(), readyStore, "0.8.2", "14", true, () => now);
@@ -422,7 +410,6 @@ internal static class StateMatrixChecks
             check(readyAdapter.Checks == 2 && readyController.State.Phase == UpdatePhase.Available,
                 "P1-06 Pre-dispatch ReadyToInstall failure auto-retries after backoff");
 
-            // 4. Temporary revocation trust_temporary also respects 15m backoff rather than waiting 24h or spinning every 1s
             var trustStore = new UpdateStore(Path.Combine(root, "trust-temp"));
             var trustAdapter = new MatrixAdapter { VerifyError = new TemporaryUpdateTrustException("OCSP timeout") };
             var trustController = new DesktopUpdateController(trustAdapter, new(), trustStore, "0.8.2", "14", true, () => now);
@@ -441,8 +428,6 @@ internal static class StateMatrixChecks
             check(trustAdapter.Checks == 2 && trustController.State.Phase == UpdatePhase.Available,
                 "P1-06 trust_temporary recovers automatically after 15m backoff");
 
-            // 5. Non-user-cancelled download timeout (TaskCanceledException while cancellation token not signaled)
-            // must transition to Failed + record backoff + stay non-blocking + auto-heal via RefreshGateAsync.
             var timeoutStore = new UpdateStore(Path.Combine(root, "download-timeout"));
             var timeoutAdapter = new MatrixAdapter { DownloadError = new TaskCanceledException("HttpClient 20m timeout") };
             var timeoutController = new DesktopUpdateController(timeoutAdapter, new(), timeoutStore, "0.8.2", "14", true, () => now);
@@ -465,8 +450,6 @@ internal static class StateMatrixChecks
                 timeoutController.CheckFailure == null,
                 "P1-06 Download timeout auto-heals after backoff on RefreshGateAsync");
 
-            // 6. MainWindow notice surfaces EVERY Failed stage plus Idle+CheckFailure (never silently collapsed),
-            // and never leaks desktopUpdates Failed/Available banners when unavailableReason != null.
             foreach (var stage in new[] {
                 UpdatePhase.Checking, UpdatePhase.Downloading, UpdatePhase.Verifying,
                 UpdatePhase.PackageReady, UpdatePhase.WaitingForTasks, UpdatePhase.ReadyToInstall,
@@ -501,8 +484,6 @@ internal static class StateMatrixChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    // P1-07: RefreshGateAsync on 1-second timer with Available + DeferredQuitChoice must throttle within 24h
-    // and never call CheckAsync(true) on every 1s tick.
     private static async Task DeferredQuitTimerThrottleChecks_P1_07(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-p1-07-" + Guid.NewGuid().ToString("N"));
@@ -510,8 +491,6 @@ internal static class StateMatrixChecks
         {
             var now = new DateTimeOffset(2026, 11, 14, 16, 0, 0, TimeSpan.Zero);
 
-            // Scenario A: Same session — user chose OnQuit, quit blocked by Draft -> Available + OnQuit, LastCheck == now.
-            // Fake clock advances 1s/tick for 60s calling RefreshGateAsync() each second: must perform 0 redundant checks.
             var sameSessionStore = new UpdateStore(Path.Combine(root, "same-session"));
             var sameGate = new UpdateInstallGate();
             var owner = new object();
@@ -536,8 +515,6 @@ internal static class StateMatrixChecks
             check(sameAdapter.Checks <= 1,
                 $"P1-07 Same-session 60x1s RefreshGateAsync ticks must throttle (actual Checks={sameAdapter.Checks})");
 
-            // Scenario B: Reopened session with Available + OnQuit returns via blocked PrepareForQuitAsync back to
-            // Available + OnQuit: must perform 1 initial revalidation and stay Available + OnQuit across 60x1s ticks.
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
@@ -562,8 +539,6 @@ internal static class StateMatrixChecks
                 reopened.State.Choice == UpdateInstallChoice.OnQuit,
                 $"P1-07 Scenario B post-loop: Available={reopened.State.Phase}, Choice={reopened.State.Choice}, Checks={reopenAdapter.Checks}");
 
-            // Scenario C: Transient UpdateStore.Save failure during first reopened CheckAsync must not clear
-            // needsDeferredQuitRevalidation or Choice before BeginCheck saves.
             var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             Func<Exception?>? moveFault = null;
             var failStore = new UpdateStore(

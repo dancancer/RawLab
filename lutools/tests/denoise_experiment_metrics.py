@@ -1,4 +1,3 @@
-"""Verified float IO and explicitly scoped measurements for offline experiments."""
 
 import math
 from pathlib import Path

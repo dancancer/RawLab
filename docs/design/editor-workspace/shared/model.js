@@ -1,4 +1,3 @@
-// Prototype-only fixtures and navigation; application contracts remain in their native sources.
 window.RawLabDesign = {};
 window.RawLabDesign.palettes = [
   ["红", "#eb625e"],
@@ -231,7 +230,6 @@ window.RawLabDesign.viewports = {
   ],
 };
 
-// Effective defaults for this illustrative RAW; camera WB uses its own per-photo baseline.
 RawLabDesign.defaults = {
   ...RawLabDesign.fixture,
   exposure: 0,
@@ -239,7 +237,6 @@ RawLabDesign.defaults = {
   shadows: 0,
 };
 
-// Card metadata mirrors the tracked native artwork/catalog; image pixels are not duplicated.
 RawLabDesign.films = [
   {
     id: "provia",

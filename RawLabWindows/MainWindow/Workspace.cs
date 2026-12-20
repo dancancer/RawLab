@@ -102,13 +102,17 @@ public partial class MainWindow
 
     private void RefreshWorkspaceAvailability()
     {
+        var locked = IsAgentTakeoverLocked;
         var canSwitch = !documentController.Closing && !documentController.Exporting &&
             !UpdateInstallationActive && inspectorController.PendingAllReset == null;
-        EditingWorkspaceButton.IsEnabled = SelectionWorkspaceButton.IsEnabled = canSwitch;
+        EditingWorkspaceButton.IsEnabled = canSwitch;
+        SelectionWorkspaceButton.IsEnabled = canSwitch && !locked;
         PreviewWorkspaceButton.IsEnabled = canSwitch && previewController.Result != null;
-        SnapshotsButton.IsEnabled = canSwitch && documentController.File != null && ShowsPhotoWorkspace;
+        SnapshotsButton.IsEnabled = canSwitch && !locked && documentController.File != null && ShowsPhotoWorkspace;
         LibraryToggleButton.IsEnabled = canSwitch && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview;
         AdjustToggleButton.IsEnabled = canSwitch && workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Editing && documentController.File != null;
+        LibraryPanel.IsEnabled = !documentController.Exporting && !locked;
+        SidebarGallery.IsEnabled = !documentController.Exporting && !locked;
         LibraryToggleButton.Tag = LibraryPanel.Visibility == Visibility.Visible ? "selected" : null;
         AdjustToggleButton.Tag = ShowsInspector ? "selected" : null;
         RefreshSelectionCount();
@@ -129,6 +133,7 @@ public partial class MainWindow
     {
         if (mode == workspaceController.WorkspaceLayout.Mode || documentController.Closing || documentController.Exporting ||
             UpdateInstallationActive || inspectorController.PendingAllReset != null ||
+            (IsAgentTakeoverLocked && mode == WorkspaceMode.Selection) ||
             (mode == WorkspaceMode.Preview && previewController.Result == null)) return;
         if (workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Editing && !SuspendInspectorTool()) return;
         if (mode != WorkspaceMode.Editing) CancelAllCanvasProbes(includeInspectionPin: true);
@@ -255,6 +260,7 @@ public partial class MainWindow
         }
         if (!available) HistogramPopup.IsOpen = false;
         HistogramSurface.Visibility = available && inline ? Visibility.Visible : Visibility.Collapsed;
+        ScopesSurface.Visibility = available && ShowsInspector ? Visibility.Visible : Visibility.Collapsed;
         HistogramButton.Visibility = available && !inline ? Visibility.Visible : Visibility.Collapsed;
         HistogramPanel.Visibility = !inline || workspaceController.HistogramExpanded ? Visibility.Visible : Visibility.Collapsed;
         HistogramTitle.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;

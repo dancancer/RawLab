@@ -15,6 +15,26 @@ std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
     return found->second;
 }
 
+HDRStatusError::HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
+    : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {
+    if (diagnostic.reason != SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) return;
+    uint64_t needed = 0;
+    uint64_t available = 0;
+    if (sony2fuji_hdr_get_last_memory_shortfall(&needed, &available) == 0) return;
+    hasMemoryShortfall = true;
+    neededBytes = needed;
+    availableBytes = available;
+    char neededBuf[64]{};
+    char availableBuf[64]{};
+    if (sony2fuji_hdr_format_memory_pair(
+            needed, available,
+            neededBuf, sizeof(neededBuf),
+            availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK) {
+        neededLabel = neededBuf;
+        availableLabel = availableBuf;
+    }
+}
+
 namespace {
 
 jlong nextHdrPairId = 1;
@@ -28,8 +48,18 @@ void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     if (env->ExceptionCheck()) return;
     try {
         const auto& cache = jniCache(env);
+        LocalRef neededLabel(env, detail->neededLabel.empty() ? nullptr : env->NewStringUTF(detail->neededLabel.c_str()));
+        if (env->ExceptionCheck()) { env->ExceptionClear(); neededLabel.reset(); }
+        LocalRef availableLabel(env, detail->availableLabel.empty() ? nullptr : env->NewStringUTF(detail->availableLabel.c_str()));
+        if (env->ExceptionCheck()) { env->ExceptionClear(); availableLabel.reset(); }
+        const auto clampLong = [](uint64_t value) -> jlong {
+            return static_cast<jlong>(std::min<uint64_t>(value, static_cast<uint64_t>(std::numeric_limits<jlong>::max())));
+        };
         LocalRef object(env, env->NewObject(cache.hdrProcessingException.clazz, cache.hdrProcessingException.ctor,
-            jint(detail->status), jint(detail->diagnostic.reason), jint(detail->diagnostic.field)));
+            jint(detail->status), jint(detail->diagnostic.reason), jint(detail->diagnostic.field),
+            detail->hasMemoryShortfall ? JNI_TRUE : JNI_FALSE,
+            clampLong(detail->neededBytes), clampLong(detail->availableBytes),
+            neededLabel.get(), availableLabel.get()));
         if (object) env->Throw(static_cast<jthrowable>(object.get()));
     } catch (...) {
         env->ExceptionClear();
@@ -37,7 +67,7 @@ void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     }
 }
 
-} // namespace
+}
 
 void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     try {
@@ -138,8 +168,9 @@ jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, s
         throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
     }
     if (status != SONY2FUJI_STATUS_OK) {
+        HDRStatusError failure(status, diagnostic);
         sony2fuji_hdr_release_pair(&result);
-        throw HDRStatusError(status, diagnostic);
+        throw failure;
     }
     const auto& cache = jniCache(env);
     LocalRef bounds(env, env->NewObject(cache.nativeRoiBounds.clazz, cache.nativeRoiBounds.ctor,
@@ -153,6 +184,17 @@ jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, s
     return pairObj;
 }
 
+uint32_t hdrPrivacyPolicy(jint metadataPrivacyFlags) {
+    uint32_t policy = 0u;
+    if ((metadataPrivacyFlags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION) != 0) {
+        policy |= SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION;
+    }
+    if ((metadataPrivacyFlags & SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS) != 0) {
+        policy |= SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+    }
+    return policy;
+}
+
 jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     const sony2fuji_hdr_diagnostic_v1& diagnostic, sony2fuji_hdr_image_pair_v1& result) {
     if (cancellation && cancellation->isCancelled()) {
@@ -160,14 +202,18 @@ jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
         throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
     }
     if (status != SONY2FUJI_STATUS_OK) {
+        if (status == SONY2FUJI_STATUS_CANCELLED) {
+            sony2fuji_hdr_release_pair(&result);
+            throw NativeStatusError(status);
+        }
+        HDRStatusError failure(status, diagnostic);
         sony2fuji_hdr_release_pair(&result);
-        if (status == SONY2FUJI_STATUS_CANCELLED) throw NativeStatusError(status);
-        throw HDRStatusError(status, diagnostic);
+        throw failure;
     }
     return retainHdrPair(result);
 }
 
-} // namespace rawlab::jni
+}
 
 using namespace rawlab::jni;
 
@@ -306,9 +352,11 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecodeCameraRaw(JNIEnv* env
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, jclass, jlong sessionId,
     jstring path, jstring editStateJson, jint edge, jboolean keepHDR, jbyteArray fingerprint,
-    jstring temporaryRoot, jstring outputPath, jlong cancellationGeneration, jobject progressListener) {
+    jstring temporaryRoot, jstring outputPath, jlong cancellationGeneration, jobject progressListener,
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         if (!fingerprint || env->GetArrayLength(fingerprint) != 32) throw std::invalid_argument("Invalid ProRAW export fingerprint");
+        if (jpegQuality < 1 || jpegQuality > 100) throw std::invalid_argument("Invalid JPEG quality");
         UtfChars source(env, path), json(env, editStateJson), temporary(env, temporaryRoot), output(env, outputPath);
         if (!source.chars || !*source.chars || !json.chars || !*json.chars) throw std::invalid_argument("Invalid ProRAW export request");
         const auto execOptions = makeHdrRenderOptions(SONY2FUJI_INTENT_FINAL, edge);
@@ -316,8 +364,10 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, j
         CancellationScope cancellation(guard.session(), cancellationGeneration);
         ProgressScope progress(guard.get(), env, progressListener);
         if (cancellation.isCancelled()) throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
-        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), 95u,
-            SONY2FUJI_HDR_COLOR_DISPLAY_P3, SONY2FUJI_HDR_METADATA_ISO_XMP, source.chars, {}};
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
+            SONY2FUJI_HDR_COLOR_DISPLAY_P3,
+            SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
+            source.chars, {}};
         env->GetByteArrayRegion(fingerprint, 0, 32, reinterpret_cast<jbyte*>(config.source_sha256));
         if (env->ExceptionCheck()) return;
         sony2fuji_hdr_stream_result_v1 result{SONY2FUJI_HDR_VERSION, sizeof(result)};
@@ -327,6 +377,36 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, j
         if (status == SONY2FUJI_STATUS_CANCELLED) throw NativeStatusError(status);
         if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
     } catch (...) { handleHdrException(env, "Not enough memory for ProRAW export"); }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(JNIEnv* env, jclass, jlong sessionId,
+    jstring path, jstring editStateJson, jint edge, jboolean keepHDR, jbyteArray fingerprint,
+    jstring temporaryRoot, jstring outputPath, jlong cancellationGeneration, jobject progressListener,
+    jint metadataPrivacyFlags, jint jpegQuality) {
+    try {
+        if (!fingerprint || env->GetArrayLength(fingerprint) != 32) throw std::invalid_argument("Invalid raster stream export fingerprint");
+        if (jpegQuality < 1 || jpegQuality > 100) throw std::invalid_argument("Invalid JPEG quality");
+        UtfChars source(env, path), json(env, editStateJson), temporary(env, temporaryRoot), output(env, outputPath);
+        if (!source.chars || !*source.chars || !json.chars || !*json.chars) throw std::invalid_argument("Invalid raster stream export request");
+        const auto execOptions = makeHdrRenderOptions(SONY2FUJI_INTENT_FINAL, edge);
+        SessionGuard guard(sessionId);
+        CancellationScope cancellation(guard.session(), cancellationGeneration);
+        ProgressScope progress(guard.get(), env, progressListener);
+        if (cancellation.isCancelled()) throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
+            SONY2FUJI_HDR_COLOR_DISPLAY_P3,
+            SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
+            source.chars, {}};
+        env->GetByteArrayRegion(fingerprint, 0, 32, reinterpret_cast<jbyte*>(config.source_sha256));
+        if (env->ExceptionCheck()) return;
+        sony2fuji_hdr_stream_result_v1 result{SONY2FUJI_HDR_VERSION, sizeof(result)};
+        sony2fuji_hdr_diagnostic_v1 diagnostic{SONY2FUJI_HDR_VERSION, sizeof(diagnostic)};
+        const auto status = sony2fuji_hdr_export_raster_stream_json(guard.get(), source.chars, &execOptions, json.chars,
+            &config, keepHDR ? 1u : 0u, temporary.chars, output.chars, &result, &diagnostic);
+        if (status == SONY2FUJI_STATUS_CANCELLED) throw NativeStatusError(status);
+        if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
+    } catch (...) { handleHdrException(env, "Not enough memory for HDR export"); }
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -579,17 +659,21 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(JNIEnv*, jclass, jl
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(JNIEnv* env, jclass, jlong pairId, jlong sessionId,
-    jstring sourcePath, jstring outputPath, jint baseColor, jlong cancellationGeneration, jobject progressListener) {
+    jstring sourcePath, jstring outputPath, jint baseColor, jlong cancellationGeneration, jobject progressListener,
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         UtfChars source(env, sourcePath), output(env, outputPath);
-        if (!output.chars || !*output.chars || baseColor < SONY2FUJI_HDR_COLOR_SRGB || baseColor > SONY2FUJI_HDR_COLOR_BT2020) {
+        if (!output.chars || !*output.chars || baseColor < SONY2FUJI_HDR_COLOR_SRGB || baseColor > SONY2FUJI_HDR_COLOR_BT2020 ||
+            jpegQuality < 1 || jpegQuality > 100) {
             throw std::invalid_argument("Invalid HDR JPEG export request");
         }
         OptionalHdrSessionScopes scopes(sessionId, cancellationGeneration, env, progressListener);
         const auto pairOwner = acquireHdrPair(pairId);
         const auto& pair = pairOwner->value;
-        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), 95u,
-            static_cast<uint32_t>(baseColor), SONY2FUJI_HDR_METADATA_ISO_XMP, source.chars, {}};
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
+            static_cast<uint32_t>(baseColor),
+            SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
+            source.chars, {}};
         if (source.chars) std::memcpy(config.source_sha256, pair.source_sha256, 32);
         sony2fuji_hdr_diagnostic_v1 diagnostic{SONY2FUJI_HDR_VERSION, sizeof(diagnostic)};
         const auto status = sony2fuji_hdr_export_jpeg_with_session(scopes.session(), &pair, &config, output.chars, &diagnostic);
@@ -600,21 +684,25 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportJpeg(JNIEnv* env, jcl
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportSdr(JNIEnv* env, jclass, jlong pairId, jlong sessionId,
-    jstring sourcePath, jstring outputPath, jint format, jlong cancellationGeneration, jobject progressListener) {
+    jstring sourcePath, jstring outputPath, jint format, jlong cancellationGeneration, jobject progressListener,
+    jint metadataPrivacyFlags, jint jpegQuality) {
     try {
         UtfChars source(env, sourcePath), output(env, outputPath);
         if (!output.chars || !*output.chars ||
-            (format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG && format != SONY2FUJI_OUTPUT_DNG)) {
+            (format != SONY2FUJI_OUTPUT_JPEG && format != SONY2FUJI_OUTPUT_PNG && format != SONY2FUJI_OUTPUT_DNG) ||
+            jpegQuality < 1 || jpegQuality > 100) {
             throw std::invalid_argument("Invalid SDR export request");
         }
         OptionalHdrSessionScopes scopes(sessionId, cancellationGeneration, env, progressListener);
         const auto pairOwner = acquireHdrPair(pairId);
         const auto& pair = pairOwner->value;
-        sony2fuji_hdr_sdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config),
-            static_cast<uint32_t>(format), 95u, source.chars, {}};
-        if (source.chars) std::memcpy(config.source_sha256, pair.source_sha256, 32);
+        sony2fuji_hdr_sdr_export_config_v2 config{
+            {SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(format), static_cast<uint32_t>(jpegQuality), source.chars, {}},
+            hdrPrivacyPolicy(metadataPrivacyFlags),
+        };
+        if (source.chars) std::memcpy(config.base.source_sha256, pair.source_sha256, 32);
         sony2fuji_hdr_diagnostic_v1 diagnostic{SONY2FUJI_HDR_VERSION, sizeof(diagnostic)};
-        const auto status = sony2fuji_hdr_export_sdr_with_session(scopes.session(), &pair, &config, output.chars, &diagnostic);
+        const auto status = sony2fuji_hdr_export_sdr_with_session(scopes.session(), &pair, &config.base, output.chars, &diagnostic);
         if (status == SONY2FUJI_STATUS_CANCELLED) throw NativeStatusError(status);
         if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
     } catch (...) { handleHdrException(env, "Not enough memory for SDR export"); }

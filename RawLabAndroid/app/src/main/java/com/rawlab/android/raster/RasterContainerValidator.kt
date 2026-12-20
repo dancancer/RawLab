@@ -5,10 +5,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
-// ============================================================================
-//  普通图像的容器检查：解码前先核对尺寸、格式与色彩描述
-// ============================================================================
-
 internal data class RasterContainerInfo(
     val format: String,
     val width: Int,
@@ -23,7 +19,6 @@ internal data class RasterValidation(val info: RasterContainerInfo?, val error: 
     val isValid: Boolean get() = info != null && error == null
 }
 
-/** Container checks happen before BitmapFactory is allowed to normalize the source. */
 internal object RasterContainerValidator {
     const val MAX_PIXELS = 128_000_000L
     const val MAX_PNG16_PIXELS = 32_000_000L

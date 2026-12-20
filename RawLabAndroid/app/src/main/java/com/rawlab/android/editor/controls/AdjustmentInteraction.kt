@@ -75,6 +75,8 @@ internal fun formatCropPercent(value: Float, locale: Locale = Locale.ROOT): Stri
     }.format(value)
 
 internal const val EDITOR_SIDE_DOCK_WIDTH = 336f
+internal const val EDITOR_SIDE_DOCK_VERTICAL_INSET = 4f
+internal const val EDITOR_BOTTOM_DOCK_VERTICAL_INSET = 5f
 
 internal fun editorUsesSideDock(width: Float, height: Float, fontScale: Float = 1f): Boolean =
     width >= 600f && width > height && fontScale < 1.3f
@@ -118,7 +120,6 @@ internal data class EditorDockLayout(val height: Float, val compactNavigation: B
 
 internal fun editorDockLayout(availableHeight: Float, fontScale: Float, sideDock: Boolean, expanded: Boolean): EditorDockLayout {
     val regular = 332f + 96f * (fontScale - 1f).coerceAtLeast(0f)
-    // 普通竖屏容纳两行导航和 HSL 三轴；短窗将工具行纳入参数滚动。
     val maximum = if (sideDock) availableHeight else (availableHeight - 96f).coerceAtLeast(0f)
     val compact = maximum < regular
     return EditorDockLayout(if (sideDock) availableHeight else if (!expanded) {

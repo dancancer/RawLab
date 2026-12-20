@@ -8,15 +8,12 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.R
+import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.min
-
-// ============================================================================
-//  普通图像解码：方向、色彩空间与像素上限
-// ============================================================================
 
 internal class DecodedRaster private constructor(private val data: Any, val width: Int, val height: Int,
     val pixelFormat: Int) : AutoCloseable {
@@ -34,14 +31,16 @@ internal class DecodedRaster private constructor(private val data: Any, val widt
 
 internal object RasterImageDecoder {
     fun validateMetadata(file: File) {
-        val heif = file.inputStream().use { input ->
-            val header = ByteArray(12)
-            input.read(header) == header.size && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        }
+        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
+        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
         if (heif) {
             if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
                 throw IOException("HDR sources require the HDR decoder")
             if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
+            return
+        }
+        if (PhotoFiles.isTiffHeader(header)) {
+            NativeTiff.validate(file)
             return
         }
         val validation = RasterContainerValidator.inspect(file)
@@ -64,10 +63,10 @@ internal object RasterImageDecoder {
     }
 
     fun decode(file: File): DecodedRaster {
-        val heif=file.inputStream().use { input ->
-            val header=ByteArray(12);input.read(header)==header.size && header.copyOfRange(4,8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        }
+        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
+        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
         if (heif) return decodeHEIF(file)
+        if (PhotoFiles.isTiffHeader(header)) return NativeTiff.decode(file)
         val validation = RasterContainerValidator.inspect(file)
         val info = validation.info ?: throw IOException(
             if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)
@@ -102,7 +101,6 @@ internal object RasterImageDecoder {
                 throw IOException("HDR gain maps are not supported")
             if (info.mayContainAlpha && !isOpaque(bitmap)) throw IOException("Transparent PNG is not supported")
             oriented = orient(bitmap, file)
-            // 像素保留在 Bitmap 的原生内存，由 JNI 在处理期间锁定；不复制到受 Java 堆限制的整图数组。
             return DecodedRaster(oriented)
         } catch (error: Throwable) {
             oriented?.recycle()
@@ -111,7 +109,6 @@ internal object RasterImageDecoder {
     }
 
     private fun decodeHEIF(file: File): DecodedRaster {
-        // 只有原生探测确认 NOT_HDR 后才允许平台解码器处理普通 HEIF。
         if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
             throw IOException("HDR sources require the HDR decoder")
         if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
@@ -162,7 +159,7 @@ internal object RasterImageDecoder {
     }
 
     private fun isSupportedSdrColorSpace(space: ColorSpace?): Boolean {
-        if (space == null || space.isSrgb) return true // Untagged RGB assumes sRGB.
+        if (space == null || space.isSrgb) return true
         if (space.model != ColorSpace.Model.RGB) return false
         val name = space.name.lowercase()
         if (name.contains("pq") || name.contains("hlg") || name.contains("extended") ||

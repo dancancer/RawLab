@@ -97,7 +97,10 @@ struct BatchExportView: View {
         }
         .preferredColorScheme(.dark).tint(.yellow)
         .interactiveDismissDisabled(model.isRunning || model.isPreparing)
-        .onDisappear { if model.isRunning { model.cancel() } }
+        .onDisappear {
+            model.cancelBatchSizeEstimate(clearSizeCache: true)
+            if model.isRunning { model.cancel() }
+        }
     }
 
     private var sourceSection: some View {
@@ -157,7 +160,7 @@ struct BatchExportView: View {
                                     BatchPhotoThumbnail(sourceFile: .externallyManaged(target.sourceURL)).frame(width: 88, height: 88)
                                 }.buttonStyle(.plain).disabled(model.isPreparing)
                                     .accessibilityLabel(L10n.format("检查 %@ 的效果", String(describing: target.displayName)))
-                                Text(target.displayName).font(.caption).lineLimit(2).frame(width: 88, height: 34)
+                                Text(target.displayName).font(.caption).lineLimit(1).truncationMode(.middle).frame(width: 92, height: 22)
                                 Button { model.removeTarget(id: target.id) } label: {
                                     Image(systemName: "minus.circle").frame(width: 44, height: 44)
                                 }.accessibilityLabel(L10n.format("移除 %@", String(describing: target.displayName))).disabled(!model.canChangeTargets)
@@ -198,7 +201,6 @@ struct BatchExportView: View {
                     }
                 }.padding(.horizontal, 20)
             }
-            // 空任务只说"尚未选择照片"，有照片时给出张数
             Text(model.job.targets.isEmpty ? L10n.text("尚未选择照片")
                  : L10n.format("已选 %@ 张", String(describing: model.job.targets.count))).foregroundStyle(.secondary)
                 .padding(.horizontal, 20).padding(.bottom, 16)
@@ -223,17 +225,38 @@ struct BatchExportView: View {
             .accessibilityIdentifier("batch.format")
             .disabled(!model.canChangeTargets)
             ExportSizePicker(longEdge: Binding(get: { model.job.longEdge }, set: model.setLongEdge),
+                             showsLabel: true,
                              onValidityChanged: { exportSizeValid = $0 })
+                .padding(.vertical, 6)
                 .disabled(!model.canChangeTargets)
-            Picker(L10n.text("输出锐化"), selection: Binding(
-                get: { model.job.outputFormat == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
-                set: model.setOutputSharpening
-            )) {
-                ForEach(OutputSharpening.allCases, id: \.self) { level in
-                    Text(level.title).tag(level)
-                }
+            if model.job.outputFormat.supportsJpegQuality {
+                JpegQualityPicker(
+                    quality: Binding(
+                        get: { model.job.effectiveJpegQuality },
+                        set: model.setJpegQuality
+                    ),
+                    estimateState: model.job.outputFormat.supportsJpegSizeEstimation ? model.batchSizeEstimateState : nil,
+                    isBatch: true,
+                    embedded: true
+                )
+                .padding(.vertical, 6)
+                .disabled(!model.canChangeTargets)
             }
-            .accessibilityIdentifier("batch.sharpening")
+            HStack {
+                Text(L10n.text("输出锐化"))
+                Spacer(minLength: 12)
+                Picker(L10n.text("输出锐化"), selection: Binding(
+                    get: { model.job.outputFormat == .renderedDNG ? .off : model.job.effectiveOutputSharpening },
+                    set: model.setOutputSharpening
+                )) {
+                    ForEach(OutputSharpening.allCases, id: \.self) { level in
+                        Text(level.title).tag(level)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityIdentifier("batch.sharpening")
+            }
+            .padding(.vertical, 6)
             .disabled(!model.canChangeTargets || model.job.outputFormat == .renderedDNG)
             if model.job.outputFormat == .tiff {
                 HStack {
@@ -260,6 +283,26 @@ struct BatchExportView: View {
                         availableColorSpaces: ExportColorSpace.available(isHDR: model.job.source.settings.isHDREditing, format: model.job.outputFormat)
                     )
                     .labelsHidden()
+                }
+                .padding(.vertical, 6)
+                .disabled(!model.canChangeTargets)
+            }
+            if model.job.outputFormat != .renderedDNG {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("元数据隐私")).font(.subheadline).foregroundStyle(.secondary)
+                    Toggle(L10n.text("包含位置信息 (GPS)"), isOn: Binding(
+                        get: { model.job.effectiveIncludeLocation },
+                        set: model.setIncludeLocation
+                    ))
+                    .accessibilityIdentifier("batch.includeLocation")
+                    Toggle(L10n.text("包含相机与镜头序列号"), isOn: Binding(
+                        get: { model.job.effectiveIncludeSerialNumbers },
+                        set: model.setIncludeSerialNumbers
+                    ))
+                    .accessibilityIdentifier("batch.includeSerialNumbers")
+                    Text(L10n.text("默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 6)
                 .disabled(!model.canChangeTargets)

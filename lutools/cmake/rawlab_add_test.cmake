@@ -17,11 +17,12 @@ include_guard(GLOBAL)
 #       [LINK_OPTIONS <opt>...]         # target_link_options(TARGET PRIVATE ...)
 #       LABELS <label>...               # Required CTest LABELS
 #       [SKIP_RETURN_CODE <code>]       # Optional SKIP_RETURN_CODE test property
+#       [TIMEOUT <seconds>]             # Optional TIMEOUT test property (ctest default: 1500 s)
 #       [ENVIRONMENT <kv>...]           # Optional ENVIRONMENT test property
 #   )
 function(rawlab_add_test)
-    set(options)
-    set(one_value NAME TARGET SKIP_RETURN_CODE)
+    set(options RUN_SERIAL)
+    set(one_value NAME TARGET SKIP_RETURN_CODE TIMEOUT)
     set(multi_value
         SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE
         LIBRARIES DEFINES COMPILE_OPTIONS LINK_OPTIONS
@@ -69,10 +70,9 @@ function(rawlab_add_test)
         set(target_name "${ARG_NAME}_tests")
     endif()
 
-    # Collect raw ARGV indices for COMMAND and ARGS so empty-string arguments
-    # such as "${SONY2FUJI_TEST_RAW}" are preserved verbatim in add_test().
     set(all_keywords
-        NAME TARGET SKIP_RETURN_CODE
+        RUN_SERIAL
+        NAME TARGET SKIP_RETURN_CODE TIMEOUT
         SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE
         LIBRARIES DEFINES COMPILE_OPTIONS LINK_OPTIONS
         LABELS ENVIRONMENT
@@ -101,6 +101,12 @@ function(rawlab_add_test)
     set_tests_properties("${ARG_NAME}" PROPERTIES LABELS "${ARG_LABELS}")
     if(DEFINED ARG_SKIP_RETURN_CODE AND NOT "${ARG_SKIP_RETURN_CODE}" STREQUAL "")
         set_tests_properties("${ARG_NAME}" PROPERTIES SKIP_RETURN_CODE "${ARG_SKIP_RETURN_CODE}")
+    endif()
+    if(DEFINED ARG_TIMEOUT AND NOT "${ARG_TIMEOUT}" STREQUAL "")
+        set_tests_properties("${ARG_NAME}" PROPERTIES TIMEOUT "${ARG_TIMEOUT}")
+    endif()
+    if(ARG_RUN_SERIAL)
+        set_tests_properties("${ARG_NAME}" PROPERTIES RUN_SERIAL TRUE)
     endif()
     if(ARG_ENVIRONMENT)
         foreach(_env_entry IN LISTS ARG_ENVIRONMENT)

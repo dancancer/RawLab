@@ -6,7 +6,6 @@ import com.rawlab.android.settings.ToneCurveParametric
 import com.rawlab.android.settings.ToneCurvePoint
 import com.rawlab.android.settings.ToneCurveSettings
 
-/** 画布直接采样渲染核心，避免另写一份插值公式。 */
 internal object ToneCurveSampling {
     init { System.loadLibrary("rawlab-jni") }
     fun samples(settings: ToneCurveSettings, count: Int = 257): List<ToneCurvePoint> =

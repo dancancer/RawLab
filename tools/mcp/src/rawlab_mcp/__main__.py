@@ -27,6 +27,18 @@ def main():
         default=None,
         help="Absolute RawLab application data directory for opt-in GUI sync (defaults to platform AppData/RawLab)",
     )
+    parser.add_argument(
+        "--enable-takeover",
+        action="store_true",
+        default=False,
+        help="Enable opt-in live desktop window takeover IPC tools (agent-ipc-v1)",
+    )
+    parser.add_argument(
+        "--ipc-dir",
+        type=Path,
+        default=None,
+        help="Absolute RawLab agent IPC discovery directory override (defaults to platform Agent IPC dir)",
+    )
     args = parser.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     try:
@@ -38,6 +50,8 @@ def main():
             lens_database=args.lens_database,
             enable_gui_sync=args.enable_gui_sync,
             data_dir=args.data_dir,
+            enable_takeover=args.enable_takeover,
+            ipc_dir=args.ipc_dir,
         )
         asyncio.run(serve(config))
     except KeyboardInterrupt:

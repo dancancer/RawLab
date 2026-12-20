@@ -1,7 +1,4 @@
 #!/bin/bash
-# Shared host/simulator SDK, target, source-set, bridge, bundle, and temp-dir helpers for iOS tests.
-# Pure definitions at source time so cross-platform contract tests can resolve source lists
-# without Xcode/xcrun.
 
 _RAWLAB_IOS_LIB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 if [ -z "${ROOT:-}" ]; then
@@ -26,7 +23,6 @@ _rawlab_ios_validate_ident() {
     esac
 }
 
-# Usage: rawlab_ios_make_temp_dir VAR_NAME [prefix] [base_dir] [keep]
 rawlab_ios_make_temp_dir() {
     local var_name="${1:?Pass output variable name}"
     local prefix="${2:-rawlab-ios-test}"
@@ -91,7 +87,6 @@ _rawlab_ios_assign_array() {
     eval "$out_var=(\"\${_items[@]}\")"
 }
 
-# Usage: rawlab_ios_core_shared_sources VAR_NAME [dir1 dir2 ...]
 rawlab_ios_core_shared_sources() {
     local out_var="${1:?Pass output array variable name}"
     shift
@@ -99,7 +94,7 @@ rawlab_ios_core_shared_sources() {
     local _dirs=("$@")
     local _include_editor_tool_draft=0
     if [ "${#_dirs[@]}" -eq 0 ]; then
-        _dirs=("$ROOT/RawLab/RawLab/Core" "$ROOT/Shared")
+        _dirs=("$ROOT/RawLab/RawLab/Core" "$ROOT/Shared/RawLabAppleUI")
         _include_editor_tool_draft=1
     fi
     local _sources=()
@@ -113,16 +108,19 @@ rawlab_ios_core_shared_sources() {
     _rawlab_ios_assign_array "$out_var" "${_sources[@]}"
 }
 
-# Usage: rawlab_ios_processor_export_sources VAR_NAME [core|hdr|full]
 rawlab_ios_processor_export_sources() {
     local out_var="${1:?Pass output array variable name}"
     local mode="${2:-full}"
     _rawlab_ios_validate_ident "$out_var"
     source "$ROOT/Shared/tests/hdr-native-sources.sh"
     local _sources=(
-        "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
-        "$ROOT/Shared/HSLTargetNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+SessionPool.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+HDRExport.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+PreviewOutput.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+WBAndStats.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Errors/ProcessorError.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Helpers.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Lens.swift"
@@ -137,6 +135,11 @@ rawlab_ios_processor_export_sources() {
                 "${HDR_SWIFT_SOURCES[@]}"
                 "$ROOT/RawLab/RawLab/UI/Preview/PhotoZoomGeometry.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/ZoomablePhoto.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoCanvasView.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoCanvasView+Overlays.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoScrollView.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoScrollView+Detail.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/InspectionOverlayViews.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/PhotoHSLTargetInput.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskAndSpotCanvasSupport.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskCanvasOverlayView.swift"
@@ -150,7 +153,6 @@ rawlab_ios_processor_export_sources() {
     _rawlab_ios_assign_array "$out_var" "${_sources[@]}"
 }
 
-# Usage: rawlab_ios_camera_sources VAR_NAME [core_only|full]
 rawlab_ios_camera_sources() {
     local out_var="${1:?Pass output array variable name}"
     local mode="${2:-full}"
@@ -195,7 +197,6 @@ rawlab_ios_camera_sources() {
     _rawlab_ios_assign_array "$out_var" "${_sources[@]}"
 }
 
-# Usage: rawlab_ios_compile_sony_ptpip [host|sim] OUT_DIR
 rawlab_ios_compile_sony_ptpip() {
     local mode="${1:?Pass host or sim}"
     local out_dir="${2:?Pass output directory}"
@@ -217,7 +218,7 @@ rawlab_ios_compile_sony_ptpip() {
             return 2
             ;;
     esac
-    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_sqlite core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
+    for source in pipeline/tether/sony_ptpip ffi/sony_ptpip_c pipeline/tether/sony_ptpip_session ffi/sony_ptpip_session_c domain/store/edit_store_android_props domain/store/edit_store_sqlite_raii domain/store/edit_store_legacy_canon domain/store/edit_store_strict_json domain/store/edit_store_sqlite domain/store/edit_store_sqlite_migrate domain/store/edit_store_sqlite_snapshots domain/store/edit_store_sqlite_presets domain/store/edit_store_sqlite_edits domain/store/edit_store_gui_bridge base/atomic_output_transaction platform/file_lock domain/color/dcp_compiler ffi/dcp_compiler_c; do
         "${compiler_cmd[@]}" -std=c++17 -O2 \
             -isysroot "$sdk" -target "$target" \
             -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
@@ -235,7 +236,6 @@ rawlab_ios_compile_sony_ptpip() {
         -c "$ROOT/lutools/third_party/sqlite3/sqlite3.c" -o "$out_dir/sqlite3.o"
 }
 
-# Usage: rawlab_ios_compile_metadata_bridge OUT_OBJ [bridge_mm] [module_cache_dir]
 rawlab_ios_compile_metadata_bridge() {
     local out_obj="${1:?Pass output .o path}"
     local bridge_mm="${2:-$ROOT/RawLab/RawLab/Support/RawMetadataBridge.mm}"
@@ -251,7 +251,6 @@ rawlab_ios_compile_metadata_bridge() {
         -I "$ROOT/lutools/include" -c "$bridge_mm" -o "$out_obj"
 }
 
-# Usage: rawlab_ios_prepare_sim_app HARNESS_DIR BUNDLE_ID EXEC_NAME APP_OR_FRAMEWORK
 rawlab_ios_prepare_sim_app() {
     local harness_dir="${1:?Pass harness .app directory}"
     local bundle_id="${2:?Pass bundle identifier}"

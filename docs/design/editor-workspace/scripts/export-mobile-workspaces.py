@@ -1,8 +1,3 @@
-"""Export standalone and unified review surfaces from maintained source assets.
-
-Usage: python3 export-mobile-workspaces.py /absolute/output/directory
-Only design assets are read; no native application or camera is used.
-"""
 import base64
 import re
 import sys

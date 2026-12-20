@@ -1,0 +1,465 @@
+#if defined(__APPLE__)
+
+#include "backends/gpu/metal/metal_photo_internal.h"
+#include "base/processing_cancellation.h"
+#include "platform/host_page_size.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <utility>
+
+namespace sony2fuji::metal_photo {
+
+void MetalPhotoSession::releaseSourceCache() noexcept {
+    sourceBuffer = nil;
+    sourceRevision = 0;
+    sourceWidth = 0;
+    sourceHeight = 0;
+    sourceHostPtr = nullptr;
+    lastSourceZeroCopy = false;
+    sourceBufferIsZeroCopy = false;
+}
+
+void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
+    workA = nil;
+    workB = nil;
+    aux1 = nil;
+    aux2 = nil;
+    resizeOut = nil;
+    geomOut = nil;
+    uint8Out = nil;
+    spotHealDescBuf = nil;
+    spotHealAuxBuf = nil;
+    spotHealGpuKey = 0;
+    localMaskDescBuf = nil;
+    localMaskWork0Buf = nil;
+    localMaskWork1Buf = nil;
+    localMaskAuxBuf = nil;
+    localMaskDescHash = 0;
+    localMaskDescNeedsSample = false;
+}
+
+void MetalPhotoSession::releaseWorkspace() noexcept {
+    workA = nil;
+    workB = nil;
+    aux1 = nil;
+    aux2 = nil;
+    resizeOut = nil;
+    geomOut = nil;
+    uint8Out = nil;
+    basicFieldBuf = nil;
+    basicBaseFieldBuf = nil;
+    basicTmpBuf = nil;
+    basicScratchBuf = nil;
+    basicFieldGpuKey = 0;
+    basicFieldOwner.reset();
+    dehazeFieldBuf = nil;
+    dehazeGpuKey = 0;
+    clarityFieldBuf = nil;
+    clarityGpuKey = 0;
+    atmoAnalysisBuf = nil;
+    atmoDarkBuf = nil;
+    atmoLumaBuf = nil;
+    atmoTmp1Buf = nil;
+    atmoTmp4ABuf = nil;
+    atmoTmp4BBuf = nil;
+    atmoHistBuf = nil;
+    atmoStateBuf = nil;
+    atmoPartialsBuf = nil;
+    chromaLabBuf = nil;
+    chromaAbBuf = nil;
+    chromaDeltaBuf = nil;
+    chromaCandBuf = nil;
+    chromaTmp2Buf = nil;
+    chromaTmp3Buf = nil;
+    chromaScalarABuf = nil;
+    chromaScalarBBuf = nil;
+    chromaGuidedABuf = nil;
+    chromaGuidedBBuf = nil;
+    chromaPatchWorkBuf = nil;
+    chromaTileNoiseBuf = nil;
+    chromaProfileBuf = nil;
+    foGlowBuf = nil;
+    foExcessBuf = nil;
+    foTmpBuf = nil;
+    foCoreBuf = nil;
+    spotHealDescBuf = nil;
+    spotHealAuxBuf = nil;
+    spotHealGpuKey = 0;
+    localMaskDescBuf = nil;
+    localMaskWork0Buf = nil;
+    localMaskWork1Buf = nil;
+    localMaskAuxBuf = nil;
+    localMaskDescHash = 0;
+    localMaskDescNeedsSample = false;
+}
+
+size_t MetalPhotoSession::sourceCacheBytes() const noexcept {
+    return sourceBuffer != nil ? static_cast<size_t>(sourceBuffer.length) : 0u;
+}
+
+size_t MetalPhotoSession::workspaceBytes() const noexcept {
+    auto len = [](id<MTLBuffer> b) noexcept -> size_t {
+        return b != nil ? static_cast<size_t>(b.length) : 0u;
+    };
+    return len(workA) + len(workB) + len(aux1) + len(aux2) + len(resizeOut) + len(geomOut) + len(uint8Out) +
+        len(basicFieldBuf) + len(basicBaseFieldBuf) + len(basicTmpBuf) + len(basicScratchBuf) +
+        len(dehazeFieldBuf) + len(clarityFieldBuf) +
+        len(atmoAnalysisBuf) + len(atmoDarkBuf) + len(atmoLumaBuf) + len(atmoTmp1Buf) +
+        len(atmoTmp4ABuf) + len(atmoTmp4BBuf) + len(atmoHistBuf) + len(atmoStateBuf) + len(atmoPartialsBuf) +
+        len(chromaLabBuf) + len(chromaAbBuf) + len(chromaDeltaBuf) + len(chromaCandBuf) +
+        len(chromaTmp2Buf) + len(chromaTmp3Buf) + len(chromaScalarABuf) + len(chromaScalarBBuf) +
+        len(chromaGuidedABuf) + len(chromaGuidedBBuf) + len(chromaPatchWorkBuf) +
+        len(chromaTileNoiseBuf) + len(chromaProfileBuf) +
+        len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
+        len(spotHealDescBuf) + len(spotHealAuxBuf) +
+        len(localMaskDescBuf) + len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
+}
+
+namespace {
+
+bool prepareResidentSourceBuffer(PhotoRenderState& state) {
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    const GpuSourceSpan& inputSpan = state.inputSpan;
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+    // MTLSimDevice proxies newBufferWithBytesNoCopy: via _xpc_shmem_create_with_prot,
+    // which traps (_xpc_api_misuse) on posix_memalign/malloc-backed pages on iOS Simulator.
+    const bool canZeroCopy = false;
+#else
+    const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(inputSpan.pixels);
+    const size_t ps = inputSpan.pageSize > 0 ? inputSpan.pageSize : hostPageSizeBytes();
+    const bool canZeroCopy = inputSpan.owner != nullptr && ps > 0 && (srcAddr % ps) == 0 &&
+        inputSpan.alignedBytes >= state.inputBytes && (inputSpan.alignedBytes % ps) == 0 &&
+        inputSpan.alignedBytes <= state.budget;
+#endif
+    if (session && state.sourceRevision != 0 && session->sourceBuffer != nil &&
+        session->sourceRevision == state.sourceRevision &&
+        session->sourceWidth == state.inputWidth && session->sourceHeight == state.inputHeight &&
+        session->sourceBuffer.length >= state.inputBytes &&
+        (!canZeroCopy || session->sourceHostPtr == inputSpan.pixels)) {
+        state.srcBuf = session->sourceBuffer;
+        return true;
+    }
+
+    id<MTLBuffer> srcBuf = nil;
+    bool usedZeroCopy = false;
+    if (canZeroCopy) {
+        auto* ownerCopy = new std::shared_ptr<const void>(inputSpan.owner);
+        srcBuf = [context.device newBufferWithBytesNoCopy:const_cast<RGB*>(inputSpan.pixels)
+                                                  length:inputSpan.alignedBytes
+                                                 options:MTLResourceStorageModeShared
+                                             deallocator:^(void*, NSUInteger) { delete ownerCopy; }];
+        if (srcBuf) {
+            usedZeroCopy = true;
+        } else {
+            delete ownerCopy;
+        }
+    }
+    if (!srcBuf) {
+        if (session) {
+            session->sourceRevision = 0;
+            if (session->sourceBufferIsZeroCopy) {
+                session->sourceBuffer = nil;
+                session->sourceHostPtr = nullptr;
+                session->sourceBufferIsZeroCopy = false;
+            }
+            srcBuf = acquireMetalBuffer(context.device, session->sourceBuffer, state.inputBytes, state.budget);
+        } else {
+            srcBuf = makeBuffer(context.device, state.inputBytes);
+        }
+        if (!srcBuf) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to allocate Metal resident source buffer");
+        }
+        std::memcpy(srcBuf.contents, inputSpan.pixels, state.inputBytes);
+    }
+    if (session) {
+        session->sourceBuffer = srcBuf;
+        session->lastSourceZeroCopy = usedZeroCopy;
+        session->sourceBufferIsZeroCopy = usedZeroCopy;
+        session->sourceHostPtr = usedZeroCopy ? inputSpan.pixels : nullptr;
+        ++session->sourceUploads;
+        if (state.sourceRevision != 0) {
+            session->sourceRevision = state.sourceRevision;
+            session->sourceWidth = state.inputWidth;
+            session->sourceHeight = state.inputHeight;
+        } else {
+            session->sourceRevision = 0;
+            session->sourceWidth = 0;
+            session->sourceHeight = 0;
+        }
+    }
+    state.srcBuf = srcBuf;
+    return true;
+}
+
+bool allocateResidentWorkBuffers(PhotoRenderState& state) {
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    const bool needAux1 = state.textureActive || state.sharpenV2Active;
+    const bool needAux2 = state.sharpenV2Active;
+    state.workA = session ? acquireMetalBuffer(context.device, session->workA, state.workBytes, state.budget)
+                          : makeBuffer(context.device, state.workBytes);
+    state.workB = session ? acquireMetalBuffer(context.device, session->workB, state.workBytes, state.budget)
+                          : makeBuffer(context.device, state.workBytes);
+    state.aux1 = needAux1
+        ? (session ? acquireMetalBuffer(context.device, session->aux1, state.workBytes, state.budget)
+                   : makeBuffer(context.device, state.workBytes))
+        : nil;
+    state.aux2 = needAux2
+        ? (session ? acquireMetalBuffer(context.device, session->aux2, state.workBytes, state.budget)
+                   : makeBuffer(context.device, state.workBytes))
+        : nil;
+    if (!state.workA || !state.workB || (needAux1 && !state.aux1) || (needAux2 && !state.aux2)) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to allocate Metal resident working buffers");
+    }
+    return true;
+}
+
+void computeSourceFingerprint(PhotoRenderState& state) {
+    state.sourceFingerprint = state.sourceRevision;
+    if (state.sourceFingerprint == 0 && (state.buildBasicFieldOnGpu || state.dehazeActive || state.clarityActive)) {
+        uint64_t fp = 14695981039346656037ull;
+        fp = fnvHashVal(fp, state.inputWidth);
+        fp = fnvHashVal(fp, state.inputHeight);
+        const size_t step = state.inputCount <= 65536u ? 1u : std::max<size_t>(1u, state.inputCount / 4096u);
+        for (size_t i = 0; i < state.inputCount; i += step) {
+            fp = fnvHashVal(fp, state.inputSpan.pixels[i]);
+        }
+        if (state.inputCount > 0) {
+            fp = fnvHashVal(fp, state.inputSpan.pixels[state.inputCount - 1u]);
+        }
+        if (fp == 0) fp = 1u;
+        state.sourceFingerprint = fp;
+    }
+}
+
+}
+
+bool ensureResidentEncoder(PhotoRenderState& state) {
+    if (state.activeEnc) return true;
+    checkProcessingCancellation();
+    state.activeCmd = [state.context->queue commandBuffer];
+    if (!state.activeCmd) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to create Metal command buffer");
+    }
+    state.activeEnc = [state.activeCmd computeCommandEncoder];
+    if (!state.activeEnc) {
+        state.activeCmd = nil;
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to create Metal compute encoder");
+    }
+    return true;
+}
+
+void abortResidentEncoder(PhotoRenderState& state) {
+    if (state.activeEnc) {
+        [state.activeEnc endEncoding];
+        state.activeEnc = nil;
+    }
+    state.activeCmd = nil;
+}
+
+bool flushResidentCommand(PhotoRenderState& state, bool checkDcp) {
+    if (!state.activeCmd) return true;
+    if (state.activeEnc) {
+        [state.activeEnc endEncoding];
+        state.activeEnc = nil;
+    }
+    id<MTLCommandBuffer> cmd = state.activeCmd;
+    state.activeCmd = nil;
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (state.session) ++state.session->commandBuffers;
+    if (cmd.status != MTLCommandBufferStatusCompleted ||
+        (checkDcp && state.useDcp && *static_cast<const uint32_t*>(state.invalid.contents) != 0)) {
+        const char* detail = cmd.error ? cmd.error.localizedDescription.UTF8String : nullptr;
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            detail && *detail ? detail : "Metal command buffer execution failed");
+    }
+    return true;
+}
+
+bool runGpuBuildBasicField(
+    PhotoRenderState& state,
+    id<MTLBuffer> fieldSrcBuf,
+    uint32_t fieldSrcW,
+    uint32_t fieldSrcH,
+    const ColorConverter::Matrix3x3& mat,
+    const RGB& unitWbArg,
+    float scalarExpArg,
+    bool allowCache
+) {
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    const uint32_t fieldW = std::min(fieldSrcW, state.gpuBasicFieldW);
+    const uint32_t fieldH = std::min(fieldSrcH, state.gpuBasicFieldH);
+    const size_t bfCount = static_cast<size_t>(fieldW) * static_cast<size_t>(fieldH);
+    const size_t bfBytes = bfCount * 2u * sizeof(float);
+    id<MTLBuffer> baseFieldBuf = session
+        ? acquireMetalBuffer(context.device, session->basicBaseFieldBuf, bfBytes, state.budget)
+        : makeBuffer(context.device, bfBytes);
+    state.basicFieldBuffer = session
+        ? acquireMetalBuffer(context.device, session->basicFieldBuf, bfBytes, state.budget)
+        : makeBuffer(context.device, bfBytes);
+    if (!baseFieldBuf || !state.basicFieldBuffer) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to allocate Metal GPU BasicToneV3 buffers");
+    }
+    uint64_t bfKey = 0;
+    if (allowCache && session && state.sourceFingerprint != 0 && !state.spotHealActive &&
+        !state.renderParams.basicToneGpuAfterCalibration) {
+        bfKey = 14695981039346656037ull;
+        bfKey = fnvHashVal(bfKey, state.sourceFingerprint);
+        bfKey = fnvHashVal(bfKey, fieldSrcW);
+        bfKey = fnvHashVal(bfKey, fieldSrcH);
+        bfKey = fnvHashVal(bfKey, fieldW);
+        bfKey = fnvHashVal(bfKey, fieldH);
+        bfKey = fnvHashVal(bfKey, mat);
+        bfKey = fnvHashVal(bfKey, unitWbArg);
+        bfKey = fnvHashVal(bfKey, fnvHashSpotHeal(state.renderParams.spotHeal));
+    }
+    const bool bfCacheHit = allowCache && session && bfKey != 0 &&
+        session->basicFieldGpuKey == bfKey && session->basicBaseFieldBuf != nil &&
+        session->basicBaseFieldBuf.length >= bfBytes;
+    const uint32_t bfRadius = static_cast<uint32_t>(
+        std::max(1, static_cast<int>(std::lround(std::max(fieldW, fieldH) * 0.025))));
+    BasicFieldGenGpuParams bfp{};
+    bfp.srcWidth = fieldSrcW;
+    bfp.srcHeight = fieldSrcH;
+    bfp.fieldWidth = fieldW;
+    bfp.fieldHeight = fieldH;
+    bfp.radius = bfRadius;
+    bfp.log2Exposure = std::log2(std::max(scalarExpArg, 1e-7f));
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) bfp.matrix[r * 3 + c] = mat[r][c];
+    }
+    bfp.wbR = unitWbArg.r;
+    bfp.wbG = unitWbArg.g;
+    bfp.wbB = unitWbArg.b;
+    if (!bfCacheHit) {
+        id<MTLBuffer> tmpBuf = session
+            ? acquireMetalBuffer(context.device, session->basicTmpBuf, bfBytes, state.budget)
+            : makeBuffer(context.device, bfBytes);
+        id<MTLBuffer> scratchBuf = session
+            ? acquireMetalBuffer(context.device, session->basicScratchBuf, bfBytes, state.budget)
+            : makeBuffer(context.device, bfBytes);
+        if (!tmpBuf || !scratchBuf) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to allocate Metal BasicToneV3 scratch buffers");
+        }
+        if (!dispatch1D(state.activeEnc, context.basicFieldGuidePipeline, bfp, {fieldSrcBuf, tmpBuf}, bfCount) ||
+            !dispatch1D(state.activeEnc, context.boxMean2HPipeline, bfp, {tmpBuf, scratchBuf}, bfCount) ||
+            !dispatch1D(state.activeEnc, context.boxMean2VToSlopeInterceptPipeline, bfp, {scratchBuf, tmpBuf}, bfCount) ||
+            !dispatch1D(state.activeEnc, context.boxMean2HPipeline, bfp, {tmpBuf, scratchBuf}, bfCount) ||
+            !dispatch1D(state.activeEnc, context.boxMean2VOutPipeline, bfp, {scratchBuf, baseFieldBuf}, bfCount)) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to encode Metal GPU BasicToneV3 field synthesis");
+        }
+        if (session) {
+            session->basicFieldGpuKey = allowCache ? bfKey : 0u;
+            session->basicFieldOwner.reset();
+        }
+        if (state.renderParams.basicToneFieldBuildCounter) {
+            ++(*state.renderParams.basicToneFieldBuildCounter);
+        }
+    }
+    if (std::abs(bfp.log2Exposure) > 1e-7f) {
+        if (!dispatch1D(state.activeEnc, context.basicFieldDeriveExposurePipeline, bfp,
+                {baseFieldBuf, state.basicFieldBuffer}, bfCount)) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to encode Metal BasicToneV3 exposure derivation");
+        }
+    } else {
+        state.basicFieldBuffer = baseFieldBuf;
+    }
+    return true;
+}
+
+bool runResidentPhotoStage(
+    PhotoRenderState& state,
+    id<MTLComputePipelineState> pipeline,
+    id<MTLTexture> texture,
+    const CachedDcp* stagesDcp,
+    id<MTLBuffer> extraBuffer,
+    const void* extraBytes,
+    size_t extraBytesLen,
+    const PhotoParams* overrideParams
+) {
+    const PhotoParams& stageParams = overrideParams ? *overrideParams : state.workParams;
+    if (!dispatchPhotoKernel(state.activeEnc, pipeline, stageParams, state.current, state.next, texture,
+            state.processingCount, stagesDcp, stagesDcp ? state.invalid : nil,
+            extraBuffer, extraBytes, extraBytesLen)) {
+        return false;
+    }
+    if (state.current == state.srcBuf) {
+        state.current = state.workA;
+        state.next = state.workB;
+    } else {
+        std::swap(state.current, state.next);
+    }
+    return true;
+}
+
+bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
+    checkProcessingCancellation();
+    if (!prepareResidentSourceBuffer(state) || !allocateResidentWorkBuffers(state)) {
+        return false;
+    }
+    struct EncoderGuard {
+        PhotoRenderState& st;
+        ~EncoderGuard() { abortResidentEncoder(st); }
+    } encoderGuard{state};
+
+    if (!ensureResidentEncoder(state)) return false;
+    computeSourceFingerprint(state);
+
+    if (!encodeResidentPreLookAndLook(state)) return false;
+    if (!encodeResidentDehaze(state)) return false;
+    if (!runResidentPhotoStage(state, state.context->tonePipeline, nil, nullptr, nil,
+            &state.csValues, sizeof(state.csValues))) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to encode Metal tone pass");
+    }
+    if (!encodeResidentChromaDenoise(state)) return false;
+    if (state.renderParams.noiseReduction > 0.0f) {
+        if (!runResidentPhotoStage(state, state.context->noisePipeline, nil)) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to encode Metal noise reduction pass");
+        }
+    }
+    if (!encodeResidentClarity(state)) return false;
+    if (!encodeResidentTexture(state)) return false;
+    if (!encodeResidentFilmOptics(state)) return false;
+    if (!encodeResidentSharpenAndEffects(state)) return false;
+
+    id<MTLBuffer> finalBuf = state.current;
+    if (!encodeResidentPostEffectsAndResize(state, finalBuf)) return false;
+
+    id<MTLBuffer> u8Buf = nil;
+    MetalImageStatsJob statsJob;
+    if (!encodeResidentOutputAndQuantize(state, finalBuf, u8Buf, statsJob)) return false;
+    if (!flushResidentCommand(state, true)) return false;
+    checkProcessingCancellation();
+    copyBackResidentAtmoCaches(state);
+    return finalizeResidentOutput(state, finalBuf, u8Buf, statsJob, output);
+}
+
+}
+
+#endif

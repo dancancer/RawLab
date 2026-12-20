@@ -64,7 +64,8 @@ public partial class MainWindow
                 previewController.DisposeEngine();
         },
         isAiBusyGetter: () => IsSettingsAiBusy,
-        currentPhotoMargins: previewController.View.PhotoMargin)
+        currentPhotoMargins: previewController.View.PhotoMargin,
+        agentSettings: agentSettingsStore)
     { Owner = this };
 
     private void NotifyEditedPreviewCacheCleared() =>
@@ -102,6 +103,7 @@ public partial class MainWindow
             if (previewController.View.PhotoMargin != dialog.PhotoMargins)
                 SetPhotoMargin(dialog.PhotoMargins);
             if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
+            RefreshAgentUiState();
         }
         catch (Exception error) { Report(error); }
     }
@@ -176,17 +178,15 @@ public partial class MainWindow
 
     private void RequestReset(EditorResetScope scope)
     {
+        if (IsAgentTakeoverLocked) return;
         if (documentController.File == null || documentController.Exporting || documentController.Closing ||
             inspectorController.PendingAllReset != null) return;
         if (scope.Kind == EditorResetKind.All && canvasController.Transform.Active)
         {
-            // Neutral unchanged drafts need no leave/re-enter preview or save.
             if (!canvasController.Transform.Dirty && !GeometryEditor.HasInvalidInput && WorkspaceEdit() is { } unchanged &&
                 EditorAdjustmentRules.PrepareReset(scope, unchanged).Status == EditorResetStatus.NoChange) return;
             inspectorController.PendingAllReset = new(documentController.File, documentController.OpenRevision,
                 inspectorController.CurrentTool, inspectorController.ExpandedGroup);
-            // 放弃草稿会立即安排预览，它可能在随后两个模态对话框的消息循环里完成；
-            // 确认结束前不能续接，否则会用重置前的设置重新进入草稿。
             inspectorController.ResolvingAllReset = true;
             try
             {
@@ -218,8 +218,6 @@ public partial class MainWindow
             if (inspectorController.ResolvingAllReset || !documentController.ExactReady ||
                 previewController.Scheduler.Busy || previewResize.IsEnabled) return;
             ClearPendingAllReset();
-            // The explicit Apply/Discard survives cancellation of the second confirmation.
-            // Re-entry always uses the new committed settings, never the abandoned draft.
             SelectTool(intent.Tool);
             inspectorController.ExpandedGroup = intent.Group;
             RefreshControls();

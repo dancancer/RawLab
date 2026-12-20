@@ -1,5 +1,5 @@
 #include "sony2fuji/sony2fuji.h"
-#include "core/photo_rendering.h"
+#include "domain/color/photo_rendering.h"
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -65,7 +65,6 @@ int main(int argc, char** argv) {
     for (float gain : {.5f, 1.f, 2.f}) {
         size_t measured = 0, filmPink = 0, neutralPink = 0;
         double filmMagenta = 0;
-        // Compare only the car-body ROI that the embedded JPEG renders near white.
         for (int y = 0; y < linear.height; y += 8) for (int x = 0; x < linear.width; x += 8) {
             if (x <= linear.width * .70 || y <= linear.height * .19 || y >= linear.height * .36) continue;
             const auto* p = jpeg.get() + (static_cast<size_t>(x) * width + width - 1 - y) * 3;
@@ -87,7 +86,6 @@ int main(int argc, char** argv) {
         if (measured < 1000 || filmPink > measured * .01 || neutralPink > measured * .01 ||
             std::abs(filmMagenta / measured) > .02) passed = false;
     }
-    // All four sensor samples are saturated here: suppress false chroma without clipping scene headroom.
     const auto white = linear.at(3984, 1544);
     const float low = std::min({white.r, white.g, white.b}), high = std::max({white.r, white.g, white.b});
     std::cout << "saturated_white=" << white.r << ',' << white.g << ',' << white.b << '\n';

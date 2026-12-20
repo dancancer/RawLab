@@ -1,4 +1,4 @@
-#include "core/photo_color.h"
+#include "domain/color/photo_color.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -11,7 +11,6 @@ int main() {
     options.saturation[0] = -20;
     options.lightness[5] = 10;
     float maximum = 0;
-    // 色调/对比度可产生超出 [0,1] 的工作值；极小色相误差不能改变未调整颜色的基准。
     for (const auto range : {RGB(.975f, 1.015f, 0), RGB(-.015f, .025f, 0),
                             RGB(1.1f, 1.2f, 0), RGB(-.2f, -.1f, 0)}) {
         const float low = range.r, high = range.g;
@@ -31,7 +30,6 @@ int main() {
     }
     std::cout << "HSL hue-boundary maximum change=" << maximum << '\n';
     if (!std::isfinite(maximum) || maximum > 1e-5f) return 1;
-    // Green is outside every active channel in this recipe; preserve its original working values.
     const RGB green(.975f, 1.015f, .975f);
     const auto result = applyHsl(green, options);
     if (result.r != green.r || result.g != green.g || result.b != green.b) return 1;
@@ -45,8 +43,6 @@ int main() {
         std::abs(vividBrightened.r - vividBrightened.b) > 1e-6f ||
         std::abs(vividBrightened.g - 1.05f) > 1e-5f) return 1;
 
-    // Saturated in-gamut pixels must never leak outside [0, 1] via float32 rounding (which would
-    // flip downstream inGamut() checks in clarity/dehaze and cause multi-DN cross-GPU divergence).
     HslOptions boost;
     boost.hue = {15, 0, -10, 0, 12, 0, -8, 0};
     boost.saturation = {0, 15, 0, -20, 0, 10, 0, 0};

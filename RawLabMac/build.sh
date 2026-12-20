@@ -1,18 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# RAWLAB_CORE_ONLY=1 只构建核心与测试（CI 的核心 CTest 行）；正式构建必须产出应用。
 CORE_ONLY="${RAWLAB_CORE_ONLY:-0}"
 if [ "$CORE_ONLY" = 1 ] && [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     echo "RAWLAB_CORE_ONLY=1 builds no app and cannot be combined with RAWLAB_RELEASE=1." >&2; exit 2
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"
-source "$ROOT/RawLabMac/build-env.sh"
-# 对齐 RawLabWindows/build.ps1：在任何下载或编译之前解析并向 CMake 透传解释器绝对路径，
-# 避免 CMake 自动抓到缺 jsonschema 的 Homebrew Python，导致 edit_recipe_schema 等
-# Python 驱动 ctest 静默降级为 Skipped；相对路径先转为绝对路径，避免 FindPython3 按
-# build 目录解析失败后静默忽略 -DPython3_EXECUTABLE。默认取 PATH 上的 python3（与 CI
-# 安装 scripts/ci/requirements.txt 并跑 ctest 的解释器一致），可用 PYTHON 覆盖。
+source "$ROOT/RawLabMac/scripts/build-env.sh"
 PYTHON_EXECUTABLE="$(command -v "${PYTHON:-python3}" || true)"
 if [ -n "$PYTHON_EXECUTABLE" ]; then
     case "$PYTHON_EXECUTABLE" in
@@ -22,20 +16,15 @@ if [ -n "$PYTHON_EXECUTABLE" ]; then
     test -x "$PYTHON_EXECUTABLE" || PYTHON_EXECUTABLE=""
 fi
 test -n "$PYTHON_EXECUTABLE" || { echo "Python interpreter not found: ${PYTHON:-python3}" >&2; exit 2; }
-source "$ROOT/RawLabMac/release-config.sh"
-# 正式 Pro 构建把根公钥编进引擎；缺失时必须在任何依赖构建之前失败。
-if [ "${RAWLAB_RELEASE:-0}" = 1 ] && [ -n "${RAWLAB_ANALOG_DIR:-}" ] && [ -z "${RAWLAB_ANALOG_ROOT_PUBKEYS:-}" ]; then
-    echo "RAWLAB_ANALOG_ROOT_PUBKEYS is required for a Pro release build (root-a and root-b public keys)" >&2; exit 2
-fi
+source "$ROOT/RawLabMac/scripts/release-config.sh"
 BUILD="${RAWLAB_BUILD_DIR:-$ROOT/lutools/build-macos}"
 APP="${RAWLAB_APP_PATH:-$ROOT/build/RawLab Mac.app}"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     APP="${RAWLAB_APP_PATH:-$ROOT/build/release-$RAWLAB_RELEASE_VERSION-$RAWLAB_RELEASE_BUILD-$ARCH/RawLab Mac.app}"
     test ! -e "$APP" || { echo "Release app output already exists: $APP" >&2; exit 2; }
 fi
-# Sparkle 与使用统计 SDK 只用于应用链接，不影响核心的 CMake 配置和依赖前缀。
 SPARKLE_FRAMEWORK=""
-if [ "$CORE_ONLY" != 1 ]; then SPARKLE_FRAMEWORK="$(bash "$ROOT/RawLabMac/prepare-sparkle.sh")"; fi
+if [ "$CORE_ONLY" != 1 ]; then SPARKLE_FRAMEWORK="$(bash "$ROOT/RawLabMac/scripts/prepare-sparkle.sh")"; fi
 DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET"
 AI_CMAKE_FLAGS=(-DSONY2FUJI_ENABLE_AI_DENOISE=OFF)
 AI_LINK_FLAGS=()
@@ -49,15 +38,10 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
         x86_64) ORT_SHA256=8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054 ;;
     esac
     printf '%s  %s\n' "$ORT_SHA256" "$RAWLAB_ONNXRUNTIME_ROOT/lib/libonnxruntime.1.23.2.dylib" | shasum -a 256 -c -
-    # 编译 AI 运行时不强依赖本地模型目录；未提供时清空缓存变量，避免增量构建沿用旧测试包路径。
     AI_CMAKE_FLAGS=(-DSONY2FUJI_ENABLE_AI_DENOISE=ON -DONNXRUNTIME_ROOT="$RAWLAB_ONNXRUNTIME_ROOT"
         -DRAWLAB_DUALDN_TEST_PACKAGE="${RAWLAB_DUALDN_MODEL_DIR:-}")
     AI_LINK_FLAGS=("$BUILD/librawlab_dualdn_runtime.a" "$BUILD/librawlab_dualdn_core.a" -L "$RAWLAB_ONNXRUNTIME_ROOT/lib" -lonnxruntime -framework CoreML)
 fi
-# ----------------------------------------------------------------------------
-#  使用统计 SDK：正式构建默认带上，上报正式环境；RAWLAB_RUM=0 显式出不带 SDK 的包
-#  RAWLAB_RUM_LOCAL=1 是本地验证构建：环境变量配置、独立包名，产物只许放在 .cache/tmp/
-# ----------------------------------------------------------------------------
 RUM_FLAGS=(-swift-version 5)
 RUM_LIB=""
 if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
@@ -86,28 +70,21 @@ libraw_env="$("$LIBRAW_PYTHON" "$ROOT/lutools/cmake/libraw/manifest.py" --shell)
 eval "$libraw_env"
 if [ "${RAWLAB_CI_CACHE_HIT:-}" != true ]; then
     if ! pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' || ! rawlab_libraw_patch_current; then
-        RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-dependencies.sh"
+        RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/scripts/build-dependencies.sh"
     fi
     if [ ! -f "$CHROMA_PREFIX/lib/pkgconfig/opencv4.pc" ] || ! pkg-config --exact-version=4.12.0 opencv4 ||
         { [ "$ARCH" = arm64 ] && [ ! -f "$CHROMA_PREFIX/share/licenses/opencv4/carotene-LICENSE" ]; }; then
-        RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-chroma-dependency.sh"
+        RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/scripts/build-chroma-dependency.sh"
     fi
-    RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-wavelet-dependency.sh"
-    RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-tiff-dependency.sh"
+    RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/scripts/build-wavelet-dependency.sh"
+    RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/scripts/build-tiff-dependency.sh"
 fi
-RAWLAB_ARCH="$ARCH" MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" PYTHON="$PYTHON_EXECUTABLE" bash "$ROOT/RawLabMac/build-lens-dependency.sh"
+RAWLAB_ARCH="$ARCH" MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" PYTHON="$PYTHON_EXECUTABLE" bash "$ROOT/RawLabMac/scripts/build-lens-dependency.sh"
 pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' 'opencv4 = 4.12.0' \
     'wavelib >= 1.0.0' 'lensfun >= 0.3.4' 'libtiff-4 >= 4.7.1'
-ANALOG_CMAKE_FLAGS=(-DRAWLAB_ANALOG_DIR="${RAWLAB_ANALOG_DIR:-}")
-# Pro 构建每次都显式传正式/开发标志，不依赖 CMake 缓存里上次的值。
-if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-    if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
-        ANALOG_CMAKE_FLAGS+=(-DRAWLAB_ANALOG_OFFICIAL_BUILD=ON "-DRAWLAB_ANALOG_ROOT_PUBKEYS=$RAWLAB_ANALOG_ROOT_PUBKEYS")
-    else
-        ANALOG_CMAKE_FLAGS+=(-DRAWLAB_ANALOG_OFFICIAL_BUILD=OFF -DRAWLAB_ANALOG_ROOT_PUBKEYS=)
-    fi
-fi
-cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}" "${ANALOG_CMAKE_FLAGS[@]}"
+REQUIRE_EMBEDDED_METAL=OFF
+if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
+cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DSONY2FUJI_REQUIRE_EMBEDDED_METAL=$REQUIRE_EMBEDDED_METAL" "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}"
 cmake --build "$BUILD" -j "${JOBS:-$(sysctl -n hw.ncpu)}"
 X3F_LINK_FLAGS=()
 if grep -qs '^SONY2FUJI_ENABLE_X3F:BOOL=ON$' "$BUILD/CMakeCache.txt"; then
@@ -115,7 +92,6 @@ if grep -qs '^SONY2FUJI_ENABLE_X3F:BOOL=ON$' "$BUILD/CMakeCache.txt"; then
     X3F_LINK_FLAGS=("$BUILD/x3f-rust/$X3F_TARGET/release/librawlab_x3f.a" -liconv)
 fi
 "$BUILD/dng_jxl_tests"
-# CI 的核心 CTest 行只需要上面构建出的核心与测试；应用、打包和签名留给其他构建。
 if [ "$CORE_ONLY" = 1 ]; then exit 0; fi
 if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
     test -n "$APP" && test "$APP" != "/"
@@ -138,7 +114,6 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
     cp "$RAWLAB_ONNXRUNTIME_ROOT/ThirdPartyNotices.txt" "$APP/Contents/Resources/Licenses/DualDn/ONNX-Runtime-ThirdPartyNotices.txt"
     if [ -n "${RAWLAB_DUALDN_MODEL_DIR:-}" ]; then
         "$BUILD/dualdn_probe" --validate "$RAWLAB_DUALDN_MODEL_DIR"
-        # 正式发布包只做构建期校验，不复制模型权重及模型许可文件；非发布构建按需随包复制供测试使用。
         if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
             mkdir -p "$APP/Contents/Resources/AI/DualDn"
             if grep -q '"rawlab-ai-denoise-v2"' "$RAWLAB_DUALDN_MODEL_DIR/manifest.json"; then
@@ -195,7 +170,6 @@ cp -R "$LENS_PREFIX/licenses/lensfun/." "$APP/Contents/Resources/Licenses/Lensfu
 OPENCV_PREFIX="$(pkg-config --variable=prefix opencv4)"
 mkdir -p "$APP/Contents/Resources/Licenses/OpenCV"
 cp -R "$OPENCV_PREFIX/share/licenses/opencv4/." "$APP/Contents/Resources/Licenses/OpenCV/"
-# OpenCV 安装时总会登记 ade（G-API）与 flatbuffers（dnn）的许可；这两个模块不在 BUILD_LIST 里，不随应用发布。
 rm -f "$APP/Contents/Resources/Licenses/OpenCV/ade-LICENSE" "$APP/Contents/Resources/Licenses/OpenCV/flatbuffers-LICENSE.txt"
 cp "$CHROMA_PREFIX/share/licenses/wavelib/COPYRIGHT" "$APP/Contents/Resources/Licenses/wavelib-COPYRIGHT"
 cp "$CHROMA_PREFIX/share/licenses/libtiff/LICENSE.md" "$APP/Contents/Resources/Licenses/libtiff-LICENSE.md"
@@ -241,31 +215,22 @@ swiftc -O -whole-module-optimization -num-threads "${JOBS:-$(sysctl -n hw.ncpu)}
     "${RUM_FLAGS[@]}" \
     -F "$(dirname "$SPARKLE_FRAMEWORK")" -framework Sparkle \
     -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_hdr.h" \
-    "${APP_SOURCES[@]}" "$ROOT"/Shared/*.swift "$ROOT"/Shared/Native/*.swift \
+    "${APP_SOURCES[@]}" "$ROOT"/Shared/RawLabAppleUI/*.swift \
     "$SWIFTPM_BIN/libRawLabNative.a" "$SWIFTPM_BIN/libRawLabInspectionNative.a" "$SWIFTPM_BIN/libRawLabNativeTypes.a" "$SWIFTPM_BIN/libRawLabKit.a" "$BUILD/libsony2fuji_core.a" "$BUILD/librawlab_cpu_executor.a" "$BUILD/highway/libhwy.a" ${AI_LINK_FLAGS[@]+"${AI_LINK_FLAGS[@]}"} ${X3F_LINK_FLAGS[@]+"${X3F_LINK_FLAGS[@]}"} \
     "$BUILD/hdr-codec/lib/libuhdr.a" "$BUILD/raw-jpeg/install/lib/libjpeg.a" \
-    $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4) -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework CoreImage -framework Metal -framework MetalKit \
+    $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4) -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework CoreImage -framework Metal -framework MetalKit -framework Security \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     -o "$APP/Contents/MacOS/RawLabMac"
 cp "$ROOT/RawLabMac/Info.plist" "$APP/Contents/Info.plist"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/macos_config.py" configure "$APP/Contents/Info.plist" "$ARCH"
 fi
-if "$PYTHON_EXECUTABLE" - "$ROOT/Shared/Native/HDRCanvas.swift" "$BUILD/HDRCanvas.metal" <<'PYEOF'
-import re, sys
-from pathlib import Path
-src = Path(sys.argv[1]).read_text()
-m = re.search(r'private static let metalSource = """\n(.*?)\n\s*"""', src, re.S)
-if not m:
-    sys.exit(1)
-Path(sys.argv[2]).write_text(m.group(1) + "\n")
-PYEOF
-then
-    if xcrun --sdk macosx metal -c "$BUILD/HDRCanvas.metal" -mmacosx-version-min="$DEPLOYMENT_TARGET" -o "$BUILD/HDRCanvas.air" 2>/dev/null && \
-       xcrun --sdk macosx metallib "$BUILD/HDRCanvas.air" -o "$APP/Contents/Resources/HDRCanvas.metallib" 2>/dev/null; then
-        echo "Compiled HDRCanvas.metallib"
-    fi
-fi
+HDR_CANVAS_METAL_FLAGS=()
+if [ "$REQUIRE_EMBEDDED_METAL" = ON ]; then HDR_CANVAS_METAL_FLAGS=(--require); fi
+"$PYTHON_EXECUTABLE" "$ROOT/lutools/cmake/generate_metal_libraries.py" \
+    --swift-metal-source "$ROOT/Shared/RawLabAppleUI/HDRCanvas.swift" \
+    --output-metallib "$APP/Contents/Resources/HDRCanvas.metallib" \
+    --sdk macosx --deployment-target "$DEPLOYMENT_TARGET" ${HDR_CANVAS_METAL_FLAGS[@]+"${HDR_CANVAS_METAL_FLAGS[@]}"}
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 cp "$(dirname "$(dirname "$(dirname "$SPARKLE_FRAMEWORK")")")/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"
 cp "$ROOT/Shared/master-recipes.json" "$APP/Contents/Resources/master-recipes.json"
@@ -276,7 +241,7 @@ if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.rawlab.mac.rumlocal' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :RawLabRUMLocal bool true' "$APP/Contents/Info.plist"
 fi
-bash "$ROOT/RawLabMac/build-icon.sh" "$APP/Contents/Resources/AppIcon.icns"
+bash "$ROOT/RawLabMac/scripts/build-icon.sh" "$APP/Contents/Resources/AppIcon.icns"
 /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $DEPLOYMENT_TARGET" "$APP/Contents/Info.plist"
 "$PYTHON_EXECUTABLE" "$ROOT/scripts/assets/prepare.py" --group luts
 for lut in "$ROOT"/lutools/flog-2-new/*.cube; do
@@ -289,11 +254,10 @@ cp "$ROOT"/Shared/BundledLooks/HDR/* "$APP/Contents/Resources/BundledLooks/HDR/"
 cp "$ROOT/Shared/BundledLooks/catalog.json" "$APP/Contents/Resources/bundled-looks.json"
 cp "$ROOT/Shared/ai-models/catalog.json" "$APP/Contents/Resources/ai-model-catalog.json"
 rm -rf "$APP/Contents/Resources/AnalogAssets"
-if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-    mkdir -p "$APP/Contents/Resources/AnalogAssets"
-    cp "$RAWLAB_ANALOG_DIR/assets/diffusion_catalog.roptics" "$APP/Contents/Resources/AnalogAssets/"
-    cp "$RAWLAB_ANALOG_DIR/assets/film_pack_v3.rfilm" "$APP/Contents/Resources/AnalogAssets/"
-fi
+mkdir -p "$APP/Contents/Resources/AnalogAssets"
+cp "$ROOT/Shared/AnalogAssets/film_pack_v4.rfilm" \
+   "$ROOT/Shared/AnalogAssets/diffusion_catalog.roptics" \
+   "$APP/Contents/Resources/AnalogAssets/"
 cp "$ROOT"/Shared/BundledLooks/Artwork/*.png "$APP/Contents/Resources/FilmIcons/"
 cp "$ROOT/Shared/BundledLooks/NOTICE.md" "$APP/Contents/Resources/Licenses/Bundled-Looks.md"
 if [ -d "$ROOT/RawLabMac/Resources/MasterRecipes" ]; then
@@ -305,7 +269,6 @@ for artwork in "$ROOT"/RawLabMac/Resources/FilmIcons/*; do
         *.png|*.jpg|*.jpeg) cp "$artwork" "$APP/Contents/Resources/FilmIcons/" ;;
     esac
 done
-# 46pt 胶片图标按屏幕像素预缩小，避免界面将大图一次压到很小的纹理。
 FILM_ICONS="$APP/Contents/Resources/FilmIcons"
 mkdir -p "$FILM_ICONS/Thumbnails"
 for artwork in "$FILM_ICONS/"*.png; do
@@ -316,15 +279,7 @@ for artwork in "$FILM_ICONS/"*.png; do
     done
 done
 
-# Package dependencies from either Homebrew or the architecture-specific source build.
-# Refresh generated copies: existing files may belong to an older dependency build.
 rm -f "$APP/Contents/Frameworks/"*.dylib
-# Pro 引擎是独立动态库，主程序不链接它；必须在依赖扫描前放进包内。
-if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-    cp "$BUILD/rawlab_analog/librawlab_analog.dylib" "$APP/Contents/Frameworks/"
-    chmod u+w "$APP/Contents/Frameworks/librawlab_analog.dylib"
-    install_name_tool -id @rpath/librawlab_analog.dylib "$APP/Contents/Frameworks/librawlab_analog.dylib"
-fi
 embed_dependency() {
     local binary="$1"
     local dependency source name rpath
@@ -340,7 +295,6 @@ embed_dependency() {
                 if [ ! -f "$source" ] && [ -n "$RUM_LIB" ]; then source="$RUM_LIB/${dependency#@rpath/}"; fi
                 ;;
             @loader_path/*)
-                # 只有 RUM SDK 用相对路径引用它自带的 libcurl；嵌入后改写成 @rpath
                 if [ -z "$RUM_LIB" ]; then echo "Unexpected loader-relative dependency" >&2; exit 1; fi
                 source="$RUM_LIB/${dependency#@loader_path/}"
                 ;;
@@ -368,17 +322,11 @@ embed_dependency() {
         }')
 }
 embed_dependency "$APP/Contents/MacOS/RawLabMac"
-bash "$ROOT/RawLabMac/sign-bundle.sh" "$APP"
+bash "$ROOT/RawLabMac/scripts/sign-bundle.sh" "$APP"
 RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" \
-    RAWLAB_ANALOG_EXPECTED="$([ -n "${RAWLAB_ANALOG_DIR:-}" ] && echo 1 || echo 0)" \
     RAWLAB_ARCH="$ARCH" \
-    MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" bash "$ROOT/RawLabMac/tests/bundle.sh" "$APP"
+    MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" bash "$ROOT/RawLabMac/tests/updates/bundle.sh" "$APP"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
-    if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
-        "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/check_analog_engine.py" --expect official \
-            --roots "$RAWLAB_ANALOG_ROOT_PUBKEYS" "$APP/Contents/Frameworks/librawlab_analog.dylib"
-    fi
-    # 正式发布包不得内置模型文件，且必须保留按需下载目录清单。
     if [ -e "$APP/Contents/Resources/AI/DualDn" ]; then
         echo "Release app must not contain bundled AI models: $APP/Contents/Resources/AI/DualDn" >&2; exit 2
     fi

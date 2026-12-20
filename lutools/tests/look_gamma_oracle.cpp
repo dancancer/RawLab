@@ -46,7 +46,6 @@ GammaConverter::FLog2Diagnostics GammaConverter::applyFLog2ToImage(
     if (image.pixels.empty()) return result;
     result.min_linear = std::numeric_limits<float>::max();
     result.max_linear = std::numeric_limits<float>::lowest();
-    // Encoding must not change exposure based on image content.
     for (auto& pixel : image.pixels) {
         float low = std::min({pixel.r, pixel.g, pixel.b});
         float high = std::max({pixel.r, pixel.g, pixel.b});
@@ -59,4 +58,4 @@ GammaConverter::FLog2Diagnostics GammaConverter::applyFLog2ToImage(
     return result;
 }
 
-} // namespace sony2fuji::look_oracle
+}

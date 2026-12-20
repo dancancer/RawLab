@@ -40,7 +40,7 @@ class OriginalPhotoSourceTest {
         try {
             assertArrayEquals(bytes, resolver.openInputStream(uri)!!.use { it.readBytes() })
             val validate = OriginalPhotoSource.capture(resolver, uri)
-            validate() // 每次返回新 fd/inode，但同一个逻辑流仍应可用。
+            validate()
             bytes = byteArrayOf(4, 3, 2, 1)
             try { validate(); fail("Changed provider content must be rejected") } catch (_: PhotoChangedException) { }
         } finally { files.forEach(File::delete) }

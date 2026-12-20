@@ -11,7 +11,6 @@ enum RenderError: LocalizedError, BatchRenderError {
 
     var isAICancelled: Bool { if case .aiCancelled = self { return true }; return false }
     var isOutputIO: Bool { if case .outputIO = self { return true }; return false }
-    var isAnalogLicenseRequired: Bool { if case .analogLicenseRequired = self { return true }; return false }
 
     var errorDescription: String? {
         switch self {
@@ -21,7 +20,7 @@ enum RenderError: LocalizedError, BatchRenderError {
         case .aiCancelled: return L10n.text("AI 降噪已取消。")
         case .outputIO: return L10n.text("无法写入成片，请检查输出位置和剩余空间。")
         case .analogLicenseRequired:
-            return L10n.text("当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。")
+            return L10n.text("当前配方暂时无法导出。")
         }
     }
 
@@ -53,6 +52,8 @@ enum RenderError: LocalizedError, BatchRenderError {
             return .analogLicenseRequired
         case SONY2FUJI_STATUS_IO_ERROR:
             return .failed(L10n.text("无法读取或写入文件，请检查路径和访问权限。"))
+        case SONY2FUJI_STATUS_OUT_OF_MEMORY:
+            return .failed(L10n.text("内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"))
         case SONY2FUJI_STATUS_UNSUPPORTED:
             let resolvedReason = unsupportedReason ?? session.map { sony2fuji_session_get_unsupported_reason($0) }
             if resolvedReason == SONY2FUJI_UNSUPPORTED_FORCE_GPU {
@@ -60,7 +61,6 @@ enum RenderError: LocalizedError, BatchRenderError {
             }
             return .failed(L10n.text("不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。"))
         case SONY2FUJI_STATUS_INVALID_ARGUMENT:
-            // 原生层仍负责拒绝覆盖；这里只区分覆盖保护和其他参数错误。
             if let input, let output, aliases(input, output) || look.map({ aliases($0, output) }) == true {
                 return .failed(L10n.text("不能覆盖原始文件。"))
             }

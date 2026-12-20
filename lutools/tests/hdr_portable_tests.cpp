@@ -1,9 +1,11 @@
 #include "test_harness.h"
-#include "core/hdr_jpeg.h"
-#include "core/jpeg_mpf.h"
-#include "platform/hdr_image.h"
-#include "platform/hdr_metadata.h"
-#include "platform/hdr_heif_color.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/hdr_srgb_lut.h"
+#include "codecs/hdr/jpeg_mpf.h"
+#include "codecs/hdr/hdr_image.h"
+#include "codecs/hdr/hdr_metadata.h"
+#include "codecs/hdr/hdr_heif_color.h"
+#include "base/gpu_memory_budget.h"
 #include <libheif/heif.h>
 #include <lcms2.h>
 #include <spng.h>
@@ -87,7 +89,6 @@ void sdrNclxColors() {
         cmsDeleteTransform(transform);cmsCloseProfile(profile);cmsCloseProfile(srgb);
     }
 }
-// 主目录、Exif、GPS 各 4096 条；前 whole 个普通条目都声明“值就是整个 EXIF 块”。
 std::vector<uint8_t> amplifiedExif(size_t whole) {
     const size_t directory=2+4096*12+4, size=8+3*directory;
     std::vector<uint8_t> tiff(size,0);
@@ -113,8 +114,6 @@ void pngExport(const std::filesystem::path& root, const sony2fuji::HDRImagePair&
     sony2fuji::HDRSdrExportConfig config; config.outputFormat=sony2fuji::kHdrSdrOutputPng;
     const auto target=root/"metadata-16bit.png";
 #ifndef _WIN32
-    // Newly staged outputs can be write-only under the caller's umask. Encoding
-    // metadata must not depend on reopening the completed PNG for input.
     const mode_t previousMask=::umask(0444);
     try { sony2fuji::hdr::exportSDR(image,config,target.u8string().c_str()); }
     catch (...) { ::umask(previousMask); throw; }
@@ -179,7 +178,6 @@ void metadataCompatibility(const std::filesystem::path& root) {
         put(12, 1, 2); put(18, 0, 4); bytes[18] = 8;
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 8, "EXIF BYTE orientation must be honored");
 
-        // 无关缩略图链（ifd.next）、损坏子目录、重复标签与私有标签不得拦截主图。
         put(12, 3, 2); put(18, 0, 4); put(18, 3, 2);
         put(22, 8, 4);
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 3, "cyclic next IFD must be ignored without rejecting primary orientation");
@@ -222,6 +220,365 @@ void metadataCompatibility(const std::filesystem::path& root) {
     const uint8_t truncatedExif[] = {'B', 'A', 'D'};
     require(sony2fuji::hdr::exifOrientation(truncatedExif, sizeof(truncatedExif)) == 1, "corrupt non-RAW EXIF falls back to orientation 1");
 }
+struct MemoryBudgetScope {
+    static inline uint64_t gAvailable = 0;
+    static uint64_t provide() { return gAvailable; }
+    explicit MemoryBudgetScope(uint64_t avail) {
+        gAvailable = avail;
+        sony2fuji::hdr::availableMemoryTestOverride = &provide;
+    }
+    ~MemoryBudgetScope() { sony2fuji::hdr::availableMemoryTestOverride = nullptr; }
+};
+
+void portableRasterStreamChecks(const std::filesystem::path& root, const char* realFixture) {
+    namespace fs = std::filesystem;
+    using BudgetScope = MemoryBudgetScope;
+    const auto scratch = root / "portable-raster-scratch";
+    fs::create_directories(scratch);
+    sony2fuji_session* session = nullptr;
+    require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK, "portable raster stream session failed");
+    struct SessionGuard { sony2fuji_session* s; ~SessionGuard() { sony2fuji_session_destroy(s); } } sessionGuard{session};
+
+    auto makeExifWithOrientation = [](uint16_t ori) {
+        std::vector<uint8_t> tiff(26, 0);
+        tiff[0] = 'I'; tiff[1] = 'I'; tiff[2] = 42; tiff[4] = 8;
+        tiff[8] = 1;
+        tiff[10] = 0x12; tiff[11] = 0x01;
+        tiff[12] = 3;
+        tiff[14] = 1;
+        tiff[18] = uint8_t(ori & 0xFF); tiff[19] = uint8_t(ori >> 8);
+        return tiff;
+    };
+    auto compareOutputs = [&](const fs::path& actualPath, const fs::path& expectedPath, const char* label, int maxAllowedDn, double maxAllowedEv) {
+        const auto actual = sony2fuji::hdr::decodeFile(actualPath.u8string().c_str(), sony2fuji::HDRDecodeOptions{SONY2FUJI_INTENT_FINAL, 0});
+        const auto expected = sony2fuji::hdr::decodeFile(expectedPath.u8string().c_str(), sony2fuji::HDRDecodeOptions{SONY2FUJI_INTENT_FINAL, 0});
+        require(actual.pixels.hdr.width == expected.pixels.hdr.width &&
+                actual.pixels.hdr.height == expected.pixels.hdr.height,
+                std::string(label) + ": dimensions differed");
+        int maxDn = 0;
+        double maxEv = 0.0;
+        for (size_t i = 0; i < expected.pixels.hdr.pixels.size(); ++i) {
+            const auto& aS = actual.pixels.sdr.pixels[i];
+            const auto& eS = expected.pixels.sdr.pixels[i];
+            maxDn = std::max(maxDn, std::abs(int(sony2fuji::hdr::srgbToUInt8(aS.r)) - int(sony2fuji::hdr::srgbToUInt8(eS.r))));
+            maxDn = std::max(maxDn, std::abs(int(sony2fuji::hdr::srgbToUInt8(aS.g)) - int(sony2fuji::hdr::srgbToUInt8(eS.g))));
+            maxDn = std::max(maxDn, std::abs(int(sony2fuji::hdr::srgbToUInt8(aS.b)) - int(sony2fuji::hdr::srgbToUInt8(eS.b))));
+            const auto& aH = actual.pixels.hdr.pixels[i];
+            const auto& eH = expected.pixels.hdr.pixels[i];
+            const double ay = 0.2126 * aH.r + 0.7152 * aH.g + 0.0722 * aH.b;
+            const double ey = 0.2126 * eH.r + 0.7152 * eH.g + 0.0722 * eH.b;
+            maxEv = std::max(maxEv, std::abs(std::log2(std::max(ay, 1e-4) / std::max(ey, 1e-4))));
+        }
+        std::cout << "Portable raster stream [" << label << "]: maxSdrDnDiff=" << maxDn << " maxHdrEvDiff=" << maxEv << '\n';
+        require(maxDn <= maxAllowedDn && maxEv <= maxAllowedEv,
+                std::string(label) + ": streamed pixels exceeded tolerance");
+    };
+
+    sony2fuji::HDRImagePair base;
+    base.hdr = sony2fuji::ImageData(96, 64);
+    base.sdr = sony2fuji::ImageData(96, 64);
+    base.nativeWidth = 96;
+    base.nativeHeight = 64;
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 96; ++x) {
+        const float r = 0.06f + 0.78f * float(x) / 95.0f;
+        const float g = 0.04f + 0.70f * float(y) / 63.0f;
+        const float b = 0.12f + 0.35f * float((x + y) % 31) / 30.0f;
+        const float boost = 1.0f + 3.5f * float(x) / 95.0f;
+        base.sdr.at(x, y) = {r, g, b};
+        base.hdr.at(x, y) = {r * boost, g * (1.0f + 0.5f * (boost - 1.0f)), b * 1.4f};
+    }
+
+    auto gpuCfg = init<sony2fuji_gpu_config>();
+    gpuCfg.mode = SONY2FUJI_GPU_OFF;
+    require(sony2fuji_session_set_gpu_config(session, &gpuCfg) == SONY2FUJI_STATUS_OK, "portable raster stream CPU config failed");
+    auto diag = init<sony2fuji_hdr_diagnostic_v1>();
+    auto execOpts = init<sony2fuji_hdr_render_options_v1>();
+    execOpts.intent = SONY2FUJI_INTENT_FINAL;
+    const char* editJson = R"({"schema_version":16,"processing":{"family":"rawlab_hdr","version":9,"quality":"standard"},"edits":{"exposure":{"ev":0.2},"tone":{"contrast":1.08},"geometry":{"crop":{"x":0.05,"y":0.06,"width":0.85,"height":0.84}}}})";
+    const char* neutralJson = R"({"schema_version":16,"processing":{"family":"rawlab_hdr","version":9,"quality":"standard"},"edits":{}})";
+
+    for (uint16_t ori = 1; ori <= 8; ++ori) {
+        const auto exif = makeExifWithOrientation(ori);
+        const uint32_t baseColor = (ori % 2 == 0) ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB;
+        const auto jpegBytes = sony2fuji::hdr::encodeJPEG(base, 95, baseColor,
+            [&](const std::vector<uint8_t>& b) {
+                return sony2fuji::hdr::withJPEGExif(b.data(), b.size(), exif.data(), exif.size());
+            });
+        const auto srcFile = root / ("ori-" + std::to_string(ori) + ".jpg");
+        write(srcFile, jpegBytes);
+        auto info = init<sony2fuji_hdr_source_info_v1>();
+        require(sony2fuji_hdr_probe(srcFile.u8string().c_str(), &info, &diag) == SONY2FUJI_STATUS_OK &&
+                info.orientation == ori, "oriented JPEG fixture probe failed");
+
+        auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+        decOpts.intent = SONY2FUJI_INTENT_FINAL;
+        auto decoded = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_decode(srcFile.u8string().c_str(), &decOpts, &decoded, &diag) == SONY2FUJI_STATUS_OK,
+                "oriented JPEG reference decode failed");
+        auto cfg = init<sony2fuji_hdr_export_config_v1>();
+        cfg.jpeg_quality = 95;
+        cfg.base_color = baseColor;
+        cfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+        const auto srcStr = srcFile.u8string();
+        cfg.metadata_source_path = srcStr.c_str();
+        std::copy_n(info.source_sha256, 32, cfg.source_sha256);
+
+        const auto refOut = root / ("ori-" + std::to_string(ori) + "-ref.jpg");
+        const auto streamOut = root / ("ori-" + std::to_string(ori) + "-stream.jpg");
+        {
+            const auto decDirect = sony2fuji::hdr::decodeFile(srcStr.c_str(), sony2fuji::HDRDecodeOptions{SONY2FUJI_INTENT_FINAL, 0});
+            sony2fuji::hdr::StreamSourcePin dbgPin;
+            uint64_t dbgRev = 0;
+            auto dbgRows = sony2fuji::hdr::openRasterRows(srcStr.c_str(), info.source_sha256, dbgPin, dbgRev);
+            float maxHdrF = 0.0f, maxSdrF = 0.0f;
+            std::vector<sony2fuji::RGB> buf(size_t(dbgRows.width) * dbgRows.height);
+            for (bool h : {true, false}) {
+                dbgRows.read(h, 0, dbgRows.height, buf.data());
+                const auto& refImg = h ? decDirect.pixels.hdr : decDirect.pixels.sdr;
+                for (size_t i = 0; i < buf.size(); ++i) {
+                    const float d = std::max({std::abs(buf[i].r - refImg.pixels[i].r),
+                                              std::abs(buf[i].g - refImg.pixels[i].g),
+                                              std::abs(buf[i].b - refImg.pixels[i].b)});
+                    if (h) maxHdrF = std::max(maxHdrF, d);
+                    else maxSdrF = std::max(maxSdrF, d);
+                }
+            }
+            dbgRows.finish();
+            require(maxHdrF == 0.0f && maxSdrF == 0.0f,
+                    "openRasterRows drifted from decodeFile on ori=" + std::to_string(ori));
+        }
+        require(sony2fuji_hdr_render_export_jpeg_json(session, &decoded, &execOpts, editJson, &cfg,
+                refOut.u8string().c_str(), nullptr, &diag) == SONY2FUJI_STATUS_OK,
+                "oriented JPEG reference export failed");
+        sony2fuji_hdr_release_pair(&decoded);
+
+        auto res = init<sony2fuji_hdr_stream_result_v1>();
+        sony2fuji::hdr::resetSourceHashPassCount();
+        require(sony2fuji_hdr_export_raster_stream_json(session, srcStr.c_str(), &execOpts, editJson, &cfg, 1,
+                scratch.u8string().c_str(), streamOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_OK,
+                "portable oriented JPEG raster stream failed");
+        require(sony2fuji::hdr::sourceHashPassCount() == 1, "portable raster stream hashed source more than once");
+        require(fs::is_empty(scratch), "portable raster stream left scratch files");
+        require(read(streamOut) == read(refOut),
+                "portable oriented JPEG raster stream was not byte-identical to reference (ori=" + std::to_string(ori) + ")");
+        compareOutputs(streamOut, refOut, ("JPEG ori=" + std::to_string(ori)).c_str(), 0, 0.0);
+
+        if (ori == 1) {
+            auto badCfg = cfg;
+            badCfg.source_sha256[0] ^= 0xff;
+            const auto guardOut = root / "ori-1-guard.jpg";
+            require(sony2fuji_hdr_export_raster_stream_json(session, srcStr.c_str(), &execOpts, editJson, &badCfg, 1,
+                    scratch.u8string().c_str(), guardOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+                    diag.reason == SONY2FUJI_HDR_REASON_SOURCE_CHANGED && !fs::exists(guardOut) && fs::is_empty(scratch),
+                    "portable raster stream failed to reject SHA mismatch");
+
+            require(sony2fuji_hdr_export_raster_stream_json(session, srcStr.c_str(), &execOpts, editJson, &cfg, 1,
+                    scratch.u8string().c_str(), srcStr.c_str(), &res, &diag) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+                    diag.reason == SONY2FUJI_HDR_REASON_SAME_FILE && fs::is_empty(scratch),
+                    "portable raster stream failed to reject same-file overwrite");
+
+            auto forceCfg = init<sony2fuji_gpu_config>();
+            forceCfg.mode = SONY2FUJI_GPU_FORCE;
+            require(sony2fuji_session_set_gpu_config(session, &forceCfg) == SONY2FUJI_STATUS_OK, "Force GPU config failed");
+            require(sony2fuji_hdr_export_raster_stream_json(session, srcStr.c_str(), &execOpts, editJson, &cfg, 1,
+                    scratch.u8string().c_str(), guardOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_UNSUPPORTED &&
+                    diag.reason == SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU && !fs::exists(guardOut) && fs::is_empty(scratch),
+                    "portable raster stream must reject Force GPU rather than silently running CPU");
+            require(sony2fuji_session_set_gpu_config(session, &gpuCfg) == SONY2FUJI_STATUS_OK, "restore CPU GPU config failed");
+
+            auto cancelAlways = [](void*) -> int { return 1; };
+            require(sony2fuji_session_set_cancellation_callback(session, cancelAlways, nullptr) == SONY2FUJI_STATUS_OK,
+                    "set cancellation callback failed");
+            require(sony2fuji_hdr_export_raster_stream_json(session, srcStr.c_str(), &execOpts, editJson, &cfg, 1,
+                    scratch.u8string().c_str(), guardOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_CANCELLED &&
+                    !fs::exists(guardOut) && fs::is_empty(scratch),
+                    "portable raster stream cancellation left output or scratch behind");
+            require(sony2fuji_session_set_cancellation_callback(session, nullptr, nullptr) == SONY2FUJI_STATUS_OK,
+                    "clear cancellation callback failed");
+        }
+    }
+
+    {
+        const auto legacyPath = (fs::path(TEST_FIXTURE_DIR) / "hdr/apple-legacy-macos26.jpg").u8string();
+        auto lInfo = init<sony2fuji_hdr_source_info_v1>();
+        require(sony2fuji_hdr_probe(legacyPath.c_str(), &lInfo, &diag) == SONY2FUJI_STATUS_OK &&
+                lInfo.protocol == SONY2FUJI_HDR_PROTOCOL_APPLE,
+                "Apple legacy JPEG stream probe failed");
+        auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+        decOpts.intent = SONY2FUJI_INTENT_FINAL;
+        auto decoded = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_decode(legacyPath.c_str(), &decOpts, &decoded, &diag) == SONY2FUJI_STATUS_OK,
+                "Apple legacy JPEG ref decode failed");
+        auto cfg = init<sony2fuji_hdr_export_config_v1>();
+        cfg.jpeg_quality = 95;
+        cfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+        cfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+        cfg.metadata_source_path = legacyPath.c_str();
+        std::copy_n(lInfo.source_sha256, 32, cfg.source_sha256);
+        const auto refOut = root / "apple-legacy-ref.jpg";
+        const auto streamOut = root / "apple-legacy-stream.jpg";
+        require(sony2fuji_hdr_render_export_jpeg_json(session, &decoded, &execOpts, editJson, &cfg,
+                refOut.u8string().c_str(), nullptr, &diag) == SONY2FUJI_STATUS_OK,
+                "Apple legacy JPEG ref export failed");
+        sony2fuji_hdr_release_pair(&decoded);
+        auto res = init<sony2fuji_hdr_stream_result_v1>();
+        require(sony2fuji_hdr_export_raster_stream_json(session, legacyPath.c_str(), &execOpts, editJson, &cfg, 1,
+                scratch.u8string().c_str(), streamOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_OK,
+                "portable Apple legacy JPEG raster stream failed");
+        require(read(streamOut) == read(refOut),
+                "portable Apple legacy JPEG raster stream was not byte-identical to reference");
+        compareOutputs(streamOut, refOut, "Apple legacy JPEG", 0, 0.0);
+    }
+
+    if (realFixture && *realFixture) {
+        auto rInfo = init<sony2fuji_hdr_source_info_v1>();
+        if (sony2fuji_hdr_probe(realFixture, &rInfo, &diag) == SONY2FUJI_STATUS_OK) {
+            auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+            decOpts.intent = SONY2FUJI_INTENT_FINAL;
+            auto decoded = init<sony2fuji_hdr_image_pair_v1>();
+            require(sony2fuji_hdr_decode(realFixture, &decOpts, &decoded, &diag) == SONY2FUJI_STATUS_OK, "real fixture decode failed");
+            auto cfg = init<sony2fuji_hdr_export_config_v1>();
+            cfg.jpeg_quality = 92;
+            cfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+            cfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+            cfg.metadata_source_path = realFixture;
+            std::copy_n(rInfo.source_sha256, 32, cfg.source_sha256);
+            auto resizeExec = execOpts;
+            resizeExec.long_edge = 512;
+            const auto refOut = root / "real-ref.jpg";
+            const auto streamOut = root / "real-stream.jpg";
+            require(sony2fuji_hdr_render_export_jpeg_json(session, &decoded, &resizeExec, neutralJson, &cfg,
+                    refOut.u8string().c_str(), nullptr, &diag) == SONY2FUJI_STATUS_OK, "real fixture ref export failed");
+            sony2fuji_hdr_release_pair(&decoded);
+            auto res = init<sony2fuji_hdr_stream_result_v1>();
+            require(sony2fuji_hdr_export_raster_stream_json(session, realFixture, &resizeExec, neutralJson, &cfg, 1,
+                    scratch.u8string().c_str(), streamOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_OK,
+                    "real fixture portable raster stream failed");
+            compareOutputs(streamOut, refOut, "real fixture", 2, 0.04);
+        }
+    }
+#ifdef RAWLAB_HDR_TEST_APPLE_AUTHOR
+    {
+        const auto isoHeif = root / "stream-iso.heic";
+        write(isoHeif, authorISOHEIF());
+        auto hInfo = init<sony2fuji_hdr_source_info_v1>();
+        require(sony2fuji_hdr_probe(isoHeif.u8string().c_str(), &hInfo, &diag) == SONY2FUJI_STATUS_OK, "ISO HEIF stream probe failed");
+        auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+        decOpts.intent = SONY2FUJI_INTENT_FINAL;
+        auto decoded = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_decode(isoHeif.u8string().c_str(), &decOpts, &decoded, &diag) == SONY2FUJI_STATUS_OK, "ISO HEIF ref decode failed");
+        auto cfg = init<sony2fuji_hdr_export_config_v1>();
+        cfg.jpeg_quality = 95;
+        cfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
+        cfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+        const auto heifStr = isoHeif.u8string();
+        cfg.metadata_source_path = heifStr.c_str();
+        std::copy_n(hInfo.source_sha256, 32, cfg.source_sha256);
+        const auto refOut = root / "heif-ref.jpg";
+        const auto streamOut = root / "heif-stream.jpg";
+        require(sony2fuji_hdr_render_export_jpeg_json(session, &decoded, &execOpts, editJson, &cfg,
+                refOut.u8string().c_str(), nullptr, &diag) == SONY2FUJI_STATUS_OK, "ISO HEIF ref export failed");
+        sony2fuji_hdr_release_pair(&decoded);
+        auto res = init<sony2fuji_hdr_stream_result_v1>();
+        require(sony2fuji_hdr_export_raster_stream_json(session, heifStr.c_str(), &execOpts, editJson, &cfg, 1,
+                scratch.u8string().c_str(), streamOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_OK,
+                "portable ISO HEIF raster stream failed");
+        require(read(streamOut) == read(refOut), "portable ISO HEIF raster stream output was not byte-identical to reference");
+        std::cout << "Portable raster stream [ISO HEIF]: BYTE-IDENTICAL (0 DN diff)\n";
+    }
+    if (realFixture && std::filesystem::path(realFixture).extension() == ".HEIC") {
+        const auto appleJpg = root / "stream-apple.jpg";
+        write(appleJpg, authorAppleJPEG(realFixture));
+        auto aInfo = init<sony2fuji_hdr_source_info_v1>();
+        require(sony2fuji_hdr_probe(appleJpg.u8string().c_str(), &aInfo, &diag) == SONY2FUJI_STATUS_OK, "Apple JPEG stream probe failed");
+        auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+        decOpts.intent = SONY2FUJI_INTENT_FINAL;
+        auto decoded = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_decode(appleJpg.u8string().c_str(), &decOpts, &decoded, &diag) == SONY2FUJI_STATUS_OK, "Apple JPEG ref decode failed");
+        auto cfg = init<sony2fuji_hdr_export_config_v1>();
+        cfg.jpeg_quality = 92;
+        cfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+        cfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+        const auto appleStr = appleJpg.u8string();
+        cfg.metadata_source_path = appleStr.c_str();
+        std::copy_n(aInfo.source_sha256, 32, cfg.source_sha256);
+        auto resizeExec = execOpts;
+        resizeExec.long_edge = 512;
+        const auto refOut = root / "apple-ref.jpg";
+        const auto streamOut = root / "apple-stream.jpg";
+        require(sony2fuji_hdr_render_export_jpeg_json(session, &decoded, &resizeExec, neutralJson, &cfg,
+                refOut.u8string().c_str(), nullptr, &diag) == SONY2FUJI_STATUS_OK, "Apple JPEG ref export failed");
+        sony2fuji_hdr_release_pair(&decoded);
+        auto res = init<sony2fuji_hdr_stream_result_v1>();
+        require(sony2fuji_hdr_export_raster_stream_json(session, appleStr.c_str(), &resizeExec, neutralJson, &cfg, 1,
+                scratch.u8string().c_str(), streamOut.u8string().c_str(), &res, &diag) == SONY2FUJI_STATUS_OK,
+                "portable Apple JPEG raster stream failed");
+        compareOutputs(streamOut, refOut, "Apple JPEG", 2, 0.04);
+    }
+#endif
+
+    sony2fuji::HDRImagePair big;
+    big.hdr = sony2fuji::ImageData(4000, 3000);
+    big.sdr = sony2fuji::ImageData(4000, 3000);
+    big.nativeWidth = 4000;
+    big.nativeHeight = 3000;
+    for (int y = 0; y < 3000; ++y) {
+        const float gy = 0.08f + 0.55f * float(y) / 2999.0f;
+        auto* hr = big.hdr.pixels.data() + size_t(y) * 4000;
+        auto* sr = big.sdr.pixels.data() + size_t(y) * 4000;
+        for (int x = 0; x < 4000; ++x) {
+            const float gx = 0.08f + 0.55f * float(x) / 3999.0f;
+            sr[x] = {gx, gy, 0.18f};
+            hr[x] = {gx * 2.4f, gy * 1.6f, 0.32f};
+        }
+    }
+    const auto bigFile = root / "portable-12mp.jpg";
+    write(bigFile, sony2fuji::hdr::encodeJPEG(big, 85, SONY2FUJI_HDR_COLOR_SRGB));
+    big = {};
+    auto bigInfo = init<sony2fuji_hdr_source_info_v1>();
+    const auto bigStr = bigFile.u8string();
+    require(sony2fuji_hdr_probe(bigStr.c_str(), &bigInfo, &diag) == SONY2FUJI_STATUS_OK, "12 MP portable probe failed");
+    auto bigCfg = init<sony2fuji_hdr_export_config_v1>();
+    bigCfg.jpeg_quality = 85;
+    bigCfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+    bigCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+    bigCfg.metadata_source_path = bigStr.c_str();
+    std::copy_n(bigInfo.source_sha256, 32, bigCfg.source_sha256);
+
+    const auto bigStreamOut = root / "portable-12mp-stream.jpg";
+    auto bigRes = init<sony2fuji_hdr_stream_result_v1>();
+    {
+        BudgetScope tight(960ull << 20);
+        auto decOpts = init<sony2fuji_hdr_decode_options_v1>();
+        decOpts.intent = SONY2FUJI_INTENT_FINAL;
+        auto bigPair = init<sony2fuji_hdr_image_pair_v1>();
+        const auto decStatus = sony2fuji_hdr_decode(bigStr.c_str(), &decOpts, &bigPair, &diag);
+        sony2fuji_hdr_release_pair(&bigPair);
+        require(decStatus == SONY2FUJI_STATUS_OUT_OF_MEMORY && diag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
+                "12 MP portable in-memory decode did not reject under 960 MiB budget");
+        const auto st = sony2fuji_hdr_export_raster_stream_json(session, bigStr.c_str(), &execOpts, neutralJson, &bigCfg, 1,
+            scratch.u8string().c_str(), bigStreamOut.u8string().c_str(), &bigRes, &diag);
+        require(st == SONY2FUJI_STATUS_OK && bigRes.width == 4000 && bigRes.height == 3000 && fs::is_empty(scratch),
+                "12 MP portable raster stream did not succeed when in-memory decode rejected");
+    }
+    auto outInfo = init<sony2fuji_hdr_source_info_v1>();
+    require(sony2fuji_hdr_probe(bigStreamOut.u8string().c_str(), &outInfo, &diag) == SONY2FUJI_STATUS_OK &&
+            outInfo.width == 4000 && outInfo.height == 3000 && outInfo.content_headroom > 1.0f,
+            "12 MP portable raster stream output failed probe");
+
+    const auto bigOomOut = root / "portable-12mp-oom.jpg";
+    {
+        BudgetScope tiny(400ull << 20);
+        const auto st = sony2fuji_hdr_export_raster_stream_json(session, bigStr.c_str(), &execOpts, neutralJson, &bigCfg, 1,
+            scratch.u8string().c_str(), bigOomOut.u8string().c_str(), &bigRes, &diag);
+        uint64_t needed = 0, avail = 0;
+        const int hasShortfall = sony2fuji_hdr_get_last_memory_shortfall(&needed, &avail);
+        require(st == SONY2FUJI_STATUS_OUT_OF_MEMORY && diag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+                hasShortfall == 1 && needed > avail && !fs::exists(bigOomOut) && fs::is_empty(scratch),
+                "12 MP portable raster stream under 400 MiB did not return H2 OOM shortfall");
+    }
+    std::cout << "PASS portable raster stream (8 orientations, HEIF/JPEG parity, 12 MP OOM fallback, H2 OOM)\n";
+}
 }
 
 int main(int argc, const char* argv[]) {
@@ -232,7 +589,6 @@ int main(int argc, const char* argv[]) {
         metadataCompatibility(root);
         sdrNclxColors();
         {
-            // 一条值覆盖整块（例如计数偏大的 MakerNote）仍在预算余量内；恶意放大块保持有界跳过，不爆内存。
             const auto single=amplifiedExif(1);
             require(sony2fuji::hdr::exifOrientation(single.data(),single.size())==1,"a single whole-block EXIF value stays within the budget");
             const auto amplified=amplifiedExif(3*4096);
@@ -251,7 +607,6 @@ int main(int argc, const char* argv[]) {
             synthetic.hdr.at(x,y)={.18f*gain,.4f*gain,.6f*gain};
         }
         pngExport(root,synthetic);
-        // JPEG 的线性化路径仅支持 sRGB TRC；HEIF 的 LCMS 路径仍可处理线性 profile。
         for (const bool linear : {false,true}) {
             auto profile=cmsCreate_sRGBProfile();require(profile!=nullptr,"cannot create ICC fixture");
             if (linear) {
@@ -315,9 +670,6 @@ int main(int argc, const char* argv[]) {
         }
         sony2fuji_hdr_release_pair(&pair);
         {
-            // 真实手机/微信回归锚点：三通道彩色高光（ISO 3 通道 vs XMP 单标量）、EXIF Orientation=0 (LONG)、
-            // ExifVersion(0x9000) 标为无 '\0' 的 ASCII、OffsetTime(0x9010) 缺 '\0'、ExifIFD 重复 0xa001、
-            // 损坏缩略图链 next=1 与双 APP1 Exif 段，导入、解码与保留元数据导出均须通过。
             sony2fuji::HDRImagePair colored;
             colored.hdr=sony2fuji::ImageData(64,32); colored.sdr=sony2fuji::ImageData(64,32);
             for (int y=0;y<32;++y) for (int x=0;x<64;++x) {
@@ -333,18 +685,18 @@ int main(int argc, const char* argv[]) {
             };
             quirkyTiff[0]=quirkyTiff[1]='M'; putBE16(2,42); putBE32(4,8);
             putBE16(8,4);
-            putBE16(10,0x010f); putBE16(12,2); putBE32(14,7); putBE32(18,130); // Make = "Xiaomi\0" at 130
-            putBE16(22,0x0112); putBE16(24,4); putBE32(26,1); putBE32(30,0);   // LONG Orientation = 0
-            putBE16(34,0x8769); putBE16(36,4); putBE32(38,1); putBE32(42,64);  // ExifIFD at 64
-            putBE16(46,0x9999); putBE16(48,0); putBE32(50,0xffffffffu); putBE32(54,0xffffffffu); // private junk
-            putBE32(58,1); // dangling IFD1 next
+            putBE16(10,0x010f); putBE16(12,2); putBE32(14,7); putBE32(18,130);
+            putBE16(22,0x0112); putBE16(24,4); putBE32(26,1); putBE32(30,0);
+            putBE16(34,0x8769); putBE16(36,4); putBE32(38,1); putBE32(42,64);
+            putBE16(46,0x9999); putBE16(48,0); putBE32(50,0xffffffffu); putBE32(54,0xffffffffu);
+            putBE32(58,1);
             putBE16(64,4);
             putBE16(66,0x9000); putBE16(68,2); putBE32(70,4);
-            quirkyTiff[74]='0'; quirkyTiff[75]='2'; quirkyTiff[76]='3'; quirkyTiff[77]='0'; // ASCII "0230" without NUL
-            putBE16(78,0x9010); putBE16(80,2); putBE32(82,6); putBE32(86,140); // ASCII "+08:00" without NUL at 140
+            quirkyTiff[74]='0'; quirkyTiff[75]='2'; quirkyTiff[76]='3'; quirkyTiff[77]='0';
+            putBE16(78,0x9010); putBE16(80,2); putBE32(82,6); putBE32(86,140);
             putBE16(90,0xa001); putBE16(92,3); putBE32(94,1); putBE16(98,65535);
-            putBE16(102,0xa001); putBE16(104,3); putBE32(106,1); putBE16(110,65535); // duplicate 0xa001
-            putBE32(114,1); // dangling ExifIFD next
+            putBE16(102,0xa001); putBE16(104,3); putBE32(106,1); putBE16(110,65535);
+            putBE32(114,1);
             std::memcpy(quirkyTiff.data()+130,"Xiaomi",7);
             std::memcpy(quirkyTiff.data()+140,"+08:00",6);
 
@@ -393,6 +745,102 @@ int main(int argc, const char* argv[]) {
             require(sony2fuji_hdr_export_sdr(&phonePair,&phoneSdrCfg,phoneSdrOut.u8string().c_str(),&diagnostic)==SONY2FUJI_STATUS_OK,
                 "quirky phone SDR export with metadata failed");
             sony2fuji_hdr_release_pair(&phonePair);
+
+            std::vector<uint8_t> privTiff(260, 0);
+            privTiff[0]=privTiff[1]='M';
+            auto pBE16=[&](size_t at,uint16_t v){ privTiff[at]=uint8_t(v>>8); privTiff[at+1]=uint8_t(v); };
+            auto pBE32=[&](size_t at,uint32_t v){
+                privTiff[at]=uint8_t(v>>24); privTiff[at+1]=uint8_t(v>>16);
+                privTiff[at+2]=uint8_t(v>>8); privTiff[at+3]=uint8_t(v);
+            };
+            pBE16(2,42); pBE32(4,8);
+            pBE16(8,3);
+            pBE16(10,0x010f); pBE16(12,2); pBE32(14,5); pBE32(18,190);
+            pBE16(22,0x8769); pBE16(24,4); pBE32(26,1); pBE32(30,60);
+            pBE16(34,0x8825); pBE16(36,4); pBE32(38,1); pBE32(42,130);
+            pBE32(46,0);
+            pBE16(60,3);
+            pBE16(62,0xa430); pBE16(64,2); pBE32(66,10); pBE32(70,196);
+            pBE16(74,0xa431); pBE16(76,2); pBE32(78,10); pBE32(82,208);
+            pBE16(86,0xa435); pBE16(88,2); pBE32(90,10); pBE32(94,220);
+            pBE32(98,0);
+            pBE16(130,2);
+            pBE16(132,0x0001); pBE16(134,2); pBE32(136,2); privTiff[140]='N'; privTiff[141]=0;
+            pBE16(144,0x0002); pBE16(146,5); pBE32(148,3); pBE32(152,232);
+            pBE32(156,0);
+            std::memcpy(privTiff.data()+190,"Sony",5);
+            std::memcpy(privTiff.data()+196,"HDR-OWNER",10);
+            std::memcpy(privTiff.data()+208,"HDR-BODYS",10);
+            std::memcpy(privTiff.data()+220,"HDR-LENSS",10);
+            pBE32(232,12); pBE32(236,1);
+
+            const auto privBase = sony2fuji::hdr::jpegBase(rawColored.data(), rawColored.size());
+            const auto privBaseExif = sony2fuji::hdr::withJPEGExif(privBase.data(), privBase.size(), privTiff.data(), privTiff.size());
+            const auto privJpg = sony2fuji::hdr::replaceJPEGBase(rawColored.data(), rawColored.size(), privBaseExif.data(), privBaseExif.size());
+            const auto privSrcFile = root / "hdr-privacy-src.jpg";
+            write(privSrcFile, privJpg);
+            auto privInfo = init<sony2fuji_hdr_source_info_v1>();
+            require(sony2fuji_hdr_probe(privSrcFile.u8string().c_str(), &privInfo, &diagnostic) == SONY2FUJI_STATUS_OK,
+                    "HDR privacy fixture probe failed");
+            auto privPair = init<sony2fuji_hdr_image_pair_v1>();
+            options.intent = SONY2FUJI_INTENT_FINAL; options.long_edge = 0;
+            require(sony2fuji_hdr_decode(privSrcFile.u8string().c_str(), &options, &privPair, &diagnostic) == SONY2FUJI_STATUS_OK,
+                    "HDR privacy fixture decode failed");
+            const auto containsBytes = [](const std::vector<uint8_t>& hay, const std::string& needle) {
+                return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
+            };
+            const auto hasGpsMarker = [](const std::vector<uint8_t>& exif) {
+                for (size_t i = 0; i + 1 < exif.size(); ++i) {
+                    if ((exif[i] == 0x88 && exif[i + 1] == 0x25) || (exif[i] == 0x25 && exif[i + 1] == 0x88)) return true;
+                }
+                return false;
+            };
+            for (bool incLoc : {false, true}) {
+                for (bool incSer : {false, true}) {
+                    uint32_t pol = SONY2FUJI_HDR_METADATA_ISO_XMP;
+                    if (incLoc) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION;
+                    if (incSer) pol |= SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+                    auto hdrCfg = init<sony2fuji_hdr_export_config_v1>();
+                    hdrCfg.jpeg_quality = 92;
+                    hdrCfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
+                    hdrCfg.metadata_policy = pol;
+                    const auto privSrcStr = privSrcFile.u8string();
+                    hdrCfg.metadata_source_path = privSrcStr.c_str();
+                    std::copy_n(privInfo.source_sha256, 32, hdrCfg.source_sha256);
+                    const auto outHdr = root / ("hdr-priv-" + std::to_string(int(incLoc)) + "-" + std::to_string(int(incSer)) + ".jpg");
+                    require(sony2fuji_hdr_export_jpeg(&privPair, &hdrCfg, outHdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+                            "HDR JPEG privacy export failed");
+                    const auto outHdrBytes = read(outHdr);
+                    const auto outHdrExif = sony2fuji::hdr::jpegExif(outHdrBytes.data(), outHdrBytes.size());
+                    require(hasGpsMarker(outHdrExif) == incLoc, "HDR JPEG GPS privacy mismatch");
+                    require(containsBytes(outHdrExif, "HDR-BODYS") == incSer &&
+                            containsBytes(outHdrExif, "HDR-LENSS") == incSer &&
+                            containsBytes(outHdrExif, "HDR-OWNER") == incSer,
+                            "HDR JPEG serial/owner privacy mismatch");
+
+                    sony2fuji_hdr_sdr_export_config_v2 sdrV2{};
+                    sdrV2.base.version = SONY2FUJI_HDR_VERSION;
+                    sdrV2.base.struct_size = sizeof(sdrV2);
+                    sdrV2.base.output_format = SONY2FUJI_OUTPUT_JPEG;
+                    sdrV2.base.quality = 92;
+                    sdrV2.base.metadata_source_path = privSrcStr.c_str();
+                    std::copy_n(privInfo.source_sha256, 32, sdrV2.base.source_sha256);
+                    sdrV2.metadata_policy =
+                        (incLoc ? SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION : 0u) |
+                        (incSer ? SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS : 0u);
+                    const auto outSdr = root / ("hdr-sdr-priv-" + std::to_string(int(incLoc)) + "-" + std::to_string(int(incSer)) + ".jpg");
+                    require(sony2fuji_hdr_export_sdr(&privPair, &sdrV2.base, outSdr.u8string().c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+                            "HDR SDR v2 privacy export failed");
+                    const auto outSdrBytes = read(outSdr);
+                    const auto outSdrExif = sony2fuji::hdr::jpegExif(outSdrBytes.data(), outSdrBytes.size());
+                    require(hasGpsMarker(outSdrExif) == incLoc, "HDR SDR v2 GPS privacy mismatch");
+                    require(containsBytes(outSdrExif, "HDR-BODYS") == incSer &&
+                            containsBytes(outSdrExif, "HDR-LENSS") == incSer &&
+                            containsBytes(outSdrExif, "HDR-OWNER") == incSer,
+                            "HDR SDR v2 serial/owner privacy mismatch");
+                }
+            }
+            sony2fuji_hdr_release_pair(&privPair);
         }
         const auto camera=(std::filesystem::path(TEST_FIXTURE_DIR)/"bayer-demosaic.dng").u8string();
         const auto cameraOutput=(root/"camera-hdr.jpg").u8string();
@@ -447,7 +895,6 @@ int main(int argc, const char* argv[]) {
         require(sony2fuji::inspectSdrJpegMpf(strippedBase)==0,
             "single-stream JPEG with stripped MPF tail must be accepted by SDR MPF validator");
         {
-            // 微信等应用重编码压缩后只剩单流主图，但主图 APP1 XMP 仍保留 hdrgm:Version 与 GContainer GainMap 目录。
             auto plainBytes=sony2fuji::hdr::encodeSDRJPEG(synthetic.sdr,95);
             const std::string wechatXmp=std::string("http://ns.adobe.com/xap/1.0/\0",29)+
                 "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
@@ -467,7 +914,6 @@ int main(int argc, const char* argv[]) {
                 diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
                 "WeChat-compressed single-stream JPEG with orphan hdrgm XMP must classify as NOT_HDR");
 
-            // 若主图 EOI 后确实紧跟被截断的副图 JPEG 码流（0xFF 0xD8...），仍须报告辅助图损坏而非静默降级。
             auto truncatedAux=plainBytes;
             const uint8_t partialSecondJpeg[]={0xff,0xd8,0xff,0xe0,0x00,0x10,'J','F','I','F',0x00};
             truncatedAux.insert(truncatedAux.end(),std::begin(partialSecondJpeg),std::end(partialSecondJpeg));
@@ -480,7 +926,168 @@ int main(int argc, const char* argv[]) {
         require(sony2fuji_hdr_probe(plain.u8string().c_str(),&info,&diagnostic)==SONY2FUJI_STATUS_UNSUPPORTED &&
             diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,"ordinary SDR must have an explicit NOT_HDR result");
         try { sony2fuji::hdr::admitMemory(UINT64_MAX); require(false,"unbounded allocation admitted"); }
-        catch (const sony2fuji::hdr::Error& error) { require(error.status==sony2fuji::RenderStatus::OutOfMemory,"memory rejection has wrong status"); }
+        catch (const sony2fuji::hdr::Error& error) {
+            const std::string msg(error.what());
+            require(error.status==sony2fuji::RenderStatus::OutOfMemory &&
+                error.hasMemoryBudget && error.neededBytes==UINT64_MAX &&
+                error.neededBytes>error.availableBytes &&
+                msg.find("needs ")!=std::string::npos &&
+                msg.find("GiB")!=std::string::npos &&
+                msg.find("SDR export")!=std::string::npos &&
+                msg.find("smaller size")!=std::string::npos,
+                "memory rejection lacks needed/available counts or suggested actions");
+        }
+        {
+            constexpr uint64_t kMiB = 1024ull * 1024ull;
+            constexpr uint64_t kGiB = 1024ull * kMiB;
+            char neededBuf[64]{};
+            char availableBuf[64]{};
+            require(sony2fuji_hdr_format_memory_pair(
+                        768ull * kMiB, 512ull * kMiB,
+                        neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                    std::string(neededBuf) == "768 MiB" && std::string(availableBuf) == "512 MiB",
+                "portable memory formatter reports MiB values accurately");
+            require(sony2fuji_hdr_format_memory_pair(
+                        4ull * kGiB + 1ull, 4ull * kGiB,
+                        neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                    std::string(neededBuf) == "4097 MiB" && std::string(availableBuf) == "4096 MiB",
+                "portable memory formatter separates close GiB values");
+            uint64_t lastNeeded = 1, lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable memory shortfall getter returns 0 when no shortfall was recorded");
+
+            sony2fuji_session* boundarySession = nullptr;
+            require(sony2fuji_session_create(&boundarySession) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall test session creation failed");
+            struct BoundarySessionGuard {
+                sony2fuji_session* s;
+                ~BoundarySessionGuard() { if (s) sony2fuji_session_destroy(s); }
+            } boundaryGuard{boundarySession};
+            sony2fuji_gpu_config cpuCfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuCfg), SONY2FUJI_GPU_OFF};
+            require(sony2fuji_session_set_gpu_config(boundarySession, &cpuCfg) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall test GPU config failed");
+            const auto boundaryScratch = root / "boundary-shortfall-scratch";
+            std::filesystem::create_directories(boundaryScratch);
+            const auto boundaryMeta = root / "boundary-shortfall-meta.jpg";
+            write(boundaryMeta, original);
+            const auto boundaryOut = root / "boundary-shortfall-out.jpg";
+            const std::string metaPath = boundaryMeta.u8string();
+            const std::string scratchPath = boundaryScratch.u8string();
+            const std::string outPath = boundaryOut.u8string();
+            auto metaInfo = init<sony2fuji_hdr_source_info_v1>();
+            auto boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_probe(metaPath.c_str(), &metaInfo, &boundaryDiag) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall fixture probe failed");
+            auto stream = init<sony2fuji_hdr_stream_source_v1>();
+            stream.native_width = metaInfo.width;
+            stream.native_height = metaInfo.height;
+            stream.orientation_applied = 1;
+            stream.source_intent = SONY2FUJI_INTENT_FINAL;
+            stream.decode_revision = 1;
+            stream.decoder_identifier = "portable-boundary-shortfall";
+            std::copy_n(metaInfo.source_sha256, 32, stream.source_sha256);
+            stream.finish_decode = [](void*) -> sony2fuji_status { return SONY2FUJI_STATUS_OK; };
+            auto req = init<sony2fuji_hdr_request_v1>();
+            req.hdr_processing_version = 1;
+            req.intent = SONY2FUJI_INTENT_FINAL;
+            req.temperature = 6500;
+            req.crop_width = 1;
+            req.crop_height = 1;
+            auto expCfg = init<sony2fuji_hdr_export_config_v1>();
+            expCfg.jpeg_quality = 90;
+            expCfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+            expCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+            expCfg.metadata_source_path = metaPath.c_str();
+            std::copy_n(metaInfo.source_sha256, 32, expCfg.source_sha256);
+            auto streamRes = init<sony2fuji_hdr_stream_result_v1>();
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                sony2fuji::hdr::admitMemory(UINT64_MAX);
+                return SONY2FUJI_STATUS_OK;
+            };
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    boundaryDiag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
+                "portable FFI boundary must map admitMemory shortfall to OUT_OF_MEMORY");
+            lastNeeded = 0; lastAvailable = 0;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 1 &&
+                    lastNeeded == UINT64_MAX && lastNeeded > lastAvailable,
+                "portable FFI boundary must record needed/available shortfall bytes");
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+            };
+            streamRes = init<sony2fuji_hdr_stream_result_v1>();
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    boundaryDiag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
+                "portable non-budget stream OOM must report OUT_OF_MEMORY");
+            lastNeeded = 1; lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable FFI boundary must reset shortfall on non-budget OOM calls");
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                sony2fuji::hdr::admitMemory(UINT64_MAX);
+                return SONY2FUJI_STATUS_OK;
+            };
+            streamRes = init<sony2fuji_hdr_stream_result_v1>();
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 1,
+                "portable FFI boundary must re-record shortfall before reset check");
+            uint32_t geomW = 0, geomH = 0;
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_geometry_size(64, 48, &req, &geomW, &geomH, &boundaryDiag) == SONY2FUJI_STATUS_OK &&
+                    geomW == 64 && geomH == 48,
+                "portable non-OOM geometry call after shortfall failed");
+            lastNeeded = 1; lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable FFI boundary must reset shortfall on subsequent non-OOM call");
+
+            struct HintReset { ~HintReset() { sony2fuji::clearAndroidMemoryHint(); } } hintReset;
+            sony2fuji::AndroidMemoryHint tightHint;
+            tightHint.valid = true;
+            tightHint.availMemBytes = 220ull << 20;
+            tightHint.thresholdBytes = 200ull << 20;
+            tightHint.totalMemBytes = 4ull << 30;
+            tightHint.lowMemory = false;
+            tightHint.trimLevel = 0;
+            sony2fuji::setAndroidMemoryHint(tightHint);
+            bool tightRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(16ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                tightRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.hasMemoryBudget &&
+                    err.availableBytes <= (14ull << 20));
+            }
+            require(tightRejected, "portable admitMemory must reject allocation exceeding tight Android hint budget");
+            tightHint.lowMemory = true;
+            sony2fuji::setAndroidMemoryHint(tightHint);
+            bool lowRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(1ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                lowRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.availableBytes == 0);
+            }
+            require(lowRejected, "portable admitMemory must reject with 0 available when Android lowMemory=true");
+            sony2fuji::clearAndroidMemoryHint();
+
+            sony2fuji::setAndroidMemoryTrimLevel(80);
+            bool pendingTrimRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(1ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                pendingTrimRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.availableBytes == 0);
+            }
+            require(pendingTrimRejected, "portable admitMemory must honor pending TRIM_MEMORY_COMPLETE before any full hint");
+            sony2fuji::clearAndroidMemoryHint();
+            sony2fuji::hdr::admitMemory(1ull << 20);
+        }
         if (argc==2) {
             options.intent=SONY2FUJI_INTENT_PREVIEW; options.long_edge=512;
             pair=init<sony2fuji_hdr_image_pair_v1>();
@@ -518,6 +1125,7 @@ int main(int argc, const char* argv[]) {
             }
 #endif
         }
+        portableRasterStreamChecks(root, argc == 2 ? argv[1] : nullptr);
         std::filesystem::remove_all(root);
         std::cout<<"portable HDR file checks passed\n"; return 0;
     } catch (const std::exception& error) {

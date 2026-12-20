@@ -358,9 +358,6 @@ Json cmdCapabilities() {
             aiDevices = std::string(devPtr);
         }
     }
-    // M4 F17 binary-params (sony2fuji_apply_params_binary / sony2fuji_session_render_committed)
-    // and unified SDR/HDR session (sony2fuji_hdr_render_committed) are unconditionally declared
-    // in the public C ABI headers linked into cabi_probe.
     const bool binaryParamsCompiled = true;
     const bool unifiedSessionCompiled = true;
     return Json{
@@ -378,7 +375,6 @@ Json cmdCapabilities() {
 
 Json cmdGpuDefault(const CliArgs& args) {
     SessionGuard sg;
-    // Intentionally DO NOT call sony2fuji_session_set_gpu_config: probe session default!
     std::vector<uint8_t> synth;
     sony2fuji_render_options_v1 opts{};
     opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
@@ -1130,9 +1126,6 @@ Json cmdHdrRender(const CliArgs& args) {
     if (args.input.empty()) throw std::invalid_argument("--input required");
     SessionGuard sg;
     const sony2fuji_gpu_mode requestedGpu = parseGpuMode(args.gpu);
-    // Decode stages (ProRAW DNG SDK / HDR raster / camera RAW decode) execute on CPU and reject
-    // SONY2FUJI_GPU_FORCE; run decode under AUTO when Force is requested, then switch to FORCE
-    // strictly before sony2fuji_hdr_render_json so the GPU HDR render stage is verified under Force.
     setGpu(sg.s, requestedGpu == SONY2FUJI_GPU_FORCE ? SONY2FUJI_GPU_AUTO : requestedGpu);
 
     std::string editJson = args.editJson;
@@ -1337,12 +1330,10 @@ Json cmdPtpip() {
     sony2fuji_sony_ptpip_header hdr{};
     const auto stHdr = sony2fuji_sony_ptpip_parse_header(buf, 8, 4096, &hdr);
 
-    // Negative check: truncated buffer
     sony2fuji_sony_ptpip_response resp{};
     uint8_t badPayload[3] = {0x01, 0x20, 0x00};
     const auto stBadResp = sony2fuji_sony_ptpip_parse_response(badPayload, sizeof(badPayload), &resp);
 
-    // Negative check: oversized payload header
     uint8_t bigHdr[8] = {0xff, 0xff, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00};
     const auto stBigHdr = sony2fuji_sony_ptpip_parse_header(bigHdr, sizeof(bigHdr), 4096, &hdr);
 
@@ -1759,7 +1750,7 @@ Json cmdSessionCycles(const CliArgs& args) {
             backend = backendName(sony2fuji_session_get_last_backend(sg.s));
             w = bg.buf.width;
             h = bg.buf.height;
-        } // sg and bg destroyed here before sampling post-destroy memory
+        }
         const double dt = elapsedMs(t0, Clock::now());
         return Json{
             {"cycle", idx},
@@ -1807,8 +1798,6 @@ Json cmdSessionCycles(const CliArgs& args) {
     };
 }
 
-// Self-contained RFB1 TLV wire encoder matching the public M4 F17 binary-params
-// wire format (no private lutools/src/ headers included).
 class Rfb1FrameBuilder {
 public:
     static constexpr uint16_t kWireVersion = 1u;
@@ -2021,7 +2010,6 @@ Json cmdBinaryParams() {
     setGpu(sgBin.s, SONY2FUJI_GPU_OFF);
     setGpu(sgJson.s, SONY2FUJI_GPU_OFF);
 
-    // 1. FullSnapshot RFB1 commit + render_committed vs JSON sony2fuji_session_render parity.
     Rfb1FrameBuilder snapFb(Rfb1FrameBuilder::kOpFullSnapshot, false);
     snapFb.addU32(Rfb1FrameBuilder::kTagSchemaVersion, 20u);
     snapFb.addU32(Rfb1FrameBuilder::kTagProcessingVersion, 3u);
@@ -2052,7 +2040,6 @@ Json cmdBinaryParams() {
     const int snapshotMaxDiff = maxAbsDiffBuffers(binSnapBuf.buf, jsonSnapBuf.buf);
     const uint64_t snapHash = fnv1a64(binSnapBuf.buf.data, binSnapBuf.buf.size_bytes);
 
-    // 2. IncrementalPatch RFB1 updating EV + contrast while preserving highlights/shadows/saturation.
     Rfb1FrameBuilder patchFb(Rfb1FrameBuilder::kOpIncrementalPatch, false);
     patchFb.addF32(Rfb1FrameBuilder::kTagExposureEv, 0.60f);
     patchFb.addF32(Rfb1FrameBuilder::kTagContrast, 1.24f);
@@ -2078,7 +2065,6 @@ Json cmdBinaryParams() {
     const uint64_t patchHash = fnv1a64(binPatchBuf.buf.data, binPatchBuf.buf.size_bytes);
     const bool patchChangedPixels = (patchHash != snapHash);
 
-    // 3. Atomic transactional rollback on truncated, unknown-tag, NaN, and bad-magic frames.
     auto truncatedFrame = patchFrame;
     truncatedFrame.pop_back();
 
@@ -2109,7 +2095,6 @@ Json cmdBinaryParams() {
         ? maxAbsDiffBuffers(binPatchBuf.buf, postRollbackBuf.buf)
         : 255;
 
-    // 4. Binary apply latency benchmark (120 incremental EV/contrast frames).
     constexpr int kFrames = 120;
     std::vector<std::vector<uint8_t>> dragFrames;
     dragFrames.reserve(4);
@@ -2204,11 +2189,9 @@ Json cmdUnifiedSession() {
         }},
     }.dump();
 
-    // Single unified sony2fuji_session* handle exercised across SDR -> HDR -> SDR.
     SessionGuard sg;
     setGpu(sg.s, SONY2FUJI_GPU_AUTO);
 
-    // Phase 1: Commit SDR RFB1 snapshot and render SDR on the session.
     Rfb1FrameBuilder sdrFb(Rfb1FrameBuilder::kOpFullSnapshot, false);
     sdrFb.addU32(Rfb1FrameBuilder::kTagSchemaVersion, 20u);
     sdrFb.addU32(Rfb1FrameBuilder::kTagProcessingVersion, 3u);
@@ -2228,7 +2211,6 @@ Json cmdUnifiedSession() {
         return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stSdr1)}, {"reason", "sdr_render_1_failed"}};
     }
 
-    // Mode isolation: SDR-committed session must reject sony2fuji_hdr_render_committed with NOT_HDR.
     HdrPairGuard hdrReject;
     auto diagIsoHdr = initHdrStruct<sony2fuji_hdr_diagnostic_v1>();
     const auto stIsoHdr = sony2fuji_hdr_render_committed(sg.s, &hdrSrc.pair, &hdrOpts, &hdrReject.pair, &diagIsoHdr);
@@ -2236,7 +2218,6 @@ Json cmdUnifiedSession() {
         stIsoHdr == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
         diagIsoHdr.reason == SONY2FUJI_HDR_REASON_NOT_HDR;
 
-    // Phase 2: Switch SAME session handle to HDR via render_json + RFB1 HDR render_committed.
     HdrPairGuard hdrJsonOut;
     auto diagHdrJson = initHdrStruct<sony2fuji_hdr_diagnostic_v1>();
     const auto stHdrJson = sony2fuji_hdr_render_json(
@@ -2286,12 +2267,10 @@ Json cmdUnifiedSession() {
         std::memcmp(hdrBinOut.pair.hdr.data, hdrJsonOut.pair.hdr.data, hdrBinOut.pair.hdr.size_bytes) == 0 &&
         std::memcmp(hdrBinOut.pair.sdr.data, hdrJsonOut.pair.sdr.data, hdrBinOut.pair.sdr.size_bytes) == 0;
 
-    // Mode isolation: HDR-committed session must reject sony2fuji_session_render_committed.
     BufferGuard sdrReject;
     const auto stIsoSdr = sony2fuji_session_render_committed(sg.s, &sdrOpts, &sdrReject.buf, nullptr);
     const bool hdrBlocksSdrCommitted = (stIsoSdr == SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
-    // Phase 3: Switch SAME session handle back to SDR via sony2fuji_session_render and confirm parity.
     BufferGuard sdrAfter;
     const auto stSdr2 = sony2fuji_session_render(sg.s, &sdrOpts, sdrJson.c_str(), &sdrAfter.buf, nullptr);
     if (stSdr2 != SONY2FUJI_STATUS_OK || sdrAfter.buf.size_bytes == 0) {
@@ -2319,7 +2298,7 @@ Json cmdUnifiedSession() {
     };
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

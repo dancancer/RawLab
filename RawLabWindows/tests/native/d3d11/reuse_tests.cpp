@@ -1,4 +1,4 @@
-#include "gpu/compute_denoise.h"
+#include "backends/gpu/common/compute_denoise.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <algorithm>
@@ -44,14 +44,33 @@ int main() {
         require(d3d11_test::filterInitializations == initializations + 1,
             "C21: process-level filter owner recreated the device");
         require(d3d11_test::filterAllocations == warm, "C21: process-level pool did not survive calls");
+        constexpr size_t kNineMiBFloats = 9 * 1024 * 1024 / sizeof(float);
+        constexpr size_t kFixedIdleFloats = 16 * 1024 * 1024;
         {
             auto scope = device->activate();
             std::vector<FilterBufferPtr> held;
-            for (int i = 0; i < 24; ++i) held.push_back(device->allocate(9 * 1024 * 1024 / sizeof(float)));
+            for (int i = 0; i < 24; ++i) held.push_back(device->allocate(kNineMiBFloats));
             held.clear();
         }
-        require(d3d11_test::idleFilterFloats > 0 && d3d11_test::idleFilterFloats <= 16 * 1024 * 1024,
-            "C21: D3D11 idle pool exceeds 64 MiB after context release");
+        const size_t retained = d3d11_test::idleFilterFloats;
+        require(retained > kFixedIdleFloats && retained <= 24 * kNineMiBFloats,
+            "C21: D3D11 idle pool exceeds the recent call peak after context release");
+        {
+            auto scope = device->activate();
+            const auto warmPeak = d3d11_test::filterAllocations;
+            std::vector<FilterBufferPtr> held;
+            for (int i = 0; i < 24; ++i) held.push_back(device->allocate(kNineMiBFloats));
+            require(d3d11_test::filterAllocations == warmPeak, "C21: repeated 24x9 MiB call recreated retained buffers");
+            held.clear();
+        }
+        {
+            FilterExecutionContext renderContext;
+            renderContext.device = std::move(device);
+            releaseIdleFilterBuffers(renderContext);
+            device = std::move(renderContext.device);
+        }
+        require(d3d11_test::idleFilterFloats > 0 && d3d11_test::idleFilterFloats <= kFixedIdleFloats,
+            "C21: D3D11 idle pool exceeds 64 MiB after render-end release");
         {
             auto scope = device->activate();
             const auto warm = d3d11_test::filterAllocations;
@@ -62,7 +81,7 @@ int main() {
             require(output == input, "C21: best-fit buffer prefix upload/readback corrupted data");
             require(d3d11_test::filterAllocations == warm, "C21: best-fit reuse allocated a new buffer");
         }
-        std::cout << "PASS: D3D11 guided reuse, tail overwrite, shared owner and 64 MiB idle budget (WARP)\n";
+        std::cout << "PASS: D3D11 guided reuse, tail overwrite, shared owner, recent-call retention and 64 MiB render-end release (WARP)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

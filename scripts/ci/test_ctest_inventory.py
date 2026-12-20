@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,13 @@ def _make_entry(
 
 class CTestInventoryTests(unittest.TestCase):
     def test_valid_inventory_passes_for_macos_and_windows_ci_labels(self) -> None:
+        gles_shader_real = _make_entry("gles_shader", ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"])
+        gles_shader_real["command"] = ["/usr/bin/python3", "/repo/lutools/tests/check_gles_shader.py"]
+        gles_shader_real["properties"].append({"name": "TIMEOUT", "value": 300.0})
+        gles_shader_placeholder = _make_entry("gles_shader", ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"])
+        gles_shader_placeholder["command"] = [
+            "python.exe", "-c", "import sys; print('SKIP gles_shader: glslangValidator unavailable'); sys.exit(77)"]
+        gles_shader_placeholder["properties"].append({"name": "SKIP_RETURN_CODE", "value": 77})
         mac_data = {
             "tests": [
                 _make_entry("tiff_ifd", ["core", "ci_macos_arm64", "ci_macos_x86_64", "ci_windows"], "tiff_ifd_tests"),
@@ -49,7 +57,7 @@ class CTestInventoryTests(unittest.TestCase):
                 _make_entry("x3f_decoder_contracts", ["x3f", "contracts", "arm64_only", "ci_macos_arm64"]),
                 _make_entry("gpu_photo", ["gpu", "hw_gpu"], "gpu_photo_tests"),
                 _make_entry("raw_input", ["raw", "external_raw", "ci_macos_arm64", "ci_macos_x86_64"], "raw_smoke"),
-                _make_entry("gles_shader", ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"]),
+                gles_shader_real,
             ]
         }
         win_data = {
@@ -59,7 +67,7 @@ class CTestInventoryTests(unittest.TestCase):
                 _make_entry("hdr_display_shader_warp", ["windows", "hdr", "d3d11", "ci_windows"], "hdr_display_tests"),
                 _make_entry("gpu_photo", ["gpu", "hw_gpu"], "gpu_photo_tests"),
                 _make_entry("raw_input", ["raw", "external_raw", "ci_macos_arm64", "ci_macos_x86_64"], "raw_smoke"),
-                _make_entry("gles_shader", ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"]),
+                gles_shader_placeholder,
                 _make_entry("dualdn_directml", ["ai", "directml", "ci_windows"], "dualdn_directml_tests"),
             ]
         }
@@ -290,6 +298,81 @@ class CTestInventoryTests(unittest.TestCase):
         )
         self.assertEqual(cci.validate_ctest_inventory({"tests": [split]}, ci_label="ci_macos_arm64"), [])
 
+    def test_inventory_requires_bounded_timeout_on_d3d11_shader(self) -> None:
+        def d3d11_shader(timeout: float | None) -> dict:
+            entry = _make_entry("d3d11_shader", ["gpu", "d3d11", "ci_windows"], "d3d11_shader_tests")
+            if timeout is not None:
+                entry["properties"].append({"name": "TIMEOUT", "value": timeout})
+            return entry
+
+        self.assertEqual(cci.validate_ctest_inventory({"tests": [d3d11_shader(120.0)]}, ci_label="ci_windows"), [])
+        for timeout in (None, 0.0, 1500.0):
+            errors = cci.validate_ctest_inventory({"tests": [d3d11_shader(timeout)]}, ci_label="ci_windows")
+            self.assertEqual(len(errors), 1, (timeout, errors))
+            self.assertIn("d3d11_shader must set TIMEOUT to at most 120 s", errors[0])
+
+    def test_inventory_requires_bounded_timeout_on_real_glslang_shader_checks(self) -> None:
+        labels = ["gpu", "gles_shader", "ci_macos_arm64", "ci_macos_x86_64"]
+
+        def check(name: str, command: list[str], timeout: float | None = None, skip_code: bool = False) -> list[str]:
+            entry = _make_entry(name, labels)
+            entry["command"] = command
+            if timeout is not None:
+                entry["properties"].append({"name": "TIMEOUT", "value": timeout})
+            if skip_code:
+                entry["properties"].append({"name": "SKIP_RETURN_CODE", "value": 77})
+            return cci.validate_ctest_inventory({"tests": [entry]}, ci_label="ci_macos_arm64")
+
+        python = "/usr/bin/python3"
+        for name, script in (("gles_shader", "check_gles_shader.py"),
+                             ("analog_engine_shader_syntax", "analog_engine_validate_shaders.py")):
+            real = [python, f"/repo/lutools/tests/{script}"]
+            stub = [python, "-c", f"import sys; print('SKIP {name}: glslangValidator unavailable'); sys.exit(77)"]
+            with self.subTest(name=name):
+                self.assertEqual(check(name, real, 300.0), [])
+                for timeout in (None, 0.0, 1500.0):
+                    errors = check(name, real, timeout)
+                    self.assertEqual(len(errors), 1, (timeout, errors))
+                    self.assertIn(f"{name} must set TIMEOUT to at most 300 s", errors[0])
+                self.assertEqual(check(name, stub, skip_code=True), [])
+                self.assertEqual(len(check(name, real, skip_code=True)), 1)
+                self.assertEqual(len(check(name, stub)), 1)
+                for command in (
+                    [python, "-c", f"import runpy; runpy.run_path('/repo/lutools/tests/{script}')"],
+                    [python, "-c", f"import sys; print('SKIP {name}: x'); import runpy; runpy.run_path('{script}')"],
+                    [python, "-c", f"import sys; print('SKIP {name}: glslangValidator unavailable'); sys.exit(0)"],
+                    stub + ["--validator", "glslangValidator"],
+                ):
+                    self.assertEqual(len(check(name, command, skip_code=True)), 1, command)
+
+    def test_standalone_d3d11_shader_layout_carries_the_d3d11_shader_timeout(self) -> None:
+        ceiling = cci.TIMEOUT_CEILINGS["d3d11_shader"]
+
+        def errors(cmake_text: str) -> list[str]:
+            text = re.sub(r"(?m)(^|\s)#[^\n]*", r"\1", cmake_text)
+            if not re.search(r"add_test\s*\(\s*NAME\s+d3d11_shader_layout\b", text):
+                return ["d3d11_shader_layout is not registered"]
+            timeout = None
+            for match in re.finditer(r"set_tests_properties\s*\(([^)]*)\)", text):
+                words = shlex.split(match.group(1))
+                if "d3d11_shader_layout" in words and "PROPERTIES" in words:
+                    properties = words[words.index("PROPERTIES") + 1:]
+                    for key, value in zip(properties[::2], properties[1::2]):
+                        if key == "TIMEOUT":
+                            timeout = float(value)
+            if timeout is None or not 0 < timeout <= ceiling:
+                return [f"d3d11_shader_layout must set TIMEOUT to at most {ceiling:g} s (got {timeout})"]
+            return []
+
+        cmake = (ROOT / "RawLabWindows/tests/native/d3d11/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertEqual(errors(cmake), [])
+        dropped = re.sub(r"(?m)^set_tests_properties\(d3d11_shader_layout\b[^\n]*\n", "", cmake)
+        self.assertNotEqual(dropped, cmake)
+        self.assertEqual(len(errors(dropped)), 1)
+        raised = re.sub(r"(set_tests_properties\(d3d11_shader_layout\b[^)]*TIMEOUT )\S+", r"\g<1>1500", cmake)
+        self.assertNotEqual(raised, cmake)
+        self.assertEqual(len(errors(raised)), 1)
+
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "cmake and ctest are required")
     def test_rawlab_add_test_environment_guard_and_lutools_invocations(self) -> None:
         rawlab_add_test_cmake = (ROOT / "lutools/cmake/rawlab_add_test.cmake").as_posix()
@@ -310,7 +393,6 @@ endif()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            # 1. Packed ENVIRONMENT must fail CMake configure closed.
             bad_src = root / "bad"
             bad_src.mkdir()
             (bad_src / "CMakeLists.txt").write_text(
@@ -327,7 +409,6 @@ endif()
             self.assertNotEqual(bad_res.returncode, 0)
             self.assertIn("pass each ENVIRONMENT entry as a separate argument", " ".join(bad_res.stderr.split()))
 
-            # 2. Split ENVIRONMENT works end-to-end AND every ENVIRONMENT call in lutools/CMakeLists.txt is valid.
             good_src = root / "good"
             good_src.mkdir()
             (good_src / "edit_pixel_golden_tests.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
@@ -339,7 +420,13 @@ endif()
                 encoding="utf-8",
             )
 
-            cmakelists_text = (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8")
+            cmakelists_text = "\n".join(
+                p.read_text(encoding="utf-8")
+                for p in [
+                    ROOT / "lutools/CMakeLists.txt",
+                    *sorted((ROOT / "lutools/tests").rglob("CMakeLists.txt")),
+                ]
+            )
             env_calls: list[str] = []
             for match in re.finditer(r"rawlab_add_test\(", cmakelists_text):
                 start = match.start()
@@ -362,7 +449,6 @@ endif()
                             if depth == 0:
                                 block = cmakelists_text[start : i + 1]
                                 if re.search(r"\bENVIRONMENT\b", block):
-                                    # Rewrite only target/COMMAND dependencies so every real ENVIRONMENT arg list executes here.
                                     rewritten = block
                                     rewritten = re.sub(r"\bSOURCES\s+\S+", "", rewritten)
                                     rewritten = re.sub(r"\bLIBRARIES\s+[^\n]+", "", rewritten)
@@ -446,7 +532,6 @@ endif()
             [],
         )
 
-        # Windows keeps ci_windows selection for all three tests unchanged.
         win_entries = [
             _make_entry("ai_session_memory", ["ai", "ci_macos_arm64", "ci_macos_x86_64", "ci_windows"], "ai_session_memory_tests"),
             _make_entry("dualdn_native", ["ai", "ci_macos_arm64", "ci_macos_x86_64", "ci_windows"], "dualdn_native_tests"),
@@ -462,7 +547,6 @@ endif()
             [],
         )
 
-        # Re-adding ci_macos_arm64 or ci_macos_x86_64 to any of the three must fail closed.
         for name in ("ai_session_memory", "dualdn_native", "dualdn_api"):
             for label in ("ci_macos_arm64", "ci_macos_x86_64"):
                 with self.subTest(name=name, label=label):
@@ -470,7 +554,6 @@ endif()
                     errors = cci.validate_ctest_inventory(bad, ci_label=label)
                     self.assertTrue(any(name in e and label in e for e in errors), errors)
 
-        # On macOS full (ai_enabled + ai_package_present), omitting or renaming any of the three must fail closed.
         renamed_entries = [
             _make_entry("tiff_ifd", ["core", "ci_macos_arm64"], "tiff_ifd_tests"),
             _make_entry("ai_session_memory", ["ai", "hw_gpu"], "ai_session_memory_tests"),
@@ -486,7 +569,6 @@ endif()
         self.assertTrue(any("dualdn_native" in e and "missing" in e for e in missing_errors), missing_errors)
         self.assertTrue(any("dualdn_api" in e and "missing" in e for e in missing_errors), missing_errors)
 
-        # CLI output must distinguish "registered and excluded" from "absent" and emit log + step summary dynamically.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             json_path = root / "ctest.json"
@@ -522,7 +604,6 @@ endif()
                 self.assertIn("RawLabMac/tests/dualdn-api-package.sh", content, label_name)
                 self.assertNotRegex(content, r"(?m)^SKIP\b", label_name)
 
-            # Sandbox Experiment 1: AI OFF build-dir with --ai-enabled --ai-package-enabled must fail and write no notice.
             ai_off_dir = root / "ai-off-build"
             ai_off_dir.mkdir()
             (ai_off_dir / "CMakeCache.txt").write_text(
@@ -560,7 +641,6 @@ endif()
             self.assertIn("SONY2FUJI_ENABLE_AI_DENOISE", ai_off_res.stderr)
             self.assertFalse(ai_off_notice.exists(), "failed check must not write exclusion notice")
 
-            # Sandbox Experiment 2: two of the three renamed with --ai-enabled --ai-package-enabled must fail.
             renamed_json = root / "renamed.json"
             renamed_json.write_text(json.dumps({"tests": renamed_entries}), encoding="utf-8")
             renamed_notice = root / "renamed-notice.log"
@@ -652,7 +732,6 @@ include("{ai_cmake}")
                         parsed[name] = set(filter(None, raw_labels.split(",")))
                 return parsed
 
-            # 1. macOS arm64 full (APPLE=ON, AI=ON, real package): the three carry hw_gpu and no ci_macos_*.
             mac_full = eval_cmake({
                 "SIM_APPLE": "ON",
                 "SIM_WIN32": "OFF",
@@ -680,7 +759,6 @@ include("{ai_cmake}")
             mac_entries = [_make_entry(n, sorted(lbls)) for n, lbls in mac_full.items()]
             self.assertEqual(cci.validate_ctest_inventory({"tests": mac_entries}, ci_label="ci_macos_arm64"), [])
 
-            # 2. Windows full (WIN32=ON, APPLE=OFF, AI=ON, real package): unchanged ci_windows selection.
             win_full = eval_cmake({
                 "SIM_APPLE": "OFF",
                 "SIM_WIN32": "ON",
@@ -698,7 +776,6 @@ include("{ai_cmake}")
             win_entries = [_make_entry(n, sorted(lbls)) for n, lbls in win_full.items()]
             self.assertEqual(cci.validate_ctest_inventory({"tests": win_entries}, ci_label="ci_windows"), [])
 
-            # 3. macOS AI=OFF (native / models ctest row): dualdn_api_disabled stays selected on ci_macos_arm64.
             mac_no_ai = eval_cmake({
                 "SIM_APPLE": "ON",
                 "SIM_WIN32": "OFF",

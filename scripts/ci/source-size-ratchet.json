@@ -1,0 +1,627 @@
+{
+  "schema_version": 1,
+  "max_file_lines": 800,
+  "max_function_lines": 150,
+  "shrink_step_file_lines": 100,
+  "shrink_step_function_lines": 50,
+  "oversized_files": {
+    "RawLab/Packages/RawLabCameraSSH/Sources/RawLabCameraSSH/RawLabSSHTunnel.swift": 856,
+    "RawLab/RawLab/Core/Camera/CameraOriginalStore.swift": 1063,
+    "RawLab/RawLab/Core/Camera/CameraProtocol.swift": 814,
+    "RawLab/RawLab/Core/Camera/CameraWorkspaceBackend.swift": 1397,
+    "RawLab/RawLab/Core/Camera/SonyCameraSession.swift": 941,
+    "RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Helpers.swift": 940,
+    "RawLab/RawLab/Core/ViewModel/RawEditorViewModel+Rendering.swift": 829,
+    "RawLab/RawLab/Core/ViewModel/RawEditorViewModel.swift": 883,
+    "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift": 1543,
+    "RawLab/RawLab/UI/Editor/ContentView+Helpers.swift": 845,
+    "RawLab/RawLab/UI/Editor/ContentView+Panels.swift": 1110,
+    "RawLab/RawLab/UI/Editor/ContentView.swift": 1207,
+    "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift": 1080,
+    "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": 1239,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/about/SettingsDialog.kt": 863,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentFieldSpec.kt": 909,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/BatchExportModel.kt": 849,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportScreen.kt": 916,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/protocol/SonyTetherSession.java": 1124,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/diagnostics/DiagnosticCenter.kt": 1212,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/EditorViewModel.kt": 1180,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/canvas/PhotoCanvas.kt": 1190,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/LocalMasksControls.kt": 1013,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/render/EditorRenderer.kt": 1727,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentDock.kt": 954,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/EditorScreen.kt": 1569,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/NativeProcessor.kt": 1573,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/ParamsBinaryTlv.kt": 1427,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/format/ExifLensSerial.kt": 883,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/LocalMaskSpotHealModels.kt": 970,
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/ui/AppIcons.kt": 2602,
+    "RawLabMac/Sources/Agent/AgentProtocolModels.swift": 1379,
+    "RawLabMac/Sources/Agent/EditorModel+Agent.swift": 899,
+    "RawLabMac/Sources/Controls/LocalMaskInspector.swift": 1373,
+    "RawLabMac/Sources/Controls/MaskCanvasOverlay.swift": 873,
+    "RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift": 903,
+    "RawLabMac/Sources/Editor/View/AdjustmentDock.swift": 1018,
+    "RawLabMac/Sources/Editor/View/EditorView.swift": 870,
+    "RawLabMac/Sources/Export/BatchExportModel.swift": 1002,
+    "RawLabMac/Sources/Library/FileLibrary.swift": 832,
+    "RawLabMac/Sources/Library/MacEditedPhotoPreviews.swift": 1317,
+    "RawLabMac/Sources/Rendering/Engine+RenderPlan.swift": 884,
+    "RawLabWindows/Core/AIModelPackageStore.cs": 878,
+    "RawLabWindows/Core/AdjustmentPayload.cs": 847,
+    "RawLabWindows/Core/Adjustments.cs": 866,
+    "RawLabWindows/Core/BatchExport.cs": 1596,
+    "RawLabWindows/Core/DiagnosticSessionStore.cs": 1302,
+    "RawLabWindows/Core/EditorPersistenceCoordinator.cs": 824,
+    "RawLabWindows/Core/LocalMaskModels.cs": 1040,
+    "RawLabWindows/Core/Native.cs": 2084,
+    "RawLabWindows/Core/ParamsBinaryTlv.cs": 1920,
+    "RawLabWindows/Core/Updates/DesktopUpdateController.cs": 842,
+    "RawLabWindows/MainWindow/Controllers/CanvasInteractionController.cs": 1121,
+    "RawLabWindows/MainWindow/Controllers/EditorDocumentController.cs": 817,
+    "RawLabWindows/MainWindow/Controllers/InspectorToolController.cs": 902,
+    "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.cs": 1355,
+    "RawLabWindows/MainWindow/Controllers/ToolPaletteBuilder.cs": 1347,
+    "RawLabWindows/MainWindow/InteractionExport.cs": 915,
+    "RawLabWindows/MainWindow/Tools.cs": 1581,
+    "Shared/RawLabKit/AIModelPackageStore.swift": 1564,
+    "Shared/RawLabKit/Adjustments.swift": 1017,
+    "Shared/RawLabKit/BatchExport.swift": 1586,
+    "Shared/RawLabKit/CanonicalEditRecipe.swift": 1431,
+    "Shared/RawLabKit/DiagnosticCenter.swift": 1228,
+    "Shared/RawLabKit/LocalMaskModels.swift": 1164,
+    "Shared/RawLabNative/ScopesBridge.swift": 847,
+    "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift": 1770,
+    "lutools/include/sony2fuji/ffi/sony2fuji_c.h": 3456,
+    "lutools/include/sony2fuji/ffi/sony2fuji_hdr.h": 878,
+    "lutools/src/analog/analog_engine.h": 947,
+    "lutools/src/analog/analog_provider.cpp": 1121,
+    "lutools/src/analog/cpu/film_cpu.cpp": 917,
+    "lutools/src/analog/gpu/d3d11_analog.cpp": 1446,
+    "lutools/src/analog/gpu/d3d11_analog_shaders.h": 1088,
+    "lutools/src/analog/gpu/gles_analog.cpp": 1428,
+    "lutools/src/analog/gpu/gles_analog_shaders.h": 1101,
+    "lutools/src/analog/gpu/metal_analog.mm": 1378,
+    "lutools/src/analog/gpu/metal_analog_shaders.h": 1126,
+    "lutools/src/backends/cpu_hwy/hdr_hwy.cpp": 906,
+    "lutools/src/backends/gpu/common/hdr_gpu_shader_common.h": 835,
+    "lutools/src/backends/gpu/common/photo_local_masks_shader.h": 1191,
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h": 2579,
+    "lutools/src/backends/gpu/gles/gles_photo_shader.h": 2931,
+    "lutools/src/backends/gpu/metal/photo_metal_shaders.h": 2711,
+    "lutools/src/codecs/hdr/hdr_image_apple.mm": 1858,
+    "lutools/src/codecs/hdr/hdr_jpeg.cpp": 1450,
+    "lutools/src/codecs/raster/display_image_windows.cpp": 1451,
+    "lutools/src/codecs/raster/tiff_metadata.cpp": 1570,
+    "lutools/src/codecs/raster/tiff_raster_decoder.h": 839,
+    "lutools/src/codecs/raster/xmp_import.cpp": 2486,
+    "lutools/src/domain/color/camera_input_profile.cpp": 1244,
+    "lutools/src/domain/color/scopes.cpp": 928,
+    "lutools/src/domain/effects/photo_atmosphere.cpp": 852,
+    "lutools/src/domain/effects/photo_local_masks.cpp": 1644,
+    "lutools/src/domain/effects/photo_spot_heal.cpp": 900,
+    "lutools/src/domain/geometry/raw_focus_point.cpp": 1404,
+    "lutools/src/domain/recipe/edit_recipe_json.cpp": 1856,
+    "lutools/src/domain/recipe/params_binary_tlv.cpp": 2185,
+    "lutools/src/domain/store/batch_journal.cpp": 1142,
+    "lutools/src/domain/store/diagnostics.cpp": 999,
+    "lutools/src/domain/store/edit_store_legacy_canon.cpp": 1501,
+    "lutools/src/domain/store/edit_store_strict_json.cpp": 1447,
+    "lutools/src/domain/store/gui_store_validation.cpp": 971,
+    "lutools/src/ffi/domain_c.cpp": 1175,
+    "lutools/src/ffi/edit_recipe.cpp": 1643,
+    "lutools/src/ffi/session_render_ffi.cpp": 1206,
+    "lutools/src/ffi/sony_ptpip_c.cpp": 1080,
+    "lutools/src/pipeline/hdr/hdr_pipeline.cpp": 1587,
+    "lutools/src/pipeline/hdr/hdr_rendering.cpp": 1127,
+    "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": 1048,
+    "lutools/src/pipeline/sdr/pipeline_probes.cpp": 1328,
+    "lutools/src/pipeline/sdr/pipeline_render.cpp": 955,
+    "lutools/src/pipeline/sdr/pipeline_roi.cpp": 974,
+    "lutools/src/pipeline/sdr/wavelet_denoise.cpp": 1449,
+    "lutools/src/pipeline/tether/sony_ptpip.cpp": 1673,
+    "lutools/src/pipeline/tether/sony_ptpip_session.cpp": 1637,
+    "lutools/src/platform/utf8_nfc.h": 1017,
+    "lutools/tools/abi-layout/generate_abi_layout.cpp": 1668,
+    "scripts/assets/package_ai_models.py": 940,
+    "scripts/specs/generate.py": 1539,
+    "tools/film-data/film_data/bitmap.py": 1343,
+    "tools/film-data/film_data/calibration_tables.py": 2061,
+    "tools/film-data/film_data/digitize.py": 941,
+    "tools/film-data/film_data/pack_v4.py": 849,
+    "tools/film-data/film_data/spectral_model.py": 1370,
+    "tools/mcp/src/rawlab_mcp/adapter.py": 1177,
+    "tools/mcp/src/rawlab_mcp/darkroom_agent.py": 914
+  },
+  "oversized_functions": {
+    "RawLab/RawLab/Core/Batch/Execution/BatchExport.swift": {
+      "run": 191
+    },
+    "RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+HDRExport.swift": {
+      "exportHDR": 160
+    },
+    "RawLab/RawLab/Core/ViewModel/IO/RawEditorViewModel+IO.swift": {
+      "importImage": 401
+    },
+    "RawLab/RawLab/Core/ViewModel/IO/RawEditorViewModel+PersistenceAndExport.swift": {
+      "exportPhoto": 241
+    },
+    "RawLab/RawLab/Core/ViewModel/RawEditorViewModel+Rendering.swift": {
+      "updatePreview": 414
+    },
+    "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift": {
+      "renderSDRDetailTile": 155,
+      "ensureDetailWorkerRunning": 598,
+      "scheduleDetailRender": 162
+    },
+    "RawLab/RawLab/UI/Camera/IOSCameraController.swift": {
+      "accept": 163
+    },
+    "RawLab/RawLab/UI/Editor/ContentView.swift": {
+      "applyEditorPresentation": 159
+    },
+    "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": {
+      "componentDetailControls": 340
+    },
+    "RawLabAndroid/app/src/main/cpp/jni_sdr_display.cpp": {
+      "Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer": 176
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/MainActivity.kt": {
+      "RawLabApp": 559
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/about/SettingsDialog.kt": {
+      "PrivacyAndDiagnosticsSection": 160
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentTransfer.kt": {
+      "prepareChecked": 158
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/album/AlbumScreen.kt": {
+      "AlbumScreen": 209
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/BatchRunner.kt": {
+      "run": 304
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/ui/BatchExportScreen.kt": {
+      "BatchConfirmContent": 158
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/ui/BatchSelectionScreen.kt": {
+      "CollectionExportSheet": 164
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraConnectionPanel.kt": {
+      "CameraConnectionPanel": 176
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportQueue.kt": {
+      "receiveCameraJob": 217
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportScreen.kt": {
+      "CameraImportScreen": 406
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraQrScannerDialog.kt": {
+      "CameraQrScannerDialog": 266
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraTetherController.kt": {
+      "start": 184
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/canvas/MaskCanvasOverlay.kt": {
+      "MaskSpotCanvasOverlay": 155
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/canvas/PhotoCanvas.kt": {
+      "PhotoCanvas": 713
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/LocalMasksControls.kt": {
+      "LocalMasksControls": 847
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/PointColorControls.kt": {
+      "PointColorControls": 153
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/SpotHealControls.kt": {
+      "SpotHealControls": 229
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/controls/ToneCurveControls.kt": {
+      "ToneCurveControls": 274,
+      "CurveCanvas": 180
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/panels/AnalogDarkroomControls.kt": {
+      "AnalogDarkroomControls": 519
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/panels/AnalogNegativeScanControls.kt": {
+      "AnalogNegativeScanControls": 158
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentDock.kt": {
+      "AdjustmentDock": 629
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/AdjustmentPresetSheet.kt": {
+      "AdjustmentPresetSheet": 221
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/EditorPanels.kt": {
+      "EditorCanvas": 198
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/EditorScreen.kt": {
+      "EditorScreen": 1177,
+      "CameraInputProfileProcessingSection": 155
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/InspectionOverlayControls.kt": {
+      "InspectionSamplingHud": 383
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/LUTCompatibilityDialog.kt": {
+      "LUTCompatibilityDialog": 165
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/SnapshotSheet.kt": {
+      "SnapshotSheet": 260
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/XmpImportDialogs.kt": {
+      "XmpEnhancedProfileDialog": 187,
+      "XmpPresetImportDialog": 291
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/CanonicalEditRecipe.kt": {
+      "encodeSdrCore": 336
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/ParamsBinaryTlv.kt": {
+      "fromSdr": 284,
+      "fromHdr": 200
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/CanonicalStateCodec.kt": {
+      "decodeStateJson": 157
+    },
+    "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/LocalMaskSpotHealModels.kt": {
+      "decodeLocalMasksJson": 167
+    },
+    "RawLabMac/Sources/Agent/AgentProtocolModels.swift": {
+      "applyChanges": 271
+    },
+    "RawLabMac/Sources/Agent/DarkroomAgentOrchestrator.swift": {
+      "run": 192
+    },
+    "RawLabMac/Sources/Agent/EditorModel+Agent.swift": {
+      "applyAgentMutation": 162,
+      "handleAgentRpc": 170
+    },
+    "RawLabMac/Sources/Controls/AnalogDarkroomControls+Film.swift": {
+      "filmCard": 275
+    },
+    "RawLabMac/Sources/Controls/AnalogDarkroomControls+FilmAdvanced.swift": {
+      "filmAdvancedDrawer": 222
+    },
+    "RawLabMac/Sources/Controls/LocalMaskInspector.swift": {
+      "componentParametersSection": 549,
+      "localAdjustmentsSection": 233
+    },
+    "RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift": {
+      "launchNextRender": 174
+    },
+    "RawLabMac/Sources/Export/BatchExportModel.swift": {
+      "start": 167
+    },
+    "RawLabMac/Sources/Rendering/Engine.swift": {
+      "render": 267
+    },
+    "RawLabWindows/Agent/AgentV25ParameterMapper.Apply.cs": {
+      "ApplyScalarField": 170
+    },
+    "RawLabWindows/Agent/DarkroomAgentOrchestrator.cs": {
+      "RunAsync": 198
+    },
+    "RawLabWindows/Agent/DarkroomAssistantPanel.cs": {
+      "DarkroomAssistantPanel": 270
+    },
+    "RawLabWindows/Core/BatchExport.cs": {
+      "RunCore": 332
+    },
+    "RawLabWindows/Core/CanonicalEditRecipe.cs": {
+      "EncodeCore": 296
+    },
+    "RawLabWindows/Core/EditPersistence.NativeStore.cs": {
+      "BuildWindowsSavedEditJsonFromNativeRow": 203
+    },
+    "RawLabWindows/Core/HDRSettings.cs": {
+      "ToCanonicalEditStateJson": 174
+    },
+    "RawLabWindows/Core/HDRSourceCache.cs": {
+      "Acquire": 168
+    },
+    "RawLabWindows/Core/InspectorExpansionPolicy.cs": {
+      "SetMode": 165
+    },
+    "RawLabWindows/Core/ParamsBinaryTlv.cs": {
+      "FromSdr": 242,
+      "EncodeIncrementalPatch": 156
+    },
+    "RawLabWindows/Core/ScopesNative.cs": {
+      "ComputeScopes": 220
+    },
+    "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.cs": {
+      "Pump": 324
+    },
+    "RawLabWindows/MainWindow/Controllers/ToolPaletteBuilder.cs": {
+      "BuildTools": 201,
+      "RefreshWorkspaceNavigation": 371
+    },
+    "RawLabWindows/MainWindow/InteractionExport.cs": {
+      "KeyPressed": 170
+    },
+    "RawLabWindows/MainWindow/MainWindow.HDR.cs": {
+      "HDRCameraClicked": 175
+    },
+    "RawLabWindows/MainWindow/MainWindow.Inspection.cs": {
+      "RefreshInspection": 221
+    },
+    "RawLabWindows/MainWindow/Tools.cs": {
+      "RefreshControls": 528
+    },
+    "Shared/RawLabKit/BatchExport.swift": {
+      "run": 329,
+      "runSnapshots": 338
+    },
+    "Shared/RawLabKit/CanonicalEditRecipe.swift": {
+      "encodeSDRSessionState": 184
+    },
+    "Shared/RawLabNative/ScopesBridge.swift": {
+      "computeScopes": 185
+    },
+    "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift": {
+      "sdr": 294,
+      "hdr": 157,
+      "encodeFullSnapshot": 180,
+      "encodePatch": 251
+    },
+    "lutools/cmake/build-lens-dependencies.py": {
+      "main": 172
+    },
+    "lutools/src/analog/analog_provider.cpp": {
+      "buildNegativeScanKernelParams": 293
+    },
+    "lutools/src/analog/cpu/film_cpu.cpp": {
+      "runFilmCpuImpl": 343
+    },
+    "lutools/src/analog/gpu/d3d11_analog.cpp": {
+      "runDiffusionD3d11Impl": 171,
+      "runFilmD3d11Impl": 498
+    },
+    "lutools/src/analog/gpu/gles_analog.cpp": {
+      "compileAndInitOnCurrentContext": 157,
+      "runDiffusionGlesImpl": 190,
+      "runFilmGlesImpl": 417
+    },
+    "lutools/src/analog/gpu/metal_analog.mm": {
+      "runDiffusionMetalImpl": 185,
+      "runFilmMetalImpl": 498
+    },
+    "lutools/src/backends/ai/ai_session.cpp": {
+      "prepare": 227
+    },
+    "lutools/src/backends/ai/dualdn_runtime.cpp": {
+      "denoiseRaw": 173,
+      "denoiseRgb": 232
+    },
+    "lutools/src/backends/cpu_hwy/lut_hwy.cpp": {
+      "applyLutTrilinearImpl": 176,
+      "applyLutTetrahedralImpl": 178
+    },
+    "lutools/src/backends/gpu/common/hdr_gpu_shader_common.h": {
+      "hdrCommonMathShaderBody": 605,
+      "hdrCommonSpatialShaderBody": 220
+    },
+    "lutools/src/backends/gpu/common/photo_color_science_shader.h": {
+      "colorScienceShader": 376
+    },
+    "lutools/src/backends/gpu/common/photo_gamut_shader.h": {
+      "photoGamutShader": 302
+    },
+    "lutools/src/backends/gpu/common/photo_local_masks_shader.h": {
+      "packLocalMasksGpuDescriptor": 317,
+      "photoLocalMasksShaderBody": 645
+    },
+    "lutools/src/backends/gpu/common/photo_spatial_shader.h": {
+      "photoSpatialShaderBody": 312
+    },
+    "lutools/src/backends/gpu/common/photo_spot_heal_shader.h": {
+      "packSpotHealGpuDescriptor": 166,
+      "spotHealShaderBody": 336
+    },
+    "lutools/src/backends/gpu/d3d11/d3d11_eaw_shader.h": {
+      "d3d11EawShaderSource": 411
+    },
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h": {
+      "d3d11HdrShaderSource": 419
+    },
+    "lutools/src/backends/gpu/gles/gles_eaw_shader.h": {
+      "glesEawShaderSource": 429
+    },
+    "lutools/src/backends/gpu/metal/metal_hdr_shader.h": {
+      "metalHdrShaderSource": 508
+    },
+    "lutools/src/backends/gpu/metal/photo_metal_shaders.h": {
+      "photoCoreMetalShaderSource": 974,
+      "photoSpatialMetalShaderSource": 1718
+    },
+    "lutools/src/base/cpu_executor.cpp": {
+      "executeWithChunkStealing": 174
+    },
+    "lutools/src/base/pinned_source_file.cpp": {
+      "pinAndStream": 320
+    },
+    "lutools/src/cli/ipc_takeover_client.h": {
+      "sendNdjsonRequest": 151
+    },
+    "lutools/src/cli/main.cpp": {
+      "parseArguments": 157
+    },
+    "lutools/src/codecs/hdr/hdr_heif.cpp": {
+      "openHEIFRows": 206
+    },
+    "lutools/src/codecs/hdr/hdr_image_apple.mm": {
+      "decodeAppleProRAWRegion": 162
+    },
+    "lutools/src/codecs/hdr/hdr_jpeg.cpp": {
+      "validateDualMetadata": 165,
+      "openJPEGRows": 230
+    },
+    "lutools/src/codecs/raster/display_image.cpp": {
+      "loadDisplayImageApple": 205
+    },
+    "lutools/src/codecs/raster/display_image_windows.cpp": {
+      "prepareImage": 165
+    },
+    "lutools/src/codecs/raster/image_encoder.cpp": {
+      "savePNG": 153
+    },
+    "lutools/src/codecs/raster/tiff_encoder.cpp": {
+      "writeTiff16Impl": 276
+    },
+    "lutools/src/codecs/raster/tiff_metadata.cpp": {
+      "parseExifDirectory": 214,
+      "parseIsoBmffMetadata": 179
+    },
+    "lutools/src/codecs/raster/tiff_raster_decoder.h": {
+      "inspectTiff": 264,
+      "decodeTiffThumbnail8": 161
+    },
+    "lutools/src/codecs/raster/xmp_import.cpp": {
+      "runImportPipeline": 892
+    },
+    "lutools/src/codecs/raw/rendered_dng.cpp": {
+      "saveRenderedDNGRows": 248
+    },
+    "lutools/src/domain/color/dcp_compiler.cpp": {
+      "compileImpl": 157
+    },
+    "lutools/src/domain/color/lut_parser.cpp": {
+      "loadFromData": 207
+    },
+    "lutools/src/domain/color/scopes.cpp": {
+      "computeScopesBuffer": 374,
+      "renderScopeTrace": 176
+    },
+    "lutools/src/domain/effects/photo_atmosphere.cpp": {
+      "applyTexture": 186
+    },
+    "lutools/src/domain/effects/photo_local_masks.cpp": {
+      "evalComponentWeightCpu": 208,
+      "applyLocalMasks": 338
+    },
+    "lutools/src/domain/effects/photo_sharpen_v2.cpp": {
+      "applySharpenV2": 223
+    },
+    "lutools/src/domain/effects/photo_spot_heal.cpp": {
+      "resolveSpotHealSources": 176,
+      "applySpotHeal": 198
+    },
+    "lutools/src/domain/geometry/raw_focus_point.cpp": {
+      "projectFocusPoint": 180
+    },
+    "lutools/src/domain/recipe/bsh_diagnostics.cpp": {
+      "diagnosePixelBuffer": 308
+    },
+    "lutools/src/domain/recipe/edit_recipe_json.cpp": {
+      "readCommonEdits": 194,
+      "readLocalMasks": 228,
+      "readCameraDevelopment": 152,
+      "parseHdrState": 232,
+      "parseSdrState": 529
+    },
+    "lutools/src/domain/recipe/params_binary_tlv.cpp": {
+      "encodeFullSnapshot": 243,
+      "decodeEditStateBinaryFrame": 1220
+    },
+    "lutools/src/domain/store/edit_store_gui_bridge.cpp": {
+      "savePresetWithJsonBridge": 174,
+      "syncEditWithJsonBridge": 265
+    },
+    "lutools/src/domain/store/edit_store_legacy_canon.cpp": {
+      "canonicalizeAppleState": 166,
+      "canonicalizeWindowsRecord": 237,
+      "canonicalizeAndroidPropertiesRecord": 371,
+      "buildWindowsFallbackRecordFromCanonical": 215
+    },
+    "lutools/src/domain/store/edit_store_strict_json.cpp": {
+      "parseValue": 158,
+      "validateFilmEmulsionObject": 177,
+      "validateTransferValues": 351
+    },
+    "lutools/src/domain/store/gui_store_macos.cpp": {
+      "buildMacEditState": 209,
+      "buildMacBridgeUpdate": 245
+    },
+    "lutools/src/domain/store/gui_store_validation.cpp": {
+      "parseAndValidateAdjustments": 715
+    },
+    "lutools/src/domain/store/gui_store_windows.cpp": {
+      "buildWindowsBridgeUpdate": 380
+    },
+    "lutools/src/ffi/edit_recipe.cpp": {
+      "fromCoreEditState": 172,
+      "serializeEditRecipe": 418
+    },
+    "lutools/src/pipeline/hdr/hdr_detail.cpp": {
+      "renderHDRDetailRange": 156
+    },
+    "lutools/src/pipeline/hdr/hdr_pipeline.cpp": {
+      "decodeCameraRawInternal": 203
+    },
+    "lutools/src/pipeline/hdr/hdr_stream.cpp": {
+      "encodeStream": 173
+    },
+    "lutools/src/pipeline/sdr/photo_pipeline_look.cpp": {
+      "applyPhotoLook": 169
+    },
+    "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": {
+      "applyFusedSpatialTail": 530
+    },
+    "lutools/src/pipeline/sdr/photo_pipeline_stages.cpp": {
+      "runCpuStageChain": 410
+    },
+    "lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp": {
+      "dispatchGpuOrCpuStages": 297
+    },
+    "lutools/src/pipeline/sdr/pipeline_probes.cpp": {
+      "sampleWbProbe": 199,
+      "renderMaskOverlayWithOptions": 789
+    },
+    "lutools/src/pipeline/sdr/pipeline_query.cpp": {
+      "supportsFastFullResGpu": 260
+    },
+    "lutools/src/pipeline/sdr/pipeline_raw.cpp": {
+      "loadRawImage": 322
+    },
+    "lutools/src/pipeline/sdr/pipeline_render.cpp": {
+      "preflightAndResolveSource": 193,
+      "prepareWorkingPixelsAndFieldCaches": 513
+    },
+    "lutools/src/pipeline/sdr/pipeline_roi.cpp": {
+      "processPreviewRoi": 890
+    },
+    "lutools/src/pipeline/sdr/pipeline_state.cpp": {
+      "applyEditStateBinary": 163
+    },
+    "lutools/src/pipeline/sdr/wavelet_denoise.cpp": {
+      "applyWaveletDenoise": 230,
+      "prepareWaveletRoiAnalysis": 488
+    },
+    "lutools/src/pipeline/tether/sony_ptpip_session.cpp": {
+      "computeIncrementalScan": 156,
+      "advanceAfterOpSuccess": 310
+    },
+    "lutools/tools/abi-layout/generate_abi_layout.cpp": {
+      "main": 1609
+    },
+    "lutools/tools/dualdn/export_optimized.py": {
+      "export_v2_package": 179
+    },
+    "scripts/specs/generate.py": {
+      "_render_swift": 334,
+      "_render_kotlin": 255,
+      "_render_csharp": 342
+    },
+    "tools/film-data/film_data/bitmap.py": {
+      "_suppress_grid_ink": 161,
+      "_step_track_col": 195,
+      "digitize_bitmap_chart": 245
+    },
+    "tools/film-data/film_data/pack_v4.py": {
+      "bake_film_pack": 411
+    },
+    "tools/mcp/src/rawlab_mcp/darkroom_agent.py": {
+      "run": 197
+    }
+  }
+}

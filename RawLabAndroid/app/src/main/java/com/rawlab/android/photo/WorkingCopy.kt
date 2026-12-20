@@ -14,8 +14,6 @@ internal class WorkingCopyTooLarge : IOException()
 internal class WorkingCopyStorageFull : IOException()
 
 object WorkingCopy {
-    // 分块循环里的余量抽查间隔：statvfs 在入口查一次，之后每写入 8MB 抽查一次；
-    // 真正写满由 output.write 抛 ENOSPC 异常兜底，不再每 64KB 分块 statvfs 一次。
     private const val SPACE_CHECK_BYTES = 8L * 1024 * 1024
     private val activeCopyPaths = ConcurrentHashMap<Path, AtomicInteger>()
     private val activeCopyDirectories = ConcurrentHashMap<Path, AtomicInteger>()
@@ -23,7 +21,6 @@ object WorkingCopy {
     internal fun activePaths(): Set<Path> = activeCopyPaths.keys.toSet()
     internal fun activeDirectories(): Set<Path> = activeCopyDirectories.keys.toSet()
 
-    // Check directory creation lease BEFORE file path lease so createTempFile -> retainPath(file) -> releasePath(dir) has zero unguarded gap.
     internal fun isActive(canonicalFile: Path, canonicalParentDir: Path): Boolean =
         activeCopyDirectories.containsKey(canonicalParentDir) || activeCopyPaths.containsKey(canonicalFile)
 
@@ -174,7 +171,6 @@ object WorkingCopy {
                 if (total > maxBytes) throw WorkingCopyTooLarge()
                 if (total >= nextSpaceCheck) {
                     nextSpaceCheck += SPACE_CHECK_BYTES
-                    // 已知期望尺寸时按剩余额度抽查；否则只保证当前块写得下。
                     val required = if (expectedBytes >= 0) maxOf(written, expectedBytes - total) else written
                     if (spaceDirectory.usableSpace < required) throw WorkingCopyStorageFull()
                 }

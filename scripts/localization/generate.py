@@ -12,7 +12,6 @@ from formats import android_quote, apple_quote
 NOTICE = "由 scripts/localization/generate.py 生成，勿手改"
 
 
-# ---- 原生序列化 ----
 
 def apple_text(values):
     lines = [f"/* {NOTICE} */"]
@@ -23,7 +22,6 @@ def apple_text(values):
 def android_text(values, entries):
     lines = ['<?xml version="1.0" encoding="utf-8"?>', f"<!-- {NOTICE} -->", "<resources>"]
     for key, value in sorted(values.items()):
-        # 是否接收参数由来源契约决定，不能把文案中的 100% 猜成格式占位符。
         literal_percent = ' formatted="false"' if "%" in value and not entries[key]["formats"] else ""
         lines.append(f'    <string name="{key}"{literal_percent}>{android_quote(value)}</string>')
     return "\n".join(lines + ["</resources>", ""])
@@ -52,7 +50,6 @@ def generate_language(shared, platform, client, language):
     return {output_path(client, language): text}
 
 
-# ---- 全量文件与游离资源检查 ----
 
 def catalog_files(root):
     paths = set()

@@ -174,8 +174,6 @@ public static class AdjustmentFields
         "effects.grain.tone_curve", "effects.grain.format_preset",
         "looks.optical_diffusion", "looks.film_emulsion"
     ];
-    // Keep the legacy catalog/index contract stable; HDR-only fields are
-    // addressable through HDRSupported but are not legacy "common" fields.
     public static readonly IReadOnlyList<AdjustmentField> All = Array.AsReadOnly(
         Enum.GetValues<AdjustmentField>().Where(field => !field.IsHDROnly()).ToArray());
     public static AdjustmentFieldDefinition Spec(this AdjustmentField field) => AdjustmentFieldSpec.RequireById(field.ID());
@@ -193,7 +191,6 @@ public static class AdjustmentFields
     public static bool IsHDRRendition(this AdjustmentField field) => field.Spec().Protocol.IsHdrRendition;
     public static bool IsHDROnly(this AdjustmentField field) => field.Spec().Protocol.IsHdrOnly;
     public static readonly IReadOnlySet<AdjustmentField> Common = All.Where(f => f.Group() != "geometry").ToHashSet();
-    // 付费 Analog 字段：没有引擎的开源构建不在任何范围/摘要里暴露，也不参与套用。
     public static readonly IReadOnlySet<AdjustmentField> Analog = new HashSet<AdjustmentField> {
         AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion
     };
@@ -337,7 +334,6 @@ public sealed class AdjustmentPayload
         SpotHeal = spotHeal?.Copy();
         Validate();
     }
-    // 去掉 Analog 字段后的副本；没有这类字段时原样返回。
     internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
         new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
             PayloadVersion, ScopeVersion, LocalMasks, SpotHeal);
@@ -703,7 +699,8 @@ public sealed class AdjustmentPayload
     };
     private static readonly HashSet<string> AnalogFilmKeys = new(StringComparer.Ordinal) {
         "enabled", "stock", "print_profile", "format", "strength",
-        "exposure_ev", "halation", "grain", "lab", "acutance"
+        "exposure_ev", "halation", "grain", "lab", "acutance",
+        "output_mode", "negative_scan"
     };
     private static readonly HashSet<string> AnalogHalationKeys = new(StringComparer.Ordinal) {
         "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio"
@@ -716,6 +713,10 @@ public sealed class AdjustmentPayload
     };
     private static readonly HashSet<string> AnalogAcutanceKeys = new(StringComparer.Ordinal) {
         "enabled", "amount", "radius", "ringing"
+    };
+    private static readonly HashSet<string> AnalogNegativeScanKeys = new(StringComparer.Ordinal) {
+        "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+        "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow"
     };
 
     private static bool ValidOptBool(JsonElement obj, string key) =>
@@ -809,6 +810,29 @@ public sealed class AdjustmentPayload
             if (!ValidOptNum(acu, "amount", 0.0, 1.5)) return false;
             if (!ValidOptNum(acu, "radius", 0.4, 6.0)) return false;
             if (!ValidOptNum(acu, "ringing", 0.0, 1.0)) return false;
+        }
+        if (value.TryGetProperty("output_mode", out var om) &&
+            (Text(om) is not { } omStr || !FilmEmulsionSettings.ValidOutputModes.Contains(omStr)))
+        {
+            return false;
+        }
+        if (value.TryGetProperty("negative_scan", out var ns))
+        {
+            if (!KeysInSet(ns, AnalogNegativeScanKeys)) return false;
+            if (!ValidOptNum(ns, "red_nm", 590.0, 700.0)) return false;
+            if (!ValidOptNum(ns, "green_nm", 500.0, 590.0)) return false;
+            if (!ValidOptNum(ns, "blue_nm", 410.0, 495.0)) return false;
+            if (!ValidOptNum(ns, "bandwidth_nm", 10.0, 100.0)) return false;
+            if (ns.TryGetProperty("auto_wb", out var awb) &&
+                (Text(awb) is not { } awbStr || !FilmEmulsionSettings.ValidScanAutoWbModes.Contains(awbStr)))
+            {
+                return false;
+            }
+            if (!ValidOptNum(ns, "exposure_ev", -4.0, 4.0)) return false;
+            if (!ValidOptNum(ns, "contrast", 0.5, 2.0)) return false;
+            if (!ValidOptNum(ns, "cyan", -1.0, 1.0)) return false;
+            if (!ValidOptNum(ns, "magenta", -1.0, 1.0)) return false;
+            if (!ValidOptNum(ns, "yellow", -1.0, 1.0)) return false;
         }
         return true;
     }

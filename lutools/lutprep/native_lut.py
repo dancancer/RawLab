@@ -1,4 +1,3 @@
-"""Evidence-bearing native CUBE/VLT contracts. Never infer an author's colors."""
 import hashlib
 import io
 import json

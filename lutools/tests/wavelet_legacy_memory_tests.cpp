@@ -1,4 +1,4 @@
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include <opencv2/core.hpp>
 #include <chrono>
 #include <cmath>
@@ -37,7 +37,6 @@ int main(int argc, char** argv) {
         const int threads = argc > 1 ? std::stoi(argv[1]) : 4;
         if (threads < 1) throw std::runtime_error("Thread count must be positive");
         cv::setNumThreads(threads);
-        // 包含调用方实际保留的原图和工作图；独立进程避免其他测试污染峰值。
         sony2fuji::ImageData source(8192, 7680);
         std::mt19937 rng(7381);
         std::normal_distribution<float> noise(.18f, .014f);
@@ -46,8 +45,6 @@ int main(int argc, char** argv) {
         auto image = source;
         const uint64_t imageBytes = source.pixels.size() * sizeof(sony2fuji::RGB);
         const uint64_t baseline = peakRssBytes();
-        // 两份整图之外，容纳六层 SWT tile、行带及 OpenCV/分配器保留的页。
-        // 余量固定，不随像素数增长；额外整图变换/输出会超出预算。
         const uint64_t budget = 2 * imageBytes + 1280ULL * 1024 * 1024;
         std::cout << "Legacy memory: pixels=" << source.pixels.size() << " threads=" << threads
             << " baseline_rss_bytes=" << baseline << " budget_bytes=" << budget << std::endl;

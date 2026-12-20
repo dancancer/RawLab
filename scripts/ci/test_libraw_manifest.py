@@ -26,8 +26,8 @@ CONSUMER_FILES = (
     "lutools/cmake/libraw/CMakeLists.txt",
     "lutools/cmake/libraw/libraw.cmake",
     "RawLabMac/build.sh",
-    "RawLabMac/build-dependencies.sh",
-    "RawLabMac/build-env.sh",
+    "RawLabMac/scripts/build-dependencies.sh",
+    "RawLabMac/scripts/build-env.sh",
     "lutools/platform/ios/build-framework.sh",
     "lutools/platform/ios/verify-framework.sh",
     "lutools/platform/ios/dng-jxl.sh",
@@ -40,8 +40,8 @@ CONSUMER_FILES = (
 
 SHELL_SCRIPTS = (
     "RawLabMac/build.sh",
-    "RawLabMac/build-dependencies.sh",
-    "RawLabMac/build-env.sh",
+    "RawLabMac/scripts/build-dependencies.sh",
+    "RawLabMac/scripts/build-env.sh",
     "lutools/platform/ios/build-framework.sh",
     "lutools/platform/ios/verify-framework.sh",
     "lutools/platform/ios/dng-jxl.sh",
@@ -131,7 +131,6 @@ class LibRawSingleManifestTests(unittest.TestCase):
                         f"{rel} hardcodes LibRaw manifest value {literal!r}",
                     )
 
-        # Verify each platform entrypoint actually binds to the shared manifest/module.
         self.assertIn("cmake/ThirdPartyDeps.cmake", (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn("libraw/libraw.cmake", (ROOT / "lutools/cmake/ThirdPartyDeps.cmake").read_text(encoding="utf-8"))
         self.assertIn("libraw.cmake", (ROOT / "lutools/cmake/libraw/CMakeLists.txt").read_text(encoding="utf-8"))
@@ -139,7 +138,7 @@ class LibRawSingleManifestTests(unittest.TestCase):
         self.assertIn("rawlab_add_libraw_shared()", (ROOT / "RawLabAndroid/app/src/main/cpp/CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn("lutools/cmake/libraw/libraw.cmake", (ROOT / "RawLabWindows/native/CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn("rawlab_add_libraw_shared()", (ROOT / "RawLabWindows/native/CMakeLists.txt").read_text(encoding="utf-8"))
-        self.assertIn("lutools/cmake/libraw/manifest.py", (ROOT / "RawLabMac/build-dependencies.sh").read_text(encoding="utf-8"))
+        self.assertIn("lutools/cmake/libraw/manifest.py", (ROOT / "RawLabMac/scripts/build-dependencies.sh").read_text(encoding="utf-8"))
         self.assertIn("lutools/cmake/libraw/manifest.py", (ROOT / "RawLabMac/build.sh").read_text(encoding="utf-8"))
         self.assertIn("cmake/libraw/manifest.py", (ROOT / "lutools/platform/ios/build-framework.sh").read_text(encoding="utf-8"))
         self.assertIn("lutools/cmake/libraw/manifest.json", (ROOT / "scripts/ci/native_cache.py").read_text(encoding="utf-8"))
@@ -257,7 +256,6 @@ class LibRawSingleManifestTests(unittest.TestCase):
                 }
                 (libraw_dir / "manifest.json").write_text(json.dumps(mutated), encoding="utf-8")
 
-                # Stub sibling includes so configure exercises rawlab_add_libraw_shared without network.
                 (cmake_dir / "patch-libraw.cmake").write_text(
                     'if(NOT EXISTS "${LIBRAW_SOURCE_DIR}/src/dummy.cpp")\n'
                     '  message(FATAL_ERROR "Missing LIBRAW_SOURCE_DIR")\n'
@@ -324,8 +322,8 @@ class LibRawSingleManifestTests(unittest.TestCase):
             root = Path(tmp)
             for rel in (
                 "scripts/ci/apple-sdk-env.sh",
-                "RawLabMac/build-env.sh",
-                "RawLabMac/build-dependencies.sh",
+                "RawLabMac/scripts/build-env.sh",
+                "RawLabMac/scripts/build-dependencies.sh",
                 "lutools/platform/ios/build-framework.sh",
                 "lutools/cmake/libraw/manifest.py",
             ):
@@ -391,12 +389,10 @@ class LibRawSingleManifestTests(unittest.TestCase):
                 "SDKROOT": "/unused/sdk",
             }
 
-            # 1) Test iOS build-framework.sh stops at stubbed cmake -S with manifest paths resolved.
             ios_cache = root / "lutools/build-ios-libraw/9.99.1/sources"
             ios_cache.mkdir(parents=True)
             shutil.copy2(libraw_tar, ios_cache / libraw_tar.name)
             shutil.copy2(cmake_tar, ios_cache / cmake_tar.name)
-            # Pre-populate non-LibRaw archives so fetch() skips curl for them too.
             for other in (
                 "opencv-4.12.0.tar.gz",
                 "opencv_contrib-4.12.0.tar.gz",
@@ -416,7 +412,6 @@ class LibRawSingleManifestTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (tools / "shasum").chmod(0o755)
-            # Extract directories for non-LibRaw stubs so tar isn't called on dummy text.
             for other_dir in (
                 "opencv-4.12.0",
                 "opencv_contrib-4.12.0",
@@ -437,7 +432,6 @@ class LibRawSingleManifestTests(unittest.TestCase):
             self.assertIn(f"-DLIBRAW_CMAKE_SOURCE_DIR={ios_cache}/LibRaw-cmake-{'b' * 40}", calls)
             self.assertNotIn("UNEXPECTED CURL", calls)
 
-            # 2) Test RawLabMac/build-dependencies.sh resolves manifest archive/dir/patch path.
             log.unlink()
             mac_cache = root / "mac-source-cache"
             mac_cache.mkdir()
@@ -455,7 +449,7 @@ class LibRawSingleManifestTests(unittest.TestCase):
                 (mac_cache / other_archive).write_text("stub", encoding="utf-8")
                 (mac_sources / other_dir).mkdir(parents=True, exist_ok=True)
             mac_res = subprocess.run(
-                ["bash", str(root / "RawLabMac/build-dependencies.sh")],
+                ["bash", str(root / "RawLabMac/scripts/build-dependencies.sh")],
                 env={**base_env, "RAWLAB_SOURCE_CACHE": str(mac_cache)},
                 capture_output=True,
                 text=True,

@@ -113,7 +113,6 @@ internal class EditorHdrStateHolder(
                         mutable.value.operation == Operation.IMPORT_LOOK
                 },
             ) { imported ->
-                // 返回键已放弃本次导入时，迟到的结果不再改动界面。
                 if (session.disposed || hdrLookJob !== self) return@runHDRLookImport
                 hdrLookJob = null
                 mutable.value = finishedHDRLook(imported)
@@ -135,7 +134,6 @@ internal class EditorHdrStateHolder(
         val job = hdrLookJob ?: return
         hdrLookJob = null
         job.cancel()
-        // 后台写入无法中断，已写出的外观文件不会被应用；明确提示取消而不是静默结束。
         mutable.value = finishedHDRLook(Result.failure<Unit>(CancellationException()))
     }
 
@@ -226,7 +224,6 @@ internal class EditorHdrStateHolder(
     }
 
     private fun preflightHDRCamera(photo: ImportedPhoto, current: EditorState, candidate: EditSettings) {
-        // Preserve the committed frame and saved settings until decoding succeeds.
         mutable.value = current.copy(rendering = true, error = null)
         session.actions.submitRender(
             Work.CameraHDRPreflight(

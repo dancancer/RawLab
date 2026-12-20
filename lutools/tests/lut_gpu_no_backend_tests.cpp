@@ -59,7 +59,7 @@ std::shared_ptr<sony2fuji::LUT3D> makeCubeLUT(const std::string& header, bool vl
     return lut;
 }
 
-} // namespace
+}
 
 int main() {
     const auto gpuEligibleLut = makeCubeLUT("", false);

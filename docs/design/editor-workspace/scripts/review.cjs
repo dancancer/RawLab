@@ -1,5 +1,3 @@
-// Optional browser QA/export tool for the design asset, not an application test.
-// Resolve Playwright from an existing tool installation; no app dependency is added.
 const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os"),
@@ -131,7 +129,6 @@ const shots = new Set([
             (es) => es.filter((e) => e.scrollWidth > e.clientWidth + 1).length,
           );
         assert.equal(bad, 0, current + " flow overflow");
-        // 流程标题栏有上一级时只给返回，顶层只给关闭，不同时出现。
         assert(
           (await page
             .locator(
@@ -172,7 +169,6 @@ const shots = new Set([
       };
       const toggle = () =>
         page.locator(".toolbar [data-action=compare]").click();
-      // 点按只开关，并回到上次使用的方式；方式在画面内切换或从菜单选择。
       await toggle();
       await compareIs("side-by-side", "opens last mode");
       await toggle();
@@ -206,7 +202,6 @@ const shots = new Set([
       }
       await toggle();
       await compareIs(null, "closed");
-      // 再点当前分组收起面板；组内工具页签标出已调整的工具。
       await page.locator('[data-group="light"]').click();
       assert.equal(await page.locator(".editor.has-group").count(), 1);
       assert.equal(
@@ -224,7 +219,6 @@ const shots = new Set([
         0,
         current + " re-tap collapses panel",
       );
-      // 双向参数的填充从中点开始，而不是从最左端。
       await goto("tool-highlights");
       const fill = await page
         .locator('[data-axis="highlights"]')
@@ -241,7 +235,6 @@ const shots = new Set([
           ),
         true,
       );
-      // 输入框里只有数字，单位显示在框外。
       for (const [scene, field, unit] of [
         ["tool-exposure", "exposure", "EV"],
         ["tool-wb", "temperature", "K"],
@@ -264,7 +257,6 @@ const shots = new Set([
         0,
         current + " unchanged value styled as changed",
       );
-      // 参数为单行：名称与数值在同一水平线上；不再有范围标注、每行重置和说明段落。
       await goto("hsl");
       for (const row of await page.locator(".axis").all()) {
         const name = await row.locator(".axis-name").boundingBox();
@@ -279,7 +271,6 @@ const shots = new Set([
         0,
         current + " leftover notes",
       );
-      // 切换分组和组内工具时，照片区与调整区大小保持不变。
       const fixed = await rectangles();
       for (const g of [
         "light",
@@ -305,18 +296,15 @@ const shots = new Set([
           );
         }
       }
-      // 直方图三个通道分开绘制。
       assert.equal(
         await page.locator(".rgb-histogram path").count(),
         3,
         current + " RGB histogram",
       );
-      // 移动端混色器不重复显示当前颜色名称。
       if (["ios", "android"].includes(platform)) {
         await goto("hsl");
         assert.equal(await page.locator(".channel-title").count(), 0);
       }
-      // iOS 刻度尺在最小值时也铺满整条，不只剩半边。
       if (platform === "ios") {
         await goto("tool-grain");
         const ticks = await page
@@ -329,7 +317,6 @@ const shots = new Set([
           current + " ruler not full width",
         );
       }
-      // 照片信息在左上角：默认只有图标；点击依次显示文件信息、拍摄参数、收起。
       await goto("groups");
       assert.equal(
         (await page.locator(".info-chip").innerText()).trim(),
@@ -349,7 +336,6 @@ const shots = new Set([
         0,
         current + " info layer cycle",
       );
-      // 关闭四周留白后照片贴边，宽或高占满预览区。
       await goto("edge-to-edge");
       const area = await page.locator(".canvas").boundingBox();
       const edge = await page.locator(".photo-frame").boundingBox();
@@ -358,7 +344,6 @@ const shots = new Set([
           Math.abs(edge.height - area.height) < 2,
         current + " edge-to-edge",
       );
-      // 移动端单击照片进入纯预览，再单击恢复。
       if (["ios", "android"].includes(platform)) {
         await goto("groups");
         const photoBox = await page.locator("[data-photo-frame]").boundingBox();
@@ -408,7 +393,6 @@ const shots = new Set([
         footer,
         current + " draft footer moved while parameters scrolled",
       );
-      // 照片上的裁切框可直接拖动，拖动后草稿变为可应用。
       const handle = await page
         .locator('[data-crop-handle="se"]')
         .boundingBox();
@@ -526,7 +510,6 @@ const shots = new Set([
       );
       await page.close();
     }
-    // Responsive samples include compact windows, phones, tablets and accessibility text.
     for (const [platform, width, height] of [
       ["ios", 320, 700],
       ["ios", 1024, 768],
@@ -572,7 +555,6 @@ const shots = new Set([
                     es.map((e) => Math.round(e.getBoundingClientRect().top)),
                   ).size,
               );
-            // 竖屏底部分组栏单行横滑；横屏侧栏六组一次可见，不需要横滑。
             if (side) {
               assert.equal(
                 await page

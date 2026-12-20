@@ -67,13 +67,11 @@ struct HdrPairOwner {
     HdrPairOwner& operator=(const HdrPairOwner&) = delete;
 };
 
-// Defined strictly in jni_sdr.cpp (single TU).
 extern std::mutex sessionsMutex;
 extern std::unordered_map<jlong, std::shared_ptr<Session>> sessions;
 extern std::mutex cancellationMutex;
 extern std::unordered_map<jlong, std::shared_ptr<std::atomic<jlong>>> cancellationStates;
 
-// Defined strictly in jni_hdr.cpp (single TU).
 extern std::mutex hdrPairsMutex;
 extern std::unordered_map<jlong, std::shared_ptr<const HdrPairOwner>> hdrPairs;
 std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id);
@@ -139,6 +137,7 @@ struct LocalRef {
     jstring asString() const { return static_cast<jstring>(ref); }
     jfloatArray asFloatArray() const { return static_cast<jfloatArray>(ref); }
     jintArray asIntArray() const { return static_cast<jintArray>(ref); }
+    jlongArray asLongArray() const { return static_cast<jlongArray>(ref); }
     jdoubleArray asDoubleArray() const { return static_cast<jdoubleArray>(ref); }
     jbyteArray asByteArray() const { return static_cast<jbyteArray>(ref); }
     explicit operator bool() const { return ref != nullptr; }
@@ -259,7 +258,9 @@ sony2fuji_render_options_v1 makeRenderOptions(
     bool interactive,
     bool viewportPreview,
     const sony2fuji_viewport_roi* roi,
-    bool allowZeroPreviewEdge = false);
+    bool allowZeroPreviewEdge = false,
+    uint32_t metadataPrivacyFlags = 0u,
+    jint jpegQuality = 95);
 jobject buildNativeFrame(
     JNIEnv* env,
     sony2fuji_session* session,
@@ -272,8 +273,12 @@ jobject buildNativeFrame(
 struct HDRStatusError : std::runtime_error {
     sony2fuji_status status;
     sony2fuji_hdr_diagnostic_v1 diagnostic;
-    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
-        : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {}
+    bool hasMemoryShortfall = false;
+    uint64_t neededBytes = 0;
+    uint64_t availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
+    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail);
 };
 
 struct ProgressScope {
@@ -313,4 +318,4 @@ jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, s
 jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     const sony2fuji_hdr_diagnostic_v1& diagnostic, sony2fuji_hdr_image_pair_v1& result);
 
-} // namespace rawlab::jni
+}

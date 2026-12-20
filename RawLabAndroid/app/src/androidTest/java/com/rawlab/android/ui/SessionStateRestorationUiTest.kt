@@ -2,6 +2,8 @@ package com.rawlab.android.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.rawlab.android.MainActivity
@@ -18,7 +20,6 @@ import org.junit.rules.RuleChain
 import java.io.File
 import java.util.UUID
 
-/** 旋转、深色模式等配置变化会重建 Activity；用户在面板里做到一半的选择必须跟着回来。 */
 class SessionStateRestorationUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val rule = RuleChain.outerRule(LanguageTestRule("zh-Hans")).around(ForegroundTestRule()).around(compose)
@@ -51,14 +52,12 @@ class SessionStateRestorationUiTest {
             recreate()
 
             compose.onNodeWithTag("adjustment-transfer-root").assertExists()
-            // 分组展开只是查看状态，重建后重新展开再核对勾选。
             compose.onNodeWithTag("adjustment-group-light").performScrollTo().performClick()
             compose.onNodeWithTag("adjustment-field-light.exposure").performScrollTo().assertIsOn()
             compose.onNodeWithTag("adjustment-field-light.contrast").performScrollTo().assertIsOff()
             compose.onNodeWithTag("adjustment-copy-confirm").performScrollTo().performClick()
             compose.runOnIdle { assertEquals(setOf(AdjustmentField.EXPOSURE), model.adjustmentClipboard!!.fields) }
 
-            // 粘贴面板的预检随重建作废，刻意不恢复。
             compose.openWorkbenchMenuItem("adjustment-menu-paste")
             compose.onNodeWithTag("adjustment-transfer-root").assertExists()
             recreate()
@@ -102,20 +101,24 @@ class SessionStateRestorationUiTest {
             batch.openCollectionAndAssertDisplayed(model)
             batch.openBatchExportConfig()
 
-            compose.onNodeWithTag("export-format-PNG").performScrollTo().performClick()
+            compose.onNodeWithTag("export-format").performScrollTo().performClick()
+            compose.onNodeWithTag("export-format-PNG").performClick()
             compose.onNodeWithTag("export-size").performScrollTo().performClick()
             compose.onNodeWithTag("export-size-custom").performClick()
             compose.onNodeWithTag("export-size-custom-value").performScrollTo().performTextReplacement("1234")
             compose.onNodeWithTag("export-sharpening").performScrollTo().performClick()
             compose.onNodeWithTag("export-sharpening-high").performClick()
-            val skip = isToggleable() and hasAnyAncestor(hasTestTag("collection-export-review"))
+            val skip = isToggleable() and
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and
+                hasAnyAncestor(hasTestTag("collection-export-review"))
             compose.onNode(skip).performScrollTo().performClick()
             compose.onNode(skip).assertIsOn()
 
             recreate()
 
             compose.onNodeWithTag("collection-export-review").assertExists()
-            compose.onNodeWithTag("export-format-PNG").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("export-format").performScrollTo()
+                .assert(hasText(AppStrings.text(R.string.png)))
             compose.onNodeWithTag("export-size-custom-value").performScrollTo().assert(hasText("1234"))
             compose.onNodeWithTag("export-sharpening").performScrollTo()
                 .assert(hasText(AppStrings.text(R.string.output_sharpening_high)))

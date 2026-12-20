@@ -43,8 +43,10 @@ import com.rawlab.android.batch.BatchRow
 import com.rawlab.android.batch.BatchRowStatus
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportJpegQuality
 import com.rawlab.android.format.ExportSize
 import com.rawlab.android.format.ExportSizeChoice
+import com.rawlab.android.format.JpegSizeEstimateState
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.i18n.AppStrings
@@ -57,7 +59,9 @@ import com.rawlab.android.settings.Film
 import com.rawlab.android.settings.canonicalZero
 import com.rawlab.android.ui.ExportColorSpaceControls
 import com.rawlab.android.ui.ExportFormatControls
+import com.rawlab.android.ui.ExportPrivacyControls
 import com.rawlab.android.ui.ExportSizeControls
+import com.rawlab.android.ui.JpegQualityControls
 import com.rawlab.android.ui.OutputSharpeningControls
 import com.rawlab.android.ui.TiffCompressionControls
 
@@ -84,6 +88,24 @@ fun BatchExportScreen(
     var outputSharpening by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveOutputSharpening) }
     var tiffCompression by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveTiffCompression) }
     var exportColorSpace by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveExportColorSpace) }
+    var jpegQuality by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveJpegQuality) }
+    var includeLocation by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveIncludeLocation) }
+    var includeSerialNumbers by rememberSaveable(state.job.id) { mutableStateOf(state.job.effectiveIncludeSerialNumbers) }
+    var sizeEstimateState by remember { mutableStateOf<JpegSizeEstimateState>(JpegSizeEstimateState.Idle) }
+    val sizeChoice = ExportSizeChoice.fromKey(exportSizeKey)
+    val parsedLongEdge = ExportSize.parse(sizeChoice, exportCustomSize)
+    val parsedSizeValid = sizeChoice != ExportSizeChoice.CUSTOM || parsedLongEdge != null
+    LaunchedEffect(state.phase, state.job.id, state.job.rows.size, format, parsedLongEdge, parsedSizeValid, jpegQuality, exportColorSpace) {
+        if (state.phase != BatchPhase.SELECTING || state.job.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN ||
+            !format.supportsJpegSizeEstimation || !parsedSizeValid || state.job.rows.isEmpty()) {
+            sizeEstimateState = JpegSizeEstimateState.Idle
+            return@LaunchedEffect
+        }
+        sizeEstimateState = JpegSizeEstimateState.Estimating
+        kotlinx.coroutines.delay(80)
+        val est = model.estimateJpegSize(format, parsedLongEdge, jpegQuality, exportColorSpace)
+        sizeEstimateState = if (est != null) JpegSizeEstimateState.Ready(est) else JpegSizeEstimateState.Unavailable
+    }
     var destination by rememberSaveable(state.job.id) { mutableStateOf<Uri?>(state.job.destination?.let(Uri::parse)) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.addUris(it) }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -120,7 +142,7 @@ fun BatchExportScreen(
                     FrozenBatchContent(state, { effectTarget = it }, model::continueUnfinished, { discard = true })
                 else BatchConfirmContent(state, storage, format, destination,
                     ExportSizeChoice.fromKey(exportSizeKey), exportCustomSize, outputSharpening,
-                    tiffCompression, exportColorSpace,
+                    tiffCompression, exportColorSpace, jpegQuality, sizeEstimateState, includeLocation, includeSerialNumbers,
                     onAlbum = { album = true }, onFiles = { files.launch(arrayOf("*/*")) },
                     onDirectory = { directory.launch(null) }, onAlbumOutput = { destination = null; model.setDestination(null) },
                     onFormat = { next ->
@@ -131,6 +153,9 @@ fun BatchExportScreen(
                     onOutputSharpening = { outputSharpening = it },
                     onTiffCompression = { tiffCompression = it },
                     onExportColorSpace = { exportColorSpace = it },
+                    onJpegQuality = { jpegQuality = ExportJpegQuality.clamped(it) },
+                    onIncludeLocation = { includeLocation = it },
+                    onIncludeSerialNumbers = { includeSerialNumbers = it },
                     onRemove = model::remove, onInspect = { effectTarget = it },
                     onStart = {
                         model.start(
@@ -144,6 +169,9 @@ fun BatchExportScreen(
                             } else {
                                 ExportColorSpace.SRGB
                             },
+                            format != ExportFormat.DNG && includeLocation,
+                            format != ExportFormat.DNG && includeSerialNumbers,
+                            if (format.supportsJpegQuality) jpegQuality else ExportJpegQuality.DEFAULT,
                         )
                     })
                 BatchPhase.PREPARING, BatchPhase.RUNNING -> BatchProgressContent(state, model::cancel)
@@ -188,6 +216,10 @@ private fun BatchConfirmContent(
     outputSharpening: OutputSharpening,
     tiffCompression: TiffCompression,
     exportColorSpace: ExportColorSpace,
+    jpegQuality: Int,
+    sizeEstimateState: JpegSizeEstimateState,
+    includeLocation: Boolean,
+    includeSerialNumbers: Boolean,
     onAlbum: () -> Unit,
     onFiles: () -> Unit,
     onDirectory: () -> Unit,
@@ -198,6 +230,9 @@ private fun BatchConfirmContent(
     onOutputSharpening: (OutputSharpening) -> Unit,
     onTiffCompression: (TiffCompression) -> Unit,
     onExportColorSpace: (ExportColorSpace) -> Unit,
+    onJpegQuality: (Int) -> Unit,
+    onIncludeLocation: (Boolean) -> Unit,
+    onIncludeSerialNumbers: (Boolean) -> Unit,
     onRemove: (String) -> Unit,
     onInspect: (BatchRow) -> Unit,
     onStart: () -> Unit,
@@ -260,6 +295,15 @@ private fun BatchConfirmContent(
         item {
             Text(AppStrings.text(R.string.message_output), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(20.dp, 16.dp, 20.dp, 4.dp))
             ExportFormatControls(format, onFormat, Modifier.padding(horizontal = 20.dp), hdrEditing = state.job.source.settings.isHDREditing)
+            if (format.supportsJpegQuality) {
+                JpegQualityControls(
+                    quality = jpegQuality,
+                    onQualityChange = onJpegQuality,
+                    estimateState = if (format.supportsJpegSizeEstimation) sizeEstimateState else null,
+                    isBatch = true,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (Build.VERSION.SDK_INT >= 29 && format.allowsGallery) {
                     FilterChip(selected = destination == null, onClick = onAlbumOutput, label = { Text(AppStrings.text(R.string.message_photo_gallery)) })
@@ -293,6 +337,15 @@ private fun BatchConfirmContent(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     hdrEditing = state.job.source.settings.isHDREditing,
                     format = format,
+                )
+            }
+            if (format != ExportFormat.DNG) {
+                ExportPrivacyControls(
+                    includeLocation = includeLocation,
+                    includeSerialNumbers = includeSerialNumbers,
+                    onIncludeLocationChange = onIncludeLocation,
+                    onIncludeSerialNumbersChange = onIncludeSerialNumbers,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
             }
             Text(destination?.lastPathSegment ?: if (format.allowsGallery) AppStrings.text(R.string.message_photo_gallery)
@@ -491,22 +544,36 @@ private fun SettingLine(title: String, value: String) {
 @Composable
 internal fun BatchThumbnail(storage: PhotoStorage, uri: String?, file: java.io.File) {
     val thumbnail by produceState<android.graphics.Bitmap?>(null, uri) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            uri?.let { storage.thumbnail(Uri.parse(it)) } ?: runCatching {
-                val exif = androidx.exifinterface.media.ExifInterface(file)
-                val original = exif.thumbnailBitmap ?: return@runCatching null
-                val matrix = android.graphics.Matrix().apply {
-                    if (exif.isFlipped) postScale(-1f, 1f)
-                    postRotate(exif.rotationDegrees.toFloat())
-                }
-                android.graphics.Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
-            }.getOrNull()
-        }
+        value = uri?.let {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { storage.thumbnail(Uri.parse(it)) }
+        } ?: readSourceThumbnail(file, ::orientedExifThumbnail)
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             ?: Icon(AppIcons.Outlined.PhotoLibrary, null)
     }
+}
+
+internal suspend fun <T> readSourceThumbnail(
+    file: java.io.File,
+    convert: (androidx.exifinterface.media.ExifInterface) -> T?,
+): T? = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+    try {
+        com.rawlab.android.format.SourceExif.read(file, "batchThumbnail") { convert(it) }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun orientedExifThumbnail(exif: androidx.exifinterface.media.ExifInterface): android.graphics.Bitmap? {
+    val original = exif.thumbnailBitmap ?: return null
+    val matrix = android.graphics.Matrix().apply {
+        if (exif.isFlipped) postScale(-1f, 1f)
+        postRotate(exif.rotationDegrees.toFloat())
+    }
+    return android.graphics.Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
 }
 
 @Composable

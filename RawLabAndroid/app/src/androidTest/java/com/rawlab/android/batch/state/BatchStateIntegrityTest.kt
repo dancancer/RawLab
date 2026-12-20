@@ -135,10 +135,6 @@ class BatchStateIntegrityTest {
         }
     }
 
-    // 普通 SDR 行的取消依赖 cancelRequested→BatchOutputPublisher.render→processor.export(cancellationGeneration)
-    // 透传：门把 worker 停在 PROCESSING 提交上，取消在放行前落位（native generation 前移），
-    // 放行的 export 必须在提交点前抛 CANCELLED。撤掉 export 调用的 cancellationGeneration 实参（变异）后
-    // export 感知不到取消，照常发布为 SUCCESS，本用例必红。
     @Test fun cancelWhileProcessingSDRRowCancelsRenderBeforeCommitWithoutPublishing() {
         BatchStateTestFixture().use { fixture ->
             fixture.addTargets(1)

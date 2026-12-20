@@ -3,7 +3,6 @@ import RawLabKit
 import Foundation
 
 public extension ColorGradingWheel {
-    // 合法 Double 接近 360 时可能舍入成 Float(360)，在 ABI 边界保留环回语义。
     var nativeHue: Float { Float(hue) == 360 ? 0 : Float(hue) }
 }
 

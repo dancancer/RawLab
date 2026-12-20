@@ -90,7 +90,6 @@ internal suspend fun openCameraImportSession(
                     message = "Listed legacy camera card handles",
                     context = mapOf("handleCount" to handles.size.toString()),
                 )
-                // 最新拍摄的文件句柄在末尾，倒序批次读取优先呈现近期照片。
                 ConnectedCameraImport(
                     session = opened,
                     device = info,
@@ -222,7 +221,6 @@ internal suspend fun executeCameraSessionQueue(
                 null
             }
             reused ?: run {
-                // 本地候选读取中途失败也可回落，不能把候选的半份内容混到相机原件前面。
                 output.channel.truncate(0); output.channel.position(0)
                 opened.download(info, asset, output) { bytes, _ ->
                     allowed.check(); onProgress(photo.key, bytes)
@@ -236,7 +234,6 @@ internal suspend fun executeCameraSessionQueue(
     if (outcome.isFailure) {
         val inMemoryByKey = latest.items.associateBy { it.photo.key }
         latest = latest.copy(status = CameraJobStatus.PAUSED)
-        // 发布中失败可能已经写入 prepared；从持久清单恢复，不能用旧快照覆盖它。
         runCatching { store.load().firstOrNull { it.id == initialJob.id } }.getOrNull()?.let { reloaded ->
             latest = reloaded.copy(items = reloaded.items.map { item ->
                 val previous = inMemoryByKey[item.photo.key]
@@ -273,7 +270,6 @@ private sealed interface PipelinedPublishOutcome {
     data class Fatal(val error: IOException) : PipelinedPublishOutcome
 }
 
-/** 调用方持有存储锁；两种相机入口共用同一下载、校验和发布顺序。 */
 internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, permit: CameraTransferPermit,
     download: (CameraPhoto, FileOutputStream) -> String, onJob: (CameraImportJob) -> Unit = {},
     continueOnPhotoError: Boolean = true, isSessionAlive: () -> Boolean = { true }): CameraImportJob {
@@ -316,7 +312,6 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
         val outcome = try {
             future.get().also { pendingPublish = null }
         } catch (interrupted: InterruptedException) {
-            // 保留 pendingPublish 供外层 finally 不可中断地等待后台 publish 结束，避免提前释放 storeLock。
             Thread.currentThread().interrupt()
             throw IOException("Camera publish interrupted", interrupted)
         } catch (exec: ExecutionException) {
@@ -361,18 +356,12 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
                 var downloadedDigest: String? = null
                 var downloadFailure: IOException? = null
                 try {
-                    // `.part` 不 fsync：拷入 MediaStore 并校验前崩溃本就整张重下，耐久性锚在 WAL/journal 与
-                    // media.write 的 sync 上；page cache 中的 .part 被断电丢弃不影响正确性，省一次整张 fsync。
                     downloadedDigest = FileOutputStream(part).use { output ->
                         download(item.photo, output)
                     }
                 } catch (error: IOException) {
                     downloadFailure = error
                 }
-                // 先在当前下载异常块之外排空前一张的后台发布：
-                // 1) 前一张若发生 Fatal（如空间不足/MediaStore 失败/源文件变化），立即向上抛出，绝不被当前下载异常吞掉，
-                //    也绝不会用旧 latest 覆盖前一张已写入 WAL 的 prepared 锚；
-                // 2) 前一张若成功或触发 Paused/ItemFailure，latest 会先收敛到最新状态再继续处理当前照片。
                 drainPendingPublish()?.let { pausedJob -> return pausedJob }
                 if (downloadFailure != null) {
                     val error = downloadFailure
@@ -462,7 +451,6 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
         }
         drainPendingPublish()?.let { pausedJob -> return pausedJob }
     } finally {
-        // 不可中断地等待在途发布任务彻底退出并清理 .part 文件，确保释放 storeLock 时后台线程不再触碰 store。
         pendingPublish?.let { inFlight ->
             pendingPublish = null
             awaitFutureUninterruptibly(inFlight)

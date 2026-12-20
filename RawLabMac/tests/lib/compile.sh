@@ -1,7 +1,4 @@
 #!/bin/bash
-# Shared compilation, SDK/target resolution, and temp-dir lifecycle helpers for Mac tests.
-# Pure definitions at source time so cross-platform contract tests can resolve source lists
-# without Xcode/xcrun.
 
 _RAWLAB_MAC_LIB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 if [ -z "${ROOT:-}" ]; then
@@ -17,6 +14,87 @@ rawlab_mac_cleanup_temp_dirs() {
     done
 }
 
+_rawlab_mac_needs_keychain_search_list() {
+    if [ "${RAWLAB_FORCE_KEYCHAIN_SEARCH_LIST:-0}" = 1 ]; then
+        return 0
+    fi
+    local major
+    major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+    case "$major" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "$major" -lt 27 ]
+}
+
+_rawlab_mac_keychain_lock() {
+    local lock_dir
+    lock_dir="$(getconf DARWIN_USER_TEMP_DIR)rawlab-ephemeral-keychain.lock"
+    local attempts=0 holder_pid
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        holder_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+        if [ -n "$holder_pid" ] && ! kill -0 "$holder_pid" 2>/dev/null; then
+            rm -rf "$lock_dir" 2>/dev/null || true
+            continue
+        fi
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge 100 ]; then
+            echo "error: timed out waiting for keychain search list lock: $lock_dir" >&2
+            return 1
+        fi
+        sleep 0.05
+    done
+    printf '%s\n' "$$" > "$lock_dir/pid"
+    printf '%s' "$lock_dir"
+}
+
+rawlab_mac_register_ephemeral_keychain() {
+    local keychain="${1:?Pass keychain path}"
+    _rawlab_mac_needs_keychain_search_list || return 0
+    local lock_dir line found=0
+    local current=()
+    lock_dir="$(_rawlab_mac_keychain_lock)"
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        line="${line#\"}"
+        line="${line%\"}"
+        [ -n "$line" ] || continue
+        if [ "$line" = "$keychain" ]; then found=1; fi
+        current+=("$line")
+    done < <(security list-keychains -d user)
+    if [ "$found" -eq 0 ]; then
+        security list-keychains -d user -s "$keychain" ${current[@]+"${current[@]}"}
+    fi
+    rm -rf "$lock_dir"
+}
+
+rawlab_mac_unregister_ephemeral_keychain() {
+    local keychain="${1:?Pass keychain path}"
+    if _rawlab_mac_needs_keychain_search_list; then
+        local lock_dir line
+        local updated=()
+        if lock_dir="$(_rawlab_mac_keychain_lock)"; then
+            while IFS= read -r line; do
+                line="${line#"${line%%[![:space:]]*}"}"
+                line="${line%"${line##*[![:space:]]}"}"
+                line="${line#\"}"
+                line="${line%\"}"
+                [ -n "$line" ] || continue
+                if [ "$line" != "$keychain" ]; then
+                    updated+=("$line")
+                fi
+            done < <(security list-keychains -d user)
+            if [ "${#updated[@]}" -gt 0 ]; then
+                security list-keychains -d user -s "${updated[@]}" >/dev/null 2>&1 || true
+            else
+                security list-keychains -d user -s >/dev/null 2>&1 || true
+            fi
+            rm -rf "$lock_dir"
+        fi
+    fi
+    security delete-keychain "$keychain" >/dev/null 2>&1 || true
+}
+
 _rawlab_mac_validate_ident() {
     case "${1:-}" in
         ''|[0-9]*|*[!A-Za-z0-9_]*)
@@ -26,7 +104,6 @@ _rawlab_mac_validate_ident() {
     esac
 }
 
-# Usage: rawlab_mac_make_temp_dir VAR_NAME [prefix] [base_dir]
 rawlab_mac_make_temp_dir() {
     local var_name="${1:?Pass output variable name}"
     local prefix="${2:-rawlab-mac-test}"
@@ -45,7 +122,7 @@ rawlab_mac_make_temp_dir() {
 }
 
 rawlab_mac_test_init() {
-    source "$ROOT/RawLabMac/build-env.sh"
+    source "$ROOT/RawLabMac/scripts/build-env.sh"
     if [ -z "${DEVELOPER_DIR:-}" ] && command -v xcode-select >/dev/null 2>&1; then
         DEVELOPER_DIR="$(xcode-select -p 2>/dev/null || true)"
         if [ -n "$DEVELOPER_DIR" ]; then
@@ -61,7 +138,7 @@ rawlab_mac_test_init() {
 
 rawlab_mac_native_env() {
     rawlab_mac_test_init
-    source "$ROOT/RawLabMac/tests/native-env.sh"
+    source "$ROOT/RawLabMac/tests/rendering/native-env.sh"
 }
 
 rawlab_mac_native_link_flags() {
@@ -69,7 +146,7 @@ rawlab_mac_native_link_flags() {
     _rawlab_mac_validate_ident "$out_var"
     local _flags=(${CORE_LINK[@]+"${CORE_LINK[@]}"}
         $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4)
-        -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework Metal)
+        -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework Metal -framework Security)
     eval "$out_var=(\"\${_flags[@]}\")"
 }
 
@@ -105,41 +182,66 @@ rawlab_mac_editor_model_sources() {
     source "$ROOT/Shared/tests/hdr-native-sources.sh"
     local _sources=(
         "$ROOT/RawLabMac/Sources/Rendering/Engine.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+Session.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+RenderPlan.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+Probes.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/AIPreparation.swift"
         "$ROOT/RawLabMac/Sources/Rendering/RenderError.swift"
         "$ROOT/RawLabMac/Sources/Rendering/RenderScheduling.swift"
         "$ROOT/RawLabMac/Sources/Looks/MacFilm.swift"
         "$ROOT/RawLabMac/Sources/Inputs/ParameterPrecision.swift"
-        "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
-        "$ROOT/Shared/Native/ViewportNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ViewportNative.swift"
         "${HDR_SWIFT_SOURCES[@]}"
-        "$ROOT/Shared/HSLTargetNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift"
         "$ROOT/RawLabMac/Sources/Export/BatchExportModel.swift"
         "$ROOT/RawLabMac/Sources/Export/BatchSelection.swift"
         "$ROOT/RawLabMac/Sources/Export/ExportSizePicker.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+InspectorAndTools.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+StateLifecycle.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/ExportState.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+InputProfile.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AIDenoise.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+CacheAndGPU.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+BatchSelection.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ProcessingMigration.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+HDR.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Geometry.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Workflow.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ResetAndHistory.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+NavigationAndSummary.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+LookLibrary.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Inspection.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Scopes.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+HSLTarget.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+WBProbe.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+PointColor.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+LocalEdits.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+MaskLayers.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+MaskGeometryAndSpotHeal.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentHistory.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentTransfer.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ExternalReload.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentPresets.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Snapshots.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ReferenceView.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentProtocolModels.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentV25AdvancedMapper.swift"
+        "$ROOT/RawLabMac/Sources/Agent/DarkroomSkillGuide.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentKeychainStore.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentVlmClient.swift"
+        "$ROOT/RawLabMac/Sources/Agent/DarkroomAgentOrchestrator.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentSessionController.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentIpcServer.swift"
+        "$ROOT/RawLabMac/Sources/Agent/EditorModel+Agent.swift"
         "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift"
         "$ROOT/RawLabMac/Sources/Library/FileBrowser.swift"
         "$ROOT/RawLabMac/Sources/Looks/LUTCompatibilityDialog.swift"
         "$ROOT/RawLabMac/Sources/Looks/XmpLookImportDialog.swift"
-        "$ROOT/Shared/LUTCompatibilityView.swift"
-        "$ROOT/Shared/LUTCompatibilityPreview.swift"
+        "$ROOT/Shared/RawLabAppleUI/LUTCompatibilityView.swift"
+        "$ROOT/Shared/RawLabAppleUI/LUTCompatibilityPreview.swift"
         "$ROOT/RawLabMac/Sources/Presentation/MacNeutralReference.swift"
         "$ROOT/RawLabMac/Sources/Lens/MacStraightenPreview.swift"
         "$ROOT/RawLabMac/Sources/Geometry/MacCropInteraction.swift"
@@ -155,14 +257,18 @@ rawlab_mac_render_engine_sources() {
     source "$ROOT/Shared/tests/hdr-native-sources.sh"
     local _sources=(
         "$ROOT/RawLabMac/Sources/Rendering/Engine.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+Session.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+RenderPlan.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/Engine+Probes.swift"
+        "$ROOT/RawLabMac/Sources/Rendering/AIPreparation.swift"
         "$ROOT/RawLabMac/Sources/Rendering/RenderError.swift"
         "$ROOT/RawLabMac/Sources/Rendering/RenderScheduling.swift"
         "$ROOT/RawLabMac/Sources/Looks/MacFilm.swift"
         "$ROOT/RawLabMac/Sources/Inputs/ParameterPrecision.swift"
-        "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
-        "$ROOT/Shared/Native/ViewportNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ViewportNative.swift"
         "${HDR_SWIFT_SOURCES[@]}"
-        "$ROOT/Shared/HSLTargetNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift"
     )
     RAWLAB_MAC_BRIDGING_HEADER="$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_hdr.h"
     _rawlab_mac_assign_array "$out_var" "${_sources[@]}"
@@ -204,7 +310,6 @@ rawlab_mac_clangxx() {
     xcrun clang++ -isysroot "$RAWLAB_MAC_SDK" -target "$RAWLAB_MAC_TARGET" "$@"
 }
 
-# Usage: rawlab_mac_compile_native <full-app|editor-model|render-engine|adjustment-native> <scratch_dir> <output_bin> [--] <extra_args...>
 rawlab_mac_compile_native() {
     local profile="${1:?Pass compile profile}"
     local scratch_dir="${2:?Pass SwiftPM scratch directory}"

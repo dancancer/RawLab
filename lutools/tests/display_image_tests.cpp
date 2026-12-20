@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "codecs/raster/display_image.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -226,6 +227,58 @@ bool insertPngChunk(const std::filesystem::path& path, const char* type,
 }
 
 
+// 只有文件头、像素数据是填充字节的 PNG。ImageIO 只在压缩数据量与宽高相称时才报告宽高，
+// 所以按 deflate 约 1000:1 的极限压缩比填充 IDAT；内容不是合法的压缩流，不会真正解码出整图。
+void writePaddedPngHeader(const std::filesystem::path& path, uint32_t width, uint32_t height) {
+    std::vector<uint8_t> bytes = {137, 80, 78, 71, 13, 10, 26, 10};
+    const auto put32 = [&](uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) bytes.push_back(static_cast<uint8_t>(value >> shift));
+    };
+    const auto appendChunk = [&](const char* type, const std::vector<uint8_t>& payload) {
+        put32(static_cast<uint32_t>(payload.size()));
+        const size_t start = bytes.size();
+        bytes.insert(bytes.end(), type, type + 4);
+        bytes.insert(bytes.end(), payload.begin(), payload.end());
+        put32(static_cast<uint32_t>(crc32(0, bytes.data() + start, bytes.size() - start)));
+    };
+    std::vector<uint8_t> header;
+    for (const uint32_t value : {width, height})
+        for (int shift = 24; shift >= 0; shift -= 8) header.push_back(static_cast<uint8_t>(value >> shift));
+    header.insert(header.end(), {8, 2, 0, 0, 0});
+    appendChunk("IHDR", header);
+    const uint64_t rawBytes = (uint64_t(width) * 3u + 1u) * height;
+    appendChunk("IDAT", std::vector<uint8_t>(static_cast<size_t>(rawBytes / 1000u + 1u), 0));
+    appendChunk("IEND", {});
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// ImageIO 自己读不出百万级高度的 PNG，所以超上限不用 3x66666667，改用最接近上限的 14041x14244（多 4 个像素）。
+void checkPixelCapHeaders(const std::filesystem::path& root) {
+    struct HeaderCase { const char* name; uint32_t width, height; bool withinCap; };
+    for (const auto& header : {HeaderCase{"over-128m.png", 16001, 8000, true},
+                               HeaderCase{"exactly-200m.png", 20000, 10000, true},
+                               HeaderCase{"over-200m.png", 14041, 14244, false}}) {
+        const auto path = root / header.name;
+        writePaddedPngHeader(path, header.width, header.height);
+        sony2fuji::resetDisplayImageDecodeCount();
+        sony2fuji_buffer buffer{};
+        uint32_t sourceWidth = 0, sourceHeight = 0;
+        const auto status = sony2fuji_load_display_preview(path.u8string().c_str(), 256, &buffer,
+                                                           &sourceWidth, &sourceHeight);
+        const uint64_t decodes = sony2fuji::displayImageDecodeCount();
+        if (header.withinCap) {
+            checkPass(status == SONY2FUJI_STATUS_OK && decodes == 1 && buffer.width == 256 &&
+                      sourceWidth == header.width && sourceHeight == header.height,
+                      std::string(header.name) + " passes the Mac pixel check and reaches a bounded ImageIO decode");
+        } else {
+            checkPass(status == SONY2FUJI_STATUS_UNSUPPORTED && decodes == 0 && !buffer.data,
+                      std::string(header.name) + " is rejected before ImageIO decodes it");
+        }
+        sony2fuji_release_buffer(&buffer);
+    }
+}
+
 CFDictionaryRef orientationProperties(uint32_t orientation) {
     auto* number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &orientation);
     if (!number) return nullptr;
@@ -419,7 +472,6 @@ std::vector<uint8_t> unnamedHDRProfile(CFStringRef name) {
         const size_t offset = read32(at + 4);
         if (std::memcmp(bytes.data() + at, "desc", 4) != 0 ||
             std::memcmp(bytes.data() + offset, "mluc", 4) != 0) continue;
-        // 隐去 ICC 描述中的 PQ/HLG 名字，保留原始传递函数。
         const size_t length = read32(offset + 20), text = offset + read32(offset + 24);
         for (size_t j = 0; j < length; j += 2) { bytes.at(text + j) = 0; bytes.at(text + j + 1) = 'x'; }
     }
@@ -482,7 +534,6 @@ enum class TIFFPageMarker : uint16_t { NewSubfileType = 254, OldSubfileType = 25
 bool writeTIFFWithMarkedSecondPage(const std::filesystem::path& source,
                                   const std::filesystem::path& destination, TIFFPageMarker marker,
                                   uint32_t newSubfileType = 2) {
-    // Append a copy of ImageIO's second IFD with a page tag. All other offsets stay valid.
     std::ifstream input(source, std::ios::binary);
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),
         std::istreambuf_iterator<char>());
@@ -521,24 +572,24 @@ bool writeTIFFWithMarkedSecondPage(const std::filesystem::path& source,
     output.write(reinterpret_cast<const char*>(bytes.data() + entries), insert - entries);
     put(tag, 2);
     if (marker == TIFFPageMarker::NewSubfileType) {
-        put(4, 2); // LONG
+        put(4, 2);
         put(1, 4);
         put(newSubfileType, 4);
     } else {
-        put(3, 2); // SHORT
+        put(3, 2);
         if (marker == TIFFPageMarker::OldSubfileType) {
             put(1, 4);
-            put(3, 2); // Page enumeration value
-            put(0, 2); // Padding
+            put(3, 2);
+            put(0, 2);
         } else {
             put(2, 4);
-            put(1, 2); // Second page, using a zero-based index
-            put(2, 2); // Two pages
+            put(1, 2);
+            put(2, 2);
         }
     }
     const size_t remaining = insert + (replaceTag ? 12 : 0);
     output.write(reinterpret_cast<const char*>(bytes.data() + remaining), end - remaining);
-    put(0, 4); // No next IFD
+    put(0, 4);
     output.seekp(nextOffset);
     put(markedIFD, 4);
     return output.good();
@@ -1015,7 +1066,6 @@ void runAppleTests() {
         expectUnsupported(gainMap, "External verified HDR gain-map JPEG", true);
 
     {
-        // 单流 SDR JPEG 残留孤立 hdrgm / GContainer GainMap XMP（如微信压缩去掉了副图 GainMap）应按普通 SDR 正常解码。
         const auto plainSdr = root / "plain-for-orphan-xmp.jpg";
         checkPass(fixture.image && writeImage(plainSdr, CFSTR("public.jpeg"), fixture.image),
                   "Generate baseline SDR JPEG for orphan XMP check");
@@ -1044,6 +1094,17 @@ void runAppleTests() {
     checkPass(fixture.image && writeImage(dng, CFSTR("public.tiff"), fixture.image),
           "Generate TIFF bytes with a DNG extension");
     expectUnsupported(dng, "DNG extension");
+
+    const auto jpegNamedDng = root / "transcoded.DNG";
+    checkPass(fixture.image && writeImage(jpegNamedDng, CFSTR("public.jpeg"), fixture.image),
+          "Generate JPEG bytes with a .DNG extension");
+    {
+        sony2fuji_buffer misnamedJpegBuf{};
+        checkPass(sony2fuji_load_display_image(jpegNamedDng.u8string().c_str(), &misnamedJpegBuf) == SONY2FUJI_STATUS_OK &&
+                  misnamedJpegBuf.width > 0 && misnamedJpegBuf.height > 0,
+                  "JPEG named .DNG decodes as SDR display image via content detection");
+        sony2fuji_release_buffer(&misnamedJpegBuf);
+    }
 
     auto* cmykSpace = CGColorSpaceCreateDeviceCMYK();
     auto cmykFixture = cmykImage(cmykSpace);
@@ -1087,14 +1148,19 @@ void runAppleTests() {
         sony2fuji_release_buffer(&buffer);
     }
 
+    checkPixelCapHeaders(root);
     CGColorSpaceRelease(sRGB);
 }
 
 #endif
 
-} // namespace
+}
 
 int main() {
+    checkPass(sony2fuji::displayImagePixelLimit(true) == 128'000'000ull,
+              "iOS display decode keeps the 128 MP mobile raster cap");
+    checkPass(sony2fuji::displayImagePixelLimit(false) == 200'000'000ull,
+              "Mac display decode follows the 200 MP source cap");
 #if defined(__APPLE__)
     runAppleTests();
 #else

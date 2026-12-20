@@ -110,12 +110,8 @@ struct MacWorkspaceLayout {
     }
 }
 
-// Recipe artwork keeps its own stable size inside the scrolling inspector.
 enum AdjustmentPanelLayout {}
 
-// ----------------------------------------------------------------------------
-//  大师配方卡片：与胶片一致的三列纵向网格，文字随宽度自然换行，不固定高度截断
-// ----------------------------------------------------------------------------
 extension AdjustmentPanelLayout {
     enum RecipeCard {
         static let columns = 3

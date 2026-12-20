@@ -1,21 +1,14 @@
-# Third-party dependency discovery, version pins, and codec subbuilds for lutools.
-# Included at file scope from lutools/CMakeLists.txt so first-party source and test
-# additions do not invalidate cross-platform third-party native-cache keys.
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_STANDARD 17)
 
 include("${CMAKE_CURRENT_LIST_DIR}/x3f.cmake")
 
-# 依赖库查找
 find_package(PkgConfig)
 if(NOT TARGET ZLIB::ZLIB)
     find_package(ZLIB REQUIRED)
 endif()
 
-# libtiff handles rendered-DNG writing and Apple TIFF directory metadata.
-# Desktop builds use the system package. Mobile builds use a pinned static copy.
 set(SONY2FUJI_BUILD_TIFF_DEPS_DEFAULT OFF)
 if(IOS OR ANDROID OR WIN32)
     set(SONY2FUJI_BUILD_TIFF_DEPS_DEFAULT ON)
@@ -31,7 +24,6 @@ else()
     set(SONY2FUJI_TIFF_TARGET PkgConfig::TIFF)
 endif()
 
-# OpenMP (optional)
 set(SONY2FUJI_ENABLE_OPENMP_DEFAULT ON)
 if(IOS OR ANDROID)
     set(SONY2FUJI_ENABLE_OPENMP_DEFAULT OFF)
@@ -52,7 +44,6 @@ if(ANDROID)
     add_compile_definitions(SONY2FUJI_PLATFORM_ANDROID)
 endif()
 
-# LibRaw
 include("${CMAKE_CURRENT_LIST_DIR}/libraw/libraw.cmake")
 rawlab_load_libraw_manifest()
 option(SONY2FUJI_BUILD_RAW_DEPS "Build pinned LibRaw and DNG SDK dependencies" OFF)
@@ -109,7 +100,6 @@ if(SONY2FUJI_ENABLE_DNGSDK AND NOT DNGSDK_LIBRARY)
     message(FATAL_ERROR "JPEG XL DNG decoding requires rawlab-dng-sdk")
 endif()
 
-# Denoise third-party dependencies (OpenCV + wavelib)
 option(SONY2FUJI_ENABLE_CHROMA_DENOISE "Enable OpenCV display chroma denoising" OFF)
 option(SONY2FUJI_ENABLE_WAVELET_DENOISE "Enable linear wavelet denoising" ${SONY2FUJI_ENABLE_CHROMA_DENOISE})
 option(SONY2FUJI_BUILD_DENOISE_DEPS "Build pinned denoise dependencies for the target platform" OFF)
@@ -135,7 +125,6 @@ if(SONY2FUJI_ENABLE_WAVELET_DENOISE)
     add_compile_definitions(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 endif()
 
-# Portable HDR & codec third-party dependencies
 set(portable_hdr_test_default ON)
 if(APPLE)
     set(portable_hdr_test_default OFF)

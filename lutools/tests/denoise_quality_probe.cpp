@@ -1,6 +1,6 @@
 #include "denoise_quality_metrics.h"
 #include "denoise_experiment_buffers.h"
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "cli/raw_info.h"
 #include "sony2fuji/raw_processor.h"
 #include <chrono>
@@ -142,7 +142,6 @@ ImageData registeredReference(const ImageData& reference, const ImageData& sourc
     cv::Mat aligned(result.height, result.width, CV_32FC3, result.pixels.data());
     const cv::Matx23d transform(affine[0][0], affine[0][1], affine[0][2],
                                affine[1][0], affine[1][1], affine[1][2]);
-    // 矩阵从输入坐标映射到参考坐标；无效边界用 NaN，禁止外推像素进入评测。
     cv::warpAffine(pixels, aligned, transform, aligned.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP,
                    cv::BORDER_CONSTANT, cv::Scalar::all(std::numeric_limits<float>::quiet_NaN()));
     aligned *= gain;
@@ -218,7 +217,7 @@ Json peakRssBytes() {
 #endif
     return nullptr;
 }
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;

@@ -21,8 +21,6 @@ from tests.e2e_perf.config import E2EConfig, canonical_mac_path
 
 _GRADLE_THREAD_LOCK = threading.Lock()
 
-# F02 Android HDR / JNI / Native host unit tests (avoids unrelated 1b2a7ca0c
-# SonyLegacyImportSessionTest 5s PTP/IP socket-timeout race, covered by F16).
 F02_ANDROID_UNIT_TEST_FILTERS: tuple[str, ...] = (
     "--tests",
     "*HDR*",
@@ -261,11 +259,15 @@ class ClientRunners:
             "RAWLAB_LUTOOLS_BUILD_DIR": str(self.config.build_dir),
         }
 
-    # ---- macOS & iOS ----
 
     def run_mac_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
         target_root = self.config.effective_repo_root
-        script_path = target_root / "RawLabMac/tests" / script_name
+        tests_dir = target_root / "RawLabMac/tests"
+        script_path = tests_dir / script_name
+        if not script_path.is_file() and "/" not in script_name:
+            matches = sorted(p for p in tests_dir.rglob(script_name) if p.is_file())
+            if len(matches) == 1:
+                script_path = matches[0]
         if not script_path.is_file():
             raise FileNotFoundError(f"Mac test script not found: {script_path}")
         return self._run_cmd(
@@ -277,7 +279,12 @@ class ClientRunners:
 
     def run_ios_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
         target_root = self.config.effective_repo_root
-        script_path = target_root / "RawLab/tests" / script_name
+        tests_dir = target_root / "RawLab/tests"
+        script_path = tests_dir / script_name
+        if not script_path.is_file() and "/" not in script_name:
+            matches = sorted(p for p in tests_dir.rglob(script_name) if p.is_file())
+            if len(matches) == 1:
+                script_path = matches[0]
         if not script_path.is_file():
             raise FileNotFoundError(f"iOS test script not found: {script_path}")
         return self._run_cmd(
@@ -303,7 +310,6 @@ class ClientRunners:
             timeout=timeout,
         )
 
-    # ---- Android ----
 
     def _android_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
@@ -387,7 +393,6 @@ class ClientRunners:
         lines = [ln for ln in res.stdout.splitlines() if "connected" in ln.lower() and "simulator" not in ln.lower()]
         return bool(lines), res.stdout.strip()
 
-    # ---- Windows Remote ----
 
     def has_win_profile(self, profile: str) -> bool:
         return profile in self.win_profiles
@@ -418,7 +423,6 @@ class ClientRunners:
             cmd.extend(verify_args)
         return self._run_cmd(cmd, cwd=target_root, timeout=timeout)
 
-    # ---- Specs & CI ----
 
     def run_spec_check(self) -> RunnerResult:
         target_root = self.config.effective_repo_root

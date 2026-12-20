@@ -1,8 +1,8 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/params_binary_tlv.h"
-#include "core/sha256.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "base/sha256.h"
 #include "sony2fuji/camera_input_profile.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -24,7 +24,6 @@ using rawlab::test::checkPass;
 
 namespace {
 
-// Minimal little-endian DCP builder (TIFF magic 0x4352) for protocol & Pipeline tests.
 struct TiffEntry {
     uint16_t tag;
     uint16_t type;
@@ -80,14 +79,13 @@ std::vector<uint8_t> buildSyntheticDcp(const std::string& cameraModel,
     };
     addAscii(50708, cameraModel);
     addAscii(50936, profileName);
-    addShort(50778, 17); // StdA
-    addShort(50779, 21); // D65
+    addShort(50778, 17);
+    addShort(50779, 21);
     entries.push_back({50721, 10, 9, srationalMat({0.82, -0.18, -0.05, -0.42, 1.24, 0.21, -0.06, 0.14, 0.62})});
     entries.push_back({50722, 10, 9, srationalMat({0.67, -0.16, -0.04, -0.45, 1.28, 0.20, -0.08, 0.15, 0.72})});
     entries.push_back({50964, 10, 9, srationalMat({0.64, 0.22, 0.10422, 0.27, 0.67, 0.06, 0.02, 0.08, 0.72521})});
     entries.push_back({50965, 10, 9, srationalMat({0.62, 0.23, 0.11422, 0.26, 0.68, 0.06, 0.01, 0.09, 0.72521})});
 
-    // Small 2x2x1 HueSatMap (2 hues, 2 sats, 1 val -> 4 entries * 3 floats)
     std::vector<uint8_t> hsmDims;
     appendU32(hsmDims, 2);
     appendU32(hsmDims, 2);
@@ -104,7 +102,6 @@ std::vector<uint8_t> buildSyntheticDcp(const std::string& cameraModel,
     entries.push_back({50938, 11, 12, hsmData});
     entries.push_back({50939, 11, 12, hsmData});
 
-    // Small 2x2x1 LookTable
     entries.push_back({50981, 4, 3, hsmDims});
     std::vector<uint8_t> lookData;
     for (int s = 0; s < 2; ++s) {
@@ -142,7 +139,7 @@ std::vector<uint8_t> buildSyntheticDcp(const std::string& cameraModel,
             if (extra.size() % 2 != 0) extra.push_back(0);
         }
     }
-    appendU32(out, 0); // next IFD = 0
+    appendU32(out, 0);
     out.insert(out.end(), extra.begin(), extra.end());
     return out;
 }
@@ -179,7 +176,6 @@ void testSchemaV25JsonRoundTripAndValidation() {
     checkPass(parseEditRecipe(json, roundTrip, err), "v25 dcp_file parses cleanly: " + err);
     checkPass(roundTrip.inputProfile == r.inputProfile, "v25 dcp_file round-trips all fields");
 
-    // DNG embedded round-trip
     EditRecipe dngR = r;
     dngR.inputProfile = {};
     dngR.inputProfile.source = EditInputProfileSource::DngEmbedded;
@@ -193,7 +189,6 @@ void testSchemaV25JsonRoundTripAndValidation() {
     checkPass(parseEditRecipe(dngJson, dngRound, err), "v25 dng_embedded parses cleanly: " + err);
     checkPass(dngRound.inputProfile == dngR.inputProfile, "v25 dng_embedded round-trips all fields");
 
-    // Default elision: inactive input_profile downgrades schema_version and omits edits.input_profile
     EditRecipe inactive = r;
     inactive.inputProfile = {};
     const std::string inactiveJson = serializeEditRecipe(inactive);
@@ -201,7 +196,6 @@ void testSchemaV25JsonRoundTripAndValidation() {
     checkPass(inactiveDoc.at("schema_version") == 17, "inactive v25 downgrades to schema_version 17");
     checkPass(!inactiveDoc.at("edits").contains("input_profile"), "inactive recipe omits edits.input_profile");
 
-    // Rejections
     auto expectReject = [&](const nlohmann::json& doc, const char* label) {
         EditRecipe bad{};
         std::string badErr;
@@ -269,9 +263,8 @@ void testRfb1BinaryTlvRoundTrip() {
               "RFB1 decodes v25 full snapshot: " + err);
     checkPass(decoded.inputProfile == s.inputProfile, "RFB1 round-trips dcp_file inputProfile");
 
-    // Incremental patch: toggle toneCurve off and lookTable on
     tlv::FrameBuilder patch(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
-    patch.addU32(tlv::Tag::InputProfileFlags, 0x03u); // hsm=1, look=1, tone=0
+    patch.addU32(tlv::Tag::InputProfileFlags, 0x03u);
     const auto patchBytes = patch.build();
     CanonicalEditState patched{};
     checkPass(tlv::decodeEditStateBinaryFrame(patchBytes.data(), patchBytes.size(), true, decoded, patched, outOp, &err),
@@ -279,7 +272,6 @@ void testRfb1BinaryTlvRoundTrip() {
     checkPass(patched.inputProfile.hueSatMap && patched.inputProfile.lookTable && !patched.inputProfile.toneCurve,
               "RFB1 incremental patch updates flags cleanly");
 
-    // Clear via InputProfileSource = 0
     tlv::FrameBuilder clearPatch(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
     clearPatch.addU32(tlv::Tag::InputProfileSource, 0u);
     const auto clearBytes = clearPatch.build();
@@ -289,7 +281,6 @@ void testRfb1BinaryTlvRoundTrip() {
     checkPass(!cleared.inputProfile.active() && cleared.inputProfile.path.empty() && cleared.inputProfile.sha256.empty(),
               "RFB1 InputProfileSource=0 clears all subfields");
 
-    // HDR frame must reject SDR-only input_profile tags
     tlv::FrameBuilder hdrBad(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
     hdrBad.addU32(tlv::Tag::InputProfileSource, 1u);
     const auto hdrBadBytes = hdrBad.build();
@@ -322,7 +313,6 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
     const std::string shaA = hash::sha256Bytes(dcpBytesA.data(), dcpBytesA.size());
     const std::string shaB = hash::sha256Bytes(dcpBytesB.data(), dcpBytesB.size());
 
-    // 1. Read-only C ABI: sony2fuji_probe_camera_input_profile
     {
         sony2fuji_camera_input_profile_info info{};
         info.version = SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION;
@@ -362,7 +352,6 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
                   "probe rejects malformed DCP with typed Malformed error_code");
     }
 
-    // 2. Read-only C ABI: sony2fuji_list_dng_embedded_profiles
     {
         sony2fuji_blob blob{};
         const auto st = sony2fuji_list_dng_embedded_profiles(bayerDng.u8string().c_str(), &blob);
@@ -381,7 +370,6 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
         sony2fuji_release_blob(&blob);
     }
 
-    // 3. Pipeline end-to-end via sony2fuji_apply_params: cache invalidation & SHA-256 tamper protection
     sony2fuji_session* session = nullptr;
     checkPass(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr, "creates session");
     sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), SONY2FUJI_GPU_OFF};
@@ -449,13 +437,11 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
     checkPass(renderWith(dcpPathA.u8string(), shaA, true, true, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxA) == SONY2FUJI_STATUS_OK,
               "Pipeline renders with DCP A");
     dc0 = sony2fuji_session_get_raw_decode_count(session);
-    // Identical settings -> cache hit (no extra RAW decode)
     checkPass(renderWith(dcpPathA.u8string(), shaA, true, true, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxA2) == SONY2FUJI_STATUS_OK,
               "Pipeline re-renders identical DCP A from cache");
     dc1 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc1 == dc0 && pxA == pxA2, "identical DCP A hits RAW cache (decode count unchanged)");
 
-    // Apply identical DCP A via RFB1 binary channel -> must match JSON render and hit RAW cache
     {
         CanonicalEditState binState{};
         binState.isHdr = false;
@@ -503,25 +489,21 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
         checkPass(pxABinary == pxA, "RFB1 binary apply matches JSON render pixels");
     }
 
-    // Toggle look_table -> invalidates cache
     checkPass(renderWith(dcpPathA.u8string(), shaA, true, false, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxNoLook) == SONY2FUJI_STATUS_OK,
               "Pipeline toggles look_table off");
     dc2 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc2 == dc1 + 1, "toggling look_table invalidates RAW cache");
 
-    // Toggle tone_curve -> invalidates cache
     checkPass(renderWith(dcpPathA.u8string(), shaA, true, false, true, SONY2FUJI_WB_CAMERA, 6500.0f, pxTone) == SONY2FUJI_STATUS_OK,
               "Pipeline toggles tone_curve on");
     dc3 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc3 == dc2 + 1, "toggling tone_curve invalidates RAW cache");
 
-    // Change WB -> invalidates cache
     checkPass(renderWith(dcpPathA.u8string(), shaA, true, false, true, SONY2FUJI_WB_TEMPERATURE, 4200.0f, pxWb) == SONY2FUJI_STATUS_OK,
               "Pipeline changes WB temperature with DCP active");
     dc4 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc4 == dc3 + 1, "changing WB invalidates RAW cache");
 
-    // Interactive preview WB drag with active DCP MUST NOT take the linear 3x3 WB shortcut
     {
         checkPass(sony2fuji_session_set_interactive_preview(session, 1) == SONY2FUJI_STATUS_OK,
                   "enables interactive preview");
@@ -579,13 +561,11 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
         dc4 = dcPrev2;
     }
 
-    // Switch to DCP B -> invalidates cache
     checkPass(renderWith(dcpPathB.u8string(), shaB, true, true, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxB) == SONY2FUJI_STATUS_OK,
               "Pipeline switches to DCP B");
     dc5 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc5 == dc4 + 1 && pxB != pxA, "switching profile invalidates RAW cache and alters pixels");
 
-    // Restore DCP A -> decodes once, then identical repeat hits cache again
     {
         std::vector<uint8_t> pxRestore1, pxRestore2;
         checkPass(renderWith(dcpPathA.u8string(), shaA, true, true, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxRestore1) == SONY2FUJI_STATUS_OK,
@@ -599,7 +579,6 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
         dc5 = dcRestore2;
     }
 
-    // SHA-256 tamper protection: replace dcpPathB on disk with dcpBytesA while keeping shaB in params
     writeFile(dcpPathB, dcpBytesA);
     std::vector<uint8_t> pxTampered;
     const auto tamperSt = renderWith(dcpPathB.u8string(), shaB, true, true, false, SONY2FUJI_WB_CAMERA, 6500.0f, pxTampered);
@@ -607,7 +586,6 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
     dc6 = sony2fuji_session_get_raw_decode_count(session);
     checkPass(dc6 == dc5, "tampered DCP fails before decoding");
 
-    // Out-of-range DNG embedded index fails cleanly
     {
         nlohmann::json badDng = {
             {"schema_version", 25},
@@ -646,7 +624,7 @@ void testReadOnlyCAbiAndPipelineEndToEnd() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
-} // namespace
+}
 
 int main() {
     testSchemaV25JsonRoundTripAndValidation();

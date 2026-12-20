@@ -1,4 +1,4 @@
-#include "core/photo_color.h"
+#include "domain/color/photo_color.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
@@ -94,8 +94,6 @@ static void hslSession() {
     if (available) {
         assert(status == SONY2FUJI_STATUS_OK);
         assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
-    // Without a compiled GPU backend a Force request must say "unsupported",
-    // never fake a CPU result and never report a processing failure.
     } else {
         assert(status == SONY2FUJI_STATUS_UNSUPPORTED);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
@@ -137,7 +135,6 @@ static void hslNearGrayContinuity() {
     }
     options = {};
     options.lightness[0] = 40;
-    // Low-chroma camera noise (1..5 RGB8 levels) must stay near-inert instead of jumping by full lightness offset.
     for (float spread : {.5f / 255, 1.f / 255, 2.f / 255, 4.f / 255}) {
         const RGB pixel(.3f + spread, .3f, .3f);
         const auto adjusted = applyHsl(pixel, options);
@@ -146,7 +143,6 @@ static void hslNearGrayContinuity() {
             std::min({adjusted.r, adjusted.g, adjusted.b})) * .5f;
         assert(lightness >= sourceLightness && (lightness - sourceLightness) < 1.f / 255);
     }
-    // Chroma mask increases monotonically across [0, 0.20] and reaches full gain at baseChroma >= 0.20.
     float prevDeltaL = 0.f;
     for (float spread : {.02f, .08f, .14f, .20f, .30f}) {
         const RGB pixel(.35f + spread * .5f, .35f - spread * .5f, .35f - spread * .5f);
@@ -169,7 +165,6 @@ static void hslNearGrayContinuity() {
         assert(std::abs(below.g - above.g) < 1e-4f);
         assert(std::abs(below.b - above.b) < 1e-4f);
     }
-    // Proportional odds curve preserves shadow/highlight separation without flat endpoint clipping.
     HslOptions darkenGreen;
     darkenGreen.lightness[3] = -62.4f;
     const auto darkLeaf = applyHsl(RGB(44.f / 255.f, 60.f / 255.f, 29.f / 255.f), darkenGreen);

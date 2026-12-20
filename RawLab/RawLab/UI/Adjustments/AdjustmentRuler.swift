@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 
 struct AdjustmentRuler: UIViewRepresentable {
+    static let baselineY: CGFloat = 34
+    static let majorLabelTopOffset: CGFloat = 13
+    static let majorLabelTop: CGFloat = baselineY + majorLabelTopOffset
+
     @Binding var value: Double
     let scale: AdjustmentScale
     let defaultValue: Double?
@@ -32,7 +36,6 @@ struct AdjustmentRuler: UIViewRepresentable {
     static func dismantleUIView(_ view: AdjustmentRulerView, coordinator: Void) { view.cancel() }
 }
 
-// MARK: - Continuous tape, discrete values
 
 final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
     private var scale = AdjustmentScale(range: 0...1, step: 0.01)
@@ -123,7 +126,6 @@ final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
 
     override var isHidden: Bool { didSet { if isHidden { cancel() } } }
     override var canBecomeFirstResponder: Bool { true }
-    // 保留硬件方向键焦点，不为数值标尺唤出文本软键盘。
     override var inputView: UIView? { keyboardlessInput }
     override func resignFirstResponder() -> Bool { cancel(); return super.resignFirstResponder() }
 
@@ -272,7 +274,7 @@ final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
             context.fillEllipse(in: CGRect(x: x - 7, y: y - 7, width: 14, height: 14))
             return
         }
-        let baseline = 34.0, now = CACurrentMediaTime()
+        let baseline = AdjustmentRuler.baselineY, now = CACurrentMediaTime()
         let viewport = scale.window(at: position, width: bounds.width)
         let indicator = viewport.indicator * bounds.width
         if directionColors.count >= 2,
@@ -299,7 +301,7 @@ final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
                 let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.secondaryLabel]
                 let width = text.size(withAttributes: attributes).width
                 if x - width / 2 > lastLabelRight + 12 {
-                    text.draw(at: CGPoint(x: x - width / 2, y: baseline + 13), withAttributes: attributes)
+                    text.draw(at: CGPoint(x: x - width / 2, y: AdjustmentRuler.majorLabelTop), withAttributes: attributes)
                     lastLabelRight = x + width / 2
                 }
             }

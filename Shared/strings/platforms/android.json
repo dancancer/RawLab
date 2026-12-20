@@ -294,12 +294,6 @@
       "source": "数量",
       "types": []
     },
-    "analog_activate_pro_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "激活 Pro 授权…",
-      "types": []
-    },
     "analog_acutance_amount": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -321,7 +315,7 @@
     "analog_acutance_toggle": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "化学边缘锐度（Acutance）[Pro]",
+      "source": "化学边缘锐度 (Acutance)",
       "types": []
     },
     "analog_darkroom_title": {
@@ -369,7 +363,7 @@
     "analog_export_license_required": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。",
+      "source": "当前配方暂时无法导出。",
       "types": []
     },
     "analog_film_advanced": {
@@ -520,12 +514,6 @@
       "source": "片基红橙光晕（Halation）",
       "types": []
     },
-    "analog_has_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "含免费",
-      "types": []
-    },
     "analog_highlight_boost": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -541,113 +529,19 @@
     "analog_lab_density": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "印相密度 [Pro]",
+      "source": "印相密度",
       "types": []
     },
     "analog_lab_separation": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "色彩分离 [Pro]",
+      "source": "色彩分离",
       "types": []
     },
     "analog_lab_vibrance": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "印相鲜艳度 [Pro]",
-      "types": []
-    },
-    "analog_license_activate": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线激活",
-      "types": []
-    },
-    "analog_license_activated_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。",
-      "types": []
-    },
-    "analog_license_active": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "Analog Pro 已激活",
-      "types": []
-    },
-    "analog_license_clear": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "移除授权",
-      "types": []
-    },
-    "analog_license_cleared_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "已移除当前设备的 Analog Pro 离线授权。",
-      "types": []
-    },
-    "analog_license_credential_store_unavailable": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "无法在本机安全保存授权码，请稍后重试。",
-      "types": []
-    },
-    "analog_license_dialog_desc": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。",
-      "types": []
-    },
-    "analog_license_dialog_title": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "RawLab Analog Pro 离线授权",
-      "types": []
-    },
-    "analog_license_empty_error": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "请先粘贴离线授权码（以 RLA1- 开头）。",
-      "types": []
-    },
-    "analog_license_failed": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s"
-      ],
-      "source": "授权验证失败：{0}",
-      "types": [
-        "s"
-      ]
-    },
-    "analog_license_free_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro",
-      "types": []
-    },
-    "analog_license_paste_label": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "粘贴离线授权码（RLA1-...）",
-      "types": []
-    },
-    "analog_license_status_active_detail": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s",
-        "%2$s"
-      ],
-      "source": "授权用户：{0} · 覆盖主版本：{1}",
-      "types": [
-        "s",
-        "s"
-      ]
-    },
-    "analog_license_status_free_detail": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。",
+      "source": "印相鲜艳度",
       "types": []
     },
     "analog_manual_focal_toggle": {
@@ -660,6 +554,24 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "物理柔光镜",
+      "types": []
+    },
+    "analog_output_mode": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "输出模式",
+      "types": []
+    },
+    "analog_output_mode_negative_scan": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "负片扫描",
+      "types": []
+    },
+    "analog_output_mode_print": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暗房印片",
       "types": []
     },
     "analog_print_auto": {
@@ -680,12 +592,6 @@
       "source": "印片纸 / 扩印",
       "types": []
     },
-    "analog_pro_export_notice": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。",
-      "types": []
-    },
     "analog_recovery_radius": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -704,6 +610,132 @@
       "source": "重置光学暗房",
       "types": []
     },
+    "analog_scan_auto_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描自动白平衡",
+      "types": []
+    },
+    "analog_scan_bandwidth_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光源带宽",
+      "types": []
+    },
+    "analog_scan_blue_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝光波长",
+      "types": []
+    },
+    "analog_scan_contrast": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描反差",
+      "types": []
+    },
+    "analog_scan_cyan": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色滤色",
+      "types": []
+    },
+    "analog_scan_exposure": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描曝光",
+      "types": []
+    },
+    "analog_scan_green_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿光波长",
+      "types": []
+    },
+    "analog_scan_magenta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "品红滤色",
+      "types": []
+    },
+    "analog_scan_preset": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描预设",
+      "types": []
+    },
+    "analog_scan_preset_auto_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动白平衡直扫",
+      "types": []
+    },
+    "analog_scan_preset_bw_80": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "宽带 80nm",
+      "types": []
+    },
+    "analog_scan_preset_contrast_125": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "反差 1.25",
+      "types": []
+    },
+    "analog_scan_preset_custom": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自定义",
+      "types": []
+    },
+    "analog_scan_preset_cyan_off": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色 +0.50（关自动白平衡）",
+      "types": []
+    },
+    "analog_scan_preset_cyan_on": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色 +0.50（开自动白平衡）",
+      "types": []
+    },
+    "analog_scan_preset_exp_07": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光 +0.7 EV",
+      "types": []
+    },
+    "analog_scan_preset_neutral": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "标准中性直扫",
+      "types": []
+    },
+    "analog_scan_preset_red_670": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红光 670nm",
+      "types": []
+    },
+    "analog_scan_red_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红光波长",
+      "types": []
+    },
+    "analog_scan_spectrum": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光源光谱参数",
+      "types": []
+    },
+    "analog_scan_yellow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黄色滤色",
+      "types": []
+    },
     "analog_stage_diffusion": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -714,12 +746,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "2. 胶片显影",
-      "types": []
-    },
-    "analog_tier_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费",
       "types": []
     },
     "app_name": {
@@ -3758,6 +3784,26 @@
       "source": "导出",
       "types": []
     },
+    "export_approx_batch_size": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "预估总计 ~{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "export_approx_size": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "约 ~{0}",
+      "types": [
+        "s"
+      ]
+    },
     "export_color_space": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -3770,10 +3816,52 @@
       "source": "照片已保存",
       "types": []
     },
+    "export_estimated_file_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "估算文件大小",
+      "types": []
+    },
+    "export_estimating_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "估算中…",
+      "types": []
+    },
+    "export_format": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "导出格式",
+      "types": []
+    },
+    "export_include_location": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含位置信息 (GPS)",
+      "types": []
+    },
+    "export_include_serial_numbers": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "包含相机与镜头序列号",
+      "types": []
+    },
+    "export_metadata_privacy": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "元数据隐私",
+      "types": []
+    },
     "export_output_sharpening": {
       "file": "strings.xml",
       "formats": [],
       "source": "输出锐化",
+      "types": []
+    },
+    "export_privacy_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。",
       "types": []
     },
     "exporting": {
@@ -4345,8 +4433,20 @@
     "hdr_memory": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。",
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
       "types": []
+    },
+    "hdr_memory_shortfall": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
+      "types": [
+        "s",
+        "s"
+      ]
     },
     "hdr_not_hdr": {
       "file": "editor_strings.xml",
@@ -4771,7 +4871,7 @@
     "jpeg_description": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "sRGB · 质量 95 · 保留拍摄元数据",
+      "source": "sRGB · 可调 JPEG 质量 · 保留拍摄元数据",
       "types": []
     },
     "language": {
@@ -6396,6 +6496,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "任务使用的外观文件不可用，请重新创建任务。",
+      "types": []
+    },
+    "message_tiff16_decode_limit": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "16 位 TIFF 超过 3200 万像素解码上限。",
       "types": []
     },
     "message_tint": {
@@ -8184,6 +8290,12 @@
       "source": "纹理",
       "types": []
     },
+    "third_party_notices": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "第三方开源声明",
+      "types": []
+    },
     "threshold_short": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -9548,6 +9660,14 @@
       "ja": "16ビットPNGはデコード上限の3200万画素を超えています。",
       "zh-Hans": "16 位 PNG 超过 3200 万像素解码上限。"
     },
+    "16 位 TIFF 超过 3200 万像素解码上限。": {
+      "de": "16-Bit-TIFF überschreitet die Dekodierungsgrenze von 32 Megapixeln.",
+      "en": "16-bit TIFF exceeds the 32 MP decode limit.",
+      "es": "El TIFF de 16 bits supera el límite de decodificación de 32 MP.",
+      "fr": "Le TIFF 16 bits dépasse la limite de décodage de 32 Mpx.",
+      "ja": "16ビットTIFFはデコード上限の3200万画素を超えています。",
+      "zh-Hans": "16 位 TIFF 超过 3200 万像素解码上限。"
+    },
     "16 位无损压缩 TIFF · 保留拍摄元数据": {
       "de": "Verlustfrei komprimiertes 16-Bit-TIFF · Aufnahmemetadaten",
       "en": "16-bit lossless compressed TIFF · capture metadata",
@@ -9604,13 +9724,13 @@
       "ja": "sRGB · 16 ビット可逆画像 · 撮影メタデータ",
       "zh-Hans": "sRGB · 16 位无损图像 · 保留拍摄元数据"
     },
-    "sRGB · 质量 95 · 保留拍摄元数据": {
-      "de": "sRGB · Qualität 95 · Aufnahmemetadaten",
-      "en": "sRGB · quality 95 · capture metadata",
-      "es": "sRGB · calidad 95 · metadatos de captura",
-      "fr": "sRGB · qualité 95 · métadonnées de prise de vue",
-      "ja": "sRGB · 品質 95 · 撮影メタデータ",
-      "zh-Hans": "sRGB · 质量 95 · 保留拍摄元数据"
+    "sRGB · 可调 JPEG 质量 · 保留拍摄元数据": {
+      "de": "sRGB · einstellbare JPEG-Qualität · Aufnahmemetadaten",
+      "en": "sRGB · adjustable JPEG quality · capture metadata",
+      "es": "sRGB · calidad JPEG ajustable · metadatos de captura",
+      "fr": "sRGB · qualité JPEG réglable · métadonnées de prise de vue",
+      "ja": "sRGB · JPEG 画質調整可 · 撮影メタデータ",
+      "zh-Hans": "sRGB · 可调 JPEG 质量 · 保留拍摄元数据"
     },
     "{0} / {1}": {
       "de": "{0} / {1}",
@@ -10011,6 +10131,14 @@
       "fr": "Progression de l’importation",
       "ja": "読み込みの進捗",
       "zh-Hans": "导入进度"
+    },
+    "导出格式": {
+      "de": "Exportformat",
+      "en": "Export format",
+      "es": "Formato de exportación",
+      "fr": "Format d’exportation",
+      "ja": "書き出し形式",
+      "zh-Hans": "导出格式"
     },
     "导出结果": {
       "de": "Exportergebnis",

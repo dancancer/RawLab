@@ -125,10 +125,6 @@
       "formats": [],
       "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"
     },
-    "Analog Pro 已激活": {
-      "formats": [],
-      "source": "Analog Pro 已激活"
-    },
     "C-41 彩色负片": {
       "formats": [],
       "source": "C-41 彩色负片"
@@ -381,14 +377,6 @@
       "formats": [],
       "source": "No image loaded."
     },
-    "Pro 已激活": {
-      "formats": [],
-      "source": "Pro 已激活"
-    },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
-      "formats": [],
-      "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
-    },
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
@@ -405,6 +393,10 @@
       "formats": [],
       "source": "RAW 降噪"
     },
+    "RGB 分量": {
+      "formats": [],
+      "source": "RGB 分量"
+    },
     "RGB 直方图": {
       "formats": [],
       "source": "RGB 直方图"
@@ -412,10 +404,6 @@
     "Raster decode failed.": {
       "formats": [],
       "source": "Raster decode failed."
-    },
-    "RawLab Analog 授权": {
-      "formats": [],
-      "source": "RawLab Analog 授权"
     },
     "RawLab 中性显影（近似）": {
       "formats": [],
@@ -690,6 +678,10 @@
       "formats": [],
       "source": "亮度下限"
     },
+    "亮度波形": {
+      "formats": [],
+      "source": "亮度波形"
+    },
     "亮度范围": {
       "formats": [],
       "source": "亮度范围"
@@ -837,6 +829,14 @@
     "伪红外（旧版）": {
       "formats": [],
       "source": "伪红外（旧版）"
+    },
+    "估算中…": {
+      "formats": [],
+      "source": "估算中…"
+    },
+    "估算文件大小": {
+      "formats": [],
+      "source": "估算文件大小"
     },
     "位置与尺寸": {
       "formats": [],
@@ -1000,6 +1000,10 @@
       "formats": [],
       "source": "元数据匹配"
     },
+    "元数据隐私": {
+      "formats": [],
+      "source": "元数据隐私"
+    },
     "先检查每张照片的草稿和已保存调整，再确认冻结任务。": {
       "formats": [],
       "source": "先检查每张照片的草稿和已保存调整，再确认冻结任务。"
@@ -1036,25 +1040,17 @@
       "formats": [],
       "source": "光晕阈值"
     },
+    "光源光谱参数": {
+      "formats": [],
+      "source": "光源光谱参数"
+    },
+    "光源带宽": {
+      "formats": [],
+      "source": "光源带宽"
+    },
     "光线": {
       "formats": [],
       "source": "光线"
-    },
-    "免费": {
-      "formats": [],
-      "source": "免费"
-    },
-    "免费体验版": {
-      "formats": [],
-      "source": "免费体验版"
-    },
-    "免费体验版 · 激活 Pro": {
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
-      "formats": [],
-      "source": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
     },
     "全局": {
       "formats": [],
@@ -1127,9 +1123,16 @@
       "formats": [],
       "source": "兼容导入 · 未验证"
     },
-    "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
+    "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+    },
+    "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
     },
     "内存不足，无法解码普通图片。": {
       "formats": [],
@@ -1237,9 +1240,17 @@
       "formats": [],
       "source": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
     },
+    "包含位置信息 (GPS)": {
+      "formats": [],
+      "source": "包含位置信息 (GPS)"
+    },
     "包含几何或镜头调整。": {
       "formats": [],
       "source": "包含几何或镜头调整。"
+    },
+    "包含相机与镜头序列号": {
+      "formats": [],
+      "source": "包含相机与镜头序列号"
     },
     "包含筛选范围外的已选照片": {
       "formats": [],
@@ -1389,6 +1400,10 @@
       "formats": [],
       "source": "双击名称或轨道恢复默认值。"
     },
+    "反差 1.25": {
+      "formats": [],
+      "source": "反差 1.25"
+    },
     "反相": {
       "formats": [],
       "source": "反相"
@@ -1512,6 +1527,10 @@
     "命名白平衡预设无法直接换算为色温/色调，已忽略。": {
       "formats": [],
       "source": "命名白平衡预设无法直接换算为色温/色调，已忽略。"
+    },
+    "品红滤色": {
+      "formats": [],
+      "source": "品红滤色"
     },
     "四分之一灵敏度": {
       "formats": [],
@@ -1742,6 +1761,10 @@
     "实时取景、调整参数并拍摄": {
       "formats": [],
       "source": "实时取景、调整参数并拍摄"
+    },
+    "宽带 80nm": {
+      "formats": [],
+      "source": "宽带 80nm"
     },
     "宽度": {
       "formats": [],
@@ -2304,10 +2327,6 @@
       "formats": [],
       "source": "已确认相机同时将原件保存到存储卡。"
     },
-    "已移除授权，恢复为免费体验版。": {
-      "formats": [],
-      "source": "已移除授权，恢复为免费体验版。"
-    },
     "已编辑": {
       "formats": [],
       "source": "已编辑"
@@ -2502,10 +2521,6 @@
       "formats": [],
       "source": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
     },
-    "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
-      "formats": [],
-      "source": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
-    },
     "当前照片或调整记录无效，无法安全重置。": {
       "formats": [],
       "source": "当前照片或调整记录无效，无法安全重置。"
@@ -2513,10 +2528,6 @@
     "当前照片的设置尚不可用。": {
       "formats": [],
       "source": "当前照片的设置尚不可用。"
-    },
-    "当前状态": {
-      "formats": [],
-      "source": "当前状态"
     },
     "当前状态下相机未接受对焦点设置。": {
       "formats": [],
@@ -2553,6 +2564,10 @@
     "当前配方不可用，无法安全重置外观。": {
       "formats": [],
       "source": "当前配方不可用，无法安全重置外观。"
+    },
+    "当前配方暂时无法导出。": {
+      "formats": [],
+      "source": "当前配方暂时无法导出。"
     },
     "径向渐变": {
       "formats": [],
@@ -2714,9 +2729,25 @@
       "formats": [],
       "source": "打开设置…"
     },
+    "扫描反差": {
+      "formats": [],
+      "source": "扫描反差"
+    },
+    "扫描曝光": {
+      "formats": [],
+      "source": "扫描曝光"
+    },
     "扫描相机二维码": {
       "formats": [],
       "source": "扫描相机二维码"
+    },
+    "扫描自动白平衡": {
+      "formats": [],
+      "source": "扫描自动白平衡"
+    },
+    "扫描预设": {
+      "formats": [],
+      "source": "扫描预设"
     },
     "批量导出": {
       "formats": [],
@@ -2828,30 +2859,6 @@
     "授权核对相册中的保存结果": {
       "formats": [],
       "source": "授权核对相册中的保存结果"
-    },
-    "授权状态": {
-      "formats": [],
-      "source": "授权状态"
-    },
-    "授权码格式无效，应以 RLA1- 开头。": {
-      "formats": [],
-      "source": "授权码格式无效，应以 RLA1- 开头。"
-    },
-    "授权码签名校验失败，请检查是否完整复制。": {
-      "formats": [],
-      "source": "授权码签名校验失败，请检查是否完整复制。"
-    },
-    "授权类型": {
-      "formats": [],
-      "source": "授权类型"
-    },
-    "授权编号": {
-      "formats": [],
-      "source": "授权编号"
-    },
-    "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
-      "formats": [],
-      "source": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
     },
     "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。": {
       "formats": [],
@@ -3172,10 +3179,6 @@
       "formats": [],
       "source": "无法取得 RAW 原片，请在系统设置中授权访问这张照片后重试。"
     },
-    "无法在本机安全保存授权码，请稍后重试。": {
-      "formats": [],
-      "source": "无法在本机安全保存授权码，请稍后重试。"
-    },
     "无法导出诊断包。": {
       "formats": [],
       "source": "无法导出诊断包。"
@@ -3450,6 +3453,10 @@
       "formats": [],
       "source": "暖金光影 · 质感人像"
     },
+    "暗房印片": {
+      "formats": [],
+      "source": "暗房印片"
+    },
     "暗角": {
       "formats": [],
       "source": "暗角"
@@ -3497,6 +3504,10 @@
     "曝光": {
       "formats": [],
       "source": "曝光"
+    },
+    "曝光 +0.7 EV": {
+      "formats": [],
+      "source": "曝光 +0.7 EV"
     },
     "曝光基准": {
       "formats": [],
@@ -3549,10 +3560,6 @@
     "有多个匹配镜头，请手动选择": {
       "formats": [],
       "source": "有多个匹配镜头，请手动选择"
-    },
-    "有效期至": {
-      "formats": [],
-      "source": "有效期至"
     },
     "有文件超出相机导入上限，请调整起点或格式。": {
       "formats": [],
@@ -3742,6 +3749,10 @@
     "标准": {
       "formats": [],
       "source": "标准"
+    },
+    "标准中性直扫": {
+      "formats": [],
+      "source": "标准中性直扫"
     },
     "标准显影": {
       "formats": [],
@@ -3989,14 +4000,6 @@
       "formats": [],
       "source": "此快照已损坏并被隔离，无法应用。"
     },
-    "此授权码不支持当前主版本。": {
-      "formats": [],
-      "source": "此授权码不支持当前主版本。"
-    },
-    "此授权码已过期。": {
-      "formats": [],
-      "source": "此授权码已过期。"
-    },
     "此操作只恢复%@组内的调整，其他分组保持不变。": {
       "formats": [
         "%@"
@@ -4090,10 +4093,6 @@
     "水平透视": {
       "formats": [],
       "source": "水平透视"
-    },
-    "永久离线授权": {
-      "formats": [],
-      "source": "永久离线授权"
     },
     "污点修复": {
       "formats": [],
@@ -4633,6 +4632,10 @@
       "formats": [],
       "source": "省略自动黑位"
     },
+    "矢量示波器": {
+      "formats": [],
+      "source": "矢量示波器"
+    },
     "确定": {
       "formats": [],
       "source": "确定"
@@ -4652,10 +4655,6 @@
     "离开前应用更改？": {
       "formats": [],
       "source": "离开前应用更改？"
-    },
-    "离线激活": {
-      "formats": [],
-      "source": "离线激活"
     },
     "移除": {
       "formats": [],
@@ -4677,10 +4676,6 @@
       "formats": [],
       "source": "移除外观…"
     },
-    "移除当前授权": {
-      "formats": [],
-      "source": "移除当前授权"
-    },
     "空气清透 · 少女淡蓝": {
       "formats": [],
       "source": "空气清透 · 少女淡蓝"
@@ -4696,6 +4691,10 @@
     "端点固定": {
       "formats": [],
       "source": "端点固定"
+    },
+    "第三方开源声明": {
+      "formats": [],
+      "source": "第三方开源声明"
     },
     "等待导出": {
       "formats": [],
@@ -4779,6 +4778,14 @@
       "formats": [],
       "source": "红"
     },
+    "红光 670nm": {
+      "formats": [],
+      "source": "红光 670nm"
+    },
+    "红光波长": {
+      "formats": [],
+      "source": "红光波长"
+    },
     "红原色": {
       "formats": [],
       "source": "红原色"
@@ -4794,6 +4801,12 @@
     "红色": {
       "formats": [],
       "source": "红色"
+    },
+    "约 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "约 ~{0}"
     },
     "纯预览": {
       "formats": [],
@@ -4864,6 +4877,10 @@
     "绿": {
       "formats": [],
       "source": "绿"
+    },
+    "绿光波长": {
+      "formats": [],
+      "source": "绿光波长"
     },
     "绿原色": {
       "formats": [],
@@ -4982,6 +4999,10 @@
     "自动源": {
       "formats": [],
       "source": "自动源"
+    },
+    "自动白平衡直扫": {
+      "formats": [],
+      "source": "自动白平衡直扫"
     },
     "自动蒙版": {
       "formats": [],
@@ -5128,6 +5149,10 @@
     "蓝": {
       "formats": [],
       "source": "蓝"
+    },
+    "蓝光波长": {
+      "formats": [],
+      "source": "蓝光波长"
     },
     "蓝原色": {
       "formats": [],
@@ -5495,6 +5520,10 @@
       "formats": [],
       "source": "调色快照"
     },
+    "负片扫描": {
+      "formats": [],
+      "source": "负片扫描"
+    },
     "负片非对称": {
       "formats": [],
       "source": "负片非对称"
@@ -5539,14 +5568,6 @@
       "formats": [],
       "source": "输入坐标"
     },
-    "输入离线授权码": {
-      "formats": [],
-      "source": "输入离线授权码"
-    },
-    "输入离线授权码…": {
-      "formats": [],
-      "source": "输入离线授权码…"
-    },
     "输入范围": {
       "formats": [],
       "source": "输入范围"
@@ -5570,6 +5591,10 @@
     "输出坐标": {
       "formats": [],
       "source": "输出坐标"
+    },
+    "输出模式": {
+      "formats": [],
+      "source": "输出模式"
     },
     "输出范围": {
       "formats": [],
@@ -6106,10 +6131,6 @@
       "formats": [],
       "source": "隐藏照片信息"
     },
-    "需要 RawLab Analog Pro 授权": {
-      "formats": [],
-      "source": "需要 RawLab Analog Pro 授权"
-    },
     "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。": {
       "formats": [],
       "source": "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。"
@@ -6129,6 +6150,24 @@
     "青色 (C)": {
       "formats": [],
       "source": "青色 (C)"
+    },
+    "青色 +0.50（关自动白平衡）": {
+      "formats": [],
+      "source": "青色 +0.50（关自动白平衡）"
+    },
+    "青色 +0.50（开自动白平衡）": {
+      "formats": [],
+      "source": "青色 +0.50（开自动白平衡）"
+    },
+    "青色滤色": {
+      "formats": [],
+      "source": "青色滤色"
+    },
+    "预估总计 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "预估总计 ~{0}"
     },
     "预览": {
       "formats": [],
@@ -6336,6 +6375,10 @@
       "formats": [],
       "source": "黄色 (Y)"
     },
+    "黄色滤色": {
+      "formats": [],
+      "source": "黄色滤色"
+    },
     "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓": {
       "formats": [],
       "source": "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓"
@@ -6388,6 +6431,10 @@
     "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
       "formats": [],
       "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+    },
+    "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
+      "formats": [],
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"
     },
     "默认降噪设置": {
       "formats": [],
@@ -6496,14 +6543,6 @@
       "ja": "画像が読み込まれていません。",
       "zh-Hans": "尚未载入图片。"
     },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。": {
-      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
-      "en": "Pro presets include real-time full-frame preview; exporting requires an offline RawLab Analog Pro license.",
-      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia sin conexión de RawLab Analog Pro.",
-      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence hors ligne RawLab Analog Pro.",
-      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro オフラインライセンスが必要です。",
-      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 离线授权。"
-    },
     "Raster decode failed.": {
       "de": "Rasterdekodierung fehlgeschlagen.",
       "en": "Raster Decode Failed.",
@@ -6511,14 +6550,6 @@
       "fr": "Échec du décodage de l’image raster.",
       "ja": "ラスターのデコードに失敗しました。",
       "zh-Hans": "普通图片解码失败。"
-    },
-    "RawLab Analog 授权": {
-      "de": "RawLab Analog-Lizenz",
-      "en": "RawLab Analog License",
-      "es": "Licencia de RawLab Analog",
-      "fr": "Licence RawLab Analog",
-      "ja": "RawLab Analog ライセンス",
-      "zh-Hans": "RawLab Analog 授权"
     },
     "RawLab 内的相机原件": {
       "de": "Kameraoriginale in RawLab",
@@ -6719,14 +6750,6 @@
       "fr": "Vérifiez le brouillon et les réglages enregistrés de chaque photo, puis confirmez pour figer la tâche.",
       "ja": "各写真の下書きと保存済みの調整を確認してから、タスクを確定してください。",
       "zh-Hans": "先检查每张照片的草稿和已保存调整，再确认冻结任务。"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。": {
-      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle anderen Voreinstellungen. Fügen Sie Ihren Offline-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
-      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all other presets. Paste your offline license key (RLA1-...) to unlock full export locally.",
-      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, y vista previa en vivo para el resto. Pega tu clave sin conexión (RLA1-...) para desbloquear la exportación completa localmente.",
-      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, et l'aperçu en direct pour tous les autres préréglages. Collez votre clé hors ligne (RLA1-...) pour débloquer localement l'exportation complète.",
-      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他すべてのプリセットもリアルタイムプレビュー可能です。オフラインライセンスキー（RLA1-...）を貼り付けるとローカルで全書き出しが解除されます。",
-      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部预设均支持实时预览。粘贴您的离线授权码（RLA1-...）即可本地解锁全量导出。"
     },
     "全部清除": {
       "de": "Alle löschen",
@@ -7064,14 +7087,6 @@
       "ja": "下書きを適用して続行",
       "zh-Hans": "应用草稿并继续"
     },
-    "当前状态": {
-      "de": "Aktueller Status",
-      "en": "Current Status",
-      "es": "Estado actual",
-      "fr": "État actuel",
-      "ja": "現在の状態",
-      "zh-Hans": "当前状态"
-    },
     "当前画笔笔触已达上限。": {
       "de": "Maximale Anzahl an Pinselstrichen für diese Maske erreicht.",
       "en": "Maximum brush strokes reached for this mask.",
@@ -7191,14 +7206,6 @@
       "fr": "Autoriser l’accès pour vérifier les résultats enregistrés dans Photos",
       "ja": "写真に保存された結果を確認するためアクセスを許可",
       "zh-Hans": "授权核对相册中的保存结果"
-    },
-    "授权状态": {
-      "de": "Lizenzstatus",
-      "en": "License Status",
-      "es": "Estado de licencia",
-      "fr": "État de la licence",
-      "ja": "ライセンス状態",
-      "zh-Hans": "授权状态"
     },
     "放弃此任务？已保存的照片会保留。": {
       "de": "Aufgabe verwerfen? Gespeicherte Fotos bleiben erhalten.",
@@ -7991,14 +7998,6 @@
       "fr": "Saisir le nom et le mot de passe Wi-Fi",
       "ja": "Wi-Fi 名とパスワードを入力",
       "zh-Hans": "输入 Wi-Fi 名称与密码"
-    },
-    "输入离线授权码": {
-      "de": "Offline-Lizenzschlüssel eingeben",
-      "en": "Enter Offline License Key",
-      "es": "Introducir clave sin conexión",
-      "fr": "Saisir la clé hors ligne",
-      "ja": "オフラインライセンスキーを入力",
-      "zh-Hans": "输入离线授权码"
     },
     "过渡羽化": {
       "de": "Übergangsweichzeichnung",

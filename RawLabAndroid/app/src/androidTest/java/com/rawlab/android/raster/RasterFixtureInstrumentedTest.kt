@@ -22,10 +22,6 @@ import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.EditSettings
 
-// ============================================================================
-//  普通图像样张：渐进式 JPEG、广色域与损坏的 ICC、RAW 与普通图像来回切换
-// ============================================================================
-
 @RunWith(AndroidJUnit4::class)
 class RasterFixtureInstrumentedTest {
     @Test
@@ -62,8 +58,6 @@ class RasterFixtureInstrumentedTest {
             NativeProcessor(NativeProcessor.CPU).use { processor ->
                 for ((name, colorSpace) in fixtures) {
                     val input = File(root, name)
-                    // setPixel(int) accepts an sRGB packed color and converts it into the
-                    // bitmap's color space. Keep that exact bitmap as the reference source.
                     val referenceBitmap = gradientBitmap(11, 7, colorSpace)
                     try {
                         writeBitmap(input, referenceBitmap, Bitmap.CompressFormat.PNG)

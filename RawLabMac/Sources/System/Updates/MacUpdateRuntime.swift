@@ -65,6 +65,7 @@ final class MacUpdateRunLease {
         startupError = nil; updates.retryStartup = nil
         model = candidate
         delegate.model = candidate
+        candidate.startAgentIpcServerIfNeeded()
         updates.startPolling()
         updates.performStartupCheck()
     }

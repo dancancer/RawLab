@@ -1,5 +1,7 @@
 # Lens Correction on Native Clients
 
+> **Core Implementation**: [lens_correction.cpp](../../../lutools/src/domain/geometry/lens_correction.cpp) and [display_lens_correction.cpp](../../../lutools/src/domain/geometry/display_lens_correction.cpp); C ABI boundary in [sony2fuji_lens_c.cpp](../../../lutools/src/ffi/sony2fuji_lens_c.cpp).
+
 ## Scope
 
 All four native clients share the Lensfun C API. Distortion and lateral chromatic
@@ -44,23 +46,9 @@ RAW decode and white-balance-anchor cache identities include the new switch.
 
 ## Native Dependencies
 
-macOS uses the existing target-prefix/pkg-config workflow plus a pinned Lensfun
-source build. iOS, Android and Windows source-build static Lensfun 0.3.4,
-GLib 2.84.4, PCRE2 10.44 and proxy-libintl for each target. Windows also links the
-upstream bundled TRE regular-expression library. Android API 26 uses GNU libiconv
-1.18 and libcharset; iOS uses its system iconv. JIT is disabled.
+macOS uses the existing target-prefix/pkg-config workflow plus a pinned Lensfun source build ([RawLabMac/scripts/build-lens-dependency.sh](../../../RawLabMac/scripts/build-lens-dependency.sh)). iOS, Android, and Windows source-build static Lensfun 0.3.4, GLib 2.84.4, PCRE2 10.44, and proxy-libintl for each target. Windows also links the upstream bundled TRE regular-expression library. Android API 26 uses GNU libiconv 1.18 and libcharset; iOS uses its system iconv. JIT is disabled.
 
-`lutools/cmake/lens-dependencies.json` contains source URLs and SHA256 pins.
-Its `tools` entry pins the Meson 1.12.1 and Ninja 1.13.2 wheels by file name and
-SHA256 for the supported build hosts: macOS (universal2), Windows amd64 and Linux
-x86_64/aarch64 (manylinux, because the NDK host toolchain needs glibc). Other hosts
-fail with a missing-pin error.
-`build-lens-dependencies.py` uses Python 3.11+, isolated Meson/Ninja tools, target
-compilers and only the GLib libraries used by Lensfun. The GLib pipe2 declaration
-probe is adjusted to respect iOS 18 availability when building with SDK 27.
-`RAWLAB_LENS_SOURCE_CACHE` optionally supplies checksum-verified archives and tool
-wheels. Nothing is downloaded by the application at runtime. Android builds additionally require
-a POSIX shell and make on the build host for GNU libiconv.
+[lutools/cmake/lens-dependencies.json](../../../lutools/cmake/lens-dependencies.json) contains source URLs and SHA-256 pins. Its `tools` entry pins the Meson 1.12.1 and Ninja 1.13.2 wheels by file name and SHA-256 for the supported build hosts: macOS (`universal2`), Windows `amd64`, and Linux `x86_64`/`aarch64` (`manylinux`, because the NDK host toolchain needs glibc). Other hosts fail with a missing-pin error. [lutools/cmake/build-lens-dependencies.py](../../../lutools/cmake/build-lens-dependencies.py) uses Python 3.11+, isolated Meson/Ninja tools, target compilers, and only the GLib libraries used by Lensfun. The GLib `pipe2` declaration probe is adjusted to respect iOS 18 availability when building with SDK 27. `RAWLAB_LENS_SOURCE_CACHE` optionally supplies checksum-verified archives and tool wheels. Nothing is downloaded by the application at runtime. Android builds additionally require a POSIX shell and `make` on the build host for GNU libiconv.
 
 iOS framework resources contain `Lensfun` and `Licenses/lensfun`; the application
 opens the resource in `Bundle.main/Frameworks/sony2fuji.framework`. Android packages
@@ -69,12 +57,7 @@ them into the application output `Lensfun` directory. Mac uses bundle resources.
 
 ## Licenses and Validation
 
-The offline, unmodified DB1 snapshot is dated 2026-10-12. Lensfun code is
-LGPL-3.0-or-later and the database is CC BY-SA 3.0. GLib, proxy-libintl and libiconv
-license texts accompany each relevant client; PCRE2 and TRE attribution is retained.
-See `docs/reference/licensing.md` and the source manifest for the corresponding sources and
-rebuild instructions. Generated dependencies, binaries and personal RAW fixtures
-are excluded from commits and distribution source archives.
+The offline, unmodified DB1 snapshot is dated 2026-10-12. Lensfun code is LGPL-3.0-or-later and the database is CC BY-SA 3.0. GLib, proxy-libintl, and libiconv license texts accompany each relevant client; PCRE2 and TRE attribution is retained. See [licensing.md](../licensing.md) and the source manifest for the corresponding sources and rebuild instructions. Generated dependencies, binaries, and personal RAW fixtures are excluded from commits and distribution source archives.
 
 Focused regressions cover native ABI layout, missing-field migration, delimiter
 and Unicode profile IDs, reset isolation, immutable batch settings, real RAW

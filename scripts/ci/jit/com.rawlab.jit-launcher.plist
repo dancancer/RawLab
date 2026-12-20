@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for the Apple pool's launcher (docs/process/ci.md, "Local runner pools").
+  install-mini-owner.sh installs it root-owned as /Library/LaunchAgents/com.rawlab.jit-launcher.plist,
+  so the CI account cannot change what it starts: the root-owned Command Line Tools python3 and
+  the launcher in /usr/local/libexec/rawlab-jit. It runs in the CI account's login session (Aqua),
+  which iOS simulators need. Agents in /Library/LaunchAgents load in every login session; the
+  account argument makes every other session's copy exit at once, and KeepAlive restarts only
+  unsuccessful exits. There is no StandardOutPath: launchd would open it in every session, before
+  the account check, following links on the CI-writable volume; the launcher opens its own log
+  after that check. The launcher never sees the dispatcher token: job documents arrive through
+  the ssh forced command (authorized_keys.example).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.rawlab.jit-launcher</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Developer/CommandLineTools/usr/bin/python3</string>
+    <string>-I</string>
+    <string>/usr/local/libexec/rawlab-jit/jit_launcher.py</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/Volumes/RawLabCI/jit/launcher.json</string>
+    <string>--account</string>
+    <string>rawlab-ci</string>
+    <string>--log</string>
+    <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>TMPDIR</key>
+    <string>/Volumes/RawLabCI/tmp/</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+</dict>
+</plist>

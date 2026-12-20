@@ -116,7 +116,6 @@ class StandaloneUiSmokeTest {
                 assertEquals(true, kotlin.math.abs(focusTaps[0].first - 320) <= 1)
                 assertEquals(true, kotlin.math.abs(focusTaps[0].second - 240) <= 1)
             }
-            // LiveView frames swap state.frame at ~10Hz; replacing frame mid-tap must not cancel detectTapGestures.
             compose.onNodeWithTag("tether-viewfinder").performTouchInput { down(center) }
             compose.runOnIdle { state.value = state.value.copy(frame = frame2) }
             compose.onNodeWithTag("tether-viewfinder").performTouchInput { up() }

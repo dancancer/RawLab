@@ -34,4 +34,4 @@ inline bool nativeGpuAvailable() {
     sony2fuji_release_buffer(&output); sony2fuji_session_destroy(session);
     return available;
 }
-} // namespace rawlabtest
+}

@@ -270,7 +270,6 @@ public enum LookLibraryError: LocalizedError, Equatable, Sendable {
     }
 }
 
-// 读不懂的外观条目：只隔离自己，身份尽力保留，原文逐字节留到可以删除为止（P2-16）。
 public struct LookLibraryUnreadableLook: Equatable, Sendable {
     public let id: String?
     public let fileName: String?
@@ -300,7 +299,6 @@ public enum LookRegistryCodec {
 
     public static func readRegistry(at url: URL) throws -> (looks: [UserLook], unreadable: [LookLibraryUnreadableLook]) {
         let bytes = Array(try Data(contentsOf: url))
-        // 文件级失败（语法、版本、有效条目重名 ID）仍让整库不可用；单条目损坏只降级这一条。
         guard let root = try? PresetJSONScanner.scan(bytes),
               case let .object(members, _) = root.value,
               case let .number(versionLiteral)? = members.first(where: { $0.key == "version" })?.value.value,
@@ -346,7 +344,6 @@ public enum LookRegistryCodec {
         guard !unreadable.isEmpty else {
             return try encoder.encode(Registry(version: 1, looks: looks))
         }
-        // 坏条目原文拼接写回；有效条目单独 pretty 编码后按数组缩进并入，保持现行版式。
         var blocks: [Data] = []
         for look in looks { blocks.append(Self.reindent(try encoder.encode(look))) }
         for entry in unreadable { blocks.append(Data(entry.json.utf8)) }
@@ -361,7 +358,6 @@ public enum LookRegistryCodec {
         return out
     }
 
-    // 单条目 pretty 编码从顶层缩进挪到数组元素层级：除首行外每行补四个空格。
     private static func reindent(_ data: Data) -> Data {
         var out = Data()
         for (index, byte) in data.enumerated() {

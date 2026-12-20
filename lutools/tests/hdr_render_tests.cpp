@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_look.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "domain/hdr/hdr_look.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
 #include <algorithm>
@@ -52,7 +52,6 @@ template<class Function> void rejects(Function function, const char* message) {
     require(rejected, message);
 }
 
-// V-01 融合红锚：撤掉融合（或放宽 inert 判据、改变 max 口径）时本用例必红；NaN/Inf 分支锁定逐位语义不变。
 void headroomFusion() {
     const auto reference = [](const ImageData& image) {
         float peak = 1;
@@ -204,7 +203,6 @@ void tone() {
         "HDR v9 unpinned endpoints affect HDR tone curve");
 
     options.tone.curve = {ToneCurveMode::Custom, 2, {{{0.2, 0.0}, {0.8, 1.0}}}};
-    // 已发布的 v9 只放开端点 y；端点 x 内移必须使用 v10。
     for (const auto version : {SONY2FUJI_HDR_PROCESSING_CHANNEL_CURVES_VERSION, SONY2FUJI_HDR_PROCESSING_V2_GRADING_CURVE_VERSION}) {
         auto older = options;
         older.processingVersion = version;
@@ -274,7 +272,6 @@ void color() {
     near(luminance(next.hdr.pixels[4]), 4, "HDR grading changed luminance");
     require(next.hdr.pixels[3].b > next.hdr.pixels[2].b &&
         next.hdr.pixels[3].b - next.hdr.pixels[2].b < .001f, "HDR grading jumped at reference white");
-    // Color Grading v2 in HDR: per-zone luminance, Global wheel, blending/balance, validation
     auto v2Source = source;
     v2Source.hdr.pixels[0] = {0.01f, 0.01f, 0.01f};
     v3.color = {};
@@ -728,8 +725,6 @@ void parallel() {
 #endif
 
 void lvalueCopyAvoidanceAndDetailRingParity() {
-    // Exercise lvalue renderHDRPair(const HDRImagePair&, ...) on integer geometry, multi-band detail (>256 rows),
-    // output sharpening, and zero-copy SDR DNG export vs rvalue path.
     HDRImagePair source;
     source.hdr = ImageData(140, 300);
     source.sdr = ImageData(140, 300);
@@ -746,7 +741,6 @@ void lvalueCopyAvoidanceAndDetailRingParity() {
     }
     const auto snapshot = source;
 
-    // 1. Integer geometry lvalue vs rvalue parity
     {
         HDRRenderOptions opts;
         opts.exposureEV = 0.35f;
@@ -770,7 +764,6 @@ void lvalueCopyAvoidanceAndDetailRingParity() {
             "Integer geometry lvalue renderHDRPair diverged from rvalue reference");
     }
 
-    // 2. Multi-band detail (300 rows > 256) + output sharpening + grading lvalue vs rvalue parity
     {
         HDRRenderOptions opts;
         opts.processingVersion = SONY2FUJI_HDR_PROCESSING_V2_GRADING_CURVE_VERSION;
@@ -795,7 +788,7 @@ void lvalueCopyAvoidanceAndDetailRingParity() {
         "lvalue renderHDRPair mutated caller source");
 }
 
-} // namespace
+}
 
 int main(int argc, char* argv[]) {
     try {

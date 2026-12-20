@@ -21,10 +21,6 @@ import java.util.Base64
 import java.util.Properties
 import kotlin.math.abs
 
-/**
- * P2-01 (S1): Android 消费共享持久化编辑记录 golden fixture (`Shared/fixtures/edit-records-v1.json`)。
- * 先以空差异台账跑出真行为红锚；不静默修改实现或压低 fixture 期望以迎合现实现状。
- */
 class EditRecordFixtureTest {
     private data class EditRecordDivergence(
         val ledgerId: String,
@@ -41,9 +37,6 @@ class EditRecordFixtureTest {
         EXPECTATION_OR_PERSISTENCE_REJECTION,
     }
 
-    // -----------------------------------------------------------------------
-    // Divergence ledger (populated ONLY from observed red anchors)
-    // -----------------------------------------------------------------------
     private val maxKnownEditRecordDivergences = 1
 
     private val knownEditRecordDivergences: Map<String, EditRecordDivergence> = mapOf(
@@ -1109,7 +1102,6 @@ class EditRecordFixtureTest {
                 }
             }
 
-            // 独立验证 v2 可选键缺省，不混入历史扁平 properties 的兼容差异。
             run {
                 val id = "compat-android-v2-omitted-optionals"
                 val dir = File(tempRoot, "c-$id").apply { mkdirs() }

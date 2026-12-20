@@ -199,6 +199,10 @@
       "formats": [],
       "source": "AI 降噪（实验）"
     },
+    "API Key（仅保存在 macOS 钥匙串）": {
+      "formats": [],
+      "source": "API Key（仅保存在 macOS 钥匙串）"
+    },
     "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。": {
       "formats": [],
       "source": "Adobe Enhanced Profile 将转换为基于 RawLab 中性显影（sRGB）的 LUT 外观，视觉效果可能与 Camera Raw / Lightroom 存在差异。"
@@ -215,13 +219,17 @@
       "formats": [],
       "source": "Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"
     },
+    "Agent 接管中": {
+      "formats": [],
+      "source": "Agent 接管中"
+    },
+    "Agent 正在调整当前照片": {
+      "formats": [],
+      "source": "Agent 正在调整当前照片"
+    },
     "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。": {
       "formats": [],
       "source": "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。"
-    },
-    "Analog Pro 已激活": {
-      "formats": [],
-      "source": "Analog Pro 已激活"
     },
     "C-41 彩色负片": {
       "formats": [],
@@ -443,6 +451,10 @@
       ],
       "source": "ISO {0}（手动）"
     },
+    "JPEG 质量": {
+      "formats": [],
+      "source": "JPEG 质量"
+    },
     "Kodak": {
       "formats": [],
       "source": "Kodak"
@@ -479,14 +491,6 @@
       "formats": [],
       "source": "PNG · 16-bit…"
     },
-    "Pro 已激活": {
-      "formats": [],
-      "source": "Pro 已激活"
-    },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
-      "formats": [],
-      "source": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
-    },
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
@@ -503,6 +507,10 @@
       "formats": [],
       "source": "RAW 降噪"
     },
+    "RGB 分量": {
+      "formats": [],
+      "source": "RGB 分量"
+    },
     "RGB 直方图": {
       "formats": [],
       "source": "RGB 直方图"
@@ -516,10 +524,6 @@
         "%@"
       ],
       "source": "RawLab {0} 已发布"
-    },
-    "RawLab Analog 离线授权": {
-      "formats": [],
-      "source": "RawLab Analog 离线授权"
     },
     "RawLab 中性显影（近似）": {
       "formats": [],
@@ -642,6 +646,10 @@
       "formats": [],
       "source": "上移图层"
     },
+    "上移示波器卡片": {
+      "formats": [],
+      "source": "上移示波器卡片"
+    },
     "下次退出时安装": {
       "formats": [],
       "source": "下次退出时安装"
@@ -649,6 +657,10 @@
     "下移图层": {
       "formats": [],
       "source": "下移图层"
+    },
+    "下移示波器卡片": {
+      "formats": [],
+      "source": "下移示波器卡片"
     },
     "下载失败（HTTP %@），请稍后重试。": {
       "formats": [
@@ -724,6 +736,10 @@
       "formats": [],
       "source": "不限"
     },
+    "专业示波器": {
+      "formats": [],
+      "source": "专业示波器"
+    },
     "中性": {
       "formats": [],
       "source": "中性"
@@ -768,9 +784,17 @@
       "formats": [],
       "source": "乳剂物理光晕 (Halation)"
     },
+    "云端": {
+      "formats": [],
+      "source": "云端"
+    },
     "云端上传暂不可用，请先将诊断包保存到设备后发送。": {
       "formats": [],
       "source": "云端上传暂不可用，请先将诊断包保存到设备后发送。"
+    },
+    "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）": {
+      "formats": [],
+      "source": "云端预览上传已授权（仅传缩放 JPEG，绝不传原图）"
     },
     "交互预览… %@ × %@ · HDR": {
       "formats": [
@@ -801,6 +825,10 @@
     "亮度下限": {
       "formats": [],
       "source": "亮度下限"
+    },
+    "亮度波形": {
+      "formats": [],
+      "source": "亮度波形"
     },
     "亮度范围": {
       "formats": [],
@@ -833,6 +861,10 @@
     "仅作用于明度": {
       "formats": [],
       "source": "仅作用于明度"
+    },
+    "仅允许本地离线回环地址": {
+      "formats": [],
+      "source": "仅允许本地离线回环地址"
     },
     "仅包含此目录中的 RAW，不包含子目录。": {
       "formats": [],
@@ -940,6 +972,14 @@
       "formats": [],
       "source": "伪红外（旧版）"
     },
+    "估算中…": {
+      "formats": [],
+      "source": "估算中…"
+    },
+    "估算文件大小": {
+      "formats": [],
+      "source": "估算文件大小"
+    },
     "位置与尺寸": {
       "formats": [],
       "source": "位置与尺寸"
@@ -987,6 +1027,10 @@
     "使用统计已关闭。": {
       "formats": [],
       "source": "使用统计已关闭。"
+    },
+    "例如：压低过曝高光并保留温暖肤色": {
+      "formats": [],
+      "source": "例如：压低过曝高光并保留温暖肤色"
     },
     "依据部分文件线索 · 仍有假设": {
       "formats": [],
@@ -1064,6 +1108,14 @@
       "formats": [],
       "source": "保留这次几何或镜头修改？"
     },
+    "保肤色控高光": {
+      "formats": [],
+      "source": "保肤色控高光"
+    },
+    "修图意图": {
+      "formats": [],
+      "source": "修图意图"
+    },
     "修复": {
       "formats": [],
       "source": "修复"
@@ -1084,6 +1136,14 @@
       "formats": [],
       "source": "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。"
     },
+    "停止": {
+      "formats": [],
+      "source": "停止"
+    },
+    "停止接管": {
+      "formats": [],
+      "source": "停止接管"
+    },
     "停用": {
       "formats": [],
       "source": "停用"
@@ -1092,13 +1152,29 @@
       "formats": [],
       "source": "像素"
     },
+    "允许云端预览": {
+      "formats": [],
+      "source": "允许云端预览"
+    },
     "允许使用统计": {
       "formats": [],
       "source": "允许使用统计"
     },
+    "允许外部 Agent 接管当前窗口？": {
+      "formats": [],
+      "source": "允许外部 Agent 接管当前窗口？"
+    },
+    "允许接管": {
+      "formats": [],
+      "source": "允许接管"
+    },
     "元数据匹配": {
       "formats": [],
       "source": "元数据匹配"
+    },
+    "元数据隐私": {
+      "formats": [],
+      "source": "元数据隐私"
     },
     "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。": {
       "formats": [],
@@ -1140,25 +1216,17 @@
       "formats": [],
       "source": "光晕阈值"
     },
+    "光源光谱参数": {
+      "formats": [],
+      "source": "光源光谱参数"
+    },
+    "光源带宽": {
+      "formats": [],
+      "source": "光源带宽"
+    },
     "光线": {
       "formats": [],
       "source": "光线"
-    },
-    "免费": {
-      "formats": [],
-      "source": "免费"
-    },
-    "免费体验版": {
-      "formats": [],
-      "source": "免费体验版"
-    },
-    "免费体验版 · 激活 Pro": {
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro"
-    },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
-      "formats": [],
-      "source": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
     },
     "全不选": {
       "formats": [],
@@ -1220,6 +1288,10 @@
       "formats": [],
       "source": "关闭提示"
     },
+    "关闭暗房助手": {
+      "formats": [],
+      "source": "关闭暗房助手"
+    },
     "关闭观察层": {
       "formats": [],
       "source": "关闭观察层"
@@ -1240,9 +1312,20 @@
       "formats": [],
       "source": "兼容导入 · 未验证"
     },
-    "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
+    "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+    },
+    "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。": {
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"
+      "source": "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"
+    },
+    "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [],
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
     },
     "内存不足，无法解码普通图片。": {
       "formats": [],
@@ -1261,6 +1344,10 @@
     "内置": {
       "formats": [],
       "source": "内置"
+    },
+    "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。": {
+      "formats": [],
+      "source": "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。"
     },
     "冲印暗房调色 (Lab)": {
       "formats": [],
@@ -1298,6 +1385,10 @@
       "formats": [],
       "source": "几何编辑"
     },
+    "几何编辑期间暂不显示示波器": {
+      "formats": [],
+      "source": "几何编辑期间暂不显示示波器"
+    },
     "分割位置": {
       "formats": [],
       "source": "分割位置"
@@ -1305,6 +1396,10 @@
     "分割线": {
       "formats": [],
       "source": "分割线"
+    },
+    "分析中…": {
+      "formats": [],
+      "source": "分析中…"
     },
     "切换": {
       "formats": [],
@@ -1317,6 +1412,10 @@
     "切换曲线模式": {
       "formats": [],
       "source": "切换曲线模式"
+    },
+    "切换示波器分析调整前或调整后画面": {
+      "formats": [],
+      "source": "切换示波器分析调整前或调整后画面"
     },
     "删除": {
       "formats": [],
@@ -1362,9 +1461,17 @@
       "formats": [],
       "source": "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"
     },
+    "包含位置信息 (GPS)": {
+      "formats": [],
+      "source": "包含位置信息 (GPS)"
+    },
     "包含几何或镜头调整。": {
       "formats": [],
       "source": "包含几何或镜头调整。"
+    },
+    "包含相机与镜头序列号": {
+      "formats": [],
+      "source": "包含相机与镜头序列号"
     },
     "化学边缘锐度 (Acutance)": {
       "formats": [],
@@ -1386,6 +1493,10 @@
       "formats": [],
       "source": "单张微调"
     },
+    "单步撤销调整": {
+      "formats": [],
+      "source": "单步撤销调整"
+    },
     "单色银盐": {
       "formats": [],
       "source": "单色银盐"
@@ -1397,6 +1508,10 @@
     "历史仅保留在本次会话；已保存的调整会在重新打开时恢复。": {
       "formats": [],
       "source": "历史仅保留在本次会话；已保存的调整会在重新打开时恢复。"
+    },
+    "压回高光并确保肤色处于正常亮度与色相区间": {
+      "formats": [],
+      "source": "压回高光并确保肤色处于正常亮度与色相区间"
     },
     "原图": {
       "formats": [],
@@ -1437,6 +1552,14 @@
     "去朦胧": {
       "formats": [],
       "source": "去朦胧"
+    },
+    "去灰提升局部反差，保持高光与阴影细节平衡": {
+      "formats": [],
+      "source": "去灰提升局部反差，保持高光与阴影细节平衡"
+    },
+    "去灰通透": {
+      "formats": [],
+      "source": "去灰通透"
     },
     "去紫边": {
       "formats": [],
@@ -1509,6 +1632,10 @@
     "双击名称或轨道恢复默认值。": {
       "formats": [],
       "source": "双击名称或轨道恢复默认值。"
+    },
+    "反差 1.25": {
+      "formats": [],
+      "source": "反差 1.25"
     },
     "反相": {
       "formats": [],
@@ -1624,9 +1751,9 @@
       ],
       "source": "向左滚动{0}"
     },
-    "含免费": {
+    "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。": {
       "formats": [],
-      "source": "含免费"
+      "source": "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。"
     },
     "启用黑白": {
       "formats": [],
@@ -1639,6 +1766,10 @@
     "命名白平衡预设无法直接换算为色温/色调，已忽略。": {
       "formats": [],
       "source": "命名白平衡预设无法直接换算为色温/色调，已忽略。"
+    },
+    "品红滤色": {
+      "formats": [],
+      "source": "品红滤色"
     },
     "四面体": {
       "formats": [],
@@ -1668,6 +1799,10 @@
       "formats": [],
       "source": "在照片上拖动起点、终点或中点调整渐变。"
     },
+    "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。": {
+      "formats": [],
+      "source": "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。"
+    },
     "在目录树中定位": {
       "formats": [],
       "source": "在目录树中定位"
@@ -1685,6 +1820,10 @@
     "场景线性": {
       "formats": [],
       "source": "场景线性"
+    },
+    "均衡明暗与色彩": {
+      "formats": [],
+      "source": "均衡明暗与色彩"
     },
     "垂直位置": {
       "formats": [],
@@ -1768,6 +1907,10 @@
       "formats": [],
       "source": "复制调整…"
     },
+    "复古胶片": {
+      "formats": [],
+      "source": "复古胶片"
+    },
     "外观": {
       "formats": [],
       "source": "外观"
@@ -1808,6 +1951,10 @@
       "formats": [],
       "source": "外观表（LookTable）"
     },
+    "外部 Agent 接管（本地 IPC）": {
+      "formats": [],
+      "source": "外部 Agent 接管（本地 IPC）"
+    },
     "外部参考 · %@": {
       "formats": [
         "%@"
@@ -1828,6 +1975,10 @@
       ],
       "source": "多点曲线（{0} 个控制点）"
     },
+    "夜景霓虹": {
+      "formats": [],
+      "source": "夜景霓虹"
+    },
     "大小": {
       "formats": [],
       "source": "大小"
@@ -1840,9 +1991,17 @@
       "formats": [],
       "source": "大师配方外观文件不可用。"
     },
+    "存为预设": {
+      "formats": [],
+      "source": "存为预设"
+    },
     "存储与缓存": {
       "formats": [],
       "source": "存储与缓存"
+    },
+    "存入钥匙串": {
+      "formats": [],
+      "source": "存入钥匙串"
     },
     "安装支持与恢复说明": {
       "formats": [],
@@ -1864,9 +2023,17 @@
       "formats": [],
       "source": "官方手动下载"
     },
+    "实时执行步骤": {
+      "formats": [],
+      "source": "实时执行步骤"
+    },
     "实际像素 · 100%": {
       "formats": [],
       "source": "实际像素 · 100%"
+    },
+    "宽带 80nm": {
+      "formats": [],
+      "source": "宽带 80nm"
     },
     "宽度": {
       "formats": [],
@@ -2188,6 +2355,10 @@
       "formats": [],
       "source": "展开直方图"
     },
+    "展开示波器": {
+      "formats": [],
+      "source": "展开示波器"
+    },
     "展开精细调整": {
       "formats": [],
       "source": "展开精细调整"
@@ -2210,6 +2381,10 @@
       ],
       "source": "已下载 AI 降噪模型（约 {0} MB）。"
     },
+    "已从钥匙串删除": {
+      "formats": [],
+      "source": "已从钥匙串删除"
+    },
     "已保存": {
       "formats": [],
       "source": "已保存"
@@ -2224,9 +2399,19 @@
       ],
       "source": "已保存 {0} 张 · 未变化 {1} 张 · 已跳过 {2} 张 · 已撤销 {3} 张 · 未完成 {4} 张"
     },
+    "已保存至钥匙串": {
+      "formats": [],
+      "source": "已保存至钥匙串"
+    },
     "已保存调色快照": {
       "formats": [],
       "source": "已保存调色快照"
+    },
+    "已保存预设：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "已保存预设：{0}"
     },
     "已停用": {
       "formats": [],
@@ -2256,6 +2441,10 @@
       "formats": [],
       "source": "已匹配镜头"
     },
+    "已单步撤销": {
+      "formats": [],
+      "source": "已单步撤销"
+    },
     "已取消下载 AI 降噪模型。": {
       "formats": [],
       "source": "已取消下载 AI 降噪模型。"
@@ -2271,6 +2460,10 @@
     "已复制": {
       "formats": [],
       "source": "已复制"
+    },
+    "已安全存入 macOS 钥匙串": {
+      "formats": [],
+      "source": "已安全存入 macOS 钥匙串"
     },
     "已导入 %@ 个外观，%@ 个文件导入失败：\n": {
       "formats": [
@@ -2321,6 +2514,10 @@
       "formats": [],
       "source": "已应用 AI 降噪；曝光和外观调整复用结果。"
     },
+    "已应用调整并写入版本历史": {
+      "formats": [],
+      "source": "已应用调整并写入版本历史"
+    },
     "已应用调色快照": {
       "formats": [],
       "source": "已应用调色快照"
@@ -2365,6 +2562,10 @@
         "%@"
       ],
       "source": "已撤销 {0} 张 · 未完成 {1} 张"
+    },
+    "已收敛校色": {
+      "formats": [],
+      "source": "已收敛校色"
     },
     "已收起": {
       "formats": [],
@@ -2415,10 +2616,6 @@
     "已生成渲染型 DNG，未另存到所选位置。": {
       "formats": [],
       "source": "已生成渲染型 DNG，未另存到所选位置。"
-    },
-    "已移除授权，恢复为免费体验版。": {
-      "formats": [],
-      "source": "已移除授权，恢复为免费体验版。"
     },
     "已编辑": {
       "formats": [],
@@ -2485,6 +2682,10 @@
       "formats": [],
       "source": "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"
     },
+    "平均亮度": {
+      "formats": [],
+      "source": "平均亮度"
+    },
     "平均差异 %@/255 · 最大差异 %@/255": {
       "formats": [
         "%@",
@@ -2528,6 +2729,10 @@
       "formats": [],
       "source": "应用并离开"
     },
+    "应用建议": {
+      "formats": [],
+      "source": "应用建议"
+    },
     "应用当前设置": {
       "formats": [],
       "source": "应用当前设置"
@@ -2561,6 +2766,10 @@
     "应用预设": {
       "formats": [],
       "source": "应用预设"
+    },
+    "建议参数": {
+      "formats": [],
+      "source": "建议参数"
     },
     "开启": {
       "formats": [],
@@ -2644,10 +2853,6 @@
       "formats": [],
       "source": "当前照片不支持相机输入配置（仅支持普通三色 RAW）。"
     },
-    "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
-      "formats": [],
-      "source": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
-    },
     "当前照片或调整记录无效，无法安全重置。": {
       "formats": [],
       "source": "当前照片或调整记录无效，无法安全重置。"
@@ -2669,6 +2874,10 @@
     "当前配方不可用，无法安全重置外观。": {
       "formats": [],
       "source": "当前配方不可用，无法安全重置外观。"
+    },
+    "当前配方暂时无法导出。": {
+      "formats": [],
+      "source": "当前配方暂时无法导出。"
     },
     "径向渐变": {
       "formats": [],
@@ -2707,6 +2916,10 @@
     "性能与 AI": {
       "formats": [],
       "source": "性能与 AI"
+    },
+    "恢复到接管前": {
+      "formats": [],
+      "source": "恢复到接管前"
     },
     "恢复当前照片的全部调整，不改写原始照片。": {
       "formats": [],
@@ -2812,6 +3025,10 @@
       "formats": [],
       "source": "打开照片"
     },
+    "打开照片后显示示波器": {
+      "formats": [],
+      "source": "打开照片后显示示波器"
+    },
     "打开许可文件夹": {
       "formats": [],
       "source": "打开许可文件夹"
@@ -2819,6 +3036,22 @@
     "打开设置…": {
       "formats": [],
       "source": "打开设置…"
+    },
+    "扫描反差": {
+      "formats": [],
+      "source": "扫描反差"
+    },
+    "扫描曝光": {
+      "formats": [],
+      "source": "扫描曝光"
+    },
+    "扫描自动白平衡": {
+      "formats": [],
+      "source": "扫描自动白平衡"
+    },
+    "扫描预设": {
+      "formats": [],
+      "source": "扫描预设"
     },
     "批量任务记录尚未安全保存": {
       "formats": [],
@@ -2866,6 +3099,10 @@
         "%+.0f"
       ],
       "source": "拍摄时：{0} K · 色调 {1}"
+    },
+    "拒绝": {
+      "formats": [],
+      "source": "拒绝"
     },
     "拖动照片调整曲线；退出目标模式后可平移。": {
       "formats": [],
@@ -2915,33 +3152,21 @@
       "formats": [],
       "source": "损坏的预设"
     },
-    "授权码格式无效，应以 RLA1- 开头。": {
-      "formats": [],
-      "source": "授权码格式无效，应以 RLA1- 开头。"
-    },
-    "授权码签名校验失败，请检查是否完整复制。": {
-      "formats": [],
-      "source": "授权码签名校验失败，请检查是否完整复制。"
-    },
-    "授权码（RLA1-...）": {
-      "formats": [],
-      "source": "授权码（RLA1-...）"
-    },
-    "授权类型": {
-      "formats": [],
-      "source": "授权类型"
-    },
-    "授权编号": {
-      "formats": [],
-      "source": "授权编号"
-    },
-    "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
-      "formats": [],
-      "source": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
-    },
     "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。": {
       "formats": [],
       "source": "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。"
+    },
+    "接口地址": {
+      "formats": [],
+      "source": "接口地址"
+    },
+    "接管前基准": {
+      "formats": [],
+      "source": "接管前基准"
+    },
+    "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。": {
+      "formats": [],
+      "source": "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。"
     },
     "控制点 %d": {
       "formats": [
@@ -2954,6 +3179,14 @@
         "%d"
       ],
       "source": "控制点：{0}"
+    },
+    "推理后端": {
+      "formats": [],
+      "source": "推理后端"
+    },
+    "推理轨迹": {
+      "formats": [],
+      "source": "推理轨迹"
     },
     "插值方式": {
       "formats": [],
@@ -2976,6 +3209,10 @@
         "%@"
       ],
       "source": "撤销 {0} 张"
+    },
+    "撤销上传授权": {
+      "formats": [],
+      "source": "撤销上传授权"
     },
     "操作失败": {
       "formats": [],
@@ -3026,6 +3263,10 @@
     "收起直方图": {
       "formats": [],
       "source": "收起直方图"
+    },
+    "收起示波器": {
+      "formats": [],
+      "source": "收起示波器"
     },
     "收起精细调整": {
       "formats": [],
@@ -3297,10 +3538,6 @@
       "formats": [],
       "source": "无法加载参考图像"
     },
-    "无法在本机安全保存授权码，请稍后重试。": {
-      "formats": [],
-      "source": "无法在本机安全保存授权码，请稍后重试。"
-    },
     "无法导出诊断包。": {
       "formats": [],
       "source": "无法导出诊断包。"
@@ -3447,9 +3684,17 @@
       "formats": [],
       "source": "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。"
     },
+    "日系清透": {
+      "formats": [],
+      "source": "日系清透"
+    },
     "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光": {
       "formats": [],
       "source": "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光"
+    },
+    "日系青空": {
+      "formats": [],
+      "source": "日系青空"
     },
     "日系青空 · 高调日光": {
       "formats": [],
@@ -3595,6 +3840,26 @@
       "formats": [],
       "source": "暖金光影 · 质感人像"
     },
+    "暗房助手": {
+      "formats": [],
+      "source": "暗房助手"
+    },
+    "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。": {
+      "formats": [],
+      "source": "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。"
+    },
+    "暗房助手模型配置": {
+      "formats": [],
+      "source": "暗房助手模型配置"
+    },
+    "暗房助手预设": {
+      "formats": [],
+      "source": "暗房助手预设"
+    },
+    "暗房印片": {
+      "formats": [],
+      "source": "暗房印片"
+    },
     "暗角": {
       "formats": [],
       "source": "暗角"
@@ -3626,6 +3891,10 @@
     "曝光": {
       "formats": [],
       "source": "曝光"
+    },
+    "曝光 +0.7 EV": {
+      "formats": [],
+      "source": "曝光 +0.7 EV"
     },
     "曝光基准": {
       "formats": [],
@@ -3683,6 +3952,10 @@
       "formats": [],
       "source": "更新设置已重建，请退出并重新打开应用"
     },
+    "最多固定 4 个颜色锚点": {
+      "formats": [],
+      "source": "最多固定 4 个颜色锚点"
+    },
     "最终导出：%@ 张": {
       "formats": [
         "%@"
@@ -3693,6 +3966,10 @@
       "formats": [],
       "source": "最近使用"
     },
+    "最近由 Agent 调整": {
+      "formats": [],
+      "source": "最近由 Agent 调整"
+    },
     "有可用更新": {
       "formats": [],
       "source": "有可用更新"
@@ -3700,10 +3977,6 @@
     "有多个匹配镜头，请手动选择": {
       "formats": [],
       "source": "有多个匹配镜头，请手动选择"
-    },
-    "有效期至": {
-      "formats": [],
-      "source": "有效期至"
     },
     "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。": {
       "formats": [],
@@ -3757,6 +4030,10 @@
       "formats": [],
       "source": "未找到镜头"
     },
+    "未挂载自定义技能（使用内置暗房知识库）": {
+      "formats": [],
+      "source": "未挂载自定义技能（使用内置暗房知识库）"
+    },
     "未读取到拍摄参数": {
       "formats": [],
       "source": "未读取到拍摄参数"
@@ -3776,6 +4053,14 @@
     "未选择任何调整。": {
       "formats": [],
       "source": "未选择任何调整。"
+    },
+    "未配置": {
+      "formats": [],
+      "source": "未配置"
+    },
+    "本地离线 VLM（Ollama / LM Studio）": {
+      "formats": [],
+      "source": "本地离线 VLM（Ollama / LM Studio）"
     },
     "本次会话历史": {
       "formats": [],
@@ -3894,6 +4179,10 @@
       "formats": [],
       "source": "标准"
     },
+    "标准中性直扫": {
+      "formats": [],
+      "source": "标准中性直扫"
+    },
     "标准显影": {
       "formats": [],
       "source": "标准显影"
@@ -3960,6 +4249,10 @@
       "formats": [],
       "source": "检测到外部调色方案更新"
     },
+    "检测到较大幅度曝光或阴影调整，请确认后应用：": {
+      "formats": [],
+      "source": "检测到较大幅度曝光或阴影调整，请确认后应用："
+    },
     "模型下载地址不安全，已阻止下载。": {
       "formats": [],
       "source": "模型下载地址不安全，已阻止下载。"
@@ -3971,6 +4264,10 @@
     "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。": {
       "formats": [],
       "source": "模型各自沿用上游许可（Ansel GPL-3.0、NAFNet MIT、DualDn 仅限非商业用途）。"
+    },
+    "模型名称": {
+      "formats": [],
+      "source": "模型名称"
     },
     "模拟 ISO": {
       "formats": [],
@@ -4211,14 +4508,6 @@
       "formats": [],
       "source": "此快照已损坏并被隔离，无法应用。"
     },
-    "此授权码不支持当前主版本。": {
-      "formats": [],
-      "source": "此授权码不支持当前主版本。"
-    },
-    "此授权码已过期。": {
-      "formats": [],
-      "source": "此授权码已过期。"
-    },
     "此操作只恢复%@组内的调整，其他分组保持不变。": {
       "formats": [
         "%@"
@@ -4324,10 +4613,6 @@
     "水平透视": {
       "formats": [],
       "source": "水平透视"
-    },
-    "永久离线授权": {
-      "formats": [],
-      "source": "永久离线授权"
     },
     "污点修复": {
       "formats": [],
@@ -4461,6 +4746,14 @@
       "formats": [],
       "source": "清空选择"
     },
+    "清透人像": {
+      "formats": [],
+      "source": "清透人像"
+    },
+    "清除": {
+      "formats": [],
+      "source": "清除"
+    },
     "清除搜索": {
       "formats": [],
       "source": "清除搜索"
@@ -4547,6 +4840,14 @@
       "formats": [],
       "source": "点选添加锚点"
     },
+    "点选画布中": {
+      "formats": [],
+      "source": "点选画布中"
+    },
+    "点选锚点": {
+      "formats": [],
+      "source": "点选锚点"
+    },
     "点颜色": {
       "formats": [],
       "source": "点颜色"
@@ -4595,10 +4896,6 @@
       "formats": [],
       "source": "照片缺少有效焦距，未应用校正"
     },
-    "版本": {
-      "formats": [],
-      "source": "版本"
-    },
     "版本 %@": {
       "formats": [
         "%@"
@@ -4620,6 +4917,10 @@
     "琥珀色比例": {
       "formats": [],
       "source": "琥珀色比例"
+    },
+    "生成建议": {
+      "formats": [],
+      "source": "生成建议"
     },
     "用户外观": {
       "formats": [],
@@ -4819,6 +5120,10 @@
       "formats": [],
       "source": "省略自动黑位"
     },
+    "矢量示波器": {
+      "formats": [],
+      "source": "矢量示波器"
+    },
     "确定": {
       "formats": [],
       "source": "确定"
@@ -4827,9 +5132,17 @@
       "formats": [],
       "source": "确定删除已下载的 AI 降噪模型？"
     },
+    "确认上传缩放预览图到云端 VLM？": {
+      "formats": [],
+      "source": "确认上传缩放预览图到云端 VLM？"
+    },
     "确认兼容导入": {
       "formats": [],
       "source": "确认兼容导入"
+    },
+    "确认大幅度调整": {
+      "formats": [],
+      "source": "确认大幅度调整"
     },
     "确认并冻结任务": {
       "formats": [],
@@ -4845,9 +5158,9 @@
       "formats": [],
       "source": "磁盘可用空间不足，请清理空间后重试。"
     },
-    "离线激活": {
+    "离线": {
       "formats": [],
-      "source": "离线激活"
+      "source": "离线"
     },
     "移除": {
       "formats": [],
@@ -4869,9 +5182,15 @@
       "formats": [],
       "source": "移除外观…"
     },
-    "移除当前授权": {
+    "移除自定义技能": {
       "formats": [],
-      "source": "移除当前授权"
+      "source": "移除自定义技能"
+    },
+    "移除锚点 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "移除锚点 {0}"
     },
     "稍后提醒": {
       "formats": [],
@@ -4903,6 +5222,10 @@
         "%d"
       ],
       "source": "笔画：{0} / {1}"
+    },
+    "第三方开源声明": {
+      "formats": [],
+      "source": "第三方开源声明"
     },
     "等待导出": {
       "formats": [],
@@ -4982,6 +5305,14 @@
       "formats": [],
       "source": "红"
     },
+    "红光 670nm": {
+      "formats": [],
+      "source": "红光 670nm"
+    },
+    "红光波长": {
+      "formats": [],
+      "source": "红光波长"
+    },
     "红原色": {
       "formats": [],
       "source": "红原色"
@@ -4997,6 +5328,12 @@
     "红色": {
       "formats": [],
       "source": "红色"
+    },
+    "约 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "约 ~{0}"
     },
     "纯预览": {
       "formats": [],
@@ -5087,6 +5424,10 @@
     "绿": {
       "formats": [],
       "source": "绿"
+    },
+    "绿光波长": {
+      "formats": [],
+      "source": "绿光波长"
     },
     "绿原色": {
       "formats": [],
@@ -5212,6 +5553,10 @@
       "formats": [],
       "source": "自动源"
     },
+    "自动白平衡直扫": {
+      "formats": [],
+      "source": "自动白平衡直扫"
+    },
     "自动蒙版（边缘感知）": {
       "formats": [],
       "source": "自动蒙版（边缘感知）"
@@ -5235,6 +5580,10 @@
     "自定义": {
       "formats": [],
       "source": "自定义"
+    },
+    "自定义技能文件": {
+      "formats": [],
+      "source": "自定义技能文件"
     },
     "自由": {
       "formats": [],
@@ -5263,6 +5612,10 @@
     "色彩空间": {
       "formats": [],
       "source": "色彩空间"
+    },
+    "色彩锚点": {
+      "formats": [],
+      "source": "色彩锚点"
     },
     "色彩降噪": {
       "formats": [],
@@ -5369,6 +5722,10 @@
     "蓝": {
       "formats": [],
       "source": "蓝"
+    },
+    "蓝光波长": {
+      "formats": [],
+      "source": "蓝光波长"
     },
     "蓝原色": {
       "formats": [],
@@ -5706,6 +6063,18 @@
       "formats": [],
       "source": "调色快照"
     },
+    "调色技能": {
+      "formats": [],
+      "source": "调色技能"
+    },
+    "调色技能与知识库": {
+      "formats": [],
+      "source": "调色技能与知识库"
+    },
+    "负片扫描": {
+      "formats": [],
+      "source": "负片扫描"
+    },
     "负片欠曝增强": {
       "formats": [],
       "source": "负片欠曝增强"
@@ -5754,9 +6123,17 @@
       "formats": [],
       "source": "轻度"
     },
+    "轻微提亮暗部，温和低饱和清透色调": {
+      "formats": [],
+      "source": "轻微提亮暗部，温和低饱和清透色调"
+    },
     "载入照片后可用": {
       "formats": [],
       "source": "载入照片后可用"
+    },
+    "输入 API Key（不会写入明文配置或日志）": {
+      "formats": [],
+      "source": "输入 API Key（不会写入明文配置或日志）"
     },
     "输入参考": {
       "formats": [],
@@ -5766,10 +6143,6 @@
       "formats": [],
       "source": "输入坐标"
     },
-    "输入离线授权码…": {
-      "formats": [],
-      "source": "输入离线授权码…"
-    },
     "输入范围": {
       "formats": [],
       "source": "输入范围"
@@ -5777,6 +6150,10 @@
     "输入调整": {
       "formats": [],
       "source": "输入调整"
+    },
+    "输入预设名称": {
+      "formats": [],
+      "source": "输入预设名称"
     },
     "输入颜色": {
       "formats": [],
@@ -5793,6 +6170,10 @@
     "输出坐标": {
       "formats": [],
       "source": "输出坐标"
+    },
+    "输出模式": {
+      "formats": [],
+      "source": "输出模式"
     },
     "输出范围": {
       "formats": [],
@@ -5817,6 +6198,10 @@
     "边缘边界": {
       "formats": [],
       "source": "边缘边界"
+    },
+    "过饱和": {
+      "formats": [],
+      "source": "过饱和"
     },
     "过饱和熔断热力图": {
       "formats": [],
@@ -5891,6 +6276,10 @@
     "选择待导出的照片": {
       "formats": [],
       "source": "选择待导出的照片"
+    },
+    "选择技能 (.md)…": {
+      "formats": [],
+      "source": "选择技能 (.md)…"
     },
     "选择曲线文件…": {
       "formats": [],
@@ -5974,6 +6363,10 @@
     "酒井贵弘": {
       "formats": [],
       "source": "酒井贵弘"
+    },
+    "采样来源": {
+      "formats": [],
+      "source": "采样来源"
     },
     "采样源": {
       "formats": [],
@@ -6323,9 +6716,9 @@
       "formats": [],
       "source": "隐藏照片信息"
     },
-    "需要 RawLab Analog Pro 授权": {
+    "零写入实时预览": {
       "formats": [],
-      "source": "需要 RawLab Analog Pro 授权"
+      "source": "零写入实时预览"
     },
     "霓虹都市 · 冷青粉紫": {
       "formats": [],
@@ -6343,6 +6736,18 @@
       "formats": [],
       "source": "青色 (C)"
     },
+    "青色 +0.50（关自动白平衡）": {
+      "formats": [],
+      "source": "青色 +0.50（关自动白平衡）"
+    },
+    "青色 +0.50（开自动白平衡）": {
+      "formats": [],
+      "source": "青色 +0.50（开自动白平衡）"
+    },
+    "青色滤色": {
+      "formats": [],
+      "source": "青色滤色"
+    },
     "面板展开模式": {
       "formats": [],
       "source": "面板展开模式"
@@ -6350,6 +6755,12 @@
     "项目与作者": {
       "formats": [],
       "source": "项目与作者"
+    },
+    "预估总计 ~%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "预估总计 ~{0}"
     },
     "预览": {
       "formats": [],
@@ -6453,6 +6864,16 @@
       "formats": [],
       "source": "颜色范围"
     },
+    "颜色锚点 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "颜色锚点 {0}"
+    },
+    "风光透视": {
+      "formats": [],
+      "source": "风光透视"
+    },
     "饱和度": {
       "formats": [],
       "source": "饱和度"
@@ -6476,6 +6897,10 @@
     "首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影": {
       "formats": [],
       "source": "首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影"
+    },
+    "首次向云端模型发送预览前将弹窗请求明确授权": {
+      "formats": [],
+      "source": "首次向云端模型发送预览前将弹窗请求明确授权"
     },
     "高": {
       "formats": [],
@@ -6502,6 +6927,10 @@
     "高光色相恢复（削波灯源着色）": {
       "formats": [],
       "source": "高光色相恢复（削波灯源着色）"
+    },
+    "高光裁切": {
+      "formats": [],
+      "source": "高光裁切"
     },
     "高光辉光增强": {
       "formats": [],
@@ -6547,6 +6976,10 @@
       "formats": [],
       "source": "黄色 (Y)"
     },
+    "黄色滤色": {
+      "formats": [],
+      "source": "黄色滤色"
+    },
     "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓": {
       "formats": [],
       "source": "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓"
@@ -6568,6 +7001,10 @@
     "黑白混合": {
       "formats": [],
       "source": "黑白混合"
+    },
+    "黑白禅意": {
+      "formats": [],
+      "source": "黑白禅意"
     },
     "黑白银盐": {
       "formats": [],
@@ -6605,6 +7042,14 @@
     "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
       "formats": [],
       "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+    },
+    "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
+      "formats": [],
+      "source": "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。"
+    },
+    "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
+      "formats": [],
+      "source": "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。"
     },
     "默认降噪设置": {
       "formats": [],
@@ -6644,6 +7089,22 @@
       "fr": "Le débruitage IA nécessite un GPU Apple Silicon et macOS 14.4 ou ultérieur.",
       "ja": "AI ノイズ除去には Apple Silicon GPU と macOS 14.4 以降が必要です。",
       "zh-Hans": "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"
+    },
+    "API Key（仅保存在 macOS 钥匙串）": {
+      "de": "API-Schlüssel (nur macOS-Schlüsselbund)",
+      "en": "API Key (macOS Keychain Only)",
+      "es": "Clave API (solo Llavero de macOS)",
+      "fr": "Clé API (Trousseau macOS uniquement)",
+      "ja": "API キー（macOS キーチェーンのみ）",
+      "zh-Hans": "API Key（仅保存在 macOS 钥匙串）"
+    },
+    "Agent 正在调整当前照片": {
+      "de": "Der Agent passt das aktuelle Foto an",
+      "en": "Agent is adjusting the current photo",
+      "es": "El agente está ajustando la foto actual",
+      "fr": "L'agent ajuste la photo actuelle",
+      "ja": "エージェントが現在の写真を調整中です",
+      "zh-Hans": "Agent 正在调整当前照片"
     },
     "E-6 反转": {
       "de": "E-6 Diafilm",
@@ -6725,14 +7186,6 @@
       "ja": "ISO {0}（手動）",
       "zh-Hans": "ISO {0}（手动）"
     },
-    "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。": {
-      "de": "Pro-Voreinstellungen bieten Echtzeit-Vollbildvorschau; für den Export ist eine RawLab Analog Pro-Lizenz erforderlich.",
-      "en": "Pro presets include real-time full-frame preview; exporting requires a RawLab Analog Pro license.",
-      "es": "Los ajustes Pro incluyen vista previa en tiempo real; exportar requiere una licencia de RawLab Analog Pro.",
-      "fr": "Les préréglages Pro offrent un aperçu plein cadre en temps réel ; l'exportation nécessite une licence RawLab Analog Pro.",
-      "ja": "Pro プリセットはリアルタイムのフルサイズプレビューに対応しています。書き出しには RawLab Analog Pro ライセンスが必要です。",
-      "zh-Hans": "Pro 预设支持实时全画幅预览；导出成片需激活 RawLab Analog Pro 授权。"
-    },
     "RGB 输出直方图": {
       "de": "RGB-Ausgabehistogramm",
       "en": "RGB output histogram",
@@ -6740,14 +7193,6 @@
       "fr": "Histogramme de sortie RVB",
       "ja": "RGB出力ヒストグラム",
       "zh-Hans": "RGB 输出直方图"
-    },
-    "RawLab Analog 离线授权": {
-      "de": "RawLab Analog Offline-Lizenz",
-      "en": "RawLab Analog Offline License",
-      "es": "Licencia sin conexión de RawLab Analog",
-      "fr": "Licence hors ligne RawLab Analog",
-      "ja": "RawLab Analog オフラインライセンス",
-      "zh-Hans": "RawLab Analog 离线授权"
     },
     "{0} · 大师配方": {
       "de": "{0} · Master-Rezept",
@@ -6893,6 +7338,14 @@
       "ja": "このレンズを使用",
       "zh-Hans": "使用此镜头"
     },
+    "例如：压低过曝高光并保留温暖肤色": {
+      "de": "z. B. Überbelichtete Lichter retten und warme Hauttöne bewahren",
+      "en": "e.g. Recover clipped highlights and keep warm skin tones",
+      "es": "p. ej. Recuperar altas luces y mantener tonos de piel cálidos",
+      "fr": "ex. Récupérer les hautes lumières et préserver des tons chair chauds",
+      "ja": "例：白飛びしたハイライトを抑えつつ自然な肌色を保つ",
+      "zh-Hans": "例如：压低过曝高光并保留温暖肤色"
+    },
     "保留任务": {
       "de": "Aufgabe behalten",
       "en": "Keep task",
@@ -6908,6 +7361,22 @@
       "fr": "Conserve la réduction du bruit des modifications précédentes",
       "ja": "以前の編集記録のノイズ低減方式を維持",
       "zh-Hans": "保留旧编辑记录的降噪算法"
+    },
+    "保肤色控高光": {
+      "de": "Haut & Lichter",
+      "en": "Skin & Highlights",
+      "es": "Piel y luces",
+      "fr": "Peau & HL",
+      "ja": "肌色・ハイライト",
+      "zh-Hans": "保肤色控高光"
+    },
+    "修图意图": {
+      "de": "Anweisung",
+      "en": "Prompt",
+      "es": "Indicación",
+      "fr": "Instruction",
+      "ja": "調整の指示",
+      "zh-Hans": "修图意图"
     },
     "修正直线弯曲": {
       "de": "Gekrümmte Linien begradigen",
@@ -6949,14 +7418,6 @@
       "ja": "ハレーション拡散半径",
       "zh-Hans": "光晕扩散半径"
     },
-    "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。": {
-      "de": "Die kostenlose Version umfasst unbegrenzten Export für Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 und Tri-X 400 sowie Live-Vorschau für alle übrigen 50 Diffusionsfilter und 18 Filme. Fügen Sie Ihren Offline-Ed25519-Lizenzschlüssel (RLA1-...) ein, um den vollständigen Export lokal freizuschalten.",
-      "en": "The free sampler includes unlimited export for Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160, and Tri-X 400, plus live preview for all 50 other diffusion filters and 18 film stocks. Paste your offline Ed25519 license key (RLA1-...) to unlock full export locally without internet access.",
-      "es": "La edición gratuita incluye exportación ilimitada para Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 y Tri-X 400, además de vista previa en vivo para los otros 50 filtros y 18 películas. Pega tu clave sin conexión Ed25519 (RLA1-...) para desbloquear la exportación completa localmente.",
-      "fr": "L'édition gratuite inclut l'exportation illimitée pour Black Pro-Mist 1/4, Glimmer Glass 1, Portra 160 et Tri-X 400, ainsi que l'aperçu en direct pour les 50 autres filtres et 18 pellicules. Collez votre clé hors ligne Ed25519 (RLA1-...) pour débloquer localement l'exportation complète.",
-      "ja": "無料体験版では Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160、Tri-X 400 を無制限に書き出しでき、その他50種のディフュージョンと18種のフィルムもリアルタイムプレビュー可能です。オフライン Ed25519 ライセンスキー（RLA1-...）を貼り付けると通信不要で全書き出しが解除されます。",
-      "zh-Hans": "免费体验版包含 Black Pro-Mist 1/4、Glimmer Glass 1、Portra 160 与 Tri-X 400 的无限制导出，其余全部 50 款柔光镜与 18 款胶卷均支持实时预览。粘贴您的 Ed25519 离线授权码（RLA1-...）即可本地解锁全量导出，无需联网。"
-    },
     "关于 RawLab…": {
       "de": "Über RawLab…",
       "en": "About RawLab…",
@@ -6965,14 +7426,6 @@
       "ja": "RawLab について…",
       "zh-Hans": "关于 RawLab…"
     },
-    "关闭提示": {
-      "de": "Hinweis schließen",
-      "en": "Dismiss",
-      "es": "Cerrar mensaje",
-      "fr": "Fermer l’alerte",
-      "ja": "通知を閉じる",
-      "zh-Hans": "关闭提示"
-    },
     "关闭镜头选择": {
       "de": "Objektivauswahl schließen",
       "en": "Close Lens Selection",
@@ -6980,6 +7433,14 @@
       "fr": "Fermer la sélection d’objectif",
       "ja": "レンズの選択を閉じる",
       "zh-Hans": "关闭镜头选择"
+    },
+    "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。": {
+      "de": "Nicht genügend Speicher zum Abschließen der Verarbeitung. Schließen Sie andere Fotos oder wählen Sie eine kleinere Exportgröße und versuchen Sie es erneut.",
+      "en": "Not enough memory to finish processing. Close other photos or use a smaller export size and try again.",
+      "es": "No hay memoria suficiente para completar el procesamiento. Cierra otras fotos o usa un tamaño de exportación menor y vuelve a intentarlo.",
+      "fr": "Mémoire insuffisante pour terminer le traitement. Fermez d’autres photos ou choisissez une taille d’exportation réduite, puis réessayez.",
+      "ja": "処理を完了するためのメモリが不足しています。他の写真を閉じるか、書き出しサイズを小さくして再試行してください。",
+      "zh-Hans": "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"
     },
     "减少边缘彩色条纹": {
       "de": "Farbsäume verringern",
@@ -6997,6 +7458,14 @@
       "ja": "ジオメトリとレンズの下書き",
       "zh-Hans": "几何与镜头草稿"
     },
+    "分析中…": {
+      "de": "Analysiere…",
+      "en": "Analyzing…",
+      "es": "Analizando…",
+      "fr": "Analyse…",
+      "ja": "分析中…",
+      "zh-Hans": "分析中…"
+    },
     "删除图层": {
       "de": "Ebene löschen",
       "en": "Delete Layer",
@@ -7013,6 +7482,14 @@
       "ja": "モノクロ銀塩",
       "zh-Hans": "单色银盐"
     },
+    "压回高光并确保肤色处于正常亮度与色相区间": {
+      "de": "Lichter zurückholen und Hauttöne im natürlichen Helligkeits- und Farbtonbereich halten",
+      "en": "Recover highlights and keep skin tones within natural brightness and hue range",
+      "es": "Recuperar altas luces y mantener los tonos de piel en su rango natural",
+      "fr": "Récupérer les hautes lumières et garder les tons chair dans la plage naturelle",
+      "ja": "ハイライトを抑え、肌色を自然な明度と色相範囲に保つ",
+      "zh-Hans": "压回高光并确保肤色处于正常亮度与色相区间"
+    },
     "原图与调整后对比": {
       "de": "Vergleich zwischen Originalbild und angepasstem Bild",
       "en": "Compare Original and Edits",
@@ -7020,6 +7497,22 @@
       "fr": "Comparaison entre l'image originale et l'image ajustée",
       "ja": "元の画像と調整後の画像の比較",
       "zh-Hans": "原图与调整后对比"
+    },
+    "去灰提升局部反差，保持高光与阴影细节平衡": {
+      "de": "Dunst mindern und Mikrokontrast anheben bei ausgewogenen Lichtern und Tiefen",
+      "en": "Reduce haze and lift micro-contrast while keeping highlights and shadows balanced",
+      "es": "Reducir neblina y elevar el microcontraste equilibrando luces y sombras",
+      "fr": "Réduire le voile et relever le micro-contraste tout en équilibrant hautes lumières et ombres",
+      "ja": "かすみを抑えて局所コントラストを高め、ハイライトとシャドウをバランス良く保つ",
+      "zh-Hans": "去灰提升局部反差，保持高光与阴影细节平衡"
+    },
+    "去灰通透": {
+      "de": "Klarheit",
+      "en": "Clear Haze",
+      "es": "Aclarar",
+      "fr": "Clarté nette",
+      "ja": "クリア仕上げ",
+      "zh-Hans": "去灰通透"
     },
     "反转组件": {
       "de": "Komponente invertieren",
@@ -7069,6 +7562,14 @@
       "ja": "同期する調整",
       "zh-Hans": "同步调整范围"
     },
+    "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。": {
+      "de": "Blockiert alle ausgehenden Netzwerkanfragen außer 127.0.0.1, localhost und ::1.",
+      "en": "Blocks all outbound network requests except 127.0.0.1, localhost, and ::1.",
+      "es": "Bloquea toda petición de red saliente excepto 127.0.0.1, localhost y ::1.",
+      "fr": "Bloque toute requête réseau sortante sauf 127.0.0.1, localhost et ::1.",
+      "ja": "有効にすると 127.0.0.1 / localhost / ::1 以外の外部通信をすべて遮断します。",
+      "zh-Hans": "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。"
+    },
     "在 Finder 中打开": {
       "de": "Im Finder öffnen",
       "en": "Open in Finder",
@@ -7085,6 +7586,14 @@
       "ja": "写真上の開始点、終了点、または中間点をドラッグしてグラデーションを調整します。",
       "zh-Hans": "在照片上拖动起点、终点或中点调整渐变。"
     },
+    "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。": {
+      "de": "Klicken Sie auf bis zu 4 Referenzpunkte auf der Leinwand (z. B. Haut oder Himmel).",
+      "en": "Click up to 4 reference points on the canvas (e.g., skin or sky) to guide color grading.",
+      "es": "Haz clic en hasta 4 puntos de referencia en el lienzo (piel, cielo) para guiar el color.",
+      "fr": "Cliquez jusqu'à 4 points de référence sur le canevas (peau, ciel) pour guider l'étalonnage.",
+      "ja": "キャンバス上で最大4つの基準点（肌や空など）をクリックして色補正の精度を高めます。",
+      "zh-Hans": "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。"
+    },
     "在编辑器中打开照片，然后选择“{0}”。": {
       "de": "Im Editor ein Foto öffnen und dann „{0}“ wählen.",
       "en": "Open a photo in the editor, then choose “{0}”.",
@@ -7092,6 +7601,14 @@
       "fr": "Ouvrir une photo dans l’éditeur, puis choisir « {0} ».",
       "ja": "エディタで写真を開いてから「{0}」を選択してください。",
       "zh-Hans": "在编辑器中打开照片，然后选择“{0}”。"
+    },
+    "均衡明暗与色彩": {
+      "de": "Tonwert und Farbe ausgleichen",
+      "en": "Balance tone and color",
+      "es": "Equilibrar tono y color",
+      "fr": "Équilibrer tonalité et couleur",
+      "ja": "明暗と色調のバランスを整える",
+      "zh-Hans": "均衡明暗与色彩"
     },
     "垂直半径": {
       "de": "Vertikaler Radius",
@@ -7124,6 +7641,22 @@
       "fr": "Le fichier de look de la recette maître est indisponible.",
       "ja": "マスターレシピのルックファイルを利用できません。",
       "zh-Hans": "大师配方外观文件不可用。"
+    },
+    "存为预设": {
+      "de": "Als Preset sichern",
+      "en": "Save Preset",
+      "es": "Guardar ajuste",
+      "fr": "Enregistrer le préréglage",
+      "ja": "プリセット保存",
+      "zh-Hans": "存为预设"
+    },
+    "存入钥匙串": {
+      "de": "Im Schlüsselbund sichern",
+      "en": "Save to Keychain",
+      "es": "Guardar en Llavero",
+      "fr": "Enregistrer au Trousseau",
+      "ja": "キーチェーンに保存",
+      "zh-Hans": "存入钥匙串"
     },
     "导出 16 位 PNG…": {
       "de": "16-Bit-PNG exportieren…",
@@ -7205,6 +7738,30 @@
       "ja": "目盛りを左右にドラッグして傾きを補正。方向キーで 0.1° ずつ調整します。",
       "zh-Hans": "左右拖动刻度尺拉直；方向键每次调整 0.1°"
     },
+    "已从钥匙串删除": {
+      "de": "Aus dem Schlüsselbund entfernt",
+      "en": "Removed from Keychain",
+      "es": "Eliminado del Llavero",
+      "fr": "Supprimé du Trousseau",
+      "ja": "キーチェーンから削除しました",
+      "zh-Hans": "已从钥匙串删除"
+    },
+    "已保存至钥匙串": {
+      "de": "Im Schlüsselbund gespeichert",
+      "en": "Saved in Keychain",
+      "es": "Guardado en Llavero",
+      "fr": "Enregistré dans le Trousseau",
+      "ja": "キーチェーンに保存済み",
+      "zh-Hans": "已保存至钥匙串"
+    },
+    "已保存预设：{0}": {
+      "de": "Preset gespeichert: {0}",
+      "en": "Saved preset: {0}",
+      "es": "Ajuste guardado: {0}",
+      "fr": "Préréglage enregistré : {0}",
+      "ja": "プリセットを保存しました: {0}",
+      "zh-Hans": "已保存预设：{0}"
+    },
     "已关闭": {
       "de": "Aus",
       "en": "Off",
@@ -7229,6 +7786,14 @@
       "ja": "プロファイル一致 · 補正はオフ",
       "zh-Hans": "已匹配配置 · 校正尚未开启"
     },
+    "已安全存入 macOS 钥匙串": {
+      "de": "Sicher im macOS-Schlüsselbund gespeichert",
+      "en": "Saved securely to macOS Keychain",
+      "es": "Guardado de forma segura en el Llavero de macOS",
+      "fr": "Enregistré en toute sécurité dans le Trousseau macOS",
+      "ja": "macOS キーチェーンに安全に保存しました",
+      "zh-Hans": "已安全存入 macOS 钥匙串"
+    },
     "已导出的文件会保留。剩余照片不再继续导出。": {
       "de": "Exportierte Dateien bleiben erhalten. Die übrigen Fotos werden nicht mehr exportiert.",
       "en": "Exported files will be kept. Remaining photos will not be exported.",
@@ -7245,6 +7810,14 @@
       "ja": "書き出し済み: {0}",
       "zh-Hans": "已导出：{0}"
     },
+    "已应用调整并写入版本历史": {
+      "de": "Anpassungen mit Herkunft angewendet",
+      "en": "Adjustments applied with provenance",
+      "es": "Ajustes aplicados con procedencia",
+      "fr": "Ajustements appliqués avec provenance",
+      "ja": "調整を適用し履歴に記録しました",
+      "zh-Hans": "已应用调整并写入版本历史"
+    },
     "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。": {
       "de": "Übernimmt die klassische Look-Farbwiedergabe; beim Deaktivieren wird der vorherige Look wiederhergestellt.",
       "en": "Replaces legacy Look color rendering while active; disabling restores your previous Look.",
@@ -7252,6 +7825,14 @@
       "fr": "Remplace le rendu couleur du Look classique ; la désactivation restaure votre Look précédent.",
       "ja": "有効中は従来のルック色処理を引き継ぎます。オフにすると元のルックへ自動復帰します。",
       "zh-Hans": "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。"
+    },
+    "已收敛校色": {
+      "de": "Konvergiert",
+      "en": "Converged",
+      "es": "Convergido",
+      "fr": "Convergé",
+      "ja": "収束済み",
+      "zh-Hans": "已收敛校色"
     },
     "已有批量任务，请先完成或结束该任务。": {
       "de": "Schließen Sie zuerst die vorhandene Stapelaufgabe ab oder beenden Sie sie.",
@@ -7285,6 +7866,14 @@
       "ja": "一般的なサイズ",
       "zh-Hans": "常用尺寸"
     },
+    "平均亮度": {
+      "de": "Mittl. Luma",
+      "en": "Mean Luma",
+      "es": "Luma media",
+      "fr": "Luma moy.",
+      "ja": "平均輝度",
+      "zh-Hans": "平均亮度"
+    },
     "应用几何和镜头编辑": {
       "de": "Geometrie- und Objektivänderungen anwenden",
       "en": "Apply Geometry and Lens Changes",
@@ -7292,6 +7881,14 @@
       "fr": "Appliquer les réglages de géométrie et d’objectif",
       "ja": "ジオメトリとレンズの変更を適用",
       "zh-Hans": "应用几何和镜头编辑"
+    },
+    "应用建议": {
+      "de": "Anwenden",
+      "en": "Apply",
+      "es": "Aplicar",
+      "fr": "Appliquer",
+      "ja": "適用",
+      "zh-Hans": "应用建议"
     },
     "应用有效输入、放弃输入，或返回继续编辑。": {
       "de": "Gültige Eingaben anwenden, verwerfen oder weiter bearbeiten.",
@@ -7324,6 +7921,14 @@
       "fr": "Appliquer la saisie",
       "ja": "入力を適用",
       "zh-Hans": "应用输入"
+    },
+    "建议参数": {
+      "de": "Vorgeschlagene Werte",
+      "en": "Proposed Recipe",
+      "es": "Parámetros propuestos",
+      "fr": "Paramètres proposés",
+      "ja": "提案パラメータ",
+      "zh-Hans": "建议参数"
     },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
@@ -7397,13 +8002,13 @@
       "ja": "レシピの強度を含む実効値で適用します。",
       "zh-Hans": "按实际生效值应用，已包含配方强度。"
     },
-    "授权码（RLA1-...）": {
-      "de": "Lizenzschlüssel (RLA1-...)",
-      "en": "License Key (RLA1-...)",
-      "es": "Clave de licencia (RLA1-...)",
-      "fr": "Clé de licence (RLA1-...)",
-      "ja": "ライセンスキー（RLA1-...）",
-      "zh-Hans": "授权码（RLA1-...）"
+    "接口地址": {
+      "de": "Endpunkt-URL",
+      "en": "Endpoint URL",
+      "es": "URL del punto final",
+      "fr": "URL du point d'accès",
+      "ja": "エンドポイント URL",
+      "zh-Hans": "接口地址"
     },
     "控制点：{0}": {
       "de": "Punkte: {0}",
@@ -7549,6 +8154,14 @@
       "ja": "基本露出を読み取ることができません",
       "zh-Hans": "无法读取基础曝光"
     },
+    "日系清透": {
+      "de": "Luftiger Film",
+      "en": "Airy Film",
+      "es": "Película ligera",
+      "fr": "Film aérien",
+      "ja": "透明感フィルム",
+      "zh-Hans": "日系清透"
+    },
     "旧版色度降噪": {
       "de": "Ältere Chroma-Rauschreduzierung",
       "en": "Legacy Chroma Noise Reduction",
@@ -7669,14 +8282,6 @@
       "ja": "先に元の写真の未確定の調整を適用するか破棄してください。",
       "zh-Hans": "来源有未完成的调整，请先应用或放弃。"
     },
-    "来源：{0}": {
-      "de": "Quelle: {0}",
-      "en": "Source: {0}",
-      "es": "Origen: {0}",
-      "fr": "Source : {0}",
-      "ja": "元の写真：{0}",
-      "zh-Hans": "来源：{0}"
-    },
     "校正后裁去空白边缘": {
       "de": "Leere Ränder nach der Korrektur beschneiden",
       "en": "Crop Blank Edges After Correction",
@@ -7708,6 +8313,14 @@
       "fr": "Vérifier les photos cibles…",
       "ja": "対象写真を確認…",
       "zh-Hans": "检查目标…"
+    },
+    "检测到较大幅度曝光或阴影调整，请确认后应用：": {
+      "de": "Großer Belichtungs- oder Tiefensprung erkannt. Bitte bestätigen:",
+      "en": "Large exposure or shadow jump detected. Confirm before applying:",
+      "es": "Se detectó un cambio grande de exposición o sombras. Confirma antes de aplicar:",
+      "fr": "Variation importante d'exposition ou d'ombres détectée. Confirmer :",
+      "ja": "露出またはシャドウの大幅な変更が検出されました。適用前に確認してください：",
+      "zh-Hans": "检测到较大幅度曝光或阴影调整，请确认后应用："
     },
     "模拟 ISO": {
       "de": "Simuliertes ISO",
@@ -7949,6 +8562,14 @@
       "ja": "写真をクリックしてサンプリング（Stage 4 リニアカラー）、Esc でキャンセル。",
       "zh-Hans": "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"
     },
+    "点选画布中": {
+      "de": "Auswahl aktiv",
+      "en": "Picking on Canvas",
+      "es": "Eligiendo en lienzo",
+      "fr": "Sélection active",
+      "ja": "キャンバス選択中",
+      "zh-Hans": "点选画布中"
+    },
     "照片或白平衡已变化，请重新准备 AI 降噪。": {
       "de": "Foto oder Weißabgleich haben sich geändert. Bereite die KI-Entrauschung erneut vor.",
       "en": "The photo or white balance changed. Prepare AI denoising again.",
@@ -7957,14 +8578,6 @@
       "ja": "写真またはホワイトバランスが変更されました。AI ノイズ除去を再度準備してください。",
       "zh-Hans": "照片或白平衡已变化，请重新准备 AI 降噪。"
     },
-    "版本": {
-      "de": "Version",
-      "en": "Edition",
-      "es": "Edición",
-      "fr": "Édition",
-      "ja": "エディション",
-      "zh-Hans": "版本"
-    },
     "琥珀色比例": {
       "de": "Bernstein-Anteil",
       "en": "Amber Ratio",
@@ -7972,6 +8585,14 @@
       "fr": "Ratio ambre",
       "ja": "アンバー比率",
       "zh-Hans": "琥珀色比例"
+    },
+    "生成建议": {
+      "de": "Vorschlag erstellen",
+      "en": "Suggest Edits",
+      "es": "Sugerir ajustes",
+      "fr": "Suggérer",
+      "ja": "調整を提案",
+      "zh-Hans": "生成建议"
     },
     "畸变未应用": {
       "de": "Verzeichnungskorrektur nicht angewendet",
@@ -8004,6 +8625,14 @@
       "fr": "Négatif direct (sans tirage)",
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
+    },
+    "确认大幅度调整": {
+      "de": "Große Änderung bestätigen",
+      "en": "Confirm Large Jump",
+      "es": "Confirmar salto grande",
+      "fr": "Confirmer le saut",
+      "ja": "大幅な調整を承認",
+      "zh-Hans": "确认大幅度调整"
     },
     "笔画：{0} / {1}": {
       "de": "Pinselstriche: {0} / {1}",
@@ -8229,6 +8858,38 @@
       "ja": "今回の書き出しでスキップ",
       "zh-Hans": "跳过本次导出"
     },
+    "轻微提亮暗部，温和低饱和清透色调": {
+      "de": "Tiefen sanft anheben mit klaren, dezent entsättigten Farbtönen",
+      "en": "Gently lift shadows with clean, softly desaturated airy tones",
+      "es": "Levantar suavemente las sombras con tonos limpios y ligeramente desaturados",
+      "fr": "Éclaircir doucement les ombres avec des tons propres et légèrement désaturés",
+      "ja": "暗部をやさしく持ち上げ、穏やかで透明感のある色調に仕上げる",
+      "zh-Hans": "轻微提亮暗部，温和低饱和清透色调"
+    },
+    "输入 API Key（不会写入明文配置或日志）": {
+      "de": "API-Schlüssel eingeben (nie im Klartext gespeichert)",
+      "en": "Enter API Key (never written to plaintext config or logs)",
+      "es": "Introduce clave API (nunca en texto plano ni registros)",
+      "fr": "Saisir la clé API (jamais enregistrée en clair)",
+      "ja": "API キーを入力（平文やログには記録されません）",
+      "zh-Hans": "输入 API Key（不会写入明文配置或日志）"
+    },
+    "输入预设名称": {
+      "de": "Preset-Name",
+      "en": "Preset name",
+      "es": "Nombre del ajuste",
+      "fr": "Nom du préréglage",
+      "ja": "プリセット名を入力",
+      "zh-Hans": "输入预设名称"
+    },
+    "过饱和": {
+      "de": "Übersätt.",
+      "en": "Oversat",
+      "es": "Saturación",
+      "fr": "Sursat.",
+      "ja": "過飽和",
+      "zh-Hans": "过饱和"
+    },
     "返回选片集合": {
       "de": "Zur Fotosammlung zurück",
       "en": "Return to photo collection",
@@ -8349,6 +9010,14 @@
       "ja": "ノイズ低減はオフです。設定値は保持されます。",
       "zh-Hans": "降噪已停用，参数会保留。"
     },
+    "颜色锚点 {0}": {
+      "de": "Farb-Anker {0}",
+      "en": "Color Anchor {0}",
+      "es": "Ancla de color {0}",
+      "fr": "Ancre couleur {0}",
+      "ja": "カラーアンカー {0}",
+      "zh-Hans": "颜色锚点 {0}"
+    },
     "饱和度阈值": {
       "de": "Sättigungsschwellenwert",
       "en": "Saturation Threshold",
@@ -8365,6 +9034,14 @@
       "ja": "ハイライト {0}",
       "zh-Hans": "高光 {0}"
     },
+    "高光裁切": {
+      "de": "Lichterbeschnitt",
+      "en": "Highlight Clip",
+      "es": "Recorte luces",
+      "fr": "Écrêtage HL",
+      "ja": "ハイライト飛び",
+      "zh-Hans": "高光裁切"
+    },
     "黑位 {0}": {
       "de": "Schwarzwert {0}",
       "en": "Black level {0}",
@@ -8380,6 +9057,14 @@
       "fr": "Par défaut utilise Deflate (ZIP) sans perte ; Ancien utilise LZW pour les logiciels plus anciens.",
       "ja": "デフォルトは可逆の Deflate (ZIP)、旧版は旧ソフト互換の LZW 圧縮を使用します。",
       "zh-Hans": "默认使用 Deflate (ZIP) 无损压缩；旧版使用 LZW 压缩以兼容旧软件。"
+    },
+    "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
+      "de": "Standardmäßig aktiv; lauscht nur auf lokalem 0600-Unix-Socket (kein TCP). Erstübernahme erfordert Bestätigung.",
+      "en": "Enabled by default; listens only on a local 0600 Unix domain socket (never TCP). First takeover still asks confirmation and Stop Takeover is always available.",
+      "es": "Activado por defecto; solo escucha en socket Unix local 0600 (nunca TCP). Requiere confirmación inicial.",
+      "fr": "Activé par défaut ; écoute uniquement sur socket Unix local 0600 (jamais TCP). Confirmation requise au premier contrôle.",
+      "ja": "既定で有効。ローカル 0600 権限の Unix ドメインソケットのみ待ち受けます（TCP 不可）。初回は確認ダイアログを表示し、いつでも停止できます。",
+      "zh-Hans": "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。"
     }
   }
 }

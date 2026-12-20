@@ -1,7 +1,3 @@
-"""Create a small, deterministic Bayer DNG for native-client denoise tests.
-
-Requires numpy and tifffile. The generated file is a test artifact, not a photo.
-"""
 import sys
 from pathlib import Path
 

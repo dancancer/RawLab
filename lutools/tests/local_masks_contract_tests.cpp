@@ -1,11 +1,11 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/params_binary_tlv.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_spot_heal.h"
-#include "core/pipeline.h"
-#include "core/render_params.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/render_params.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -153,7 +153,6 @@ void testLocalMasksAndSpotHealContracts() {
     require(masks.valid() && masks.active(), "masks fixture must be valid & active", __FILE__, __LINE__);
     require(heal.valid() && heal.active(), "heal fixture must be valid & active", __FILE__, __LINE__);
 
-    // Inverted layer with empty component list is still active (full-canvas inverted mask).
     {
         LocalMaskLayer invEmpty{};
         invEmpty.inverted = true;
@@ -165,7 +164,6 @@ void testLocalMasksAndSpotHealContracts() {
             "non-inverted layer with empty components must be inactive", __FILE__, __LINE__);
     }
 
-    // Wave 0 SpotHeal stub remains an exact no-op; Wave 1A applyLocalMasks is active and alters pixels.
     {
         ImageData tiny{};
         tiny.width = 1;
@@ -179,7 +177,6 @@ void testLocalMasksAndSpotHealContracts() {
             "Active local masks must alter pixels", __FILE__, __LINE__);
     }
 
-    // FullSnapshot RFB1 encode -> apply -> inspect round-trip + signed zero normalization.
     CanonicalEditState snap{};
     snap.schemaVersion = 22u;
     snap.processingVersion = ProcessingVersion::BasicV3;
@@ -199,7 +196,6 @@ void testLocalMasksAndSpotHealContracts() {
     require(!std::signbit(committed.localMasks.layers[0].components[2].brush.strokes[0].points[0].x),
         "RFB1 local mask blob must normalize -0.0f to +0.0f", __FILE__, __LINE__);
 
-    // Verify JSON session channel (sony2fuji_apply_params_json) matches RFB1 committed state.
     {
         SessionGuard sJson;
         const char* sessionJson = R"({
@@ -246,7 +242,6 @@ void testLocalMasksAndSpotHealContracts() {
             "JSON and RFB1 binary channels must produce identical committed localMasks and spotHeal", __FILE__, __LINE__);
     }
 
-    // IncrementalPatch updates SpotHeal while preserving LocalMasks.
     {
         SpotHealOptions singleHeal{};
         singleHeal.items.push_back(cSpot);
@@ -260,7 +255,6 @@ void testLocalMasksAndSpotHealContracts() {
             "IncrementalPatch must preserve untouched LocalMasks", __FILE__, __LINE__);
     }
 
-    // Atomic rollback on malformed/truncated/trailing-byte/wrong-version/reserved/HDR-in-SDR frames.
     const uint64_t stableRev = rev;
     auto expectRollback = [&](const std::vector<uint8_t>& frame, const char* msg) {
         const auto rc = sony2fuji_apply_params_binary(s.ptr, frame.data(), frame.size());
@@ -272,9 +266,8 @@ void testLocalMasksAndSpotHealContracts() {
     };
     {
         tlv::FrameBuilder b(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
-        // 25 加入 WP4 input_profile 后成为合法版本，未知版本改用 26。
-        b.addU32(tlv::Tag::SchemaVersion, 26u);
-        expectRollback(b.build(), "unsupported schema_version 26 must rollback in RFB1");
+        b.addU32(tlv::Tag::SchemaVersion, 27u);
+        expectRollback(b.build(), "unsupported schema_version 27 must rollback in RFB1");
     }
     {
         const uint8_t badBlob[8] = {2, 0, 0, 0, 0, 0, 0, 0};
@@ -334,7 +327,6 @@ void testLocalMasksAndSpotHealContracts() {
             "HDR frame must reject Tag::SpotHeal", __FILE__, __LINE__);
     }
 
-    // Nullable clear via IncrementalPatch.
     {
         tlv::FrameBuilder clr(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
         clr.addNull(tlv::Tag::LocalMasks, tlv::ValueType::Blob);
@@ -347,7 +339,6 @@ void testLocalMasksAndSpotHealContracts() {
             "IS_NULL must reset LocalMasks and SpotHeal to empty", __FILE__, __LINE__);
     }
 
-    // Total points, UTF-8 control char, and upper-limit guards.
     {
         require(!validLocalEditUtf8(std::string("bad\x01id"), 64), "control byte rejected", __FILE__, __LINE__);
         require(!validLocalEditUtf8(std::string("\xC0\xAF"), 64), "overlong UTF-8 rejected", __FILE__, __LINE__);
@@ -361,7 +352,7 @@ void testLocalMasksAndSpotHealContracts() {
         BrushStroke bs{};
         bs.radius = 0.02f;
         bs.points.assign(kLocalMaskMaxPointsPerStroke, MaskPoint{0.5f, 0.5f});
-        bc.brush.strokes.assign(65u, bs); // 65 * 512 = 33280 > 32768
+        bc.brush.strokes.assign(65u, bs);
         bl.components.push_back(std::move(bc));
         overBrush.layers.push_back(std::move(bl));
         require(!overBrush.valid(), "LocalMaskStackOptions must reject > 32768 total brush points", __FILE__, __LINE__);
@@ -371,7 +362,7 @@ void testLocalMasksAndSpotHealContracts() {
         hi.shape = SpotHealShape::Stroke;
         hi.radius = 0.01f;
         hi.points.assign(kSpotHealMaxPointsPerStroke, SpotHealPoint{0.5f, 0.5f});
-        overHeal.items.assign(33u, hi); // 33 * 256 = 8448 > 8192
+        overHeal.items.assign(33u, hi);
         require(!overHeal.valid(), "SpotHealOptions must reject > 8192 total stroke points", __FILE__, __LINE__);
 
         SpotHealOptions overCount{};
@@ -383,7 +374,6 @@ void testLocalMasksAndSpotHealContracts() {
         require(!overComps.valid(), "LocalMaskLayer must reject > 16 components", __FILE__, __LINE__);
     }
 
-    // Core single-source coordinate projection wrapper round-trip.
     {
         GeometryOptions g{};
         g.crop_x = 0.05f;
@@ -407,7 +397,6 @@ void testLocalMasksAndSpotHealContracts() {
             "projectSpotHealPoint output <-> source wrapper round-trip must succeed", __FILE__, __LINE__);
     }
 
-    // RenderParams::validForGpu() and validateRenderParams() enforce localMasks.valid() and spotHeal.valid().
     {
         RenderParams rp{};
         rp.inputPath = "photo.DNG";
@@ -431,7 +420,7 @@ void testLocalMasksAndSpotHealContracts() {
     }
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     testLocalMasksAndSpotHealContracts();

@@ -77,7 +77,6 @@ class NativePreviewCancellationTest {
         val worker = Executors.newSingleThreadExecutor()
         try {
             NativeProcessor(NativeProcessor.CPU).use { processor ->
-                // 1. Pre-cancelled generation rejects immediately and deletes empty temp placeholder.
                 val placeholder = File.createTempFile("export-", ".jpg", root)
                 val staleGeneration = processor.cancellationGeneration()
                 processor.cancelPreview()
@@ -88,7 +87,6 @@ class NativePreviewCancellationTest {
                 assertEquals(NativeProcessingException.CANCELLED, staleError.status)
                 assertFalse(placeholder.exists())
 
-                // 2. Pre-cancelled generation rejects immediately without creating output.
                 val cancelledGenerationOutput = File(root, "generation-cancelled.jpg")
                 val staleBeforeSecondExport = processor.cancellationGeneration()
                 processor.cancelPreview()
@@ -99,7 +97,6 @@ class NativePreviewCancellationTest {
                 assertEquals(NativeProcessingException.CANCELLED, generationError.status)
                 assertFalse(cancelledGenerationOutput.exists())
 
-                // 3. Concurrent cancellation via generation bump stops export, cleans staging, and keeps processor reusable.
                 val inFlightOutput = File(root, "inflight.png")
                 val exportGeneration = processor.cancellationGeneration()
                 val entered = CountDownLatch(1)
@@ -121,7 +118,6 @@ class NativePreviewCancellationTest {
                 assertFalse("Cancelled export must not leave partial output", inFlightOutput.exists())
                 assertEquals("No staging files may remain", listOf(source), root.listFiles()!!.toList())
 
-                // 4. Subsequent uncancelled export on the same processor succeeds.
                 val finalOutput = File(root, "completed.jpg")
                 assertEquals(0, processor.export(source, null, EditSettings(), finalOutput, ExportFormat.JPEG, 300,
                     cancellationGeneration = processor.cancellationGeneration()))

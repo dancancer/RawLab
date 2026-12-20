@@ -45,6 +45,8 @@ The local changes preserve the existing output for neutral Merrill controls:
   preserved, and extend clipped sensor layers along the `camera_to_rgb^{-1}[1, 1, 1]`
   neutral vector with halo-free 1-ring/2-ring neighbor chroma damping before
   applying `camera_to_rgb`. Merrill and Quattro paths are unchanged.
+- `src/process.rs`: recognize original `SIGMA SD1` alongside `SIGMA SD1 Merrill`
+  in the F20 model checks and WB count scale (`1.0 / 0.55`).
 
 The original stage and kernel
 regressions remain available from the bridge's locked dependency graph:

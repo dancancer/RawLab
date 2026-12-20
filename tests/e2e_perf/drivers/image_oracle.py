@@ -216,7 +216,7 @@ def inspect_jpeg_markers(path: Path) -> dict[str, object]:
         pos += 1
         if marker in (0xD8, 0xD9) or (0xD0 <= marker <= 0xD7):
             continue
-        if marker == 0xDA:  # SOS: image scan data starts
+        if marker == 0xDA:
             break
         if pos + 2 > len(data):
             break

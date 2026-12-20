@@ -1,4 +1,3 @@
-# 固定 256 行快照保留 VNG 的两行读邻域，避免并行写回覆盖下一批输入。
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../third_party/libraw/rawlab_libraw_parallel.inc"
     "${LIBRAW_SOURCE_DIR}/src/demosaic/rawlab_libraw_parallel.inc" COPYONLY)
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../third_party/libraw/vng_parallel.inc"

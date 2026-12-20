@@ -18,9 +18,12 @@ GLint groupLimit = 0;
 GLint64 blockLimit = 0;
 size_t dispatches = 0;
 
+constexpr int expectedFaultCallCount(Fault operation) {
+    return operation == Fault::Allocate ? 1 : 2;
+}
+
 bool fail(Fault operation) {
-    // 上传/计算/读回的第二块失败，验证首块结果不会污染 CPU 回退输入。
-    return fault == operation && ++faultCalls == (operation == Fault::Allocate ? 1 : 2);
+    return fault == operation && ++faultCalls == expectedFaultCallCount(operation);
 }
 
 void require(bool value, const std::string& label) {
@@ -80,7 +83,6 @@ void parity(const std::shared_ptr<LUT3D>& lut, size_t count) {
 }
 }
 
-// 仅测试二进制链接包装 GL 边界；正常路径仍由真机驱动执行。
 extern "C" {
 void __real_glGetIntegeri_v(GLenum, GLuint, GLint*);
 void __wrap_glGetIntegeri_v(GLenum name, GLuint index, GLint* value) {
@@ -164,13 +166,13 @@ int main(int argc, char** argv) {
             auto actual = original;
             require(applyLUTWithConfig(lut, actual, {GpuMode::Force}) == ErrorCode::ProcessingError,
                 label + " Force rejects GPU failure");
-            require(faultCalls == (operation == Fault::Allocate ? 1 : 2), label + " Force reached fault");
+            require(faultCalls == expectedFaultCallCount(operation), label + " Force reached fault");
             compare(original, actual, 0, label + " Force preserves source");
             faultCalls = 0;
             actual = original;
             require(applyLUTWithConfig(lut, actual, {GpuMode::Auto}) == ErrorCode::Success,
                 label + " Auto falls back");
-            require(faultCalls == (operation == Fault::Allocate ? 1 : 2), label + " Auto reached fault");
+            require(faultCalls == expectedFaultCallCount(operation), label + " Auto reached fault");
             compare(expected, actual, 0, label + " Auto uses untouched source");
             const auto error = glGetError();
             require(error == GL_NO_ERROR, label + " clears GL errors (" + std::to_string(error) + ")");

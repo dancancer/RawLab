@@ -8,7 +8,7 @@
     │   -p:RawLabRumLocal=true   本地验证：环境变量配置、env=LOCAL、独立同意文件， │
     │                            不能用于 Release                                  │
     │ zip 与 x64 Release DLL 都按 SHA-256 固定，不符即失败；SDK 二进制不进 git。   │
-    │ 应用与 experiments/rum-local/windows 的验证探针共用这一份规则。              │
+    │ 应用与 docs/archive/experiments/rum-local/windows 的验证探针共用这一份规则。│
     └──────────────────────────────────────────────────────────────────────────┘
   -->
   <PropertyGroup>

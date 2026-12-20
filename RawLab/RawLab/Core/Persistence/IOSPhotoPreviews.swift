@@ -27,7 +27,6 @@ struct IOSPhotoPreviewPlan {
     private let core: PhotoPreviewPlan
     var key: PhotoPreviewCacheKey { core.key }
 
-    /// 启动时由 App 按 Analog 引擎是否注册写入；没有引擎时角标不计 Analog 参数（与编辑器“已修改”一致，不影响持久化）。
     static var analogAvailable = true
 
     static func isEdited(_ record: PhotoEditRecord, isRaw: Bool, isX3f: Bool) -> Bool {
@@ -230,7 +229,7 @@ struct IOSPhotoPreviewPlan {
         do {
             try await worker.accept(source, record: record, image: image, look: look, editDirectory: editDirectory, recentStore: recentStore)
             revision &+= 1
-        } catch { /* 可重建缓存的失败不改变编辑保存状态。 */ }
+        } catch { }
     }
 
     nonisolated static func directoryByteCount(at directory: URL) -> Int64 {
