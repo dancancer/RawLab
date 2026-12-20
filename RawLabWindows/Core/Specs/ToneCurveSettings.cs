@@ -22,7 +22,6 @@ public sealed class ToneCurveShape : IEquatable<ToneCurveShape>
     public bool IsIdentity => IsDefault || (!HasUnpinnedEndpoints && Points.All(p => p.X == p.Y));
     internal bool HasUnpinnedEndpoints => Mode == ToneCurveMode.Custom && Points.Count >= 2 &&
         (Points[0].X != 0 || Points[0].Y != 0 || Points[^1].X != 1 || Points[^1].Y != 1);
-    // 端点 x 内移需要 SDR 配方 v18 / HDR 处理 v10；已发布的 v17 / v9 只放开端点 y。
     internal bool HasFreeEndpointX => Mode == ToneCurveMode.Custom && Points.Count >= 2 && (Points[0].X != 0 || Points[^1].X != 1);
     public double Progress => Mode != ToneCurveMode.Custom || Points.Count == 0 ? 0 :
         Math.Max(Points.Max(p => Math.Abs(p.Y - p.X)), Math.Max(Points[0].Y, 1.0 - Points[^1].Y));

@@ -72,7 +72,6 @@ internal object AdjustmentTransferWB {
     fun apply(payload: AdjustmentPayload, target: EditSettings, original: EditSettings,
         context: AdjustmentTransferContext, fullRecipe: Boolean, contextChanged: Boolean): EditSettings {
         val selected = payload.fields.intersect(AdjustmentField.WHITE_BALANCE).toMutableSet()
-        // 非 RAW 来源没有独立白平衡，none/null 占位值不覆盖 RAW 目标白平衡；配方相对 tint 仍跨 RAW 复用。
         if (!payload.source.isRaw && context.isRaw && (payload.source.recipe == null || AdjustmentField.TINT !in selected)) {
             selected.clear()
         }
@@ -89,7 +88,6 @@ internal object AdjustmentTransferWB {
             return result
         }
         if (!context.isRaw && payload.source.isRaw) {
-            // 完整配方保留可复用的默认相对 tint；单独 WB 请求仍只接受中性值。
             val recipe = payload.source.recipe
             val recipeTint = recipe?.id?.let { context.recipeTintDefaults[it]?.toDouble() }
             val legacyTint = if ((recipe?.settingsVersion ?: 5) <= 4) {

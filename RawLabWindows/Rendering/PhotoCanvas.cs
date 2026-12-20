@@ -468,7 +468,6 @@ public sealed partial class PhotoCanvas : FrameworkElement
                 : Viewport.Project(RenderSize,size,dpi,margin);
             if(oldBounds!=ImageBounds)CancelHslPointer();
             var w=ImageBounds.Width;var h=ImageBounds.Height;
-            // Keep image drawing commands and bitmap resources resident while panning.
             imageTransform.Matrix=new Matrix(w,0,0,h,ImageBounds.X,ImageBounds.Y);
         }
         if(!UseOwnImageAspectRatio)
@@ -567,7 +566,6 @@ public sealed class HistogramView : FrameworkElement
         return pen;
     }
     public HistogramView()=>SetResourceReference(OutlineBrushProperty,"HistogramOutline");
-    // 高度不足时由 Grid 收缩图形区域，给下方统计文字保留完整行。
     protected override Size MeasureOverride(Size availableSize)=>new(Math.Min(200,availableSize.Width),Math.Min(105,availableSize.Height));
     public uint[]? Bins { get; set; }
     protected override void OnRender(DrawingContext dc)
@@ -588,7 +586,6 @@ public sealed class HistogramView : FrameworkElement
         if(Bins==null || Bins.Length<768)return;
         uint peak=1;
         for(var i=0;i<768;i++)if(Bins[i]>peak)peak=Bins[i];
-        // Shared linear count axis, additive RGB/CMY/gray overlap colors.
         var barWidth = ActualWidth/256+.2;
         for(var x=0;x<256;x++)
         {

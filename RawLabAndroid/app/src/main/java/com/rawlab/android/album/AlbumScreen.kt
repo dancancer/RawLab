@@ -90,7 +90,6 @@ fun AlbumScreen(storage: PhotoStorage, onBack: () -> Unit, onFile: (() -> Unit)?
     var viewMenu by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val staggeredState = rememberLazyStaggeredGridState()
-    // 密度改变时保留首张可见照片，旧像素偏移可能已超过缩小后的整张缩略图。
     fun anchorVisiblePhoto(square: Boolean) {
         val index = if (squareThumbnails) gridState.firstVisibleItemIndex else staggeredState.firstVisibleItemIndex
         if (square) gridState.requestScrollToItem(index) else staggeredState.requestScrollToItem(index)
@@ -244,7 +243,6 @@ fun AlbumScreen(storage: PhotoStorage, onBack: () -> Unit, onFile: (() -> Unit)?
                         if (onFile != null) TextButton(onClick = onFile) { Text(stringResource(R.string.open_file)) }
                     }
                 }
-                // 查询期间不让空网格重测，将保存的位置保留到照片列表恢复。
                 val spacing = if (columns >= 5) 4.dp else 8.dp
                 if (shownPhotos.isNotEmpty()) {
                     val visiblePhotos = shownPhotos.filter { (bucket == null || it.albumId == bucket) && editFilter.includes(editedFlags[it.uri.toString()]) }

@@ -295,7 +295,6 @@ internal sealed class WorkspaceLibraryController : IDisposable
             {
                 settings.ActiveAIDenoise = true;
                 host.MarkEdited();
-                // 首次开启只更新已提交的 AI 标志，草稿镜头仍等待 Apply。
                 if (host.IsTransformActive())
                     host.UpdateTransformSource(path, host.GetOpenRevision(), host.GetEditRevision(), host.CaptureCurrentEdit(), host.GetLut());
             }

@@ -42,7 +42,6 @@ New-Item -ItemType Directory -Force $cache | Out-Null
 # This is the Windows packager linked by exiftool.org. Its ZIP differs from
 # the SourceForge distribution, so pin this archive's own SHA-256.
 if (!(Test-ExifToolArchive $archive $sha256)) {
-    # Serialize cache population across concurrent slots sharing RAWLAB_SOURCE_ARCHIVE_CACHE.
     $lock = Enter-ExifToolArchiveLock "$archive.lock"
     try {
         if (!(Test-ExifToolArchive $archive $sha256)) {
@@ -106,4 +105,3 @@ try {
 } finally {
     $process.Dispose()
 }
-# Keep the complete distribution, including Perl, licenses and source files.

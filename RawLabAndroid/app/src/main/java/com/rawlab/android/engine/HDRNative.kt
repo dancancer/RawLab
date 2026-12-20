@@ -16,7 +16,6 @@ internal fun interface HDRProgressListener {
     fun onProgress(permille: Int)
 }
 
-/** Strict gain-map probe; only NOT_HDR is represented as null. */
 internal object NativeHDRBridge {
     init { System.loadLibrary("rawlab-jni") }
 
@@ -250,7 +249,6 @@ internal object NativeHDRBridge {
     fun analyzeLuminance(pair: NativeHDRImage, bins: IntArray, peak: FloatArray): Int =
         nativeAnalyzePairLuminance(pair.handle, bins, peak)
 
-    /** 直接把持有中的原生 HDR/SDR 对写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
     fun displayPairBitmap(
         pairHandle: Long,
         displayHeadroom: Float,
@@ -260,7 +258,6 @@ internal object NativeHDRBridge {
         checkCancellation: Runnable? = null,
     ): Boolean = nativeDisplayPairBitmap(pairHandle, displayHeadroom, contentHeadroom, flags, bitmap, checkCancellation)
 
-    /** 直接把持有中的原生 HDR/SDR 对写入 R16G16B16A16_FLOAT HardwareBuffer；不可用或超出半精度范围时返回 null。 */
     fun displayPairHardwareBuffer(
         pairHandle: Long,
         displayHeadroom: Float,
@@ -272,7 +269,6 @@ internal object NativeHDRBridge {
         return nativeRenderHdrHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
     }
 
-    /** 把合成浮点平面直接写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
     fun displayFloatBitmap(
         hdr: FloatArray,
         sdr: FloatArray,
@@ -325,6 +321,9 @@ internal object NativeHDRBridge {
             com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
     }
 
+    private const val SHA256_DIGEST_BYTES = 32
+    private fun emptyDigestPlaceholder(): ByteArray = ByteArray(SHA256_DIGEST_BYTES)
+
     fun exportProRAW(processor: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long, lookDirectory: File?,
         progress: HDRProgressListener? = null, outputSharpening: OutputSharpening = OutputSharpening.OFF,
@@ -335,8 +334,7 @@ internal object NativeHDRBridge {
         MemoryHintBridge.refreshBeforeWork(force = true)
         HDRSourceCache.clear()
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
-        // 全零 source_sha256：导出内部在 validateStreamSource 单次读取时自采冻结摘要，避免前置全盘扫读。
-        nativeExportProRAW(processor, file.absolutePath, json, edge, keepHDR, ByteArray(32),
+        nativeExportProRAW(processor, file.absolutePath, json, edge, keepHDR, emptyDigestPlaceholder(),
             requireNotNull(output.parentFile).absolutePath, output.absolutePath, cancellationGeneration, progress,
             privacyFlags(includeLocation, includeSerialNumbers),
             com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
@@ -351,7 +349,7 @@ internal object NativeHDRBridge {
         MemoryHintBridge.refreshBeforeWork(force = true)
         HDRSourceCache.clear()
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
-        val fingerprint = info.fingerprint.takeIf { it.size == 32 } ?: ByteArray(32)
+        val fingerprint = info.fingerprint.takeIf { it.size == SHA256_DIGEST_BYTES } ?: emptyDigestPlaceholder()
         nativeExportRasterStream(processor, file.absolutePath, json, edge, keepHDR, fingerprint,
             requireNotNull(output.parentFile).absolutePath, output.absolutePath, cancellationGeneration, progress,
             privacyFlags(includeLocation, includeSerialNumbers),

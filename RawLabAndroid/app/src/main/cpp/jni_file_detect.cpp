@@ -136,7 +136,7 @@ private:
     char single_ = 0;
 };
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(

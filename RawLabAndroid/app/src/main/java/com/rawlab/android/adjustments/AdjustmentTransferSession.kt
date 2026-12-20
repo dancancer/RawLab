@@ -26,13 +26,10 @@ data class AdjustmentHistoryTransaction(val id: UUID, val action: Action, val fi
         val before: EditSettings?, val after: EditSettings?, val state: State)
 }
 
-/** prepare 只读；提交和历史在同一后台队列执行，界面只读取已发布的历史快照。 */
 class AdjustmentTransferSession(private val store: EditStore) {
     private val stateLock = Any()
     private val outcomes = mutableMapOf<UUID, MutableMap<String, AdjustmentOutcome>>()
-    /** 本会话最后一次成功提交的记录，不写入磁盘。 */
     private val knownRecords = ConcurrentHashMap<String, PhotoEditState>()
-    /** 预检结果的本会话代次；用于拒绝过期 prepared 操作。 */
     private val editGenerations = ConcurrentHashMap<String, Long>()
     private val historyHeads = mutableMapOf<String, UUID?>()
     private val sourceValidators = ConcurrentHashMap<String, () -> Unit>()
@@ -146,7 +143,6 @@ class AdjustmentTransferSession(private val store: EditStore) {
             result
         }
     }
-    // 显式全部重置在落盘时单向清除处理迁移回执；调整历史只保存编辑值快照，undo 恢复重置前参数但不恢复迁移回执。
     fun commitEdit(before: PhotoEditState, settings: EditSettings, displayName: String = before.identity.value,
         defaultSettings: EditSettings? = null, isCurrent: () -> Boolean = { true }, validateSource: (() -> Unit)? = null,
         validateHistorySource: (() -> Unit)? = validateSource,
@@ -157,7 +153,6 @@ class AdjustmentTransferSession(private val store: EditStore) {
         return try {
             validateSource?.invoke()
             if (!isCurrent()) return AdjustmentOutcome(id, AdjustmentStatus.BLOCKED, error = draftError())
-            // 普通保存优先使用本会话最新已提交记录，不被旧快照阻挡。
             val current = synchronized(stateLock) { knownRecords[id]?.takeIf { it.identity == before.identity } ?: before }
             val desired = if (current.settings == null && settings == defaultSettings) null else settings
             if (desired == current.settings) {
@@ -183,11 +178,6 @@ class AdjustmentTransferSession(private val store: EditStore) {
           catch (error: Exception) { AdjustmentOutcome(id, AdjustmentStatus.FAILED, error = error) }
     }
 
-    /**
-     * Atomically applies an [EditSnapshot] onto the photo's latest committed settings as a single
-     * undoable/redoable [AdjustmentHistoryTransaction.Action.SNAPSHOT] step.
-     * Applying an SDR snapshot preserves any dormant HDR settings on the target photo.
-     */
     fun applySnapshotOperation(
         before: PhotoEditState,
         snapshot: EditSnapshot,

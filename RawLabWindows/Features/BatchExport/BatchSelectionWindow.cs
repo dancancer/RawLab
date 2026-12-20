@@ -167,7 +167,6 @@ internal sealed class CollectionExportDialog : Window
     private bool checking,closed;
     private int generation;
     private CollectionExportReview? review;
-    // 测试缝：经生产入口记录冻结阶段（revalidate/copy）所在线程，不改变生产路径。
     internal Action<string>? freezeStage;
     private ExportFormat format=ExportFormat.Jpeg;
     private OutputSharpening outputSharpening=OutputSharpening.Off;
@@ -477,8 +476,6 @@ internal sealed class CollectionExportDialog : Window
             if(prepared==null){checking=false;Invalidate();return;}
             review=prepared;RefreshRows();
             if(review.Ready) {
-                // 冻结等待期保持取消门禁：取消/关窗/失焦照常走 CancelCheck；journal 落盘与实时复核通过后、
-                // 任务窗口激活前才解除门禁，避免 ShowBatch 的 Deactivated 把正常挂载误判为取消。
                 await editor.FreezeCollectionExportAsync(review,autoStart:true,beforeShowBatch:()=>{++generation;checking=false;},observeStage:freezeStage);
                 if(closed)return;
                 DialogResult=true;return;

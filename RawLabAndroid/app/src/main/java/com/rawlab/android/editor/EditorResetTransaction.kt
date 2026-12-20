@@ -4,7 +4,6 @@ import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.PhotoIdentity
 
-/** 绑定源、请求和快照的收据；调用方区分已落盘提交与纯导航预览。WB 元数据不匹配时仍需保存。 */
 internal data class EditorDurablePreview(
     val identity: PhotoIdentity,
     val sourcePath: String,
@@ -18,7 +17,6 @@ internal data class EditorDurablePreview(
             this.requestRevision == requestRevision && settings == resolved
 }
 
-/** 预备操作绑定编辑事实；这些版本与渲染队列的 request revision 分开。 */
 data class EditorResetSession(
     val identity: PhotoIdentity,
     val sourcePath: String,

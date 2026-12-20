@@ -58,7 +58,6 @@ internal class ViewportRenderEngine(
     internal val queue = RenderQueue<Work, WorkResult>(
         session.dependencies.renderGateway::perform,
         { revision, result ->
-            // 结果持有临时输入；即使 ViewModel scope 已取消，也要在主线程完成移交或释放。
             session.dependencies.mainDelivery {
                 session.emit(EditorSessionEvent.RenderResultReceived(revision, result))
                 val isDetail = detailRevisions.remove(revision)

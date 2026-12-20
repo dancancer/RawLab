@@ -6,8 +6,6 @@ import java.io.IOException
 import java.io.InputStream
 import com.rawlab.android.engine.NativeProcessor
 
-// Android passes bytes through JNI; parsing and conversion stay in the shared core.
-
 enum class DcpFailureReason(val code: Int, val messageKey: String) {
     MALFORMED(1, "DCP 文件损坏，或使用了不支持的 TIFF 结构。"),
     TOO_LARGE(2, "DCP 文件或外观数据超过安全大小限制。"),
@@ -26,7 +24,6 @@ enum class DcpFailureReason(val code: Int, val messageKey: String) {
     }
 }
 
-/** 编译器拒绝需与 CUBE/RLOOK 无效区分。 */
 class DcpCompilationException internal constructor(code: Int) : IOException(
     DcpFailureReason.fromCode(code).messageKey
 ) {

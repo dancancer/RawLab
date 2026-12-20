@@ -510,7 +510,6 @@ public partial class MainWindow
             previewController.ClippingOverlayPending = false;
         }
 
-        // 滑块或视口可以在计算期间发布新图，后续只为当前帧生成遮罩。
         if (!ReferenceEquals(previewController.Result?.Image, source)) RefreshClippingMask();
     }
 

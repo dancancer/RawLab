@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-// 批量导出的三阶段有界流水线（Stage 1 解码 -> Stage 2 显影 -> Stage 3 发布与日志）
 object BatchRunner {
     internal const val PIPELINE_CAPACITY = 2
 
@@ -158,7 +157,6 @@ object BatchRunner {
                     }
                 }
 
-                // Stage 0 Feeder: resolve settings in strict row order and feed bounded Stage 1 & slot queues.
                 val feederJob = launch(Dispatchers.Default) {
                     try {
                         for (index in eligibleIndices) {
@@ -177,7 +175,6 @@ object BatchRunner {
                     }
                 }
 
-                // Stage 1: Bounded I/O + checksum verify + optional decode/probe workers.
                 val stage1Jobs = (0 until s1Workers).map {
                     launch(Dispatchers.IO) {
                         try {
@@ -224,7 +221,6 @@ object BatchRunner {
                     }
                 }
 
-                // Stage 2: Bounded develop/render worker(s) (1 dedicated GPU session by default).
                 val stage2Jobs = (0 until s2Workers).map {
                     launch(Dispatchers.Default) {
                         try {
@@ -260,7 +256,6 @@ object BatchRunner {
                                     recordPrePublishFailure(outcome.index, error)
                                     continue
                                 }
-                                // Q12: render 正常返回 ⇒ 该行已过提交点；置为 PUBLISHING 并送入 Stage 3 排空。
                                 updateRow(outcome.index, sync = false) {
                                     it.copy(status = BatchRowStatus.PUBLISHING)
                                 }
@@ -281,7 +276,6 @@ object BatchRunner {
                     }
                 }
 
-                // Stage 3: Bounded SAF/MediaStore publish + BatchJournal persistence (drains all PUBLISHING rows).
                 val stage3Jobs = (0 until s3Workers).map {
                     launch(Dispatchers.IO) {
                         for (item in renderedChannel) {

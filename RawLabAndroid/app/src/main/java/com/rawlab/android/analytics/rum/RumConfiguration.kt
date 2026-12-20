@@ -4,11 +4,6 @@ import android.content.Context
 import java.net.URI
 import org.json.JSONObject
 
-// 阿里云 RUM 的接入参数与安全前提（不依赖 SDK，调试构建同样编译与测试）：
-// - 正式配置只有一份：沿用现有云端应用，正式包 env=PROD，本地验证 env=LOCAL
-// - 远端只开 customevent 的策略由操作者核实；不符的配置一律视为不可用
-// - 随包的 rum_android_config.json 覆盖 SDK 自带默认：只开 customevent、关闭链路追踪
-
 data class RumRemoteCollectorPolicy(
     val remoteVerified: Boolean,
     val enabledCollectors: Set<String>,
@@ -53,7 +48,6 @@ data class RumConfiguration(
         private val SERVICE_ID_PATTERN = Regex("[A-Za-z0-9._@-]{8,128}")
         private val WORKSPACE_PATTERN = Regex("[A-Za-z0-9._-]{1,128}")
 
-        /** 公开接入参数，可以写进源码；客户端不放任何 AccessKey */
         val PRODUCTION = RumConfiguration(
             serviceId = SERVICE_ID,
             workspace = WORKSPACE,

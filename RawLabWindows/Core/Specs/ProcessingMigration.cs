@@ -16,7 +16,6 @@ public sealed record ProcessingMigrationReceipt(
     public const string Kept = "kept";
     public const string RolledBack = "rolledBack";
 
-    // The first Windows receipts omitted both fields. Their policy and target are frozen.
     [JsonPropertyName("policyVersion")]
     public int PolicyVersion { get; init; } = PolicyV1;
     [JsonPropertyName("targetVersion")]

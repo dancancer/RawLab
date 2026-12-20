@@ -23,8 +23,6 @@ internal sealed partial class RenderEngine : IDisposable
     private Native.CancellationCallback? cancellationCallback;
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
-    // EditState 是 SDR 渲染实际交给 sony2fuji_session_render 的规范编辑状态 JSON，新增编辑字段无需在此逐项登记；
-    // HDR 编辑走 HDRNative.Render、不消费该 JSON（为 null），由 HDR、SourceFingerprint 与 EffectiveRawDetail 参与键。
     private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true);
     private sealed record GeometrySizeKey(OriginalIdentity Raw,ProcessingIdentity Processing,GeometrySettings Geometry,LensSettings Lens,X3fMode X3fMode,int? ProRAWDecodeVersion,int Edge);
     private readonly string lensDatabase;
@@ -45,7 +43,6 @@ internal sealed partial class RenderEngine : IDisposable
     internal Native.Session Session => session;
     internal Native.CancellationCallback? CancellationCallback { get => cancellationCallback; set => cancellationCallback = value; }
     internal bool HasOriginal => original != null;
-    // The optional result cache is separate from the active comparison image.
     internal long CachedPreviewBytes => previewCache.TotalBytes;
     private static long ImageBytes(RenderedImage value)=>(long)value.PixelWidth*value.PixelHeight*4*(value.Clipping==null ? 1 : 2) +
         (value.HDR is { } pair ? (long)pair.HDR.RGB.Length * sizeof(float) + (long)pair.SDR.RGB.Length * sizeof(float) : 0);
@@ -306,7 +303,6 @@ internal sealed partial class RenderEngine : IDisposable
             var statisticsAvailable=false;
             if(statistics || clipping)
             {
-                // 显示像素已在 CPU；统计失败只清空统计，不丢弃成功的照片或改变照片 GPU 模式。
                 var analysis=statisticsAnalyzer(ref buffer,clipping,bins,out shadows,out highlights,out mask);
                 statisticsAvailable=analysis==0 && Enumerable.Range(0,3).All(c=>bins.Skip(c*256).Take(256).Sum(v=>(long)v)==(long)buffer.Width*buffer.Height);
                 if(!statisticsAvailable){bins=Array.Empty<uint>();shadows=highlights=0;}
@@ -322,7 +318,6 @@ internal sealed partial class RenderEngine : IDisposable
             var gpuError = LastGpuError;
             if (gpuMode != 0 && LastBackend != 3 && (fallbackReason != Native.GpuFallbackReason.None || !string.IsNullOrWhiteSpace(gpuError)))
                 Trace.WriteLine($"GPU fell back to CPU (mode={gpuMode}, reason={fallbackReason}, detail={gpuError})");
-            // Statistics consume RGBA before the private output buffers are swizzled for WPF.
             return new(Bitmap(buffer),!statisticsAvailable || mask.Data==IntPtr.Zero ? null : Bitmap(mask,false),bins,shadows/count,highlights/count,baseline,
                 calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
                 FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
@@ -464,8 +459,6 @@ internal sealed partial class RenderEngine : IDisposable
 
     internal static Stage4RangeSample ConvertLinearStage4Rgb(float rLin, float gLin, float bLin)
     {
-        // sony2fuji_session_create_hsl_probe_json already returns display/sRGB-encoded RGB
-        // from PreparedPhotoLook::applyCpuChunk, so clamp directly without re-applying gamma.
         var r = double.IsFinite(rLin) ? Math.Clamp((double)rLin, 0.0, 1.0) : 0.0;
         var g = double.IsFinite(gLin) ? Math.Clamp((double)gLin, 0.0, 1.0) : 0.0;
         var b = double.IsFinite(bLin) ? Math.Clamp((double)bLin, 0.0, 1.0) : 0.0;
@@ -568,7 +561,6 @@ internal sealed partial class RenderEngine : IDisposable
         return new(report.State, Native.Text(report.LensModel), Native.Text(report.Profile.Model), report.AppliedDistortion != 0,
             report.AppliedTca != 0, report.CropScale, lensCandidates, extended.AppliedVignetting != 0);
     }
-    // internal：tests 的 AgentRecipeTestTool（Q9 测试工具）经 InternalsVisibleTo 复用同一冻结入口。
     internal PreparedRecipeSettings PrepareRecipe(string path, Adjustments settings)
     {
         if (LibraryEntry.IsRaster(path)) return new(PrepareInputSettings(path, settings), null);

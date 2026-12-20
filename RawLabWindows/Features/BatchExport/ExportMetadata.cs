@@ -56,10 +56,7 @@ internal sealed class ExportPreferenceStore
 
 internal static class ExportMetadata
 {
-    // 进程生命周期与常驻管道细节统一收敛在 ExifToolSession。
     internal static string VerifyAvailable() => ExifToolSession.ExecutablePath();
-    // Copy capture information only. RAW layout, MakerNotes and thumbnails describe
-    // the input sensor data and must not be attached to developed pixels.
     private static readonly string[] CaptureTags = [
         "Make", "Model", "Artist", "Copyright", "ImageDescription",
         "ModifyDate", "DateTimeOriginal", "CreateDate", "SubSecTime",
@@ -137,6 +134,5 @@ internal static class ExportMetadata
         Run(BuildPreserveArguments(input, output, width, height, exportColorSpace, includeLocation, includeSerialNumbers));
     }
 
-    // 整批复用常驻 ExifTool 进程；启动失败时 ExifToolSession 内部回退单次调用。
     internal static string Run(IEnumerable<string> arguments) => ExifToolSession.Run(arguments);
 }

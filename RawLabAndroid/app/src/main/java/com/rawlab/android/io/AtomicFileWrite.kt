@@ -7,11 +7,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
-/**
- * Publishes a caller-owned staging file, replacing the destination.
- * Only unsupported atomic moves fall back to a regular replacement; that fallback is not atomic.
- * Callers retain responsibility for locking, syncing and staging-file cleanup.
- */
 internal fun replaceFileAtomically(
     source: File,
     destination: File,

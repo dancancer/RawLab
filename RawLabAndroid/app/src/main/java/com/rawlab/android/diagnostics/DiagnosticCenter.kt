@@ -368,7 +368,6 @@ class DiagnosticSessionStore(
             return until > 0L && clockMs() < until
         }
 
-    /** Runs at most once per process/store instance so Activity configuration changes never consume remainingLaunches. */
     fun resumeOnLaunch(): Snapshot = synchronized(lock) {
         ensureLoadedLocked()
         val now = clockMs()

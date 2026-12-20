@@ -9,7 +9,6 @@ import javax.net.SocketFactory;
 
 import com.rawlab.android.camera.SonySessionNative;
 
-/** Sony 旧内容协议的卡内选片会话；按操作码初始化，只执行媒体操作。 */
 public final class SonyLegacyImportSession implements CameraMediaSession {
     private final SonyTetherSession transport;
     private final Map<SonyMobileSession.Asset,SonyTetherSession.LegacyObject> objects=Collections.synchronizedMap(new IdentityHashMap<>());
@@ -114,13 +113,11 @@ public final class SonyLegacyImportSession implements CameraMediaSession {
             if(parsed.length>=2 && parsed[0]!=0) return parsed[1];
         }
         SimpleDateFormat format=new SimpleDateFormat("yyyyMMdd'T'HHmmss",Locale.ROOT);format.setLenient(false);
-        // Preserve the existing locator while comparing legacy capture dates on the camera clock.
         format.setTimeZone(zone);
         ParsePosition position=new ParsePosition(0);Date date=format.parse(value.substring(0,15),position);
         return date!=null && position.getIndex()==15?date.getTime():0;
     }
 
-    /** 串行调度器在切回遥控前退出内容模式；跨线程取消仍用不等待网络的 close。 */
     public void finish() throws IOException {
         try { if(opened && transport.isOpen()) transport.leaveLegacyContents(); }
         finally { close(); }

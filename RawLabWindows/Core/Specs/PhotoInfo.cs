@@ -113,9 +113,8 @@ internal static class PhotoInfoReader
             var json = ExifToolSession.Run(["-json", "-S", path]);
             return Parse(json, path);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
         {
-            // Metadata is advisory. A missing/broken ExifTool must never stop a RAW render.
             return null;
         }
     }

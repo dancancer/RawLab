@@ -44,7 +44,7 @@ sony2fuji_tone_curve_parametric_config readParametricArray(JNIEnv* env, jdoubleA
     };
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeSetLensDatabase(JNIEnv* env, jobject, jlong id, jstring path) {

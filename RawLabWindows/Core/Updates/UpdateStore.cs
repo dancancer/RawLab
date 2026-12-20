@@ -53,10 +53,8 @@ public sealed class UpdateStore(string directory)
         RequireFields(root.GetProperty("PendingUpdate"), "Format", "Phase", "Attempt", "Choice", "Progress", "Blockers");
         var value = JsonSerializer.Deserialize<UpdatePreferences>(data) ?? throw new InvalidDataException("Missing update state");
         if (value.Channel != "stable" || value.PendingUpdate == null || value.PendingUpdate.Format != 1) throw new InvalidDataException("Unsupported update state");
-        // 结构完整性先于枚举知识校验：缺字段/越界/Failed 记录不完整属损坏，未知枚举不得掩盖。
         if (!double.IsFinite(value.PendingUpdate.Progress) || value.PendingUpdate.Progress is < 0 or > 1 || value.PendingUpdate.Blockers == null)
             throw new InvalidDataException("Unsupported update state");
-        // 失败阶段决定启动恢复门禁，缺失字段不能被默认值掩盖。
         if (value.PendingUpdate.Phase == UpdatePhase.Failed)
         {
             var failed = value.PendingUpdate.Failure;
@@ -64,9 +62,6 @@ public sealed class UpdateStore(string directory)
                 string.IsNullOrEmpty(failed.Code) || failed.Detail == null)
                 throw new InvalidDataException("Incomplete update failure");
         }
-        // Q13 回滚兼容：结构完整、仅含未知枚举（新版新 Phase/Choice/失败阶段）时降级为 Idle；
-        // 安装或磁盘备份/恢复证据（Backups/Recoveries/recovery-in-progress.json）在场时
-        // 不得进入会释放 BackupPath 引用的降级分支，与 RepairableState 保持对称拒绝兜底，避免启动删备份。
         if (!Enum.IsDefined(value.PendingUpdate.Phase) || !Enum.IsDefined(value.PendingUpdate.Choice) ||
             value.PendingUpdate.Failure is {} unknownStage && !Enum.IsDefined(unknownStage.Stage))
         {
@@ -126,7 +121,6 @@ public sealed class UpdateStore(string directory)
                     if (pending.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Unknown pending update state");
                     static bool Installation(JsonElement element) => element.TryGetInt32(out var number) &&
                         (number == (int)UpdatePhase.Installing || number == (int)UpdatePhase.PendingRestart);
-                    // Q13：未知枚举数值随 Load 的降级路径一样可重建；安装阶段与安装身份字段仍拒绝重置。
                     if (pending.TryGetProperty("Format", out var format) && format.GetInt32() != 1 ||
                         pending.TryGetProperty("Phase", out var phase) && (!phase.TryGetInt32(out _) || Installation(phase)) ||
                         pending.TryGetProperty("BackupPath", out var path) && path.ValueKind != JsonValueKind.Null ||
@@ -141,7 +135,6 @@ public sealed class UpdateStore(string directory)
                     new[] { "Format", "Phase", "Attempt", "Choice", "Progress", "Blockers" }.All(name => known.TryGetProperty(name, out _))) {
                     try {
                         var decoded = known.Deserialize<UpdateTaskState>();
-                        // Q13：未知 Phase/Choice/失败阶段不可按「已知非安装」放行——备份或恢复证据在场时仍拒绝重建。
                         knownNonInstallation = decoded != null && Enum.IsDefined(decoded.Choice) &&
                             (decoded.Failure is not {} anyFailure || Enum.IsDefined(anyFailure.Stage)) &&
                             (Enum.IsDefined(decoded.Phase) && decoded.Phase != UpdatePhase.Failed ||
@@ -215,7 +208,6 @@ public sealed class UpdateStore(string directory)
         var receipt = new UpdateStateRepairReceipt(Guid.NewGuid(), Convert.ToHexString(SHA256.HashData(expected)));
         var archive = RepairedStateArchive(receipt); Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
         RequireOrdinary(Path.GetDirectoryName(Path.GetDirectoryName(archive)!)!); RequireOrdinary(Path.GetDirectoryName(archive)!);
-        // 原始字节先落盘，再原子替换；中断期间不会出现缺失状态而开放编辑。
         WriteAtomic(archive, expected, writeTemporary, moveFile, sleep, elapsed, deleteTemporary, createDirectory: readState == null);
         if (!RepairableState().SequenceEqual(expected)) throw new InvalidDataException("Update state changed");
         var next = new UpdatePreferences { AutomaticCheck = false, StateRepairReceipt = receipt };
@@ -224,7 +216,6 @@ public sealed class UpdateStore(string directory)
             if (document.RootElement.TryGetProperty("RecoveryReceipt", out var recovery) && recovery.ValueKind == JsonValueKind.String)
                 next.RecoveryReceipt = recovery.GetString();
         } catch (JsonException) { }
-        // 修复只重建设置，备份和恢复前数据留到健康启动再回收或归档。
         Save(next);
         return next;
     }
@@ -329,7 +320,6 @@ public sealed class UpdateDataBackup(string dataRoot, string updateRoot)
                 if (StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)), retainedBackup)) continue;
                 var name = Path.GetFileName(entry);
                 if (name.StartsWith(".staging-", StringComparison.Ordinal) && Guid.TryParse(name[9..], out _)) {
-                    // 未发布的 staging 不会被安装状态引用；保留一天避免干扰其他进程正在复制的备份。
                     if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(entry) >= TimeSpan.FromDays(1)) {
                         try { RequireOrdinary(entry); Directory.Delete(entry, true); } catch { }
                     }
@@ -344,7 +334,6 @@ public sealed class UpdateDataBackup(string dataRoot, string updateRoot)
             RequireOrdinary(recoveries);
             foreach (var entry in Directory.GetFileSystemEntries(recoveries))
                 if (!StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)), retainedRecovery) && Guid.TryParse(Path.GetFileName(entry), out _)) {
-                    // 保留可能唯一的恢复前编辑，活动恢复目录中只留下仍有引用的记录。
                     try { Archive(entry, "RecoveryArchives"); } catch { }
                 }
         }
@@ -372,7 +361,6 @@ public sealed class UpdateDataBackup(string dataRoot, string updateRoot)
     public bool HasPendingRecovery => File.Exists(RecoveryJournal);
     private string RecoveryRoot(Recovery recovery) => Path.Combine(updateRoot, "Recoveries", recovery.Id.ToString("N"));
 
-    // 日志先落盘，再逐个移动目录；中断期间不能开放编辑。
     public string Restore(string directory, Action<string>? afterMove = null)
     {
         var manifest = Verify(directory); RequireOrdinary(dataRoot); RequireOrdinary(updateRoot);

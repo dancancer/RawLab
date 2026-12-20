@@ -122,7 +122,6 @@ internal sealed class SystemPhotoOpenServer : IDisposable
                 using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(stop.Token);
-                // 已连接但不发送完整消息的进程不能永久占用入口。
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 request.CancelAfter(TimeSpan.FromSeconds(5));
                 var paths = await SystemPhotoOpen.ReadAsync(pipe, request.Token);
@@ -145,7 +144,6 @@ internal sealed class SystemPhotoOpenServer : IDisposable
     {
         stop.Cancel();
         try { listening.GetAwaiter().GetResult(); }
-        // 监听异常不能在主窗口已经关闭后变成用户可见的启动错误。
         catch (Exception) { }
         stop.Dispose();
     }
@@ -183,7 +181,6 @@ internal sealed class SystemPhotoOpenQueue
         lock (requests)
         {
             if (requests.Count == 0 || now - requests[0].Started < TimeSpan.FromMilliseconds(400)) return null;
-            // 首次交给 UI 后固定边界，保存失败或模态等待期间不能再合并后续请求。
             requests[0].Sealed = true;
             return requests[0].Paths;
         }

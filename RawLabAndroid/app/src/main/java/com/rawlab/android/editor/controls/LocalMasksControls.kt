@@ -36,6 +36,8 @@ import com.rawlab.android.settings.*
 import com.rawlab.android.ui.AppIcons
 import kotlin.math.hypot
 
+private enum class MaskAdjustmentSection(val labelRes: Int) { LIGHT(R.string.editor_group_light), COLOR(R.string.editor_group_color), CURVE(R.string.curve_title), DETAIL(R.string.editor_group_detail) }
+
 @Composable
 internal fun LocalMasksControls(
     draft: AdjustmentDraft,
@@ -54,7 +56,7 @@ internal fun LocalMasksControls(
     var renamingLayerId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
     var addComponentMenuOpen by remember { mutableStateOf(false) }
-    var adjSection by rememberSaveable { mutableIntStateOf(0) } // 0=Light, 1=Color, 2=Curve, 3=Detail
+    var adjSection by rememberSaveable { mutableStateOf(MaskAdjustmentSection.LIGHT) }
 
     fun updateStack(
         nextStack: LocalMaskStackSettings,
@@ -727,17 +729,12 @@ internal fun LocalMasksControls(
 
             Text(stringResource(R.string.mask_adjustments), style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    0 to R.string.editor_group_light,
-                    1 to R.string.editor_group_color,
-                    2 to R.string.curve_title,
-                    3 to R.string.editor_group_detail,
-                ).forEach { (idx, labelRes) ->
+                MaskAdjustmentSection.entries.forEach { section ->
                     FilterChip(
-                        selected = adjSection == idx,
-                        onClick = { adjSection = idx },
+                        selected = adjSection == section,
+                        onClick = { adjSection = section },
                         enabled = enabled,
-                        label = { Text(stringResource(labelRes), style = MaterialTheme.typography.labelSmall) },
+                        label = { Text(stringResource(section.labelRes), style = MaterialTheme.typography.labelSmall) },
                     )
                 }
             }
@@ -749,7 +746,7 @@ internal fun LocalMasksControls(
 
             CompositionLocalProvider(LocalCompactAdjustmentRows provides true) {
                 when (adjSection) {
-                    0 -> {
+                    MaskAdjustmentSection.LIGHT -> {
                         NumericControl(
                             R.string.exposure, adj.exposureEv, -4f..4f, "EV", enabled,
                             { v, d -> updateAdj(d) { it.copy(exposureEv = v) } },
@@ -782,7 +779,7 @@ internal fun LocalMasksControls(
                             { updateAdj { it.copy(whitePoint = 0f) } },
                         )
                     }
-                    1 -> {
+                    MaskAdjustmentSection.COLOR -> {
                         NumericControl(
                             R.string.temperature, adj.temperature, -100f..100f, "", enabled,
                             { v, d -> updateAdj(d) { it.copy(temperature = v) } },
@@ -805,14 +802,14 @@ internal fun LocalMasksControls(
                             { updateAdj { it.copy(hueShift = 0f) } },
                         )
                     }
-                    2 -> {
+                    MaskAdjustmentSection.CURVE -> {
                         LocalMaskToneCurveEditor(
                             curve = adj.toneCurve,
                             enabled = enabled,
                             onChange = { nextCurve, dragging -> updateAdj(dragging) { it.copy(toneCurve = nextCurve) } },
                         )
                     }
-                    else -> {
+                    MaskAdjustmentSection.DETAIL -> {
                         NumericControl(
                             R.string.texture, adj.texture * 100f, -100f..100f, "%", enabled,
                             { v, d -> updateAdj(d) { it.copy(texture = v / 100f) } },

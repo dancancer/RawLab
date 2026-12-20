@@ -34,8 +34,6 @@ public sealed record AdjustmentPreset(string ID, string Name, long CreatedAt, lo
         .Concat(new[] { 0x20, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000 }).Select(value => (char)value).ToArray();
 }
 
-// 本版本读不懂的条目（通常由更新版本写入）：其余预设照常可用，供界面标为需要更新版本；
-// 原文 Json 在任何写回中逐字节透传，ID/名称只用于避免新预设与它冲突。
 public sealed record UnreadablePreset(string? ID, string? Name, string Json);
 
 public sealed record PresetDialogItem(
@@ -52,7 +50,6 @@ public static class PresetLibraryDataSource
 {
     public static IReadOnlyList<PresetDialogItem> Load(AdjustmentPresetStore store)
     {
-        // 单次解析同时取有效与读不懂的条目，避免两次读取之间库被并发修改造成视图不一致。
         var (presets, unreadable) = store.LoadSnapshot();
         var items = new List<PresetDialogItem>();
         foreach (var preset in presets)
@@ -397,12 +394,10 @@ public sealed class AdjustmentPresetStore : IDisposable
         }
         using var held = AcquireLock();
         var registry = Read();
-        // 只按身份定位这一条：多条坏预设共享非法 id 时按 id 匹配会误删首条，且内容被并发改动时必须报 Changed。
         var index = registry.Unreadable.FindIndex(item => item.ID == expected.ID && item.Json == expected.Json);
         if (index < 0) throw new AdjustmentPresetException(PresetFailure.Changed);
         var removed = registry.Unreadable[index];
         registry.Unreadable.RemoveAt(index);
-        // 退场名单只记真正消失的身份：同 id 仍被有效或读不懂的条目占用时退休它，会让 Read() 把整库判为 CorruptLibrary。
         if (!string.IsNullOrEmpty(removed.ID) && AdjustmentPreset.CanonicalID(removed.ID) &&
             registry.Presets.All(item => item.ID != removed.ID) && registry.Unreadable.All(item => item.ID != removed.ID) &&
             !registry.RetiredIDs.Contains(removed.ID))
@@ -562,7 +557,6 @@ public sealed class AdjustmentPresetStore : IDisposable
             throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
         }
     }
-    // 单条预设读不懂只隔离这一条；注册表本身（版本、字段、重复身份）出错仍让整个库失败。
     private static AdjustmentPreset? Entry(JsonElement item)
     {
         try {

@@ -18,7 +18,6 @@ import java.util.UUID
 internal data class CameraPhoto(val key: String, val name: String, val size: Long, val created: Long,
     val resumeIdentity: String? = null, val storageToken: String? = null, val captureTimestamp: Long = created) {
     val raw: Boolean get() = name.endsWith(".arw", ignoreCase = true)
-    /** Sony mobile contents uses epoch milliseconds; legacy contents is normalized to the same value in GMT. */
     val captureDateMillis: Long? get() = captureTimestamp.takeIf { it in 946_684_800_000L until 4_102_444_800_000L }
     val anchorKey: String get() = "$storageToken:$name:$size:$captureTimestamp"
     fun matchesSnapshot(observed: CameraPhoto): Boolean =
@@ -37,14 +36,12 @@ internal data class CameraImportItem(val photo: CameraPhoto, val saved: MediaPho
     val duplicate: Boolean = false, val unavailable: MediaPhoto? = null, val problem: CameraMediaProblem? = null,
     val outputDigest: String? = null, val outputSize: Long? = null, val saveOriginalJpeg: Boolean = false,
     val error: String? = null, val skipped: Boolean = false,
-    /** 内容校验通过那一刻媒体文件的 stat 指纹（"$size:$modifiedAt"）；下次加载指纹未变即跳过整文件摘要。 */
     val savedStat: String? = null) {
     val hasFailure: Boolean get() = saved == null && !skipped && (error != null || problem != null)
     val canSkip: Boolean get() = saved == null && !skipped && unavailable == null &&
         (error != null || problem == CameraMediaProblem.REMOTE_MISSING)
 }
 
-// Both import protocols validate Sony's vendor identity before exposing Device.
 internal data class CameraHardwareIdentity(val model: String, val serial: String) {
     init { require(model.isNotBlank() && serial.isNotBlank() && serial.any { it != '0' }) }
 
@@ -105,7 +102,6 @@ internal class CameraPhotoImportException(message: String, cause: Throwable? = n
 internal class CameraLocalSourceChanged : IOException("Camera original has changed")
 internal class CameraImportSourceChanged : IOException("Camera originals cannot be verified")
 
-/** 停止与发布准入串行；已经完整接收并准入的文件允许完成发布，不在主线程等磁盘。 */
 internal class CameraTransferPermit {
     @Volatile private var cancelled = false
     @Synchronized fun cancel() { cancelled = true }
@@ -129,13 +125,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
 
     init { directory.mkdirs(); temporary.mkdirs() }
 
-    /**
-     * 写放大账目（测试观察钩子，contentDigestCount 同纪律，撤修复必红）：
-     * directoryScans = 全目录枚举+逐文件解析次数；journalRewrites = `<id>.json` 全量快照重写次数；
-     * walAppends = `<id>.wal` 行级锚追加次数（每次 1 个短行 + 1 次 fsync）。
-     * 稳态每张的 fsync 次数 = journalRewrites + walAppends（每写一处 sync 一次）+ media.write 一次；
-     * `.part` 下载尾部的 fd.sync 已移除：拷入 MediaStore 并校验前崩溃本就整张重下，`.part` 耐久性不在锚链上。
-     */
     @Volatile internal var directoryScans = 0
         private set
     @Volatile internal var journalRewrites = 0
@@ -143,25 +132,18 @@ internal class CameraImportStore(private val directory: File, private val tempor
     @Volatile internal var walAppends = 0
         private set
 
-    /** 进程内增量账本：目录内全部任务的最新状态（save/append 在保存锁内维护，等价此前每次重读磁盘的视野）。 */
     private val journals = LinkedHashMap<String, CameraImportJob>()
-    /** 每任务快照与锚行共用的单调写序号：只存 store（锁内推进），不进入任务数据，避免把易变序号带进任务相等性。 */
     private val sequences = mutableMapOf<String, Long>()
-    /** 串行化 MediaPhotoAccess 访问：流水线发布与重复项抽样检查仅在命中本地候选时共用此锁，新图下载不竞争。 */
     private val mediaAccessLock = Any()
 
-    /** 发布去重与抽样复用共用的内存视野（排序与 readJobs 一致：createdAt 降序）。 */
     @Synchronized private fun ledgerJobs(): List<CameraImportJob> = journals.values.sortedByDescending { it.createdAt }
 
     private fun walFile(id: String) = File(directory, "$id.wal")
 
-    /** 崩溃留下的坏 `.wal` 不该无限膨胀：超预算即按坏日志隔离（与坏快照同纪律，文件原样保留）。 */
     private val maxWalBytes = 8L shl 20
 
-    /** 快照与锚行共用一把序号：store 锁内单调推进；load/recover 从盘上两份文件的最大值重新起算。 */
     private fun nextWalSeq(id: String): Long = (sequences[id] ?: 0L) + 1
 
-    /** 快照+锚的行级合并视图（只读，不恢复、不落盘）：供门禁与调试取待发布 URI。 */
     internal fun mergedView(jobId: String): CameraImportJob? {
         val journal = File(directory, "$jobId.json")
         return if (journal.isFile) replayWal(readJob(journal), journal) else null
@@ -181,7 +163,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
             require(plan.jpeg.isValid)
             require(photos.all(plan.format::includes))
         }
-        // 只核对本任务的日志：读不出时报错而不是覆盖，也不受其它日志影响。
         File(directory, "$id.json").takeIf { it.isFile }?.let { replayWal(readJob(it), it) }?.let { existing ->
             if (existing.cameraId != cameraId || existing.hardwareIdentity != hardwareIdentity ||
                 existing.destination != destination || existing.incremental != incremental ||
@@ -221,14 +202,12 @@ internal class CameraImportStore(private val directory: File, private val tempor
         return validId(idPart) && slotPart.isNotEmpty() && slotPart.all(Char::isDigit)
     }
 
-    /** 仅在初始化或已停下的队列中调用，调用方持有队列锁。 */
     fun load(): List<CameraImportJob> {
         cleanupLoadArtifacts()
         val unreadable = mutableSetOf<String>()
         val jobs = readJobs(unreadable).map(::migrateLegacyBoundary)
         unreadableJobIds = unreadable
         synchronized(this) { journals.clear(); jobs.forEach { journals[it.id] = it } }
-        // 读不出的日志可能引用待发布媒体，存在时不能据此判定孤儿。
         if (unreadable.isEmpty()) {
             val referenced = jobs.flatMap { it.items.flatMap { item -> listOfNotNull(item.prepared?.uri, item.saved?.uri) } }.toSet()
             media.cleanupOrphans(referenced)
@@ -236,21 +215,18 @@ internal class CameraImportStore(private val directory: File, private val tempor
         return jobs.map(::recoverJob)
     }
 
-    /** 最近一次 load 中无法读取的任务日志；文件原样保留，不参与恢复和孤儿清理。 */
     @Volatile var unreadableJobIds: Set<String> = emptySet()
         private set
 
-    /** 用户确认放弃一条坏日志：删除隔离文件，其待发布媒体由下一次 load 的孤儿清理回收。 */
     fun discardUnreadableJob(id: String): Boolean {
         if (id !in unreadableJobIds || !validId(id)) return false
         val file = File(directory, "$id.json")
-        if (file.exists() && !file.delete()) return false // 删除失败保留隔离标记，可再次尝试。
+        if (file.exists() && !file.delete()) return false
         walFile(id).delete()
         unreadableJobIds = unreadableJobIds - id
         return true
     }
 
-    /** Revalidates one resumable job without recovering unrelated jobs or cleaning their media. */
     fun recover(id: String): CameraImportJob? {
         require(validId(id))
         temporary.listFiles().orEmpty().filter { it.isFile &&
@@ -261,7 +237,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         return if (journal.isFile) recoverJob(migrateLegacyBoundary(replayWal(readJob(journal), journal))) else null
     }
 
-    /** Resume-specific spelling used by the import queue. */
     fun recoverForResume(id: String): CameraImportJob? = recover(id)
 
     private fun cleanupLoadArtifacts() {
@@ -270,7 +245,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         temporary.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jpeg-part") }.forEach { it.delete() }
         directory.listFiles().orEmpty().filter { it.isFile && it.extension == "tmp" && validId(it.nameWithoutExtension) }
             .forEach { it.delete() }
-        // WAL 是随快照截断的锚日志；只回收没有对应快照的孤儿 WAL（快照必在 WAL 之前存在）。
         directory.listFiles().orEmpty().filter { it.isFile && it.extension == "wal" && validId(it.nameWithoutExtension) &&
             !File(directory, "${it.nameWithoutExtension}.json").isFile }.forEach { it.delete() }
     }
@@ -284,8 +258,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
                 if (current == null || current.pending) {
                     item.copy(saved = null, unavailable = item.saved, problem = CameraMediaProblem.MISSING, savedStat = null, prepared = null)
                 } else {
-                    // stat 指纹（size＋mtime）优先；首次、指纹缺失或变化才做整文件内容摘要（A1）。
-                    // 信任前提：指纹与记录值一致且指纹 size 等于预期校验 size，防止 size 漂移时误信旧 digest。
                     val stat = mediaStat(current.uri)
                     if (stat != null && stat.size == expectedSize && stat.fingerprint() == item.savedStat && validDigest(expectedDigest)) {
                         media.remember(current.uri, expectedSize, checkNotNull(expectedDigest))
@@ -307,7 +279,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
                     // MediaProvider 到 publish（IS_PENDING=0）才扫描定稿元数据，指纹只能在发布后采集。
                     item.copy(saved = saved, prepared = null, problem = null, savedStat = publishedFingerprint(saved.uri, expectedSize))
                 } else {
-                    // 外部已经发布/修改的文件不属于待清理数据。
                     if (candidate?.pending == true) media.deletePending(candidate.uri)
                     item.copy(prepared = null)
                 }
@@ -325,9 +296,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         if (!isPartialForJob(job.id, part)) throw IOException("Incomplete camera photo")
         if (part.length() != item.photo.size || !validDigest(digest) || !validHeader(part, item.photo.raw))
             throw CameraPhotoImportException("Incomplete camera photo")
-        // 下载路径（SonyMobileSession/SonyTetherSession.download 逐块 write+update，copySampledOriginal 复用
-        // 已校验来源）对写入句柄与 SHA-256 同步消费同一字节流并含头校验；上方已复核 .partial 尺寸与文件头，
-        // 直接采信流式摘要，不再整读重算（与 iOS complete() 同构）。
         if (item.digest != null && item.digest != digest) throw CameraImportSourceChanged()
         val targetName = safeName(item.photo.name)
         val capture = readCaptureDate(part)
@@ -353,13 +321,11 @@ internal class CameraImportStore(private val directory: File, private val tempor
             var outputPart = part
             var savedStat: String? = null
             if (duplicate != null) {
-                // An older app may have cached an adjusted JPEG without its gain map.
                 if (jpegOptions != null) verifyJpeg(part)
                 val (photo, source) = duplicate
                 saved = photo
                 outputDigest = source.outputDigest ?: digest
                 outputSize = source.outputSize ?: item.photo.size
-                // 复用媒体刚通过 validContent 复检且已发布：采集当前指纹，避免沿用空或过期的来源指纹。
                 savedStat = publishedFingerprint(photo.uri, outputSize)
                 media.remember(saved.uri, outputSize, outputDigest)
             } else {
@@ -373,21 +339,15 @@ internal class CameraImportStore(private val directory: File, private val tempor
                 }
                 val pending = media.createPending(targetName, job.destination.relativePath(capture),
                     if (item.photo.raw) "image/x-sony-arw" else "image/jpeg", "${job.id}:$index")
-                // 先登记系统 URI（WAL 行级锚，短行 fsync）：写入或发布途中退出时按原记录恢复，不再创建第二张。
                 appendWalAnchor(job.replacing(index, item.copy(prepared = pending, digest = digest, outputDigest = outputDigest,
                     outputSize = outputSize, captureDay = capture?.day)), JSONObject().put("i", index).put("prepared", pending.json())
                     .put("digest", digest).put("outputDigest", outputDigest).put("outputSize", outputSize)
                     .put("captureDay", capture?.day))
                 media.write(pending.uri, outputPart)
-                // 写入字节与 outputPart 同源、摘要已知（outputDigest）：stat 元数据已定稿则以指纹 size 复核，
-                // 未定稿（IS_PENDING=1 时 MediaProvider 不给 SIZE/DATE_MODIFIED）信任 ContentResolver 写入
-                // （copyTo+fd.sync，截断即抛错）；发布后的 publishedFingerprint 仍按 size 复核兜底。
                 val pendingStat = mediaStat(pending.uri)
                 if (pendingStat != null && pendingStat.size != outputSize) throw IOException("Stored camera photo differs")
                 media.remember(pending.uri, outputSize, outputDigest)
                 saved = media.publish(pending.uri)
-                // MediaProvider 到 publish（IS_PENDING=0）才扫描定稿 SIZE/DATE_MODIFIED，指纹只能在发布后采集；
-                // 元数据 size 与预期校验大小不符即弃用，下次加载回落整文件摘要。
                 savedStat = publishedFingerprint(pending.uri, outputSize)
             }
             val updated = job.replacing(index, item.copy(saved = saved, prepared = null, digest = digest,
@@ -396,8 +356,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
             val complete = updated.savedCount == updated.items.size
             val result = migrateLegacyBoundary(updated.copy(status = if (complete) CameraJobStatus.COMPLETE else CameraJobStatus.ACTIVE,
                 committed = job.committed || complete))
-            // 稳态每张终态只追加一行短 WAL；整份快照只在任务完成点重写（任务结束合并一次），
-            // 暂停/暂停恢复等状态迁移仍由调用方 store.save 落快照并截断 WAL。
             if (complete) save(result)
             else appendWalAnchor(result, itemJson(result.items[index]).put("i", index))
             part.delete()
@@ -406,8 +364,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         } }
     }
 
-    /** 三段抽样只用于跳过无线重复下载；候选校验走 savedStat 指纹快路径（recoverJob 同惯例），
-     * 指纹缺失或变化才回落本地完整 SHA-256。 */
     fun copySampledOriginal(job: CameraImportJob, photo: CameraPhoto, output: FileOutputStream,
         permit: CameraTransferPermit, readRange: (Long, Int) -> ByteArray?): String? {
         val chunk = 64 shl 10
@@ -423,13 +379,11 @@ internal class CameraImportStore(private val directory: File, private val tempor
         val candidates = synchronized(mediaAccessLock) {
             rawCandidates.filter { item ->
                 val saved = checkNotNull(item.saved)
-                // savedStat 指纹命中即复用候选（recoverJob 同惯例），只有指纹缺失/变化才整算候选内容。
                 runCatching { media.inspect(saved.uri)?.pending == false &&
                     (fingerprintVerified(saved.uri, photo.size, item.digest, item.savedStat) ||
                         validContent(saved.uri, photo.size, item.digest)) }.getOrDefault(false)
             }
         }
-        // 同一稳定身份有不同内容时无法证明该复用哪份，必须重新下载。
         if (candidates.map { it.digest }.distinct().size != 1) return null
         val sampled = SonySessionNative.nativeImportSampleOffsets(photo.size)
         if (sampled.size != 3) return null
@@ -476,8 +430,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
                 val current = media.inspect(saved.uri) ?: throw IOException("Camera original is unavailable")
                 if (current.pending) throw IOException("Camera original is not published")
                 if (!validContent(current.uri, item.outputSize ?: item.photo.size, item.outputDigest ?: item.digest)) {
-                    // 强校验抓到同指纹改写（stat 抓不到的篡改）：清掉该条指纹并落盘，
-                    // 下一次 load 走整文件校验，条目得以自愈翻转为 CHANGED（openSaved 的刷新依赖此语义）。
                     items[index] = item.copy(savedStat = null)
                     save(job.copy(items = items.toList()))
                     throw CameraLocalSourceChanged()
@@ -508,11 +460,9 @@ internal class CameraImportStore(private val directory: File, private val tempor
         journalRewrites++
         journals[job.id] = job
         sequences[job.id] = next
-        // 快照携带写序号后截断 WAL；快照落盘与截断之间崩溃时，旧锚行 seq 必小于快照 seq，重放按序跳过而非覆盖。
         walFile(job.id).delete()
     }
 
-    /** 追加单行锚到 `<id>.wal` 并对短行 fsync，同步刷新内存账本。崩溃留下的半行在重放处丢弃，其 pending 媒体由 cleanupOrphans 回收。 */
     @Synchronized private fun appendWalAnchor(job: CameraImportJob, line: JSONObject) {
         require(validId(job.id))
         val next = nextWalSeq(job.id)
@@ -527,10 +477,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         journals[job.id] = job
     }
 
-    /** 把 `<id>.wal` 中晚于快照序号的行级锚折叠进快照；首个坏行/半行即停（append-only 尾部语义）。
-     *  快照落盘与 WAL 截断之间崩溃留下的旧行（seq ≤ 快照 seq）被跳过，不会把旧条目盖回新快照。
-     *  读异常与超预算抛出，由 readJobs 的单文件 try 复用坏日志隔离，不能静默当空 WAL
-     *  （否则只登记在锚日志里的 pending 媒体会被 cleanupOrphans 误删）。 */
     private fun replayWal(job: CameraImportJob, journal: File): CameraImportJob {
         val wal = File(journal.parentFile, "${job.id}.wal")
         if (!wal.isFile) return job.also { sequences[job.id] = maxOf(sequences[job.id] ?: 0L,
@@ -561,7 +507,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         return job.copy(items = items)
     }
 
-    /** 逐个解析；单个日志读不出时跳过并记下，不影响其它任务。 */
     private fun readJobs(unreadable: MutableSet<String>? = null): List<CameraImportJob> {
         directoryScans++
         return directory.listFiles().orEmpty()
@@ -625,16 +570,13 @@ internal class CameraImportStore(private val directory: File, private val tempor
         validDigest(digest) && media.open(uri).use { contentDigest(it, size) } == digest
     }.getOrDefault(false)
 
-    /** 媒体库元数据 stat（size/mtime 均有效才可用）；MediaStore 未定稿或给不出元数据时为 null，调用方回落内容摘要。 */
     private fun mediaStat(uri: String): MediaPhotoStat? = runCatching {
         media.stat(uri)?.takeIf { it.size > 0 && it.modifiedAt > 0 }
     }.getOrNull()
 
-    /** 已发布（IS_PENDING=0）媒体的当前指纹；size 与预期校验大小不符即不可信，返回 null 回落整文件摘要。 */
     private fun publishedFingerprint(uri: String, expectedSize: Long): String? =
         mediaStat(uri)?.takeIf { it.size == expectedSize }?.fingerprint()
 
-    /** recoverJob 的 stat 指纹快路径惯例：指纹与记录一致、指纹 size 等于预期校验 size 且摘要有效才放行（并登记摘要）。 */
     private fun fingerprintVerified(uri: String, expectedSize: Long, expectedDigest: String?, savedStat: String?): Boolean {
         val digest = expectedDigest?.takeIf(::validDigest) ?: return false
         if (savedStat == null) return false
@@ -644,7 +586,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         return true
     }
 
-    /** 整文件摘要账目（测试观察钩子）：`contentDigest` 真实计算入口计数；指纹快路径命中不增加，撤掉复用必红。 */
     @Volatile
     internal var contentDigestCount = 0
         private set
@@ -680,7 +621,6 @@ internal class CameraImportStore(private val directory: File, private val tempor
         val plan = job.incremental ?: return job
         val legacy = plan.boundary ?: return job
         if (!job.committed) return job
-        // Legacy global dates and keys may have come from a format that was never saved.
         val saved = job.items.filter { it.saved != null || it.unavailable != null }.map { it.photo }
         val checkpoints = buildMap {
             saved.groupBy { CameraImportFormat.kindOf(it) }.forEach { (kind, photos) ->

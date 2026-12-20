@@ -109,7 +109,6 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 if ((!entry.thumbnailVisible && entry.thumbnail == null) ||
                     (path.Identity is { } current && entry.thumbnailIdentity?.SameFile(current) == true))
                     return entry;
-                // Replacing the entry also lets the visible gallery request a new thumbnail.
                 SharedThumbnailCache.InvalidateFile(entry.Path);
                 entry.ReleaseThumbnail();
             }
@@ -121,7 +120,6 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
             removedPhoto.ReleaseThumbnail();
         }
         Photos = entries.Where(entry => !entry.IsFolder).ToArray();
-        // Keep existing folder instances and expansion state while refreshing children.
         foreach (var removed in Folders.Except(entries).ToArray()) Folders.Remove(removed);
         var index = 0;
         foreach (var child in entries.Where(entry => entry.IsFolder))

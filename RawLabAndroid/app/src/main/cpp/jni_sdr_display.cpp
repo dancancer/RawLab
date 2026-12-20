@@ -39,7 +39,7 @@ void setIntOut(JNIEnv* env, jintArray arr, jint value) {
     env->SetIntArrayRegion(arr, 0, 1, &value);
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(JNIEnv*, jclass) {

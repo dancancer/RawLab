@@ -268,7 +268,6 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
     fun dismissMessage() { mutable.update { it.copy(failure = null, message = null) } }
 
-    /** 放弃全部读不出的导入记录：删除隔离日志，其待发布媒体由随后的孤儿清理回收。 */
     fun discardUnreadableLogs() {
         if (mutable.value.transferring || mutable.value.preparing || mutable.value.closing || tether.state.value.active) return
         viewModelScope.launch {

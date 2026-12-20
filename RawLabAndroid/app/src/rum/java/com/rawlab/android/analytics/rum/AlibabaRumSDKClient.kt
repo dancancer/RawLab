@@ -4,9 +4,6 @@ import android.content.Context
 import com.alibabacloud.rum.AlibabaCloudRum
 import com.rawlab.android.analytics.UsageRecord
 
-// 供应商 SDK 的唯一接触面：其余统计代码只依赖 RumSDKClient 接口，因此默认 Debug 可以完全不带 SDK。
-// 设备标识只用应用自己生成的安装标识；应用名由 SDK 读取应用标签（RawLab）。
-
 internal class AlibabaRumSDKClient(
     private val environment: String,
     private val appVersion: String,

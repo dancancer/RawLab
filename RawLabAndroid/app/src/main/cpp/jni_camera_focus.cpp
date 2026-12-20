@@ -1,4 +1,3 @@
-// Sony 相机对焦与实时取景 JNI：对焦指示与目标、实时帧解析、点按换算和对焦状态机。
 #include "jni_camera_common.h"
 
 using namespace rawlab_camera_jni;
@@ -388,4 +387,4 @@ Java_com_rawlab_android_camera_SonyCameraNative_nativeFocusStateSnapshot(
     return res;
 }
 
-} // extern "C"
+}

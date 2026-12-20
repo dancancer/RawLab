@@ -39,7 +39,6 @@ public sealed record NumericRange(double Min, double Max, double Grid = .1, doub
         spec.Id == Parameter.Temperature, spec.Id == Parameter.Exposure ? 2 : -1);
 }
 
-// 每次输入只推进一步，不在事件结束后排队追赶。
 public sealed class ParameterWheel
 {
     private double remainder;
@@ -57,7 +56,6 @@ public sealed class ParameterWheel
         lastEvent = milliseconds; direction = nextDirection; shift = fine;
         remainder += verticalPixels;
         if (Math.Abs(remainder) < 80) return (true, 0);
-        // 清除本事件多余动量，限速期间也不留下待执行的步进。
         remainder = 0;
         if (lastStep != null && milliseconds - lastStep < 125) return (true, 0);
         lastStep = milliseconds;
@@ -67,7 +65,6 @@ public sealed class ParameterWheel
 
 public enum NumericInputError { None, Invalid, Range, Grid }
 
-// 只持有输入草稿；源和字段身份变化时丢弃，不能把旧文本交给新的回调。
 public sealed class NumericInputSession
 {
     private object? source,scope;

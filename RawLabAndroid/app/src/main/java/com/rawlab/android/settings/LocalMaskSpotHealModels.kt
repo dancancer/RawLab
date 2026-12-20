@@ -526,9 +526,6 @@ internal fun newMaskLayerId(): String = "mask-" + UUID.randomUUID().toString().r
 internal fun newMaskComponentId(): String = "comp-" + UUID.randomUUID().toString().replace("-", "").take(16)
 internal fun newSpotHealId(): String = "spot-" + UUID.randomUUID().toString().replace("-", "").take(16)
 
-/**
- * Decimate a polyline path uniformly down to <= [maxPoints] preserving endpoints and spacing.
- */
 internal fun decimateMaskPoints(raw: List<MaskPoint>, maxPoints: Int): List<MaskPoint> {
     if (raw.size <= maxPoints) return raw
     if (maxPoints <= 1) return raw.take(1)
@@ -543,9 +540,6 @@ internal fun decimateMaskPoints(raw: List<MaskPoint>, maxPoints: Int): List<Mask
     out[out.lastIndex] = raw.last()
     return out
 }
-
-// Canonical v22 JSON Codec (snake_case, matching edit-json-v22.schema.json)
-// Also accepts Structured v3 settings cleanly without duplicate logic.
 
 internal object LocalMaskSpotHealJson {
     private val LAYER_KEYS = setOf("id", "name", "enabled", "inverted", "amount", "components", "adjustments")

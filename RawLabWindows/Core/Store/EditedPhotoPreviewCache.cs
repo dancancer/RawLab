@@ -15,7 +15,6 @@ internal static class EditedPhotoPreviewKey
         PrepareState(store.ReadState(path));
     internal static PhotoEditState ReadState(EditStore store, OriginalIdentity identity) =>
         PrepareState(store.ReadState(identity));
-    // 角标与编辑器“已修改”一致：无引擎时不计 Analog；持久化不经过这里，不过滤。
     internal static bool IsEdited(PhotoEditState state, bool? analogAvailable = null) => state.Edit is {} edit &&
         EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit, analogAvailable);
 
@@ -25,7 +24,6 @@ internal static class EditedPhotoPreviewKey
         if (state.Edit == null) throw new AdjustmentOperationExpiredException();
         var resources = ResourceFingerprint(state.Edit.Settings, look, FileDigestCache.Shared, aiBackend, aiDevice, hdrLookDirectory, hdrCameraProfileDirectory, aiModelDirectory, cameraInputProfileDirectory);
         var renderer = rendererVersion ?? typeof(EditedPhotoPreviewKey).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "development";
-        // 只有设置里有已启用的 Analog 时，引擎可用性才影响出图，才进键；其他照片的键保持不变。
         if (HasEnabledAnalog(state.Edit.Settings))
             return Digest(JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, Renderer = renderer, Source = state.Identity,
                 Adjustments = state.Edit, Resources = resources, Edge = edge, AnalogAvailable = analogAvailable ?? AnalogBridge.IsAvailable }));
@@ -115,7 +113,6 @@ internal sealed class EditedPhotoPreviewCache(string directory, int maximumEntri
     }
 }
 
-// 监听资源的父目录，让原子替换及删除后恢复仍能使可见照片重新请求预览。
 internal sealed class PhotoPreviewResourceWatch(Action changed) : IDisposable
 {
     private readonly object gate = new();

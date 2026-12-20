@@ -21,10 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Coordinates debounced background rendering and lifecycle eviction of 192px live
- * Master Recipe thumbnails while reusing the editor's single native RAW session.
- */
 internal class MasterRecipePreviewController(
     private val scope: CoroutineScope,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,

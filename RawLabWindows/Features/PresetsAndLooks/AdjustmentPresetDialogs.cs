@@ -188,7 +188,6 @@ internal sealed class AdjustmentPresetLibraryDialog : Window
                     rows.Children.Add(new Separator());
                 } else if (item.IsCorrupt && item.Unreadable is { } bad) {
                     corruptIndex++;
-                    // 非法或重复的 id 会退化成 "preset.row." 或重复 AutomationId；只在身份规范且未占用时采用。
                     var rowId = bad.ID is { } badID && AdjustmentPreset.CanonicalID(badID) && corruptRowIDs.Add(badID) ? badID : "unreadable." + corruptIndex;
                     var row = new StackPanel { Margin = new Thickness(0, 8, 0, 14), Opacity = 0.65 }; rows.Children.Add(row);
                     var title = AdjustmentDialogLayout.Text(item.DisplayName);

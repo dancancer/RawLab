@@ -79,7 +79,6 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
     var xmpDraft by remember { mutableStateOf<XmpPresetImportDraft?>(null) }
     var importingXmp by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
-    // 重命名目标是内存中的预设对象，重建后不恢复，界面退回预设列表；新建预设的名称与范围选择会保留。
     var name by rememberSaveable { mutableStateOf(if (saving) AppStrings.text(R.string.preset_new_name) else "") }
     fun reload() {
         try { presets = model.presetStore.list(); unreadable = model.presetStore.listUnreadable(); loaded = true; error = null }

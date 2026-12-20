@@ -2,7 +2,6 @@ package com.rawlab.android.adjustments
 
 import com.rawlab.android.settings.ColorGradingZone
 
-/** 跨端逻辑字段；与 Shared/AdjustmentTransfer.swift 及同一 JSON 向量保持一致。 */
 enum class AdjustmentField(val id: String) {
     LOOK("looks.reference"),
     STRENGTH("looks.strength"),
@@ -141,7 +140,6 @@ enum class AdjustmentField(val id: String) {
     }
 
     companion object {
-        /** 需要 Analog 引擎的字段；没有引擎的构建不在界面、摘要和套用集合里出现。 */
         val ANALOG = setOf(OPTICAL_DIFFUSION, FILM_EMULSION)
         fun withoutUnavailableAnalog(fields: Set<AdjustmentField>, analogAvailable: Boolean): Set<AdjustmentField> =
             if (analogAvailable) fields else fields - ANALOG
@@ -174,7 +172,6 @@ enum class AdjustmentField(val id: String) {
             5 -> HDR_V5_SUPPORTED
             6 -> HDR_V6_SUPPORTED
             7, 8 -> HDR_SUPPORTED
-            // v10 只放开曲线端点 x，可迁移字段与 v9 相同。
             9, 10 -> HDR_V9_SUPPORTED
             else -> error("Unsupported HDR processing version")
         }

@@ -437,11 +437,6 @@ internal data class ResetRenderValues(
     val core: List<Float>, val temperature: Float, val tint: Float,
 )
 
-/**
- * 重置外观前捕获 JNI 非外观 Float 值。
- * 计算顺序对应 Core CanonicalEditState 的 master_recipe WB 解析与渲染钳位规则；
- * HSL 直接消费既有 renderHsl，避免把旧记录的小数再次送进输入控件量化。
- */
 internal fun EditSettings.resetRenderValues(
     input: PhotoInputKind, asShotTemperature: Float?, asShotTint: Float?,
 ): ResetRenderValues? {
@@ -476,7 +471,6 @@ internal fun EditSettings.resetRenderValues(
 internal fun nativeRound(value: Float): Float =
     (if (value >= 0f) floor(value.toDouble() + .5) else ceil(value.toDouble() - .5)).toFloat()
 
-/** 无法用现有字段精确表示时返回 null；不夹紧物化后的普通调整值。 */
 internal fun EditSettings.independentForReset(
     input: PhotoInputKind, asShotTemperature: Float?, asShotTint: Float?,
 ): EditSettings? {

@@ -46,7 +46,6 @@ public sealed partial class HslPanel : StackPanel
         for(var i=0;i<8;++i)
         {
             var index=i;
-            // 默认按钮内边距 12 会把 20 的色块裁成半圆：色块按钮不留内边距
             var content=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center};
             var fill = new SolidColorBrush(ChannelColors[i]);
             fill.Freeze();

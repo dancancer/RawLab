@@ -100,7 +100,6 @@ internal sealed class EditorDocumentController : IDisposable
     internal bool ExactReady { get => exactReady; set => exactReady = value; }
     internal bool RenderFailed { get => renderFailed; set => renderFailed = value; }
     internal bool AutoExposing { get => autoExposing; set => autoExposing = value; }
-    // The modeless batch owns its lifetime; foreground completion must not clear it.
     internal bool Exporting => foregroundBusy || batchWindow?.Busy == true;
 
     internal int? ExportLongEdge { get => exportLongEdge; set => exportLongEdge = value; }
@@ -359,7 +358,6 @@ internal sealed class EditorDocumentController : IDisposable
             onDeferredReloadReady);
     }
 
-    // 重置全部调整经确认后显式清除该照片的处理迁移回执；随后撤销只恢复调整参数，不恢复已清除的迁移回执（回退仍保持已过期）。
     internal AdjustmentOutcome CommitResetEdit(
         AdjustmentSnapshot snapshot,
         Func<OriginalIdentity> getOrReadViewSource,
@@ -428,8 +426,6 @@ internal sealed class EditorDocumentController : IDisposable
         try
         {
             nextRecord = activeStore.ReadState(input);
-            // New HDR sources start in HDR mode; an existing snapshot without HDR
-            // remains the legacy SDR record by construction.
             nextSettings = nextRecord.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(input);
             if (nextRecord.Edit != null && nextSettings.IsHDREditing)
             {
@@ -669,8 +665,6 @@ internal sealed class EditorDocumentController : IDisposable
         try
         {
             var currentSettings = settings.Capture();
-            // Native WB metadata may hydrate AsShot after the old frame is displayed;
-            // it is not a user edit and is intentionally excluded from this guard.
             currentSettings = currentSettings with { AsShotTemperature = expectedSettings.AsShotTemperature, AsShotTint = expectedSettings.AsShotTint };
             if (!currentSettings.SameAs(expectedSettings)) return false;
         }

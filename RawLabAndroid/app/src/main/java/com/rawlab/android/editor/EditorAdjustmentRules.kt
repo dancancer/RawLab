@@ -35,7 +35,6 @@ import com.rawlab.android.settings.withEditingClarity
 import com.rawlab.android.settings.withEditingDehaze
 import com.rawlab.android.settings.withHDRDenoise
 
-/** 工作区导航 ID 不进入持久化，也不替代几何/镜头草稿的 AdjustmentGroup。 */
 enum class EditorAdjustmentGroup(val id: String) {
     LOOKS("looks"), LIGHT("light"), COLOR("color"), EFFECTS("effects"), DETAIL("detail"), GEOMETRY("geometry"), LOCAL("local"), HDR_RENDITION("hdrRendition")
 }
@@ -53,16 +52,11 @@ sealed interface EditorResetScope {
 
 data class AsShotWhiteBalance(val temperature: Float, val tint: Float)
 
-/**
- * defaults 保留目标照片既有的曝光基准及其他默认；显式 asShot 是 RAW 白平衡默认权威。
- * asShot 缺失时沿用 defaults 已解析的 WB；knownRecipeIds 来自 MasterRecipe.load 的 catalog。
- */
 data class EditorResetContext(
     val input: PhotoInputKind,
     val defaults: EditSettings,
     val asShot: AsShotWhiteBalance? = null,
     val knownRecipeIds: Set<String> = emptySet(),
-    /** 没有注册 Analog 引擎时为 false：Analog 参数不计入“已修改”，复位也不触碰这些数据。 */
     val analogAvailable: Boolean = true,
 )
 
@@ -152,7 +146,6 @@ object EditorAdjustmentRules {
             resetStored(scope, snapshot, defaults(scope, snapshot, context))
         }
         val candidate = baseCandidate.canonicalZeros().let {
-            // 开源构建不暴露 Analog：复位其他参数时原样保留已存的 Analog 数据。
             if (context.analogAvailable || snapshot.isHDREditing) it
             else it.copy(opticalDiffusionJson = snapshot.opticalDiffusionJson, filmEmulsionJson = snapshot.filmEmulsionJson)
         }
@@ -173,7 +166,6 @@ object EditorAdjustmentRules {
                 else -> true
             }
 
-    /** 忽略不生效的相机元数据；保留自定义 WB 模式、自主相对白平衡、配方 tint 与所有关闭的辅助对象。 */
     private fun markerSnapshot(snapshot: EditSettings, context: EditorResetContext): EditSettings = when {
         snapshot.isHDREditing -> snapshot.synchronizeHDR()
         context.input == PhotoInputKind.RASTER -> snapshot.copy(
@@ -209,7 +201,6 @@ object EditorAdjustmentRules {
     }
 
     private fun resetStored(scope: EditorResetScope, s: EditSettings, d: EditSettings): EditSettings = when (scope) {
-        // 普通模式只复位 SDR 参数；休眠 HDR 快照及其 ProRAW 解码标识原样保留，isModified(All) 因此也忽略它们。
         EditorResetScope.All -> if (s.isHDREditing) d else d.copy(film = "neutral", recipeID = null, strength = 1f,
             hdr = s.hdr, sdrSnapshot = s.sdrSnapshot, proRAWDecodeVersion = s.proRAWDecodeVersion)
         EditorResetScope.AllGrading -> s.withEditingGrading(d.editingGrading)

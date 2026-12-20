@@ -6,9 +6,6 @@ internal sealed record EditSaveKey(EditStore Store, string Path, long OpenRevisi
 
 internal sealed record EditSaveWorkResult(bool Superseded, PhotoEditState? Saved = null);
 
-// 串行后台保存队列：将 EditStore 的磁盘锁等待与原子写移出 WPF UI 线程；
-// 同一打开照片（同 Store/Path/OpenRevision）的连续未开始保存会合并为最新快照并 OR 合并回执清理标记，
-// 跨照片或显式后台操作（如迁移/Flush）严格按提交顺序串行落盘。
 internal sealed class EditSaveQueue
 {
     private sealed class PendingRequest(

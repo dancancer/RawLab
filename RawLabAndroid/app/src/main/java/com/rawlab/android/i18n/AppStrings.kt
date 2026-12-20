@@ -9,11 +9,6 @@ import android.os.Build
 import android.os.LocaleList
 import java.util.Locale
 
-// 界面文字一律取自 Android 资源，语言跟随应用内选择。
-// ViewModel、批量导出、镜头状态等非界面代码没有 Context，借用 Application；
-// 它由 RawLabApplication.onCreate 注入，早于任何界面、ViewModel 与测试。
-// 未注入就取字是接线错误：直接抛出，绝不悄悄退回某一种语言。
-
 internal object AppStrings {
     private lateinit var application: Application
     @Volatile private var testTextResolver: ((Int) -> String)? = null

@@ -21,9 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-// 编辑器里的批量导出：当前打开的任务与可续跑的未完成任务；
-// 生命周期跟随 EditorViewModel，读写失败通过 onError 交给编辑器显示。
-
 internal class EditorBatches(
     private val application: Application,
     private val storage: PhotoStorage,

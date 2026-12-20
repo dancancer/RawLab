@@ -14,7 +14,7 @@ void throwStoreError(JNIEnv* env, sony2fuji_status status, sony2fuji_store* stor
     rawlab::jni_domain::throwNativeException(env, kStoreExceptionClass, status, msg);
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_rawlab_android_settings_StoreNative_nativeOpenStore(

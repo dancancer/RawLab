@@ -64,7 +64,6 @@ public partial class LensPanel : UserControl
         Explain(Vignetting,unavailable);
         StatusText.Text = supportsProfileCorrection ? (info?.Message ?? Loc.Text("镜头信息尚未就绪")) : Loc.Text("仅 RAW 照片支持镜头校正。");
         StatusText.ToolTip = info?.DetectedLens;
-        // 按显示精度判断：四舍五入后是 0.0% 的裁边不值得报告
         var crop = info == null ? 0 : (1 - 1 / info.CropScale) * 100;
         CropText.Text = supportsProfileCorrection && crop >= .05 ? Loc.Format("裁边 {0}%", crop.ToString("F1", CultureInfo.GetCultureInfo(Loc.Language))) : "";
         var amountRange = new NumericRange(
@@ -105,9 +104,6 @@ public partial class LensPanel : UserControl
         Profiles.ItemsSource = profiles;
         EmptyText.Visibility = profiles.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         syncing = previous;
-    }
-    private void ProfileChanged(object sender, SelectionChangedEventArgs e) {
-        // 方向键只移动候选，Enter 或鼠标确认后才修改草稿。
     }
     private void UseSelectedProfile() {
         if (syncing || !Chooser.IsOpen || Profiles.SelectedItem is not LensCandidate profile) return;

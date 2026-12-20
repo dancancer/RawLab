@@ -174,8 +174,6 @@ public static class AdjustmentFields
         "effects.grain.tone_curve", "effects.grain.format_preset",
         "looks.optical_diffusion", "looks.film_emulsion"
     ];
-    // Keep the legacy catalog/index contract stable; HDR-only fields are
-    // addressable through HDRSupported but are not legacy "common" fields.
     public static readonly IReadOnlyList<AdjustmentField> All = Array.AsReadOnly(
         Enum.GetValues<AdjustmentField>().Where(field => !field.IsHDROnly()).ToArray());
     public static AdjustmentFieldDefinition Spec(this AdjustmentField field) => AdjustmentFieldSpec.RequireById(field.ID());
@@ -193,7 +191,6 @@ public static class AdjustmentFields
     public static bool IsHDRRendition(this AdjustmentField field) => field.Spec().Protocol.IsHdrRendition;
     public static bool IsHDROnly(this AdjustmentField field) => field.Spec().Protocol.IsHdrOnly;
     public static readonly IReadOnlySet<AdjustmentField> Common = All.Where(f => f.Group() != "geometry").ToHashSet();
-    // 付费 Analog 字段：没有引擎的开源构建不在任何范围/摘要里暴露，也不参与套用。
     public static readonly IReadOnlySet<AdjustmentField> Analog = new HashSet<AdjustmentField> {
         AdjustmentField.OpticalDiffusion, AdjustmentField.FilmEmulsion
     };
@@ -337,7 +334,6 @@ public sealed class AdjustmentPayload
         SpotHeal = spotHeal?.Copy();
         Validate();
     }
-    // 去掉 Analog 字段后的副本；没有这类字段时原样返回。
     internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
         new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
             PayloadVersion, ScopeVersion, LocalMasks, SpotHeal);

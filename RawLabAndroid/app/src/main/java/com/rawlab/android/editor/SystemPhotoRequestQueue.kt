@@ -2,7 +2,6 @@ package com.rawlab.android.editor
 
 internal data class DurableSystemPhotoRequest(val id: String, val uris: List<String>)
 
-/** 按外部请求分组保存 URI，避免同一原图的两个独立分享互相消费。 */
 internal class SystemPhotoRequestQueue(
     pending: List<DurableSystemPhotoRequest> = emptyList(),
     processed: Set<String> = emptySet(),

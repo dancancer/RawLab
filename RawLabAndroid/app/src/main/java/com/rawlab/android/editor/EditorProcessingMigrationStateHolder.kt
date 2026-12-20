@@ -142,7 +142,6 @@ internal class EditorProcessingMigrationStateHolder(
                         mutable.value.photo?.identity != photo.identity || mutable.value.photo?.file != photo.file
                     ) return@commitAdjustments
                     committed.onSuccess { (saved, receipt) ->
-                        // 成功返回即已落盘；取消可以阻止排队保存，不能丢弃已提交状态。
                         if (!adjustmentHistory.acceptSaved(photo, saved, history.sourceToken)) return@onSuccess
                         val migrated = receipt.status == ProcessingMigrationStatus.MIGRATED
                         session.incrementEditRevision()

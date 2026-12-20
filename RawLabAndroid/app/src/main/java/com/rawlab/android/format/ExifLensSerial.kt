@@ -180,7 +180,7 @@ internal object ExifLensSerial {
         val exifItemIds = mutableListOf<Long>()
         val locations = mutableMapOf<Long, List<Pair<Long, Long>>>()
 
-        var pos = 4 // FullBox version + flags
+        var pos = 4
         var innerBoxes = 0
         while (pos + 8 <= body.size && innerBoxes++ < MAX_CONTAINER_ITEMS) {
             var subSize = body.u32(pos, le = false)
@@ -257,7 +257,7 @@ internal object ExifLensSerial {
                         if (ip + 4 > p + infeSize.toInt()) break
                         buf.u32(ip, le = false).also { ip += 4 }
                     }
-                    ip += 2 // item_protection_index
+                    ip += 2
                     if (ip + 4 <= p + infeSize.toInt() && buf.asciiAt(ip, 4) == "Exif") {
                         exifItemIds += id
                     }
@@ -300,7 +300,7 @@ internal object ExifLensSerial {
                 p += 2
             }
             if (p + 2 + baseOffSize + 2 > end) break
-            p += 2 // data_reference_index
+            p += 2
             val baseOffset = buf.readBeVar(p, baseOffSize)
             p += baseOffSize
             val extCount = buf.u16(p, le = false)
@@ -735,7 +735,6 @@ internal object ExifLensSerial {
             return out
         }
 
-        // IFD0 has no Exif IFD pointer yet: append a relocated IFD0 (with 0x8769) + new 1-entry Exif IFD.
         val ifd0Next = tiff.u32(ifd0Offset + 2 + ifd0Count * 12, le)
         val ifd0Entries = ArrayList<Pair<Int, ByteArray>>(ifd0Count + 1)
         for (i in 0 until ifd0Count) {

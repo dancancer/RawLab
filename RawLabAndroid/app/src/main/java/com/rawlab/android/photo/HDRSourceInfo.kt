@@ -1,6 +1,5 @@
 package com.rawlab.android.photo
 
-/** Source metadata returned by sony2fuji_hdr_probe; the fingerprint is part of HDR identity. */
 data class HDRSourceInfo(
     val width: Int,
     val height: Int,

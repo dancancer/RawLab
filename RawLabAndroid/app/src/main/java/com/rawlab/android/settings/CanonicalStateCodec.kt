@@ -23,8 +23,6 @@ internal object StoreNativeLayout {
         val dbFile = File(targetSubdir, dbFileName)
         val targetLegacyFile = File(targetSubdir, legacyFileName)
 
-        // Stage legacy flat files into <dataDir>/<Edits|Presets>/<legacyFileName> on first open
-        // when the SQLite store does not yet exist.
         if (!dbFile.exists() && !targetLegacyFile.exists()) {
             val candidates = listOfNotNull(
                 File(directory, legacyFileName).takeIf { it.isFile },
@@ -220,7 +218,6 @@ internal object CanonicalStateCodec {
             v3Settings.put(key, rawSettings.get(key))
         }
 
-        // Normalize canonical keys back to Android v3 JSON keys so StructuredSettingsCodec validates all fields & ranges.
         v3Settings.remove("settingsVersion")
         v3Settings.remove("film")
         v3Settings.put("film", filmId)
@@ -281,7 +278,6 @@ internal object CanonicalStateCodec {
         renameAndCleanTier1("waveletNoiseReduction", "denoise")
         renameAndCleanTier1("photoEffects", "effects")
         renameAndCleanTier1("lensCorrection", "lens")
-        // Handle optional nested geometry / atmosphere when canonicalized
         if (v3Settings.has("geometry")) {
             val g = v3Settings.opt("geometry")
             if (g is JSONObject && tolerateTier1Unknowns) {
@@ -304,7 +300,6 @@ internal object CanonicalStateCodec {
             v3Settings.put("curve", v3Settings.remove("toneCurveConfig"))
         }
 
-        // Fill canonical neutral defaults for optional legacy-omitted groups (e.g. 11/15/24-float CSV migrations).
         if (!v3Settings.has("hsl")) {
             v3Settings.put("hsl", JSONArray(List(24) { 0.0 }))
         }

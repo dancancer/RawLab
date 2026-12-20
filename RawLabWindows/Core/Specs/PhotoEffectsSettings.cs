@@ -48,8 +48,6 @@ public sealed record PhotoEffectSpec(
     public static PhotoEffectSpec For(PhotoEffectParameter parameter) => All[(int)parameter];
 }
 
-// Kept separate from the ten-item Parameter array so existing request and UI
-// indexes remain stable while all effect values persist as one immutable state.
 public sealed record PhotoEffectsSettings(
     double VignetteAmount = 0,
     double VignetteMidpoint = 50,

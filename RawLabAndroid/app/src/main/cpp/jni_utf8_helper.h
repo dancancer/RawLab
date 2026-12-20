@@ -142,4 +142,4 @@ inline void throwNativeException(
     }
 }
 
-} // namespace rawlab::jni_domain
+}

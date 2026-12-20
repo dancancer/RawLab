@@ -67,13 +67,11 @@ struct HdrPairOwner {
     HdrPairOwner& operator=(const HdrPairOwner&) = delete;
 };
 
-// Defined strictly in jni_sdr.cpp (single TU).
 extern std::mutex sessionsMutex;
 extern std::unordered_map<jlong, std::shared_ptr<Session>> sessions;
 extern std::mutex cancellationMutex;
 extern std::unordered_map<jlong, std::shared_ptr<std::atomic<jlong>>> cancellationStates;
 
-// Defined strictly in jni_hdr.cpp (single TU).
 extern std::mutex hdrPairsMutex;
 extern std::unordered_map<jlong, std::shared_ptr<const HdrPairOwner>> hdrPairs;
 std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id);
@@ -320,4 +318,4 @@ jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, s
 jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     const sony2fuji_hdr_diagnostic_v1& diagnostic, sony2fuji_hdr_image_pair_v1& result);
 
-} // namespace rawlab::jni
+}

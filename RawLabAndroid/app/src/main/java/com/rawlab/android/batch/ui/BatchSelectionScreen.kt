@@ -178,7 +178,6 @@ private fun CollectionExportSheet(model: EditorViewModel, onClose: () -> Unit) {
     var jpegQuality by rememberSaveable { mutableStateOf(ExportJpegQuality.DEFAULT) }
     var includeLocation by rememberSaveable { mutableStateOf(false) }
     var includeSerialNumbers by rememberSaveable { mutableStateOf(false) }
-    // 目录选择时已取得持久授权，进程重建后仍可写入，故与其他导出选项一起恢复。
     var destination by rememberSaveable { mutableStateOf<Uri?>(null) }
     val review = flow.review
     val busy = collection.busy || flow.preparing || flow.freezing

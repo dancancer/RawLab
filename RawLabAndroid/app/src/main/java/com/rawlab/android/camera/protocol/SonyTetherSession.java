@@ -11,7 +11,6 @@ import com.rawlab.android.camera.SonyCameraNative;
 import com.rawlab.android.camera.protocol.SonyMobileSession.Reader;
 import static com.rawlab.android.camera.protocol.SonyMobileSession.*;
 
-/** 独立遥控 profile；选片导入必须使用 Purpose.IMPORT，禁止任何快门写入。 */
 public final class SonyTetherSession implements Closeable {
     public enum Profile { A7CII_2_00, ZVE10_2_02, GENERIC }
     public enum Purpose { IMPORT, TETHER }
@@ -361,7 +360,6 @@ public final class SonyTetherSession implements Closeable {
         destination.flush();StringBuilder hash=new StringBuilder();for(byte b:digest.digest()) hash.append(String.format(Locale.ROOT,"%02x",b&255));return hash.toString();
     }
 
-    /** 标准 GetObject 可能把整个 RAW 放在单个 PTP/IP 数据包中；按块写出，避免随包长分配。 */
     private void streamObject(int handle,long size,OutputStream destination) throws IOException {
         int tid=++transaction;long received=0;boolean started=false,ended=false;
         try {
@@ -750,7 +748,6 @@ public final class SonyTetherSession implements Closeable {
             reporter.report("remote_shutter_sequence_acknowledged");
         } catch (IOException failure) { error = failure; }
         finally {
-            // 完整错误响应仍可释放；事务错位后 socket 已关闭，不能在含混的字节流上补发任何命令。
             if (!closed) {
                 if (full) try { button(0xd2c2,1); } catch (IOException failure) { if (error == null) error=failure; else error.addSuppressed(failure); }
                 if (half && !closed) try { button(0xd2c1,1); } catch (IOException failure) { if (error == null) error=failure; else error.addSuppressed(failure); }
@@ -769,8 +766,6 @@ public final class SonyTetherSession implements Closeable {
             try {
                 current = properties();
             } catch (RemoteResponseException ignored) {
-                // Keep polling until the deadline rather than aborting capture before S2 on
-                // a stream-aligned transient error (e.g. prolonged 0x2019 DeviceBusy).
                 continue;
             }
             reportKeyProperties("af_wait", current);
@@ -848,7 +843,6 @@ public final class SonyTetherSession implements Closeable {
         }
         if (exceeded[0]) SonyMobileSession.trimRecentAssets(result);
         rememberAssets(result);
-        // 超过枚举上限时返回最近窗口并保持连接，由调用方提示截断，而不是断开会话。
         return new IncrementalContents(result, hasEntries[0] ? latestCursor[0] : 0L, hasEntries[0], exceeded[0]);
     }
 
@@ -874,7 +868,6 @@ public final class SonyTetherSession implements Closeable {
             if (data.cursor <= cursor) throw new IOException("Remote contents cursor did not advance");
             cursor = data.cursor;
         }
-        // 1000 页仍未到卡尾时游标停在卡中段，不能当增量起点静默放行：继续按上限拒绝，避免把卡内既有照片当新拍下载。
         SonyMobileSession.trimRecentAssets(result);
         rememberAssets(result);
         throw new CameraMediaSession.PhotoLimitExceededException("Remote contents page limit exceeded", result);
@@ -1004,7 +997,6 @@ public final class SonyTetherSession implements Closeable {
     @Override public void close() { closed=true; try { command.close(); } catch (IOException ignored) {} try { event.close(); } catch (IOException ignored) {} }
     public boolean isOpen() { return !closed; }
 
-    /** 主动退出先中止按下序列并释放；失联时两秒硬截止，不能阻塞 UI。 */
     public void requestStop() {
         stopRequested=true;
         if(!captureInFlight) { close();return; }

@@ -10,10 +10,8 @@ internal sealed record AIDenoiseIdentity(OriginalIdentity Source,ProcessingIdent
         OriginalIdentity? sourceIdentity = null)
     {
         var source = sourceIdentity ?? OriginalIdentity.Read(path);
-        // HDR 推理只准备 Bayer 像素，白平衡和镜头校正在后续显影中应用。
         if (settings.IsHDREditing) return new(source,ProcessingIdentity.Legacy,0,0,0,backend,new(),deviceID,HDRCamera:true,Mode:settings.AIDenoiseMode);
         var request=settings.Request(path,null,0,null);
-        // 相机 WB 由原片确定；配方身份只记录用户偏移，不随首帧解析出的 AsShot 改变。
         var temperature=settings.CameraWhiteBalance ? 0 : request.Temperature;
         var tint=settings.MasterRecipeID==null ? request.Tint : (float)(settings[Parameter.Tint]*settings[Parameter.Strength]);
         return new(source,settings.Processing,request.WbMode,temperature,tint,backend,settings.Lens,deviceID,Mode:settings.AIDenoiseMode);
@@ -41,7 +39,6 @@ internal sealed class AIPreparation : IDisposable
     public void Dispose()=>cancellation.Dispose();
 }
 
-// 同一进程只准备一张完整照片；新任务可以取消旧任务，但必须等旧 native 调用退出。
 internal sealed class AIDenoiseJob
 {
     private static readonly SemaphoreSlim queue=new(1,1);
@@ -94,7 +91,7 @@ internal sealed class AIDenoiseJob
         string? diagnostic=null;
         if(failure!=null && failure is not OperationCanceledException && !progress.IsCancelled) {
             try {diagnostic=captureFailure?.Invoke(failure,current) ?? AIDiagnosticStore.ReportPath(failure);}
-            catch { /* 日志导出失败不改变原始任务结果。 */ }
+            catch { }
         }
         bool success;
         lock(gate) {

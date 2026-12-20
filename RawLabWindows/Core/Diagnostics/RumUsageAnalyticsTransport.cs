@@ -28,9 +28,6 @@ internal interface IRumNative
     void CustomEventReport(IntPtr nativeEvent);
 }
 
-// 阿里云 RUM PC SDK 0.4.4 适配：只开自定义事件，关闭崩溃/网络/CEF 自动采集。
-// 设备标识由 UsageAnalytics 传入（本机随机安装标识），不读取任何硬件编号。
-// 缓存复用固定目录，启动清扫仅移除过期的发送失败残留，保留未过期待发缓存。
 // 原生 options 只在 alibabacloud_rum_close() 确认成功后才释放；关闭失败或
 // 退出时放弃等待，都不会提前释放 SDK 仍可能在用的指针。
 public sealed class RumUsageAnalyticsTransport : IUsageAnalyticsTransport
@@ -98,7 +95,6 @@ public sealed class RumUsageAnalyticsTransport : IUsageAnalyticsTransport
         }
     }
 
-    // 正式构建用写死的正式配置，本地验证构建用环境变量配置；SDK 不在程序旁边就当作不可用
     public static IUsageAnalyticsTransport CreateDefault() => CreateDefault(null);
 
     internal static IUsageAnalyticsTransport CreateDefault(string? cacheDirectory)

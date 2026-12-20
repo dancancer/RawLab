@@ -47,7 +47,7 @@ jstring checkBlobResult(
     return rawlab::jni_domain::blobToJString(env, outBlob);
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rawlab_android_engine_DomainNative_nativeTransferValidateJson(

@@ -132,8 +132,6 @@ public sealed record CollectionExportReview(IReadOnlyList<string> SelectionIDs,I
     public bool Ready=>Rows.Count>0 && Rows.All(row=>row.Error==null && row.Record!=null && row.Settings!=null);
 }
 
-// 冻结事务：持有已写进日志目录的 look 副本所有权；Commit 成功后落盘并释放旧已完成任务，
-// 未提交（异常或提前释放）时自动回滚删除本次暂存的 look 副本。
 public sealed class FrozenCollectionExport : IDisposable
 {
     private readonly BatchJournal journal;
@@ -307,9 +305,6 @@ public sealed class BatchSelectionExport(EditStore store,BatchJournal journal,Fu
         return persisted;
     }
 
-    // 冻结核心：前后双遍全集重验 + 每目标 look 副本拷贝。只做文件读取、会话代次比较与入口已固化的委托查询，
-    // 可经 Task.Run 在后台线程执行（FreezeAsync 与 PrepareCollectionExportAsync 同形）；
-    // 日志落盘、上一任务释放与 UI 复核通过返回的 FrozenCollectionExport.Commit 原子完成。
     public FrozenCollectionExport FreezeCore(CollectionExportReview review,IReadOnlyList<string> selectionIDs,Func<string,string?> activeFailure,
         int aiBackend=2,string aiDeviceID="",Action<string>? observeStage=null,BatchJob? previousCompletedJob=null)
     {
@@ -457,7 +452,6 @@ internal sealed class BatchHDRPreparation(EditStore store, Func<SavedEdit,string
                 cancellation.ThrowIfCancellationRequested();
                 var item = work.Items[index];
                 if (!migrating && !item.AwaitingTargetSettings) continue;
-                // 已成功的旧任务项只保留原有结果，无需访问其原片或外观。
                 if (item.Status == BatchStatus.Succeeded) {
                     work.Items[index] = item with { Frozen=work.SnapshotFor(item) with { Ordinal=index,Look=null } };
                     continue;
@@ -469,12 +463,10 @@ internal sealed class BatchHDRPreparation(EditStore store, Func<SavedEdit,string
                     frozen = candidate.Frozen;
                 } catch (Exception error) when (work.Started &&
                     error is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-                    // 保存逐行失败，恢复后重试时再读取目标的调整。
                     work.Items[index] = item with { Status=BatchStatus.Failed,Error=AdjustmentTransferPresentation.Detail(error),AwaitingTargetSettings=true };
                     continue;
                 }
                 if (frozen.Look is {} look) {
-                    // 每次冻结使用新的资源名，避免异常退出留下的副本阻断重试。
                     item = item with { Id=Guid.NewGuid() };
                     var copy = Path.Combine(journal.DirectoryPath,item.Id+Path.GetExtension(look));
                     using (var output = new FileStream(copy,FileMode.CreateNew)) {

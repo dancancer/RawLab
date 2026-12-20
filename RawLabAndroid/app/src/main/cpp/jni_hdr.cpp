@@ -67,7 +67,7 @@ void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     }
 }
 
-} // namespace
+}
 
 void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     try {
@@ -213,7 +213,7 @@ jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     return retainHdrPair(result);
 }
 
-} // namespace rawlab::jni
+}
 
 using namespace rawlab::jni;
 

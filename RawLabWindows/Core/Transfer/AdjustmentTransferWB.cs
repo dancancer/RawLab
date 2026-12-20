@@ -73,7 +73,6 @@ internal static class AdjustmentTransferWB
         target = target.Normalized();
         s = s.Normalized();
         var selected=p.Fields.Intersect(AdjustmentFields.WhiteBalance).ToHashSet();
-        // 非 RAW 来源没有独立白平衡，none/null 占位值不覆盖 RAW 目标白平衡；配方相对 tint 仍跨 RAW 复用。
         if(!p.Source.IsRaw && context.IsRaw && (p.Source.Recipe==null || !selected.Contains(F.Tint)))selected.Clear();
         if(selected.Count==0) {
             if(context.IsRaw && changed && Render(s)!=Render(target)) {
@@ -85,7 +84,6 @@ internal static class AdjustmentTransferWB
             return s;
         }
         if(!context.IsRaw && p.Source.IsRaw) {
-            // 完整配方保留可复用的默认相对 tint；单独 WB 请求仍只接受中性值。
             var neutral=new Dictionary<F,System.Text.Json.JsonElement> {
                 [F.WhiteBalanceMode]=Value("camera"),[F.Temperature]=Value<object?>(null),
                 [F.Tint]=p.Source.Recipe==null ? Value<object?>(null) : Value(0)

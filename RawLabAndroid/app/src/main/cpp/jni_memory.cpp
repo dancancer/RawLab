@@ -28,4 +28,4 @@ JNIEXPORT void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nat
     sony2fuji::clearAndroidMemoryHint();
 }
 
-} // extern "C"
+}

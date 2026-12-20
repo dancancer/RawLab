@@ -19,10 +19,7 @@ internal data class RasterValidation(val info: RasterContainerInfo?, val error: 
     val isValid: Boolean get() = info != null && error == null
 }
 
-/** Container checks happen before BitmapFactory is allowed to normalize the source. */
 internal object RasterContainerValidator {
-    // 移动端栅格上限，与 lutools 的 kMaxMobileRasterPixels 同值（128 MP），不跟随桌面端的 2 亿像素：
-    // 解码前没有内存准入，200 MP 的 ARGB 位图约 800 MB，平板原生预算只有约 2.7 GiB。
     const val MAX_PIXELS = 128_000_000L
     const val MAX_PNG16_PIXELS = 32_000_000L
     const val PNG16_TOO_LARGE = "16-bit PNG exceeds the 32 MP decode limit"

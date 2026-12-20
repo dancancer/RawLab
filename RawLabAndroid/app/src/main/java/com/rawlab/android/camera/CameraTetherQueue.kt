@@ -4,14 +4,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 
-/** 与选片队列共用 Store 和外部存储锁；每轮有界接收，已预留批次在下一次恢复时继续。 */
 internal class CameraTetherQueue(private val store: CameraImportStore, private val journal: CameraTetherJournal) {
     fun receive(initial: CameraTetherRun, observed: List<CameraPhoto>, permit: CameraTransferPermit,
         download: (CameraPhoto, FileOutputStream) -> String,
         onRun: (CameraTetherRun) -> Unit = {}, onJob: (CameraImportJob) -> Unit = {},
         mode: CameraTetherObservationMode = CameraTetherObservationMode.Full): CameraTetherRun {
         permit.check()
-        // reserve 按观测模式核对基线/尾部锚点与对象槽位身份，防止换卡或句柄重用被当作新照片。
         var run = journal.reserve(initial, observed, mode).first
         onRun(run)
         var count = 0
@@ -47,7 +45,6 @@ internal class CameraTetherQueue(private val store: CameraImportStore, private v
             if (job.items.any { it.photo.key !in matches }) throw CameraTetherSourceException()
             job to matches
         }
-        // 已发布的文件也要核对当前卡内的源字节，不能靠本机副本或旧句柄确认。
         for ((job, matches) in planned) for (item in job.items) {
             if (item.saved == null) continue
             permit.check()
@@ -78,16 +75,12 @@ internal class CameraTetherQueue(private val store: CameraImportStore, private v
     }
 }
 
-/** 恢复前须有旧清单的来源凭据，机身序列号和卡槽都不能代替原件摘要。 */
 internal fun CameraTetherRun.recoveryJobs(jobs: List<CameraImportJob>): List<CameraImportJob>? {
     if (status == CameraTetherStatus.ENDED || hardwareIdentity == null) return null
-    // 首拍还没登记成批次就断线：没有已预留的原件可重验，续接只做 rebase 并折叠当前卡清单；
-    // 卡内来源唯一性由 rebase 逐个核对兜底，基线是否完整不再阻塞续接。
     if (batches.isEmpty()) return emptyList()
     val byId = jobs.associateBy { it.id }
     val registered = batches.map { batch ->
         val job = byId[batch.id] ?: return null
-        // 已保存项保留摘要门禁；尚未传到的队尾允许用完整稳定元数据重新定位。
         if (job.cameraId != cameraId || job.destination != destination || job.items.size != batch.photos.size ||
             batch.photos.zip(job.items).any { (photo, item) ->
                 !photo.matchesSnapshot(item.photo) || item.digest == null &&
@@ -96,12 +89,8 @@ internal fun CameraTetherRun.recoveryJobs(jobs: List<CameraImportJob>): List<Cam
             return null
         job
     }
-    // 已保存原件的校验和待传原件共用同一预算。超出预算时改为手动补传，
-    // 避免重连后从头校验同一批文件，或把上一次连接的校验当成当前卡的凭据。
     if (registered.sumOf { it.items.size } > CameraTetherQueue.MAX_PENDING ||
         registered.sumOf { it.totalBytes } > CameraTetherQueue.MAX_PENDING_BYTES) return null
-    // 未下载过的基线对象本就没有摘要：卡内来源核对（含截断窗口边界）由 rebase 逐对象兜底，
-    // 不能反过来要求基线在已登记批次里有摘要，否则第一张拍成后续接就消失。
     return registered
 }
 

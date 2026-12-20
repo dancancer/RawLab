@@ -246,7 +246,6 @@ data class MasterRecipe(val id: String, val name: String, val subtitle: String, 
     }
 }
 
-/** 选用配方：胶片回到中性，配方自带的曝光、影调、色彩与 HSL 覆盖当前参数 */
 fun EditSettings.applyRecipe(recipe: MasterRecipe): EditSettings {
     val applied = copy(film = "neutral", recipeID = recipe.id, strength = 1f, masterRecipeSettingsVersion = recipe.settingsVersion,
         exposure = recipe.exposure, shadows = recipe.shadows, highlights = (-recipe.highlights).canonicalZero(),
@@ -270,9 +269,6 @@ fun EditSettings.applyRecipe(recipe: MasterRecipe): EditSettings {
         ),
     )
 }
-
-// 界面显示的配方名与副标题：按 id 查资源的数据表。
-// 汉字写的人名配方按语言显示，表外的名字本身是拉丁字母；副标题表外退回数据原文。
 
 private val recipeTitles = mapOf(
     "hamada_daylight_v2" to R.string.recipe_name_hamada_daylight_v2,

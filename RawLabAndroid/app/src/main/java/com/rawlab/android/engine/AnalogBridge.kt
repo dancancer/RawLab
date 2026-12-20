@@ -94,11 +94,6 @@ object AnalogBridge {
         startupExecutor.execute { ensureInitializedLocked() }
     }
 
-    /**
-     * Waits for asynchronous asset extraction to finish before native rendering or export
-     * executes on a background worker thread.
-     * Fast-paths to a single volatile read once initialization has completed.
-     */
     fun awaitReady() {
         if (initializedOnce) return
         if (appContext == null) return

@@ -76,11 +76,9 @@ data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature:
     val nativeWidth: Int = result.width, val nativeHeight: Int = result.height,
     val supportsRawDetail: Boolean = false)
 
-/** 内接画布由共享渲染核心测量，供 SDR 和 HDR 的几何编辑使用。 */
 internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntArray =
     NativeHDRBridge.geometrySize(nativeWidth, nativeHeight, geometry.uncropped())
 
-/** A transformed comparison must never reuse the uncropped original or another viewport. */
 internal data class ComparisonPreviewKey(val inputPath: String, val geometry: GeometrySettings,
     val lens: LensSettings, val edge: Int, val interactive: Boolean,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
@@ -93,7 +91,6 @@ internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inpu
     val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
 
-/** Mobile 100% remains the fixed comparison-preview pixels, independent of current render demand. */
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
     val scale = minOf(1f, 1600f / maxOf(width, height))
@@ -129,7 +126,6 @@ internal sealed interface Work {
         val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
-    /** displayEdge：点下时整张图的显示长边（屏幕像素），只用来换算取样范围，0 表示按预览长边。 */
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val x: Float, val y: Float, val displayEdge: Int = 0) : Work
     data class CameraHDRPreflight(val photo: ImportedPhoto, val before: EditSettings, val edits: EditSettings,
@@ -230,7 +226,6 @@ internal sealed interface LookResult {
     data class Failed(val error: Throwable, val reload: Boolean) : LookResult
 }
 
-/** 外观库操作在外观队列线程上执行；失败时只有用户发起的操作需要重新加载列表 */
 internal fun runLookWork(storage: PhotoStorage, work: LookWork): LookResult = synchronized(storage) { try {
     when (work) {
         LookWork.Load -> LookResult.Loaded(storage.lookEntries())

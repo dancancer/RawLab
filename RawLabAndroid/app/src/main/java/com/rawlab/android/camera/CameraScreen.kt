@@ -31,7 +31,6 @@ import com.rawlab.android.photo.PhotoStorage
 internal val CameraControlShape = RoundedCornerShape(6.dp)
 private enum class CameraRoute { HOME, CONNECT, HELP, IMPORT, TETHER }
 
-/** 页面导航独立于相机协议；一次新的编辑器入口始终从 HOME 开始。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CameraScreen(model: CameraImportViewModel, storage: PhotoStorage, onBack: () -> Unit,

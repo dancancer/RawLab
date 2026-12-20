@@ -80,10 +80,6 @@ internal data class ReferenceRenderOutput(
     val renderedGeometry: GeometrySettings = GeometrySettings(),
 )
 
-/**
- * Isolated read-only reference image renderer.
- * Never writes `edit_records`, never runs `repairLegacyNormalX3f`, and never runs processing migration.
- */
 internal interface EditorReferenceRenderGateway {
     fun renderAlbumPhoto(
         uri: Uri,
@@ -139,7 +135,6 @@ internal class DefaultReferenceRenderGateway(
     ): ReferenceRenderOutput {
         val imported = storage.import(uri)
         try {
-            // Read-only lookup ONLY — never persist, repair X3F, or record processing migration.
             val saved = runCatching { if (editStore.available) editStore.load(identity) else null }.getOrNull()
             val settings = saved ?: imported.defaultEditSettings()
             return renderImported(imported, settings, gpuMode, edge)
@@ -262,10 +257,6 @@ internal class DefaultReferenceRenderGateway(
     }
 }
 
-/**
- * Process-wide registry so [RawLabApplication.onTrimMemory] immediately releases reference view bitmaps,
- * histograms, and native caches across active ViewModels.
- */
 internal object ReferenceCacheRegistry {
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
@@ -421,10 +412,6 @@ internal class EditorReferenceStateHolder(
         }
     }
 
-    /**
-     * Immediately drops reference source, decoded bitmap, histogram, and native caches.
-     * Invoked on close, user exit, photo switch, import failure, SDR/HDR toggle, and [close].
-     */
     fun clearReferenceView() {
         loadEpoch += 1L
         loadJob?.cancel()
@@ -433,10 +420,6 @@ internal class EditorReferenceStateHolder(
         deps.referenceRenderGateway.releaseCaches()
     }
 
-    /**
-     * Releases decoded reference bitmap, histogram, and native caches on memory trim
-     * without leaving stale pixel allocations retained.
-     */
     fun releaseMemoryCaches() {
         loadEpoch += 1L
         loadJob?.cancel()

@@ -63,7 +63,7 @@ jfloatArray mapNormPoint(JNIEnv* env, jint sourceWidth, jint sourceHeight, GEOM_
     return env->ExceptionCheck() ? nullptr : out;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInferSourceSize(
@@ -246,7 +246,7 @@ jdoubleArray projectionToDoubleArray(JNIEnv* env, const sony2fuji_focus_point_pr
     return env->ExceptionCheck() ? nullptr : out;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(

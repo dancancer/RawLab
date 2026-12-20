@@ -1541,7 +1541,6 @@ public partial class MainWindow
         RefreshViewingFrames();
         var result = previewController.Result;
         var file = documentController.File;
-        // 没有显影结果：正在打开时说明在显影；空闲或失败时只留平台与色彩空间，不沿用过时的进度
         if (result == null)
         {
             BackendLabel.Text = file != null && !documentController.RenderFailed ? Loc.Text("相机预览 · 正在显影") : "Windows · sRGB";

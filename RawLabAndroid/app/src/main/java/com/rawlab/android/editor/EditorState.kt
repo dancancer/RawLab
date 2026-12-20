@@ -139,7 +139,6 @@ data class EditorState(
     val canApplyDraft get() = draftReady && draft?.changed == true
 }
 
-// 纯状态转换：渲染结束、外观加载/导入/改名/删除后的界面状态
 internal data class EditorMutation(val state: EditorState, val preview: EditSettings?, val blockedRecipeSelection: Boolean = false)
 
 internal object EditorStateReducer {
@@ -150,8 +149,6 @@ internal object EditorStateReducer {
         rendering = false,
     )
 
-    // Q12: 已过提交点的导出遇迟到取消按「已完成」收尾——文件保留并发布，即使结果 revision
-    // 已过期（cancelExport 已 renderFinished），提示也告知完成而非取消成功；只覆盖完成文案。
     fun lateExportCompleted(current: EditorState, done: String): EditorState = current.copy(message = done)
 
     fun looksLoaded(current: EditorState, loaded: com.rawlab.android.looks.LookLibraryEntries): EditorState =
@@ -211,7 +208,6 @@ internal object EditorStateReducer {
         return EditorMutation(state, edits.takeIf { rerender })
     }
 
-    // HDR 外观导入结束必然交还 operation；过期或取消明确提示，读取失败报错，成功由调用方继续提交编辑。
     fun hdrLookImportFinished(current: EditorState, outcome: Result<*>, cancelled: String, unavailable: String): EditorState {
         val ready = current.copy(
             importingHDRLook = false,
@@ -224,7 +220,6 @@ internal object EditorStateReducer {
     }
 }
 
-/** 界面查询不触发保存或渲染；忙状态只影响动作可用性。 */
 internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext(
     photo?.inputKind ?: com.rawlab.android.format.PhotoInputKind.RAW,
     EditSettings(),

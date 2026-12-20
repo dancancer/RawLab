@@ -14,15 +14,9 @@ fun flag(name: String, default: Boolean): Boolean = providers.gradleProperty(nam
     value.toBooleanStrictOrNull() ?: throw GradleException("$name must be true or false")
 }.orElse(default).get()
 
-// 使用统计 SDK 的去留：
-// 正式包默认携带阿里云 RUM SDK（env=PROD）；离线打包才显式 -PrawlabRumRelease=false。
-// Debug 默认不带 SDK；-PrawlabRumLocal=true 是本地验证路径：Debug 带 SDK、env=LOCAL、
-// 独立包名与同意存储、默认不开启（只由探针或手动开关发送）。两个开关互不影响。
 val rawlabRumLocal = flag("rawlabRumLocal", false)
 val rawlabRumRelease = flag("rawlabRumRelease", true)
 
-// 版本与 SHA-256 只写在 scripts/rum-sdk.env（下载脚本同读）；AAR 不进 Git，放主工作区共享缓存，
-// 位置由仓库的 scripts/rum/shared-cache.sh 决定（worktree 里也指向主工作区）
 val rumSdkPin = Properties().apply { rootDir.resolve("scripts/rum-sdk.env").reader().use(::load) }
 val rumSdkVersion: String = rumSdkPin.getProperty("RUM_ANDROID_VERSION")
 val rumSdkSha256: String = rumSdkPin.getProperty("RUM_ANDROID_SHA256")
@@ -33,7 +27,6 @@ val rumCacheRoot = providers.exec {
 fun File.sha256(): String = MessageDigest.getInstance("SHA-256").digest(readBytes())
     .joinToString("") { byte -> "%02x".format(byte) }
 
-// 只在真正需要 SDK 的变体解析依赖时才检查，Debug/CI 不受影响；缺失或不符即失败，不悄悄出没统计的包
 val verifiedRumSdk = provider {
     val aar = File(rumCacheRoot.get(), "android/$rumSdkVersion/alibabacloud-android-rum-sdk-$rumSdkVersion.aar")
     val fetch = "Fetch it with `bash scripts/fetch-rum-sdk.sh`, or build an offline release with -PrawlabRumRelease=false."
@@ -42,7 +35,6 @@ val verifiedRumSdk = provider {
     aar
 }
 
-// 统计的构建差异只有两处：BuildConfig 里的存储/环境/默认值，和 UsageTransportFactory 的来源目录
 fun VariantDimension.usageProfile(preferences: String, environment: String, defaultEnabled: Boolean) {
     buildConfigField("String", "USAGE_PREFERENCES", "\"$preferences\"")
     buildConfigField("String", "RUM_ENVIRONMENT", "\"$environment\"")
@@ -145,7 +137,6 @@ val prepareAssets by tasks.registering(Sync::class) {
     }
     from("src/main/notices") { into("licenses") }
     from(hdrCodecSources.map { it[0] }) { into("licenses/libultrahdr"); include("LICENSE", "LICENSE-*") }
-    // uhdr 静态链接其 third_party/image_io（含 BSD 许可的 modp_b64）；文件名与 lutools/cmake/hdr-codec.cmake 一致
     for ((source, name) in listOf(
         "third_party/image_io/LICENSE" to "image_io-LICENSE",
         "third_party/image_io/src/modp_b64/LICENSE" to "modp_b64-LICENSE",
@@ -199,7 +190,6 @@ android {
     }
     sourceSets["debug"].usageTransport(withSdk = rawlabRumLocal)
     sourceSets["release"].usageTransport(withSdk = rawlabRumRelease)
-    // 实网验证探针要直接调用 SDK 适配层，只随本地验证构建编译
     if (rawlabRumLocal) sourceSets["androidTest"].java.srcDir("src/localAndroidTest/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -466,14 +456,11 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.named("preBuild").configure { dependsOn(prepareAssets) }
-// Native archives carry Rust and decoder notices; package the notices from the same ABI build.
 for (variant in listOf("Debug", "Release")) {
     tasks.matching { it.name == "merge${variant}Assets" }.configureEach {
         dependsOn("externalNativeBuild$variant")
     }
 }
-// 依赖许可清单作为生成的 assets 源挂到每个应用变体：debug 与 release 的许可对话框都显示它，
-// AGP 把它接到合并 assets 的任务上并带上对生成任务的依赖（lint 不读生成的 assets）；JVM 单元测试不触发它。
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(tasks.named("generateLibraryNotices")) { task ->
@@ -508,10 +495,8 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("com.google.zxing:core:3.5.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    // Keep ActivityScenario helpers in the debug app instead of launching another package.
     debugImplementation("androidx.test:core:1.6.1")
     testImplementation("junit:junit:4.13.2")
-    // JVM 合同测试使用真实 JSON parser；设备端继续使用 Android 的 org.json。
     testImplementation("org.json:json:20240303")
     testImplementation("org.apache.sshd:sshd-core:2.14.0")
     testImplementation("org.slf4j:slf4j-nop:2.0.16")

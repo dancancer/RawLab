@@ -16,8 +16,6 @@ public sealed class WhiteBalancePanel : StackPanel
     internal ParameterRow TintRow => tint;
     internal ToggleButton EyedropperButton => eyedropper;
     internal TextBlock ProbeStatusBlock => probeStatus;
-    // 分组重置写成文字按钮，与普通参数的“重置分组”、HSL 的“重置 HSL”一致；
-    // 无字的图标会和两行各自的重置图标叠成一列，看起来像多出来的第三个
     private readonly Button reset = new();
     private bool syncing;
 

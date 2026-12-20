@@ -13,7 +13,6 @@ internal class RenderCancellation {
         listener?.invoke()
     }
 
-    // 注册和注销与取消串行；已被替代的请求即使尚未进入 JNI 也不能漏掉信号。
     @Synchronized fun onCancel(action: (() -> Unit)?) {
         listener = action
         if (isCancelled) action?.invoke()

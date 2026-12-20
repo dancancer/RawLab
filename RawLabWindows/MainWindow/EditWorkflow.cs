@@ -49,7 +49,6 @@ public partial class MainWindow
         {
             if (inspectorController.QuickPreset.Phase == QuickPresetPhase.Preparing) CancelQuickPreset();
             if (workspaceController.PreservingUpdateNavigation) return;
-            // 浏览预设不结束参数输入；其他窗口失活仍按原规则取消半输入。
             if (!OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Any(window => window.IsVisible)) CancelParameterInputs();
             CancelEditGesture();
             EnqueueSaveEdits();
@@ -189,7 +188,6 @@ public partial class MainWindow
                 }
                 documentController.Settings = candidate.Settings.Restore();
                 if (EditorAdjustmentRules.ResetsAI(prepared.Scope)) ResetAITask();
-                // 身份未变时保留已解析的 LUT 路径及界面映射，避免把保存身份当成路径。
                 if (candidate.Look != current.Look)
                 {
                     documentController.Lut = documentController.ResolveLook(candidate, inspectorController.LookLibrary);

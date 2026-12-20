@@ -1,4 +1,3 @@
-// Sony PTP/IP 相机协议 JNI：建包、帧头/响应/事件解析、设备信息、属性、槽位与旧对象。
 #include "jni_camera_common.h"
 
 using namespace rawlab_camera_jni;
@@ -544,4 +543,4 @@ Java_com_rawlab_android_camera_SonyCameraNative_nativeParseLegacyObject(
     return toJByteArray(env, out.data(), out.size());
 }
 
-} // extern "C"
+}

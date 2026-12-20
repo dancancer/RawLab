@@ -10,7 +10,6 @@ public enum EditorResetStatus { Ready, NoChange, Invalid, Blocked }
 public sealed record EditorResetCandidate(EditorResetStatus Status, SavedEdit? Candidate = null,
     bool RequiresConfirmation = false, string? Reason = null, IReadOnlyList<string>? MaterializedFields = null);
 
-// 候选只负责纯模型转换；调用方确认和保存成功后才能替换当前编辑。
 public static class EditorAdjustmentRules
 {
     private static readonly IReadOnlyList<EditorAdjustmentTool>[] GroupTools = [
@@ -170,7 +169,6 @@ public static class EditorAdjustmentRules
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
-        // 没有引擎时 Analog 数据对用户不可见，任何复位都原样保留已存的这两个块。
         if (!analog) candidate = candidate with { OpticalDiffusion = edit.Settings.OpticalDiffusion, FilmEmulsion = edit.Settings.FilmEmulsion };
         var result = new SavedEdit(edit.Identity, candidate, look);
         try { Validate(scope, result); }
@@ -317,12 +315,10 @@ public static class EditorAdjustmentRules
     };
     private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
     {
-        // 没有引擎的开源构建不展示 Analog，即使这两个块非默认也不让任何范围亮起“已修改”。
         if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
         if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
-            // 普通图片的 RAW 专属元数据不参与标记；配方 tint 与自主相对白平衡（CameraWhiteBalance && AsShotTemperature == null）仍是有效贡献。
             var hasDormantRawWb = !value.Settings.CameraWhiteBalance || value.Settings.AsShotTemperature != null;
             var comparable = value.Settings.Copy() with {
                 ExposureMode = defaults.Settings.ExposureMode,
@@ -350,7 +346,6 @@ public static class EditorAdjustmentRules
             return value.Settings.SameAs(ResetTool(scope.Tool, value.Settings.Copy(), defaults.Settings));
         }
         if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
-        // 配方 tint 是相对偏移，默认 0；不能与相机绝对 tint 比较。
         var groupDefaults = defaults.Settings.Copy();
         if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;
         return value.Settings.SameAs(ResetGroup(scope.Group, value.Settings.Copy(), groupDefaults));
@@ -360,7 +355,6 @@ public static class EditorAdjustmentRules
         scope.Kind == EditorResetKind.Group && scope.Group == EditorAdjustmentGroup.Detail ||
         scope.Kind == EditorResetKind.Tool && scope.Tool == EditorAdjustmentTool.Denoise;
 
-    // 重置全部调整是带确认的破坏性操作：显式清除处理迁移回执后，撤销只恢复调整数值，不恢复已清除的迁移回执。
     internal static bool ClearsMigrationReceipt(EditorResetScope scope) => scope.Kind == EditorResetKind.All;
 
     private static AdjustmentSnapshot ResetHDR(EditorResetScope scope, AdjustmentSnapshot settings) =>
@@ -442,7 +436,6 @@ public static class EditorAdjustmentRules
     private static Native.Request EffectiveRequest(string path, Adjustments state)
     {
         var request = PhotoInput.PrepareInputSettings(path, state).Request(path, null, 64, null);
-        // DisplayInput.PrepareRequest 使用普通图片的相对或中性 WB；不要求 WPF 解码器参与纯模型校验。
         if (PhotoInput.IsRaster(path) && state.MasterRecipeID != null) { request.WbMode = 0; request.Temperature = 6500; request.Tint = 0; }
         return request;
     }

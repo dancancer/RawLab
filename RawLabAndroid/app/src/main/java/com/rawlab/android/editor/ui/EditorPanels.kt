@@ -308,7 +308,6 @@ internal fun EditorSaveNotice(state: EditorState, onRetry: () -> Unit, modifier:
         EditSaveState.RESTORED -> R.string.edit_restored
         else -> R.string.edit_unsaved
     })
-    // 瞬时状态只叠加在照片上，不参与工具栏和调节区域的测量。
     Surface(modifier.widthIn(max = 400.dp).testTag("edit-save-notice"),
         shape = MaterialTheme.shapes.small,
         color = if (failed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,

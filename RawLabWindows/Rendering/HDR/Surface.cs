@@ -450,9 +450,8 @@ internal sealed class DxgiDisplayResource : IDisposable
             try { image.SetBackBuffer(D3DResourceType.IDirect3DSurface9, IntPtr.Zero); }
             finally { image.Unlock(); }
         }
-        catch
+        catch (Exception ex) when (ex is InvalidOperationException or COMException)
         {
-            // Ignore shutdown races when WPF dispatcher tears down.
         }
     }
 }
@@ -479,7 +478,6 @@ public sealed class HDRSurface : HwndHost
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
         catch (BadImageFormatException) { }
-        // 缺少显示 DLL 的开发构建仍能使用 WPF 的 SDR 画布。
         if (window == IntPtr.Zero) window = CreateWindowEx(0, "STATIC", "", 0x40000000, 0, 0, 1, 1, parent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         return new(this, window);
     }

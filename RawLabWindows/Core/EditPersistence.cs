@@ -51,7 +51,7 @@ public sealed partial class EditStore : IDisposable
         if (Changed is not {} handlers) return;
         foreach (Action<PhotoEditState> handler in handlers.GetInvocationList()) {
             try { handler(state.Copy()); }
-            catch { /* 观察者失败不把已成功写盘的调整报告为保存失败。 */ }
+            catch { }
         }
     }
 

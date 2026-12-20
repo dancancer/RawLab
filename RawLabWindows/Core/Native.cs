@@ -973,7 +973,6 @@ internal static partial class Native
         ref PerspectiveConfig perspective,
         ref FocusPointProjection outProjection);
 
-    // RawLab Analog Extension C ABI (host discovery, catalog, GPU cache trim)
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_available(out uint outCapabilities);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -983,13 +982,11 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
 
-    // Native availability & UTF-8 blob helpers
-
     internal const int StorePlatformWindows = 3;
     internal const uint StoreNotifyDomainEdits = 0;
     internal const uint StoreNotifyDomainPresets = 1;
 
-    private static int s_nativeAvailableState = -1; // -1=unknown, 0=unavailable, 1=available
+    private static int s_nativeAvailableState = -1;
 
     internal static bool IsNativeLibraryAvailable()
     {
@@ -1033,8 +1030,6 @@ internal static partial class Native
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
 
-    // Camera Input Profile (DCP / DNG Embedded)
-
     [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ProbeCameraInputProfile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dcpPath,
@@ -1045,8 +1040,6 @@ internal static partial class Native
     internal static extern int ListDngEmbeddedProfiles(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
         ref DcpBlob outJsonBlob);
-
-    // Adobe XMP Read-Only Import
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_xmp_inspect_file(
@@ -1079,8 +1072,6 @@ internal static partial class Native
         ref DcpBlob outCubeBlob,
         ref DcpBlob outJsonBlob,
         ref DcpBlob outErrorBlob);
-
-    // Unified Store (SQLite WAL + legacy migration + edits + presets)
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_store_open(
@@ -1181,8 +1172,6 @@ internal static partial class Native
         IntPtr store,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
         out int outDeleted);
-
-    // Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model)
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_transfer_validate_json(
@@ -1397,8 +1386,6 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string rootDirUtf8,
         ref DcpBlob outRemovedPathsJson);
 
-    // Binary TLV + JSON Applied Parameters & Committed Render
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_apply_params_json(
         Session session,
@@ -1490,8 +1477,6 @@ internal static partial class Native
         out IntPtr outProbe,
         ref HDRDiagnostic diagnostic);
 
-    // GPU Surface Display, Resident Stats & Bounded Batch Concurrency
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_gpu_query_surface_caps(
         uint gpuMode,
@@ -1542,8 +1527,6 @@ internal static partial class Native
         float contentHeadroom,
         uint flags,
         ref GpuSurfaceDesc targetSurface);
-
-    // Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus)
 
     internal const uint ScopesConfigVersion = 1u;
     internal const uint ScopesResultVersion = 1u;
@@ -1739,8 +1722,6 @@ internal static partial class Native
         IntPtr plane2,
         IntPtr outPixels,
         nuint outSizeBytes);
-
-    // Export JPEG File-Size Estimation (Read-Only)
 
     internal const uint JpegSizeEstimateConfigVersion = 1u;
     internal const uint JpegSizeEstimateResultVersion = 1u;
@@ -2042,7 +2023,6 @@ internal static partial class Native
         };
     }
 
-    // 暗房助手指标只由核心推导；anchors 与 rgbBins 都可为 null。
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_derive_agent_scopes(
         ref BshDiagnosis diagnosis,
@@ -2073,7 +2053,6 @@ internal static partial class Native
         };
     }
 
-    // 暗房助手探针采样唯一核心入口：使用核心固定半径并直接返回带 Rec.709 luma 的样本。
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_sample_agent_probe(
         ref Buffer image,

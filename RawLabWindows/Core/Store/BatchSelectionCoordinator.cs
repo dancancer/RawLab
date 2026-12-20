@@ -17,10 +17,6 @@ internal sealed record BatchSelectionCoordinatorHooks<TRow, TThumbnail>(
     Action? OnFailuresChanged = null,
     Action? OnBackgroundValidationCompleted = null);
 
-/// <summary>
-/// Reconciles batch-selection rows incrementally by photo ID, caches decoded thumbnails by file
-/// identity, bounds concurrent decodes, cancels obsolete work, and validates file identities off the UI thread.
-/// </summary>
 internal sealed class BatchSelectionCoordinator<TRow, TThumbnail> : IDisposable where TRow : class
 {
     private sealed class RowState(TRow row, CollectionPhoto photo, bool selected, string? failure)

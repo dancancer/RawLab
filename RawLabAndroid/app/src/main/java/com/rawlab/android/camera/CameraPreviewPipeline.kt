@@ -14,10 +14,6 @@ import java.security.MessageDigest
 import java.util.HashMap
 import java.util.LinkedHashMap
 
-/**
- * 相机缩略图有界磁盘缓存：按逻辑键（相机 ID + 槽位 + content + 创建时间）持久化相机返回的原始预览 JPEG 字节。
- * 不跨任务或跨相册改写原件，仅避免翻页、重进或重连后重复走 Wi-Fi 拉取同一张缩略图。
- */
 internal class CameraPreviewDiskCache(
     private val directory: File,
     private val maxBytes: Long = DEFAULT_MAX_BYTES,
@@ -39,7 +35,6 @@ internal class CameraPreviewDiskCache(
         }
         val bytes = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         val now = System.currentTimeMillis()
-        // 更新 mtime 用于 LRU 淘汰；失败不影响命中返回。
         runCatching { file.setLastModified(now) }
         val existing = index[file.name]
         if (existing != null) {
@@ -140,14 +135,6 @@ internal class CameraPreviewDiskCache(
     }
 }
 
-/**
- * 相机缩略图/预览调度器：
- * 1. 大图预览（highPriority）优先于网格缩略图；
- * 2. 同优先级采用 LIFO（最近请求＝当前屏可见图优先），避免快速滑动时被离屏旧图堵死；
- * 3. 相同逻辑键（如 RAW+JPEG 共享同一 content）合并为单次相机 RPC；
- * 4. 所有等待者均取消时，在真正占用相机会话前立即剪枝移除；
- * 5. 只串行化网络字节拉取，返回后立即释放通道供下一张拉取，由调用方在锁外并行解码。
- */
 internal class CameraPreviewScheduler(
     private val scope: CoroutineScope,
     private val fetchDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -185,7 +172,6 @@ internal class CameraPreviewScheduler(
                         existing.highPriority = true
                         highStack.addLast(existing)
                     } else if (existing.highPriority) {
-                        // 重新顶到栈顶，保持最近可见优先。
                         highStack.remove(existing)
                         highStack.addLast(existing)
                     } else {
@@ -228,8 +214,6 @@ internal class CameraPreviewScheduler(
             cancelledEntries = highStack.toList() + normalStack.toList()
             highStack.clear()
             normalStack.clear()
-            // 连同正在执行中的旧条目一起从合并表摘除（pump 完成后按引用身份清理），
-            // 避免重连/重载时新请求合并到已失效代次的在途任务而永久落入 Unavailable。
             entries.clear()
         }
         for (entry in cancelledEntries) {
@@ -266,7 +250,6 @@ internal class CameraPreviewScheduler(
                     for (queued in remaining) queued.deferred.cancel(cancelled)
                     throw cancelled
                 }
-                // scope 仍存活时仅当前 loader 被取消：解除当前条目并继续排空队列中的其它项。
                 synchronized(lock) {
                     if (entries[next.key] === next) entries.remove(next.key)
                 }

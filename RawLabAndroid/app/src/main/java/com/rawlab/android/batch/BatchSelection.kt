@@ -16,7 +16,6 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
 
-/** 集合只持有会话选择；跳过项属于具体操作，不能回写这里。 */
 data class BatchSelectionState(
     val photos: List<BatchTarget> = emptyList(),
     val selected: Set<String> = emptySet(),
@@ -75,7 +74,6 @@ data class CollectionExportReview(val selectionIDs: List<String>, val rows: List
     val ready get() = rows.isNotEmpty() && rows.all { it.error == null && it.record != null && it.settings != null && it.inputSHA256 != null }
 }
 
-/** 预检冻结确认页的输入、外观与参数快照；确认前由本会话代次校验目标是否仍有效。 */
 class BatchSelectionExport(private val directory: File,
     private val readRecord: (PhotoIdentity, Boolean) -> PhotoEditState,
     private val resolveLook: (EditSettings) -> File?,
@@ -267,7 +265,6 @@ internal suspend fun prepareCollectionReview(
     captureActiveValidation: () -> (String) -> Unit,
     runPrepare: suspend ((String) -> Unit) -> CollectionExportReview,
 ): CollectionExportReview {
-    // 预检必须在已提交的编辑落盘后再捕获活动状态与读盘，避免读到旧/空记录。
     awaitPending()
     val validateActive = captureActiveValidation()
     return runPrepare(validateActive)

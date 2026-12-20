@@ -86,19 +86,12 @@ internal sealed class AIModelPackageStore
     internal string? InstalledDirectoryPath =>
         Descriptor == null ? null : Path.Combine(StorageRoot, Descriptor.ManifestSha256);
 
-    /// <summary>
-    /// 快速结构检查（供启动和界面状态查询，不在 UI 线程重算数百 MB SHA-256；
-    /// 安装时已全量校验 SHA-256，核心创建 AI session 时仍执行最终 SHA-256 校验）。
-    /// </summary>
     internal string? InstalledPackageDirectory()
     {
         if (Descriptor == null || InstalledDirectoryPath is not { } candidate) return null;
         return MatchesInstalledStructure(candidate, Descriptor) ? candidate : null;
     }
 
-    /// <summary>
-    /// 模型目录选择顺序：显式开发/测试覆盖 -> 已下载的当前 digest 包 -> 应用内预置包。
-    /// </summary>
     internal AIModelDirectorySource? ResolveModelDirectory(string? overrideDirectory = null, string? bundledDirectory = null)
     {
         if (!string.IsNullOrWhiteSpace(overrideDirectory))
@@ -151,9 +144,6 @@ internal sealed class AIModelPackageStore
             throw new AIModelPackageException(AIModelPackageErrorCode.InsufficientDiskSpace, requiredBytes: required, availableBytes: available);
     }
 
-    /// <summary>
-    /// 下载、校验并原子安装模型包。仅由用户显式触发调用，绝不在启动或更新后自动调用。
-    /// </summary>
     internal async Task<string> DownloadAndInstallAsync(
         CancellationToken cancellationToken = default,
         Action<AIModelInstallPhase>? onProgress = null)
@@ -170,7 +160,6 @@ internal sealed class AIModelPackageStore
         try { Directory.CreateDirectory(StorageRoot); }
         catch (Exception ex) { throw MapFileSystemError(ex); }
 
-        // 清理上次异常退出或强杀遗留的临时下载/暂存目录。
         CleanupStaleTempItems();
 
         var token = Guid.NewGuid().ToString("N");
@@ -191,7 +180,6 @@ internal sealed class AIModelPackageStore
             ThrowIfCancelled(cancellationToken);
             onProgress?.Invoke(new AIModelInstallPhase(AIModelInstallPhaseKind.Verifying));
 
-            // 先验归档字节数，再验归档 SHA-256；任一不符立即终止，绝不解压或解析归档。
             VerifyArchiveFile(partPath, descriptor, cancellationToken);
 
             ThrowIfCancelled(cancellationToken);

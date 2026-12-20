@@ -112,7 +112,6 @@ internal class NativeAdjustmentPreflightProbe(private val storage: PhotoStorage)
         }
 }
 
-/** 与普通渲染一样在串行资源队列执行；每个 native processor 在该目标预检结束时释放。 */
 internal class EditorAdjustmentPreparation(
     private val context: Context,
     private val storage: PhotoStorage,

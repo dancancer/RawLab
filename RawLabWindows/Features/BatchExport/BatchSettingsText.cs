@@ -29,7 +29,6 @@ internal static class BatchSettingsText
         var axes=new[]{"色相","饱和度","明度"};
         for(var channel=0;channel<8;channel++)text+="\nHSL · "+Loc.Text(channels[channel])+"  "+
             string.Join(" · ",Enumerable.Range(0,3).Select(axis=>Loc.Text(axes[axis])+" "+Number(state.Hsl.Value(axis,channel))));
-        // 降噪与镜头逐行沿用编辑器里的名称；关着的开关写"停用"
         text += "\n" + string.Join("\n", new[] {
             Row("降噪", OnOff(state.Denoise.Enabled)),
             Row("亮度降噪", Number(state.Denoise.Luma)),

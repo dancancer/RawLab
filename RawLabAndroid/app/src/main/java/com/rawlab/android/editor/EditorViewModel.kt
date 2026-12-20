@@ -232,7 +232,6 @@ class EditorViewModel internal constructor(
     val selectedPointColorSwatch: StateFlow<Int> = selectedPointColorSwatchState.asStateFlow()
     val selectedSelectiveColorBand: StateFlow<Int> = selectedSelectiveColorBandState.asStateFlow()
 
-    // Internal test seams for androidTest and JVM unit tests.
     internal val lookQueue get() = lookHolder.queue
     internal val adjustmentPreparationQueue get() = adjustmentTransferHolder.preparationQueue
     internal val adjustmentOwnedFiles get() = adjustmentTransferHolder.ownedFiles

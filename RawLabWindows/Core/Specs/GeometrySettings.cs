@@ -4,7 +4,6 @@ namespace RawLab.Windows;
 
 public enum CropComponent { X, Y, Width, Height }
 
-// Coordinates refer to the oriented canvas after rotation, flipping and straightening.
 public sealed record GeometrySettings(double CropX = 0, double CropY = 0, double CropWidth = 1,
     double CropHeight = 1, int QuarterTurns = 0, bool FlipHorizontal = false,
     bool FlipVertical = false, double StraightenDegrees = 0,

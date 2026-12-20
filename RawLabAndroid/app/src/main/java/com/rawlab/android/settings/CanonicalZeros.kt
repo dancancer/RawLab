@@ -25,7 +25,6 @@ private fun ToneCurveSettings.canonicalZeros(): ToneCurveSettings = ToneCurveSet
     },
 )
 
-// Android 与 JVM JSON 对负零的编码不同；编辑、传输和持久化入口统一为正零。
 internal fun EditSettings.canonicalZeros(): EditSettings = copy(
     strength = strength.canonicalZero(), exposure = exposure.canonicalZero(),
     highlights = highlights.canonicalZero(), shadows = shadows.canonicalZero(), contrast = contrast.canonicalZero(),
