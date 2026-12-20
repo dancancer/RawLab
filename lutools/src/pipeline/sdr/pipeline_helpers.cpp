@@ -312,4 +312,4 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
     }
 }
 
-} // namespace sony2fuji
+}

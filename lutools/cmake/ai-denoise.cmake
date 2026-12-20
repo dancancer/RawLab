@@ -268,7 +268,6 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
                 LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
             )
         endif()
-        # #933 大图门禁的 AI 部分：缺超过 128 MP 的 RAW 或模型包时以 77 跳过；没有 Core ML/DirectML 硬件则失败。
         if(TARGET large_photo_gate_tests)
             rawlab_add_test(
                 NAME large_photo_ai

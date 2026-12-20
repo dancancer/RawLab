@@ -193,7 +193,7 @@ std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
     return key;
 }
 
-} // namespace
+}
 
 uint64_t Pipeline::rawDecodeCount() const noexcept {
     return rawCache_->rawDecodeCount;
@@ -290,7 +290,6 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     }
     if (options.x3fMode == X3fMode::Normal && !params.inputPath.empty() &&
         hasX3fSignature(params.inputPath)) {
-        // 正常 X3F 的保存 WB 已显影；用户调整在 display-linear RGB 上相对应用。
         options.useCameraWhiteBalance = true;
         options.useCustomWhiteBalance = false;
         options.useTemperatureWhiteBalance = false;
@@ -325,9 +324,7 @@ bool Pipeline::buildRawCacheWbKeys(
     }
     const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
     const std::string inputProfileKey = inputProfileCacheSuffix(state_->inputProfile);
-    // 预览锚点要与按拍摄白平衡渲染时的测光一致，后者带着当前 FBDD 档位与输入配置；切换后色温路径也会重新估计。
     outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey;
-    // 捕获锐化在测光之后运行：只进整幅解码的键，不进预览曝光锚点的键，两种变体共用一次锚点估计。
     const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey + (captureSharpening ? ":detail-v1" : "");
@@ -399,14 +396,11 @@ RenderStatus Pipeline::loadRawImage(
     }
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
-    // A full-quality cache can serve a proxy, but never the reverse. Non-WB
-    // sliders should not trigger another demosaic just because dragging began.
     const std::string exactKey = key + ":exact";
     const bool halfSize = interactive && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
-        // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
         rawCache_->resetDecodedRawCache();
         clearViewportRawCache();
         if (fieldCaches_) {
@@ -632,7 +626,6 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->previewCameraEv = rawCache_->baselineEv;
         }
     }
-    // 预览编辑期内保留合理上限内的解包 RAW，避免大师配方切牌重读磁盘；导出或超大文件仍及时释放。
     constexpr size_t kMosaicRetainBudget =
 #if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
         64u * 1024u * 1024u;
@@ -672,4 +665,4 @@ RenderStatus Pipeline::loadRawForWbProbe(const RenderParams& params) {
     return loadRawImage(params, unused, &space, &isLinear, false, false);
 }
 
-} // namespace sony2fuji
+}

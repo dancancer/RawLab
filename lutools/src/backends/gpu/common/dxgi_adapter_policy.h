@@ -10,7 +10,6 @@ struct IDXGIAdapter;
 
 namespace sony2fuji {
 
-// Matches DXGI_ADAPTER_FLAG_SOFTWARE without requiring <dxgi.h> in cross-platform tests.
 inline constexpr uint32_t kDxgiAdapterFlagSoftware = 2u;
 // Microsoft Basic Render Driver (WARP) PCI IDs. Some headless or paravirtual Windows VMs
 // enumerate this adapter with Flags == 0 (omitting DXGI_ADAPTER_FLAG_SOFTWARE) and still
@@ -41,7 +40,6 @@ constexpr bool isSoftwareDxgiAdapterDesc(const AdapterDesc& desc) noexcept {
 }
 
 #if defined(_WIN32)
-// 读取适配器描述和本地段 QueryVideoMemoryInfo（IDXGIAdapter3）；后者失败时 hasVideoMemoryInfo 为 false。
 D3D11AdapterMemory queryD3D11AdapterMemory(IDXGIAdapter* adapter) noexcept;
 #endif
 
@@ -50,4 +48,4 @@ static_assert(kDxgiAdapterFlagSoftware == static_cast<uint32_t>(DXGI_ADAPTER_FLA
               "kDxgiAdapterFlagSoftware must match DXGI_ADAPTER_FLAG_SOFTWARE");
 #endif
 
-} // namespace sony2fuji
+}

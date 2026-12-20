@@ -42,7 +42,6 @@ for package in sorted(metadata["packages"], key=lambda value: value["name"]):
     for path in sorted(paths):
         sections.append(f"\n{path.name}\n{path.read_text(encoding='utf-8', errors='replace')}\n")
 Path(args.output).write_text("".join(sections), encoding="utf-8")
-# 静态链接还包含 Rust 标准库；使用实际编译工具链的原始说明。
 sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True, encoding="utf-8").strip())
 rust_docs = sysroot / "share/doc/rust"
 copyright_file = rust_docs / "COPYRIGHT-library.html"

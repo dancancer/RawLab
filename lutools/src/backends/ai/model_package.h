@@ -22,16 +22,15 @@ enum class PackageProtocol : uint8_t { DualDnV1 = 1, UnifiedV2 = 2 };
 struct ModelPackage {
     PackageProtocol protocol = PackageProtocol::DualDnV1;
     std::string modelID, digest;
-    int tileSize = 0; // Legacy v1 (=640) or v2 rawTileSize (=320)
+    int tileSize = 0;
     int rawTileSize = 0, rawHalo = 128;
     int blindRGBTileSize = 0, blindRGBHalo = 64;
     int anselTileSize = 0, anselHalo = 0, anselBayerBin = 4, anselXTransBin = 6;
     int anselCoarseBayerSize = 0, anselCoarseXTransSize = 0;
     float anselSigmaScale = 1.0f;
-    std::array<std::string, 3> paths; // v1: RAW, ISP, RGB; v2: paths[0] = optional raw.onnx
-    std::array<std::string, 2> coreMLPaths; // v1: raw, rgb; v2: coreMLPaths[0] = optional raw.mlmodelc
+    std::array<std::string, 3> paths;
+    std::array<std::string, 2> coreMLPaths;
     std::string blindRGBPath, blindRGBCoreMLPath;
-    // v2 Ansel paths (per-platform optional: macOS has Core ML, Windows has ONNX, dev source has both)
     std::string anselCoarseBayerPath, anselCoarseXTransPath, anselFinePath;
     std::string anselCoarseBayerCoreMLPath, anselCoarseXTransCoreMLPath, anselFineCoreMLPath;
 
@@ -42,6 +41,5 @@ struct ModelPackage {
 std::string sha256File(const std::string& path);
 std::string sha256Bytes(const void* data, size_t size);
 ModelPackage loadModelPackage(const std::string& directory);
-// 进程级校验计数：每次对包内容做全量 SHA-256 验证（缓存未命中）时递增；供测试证明重复加载不重算。
 std::uint64_t modelPackageValidationCount();
-} // namespace sony2fuji::ai
+}

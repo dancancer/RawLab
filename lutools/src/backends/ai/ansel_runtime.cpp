@@ -30,7 +30,7 @@ void validateAnselInputs(const RAWBayerSource& source, const ModelPackage& packa
             throw std::invalid_argument("Invalid CFA black/white level for Ansel denoising");
     }
 }
-} // namespace
+}
 
 RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& package,
                               const NoiseParameters& noise, Backend backend, RuntimeReport& report,
@@ -76,7 +76,6 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
     std::vector<float> smoothTile(tilePixels);
     std::vector<float> sigmaTile(tilePixels);
 
-    // Precompute one-hot RGB planes for a CFA-aligned tile (origin is always a multiple of `period`).
     std::vector<float> oneHot(3 * tilePixels, 0.0f);
     for (int ty = 0; ty < tile; ++ty) {
         for (int tx = 0; tx < tile; ++tx) {
@@ -96,7 +95,6 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
         for (int posX : startsX) {
             const int originX = posX - halo;
 
-            // 1. Extract (tile+4)x(tile+4) phase-preserving reflected normalized mosaic
             for (int py = 0; py < padStride; ++py) {
                 const int sy = reflectPhaseIndex(originY + py - 2, H, period);
                 const size_t srcRow = size_t(sy) * size_t(W);
@@ -113,19 +111,16 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
                             size_t(tile) * sizeof(float));
             }
 
-            // 2. Separable 5x5 Gaussian (sigma=1.2) -> physical mosaic sigma plane
             gaussianSmooth5x5(paddedTile.data(), tile, smoothTile.data());
             for (size_t i = 0; i < tilePixels; ++i) {
                 const float s = std::max(smoothTile[i], 0.0f);
                 sigmaTile[i] = std::sqrt(std::max(noise.k * s + noise.b, 1e-10f)) * sigmaScale;
             }
 
-            // 3. Superpixel bin -> Coarse MSUNet on GPU
             float* coarseIn = coarseGraph.inputSlotData(0, 0);
             binMosaicAndSigma(mosaicTile.data(), sigmaTile.data(), source, tile, bin, coarseIn);
             const float* coarseOut = coarseGraph.runSlot(0);
 
-            // 4. Assemble 8-channel fine input: [mosaic(1), one_hot_RGB(3), sigma(1), upsampled_coarse_RGB(3)]
             float* fineIn = fineGraph.inputSlotData(0, 0);
             std::memcpy(fineIn, mosaicTile.data(), tilePixels * sizeof(float));
             std::memcpy(fineIn + tilePixels, oneHot.data(), 3 * tilePixels * sizeof(float));
@@ -142,7 +137,6 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
                 }
             }
 
-            // 5. Fine MSUNet on GPU + analytical 1D overlap accumulation
             const float* fineOut = fineGraph.runSlot(0);
             const int tyStart = std::max(0, -originY);
             const int tyEnd = std::min(tile, H - originY);
@@ -180,7 +174,7 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
     });
 
     report.seconds = std::chrono::duration<double>(Clock::now() - start).count();
-    return RAWBayerOverride{W, H, std::move(out), {}, /*protectSensorHighlights=*/true, 1.0f};
+    return RAWBayerOverride{W, H, std::move(out), {}, true, 1.0f};
 }
 
-} // namespace sony2fuji::ai
+}

@@ -67,7 +67,6 @@ float decodeSRGB(float x) {
 }
 
 RGB toneSDR(RGB p, const HDRRenderOptions& o) {
-    // 默认和仅 WB/曝光时不做 gamma 往返，保留底图的 float identity。
     if (o.contrast == 0 && o.highlights == 0 && o.shadows == 0 && o.saturation == 0) return p;
     p = {encodeSRGB(p.r), encodeSRGB(p.g), encodeSRGB(p.b)};
     const float y = luminance(p);
@@ -168,8 +167,6 @@ RGB hdrHsl(const RGB& pixel, const HslOptions& settings) {
     return {channel(direction.r), channel(direction.g), channel(direction.b)};
 }
 
-// contentMax 非空且本趟确实全量改写了像素时，回填写出像素的亮度峰值，供调用方融合掉后续独立的
-// headroom 全图扫描；返回值表示该趟是否执行（全部滑杆关闭时提前返回，未覆盖像素）。
 bool editRange(const ImageData* source, ImageData& image, const HDRRenderOptions& o, bool hdr, float* contentMax = nullptr) {
     const RGB gain = hdrRelativeWhiteBalance(o.temperature, o.tint);
     const float exposure = std::exp2(o.exposureEV);
@@ -329,7 +326,7 @@ void resize(ImageData& image, uint32_t longEdge) {
     image = hdr::resample(image, static_cast<uint32_t>(size.first), static_cast<uint32_t>(size.second));
 }
 
-} // namespace
+}
 
 namespace {
 
@@ -401,7 +398,6 @@ void finishSinglePlaneTail(ImageData& plane, const HDRRenderOptions& o, bool hdr
     }
     float editedHeadroom = 1.0f;
     if (inertLater && ran) {
-        // edit 已逐像素验证非有限并采集峰值；几何恒等保证这些像素就是最终像素。
         editedHeadroom = std::max(1.0f, contentMax);
     } else {
         std::atomic<float> peak{1.0f};
@@ -506,13 +502,10 @@ HDRImagePair renderHDRPairOwned(HDRImagePair source, const HDRRenderOptions& o) 
     result.outputNativeWidth = nativeSize.first;
     result.outputNativeHeight = nativeSize.second;
     if (result.sdr.pixels.empty() && result.derivedSdr) {
-        // Must derive SDR before edit(result.hdr) mutates the source HDR plane in place.
         result.sdr = materializeCameraSdr(result.hdr);
         result.derivedSdr = false;
         checkProcessingCancellation();
     }
-    // 尾段不改变像素值（几何恒等、resize 空操作、无细节/效果）时，headroom 由 edit 单趟顺带采集，
-    // 省掉循环后对双平面的独立全图扫描；任一尾段活跃则回退原逐像素扫描，语义逐位不变。
     const uint32_t canvasEdge = uint32_t(std::max(result.hdr.width, result.hdr.height));
     const bool inertLater = !o.geometry.active() && !o.hasDetail() && !o.hasPhotoEffects() &&
         o.outputSharpening == OutputSharpening::Off &&
@@ -529,7 +522,7 @@ HDRImagePair renderHDRPairOwned(HDRImagePair source, const HDRRenderOptions& o) 
     return result;
 }
 
-} // namespace
+}
 
 ImageData renderHDRPlane(const HDRImagePair& source, const HDRRenderOptions& o, bool hdr,
                          GpuMode gpuMode, float* outContentPeak, bool* outRan, bool* outInertLater) {
@@ -680,7 +673,6 @@ ImageData extractHDRSubRect(const ImageData& src, uint32_t fullWidth, uint32_t f
         return out;
     }
 
-    // Scaled proxy input: sample the exact [rect.x0..rect.x1) x [rect.y0..rect.y1) bounds bilinearly at proxy density.
     const double sxRatio = double(src.width) / double(fullWidth);
     const double syRatio = double(src.height) / double(fullHeight);
     const int targetW = std::max(1, std::min(rect.width(), int(std::lround(rect.width() * sxRatio))));
@@ -801,7 +793,7 @@ void finishEffectsROI(ImageData& image, const HDRRenderOptions& options,
     }
 }
 
-} // namespace
+}
 
 ImageData extractHDRPlaneForROI(const ImageData& src, uint32_t fullWidth, uint32_t fullHeight,
     const RoiSubRect& rect, uint32_t offsetX, uint32_t offsetY, bool isPreCropped) {
@@ -993,7 +985,6 @@ ImageData renderHDRHslProbe(ImageData image, const HDRRenderOptions& options) {
 }
 
 HslColor analyzeHDRColor(const RGB& pixel) {
-    // Normalize for hue analysis so the eight hue ranges do not depend on exposure.
     const float scale = std::max({std::abs(pixel.r), std::abs(pixel.g), std::abs(pixel.b)});
     if (scale == 0 || !finite(pixel)) return {};
     const RGB normalized(pixel.r / scale, pixel.g / scale, pixel.b / scale);
@@ -1069,4 +1060,4 @@ RGB sampleHDRResize(int x, int y, int width, int height, int outputWidth, int ou
     return hdr::sampleResample(x, y, width, height, outputWidth, outputHeight, read);
 }
 
-} // namespace sony2fuji
+}

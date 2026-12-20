@@ -1,7 +1,3 @@
-// Standalone C++17 prototype proving the decoupled 8-layer lutools DAG
-// (`base -> platform -> codecs -> domain -> backends -> pipeline -> ffi`)
-// plus the independent `analog` plugin boundary (`base` + `backends::gpu::common`).
-
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -10,9 +6,6 @@
 #include <iostream>
 #include <vector>
 
-// ============================================================================
-// Layer 1: base (STL / OS thread primitives only; zero GPU/codec SDK headers)
-// ============================================================================
 namespace rawlab::base {
 
 struct RgbPixel {
@@ -32,7 +25,7 @@ struct PixelView {
 };
 
 struct SimulatedVramConfig {
-    uint64_t overrideBytes = 0;  // 0 disables simulated cap
+    uint64_t overrideBytes = 0;
 };
 
 struct GpuMemoryBudget {
@@ -96,11 +89,8 @@ inline ImageStats computeImageStatsCPU(const PixelView& view, bool includeClippi
     return stats;
 }
 
-}  // namespace rawlab::base
+}
 
-// ============================================================================
-// Layer 2: platform (depends only on Layer 1: base)
-// ============================================================================
 namespace rawlab::platform {
 
 struct HostBudgetDecision {
@@ -114,11 +104,8 @@ inline HostBudgetDecision admitHostMemory(uint64_t requestedBytes, uint64_t phys
     return HostBudgetDecision{requestedBytes <= cap, requestedBytes, cap};
 }
 
-}  // namespace rawlab::platform
+}
 
-// ============================================================================
-// Layer 3: codecs (depends only on base + platform)
-// ============================================================================
 namespace rawlab::codecs {
 
 struct DecodedFrame {
@@ -142,18 +129,15 @@ struct DecodedFrame {
     }
 };
 
-}  // namespace rawlab::codecs
+}
 
-// ============================================================================
-// Layer 4: domain::gpu_plan (depends on base/platform/codecs; zero GPU SDK)
-// ============================================================================
 namespace rawlab::domain::gpu_plan {
 
 enum class GpuExecutionTier : uint8_t {
-    Resident = 0,         // T0
-    PartialResident = 1,  // T1
-    Banded = 2,           // T2
-    Unsupported = 3       // T3
+    Resident = 0,
+    PartialResident = 1,
+    Banded = 2,
+    Unsupported = 3
 };
 
 struct StageFootprint {
@@ -197,11 +181,8 @@ inline GpuExecutionReport planGpuExecution(
     return report;
 }
 
-}  // namespace rawlab::domain::gpu_plan
+}
 
-// ============================================================================
-// Layer 5: backends::gpu::common (depends on base + domain; no codecs/pipeline)
-// ============================================================================
 namespace rawlab::backends::gpu::common {
 
 inline constexpr uint32_t maxMetalTex2DDim(bool isAppleSilicon) noexcept {
@@ -232,11 +213,8 @@ private:
     uint64_t liveBytes_ = 0;
 };
 
-}  // namespace rawlab::backends::gpu::common
+}
 
-// ============================================================================
-// Independent Plugin: analog (ONLY include/ + base + backends::gpu::common)
-// ============================================================================
 namespace rawlab::analog {
 
 struct AnalogRenderContext {
@@ -257,11 +235,8 @@ public:
     }
 };
 
-}  // namespace rawlab::analog
+}
 
-// ============================================================================
-// Layer 6: pipeline (aggregates domain + backends + analog::AnalogEngineEntry)
-// ============================================================================
 namespace rawlab::pipeline {
 
 struct GpuCapabilities {
@@ -299,11 +274,8 @@ public:
     }
 };
 
-}  // namespace rawlab::pipeline
+}
 
-// ============================================================================
-// Layer 7: ffi (depends on base + pipeline; ZERO direct backends::gpu includes)
-// ============================================================================
 namespace rawlab::ffi {
 
 inline base::ImageStats analyzeBufferStats(const base::PixelView& view, bool includeClipping) {
@@ -328,12 +300,11 @@ inline pipeline::GpuCapabilities queryGpuCapabilities(bool appleSilicon) noexcep
     return pipeline::PipelineSession::queryCapabilities(appleSilicon);
 }
 
-}  // namespace rawlab::ffi
+}
 
 int main() {
     using namespace rawlab;
 
-    // 1. Codec allocation through platform memory budget
     codecs::DecodedFrame frame;
     const bool decoded = frame.allocate(512u, 512u, 16ull << 30);
     assert(decoded);
@@ -343,7 +314,6 @@ int main() {
             : (i == 1 ? base::RgbPixel{1.0f, 1.0f, 1.0f} : base::RgbPixel{0.18f, 0.18f, 0.18f});
     }
 
-    // 2. Sink 1: CPU image stats via base without clipping allocation
     const auto noClipStats = ffi::analyzeBufferStats(frame.view(), false);
     assert(noClipStats.clippingMask.empty());
     assert(noClipStats.clippingMask.capacity() == 0);
@@ -354,17 +324,14 @@ int main() {
     assert(withClipStats.clippingMask.size() == frame.pixels.size());
     assert(withClipStats.lumaHistogram == noClipStats.lumaHistogram);
 
-    // 3. T0 Resident execution under normal VRAM budget (with Analog plugin boundary)
     const auto t0Report = ffi::renderSession(frame, 8ull << 30, 0u, true);
     assert(t0Report.planned);
     assert(t0Report.actualTier == domain::gpu_plan::GpuExecutionTier::Resident);
 
-    // 4. Simulated VRAM cap forces deterministic T2 Banded step-down
     const auto t2Report = ffi::renderSession(frame, 8ull << 30, 4ull << 20, true);
     assert(t2Report.planned);
     assert(t2Report.actualTier == domain::gpu_plan::GpuExecutionTier::Banded);
 
-    // 5. FFI capability query routes via pipeline facade, never backends directly
     const auto caps = ffi::queryGpuCapabilities(true);
     assert(caps.gpuCompiled && caps.maxTex2DDim == 16384u);
 

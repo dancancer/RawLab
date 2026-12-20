@@ -62,7 +62,6 @@ Tensor sceneRGBCorrection(const ImageData& source, float gain, const PredictTile
             float encodedPeak = 0;
             for (int c = 0; c < 3; ++c)
                 encodedPeak = std::max({encodedPeak,tile.values[c*tilePlane+i],predicted.values[c*tilePlane+i]});
-            // 三通道共用保护权重，避免单独裁切通道造成偏色；保留原片的 HDR 和负值。
             const float weight = smooth(minimum/.005f)*smooth((1-maximum)/.15f)*smooth((.99f-encodedPeak)/.05f);
             if (weight == 0) continue;
             for (int c = 0; c < 3; ++c) {
@@ -97,4 +96,4 @@ void applySceneRGBCorrection(ImageData& image, const Tensor& correction, ColorSp
         }
     });
 }
-} // namespace sony2fuji::ai
+}

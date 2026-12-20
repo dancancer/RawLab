@@ -31,7 +31,7 @@ double darkVeil(int width, int height, const GeometryPixelReader& read) {
     return *percentile;
 }
 
-} // namespace
+}
 
 bool HDRDetailOptions::valid() const {
     return sharpening >= 0 && sharpening <= 2 && clarity >= -1 && clarity <= 1 &&
@@ -301,7 +301,7 @@ void renderHDROutputSharpeningRange(OutputSharpening level, int width, int heigh
     }
 }
 
-} // namespace
+}
 
 void renderHDRDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output) {
     renderHDRDetail(plan, input, output, hdr::currentHdrGpuMode());
@@ -351,4 +351,4 @@ void renderHDROutputSharpeningBand(OutputSharpening level, int width, int height
         output, outputTop, outputRows);
 }
 
-} // namespace sony2fuji
+}

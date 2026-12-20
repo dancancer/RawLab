@@ -488,7 +488,6 @@ public:
         p.outBaseX = uint32_t(dstOffsetX);
         p.outBaseY = uint32_t(dstOffsetY);
         p.extra = static_cast<uint32_t>(patchBaseFloats);
-        // Note: eawExtractPatch reads u3.w directly (does not chunk); copyW*copyH <= 4096.
         runShaderGroups(D3D11EawExtractPatch, p, (uint32_t(copyW) * uint32_t(copyH) + 127u) / 128u,
                         &detail, &patchOut);
     }
@@ -550,7 +549,7 @@ public:
                          &normIn, &varIn, &centerOut, nullptr);
     }
 };
-} // namespace
+}
 std::unique_ptr<FilterDevice> createD3D11FilterDevice(void* nativeDevice, void* nativeContext) {
     auto device = std::make_unique<Device>();
     device->initialize(nativeDevice, nativeContext);
@@ -561,4 +560,4 @@ std::unique_ptr<EawDevice> createD3D11EawDevice(void* nativeDevice, void* native
     device->initialize(nativeDevice, nativeContext);
     return device;
 }
-} // namespace sony2fuji
+}

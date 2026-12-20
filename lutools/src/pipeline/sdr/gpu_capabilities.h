@@ -17,4 +17,4 @@ struct PhotoGpuSurfaceCaps {
 PhotoGpuSurfaceCaps queryPhotoGpuSurfaceCaps() noexcept;
 bool computeImageStatsGpuMetal(const PixelBufferView& buffer, ImageStats& output, bool includeClipping = true);
 
-} // namespace sony2fuji
+}

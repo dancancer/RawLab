@@ -284,4 +284,4 @@ bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noex
 #endif
 }
 
-} // namespace sony2fuji
+}

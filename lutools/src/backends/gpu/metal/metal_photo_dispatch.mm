@@ -41,14 +41,12 @@ struct BandRunConfig {
 };
 
 std::pair<uint32_t, uint32_t> bandRowRange(uint32_t row, uint32_t rows, uint32_t src, uint32_t dst, uint32_t padding) {
-    // 双线性 kernel 即使权重为零也会读取下一行，同尺寸也必须包含它。
     if (src == dst) {
         return {row > padding ? row - padding : 0, std::min(src, row + rows + padding + 1)};
     }
     const float scale = dst == 1 ? 0.f : float(src - 1) / float(dst - 1);
     const uint32_t first = uint32_t(float(row) * scale);
     const uint32_t last = uint32_t(float(row + rows - 1) * scale);
-    // 多留一行覆盖 CPU 与 GPU 的坐标舍入边界，卷积另加自己的 halo。
     return {first > padding + 1 ? first - padding - 1 : 0, std::min(src, last + padding + 3)};
 }
 
@@ -126,7 +124,6 @@ bool prepareBandRunConfig(
     }
     cfg.bandBudget = bandBudget;
 #endif
-    // 复用少量固定上限缓冲区，避免桌面 100 MP+ 图片按 1 GiB/缓冲分配最多 6 GiB 驻留内存。
     id<MTLDevice> dev = state.context->device;
     cfg.uploaded = makeBuffer(dev, std::min(cfg.bandBudget, size_t(cfg.srcHeight) * cfg.srcRowBytes));
     cfg.a = makeBuffer(dev, std::min(cfg.bandBudget, size_t(cfg.workHeight) * cfg.workRowBytes));
@@ -618,7 +615,6 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
     const uint32_t bandOutW = state.doGeom ? state.inputWidth : state.targetWidth;
     const uint32_t bandOutH = state.doGeom ? state.inputHeight : state.targetHeight;
     ImageData result;
-    // 前段分带或 Analog 已在 work 中完成前段与外观；后续阶段从 work 继续。
     const bool preLookDone = state.analogActive || state.hasPreLookLinearStages;
     if (!state.needDehazeAnalysis && renderParams.chromaDenoise == 0 &&
         !state.needClarityAnalysis && !state.needFilmOpticsBuild && !preLookDone) {
@@ -671,7 +667,7 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
     return true;
 }
 
-} // namespace
+}
 
 bool runBands(
     PhotoRenderState& state,
@@ -692,8 +688,6 @@ bool runBands(
     std::vector<RGB> previousRows;
     uint32_t previousFirst = 0, previousEnd = 0;
     for (uint32_t row = 0; row < cfg.dstHeight;) {
-        // 每带在 waitUntilCompleted 后已同步写回 destination，带顶是安全边界：取消时后续带不再写入，
-        // ProcessingCancelled 由 renderPhotoMetal 外层重抛（不吞成 false），调用方丢弃整个输出。
         checkProcessingCancellation();
         @autoreleasepool {
             if (!executeSingleBand(state, cfg, source, destination, previousRows, previousFirst, previousEnd, row)) {
@@ -746,6 +740,6 @@ bool renderPhotoMetalImpl(
     return executeBandedRender(state, output);
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

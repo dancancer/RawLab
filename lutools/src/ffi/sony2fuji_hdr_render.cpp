@@ -62,7 +62,7 @@ void prepareRoiMetadataOut(
     }
     clearOutput(outRoi);
 }
-} // namespace
+}
 
 extern "C" {
 sony2fuji_status sony2fuji_hdr_estimate_auto_exposure(
@@ -738,4 +738,4 @@ sony2fuji_status sony2fuji_hdr_create_hsl_probe_committed(
         *outProbe = makeHDRHslProbe(std::move(probe), sourceRevision, requestRevision, options.intent == HDRQuality::Preview);
     });
 }
-} // extern "C"
+}

@@ -413,4 +413,4 @@ std::vector<float> OnnxGraph::run(const std::vector<std::vector<float>>& inputs)
     const float* outPtr = runSlot(0, ptrs);
     return {outPtr, outPtr + impl_->outputCount};
 }
-} // namespace sony2fuji::ai
+}

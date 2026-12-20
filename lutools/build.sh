@@ -1,15 +1,11 @@
 #!/bin/bash
 
-# Sony2Fuji 构建脚本
-# 支持: Linux, macOS, iOS
-
 set -e
 
-# 颜色输出
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 print_header() {
     echo -e "${GREEN}========================================${NC}"
@@ -25,7 +21,6 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# 检查依赖
 check_dependencies() {
     print_info "检查依赖..."
 
@@ -52,7 +47,6 @@ check_dependencies() {
     print_info "依赖检查通过"
 }
 
-# 构建桌面版本
 build_desktop() {
     print_header "构建桌面版本"
 
@@ -75,7 +69,6 @@ build_desktop() {
     print_info "共享库: $BUILD_DIR/libsony2fuji.so (或 .dylib)"
 }
 
-# 构建 iOS
 build_ios() {
     print_header "构建 iOS Framework"
 
@@ -87,7 +80,6 @@ build_ios() {
     bash platform/ios/build-framework.sh
 }
 
-# 清理
 clean() {
     print_header "清理构建文件"
 
@@ -96,7 +88,6 @@ clean() {
     print_info "清理完成"
 }
 
-# 运行测试
 run_tests() {
     print_header "运行测试"
 
@@ -113,7 +104,6 @@ run_tests() {
     ctest --test-dir build --output-on-failure
 }
 
-# 显示帮助
 show_help() {
     echo "Sony2Fuji 构建脚本"
     echo ""
@@ -133,7 +123,6 @@ show_help() {
     echo "  $0 all          # 构建所有平台"
 }
 
-# 主函数
 main() {
     cd "$(dirname "$0")"
 

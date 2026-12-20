@@ -90,7 +90,6 @@ bool encodeChromaGuidedStrips(
     uint32_t isCoarse
 ) {
     MetalContext& context = *state.context;
-    // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，会越过缓冲末尾读写。
     return chroma_gpu::forEachGuidedStrip(guidedBufBytes, gW, gH, radius,
         [&](const chroma_gpu::GuidedStrip& strip) -> bool {
             const uint32_t tRows = strip.outRows;
@@ -248,7 +247,7 @@ bool encodeResidentPostSpotHealCalibration(PhotoRenderState& state) {
     return true;
 }
 
-} // namespace
+}
 
 bool dispatchPhotoKernel(
     id<MTLComputeCommandEncoder> encoder,
@@ -357,7 +356,6 @@ bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
                 "Failed to encode Metal matrix/exposure pass");
         }
     } else {
-        // [2] Linear working sRGB + exposure/WB only (Calibration & BasicToneV3 wait until after SpotHeal [3]).
         PhotoParams stage2Params = state.workParams;
         stage2Params.basicToneActive = 0u;
         const ColorScienceGpuParams zeroCs{};
@@ -407,7 +405,7 @@ bool encodeResidentPreLookAndLook(PhotoRenderState& state) {
             (__bridge void*)state.current, (__bridge void*)state.next,
             static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight),
             state.diagSrcW, state.diagSrcH, renderParams.roiMap,
-            renderParams.analog, renderParams.displayInput, state.analogPurpose, /*seed=*/0u);
+            renderParams.analog, renderParams.displayInput, state.analogPurpose, 0u);
         if (!mapAnalogGpuError(state, st, "Metal RawLab Analog film emulation failed")) return false;
         std::swap(state.current, state.next);
         if (!ensureResidentEncoder(state)) return false;
@@ -605,8 +603,6 @@ bool encodeResidentPostEffectsAndResize(PhotoRenderState& state, __strong id<MTL
 bool runBandedAnalogPath(PhotoRenderState& state, ImageData& work) {
     MetalContext& context = *state.context;
     const RenderParams& renderParams = state.renderParams;
-    // Scheme A physical order on Metal GPU (banded fallback):
-    //   Matrix/Exposure/WB/Calibration/BasicToneV3 -> Hook 1 Diffusion -> Defringe -> Hook 2 Film (or BaseLook).
     if (!runBands(state, state.inputSpan, work, state.earlyResize, kStageMatrixBasic)) return false;
     id<MTLBuffer> analogLinear = makeBuffer(context.device, state.workBytes);
     if (!analogLinear) {
@@ -640,7 +636,7 @@ bool runBandedAnalogPath(PhotoRenderState& state, ImageData& work) {
             (__bridge void*)context.device, (__bridge void*)context.queue,
             (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
             work.width, work.height, state.diagSrcW, state.diagSrcH, renderParams.roiMap,
-            renderParams.analog, renderParams.displayInput, state.analogPurpose, /*seed=*/0u);
+            renderParams.analog, renderParams.displayInput, state.analogPurpose, 0u);
         if (!mapAnalogGpuError(state, st, "Metal RawLab Analog film emulation failed")) return false;
         std::memcpy(work.pixels.data(), analogDisplay.contents, state.workBytes);
         analogDisplay = nil;
@@ -658,7 +654,6 @@ bool runBandedAnalogPath(PhotoRenderState& state, ImageData& work) {
 
 bool runBandedChromaStage(PhotoRenderState& state, ImageData& work) {
     if (state.renderParams.chromaDenoise == 0) return true;
-    // 全图噪声模型只估计一次，不能让分带改变颜色降噪的统计或边界。
     lastGpuFilterOutcome() = {};
     const bool allowUnboundedChroma =
         usesSceneGamutCompression(state.renderParams.processingVersion) ||
@@ -683,6 +678,6 @@ bool runBandedChromaStage(PhotoRenderState& state, ImageData& work) {
     return false;
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

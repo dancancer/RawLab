@@ -741,10 +741,10 @@ bool renderPhotoMetalImpl(
     MetalPhotoSession* session = nullptr, uint64_t sourceRevision = 0,
     GpuExecutionReport* reportOut = nullptr);
 
-} // namespace sony2fuji::metal_photo
+}
 
 namespace sony2fuji {
 struct MetalPhotoRenderer::Impl : metal_photo::MetalPhotoSession {};
-} // namespace sony2fuji
+}
 
-#endif // __APPLE__
+#endif

@@ -39,7 +39,6 @@ struct Binding final : FilterContext {
         }
     }
     ~Binding() override {
-        // 先在 GLES 上下文仍绑定时裁剪超额空闲缓冲，再解绑并恢复调用方上下文。
         if (onUnbind) onUnbind(unbindArg);
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (previousApi != EGL_NONE) eglBindAPI(previousApi);
@@ -637,7 +636,7 @@ public:
                           &normIn, &varIn, &centerOut, nullptr);
     }
 };
-} // namespace
+}
 std::unique_ptr<FilterDevice> createGlesFilterDevice(
     void* nativeDisplay, void* nativeContext, void* nativeSurface) {
     auto device = std::make_unique<Device>();
@@ -656,4 +655,4 @@ std::unique_ptr<EawDevice> createGlesEawDevice(
         nativeSurface ? static_cast<EGLSurface>(nativeSurface) : EGL_NO_SURFACE);
     return device;
 }
-} // namespace sony2fuji
+}

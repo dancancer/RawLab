@@ -33,7 +33,6 @@ RenderStatus Pipeline::x3fDefaultMode(const char* inputPath, X3fMode& outMode) {
             outMode = X3fMode::Legacy;
             return RenderStatus::Ok;
         }
-        // 机型判断只读元数据，即使检查后文件被替换也不能触发像素解包。
         RAWProcessor processor;
         const auto loaded = processor.inspectFile(inputPath);
         if (loaded != ErrorCode::Success) return mapErrorCode(loaded);
@@ -80,4 +79,4 @@ const std::string& Pipeline::x3fError() const noexcept {
     return fieldCaches_->x3fError;
 }
 
-} // namespace sony2fuji
+}

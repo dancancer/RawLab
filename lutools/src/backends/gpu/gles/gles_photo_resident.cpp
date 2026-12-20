@@ -237,7 +237,7 @@ bool runResidentPreLookPostStages(GlesPhotoContext& context, PhotoRenderSetup& s
             const auto st = runAnalogFilmGles(
                 linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH),
                 setup.diagSrcW, setup.diagSrcH, params.roiMap, params.analog, params.displayInput,
-                analogPurpose, /*seed=*/0u);
+                analogPurpose, 0u);
             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed", outcome)) return false;
             dst = nextPingPongSlot(cur);
             context.copyAnalogTextureToSsbo(displayTex.id, dst, curW, curH);
@@ -290,7 +290,6 @@ bool runResidentPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& set
                                 uint64_t dehazeKey, bool syncHostAtmo, uint32_t analogPurpose,
                                 int& cur, uint32_t& curW, uint32_t& curH, GpuRenderOutcome& outcome) {
     const auto& params = setup.params;
-    // [2] Matrix * exposureWB only (Calibration & BasicToneV3 deferred past SpotHeal [3]).
     ColorScienceGpuParams csZero = setup.csUbo;
     csZero.csFlags[0] = 0u;
     glUseProgram(context.program);
@@ -378,7 +377,7 @@ bool runResidentAnalogPipeline(GlesPhotoContext& context, const PhotoRenderSetup
             checkProcessingCancellation();
             const auto st = runAnalogFilmGles(
                 linearTex.id, displayTex.id, setup.pw, setup.ph, setup.diagSrcW, setup.diagSrcH,
-                params.roiMap, params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+                params.roiMap, params.analog, params.displayInput, analogPurpose, 0u);
             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed", outcome)) return false;
             dst = nextPingPongSlot(cur);
             context.copyAnalogTextureToSsbo(displayTex.id, dst, upw, uph);
@@ -628,7 +627,7 @@ bool runResidentOutputReadback(GlesPhotoContext& context, const PhotoRenderSetup
     return true;
 }
 
-} // namespace
+}
 
 bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                              ImageData& output, GpuRenderOutcome& outcome,
@@ -666,4 +665,4 @@ bool executeResidentPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
     return true;
 }
 
-} // namespace sony2fuji::gles_photo_detail
+}

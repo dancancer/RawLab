@@ -43,7 +43,7 @@ std::string trimAsciiWhitespace(const std::string& s) {
     return s.substr(start, end - start);
 }
 
-} // namespace
+}
 
 bool parseBshSampleArg(
     const std::string& rawArg,
@@ -235,4 +235,4 @@ std::string bshDiagnosisToJsonString(
     return doc.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
-} // namespace sony2fuji
+}

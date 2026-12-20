@@ -34,4 +34,4 @@ std::string bshDiagnosisToJsonString(
     const std::vector<BshSampleEntry>& samples
 );
 
-} // namespace sony2fuji
+}

@@ -1,4 +1,3 @@
-# Keep the released 0.22.2 ABI while backporting narrowly scoped fixes.
 if(NOT DEFINED LIBRAW_SOURCE_DIR)
     message(FATAL_ERROR "LIBRAW_SOURCE_DIR is required")
 endif()
@@ -57,7 +56,6 @@ if(NOT sony_crop_source MATCHES "RAWLAB_LEGACY_SONY_CROP")
 
   /* Early reject for damaged images again (after dng fields processing) */
 ]=])
-    # 在 LibRaw 生成或校正 inset crop 之前保留原路径。可更新已打过 #201 补丁的源码。
     replace_libraw(src/metadata/identify.cpp [=[
   if (!dng_version && makeIs(LIBRAW_CAMERAMAKER_Sony))
   {
@@ -71,7 +69,6 @@ if(NOT sony_crop_source MATCHES "RAWLAB_LEGACY_SONY_CROP")
 ]=])
 endif()
 
-# 只替换 Nikon HE 像素解码，保留 LibRaw 的元数据、白平衡与显影流程。
 set(nikon_he_source "${CMAKE_CURRENT_LIST_DIR}/../third_party/nikon_he")
 file(MAKE_DIRECTORY "${LIBRAW_SOURCE_DIR}/src/decoders/rawlab_nikon_he")
 foreach(name codec.h internal.h parser.cpp entropy.cpp dwt.cpp output.cpp libraw_adapter.inc README.md LICENSE.LGPL-2.1)
@@ -140,7 +137,6 @@ replace_libraw(libraw/libraw_datastream.h [=[
 #endif
 ]=])
 
-# JPEG XL 没有备用解码器，SDK 失败必须中止，不能回落到占位器或使用半解码数据。
 file(READ "${LIBRAW_SOURCE_DIR}/src/decoders/unpack.cpp" unpack_source)
 string(FIND "${unpack_source}" "if (dng_result == LIBRAW_UNSUFFICIENT_MEMORY)" has_memory_mapping)
 if(has_memory_mapping EQUAL -1)
@@ -148,7 +144,6 @@ if(has_memory_mapping EQUAL -1)
         "      try_dngsdk();"
         "      const int dng_result = try_dngsdk();\n      if (load_raw == &LibRaw::jxl_dng_load_raw_placeholder && dng_result != LIBRAW_SUCCESS)\n        throw LIBRAW_EXCEPTION_DECODE_RAW;")
 
-    # 兼容已打过旧补丁的源码缓存，并保留 SDK 返回的内存不足类别。
     replace_libraw(src/decoders/unpack.cpp
         "      if (load_raw == &LibRaw::jxl_dng_load_raw_placeholder && dng_result != LIBRAW_SUCCESS)\n        throw LIBRAW_EXCEPTION_DECODE_RAW;"
         "      if (load_raw == &LibRaw::jxl_dng_load_raw_placeholder && dng_result != LIBRAW_SUCCESS)\n      {\n        if (dng_result == LIBRAW_UNSUFFICIENT_MEMORY)\n          throw LIBRAW_EXCEPTION_ALLOC;\n        throw LIBRAW_EXCEPTION_DECODE_RAW;\n      }")
@@ -201,7 +196,6 @@ replace_libraw(src/metadata/tiff.cpp
 # PowerShot V1 subversion 65 and R6 III subversion 66 use the existing v12 offsets.
 # Layout and Adobe-derived matrix: https://github.com/LibRaw/LibRaw/issues/821
 # This is a sample-verified local fix, not a claim of upstream camera support.
-# 兼容已缓存的 R6 III 补丁；V1 与 R6 III 共享 V12 布局。
 file(READ "${LIBRAW_SOURCE_DIR}/src/metadata/canon.cpp" canon_source)
 string(FIND "${canon_source}" "if (len == 3778 && imCanon.ColorDataSubVer == 66)" old_canon_layout)
 if(NOT old_canon_layout EQUAL -1)
@@ -240,7 +234,6 @@ replace_libraw(src/tables/cameralist.cpp
     "\"Hasselblad X2D 100C\","
     "\"Hasselblad X2D 100C\",\n    \"Hasselblad X2D II 100C\",")
 
-# Export host parallel hook and concurrency cap for CpuExecutor unification + mobile fallbacks.
 replace_libraw(libraw/libraw.h
     "  DllDef int libraw_versionNumber(void);"
     "  DllDef int libraw_versionNumber(void);\n  DllDef void rawlab_libraw_set_parallel_for(void (*callback)(void *context, int count, void (*task)(void *context, int index)));\n  DllDef void rawlab_libraw_set_max_threads(int max_threads);")
@@ -248,9 +241,6 @@ replace_libraw(src/libraw_c_api.cpp
     "#include \"libraw/libraw.h\"\n\n#ifdef __cplusplus"
     "#include \"libraw/libraw.h\"\n#define RAWLAB_LIBRAW_PARALLEL_IMPL\n#include \"demosaic/rawlab_libraw_parallel.inc\"\n\n#ifdef __cplusplus")
 
-# X-Trans tiles read overlapping halos but write their results into image.
-# Snapshot all source reads so adjacent workers cannot consume developed pixels,
-# and dispatch via rawlab_libraw_parallel_for_each for both OpenMP and OPENMP=OFF builds.
 set(xtrans src/demosaic/xtrans_demosaic.cpp)
 file(READ "${LIBRAW_SOURCE_DIR}/${xtrans}" xtrans_src)
 string(FIND "${xtrans_src}" "rawlab_libraw_parallel.inc" xtrans_has_inc)
@@ -417,8 +407,6 @@ replace_libraw(${xtrans}
     "ushort(*pix)[4] = image + row * width + col;"
     "const ushort(*pix)[4] = source_pixels + row * width + col;")
 
-# AHD demosaic: snapshot immutable source_pixels to avoid 2-px halo read-after-write race,
-# initialize tls->ahd_data via cielab(0, 0) before parallel section, and dispatch via shared pool.
 set(ahd src/demosaic/ahd_demosaic.cpp)
 replace_libraw(${ahd}
     "#include \"../../internal/dcraw_defs.h\""
@@ -621,7 +609,6 @@ void LibRaw::ahd_interpolate()
 }
 ]=])
 
-# DHT demosaic: parallelize all row-independent loops on OPENMP=OFF as well as OpenMP.
 set(dht src/demosaic/dht_demosaic.cpp)
 replace_libraw(${dht}
     "#include \"../../internal/dmp_include.h\""
@@ -919,8 +906,6 @@ void DHT::copy_to_image()
 }
 ]=])
 
-# DCB demosaic and FBDD denoising: snapshot read buffers where in-place neighbor reads/writes exist
-# and parallelize row loops across rawlab_libraw_parallel_for_each.
 set(dcb src/demosaic/dcb_demosaic.cpp)
 replace_libraw(${dcb}
     "#include \"../../internal/dcraw_defs.h\""
@@ -1625,7 +1610,6 @@ void LibRaw::fbdd_green()
 }
 ]=])
 
-# Postprocessing: parallelize purely pointwise blend_highlights rows across mobile/desktop.
 set(postaux src/postprocessing/postprocessing_aux.cpp)
 replace_libraw(${postaux}
     "#include \"../../internal/dcraw_defs.h\""
@@ -1728,9 +1712,6 @@ void LibRaw::blend_highlights()
 }
 ]=])
 
-# Preprocessing: partition copy_bayer by output row so half-size (IO.shrink != 0)
-# X-Trans rows sharing an output pixel execute in exact single-threaded order,
-# serialize copy_fuji_uncropped when shrunk, and route both through the shared pool.
 set(raw2img src/preprocessing/raw2image.cpp)
 replace_libraw(${raw2img}
     "#include \"../../internal/libraw_cxx_defs.h\""

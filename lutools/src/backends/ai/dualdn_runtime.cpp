@@ -539,4 +539,4 @@ Tensor denoiseSceneRGB(const ImageData& source, float gain, const ModelPackage& 
     report.seconds = std::chrono::duration<double>(Clock::now()-start).count();
     return result;
 }
-} // namespace sony2fuji::ai
+}

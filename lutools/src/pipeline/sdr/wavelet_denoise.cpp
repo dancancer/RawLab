@@ -71,7 +71,6 @@ cv::Matx33f opponent() {
 }
 
 void transformOpponent(const cv::Mat& source,cv::Mat& output,const cv::Matx33f& matrix) {
-    // 保留 v0.8.2 的 OpenCV 计算顺序，分块重建也必须使用同一实现。
     cv::transform(source,output,matrix);
 }
 
@@ -239,7 +238,6 @@ void calibrateCoarseBands(NoiseModel& model,const cv::Mat& transformed,const std
             const auto& sample=samples[static_cast<size_t>(double(i)*(samples.size()-1)/(count-1))];
             const int x=std::clamp(sample.x+32-width/2,0,transformed.cols-width);
             const int y=std::clamp(sample.y+32-height/2,0,transformed.rows-height);
-            // 粗层读取真实邻域，不能靠重复反射 64 像素样块来估计更大色斑。
             CoarseCoefficients coefficients;
             for (int c=1;c<3;++c) {
                 const auto plane=sony2fuji::waveletTilePlane(transformed,{x,y,width,height},coarseHalo,1,c);
@@ -265,7 +263,6 @@ void calibrateCoarseBands(NoiseModel& model,const cv::Mat& transformed,const std
                 const double count=u.size();
                 const double vu=(suu-su*su/count)/(count-1),vv=(svv-sv*sv/count)/(count-1);
                 const double covariance=(suv-su*sv/count)/(count-1);
-                // 单一色相渐变主要沿一个方向变化；较小特征值只补充两方向共有的波动。
                 const double variance=.5*(vu+vv-std::hypot(vu-vv,2*covariance));
                 sharedNoise[scale][direction][i]=static_cast<float>(std::sqrt(std::max(0.,variance)));
             }
@@ -274,7 +271,6 @@ void calibrateCoarseBands(NoiseModel& model,const cv::Mat& transformed,const std
     for (int c=1;c<3;++c) for (int scale=0;scale<extraLevels;++scale) for (int direction=0;direction<3;++direction) {
         const float anchor=model.sigma[c][0][direction];
         const float correlation=std::clamp(anchor/model.sigma[c][1][direction],1.f,2.f);
-        // 用细层的相关噪声证据限制粗层估计，避免真实颜色渐变被当成噪声。
         const float limit=std::max(anchor*correlation/std::sqrt(static_cast<float>(1<<(extraLevels-scale))),
             quantile(sharedNoise[scale][direction]));
         model.coarseSigma[c-1][scale][direction]=std::max(1e-6f,
@@ -308,7 +304,6 @@ void calibrateLumaCoarseBands(NoiseModel& model,const cv::Mat& transformed,const
     for (int scale=0;scale<extraLevels;++scale) for (int direction=0;direction<3;++direction) {
         const float anchor=model.sigma[0][0][direction];
         const float decay=std::clamp(anchor/model.sigma[0][1][direction],.5f,1.f);
-        // 归一化白噪声每层约减半；沿细层实测衰减外推上界，避免真实缓变明暗抬高粗层 MAD。
         const float limit=anchor*std::pow(decay,static_cast<float>(extraLevels-scale));
         model.lumaCoarseSigma[scale][direction]=std::max(1e-6f,
             std::min(limit,quantile(std::move(measurements[scale][direction]))));
@@ -329,7 +324,6 @@ cv::Mat filterPlane(const cv::Mat& plane,const NoiseModel& model,const sony2fuji
     const int depth=(channel==0 ? !legacy : options.coarse>0) ? coarseLevels : levels;
     auto thresholdScale=[&](int level) {
         if (legacy) return strength*(level>=levels ? (channel==0 ? .5f : options.coarse*.01f) : 1.f);
-        // 只加强中间尺度，避免靠压低最细颗粒或缓变明暗来掩盖结块。
         if (channel==0) return strength*(level==3 || level==4 ? 2.f : 1.f);
         return strength*(level>=levels ? options.coarse*.01f : 1.f);
     };
@@ -381,7 +375,6 @@ cv::Mat filterPlane(const cv::Mat& plane,const NoiseModel& model,const sony2fuji
                     const float threshold=scaleStrength*variance/std::sqrt(std::max(energy[x]-variance,.05f*variance));
                     const float magnitude=std::abs(values[x]);
                     const float soft=std::max(magnitude-threshold,0.f);
-                    // 中尺度色度采用 T 到 2T 的连续过渡，强颜色系数不再持续被软阈值削弱。
                     values[x]=std::copysign(firm ? std::min(magnitude,2*soft) : soft,values[x]);
                 }
             }
@@ -393,7 +386,6 @@ cv::Mat filterPlane(const cv::Mat& plane,const NoiseModel& model,const sony2fuji
 
 cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuji::WaveletDenoiseOptions& options,
                 sony2fuji::GpuMode gpuMode,std::atomic<bool>& gpuUsed) {
-    // 各 tile 在阶段内复用缓冲池的工作集；工作线程全部结束后再收回。
     const sony2fuji::FilterStageRelease stageRelease;
     const int height=transformed.rows,width=transformed.cols;
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
@@ -404,7 +396,6 @@ cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuj
     const int columns=(width+centerSize-1)/centerSize, rows=(height+centerSize-1)/centerSize;
     int stripes=coarse ? 4 : 8;
 #if defined(SONY2FUJI_PLATFORM_ANDROID)
-    // 大图的六层 SWT 每个 tile 需要约 400 MiB；移动端避免并发叠加。
     if (coarse && transformed.total()>4*1024*1024) stripes=1;
 #endif
     runParallelTiles(columns*rows, stripes, [&](int index) {
@@ -441,8 +432,6 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
     runParallelTiles(columns*rows, stripes, [&](int index) {
         const int x=(index%columns)*centerSize, y=(index/columns)*centerSize;
         const int w=std::min(centerSize,transformed.cols-x),h=std::min(centerSize,transformed.rows-y);
-        // 从不可变 RAW 重建当前 tile，避免保留跨越整图宽度的原始行带。
-        // 反射与对齐均按整张源图计算，与 waveletTilePlane 的边界完全一致。
         sony2fuji::ImageData original((w+alignment-1)/alignment*alignment+2*margin,
             (h+alignment-1)/alignment*alignment+2*margin);
         for (int py=0;py<original.height;++py) {
@@ -507,7 +496,6 @@ void restore(cv::Mat& rgb,cv::Mat filtered,const NoiseModel& model,
                 }
                 const float variance=std::max(diffRow[x][c],0.f), radius=std::sqrt(variance);
                 const float linear=sqrtB*value;
-                // 对称扰动的逆变换均值在零点附近连续，避免舍入误差触发整项方差补偿。
                 if (value>=radius) dstRow[x][c]=linear+.25f*a*value*value+.25f*a*variance;
                 else if (value<=-radius) dstRow[x][c]=linear;
                 else {
@@ -543,7 +531,7 @@ void restoreWorking(cv::Mat& filtered,const sony2fuji::ImageData& source,sony2fu
 }
 
 #include "domain/effects/eaw_denoise_impl.h"
-} // namespace
+}
 #endif
 
 namespace sony2fuji {
@@ -620,7 +608,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             image = *immutableSource;
             return ColorConverter().convertImage(image, sourceSpace, ColorSpace::sRGB);
         };
-        // Auto 在 GPU 失败后重试时，工作副本可能已释放；原始输入仍由 session 持有。
         if (reloadable && image.pixels.empty()) {
             const auto result = reload();
             if (result != ErrorCode::Success) return finish(WaveletDenoiseOutcome::ProcessingFailure, result);
@@ -635,7 +622,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
         WaveletDenoiseAnalysisCache::Impl local;
         auto* state = &local;
         bool reused = false;
-        // sourceKey 由调用方标识不可变输入；只保留小型分析模型，不缓存整图系数。
         if (analysis && !sourceKey.empty()) {
             reused = analysis->state && analysis->state->ready && analysis->state->key == sourceKey &&
                 analysis->state->processingVersion == options.processingVersion &&
@@ -653,8 +639,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             std::vector<Sample> sourceSamples;
             const auto* noiseSamples=&state->samples;
             if (noiseSource && usesC5Denoise(options.processingVersion)) {
-                // 原生样块拟合噪声；小图的平坦样块只负责 guide/band MAD，不承担拟合的 8 块门槛。
-                // 最多读取 12x12 个 64x64 样块，不复制或滤波完整源图。
                 cv::Mat source(noiseSource->height,noiseSource->width,CV_32FC3,
                     const_cast<RGB*>(noiseSource->pixels.data()));
                 state->estimate={};
@@ -741,7 +725,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             if (diagnostics) diagnostics->coarseAnalysisReused=reused;
             state->ready=true;
             const auto filtered=eaw::filter(rgb,model,state->eawAnalysis,options,strengthScale,eaw::centerSize,retained.active ? &retained : nullptr);
-            // 输出完整生成后才替换输入，失败不留下部分接缝或丢失工作副本。
             filtered.copyTo(rgb);
             if (diagnostics) diagnostics->applied=true;
             return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
@@ -804,8 +787,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
         }
         return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
     } catch (const ProcessingCancelled&) {
-        // 取消不是处理失败：在 bad_alloc/cv/std::exception 通用捕获之前单独放行，
-        // 让上层的 ProcessingCancelled→CANCELLED 链路原样生效（含 Legacy 之外的所有版本）。
         throw;
     } catch (const std::bad_alloc&) {
         if (options.processingVersion==ProcessingVersion::Legacy) throw;
@@ -1043,7 +1024,7 @@ ErrorCode prepareWaveletRoiAnalysis(
                 (void)eaw::stages(winMat, next->model, next->eawAnalysis.guideSigma, localWanted,
                     [&](int scale, const cv::Mat& detail) {
                         patchSigmas[static_cast<size_t>(scale)][i] = eaw::patchSigma(detail);
-                    }, /*innerParallel=*/false, &scratch);
+                    }, false, &scratch);
             });
             patchWindows.clear();
             patchWindows.shrink_to_fit();
@@ -1109,7 +1090,7 @@ ErrorCode prepareWaveletRoiAnalysis(
                         for (int c = 0; c < 3; ++c) {
                             tileEnergies[t][static_cast<size_t>(scale)][c] = energySum[c];
                         }
-                    }, /*innerParallel=*/false, &scratch);
+                    }, false, &scratch);
             });
             for (size_t t = 0; t < energyRects.size(); ++t) {
                 for (int scale = 0; scale < eaw::depth; ++scale) {

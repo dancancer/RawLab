@@ -12,19 +12,8 @@
 
 namespace sony2fuji {
 
-// Pools GPU FilterBuffers by float capacity so repeated and multi-band filter
-// passes reuse existing device allocations without buffer churn.
-//
-// 空闲预算取固定上限与最近 kRecentCalls 次调用中最大同时占用的较大者。分块滤波一次调用
-// 同时占用的缓冲可能远超固定上限（Legacy 小波粗尺度一次 24 个约 9 MiB），只按固定上限淘汰
-// 会让每个分块都重建这批缓冲（D3D11 延迟销毁后形成约 4 GiB 的显存锯齿）。单次调用的
-// 需求不变，但池子的峰值占用可能上升：留下的大缓冲会按最合适容量接走较小的请求（Metal Legacy
-// 小波 207→271 MiB）。超出预算时先淘汰最久未用的，
-// 同样久的先淘汰小的。调用以「没有借出缓冲时的 trim」为界；分块阶段结束和渲染结束时
-// releaseIdle() 把空闲量收回固定上限。
 class FilterBufferPool {
 public:
-    // 要覆盖 x86 上 4 个线程交错提交的 Legacy 小波调用：亮度 4 层与色度 6 层的工作集交替出现。
     static constexpr size_t kRecentCalls = 8;
 
     explicit FilterBufferPool(size_t maxIdleFloats = 16 * 1024 * 1024)
@@ -45,7 +34,6 @@ public:
             }
         }
         if (bestIndex < entries_.size()) {
-            // 值拷贝 shared_ptr，避免 trimIdleToBudgetLocked() erase 前置空闲项使 entries_[bestIndex] 引用悬垂或串用。
             auto entry = entries_[bestIndex];
             if (input) write(*entry->backing, count, input);
             entry->inUse = true;
@@ -70,7 +58,6 @@ public:
         trimIdleToBudgetLocked(incomingFloats);
     }
 
-    // 分块阶段或渲染结束时调用：不再为最近的调用保留缓冲，空闲量回到固定上限。
     void releaseIdle() {
         std::lock_guard<std::mutex> lock(*mutex_);
         recentPeaks_.fill(0);
@@ -198,4 +185,4 @@ private:
     bool callActive_ = false;
 };
 
-} // namespace sony2fuji
+}

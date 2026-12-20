@@ -117,7 +117,7 @@ inline void fnvMixStr(uint64_t& h, const std::string& s) noexcept {
     if (!s.empty()) fnvMixBytes(h, s.data(), s.size());
 }
 
-} // namespace detail_source_identity
+}
 
 inline uint64_t computeSpotHealGuideAppearanceKey(
     uint64_t photoSourceKey,
@@ -152,8 +152,6 @@ inline uint64_t computeSpotHealGuideAppearanceKey(
     return h;
 }
 
-// Hook 1（物理柔光镜）在局部蒙版之前执行，局部蒙版锚点缓存要随它的开关、参数和等效焦距失效。
-// 未启用时参数不参与，免得改动未生效的参数白白重算。
 inline uint64_t computeAnalogDiffusionCacheKey(const AnalogOptions& analog, float exifFocal35mm) noexcept {
     uint64_t h = 14695981039346656037ULL;
     const uint8_t enabled = analog.diffusionEnabled ? 1u : 0u;
@@ -247,4 +245,4 @@ private:
     const ImageData* waveletNoiseSource_ = nullptr;
 };
 
-} // namespace sony2fuji
+}

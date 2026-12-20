@@ -70,7 +70,7 @@ void computeEffectiveWbAndExposure(
     }
 }
 
-} // namespace
+}
 
 PipelineRenderEngine::PipelineRenderEngine(
     Pipeline& pipeline,
@@ -175,8 +175,6 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     features_.spotHeal = state.spotHeal.active();
     features_.localMasks = state.localMasks.active();
 
-    // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
-    // 只有导出才把工作图移走缓存来省一次整幅拷贝。
     previewToBuffer_ = local_.intent == RenderIntent::Preview &&
         (local_.outputTarget == RenderOutputTarget::Buffer ||
          local_.outputTarget == RenderOutputTarget::GpuSurface);
@@ -427,12 +425,9 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             caches.lensReport = caches.rawLensReport;
             status = RenderStatus::Ok;
         } else {
-            // Atmosphere 的分析尺度和 native 元信息仍以精确 RAW 为准；BasicToneV3 在交互视口预览时可复用 half-size，
-            // settled 与导出仍走精确 RAW，避免改变空间分析尺度，同时保留 Preview+Buffer 语义。
             const bool forceFullRes = geometryActive || atmosphereActive ||
                 (basicToneActive && !(viewport.interactivePreview && viewportPreview_));
             status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true, forceFullRes);
-            // Use a full decode when the viewport needs more pixels than the RAW proxy provides.
             if (status == RenderStatus::Ok && viewportPreview_ &&
                 std::pair{image_.width, image_.height} != rawCache.rawNativeSize) {
                 const auto [sourceWidth, sourceHeight] = rawCache.rawNativeSize;
@@ -444,7 +439,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             }
             if (status == RenderStatus::Ok && !viewportPreview_ && (!gpuPipeline_ || waveletActive)) {
                 const bool large = rawCache.rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget;
-                // C5 失败不会破坏工作图；Legacy 的 GPU 重试仍需要原始 RAW。
                 const bool reloadableWavelet = waveletActive &&
                     !usesC5Denoise(state.waveletDenoise.processingVersion);
                 if (large && !previewToBuffer_ && !state.retainCachesAcrossExactRender && !reloadableWavelet && !preHsl_) {
@@ -497,8 +491,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     const auto native = geometryOutputSize(canvasWidth, canvasHeight, state.geometry);
     nativeWidth_ = static_cast<uint32_t>(native.first);
     nativeHeight_ = static_cast<uint32_t>(native.second);
-    // 预览长边封顶到裁剪旋转后的 native 长边：neighborhood 与纯几何预览共用该契约，
-    // 显式 FIT_LONG_EDGE/EXACT（FINAL）不受影响。
     if ((neighborhoodActive || geometryActive) && local_.intent == RenderIntent::Preview &&
         local_.previewLongEdge > 0) {
         local_.previewLongEdge = std::min(local_.previewLongEdge, std::max(nativeWidth_, nativeHeight_));
@@ -508,7 +500,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
 
     if (viewportPreview_) {
         uint32_t width = targetWidth_, height = targetHeight_;
-        // Atmosphere 只近似缩小预览；原生及放大请求保留原请求的尺寸和精确输出。
         if (neighborhoodActive && width >= nativeWidth_ && height >= nativeHeight_) {
             viewportPreview_ = false;
             if (local_.inputType == RenderInputType::Raw) {
@@ -530,13 +521,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 height = std::max(1u, static_cast<uint32_t>(std::lround(height * scale)));
                 sourceSize = {static_cast<int>(width), static_cast<int>(height)};
             }
-            // 新图可能比上一次视口需求小；后续阶段也必须沿用已限制的尺寸。
             local_.previewLongEdge = 0;
             local_.sizeMode = RenderSizeMode::Exact;
             local_.targetWidth = width;
             local_.targetHeight = height;
-            // RAW 缓存保持不变，直接读取源像素，避免先拷贝完整大图；
-            // 同 rawRevision 与同尺寸的视口降采样结果跨滑杆复用，消除每帧整幅 resizeBilinear 与 GPU 上传。
             if (sourceSize.first != srcWidth || sourceSize.second != srcHeight) {
                 if (local_.inputType == RenderInputType::Raw) {
                     if (!viewport.acquireViewportRawResize(rawCache.rawCache, sourceSize.first, sourceSize.second, runtime)) {
@@ -579,8 +567,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         gpuSourceIsFullRaw_ = local_.inputType == RenderInputType::Raw && !waveletActive && gpuPipeline_;
     }
 
-    // Absolute RAW WB already ran in camera space. Legacy RGB controls compensate
-    // for the chosen illuminant (inverse response), not paint its color onto RGB.
     if (waveletActive) {
         checkProcessingCancellation();
         if (fastWavelet_) {
@@ -591,7 +577,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 image_ = resizeBilinear(image_, width, height);
         }
         const bool cacheable = local_.inputType == RenderInputType::Raw && (!fastWavelet_ || viewportPreview_);
-        // 相机 WB/FBDD 往返会改变实际曝光锚点，即使 RAW 参数 key 恢复旧值。
         uint32_t baselineBits = 0;
         static_assert(sizeof(baselineBits) == sizeof(rawCache.baselineEv));
         std::memcpy(&baselineBits, &rawCache.baselineEv, sizeof(baselineBits));
@@ -605,10 +590,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             image_ = entry->image;
             ++caches.waveletCache.diagnostics.outputHits;
         } else {
-            // HSL 取样在 Legacy GPU 模式下只计算临时 CPU 参考，不能清空/覆盖已缓存的 GPU 小波输出。
             const bool preserveCachedOutput = cpuAnalysis_ && cachedMatches;
             if (entry && !preserveCachedOutput) {
-                // 失效的整图输出先释放，避免与重算峰值叠加；分析模型仍可复用。
                 entry->image = {};
                 entry->completed = false;
             }
@@ -665,7 +648,6 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                 caches.waveletCache.store(*entry, image_, state.waveletDenoise, storeMode, ranCpu);
             }
         }
-        // 小波及其重试已完成；视口与预览工作缓冲仍需缓存 RAW 供下一次滑杆调整复用，导出才释放。
         if (!viewportPreview_ && !previewToBuffer_ && !preHsl_ &&
             rawCache.rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
             rawCache.rawCache.reset();
@@ -952,4 +934,4 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
     }
 }
 
-} // namespace sony2fuji
+}

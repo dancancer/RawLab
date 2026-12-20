@@ -272,4 +272,4 @@ std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPo
     }
 }
 
-} // namespace sony2fuji
+}

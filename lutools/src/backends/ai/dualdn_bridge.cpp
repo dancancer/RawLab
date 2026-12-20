@@ -37,7 +37,6 @@ bool stableMatrix(const Matrix& input) {
     return std::abs(det) > 1e-6*norm*norm*norm;
 }
 
-// Allocation-free O(1)-per-pixel van Herk-Gil-Werman horizontal max filter.
 void maximumHorizontalRow(const float* input, float* output, int count, int radius,
                           float* prefix, float* suffix) noexcept {
     const int block = 2 * radius + 1;
@@ -221,7 +220,6 @@ Tensor rgbCameraCorrection(const Tensor& mosaic, const Tensor& noisy, const Tens
             }
         }
     });
-    // 保护整个邻域，避免 AHD/网络跨越已裁切像素向附近传播不可信的 RGB 修正。
     dilateMaxRadius8(scratch.peak.data(), scratch.horizontal.data(), scratch.peak.data(),
                      mosaic.width, mosaic.height, 0, mosaic.height, scratch);
     Tensor output{mosaic.width, mosaic.height, 3, std::vector<float>(pixels * 3)};
@@ -323,4 +321,4 @@ void rgbCameraCorrectionScatter(
         }
     }
 }
-} // namespace sony2fuji::ai
+}

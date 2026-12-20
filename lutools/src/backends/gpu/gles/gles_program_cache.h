@@ -146,8 +146,17 @@ struct DiskProgramHeader {
     uint32_t payloadSize;
     uint8_t payloadSha256[32];
 };
+static_assert(sizeof(DiskProgramHeader) == 48);
 
-inline constexpr uint32_t kDiskProgramMagic = 0x524c4750u; // 'RLGP'
+inline constexpr uint32_t makeDiskProgramMagic(char a, char b, char c, char d) noexcept {
+    return (static_cast<uint32_t>(static_cast<uint8_t>(a)) << 24) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 16) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8) |
+           static_cast<uint32_t>(static_cast<uint8_t>(d));
+}
+
+inline constexpr uint32_t kDiskProgramMagic = makeDiskProgramMagic('R', 'L', 'G', 'P');
+static_assert(kDiskProgramMagic == 0x524c4750u);
 inline constexpr uint32_t kDiskProgramVersion = 1u;
 inline constexpr uint32_t kMaxProgramBinaryBytes = 64u * 1024u * 1024u;
 
@@ -401,4 +410,4 @@ inline GLuint compileAndLinkComputeProgramCached(const char* label, const char* 
     return program;
 }
 
-} // namespace sony2fuji::gles_detail
+}

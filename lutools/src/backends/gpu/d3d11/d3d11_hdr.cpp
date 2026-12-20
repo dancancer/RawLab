@@ -301,6 +301,6 @@ uint64_t d3d11HdrDeviceMemoryPeakBytes(bool reset) noexcept {
     return peak;
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_D3D11
+#endif

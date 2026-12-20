@@ -46,4 +46,4 @@ bool mapHdrDisplaySurfaceFacade(
     GpuMode mode,
     HdrFacadeOutcome* outcome = nullptr);
 
-} // namespace sony2fuji::hdr
+}

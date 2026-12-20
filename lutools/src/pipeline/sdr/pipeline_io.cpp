@@ -52,7 +52,7 @@ inline bool decodeBufferPixel(const uint8_t* pixel, bool rgba16, size_t pixelByt
     return true;
 }
 
-} // namespace
+}
 
 void admitSdrMemory(uint64_t additionalBytes) {
     if (tlsSdrMemoryAdmitHook) {
@@ -374,7 +374,6 @@ RenderStatus Pipeline::finishOutput(
     bool gpuAppliedOutputSharpening,
     bool gpuWroteDirectBuffer
 ) {
-    // 预览保留唯一 RAW 缓存供连续调整复用；导出/非预览路径同步释放视口与 GPU 驻留缓存和大工作区。
     if (params.intent != RenderIntent::Preview ||
         (params.outputTarget != RenderOutputTarget::Buffer &&
          params.outputTarget != RenderOutputTarget::GpuSurface)) {
@@ -433,4 +432,4 @@ RenderStatus Pipeline::finishOutput(
     return written;
 }
 
-} // namespace sony2fuji
+}

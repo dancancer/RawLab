@@ -21,4 +21,4 @@ Tensor denoiseRgb(const RAWBayerSource& source, const RAWBayerOverride& denoised
                    RGBOutput output, RuntimeReport& report, const Progress& progress = {}, AIExecution execution = {});
 Tensor denoiseSceneRGB(const ImageData& source, float gain, const ModelPackage& package,
                        Backend backend, RuntimeReport& report, const Progress& progress = {}, AIExecution execution = {});
-} // namespace sony2fuji::ai
+}

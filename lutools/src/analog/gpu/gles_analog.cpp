@@ -502,8 +502,6 @@ struct GlesAnalogState {
             }
             return &res;
         }
-        // New EGLContext or address reused after destruction: compile shaders for this context
-        // without invalidating other concurrently alive EGLContexts (e.g. preview vs batch worker).
         if (!res.compileAndInitOnCurrentContext()) {
             contexts.erase(curCtx);
             return nullptr;
@@ -769,7 +767,7 @@ void buildMtfWeights(const float sigmaPx[3], int& outRad, float outWeights[17 * 
     outRad = rad;
 }
 
-} // namespace
+}
 
 int32_t runDiffusionGlesImpl(
     const rawlab_analog_gles_view_v1* view,
@@ -807,7 +805,6 @@ int32_t runDiffusionGlesImpl(
 
     const int w = view->width;
     const int h = view->height;
-    // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
     const ViewFrame frame = viewFrame(*view);
     const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
 
@@ -872,7 +869,6 @@ int32_t runDiffusionGlesImpl(
         return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
     }
 
-    // Pass 1: highlight scatter source
     glUseProgram(res.scatterProg);
     bindTex2D(0, view->linear_in_tex);
     glBindImageTexture(0, scatterBase.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
@@ -887,13 +883,11 @@ int32_t runDiffusionGlesImpl(
         std::exp2(std::clamp(p.boostStops, 0.0f, 4.0f)));
     dispatch2D(w, h);
 
-    // Pass 2: mip pyramid
     std::vector<GlTex2D> mips;
     if (!buildDownsampleMips(res, scatterBase.id, w, h, maxLevelNeeded + 1, p.edgeMode, mips, oom)) {
         return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
     }
 
-    // Pass 3: per-scale separable blur
     std::array<GlTex2D, 4> scaleTex;
     uint32_t sameSizeMask = 0u;
     for (size_t k = 0; k < plan.size(); ++k) {
@@ -951,7 +945,6 @@ int32_t runDiffusionGlesImpl(
     }
     dispatch2D(w, h);
 
-    // Copy composited linear RGB back into view->linear_in_tex
     glUseProgram(res.copy32FProg);
     bindTex2D(0, compTmp.id);
     glBindImageTexture(0, view->linear_in_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
@@ -1064,7 +1057,6 @@ int32_t runFilmGlesImpl(
     const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
     const bool needThirdTex = sp.mtfActive || sp.halActive || sp.dirActive || runAcutance;
 
-    // Strictly bounded <= 3 full-size float4 (RGBA32F) intermediate textures.
     bool oom = false;
     int fullResTexCount = 0;
     GlTex2D texA, texB, texC;
@@ -1086,7 +1078,6 @@ int32_t runFilmGlesImpl(
         return oom ? RAWLAB_ANALOG_OUT_OF_MEMORY : RAWLAB_ANALOG_PROCESSING_ERROR;
     }
 
-    // Pass 1: exposure prep (192x192 u'v' spectral table + D65 neutral anchor + RAW shooting WB) -> texA
     glUseProgram(res.filmPrepProg);
     bindTex2D(0, view->linear_in_tex);
     bindTex2D(1, uvTex);
@@ -1098,7 +1089,6 @@ int32_t runFilmGlesImpl(
         sp.expScale, sp.rawWbGain[0], sp.rawWbGain[1], sp.rawWbGain[2]);
     dispatch2D(w, h);
 
-    // Pass 1B: per-layer exponential optical MTF (texA -> texC -> texB, swap texA<->texB)
     if (sp.mtfActive) {
         int rad = 1;
         float weights[17 * 4]{};
@@ -1125,7 +1115,6 @@ int32_t runFilmGlesImpl(
         std::swap(texA, texB);
     }
 
-    // Pass 2: scene-linear multi-scale halation on <=2048px unified spatial canvas (texA -> canvasTex -> texC, swap texA<->texC)
     if (sp.halActive) {
         const int div = halationCanvasDivisor(frameMaxPx, w, h);
         const int cw = (w + div - 1) / div;
@@ -1190,12 +1179,10 @@ int32_t runFilmGlesImpl(
         std::swap(texA, texC);
     }
 
-    // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain (texA -> texB)
     float f0[4]{sp.stockExpScale, 1.0f, 1.0f, 0.0f};
     float f1[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float f2[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float f3[4]{1.0f, 1.0f, 1.0f, 0.0f};
-    // Full-frame grain coordinates (ViewFrame): u = (f4.x + (x + 0.5) * f4.y) / f4.z, v likewise from f5.
     const float f4[4]{frame.originX, frame.stepX, frame.denomX, 0.0f};
     const float f5[4]{frame.originY, frame.stepY, frame.denomY, 0.0f};
     float flatCurves[48]{};
@@ -1245,7 +1232,6 @@ int32_t runFilmGlesImpl(
     }
     dispatch2D(w, h);
 
-    // Pass 3B: Half-resolution 2-pass DIR adjacency inhibition (texB -> half0/1 -> texC -> half0/1 -> texA, swap texB<->texA)
     if (sp.dirActive && w > 1 && h > 1) {
         const float wCross = 0.35f * (sp.dirInterlayer[1] + sp.dirInterlayer[2]);
         if (!runDownsampleOnce(res, texB, half0, EdgeMode::Repeated, oom)) {
@@ -1277,7 +1263,6 @@ int32_t runFilmGlesImpl(
         std::swap(texB, texA);
     }
 
-    // Pass 4: optional chemical acutance in density domain reusing texA & texC (<=3 full-res RGBA32F)
     if (runAcutance) {
         runSeparableBlurF32WithScratch(res, texB, texC, texA, std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated);
         glUseProgram(res.acutanceSubProg);
@@ -1309,7 +1294,6 @@ int32_t runFilmGlesImpl(
     }
     const GLuint finalDensityTexId = texB.id;
 
-    // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
     NegativeScanKernelParams scanKernel{};
     if (useNegScan) {
         scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
@@ -1338,7 +1322,6 @@ int32_t runFilmGlesImpl(
         }
     }
 
-    // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> output_tex
     glUseProgram(res.filmFinishProg);
     bindTex2D(0, view->linear_in_tex);
     bindTex2D(1, finalDensityTexId);
@@ -1407,8 +1390,6 @@ void releaseGlesAnalogContext(void* eglContext) noexcept {
     std::lock_guard<std::mutex> lock(st.mutex);
     auto it = st.contexts.find(target);
     if (it == st.contexts.end()) return;
-    // The host releases with the context current, so its GL objects can be deleted here. Without that the context
-    // is about to be destroyed together with its objects, and only the handles are forgotten.
     if (eglGetCurrentContext() == target && it->second.isAliveOnCurrentContext()) {
         it->second.destroyAllOnCurrentContext();
     } else {
@@ -1423,6 +1404,6 @@ bool glesAnalogHoldsContext(void* eglContext) noexcept {
     return st.contexts.find(static_cast<EGLContext>(eglContext)) != st.contexts.end();
 }
 
-} // namespace rawlab::analog
+}
 
 #endif

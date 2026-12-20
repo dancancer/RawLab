@@ -58,12 +58,6 @@ std::string nativeModelPath(const std::filesystem::path& root, const nlohmann::j
 
 std::atomic<std::uint64_t> packageValidations{0};
 
-// 包目录内容指纹（不读文件内容）：每个条目的 relpath + 类型 + 身份戳，排序后拼接。普通文件
-// 复用 AISession::packageStamp() 同源的 sourceMetadataKey（POSIX dev/ino/ctime、Windows
-// 卷/索引/创建/变更时间 + 模型变更租约；正常卷零内容读取），与 Windows 粗 mtime tick 及
-// "保 size+mtime 篡改" 契约对齐。文件集合、任一身份或权限变化都改变指纹并触发全量重验；
-// 遍历/取戳失败（含目录不可达、文件不可读）返回 false，调用方退回直接全量校验，错误仍由
-// validate 原样抛出（与缓存引入前同语义）。
 bool packageStateFingerprint(const std::filesystem::path& root, std::string& out) {
     namespace fs = std::filesystem;
     try {
@@ -76,8 +70,6 @@ bool packageStateFingerprint(const std::filesystem::path& root, std::string& out
             else if (it->is_directory()) lines.push_back("D " + relative);
             else if (it->is_regular_file()) {
 #ifndef _WIN32
-                // stat 对无读权限文件照样成功；旧语义里 validate 会在 ifstream 读取处报错，
-                // 故不可读必须让缓存让路（Windows 由 sourceMetadataKey 内 GENERIC_READ 句柄把关）。
                 if (::access(it->path().c_str(), R_OK) != 0) return false;
 #endif
                 lines.push_back("F " + relative + " " + sourceMetadataKey(it->path().u8string()));
@@ -92,23 +84,17 @@ bool packageStateFingerprint(const std::filesystem::path& root, std::string& out
     } catch (...) { return false; }
 }
 
-// 进程级已校验包缓存：每个新 AISession（缩略图/批量/编辑器）构造都会 loadModelPackage，
-// 未命中才全量 SHA-256（Mac 正式包实测每次校验需读 622MB），命中直接复用已校验包。
-// 键、校验与指纹一律走 canonical 目录（软链写法在入口处收敛，缓存内只存 canonical
-// 路径前缀，返回前按调用方写法重拼）；指纹取放与校验同在锁内，校验后复核目录未变才
-// 入库——锁外不做决定性命中，锁内校验也让并发构造的两个 session 只重算一次。
 struct PackageCache {
     std::mutex mutex;
     std::map<std::string, std::pair<std::string, ModelPackage>> entries;
 };
 PackageCache& packageCache() { static PackageCache cache; return cache; }
 
-// 缓存条目内部只存 canonical 前缀；返回前按调用方本次传入的写法重拼相对部分。
 ModelPackage rebasePackage(const ModelPackage& stored, const std::filesystem::path& canonical,
                            const std::filesystem::path& caller) {
     if (canonical == caller) return stored;
     auto re = [&](const std::string& value) {
-        if (value.empty()) return value; // 未配置的可选路径保持空。
+        if (value.empty()) return value;
         const auto full = std::filesystem::u8path(value);
         return (caller / full.lexically_relative(canonical)).u8string();
     };
@@ -154,7 +140,6 @@ ModelPackage validateUnifiedV2Package(const std::filesystem::path& root, const s
     result.modelID = manifest.at("model_id");
     result.digest = sha256File(manifestPath.u8string());
 
-    // 1. Ansel MSUNet Large FP16-480
     const auto& ansel = manifest.at("ansel");
     if (ansel.at("model_id") != "ansel-msunet-large-v1" ||
         ansel.at("source_revision") != anselSourceRevision ||
@@ -194,7 +179,6 @@ ModelPackage validateUnifiedV2Package(const std::filesystem::path& root, const s
     }
     if (!hasAnselGraph) throw std::invalid_argument("Ansel section missing both ONNX and Core ML graphs");
 
-    // 2. DualDn RAW-Only FP16-320
     const auto& dualdn = manifest.at("dualdn_raw");
     if (dualdn.at("model_id") != "dualdn-big-raw-only-v2" ||
         dualdn.at("source_revision") != dualdnSourceRevision ||
@@ -224,7 +208,6 @@ ModelPackage validateUnifiedV2Package(const std::filesystem::path& root, const s
     }
     if (!hasRawGraph) throw std::invalid_argument("DualDn RAW section missing both ONNX and Core ML graphs");
 
-    // 3. NAFNet-SIDD-width32 FP16-512 (Scene RGB / Non-CFA)
     const auto& blind = manifest.at("blind_rgb");
     if (blind.at("model_id") != "nafnet-sidd-w32-v2" ||
         blind.at("protocol") != "rawlab-scene-rgb-v2" ||
@@ -283,7 +266,6 @@ static ModelPackage validateModelPackage(const std::string& directory) {
     result.modelID = manifest.at("model_id"); result.tileSize = 640;
     result.rawTileSize = 640; result.rawHalo = 128;
     result.blindRGBTileSize = 640; result.blindRGBHalo = 64;
-    // 路径字符串供 UTF-8 接口读取，不能经过 Windows 本地代码页。
     result.digest = sha256File(path.u8string());
     const char* names[] = {"raw", "isp", "rgb"};
     for (size_t i = 0; i < 3; ++i) {
@@ -334,21 +316,19 @@ static ModelPackage validateModelPackage(const std::string& directory) {
 ModelPackage loadModelPackage(const std::string& directory) {
     std::error_code error;
     const auto canonical = std::filesystem::canonical(std::filesystem::u8path(directory), error);
-    // canonical 失败（目录缺失/不可达）硬失败，不回退未规范化串；消息与原缺失语义一致。
     if (error) throw std::invalid_argument("Missing or oversized DualDn manifest");
     const auto caller = std::filesystem::u8path(directory);
     const auto canonicalDirectory = canonical.u8string();
     auto& cache = packageCache();
     std::lock_guard<std::mutex> lock(cache.mutex);
     std::string key;
-    // 枚举异常只跳过缓存这一优化层；校验仍对 canonical 执行，错误语义与缓存引入前一致。
     if (!packageStateFingerprint(canonical, key))
         return rebasePackage(validateModelPackage(canonicalDirectory), canonical, caller);
     const auto entry = cache.entries.find(canonicalDirectory);
     if (entry != cache.entries.end() && entry->second.first == key)
         return rebasePackage(entry->second.second, canonical, caller);
     auto result = validateModelPackage(canonicalDirectory);
-    std::string after; // 校验后复核：目录在校验期间变过就不入库，也不信任旧条目。
+    std::string after;
     if (packageStateFingerprint(canonical, after) && after == key) {
         cache.entries.insert_or_assign(canonicalDirectory, std::make_pair(std::move(key), std::move(result)));
         result = cache.entries.at(canonicalDirectory).second;
@@ -359,4 +339,4 @@ ModelPackage loadModelPackage(const std::string& directory) {
 std::uint64_t modelPackageValidationCount() {
     return packageValidations.load(std::memory_order_relaxed);
 }
-} // namespace sony2fuji::ai
+}

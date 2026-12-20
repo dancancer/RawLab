@@ -1,5 +1,3 @@
-//! Own the native reader so cancellation reaches decode and processing, without
-//! changing or depending on the private layout of x3f_core::Reader.
 use crate::native_settings::MerrillSettings;
 use std::{ffi::CString, path::Path, ptr, sync::atomic::AtomicBool};
 use x3f_sys::{self as sys, Control};

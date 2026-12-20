@@ -96,7 +96,6 @@ if(APPLE)
         target_link_libraries(rawlab_analog PRIVATE "-framework Metal")
     endif()
 elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
-    # Keep standalone rawlab_analog self-contained without duplicating allocator objects in sony2fuji_core.
     if(TARGET rawlab_gpu_common_objects)
         target_sources(rawlab_analog PRIVATE $<TARGET_OBJECTS:rawlab_gpu_common_objects>)
     else()

@@ -14,7 +14,6 @@
 #endif
 
 namespace sony2fuji::ai {
-// 原子替换时旧读者继续读取已打开的文件，不再通过路径查询新文件的长度。
 class CacheReader {
 public:
     explicit CacheReader(const std::filesystem::path& path) {

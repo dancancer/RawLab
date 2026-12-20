@@ -445,7 +445,7 @@ bool isFixedFocusArea(int64_t area) noexcept {
     return area == 0x0001 || area == 0x0003 || area == 0x0201 || area == 0x0203;
 }
 
-} // namespace
+}
 
 const PropertyEntry* PropertyTable::find(uint16_t code) const noexcept {
     for (const auto& entry : entries) {
@@ -1442,7 +1442,7 @@ sony2fuji_status focusStateOnTap(
     double v,
     int32_t x,
     int32_t y,
-    uint64_t /*now_ms*/
+    uint64_t
 ) noexcept {
     if (!isValidFocusState(&state) ||
         !std::isfinite(u) || !std::isfinite(v) ||
@@ -1670,4 +1670,4 @@ sony2fuji_status focusStateResolveRender(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace sony2fuji::sony
+}

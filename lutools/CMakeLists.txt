@@ -3,7 +3,6 @@ project(Sony2FujiLUT VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# 选项
 option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
@@ -84,7 +83,6 @@ else()
     target_compile_options(rawlab_cpu_executor PRIVATE -Wall -Wextra -O3)
 endif()
 
-# 核心库源文件
 set(CORE_SOURCES
     src/domain/color/lut_parser.cpp
     src/domain/color/lut_compatibility.cpp
@@ -245,9 +243,7 @@ set(CORE_SOURCES
     src/backends/gpu/common/hdr_gpu_plan.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
     set_source_files_properties(src/pipeline/sdr/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-    # HDR 显示统计与映射须与客户端原逐步舍入及 GPU 着色器一致（GCC 不识别源码内 pragma）。
     set_source_files_properties(src/pipeline/hdr/hdr_display.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 elseif(MSVC)
     set_source_files_properties(src/pipeline/sdr/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
@@ -296,8 +292,6 @@ if(SONY2FUJI_ENABLE_GPU)
             endif()
         endif()
         set(SONY2FUJI_METAL_EMBEDDED_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/metal_embedded_libraries.cpp")
-        # 发布构建（RawLabMac/build.sh、lutools/platform/ios/build-framework.sh 在 RAWLAB_RELEASE=1 时打开）
-        # 缺少预编译 Metal 库时直接失败；开发构建仍写入运行时编译的桩，并打印警告。
         option(SONY2FUJI_REQUIRE_EMBEDDED_METAL "Fail the build when precompiled Metal libraries cannot be embedded" OFF)
         set(SONY2FUJI_METAL_GENERATOR_FLAGS)
         if(SONY2FUJI_REQUIRE_EMBEDDED_METAL)
@@ -381,7 +375,6 @@ if(SONY2FUJI_ENABLE_GPU)
     endif()
 endif()
 
-# 创建核心对象库（仅编译一次，静态库与共享库共同消费）
 add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -473,13 +466,11 @@ add_subdirectory(src/analog)
 target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_ANALOG_LINKED=1)
 list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES Threads::Threads)
 if(ANDROID)
-    # 引擎加载失败的原因写进 logcat。
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES log)
 endif()
 
 target_link_libraries(sony2fuji_core_objects PRIVATE ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
-# 静态核心库（供 CLI、macOS Swift、Android JNI 与测试链接）
 add_library(sony2fuji_core STATIC $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_gpu_common_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
 if(CMAKE_GENERATOR STREQUAL "Xcode")
     # Xcode skips static archives that contain only TARGET_OBJECTS without a compiled source.
@@ -488,7 +479,6 @@ if(CMAKE_GENERATOR STREQUAL "Xcode")
 endif()
 target_link_libraries(sony2fuji_core ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
-# 创建共享库 (用于移动端/桌面端集成)
 if(BUILD_SHARED_LIB)
     add_library(sony2fuji SHARED $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_gpu_common_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
     if(CMAKE_GENERATOR STREQUAL "Xcode")
@@ -505,7 +495,6 @@ if(BUILD_SHARED_LIB)
         target_compile_options(sony2fuji PRIVATE -Wall -Wextra -O3)
     endif()
 
-    # iOS/Android 特定配置
     if(IOS)
         set_target_properties(sony2fuji PROPERTIES
             FRAMEWORK TRUE
@@ -516,7 +505,6 @@ if(BUILD_SHARED_LIB)
     endif()
 endif()
 
-# 命令行工具
 if(BUILD_CLI)
     add_executable(rawlab_lut_probe tools/lut_contract_probe.cpp)
     target_include_directories(rawlab_lut_probe PRIVATE third_party)
@@ -530,7 +518,6 @@ if(BUILD_CLI)
     set_target_properties(sony2fuji_cli PROPERTIES OUTPUT_NAME sony2fuji)
 endif()
 
-# 示例
 if(BUILD_EXAMPLES)
     add_executable(sony2fuji_example examples/simple_example.cpp)
     target_link_libraries(sony2fuji_example sony2fuji_core)
@@ -569,7 +556,6 @@ if(BUILD_TESTING)
     include(tests/finalize.cmake)
 endif()
 
-# 安装规则
 install(TARGETS sony2fuji_core
     ARCHIVE DESTINATION lib
 )

@@ -125,7 +125,7 @@ void deleteBufferIfSet(GLuint& buf) noexcept {
     }
 }
 
-} // namespace
+}
 
 namespace gles_photo_detail {
 
@@ -250,7 +250,7 @@ bool failGpuFilter(const char* fallbackMessage, GpuRenderOutcome& outcome, Error
     return false;
 }
 
-} // namespace gles_photo_detail
+}
 
 using namespace gles_photo_detail;
 
@@ -259,7 +259,6 @@ GlesPhotoContext::~GlesPhotoContext() {
         {
             Binding binding(display, surface, context);
             if (binding.bound) {
-                // 只释放引擎里绑在本会话上下文上的对象；进程级 trim 会清掉其他会话的缓存。
                 analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_GLES, context);
                 glDeleteBuffers(7, buffers);
                 if (filterBuffers[0]) glDeleteBuffers(6, filterBuffers);
@@ -688,4 +687,4 @@ void GlesPhotoContext::readAnalogTexture(GLuint tex, ImageData& dst) {
     }
 }
 
-} // namespace sony2fuji
+}

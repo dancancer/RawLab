@@ -57,12 +57,12 @@ constexpr GLuint kFilterGroupSize = 128;
 static_assert(sizeof(RGB) == GlesPhotoPixelContract::kSsboPixelBytes);
 
 struct alignas(16) CurveUbo {
-    uint32_t curveCounts[4]{};     // master, R, G, B
-    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, sceneGamutCompress
-    float parametricAmps[4]{};     // shadows, darks, lights, highlights
-    float parametricSplits[4]{};   // splitShadow, splitMidtone, splitHighlight, 0
-    float curveRanges[128][4]{};   // 0..31 master, 32..63 R, 64..95 G, 96..127 B
-    float curveTangents[128][4]{}; // 0..31 master, 32..63 R, 64..95 G, 96..127 B
+    uint32_t curveCounts[4]{};
+    uint32_t curveFlags[4]{};
+    float parametricAmps[4]{};
+    float parametricSplits[4]{};
+    float curveRanges[128][4]{};
+    float curveTangents[128][4]{};
 };
 static_assert(sizeof(CurveUbo) == 4160, "GLES CurveUbo std140 layout");
 
@@ -106,9 +106,9 @@ struct alignas(16) OutputPostUbo {
 };
 
 struct alignas(16) GlesLocalMaskUbo {
-    uint32_t dims[4]{};     // width, height, layerIndex, passMode
-    uint32_t dispatch[4]{}; // blurKind, blurRadius, totalPoints, baseIndex
-    float blurCfg[4]{};     // blurSigma, 0, 0, 0
+    uint32_t dims[4]{};
+    uint32_t dispatch[4]{};
+    float blurCfg[4]{};
 };
 
 struct GlesGeomCanvas {
@@ -203,7 +203,7 @@ struct GlesHwBufferExt {
 };
 
 GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept;
-#endif // __ANDROID__
+#endif
 
 EGLDisplay sharedDisplay();
 void checkGL();
@@ -228,13 +228,13 @@ struct GlesPhotoContext {
 #ifdef __ANDROID__
     GLuint surfaceStoreProgram = 0, surfaceStatsProgram = 0, surfaceBlitProgram = 0;
 #endif
-    GLuint buffers[7]{}; // 0:src/ping, 1:cache, 2:dst/pong, 3:auxField, 4:dcpInvalid, 5:spAux1, 6:spAux2
-    GLuint filterBuffers[6]{}; // 0:dummy, 1:proxyA, 2:proxyTmp, 3:proxyCore, 4:proxyTail, 5:glowCombined
-    GLuint workBuffers[10]{}; // 0:bfA, 1:bfB, 2:bfCache, 3:atmoAnal, 4:atmoTmp, 5:dehazeFld, 6:clarityFld, 7:atmoScrB, 8:postTmp, 9:u8Out
-    GLuint lmBuffers[4]{}; // 0:desc, 1:work0, 2:work1, 3:aux
-    GLuint chromaBuffers[8]{}; // 0:LabL, 1:LabAB, 2:OutAB, 3:TileNoise, 4:PatchWork, 5:BandA, 6:BandB, 7:BandC
-    GLuint chromaCoarseBufs[4]{}; // 0:CoarseGuide, 1:CoarseSrc, 2:Corr4, 3:Corr16
-    GLuint spotHealBuffers[2]{}; // 0:descWords, 1:auxPixels
+    GLuint buffers[7]{};
+    GLuint filterBuffers[6]{};
+    GLuint workBuffers[10]{};
+    GLuint lmBuffers[4]{};
+    GLuint chromaBuffers[8]{};
+    GLuint chromaCoarseBufs[4]{};
+    GLuint spotHealBuffers[2]{};
     GLuint curveUbo = 0, dcpUbo = 0, colorScienceUbo = 0, spatialUbo = 0, filterUbo = 0, texture = 0;
     GLuint basicFieldUbo = 0, atmoUbo = 0, chromaUbo = 0, geometryUbo = 0, outputPostUbo = 0, lmUbo = 0;
 #ifdef __ANDROID__
@@ -473,7 +473,7 @@ bool executeSimplePipeline(GlesPhotoContext& context, const PhotoRenderSetup& se
                            ImageData& output, GpuRenderOutcome& outcome,
                            GpuExecutionReport& lastReport);
 
-} // namespace gles_photo_detail
+}
 
 struct GlesPhotoRenderer::Impl : gles_photo_detail::GlesPhotoContext {};
-} // namespace sony2fuji
+}

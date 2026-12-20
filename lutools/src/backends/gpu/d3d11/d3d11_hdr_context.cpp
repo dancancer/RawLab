@@ -154,7 +154,7 @@ void createHdrConstantBuffers(D3D11HdrContext& ctx) {
     makeCb(16u, ctx.cbDispatch);
 }
 
-} // namespace
+}
 
 bool D3D11HdrContext::ensureReady(std::string* outErr) {
     std::lock_guard<std::mutex> lock(mutex);
@@ -343,16 +343,12 @@ void uploadBufferBytes(ID3D11DeviceContext* ctx, D3D11Buffer& buf, const void* s
     ctx->UpdateSubresource(buf.buf.Get(), 0, &box, src, 0, 0);
 }
 
-// 设备建好前与 WARP 测试构建沿用改动前的 HDR 默认值：常驻总量 16 MiB、单资源 128 MiB；总额度按 1 GiB 计。
 static GpuMemoryBudget defaultHdrMemoryBudget() noexcept {
     GpuMemoryBudget budget = defaultD3D11MemoryBudget(kHdrBandBytes);
     budget.maxBufferBytes = d3d11MaxResourceBytes(0u);
     return budget;
 }
 
-// 每个入口前重读 DXGI 额度（照片渲染器、DirectML、交换链可能在 HDR 设备建好之后才占用显存，
-// WDDM 超额时静默换页）。本设备账本上的缓冲不算其他占用。legacyResidentBufferBytes 即改动前的
-// HDR 常驻总量上限 clamp(显存 / 16, 16 MiB, 1 GiB)，模拟开关同样生效。
 GpuMemoryBudget adapterHdrMemoryBudget(const D3D11HdrContext& ctx) noexcept {
     if (!ctx.budgetAdapter) return defaultHdrMemoryBudget();
     D3D11AdapterMemory memory = queryD3D11AdapterMemory(ctx.budgetAdapter.Get());
@@ -410,6 +406,6 @@ void dispatchGrid2D(
     unbindViews(c.context.Get());
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_D3D11
+#endif

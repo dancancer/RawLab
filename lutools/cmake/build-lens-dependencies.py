@@ -64,7 +64,6 @@ def patch_meson(archive, subprojects):
 
 
 def tool_wheel_key(name):
-    """Return the lens-dependencies.json tools entry for this build host."""
     if name == "meson":
         return "meson"
     if os.name == "nt":
@@ -79,11 +78,6 @@ ANDROID_TRIPLES = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux
 
 
 def android_triple(arch):
-    """Map an Android ABI to its clang target triple, rejecting unknown ABIs.
-
-    Falling back to x86_64 would build the wrong binaries with the wrong
-    toolchain and only fail much later, so an unsupported ABI is an error.
-    """
     try:
         return ANDROID_TRIPLES[arch]
     except KeyError:
@@ -152,7 +146,6 @@ def cross_file(args):
 
 
 def glib_options(target):
-    """Return the GLib Meson options shared by the target builders."""
     library = "shared" if target == "macos" else "static"
     options = [
         "--libdir", "lib", "--buildtype=release", "--wrap-mode=forcefallback",
@@ -171,7 +164,6 @@ def glib_options(target):
 
 
 def archive_sources(target, sources, cache):
-    """Use the shared archive directory directly for macOS builds."""
     return cache if target == "macos" and cache else sources
 
 
@@ -180,7 +172,6 @@ def cmake_fresh_args(target):
 
 
 def find_library(prefix, stem):
-    """Find an installed dynamic library, preferring its unversioned symlink."""
     directory = Path(prefix) / "lib"
     candidates = [directory / ("lib" + stem + ".dylib")]
     candidates.extend(sorted(directory.glob("lib" + stem + "*.dylib")))
@@ -217,7 +208,6 @@ def main():
     prefix = (args.prefix or base / "install").resolve()
     glib_build = (args.glib_build or base / "glib").resolve()
     glib_prefix = (args.glib_prefix or prefix).resolve()
-    # 主工作区可共享同一宿主平台的固定版本 Meson/Ninja，目标编译产物仍留在 base。
     tools = Path(os.environ.get("RAWLAB_LENS_TOOLS_CACHE", str(base / "tools"))).resolve()
     sources.mkdir(parents=True, exist_ok=True)
     glib_build.parent.mkdir(parents=True, exist_ok=True)

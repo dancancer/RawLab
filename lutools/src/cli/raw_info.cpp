@@ -89,7 +89,7 @@ Json focusPointToJson(const sony2fuji_focus_point_info& fp) {
     };
 }
 
-} // namespace
+}
 
 RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path) {
     try {
@@ -116,7 +116,6 @@ RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path) {
                       {"focal_length_mm", positive(meta.focalLengthMm)}}},
             {"identified_size", {{"width", positive(meta.identifiedWidth)},
                                  {"height", positive(meta.identifiedHeight)}, {"orientation", orientation}}},
-            // SDK Stage3, active crops and subsequent geometry can alter output dimensions.
             {"rendered_size", nullptr},
             {"capture", {{"iso", positive(meta.iso)}, {"aperture", positive(meta.aperture)},
                          {"shutter_seconds", positive(meta.shutterSeconds)}, {"exposure_bias_ev", nullptr},
@@ -144,4 +143,4 @@ RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path) {
     }
 }
 
-} // namespace sony2fuji
+}

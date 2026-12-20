@@ -75,7 +75,6 @@ float applyToneCurve(float x, const ToneCurvePoints& curve) {
     return lerpFloat(curve.p3, 1.0f, (value - 0.75f) / 0.25f);
 }
 
-// 按分区并行的 3x3 盒滤波，预存分区边界两行原像素避免写回竞争，滚动复用水平 3-tap 和实现逐位一致。
 template <typename Apply>
 void applyBlurredDetail(ImageData& image, Apply apply) {
     static_assert(sizeof(RGB) == 3 * sizeof(float), "RGB must be 3 tightly packed floats");
@@ -180,7 +179,7 @@ inline void extractClampedLumaRow(const RGB* src, float* dst, int width) noexcep
     }
 }
 
-} // namespace
+}
 
 namespace pipeline_stages_detail {
 
@@ -368,7 +367,6 @@ void applyFusedSpatialTail(
     const PhotoEffectSampler effectSampler(
         effects, hasRoi ? roiMap.fullWidth : w, hasRoi ? roiMap.fullHeight : h, unbounded);
 
-    // Zero-halo pointwise case: Clarity + Effects only.
     if (!hasTexture && !hasSharpenV2 && !hasSharpen1) {
         parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
             std::vector<RGB> rowBuf(rowStride);
@@ -851,7 +849,7 @@ void applyFusedSpatialTail(
     });
 }
 
-} // namespace pipeline_stages_detail
+}
 
 void applyPostLookStages(
     ImageData& image,
@@ -895,7 +893,6 @@ void applyDetailAdjustments(
     const FilmOpticsField* filmOpticsField,
     const DetailGuideFields* guideFields
 ) {
-    // 引导图只为 ROI 瓦片构建分析场，不做降噪和锐化。
     if (noiseReduction > 0.0f && !guideFields) {
         pipeline_stages_detail::applyNoiseReduction(image, noiseReduction);
     }
@@ -1038,4 +1035,4 @@ void applyOutputSharpening(ImageData& image, OutputSharpening level, bool unboun
     });
 }
 
-} // namespace sony2fuji
+}

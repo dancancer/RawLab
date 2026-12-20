@@ -122,7 +122,7 @@ uint64_t computeClarityFingerprint(uint64_t dehazeKey, const RenderParams& param
     return key;
 }
 
-} // namespace
+}
 
 void D3D11PhotoRenderer::Impl::runSpotHealAndPrepareBasicTone(
     const GpuSourceSpan& input, const RenderParams& params, const PhotoPreparedSetup& setup,
@@ -318,7 +318,7 @@ bool D3D11PhotoRenderer::Impl::runResidentAnalogFilmLook(
     const auto st = runAnalogFilmD3d11(
         device.Get(), context.Get(), cur->srv.Get(), filmDst.uav.Get(),
         static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
-        params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+        params.analog, params.displayInput, analogPurpose, 0u);
     if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed", outcome)) {
         OutputDebugStringA(outcome.message.c_str());
         return false;
@@ -745,4 +745,4 @@ bool D3D11PhotoRenderer::Impl::renderResidentPath(
         cur, usedFilterShader, output, outcome);
 }
 
-} // namespace sony2fuji
+}

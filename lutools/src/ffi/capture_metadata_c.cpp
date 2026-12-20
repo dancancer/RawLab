@@ -15,7 +15,6 @@
 
 namespace {
 
-// Ensures arbitrary camera-written bytes (sometimes Latin-1) produce valid UTF-8 for JSON serialization.
 std::string ensureValidUtf8(std::string_view input) {
     std::string out;
     out.reserve(input.size());
@@ -56,7 +55,6 @@ std::string ensureValidUtf8(std::string_view input) {
                 continue;
             }
         }
-        // Fallback: interpret stray high byte as ISO-8859-1 code point.
         out.push_back(static_cast<char>(0xC0u | (b0 >> 6)));
         out.push_back(static_cast<char>(0x80u | (b0 & 0x3Fu)));
         ++i;
@@ -147,7 +145,7 @@ sony2fuji_status assignUtf8Blob(const std::string& text, sony2fuji_blob* outBlob
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
+}
 
 extern "C" sony2fuji_status sony2fuji_extract_capture_metadata_json(
     const char* input_path,
@@ -167,10 +165,9 @@ extern "C" sony2fuji_status sony2fuji_extract_capture_metadata_json(
             return SONY2FUJI_STATUS_UNSUPPORTED;
         }
 
-        const auto meta = sony2fuji::extractTiffCaptureMetadata(fsPath, /*includeXmp=*/false);
+        const auto meta = sony2fuji::extractTiffCaptureMetadata(fsPath, false);
         nlohmann::json obj = nlohmann::json::object();
 
-        // IFD0 attribution & orientation tags.
         setString(obj, "Make", meta.make);
         setString(obj, "Model", meta.model);
         setString(obj, "Artist", meta.artist);
@@ -179,12 +176,10 @@ extern "C" sony2fuji_status sony2fuji_extract_capture_metadata_json(
         if (!meta.dateTime.empty()) {
             setString(obj, "DateTime", meta.dateTime);
         } else if (!meta.dateTimeOriginal.empty()) {
-            // Mirrors ExifInterface.addDefaultValuesForCompatibility().
             setString(obj, "DateTime", meta.dateTimeOriginal);
         }
         setUint(obj, "Orientation", meta.hasOrientation, meta.orientation);
 
-        // ExifIFD capture tags.
         setString(obj, "DateTimeOriginal", meta.dateTimeOriginal);
         setString(obj, "DateTimeDigitized", meta.dateTimeDigitized);
         setString(obj, "SubSecTime", meta.subSecTime);
@@ -227,12 +222,10 @@ extern "C" sony2fuji_status sony2fuji_extract_capture_metadata_json(
         setString(obj, "UserComment", meta.userComment);
         setString(obj, "ImageUniqueID", meta.imageUniqueId);
 
-        // Serial & owner tags (filtered by caller according to export privacy flags).
         setString(obj, "CameraOwnerName", meta.cameraOwnerName);
         setString(obj, "BodySerialNumber", meta.bodySerialNumber);
         setString(obj, "LensSerialNumber", meta.lensSerialNumber);
 
-        // GPS tags (filtered by caller according to export privacy flags).
         const auto& gps = meta.gps;
         if (gps.hasVersionId &&
             gps.versionId[0] < 0x80u && gps.versionId[1] < 0x80u &&

@@ -26,7 +26,6 @@ HWY_INLINE VF srgbEncodeVec(DF d, VF linear) {
     const auto vMinSafe = hn::Set(d, 1e-12f);
 
     const auto low = hn::Mul(linear, v1292);
-    // Guard Log2/Exp2 arguments strictly positive and finite; non-finite values propagate cleanly.
     const auto isHigh = hn::And(hn::Gt(linear, vKnee), hn::IsFinite(linear));
     const auto safeLin = hn::IfThenElse(isHigh, linear, vMinSafe);
     const auto powVal = hwy::HWY_NAMESPACE::Exp2(d, hn::Mul(hwy::HWY_NAMESPACE::Log2(d, safeLin), vInv24));
@@ -71,7 +70,6 @@ HWY_INLINE VF neutralDisplayVec(DF d, VF linear) {
     const auto positive = hn::Gt(linear, vZero);
     const auto safeLin = hn::IfThenElse(positive, linear, vOne);
     const auto ratio = hn::Div(vGray, safeLin);
-    // ratio^1.5 == ratio * sqrt(ratio)
     const auto shoulder = hn::Mul(vFactor, hn::Mul(ratio, hn::Sqrt(ratio)));
     const auto linDisp = hn::IfThenElse(
         hn::Le(linear, vZero),
@@ -494,7 +492,7 @@ void applyContrastSaturationImpl(RGB* pixels, size_t count, float contrast, floa
     }
 }
 
-} // namespace sony2fuji::photo_color_hwy::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -546,5 +544,5 @@ void applyContrastSaturation(
     HWY_DYNAMIC_DISPATCH(applyContrastSaturationImpl)(pixels, count, contrast, saturation, gamut);
 }
 
-} // namespace sony2fuji::photo_color_hwy
+}
 #endif

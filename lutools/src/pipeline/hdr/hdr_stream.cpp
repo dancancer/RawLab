@@ -36,8 +36,6 @@ bool isDirectStripEligible(const HDRRowSource& source, const HDRRenderOptions& o
         options.outputSharpening == OutputSharpening::Off;
 }
 
-// 128x128 物理分块平面：总字节严格等于 width*height*sizeof(RGB)（无尾部浪费），
-// 且每个 128x128（或边缘 tw x th）块在磁盘上完全连续，将 TileReader 缺失读降为单次 pread。
 uint64_t tilePlaneOffset(uint32_t width, uint32_t left, uint32_t top, uint32_t tileHeight) {
     return (uint64_t(top) * width + uint64_t(left) * tileHeight) * sizeof(RGB);
 }
@@ -224,7 +222,6 @@ class RenderedRows {
                            const std::function<void(uint32_t, uint32_t, RGB)>& write) {
         const uint32_t totalRows = end - first;
         if (!totalRows) return;
-        // 按行范围并行切分（parallelRowRanges），每线程借用一个 TileReader，并在行块内按 128 列切分保持旋转局部性。
         parallelRowRanges(int(totalRows), int(width_), [&](int r0, int r1) {
             LeasedReader lease(*this);
             TileReader& src = *lease.reader;
@@ -418,7 +415,6 @@ public:
         if (headroom_ && options.rendition.peakLimitEV > 0) peak_ = std::exp2(double(options.rendition.peakLimitEV));
         if (options.hasPhotoEffects()) effects_.emplace(options.effects, width, height);
         if (options.hasDetail()) {
-            // planHDRDetail 仅在单线程构造期读中心周边若干像素或估算全局直方图，复用 LeasedReader。
             LeasedReader lease(*this);
             TileReader& src = *lease.reader;
             if (!hasGeometry_) {
@@ -494,7 +490,6 @@ void stageSource(const HDRRowSource& source, const HDRRenderOptions& options,
                 if (!includeHDR) continue;
             }
             editHDRPixels(strip, options, hdr);
-            // 按 128 行一个 tile 带写入物理分块布局，免去 TileReader 每块 128 次 pread 系统调用。
             const uint32_t firstBandRows = std::min(tileEdge, uint32_t(strip.height));
             writeTiledBand(*file, source.width, firstBandRows, strip.pixels.data(), tileScratch);
             if (uint32_t(strip.height) > firstBandRows) {
@@ -521,7 +516,6 @@ HDRStreamFiles renderStreamFiles(const HDRRowSource& source, const HDRRenderOpti
     HDRStreamFiles output;
     output.result = streamShape(source, options);
     const uint64_t outputPixels = uint64_t(output.result.width) * output.result.height;
-    // 完整源双平面、输出浮点文件与成片空间一并准入，避免中途才发现磁盘不足。
     const uint64_t requiredBytes = uint64_t(source.width) * source.height * 24 +
         outputPixels * (includeHDR ? 40 : 24) + (64ull << 20);
     auto scratch = std::make_shared<Directory>(temporaryRoot, requiredBytes);
@@ -636,7 +630,6 @@ HDRStreamResult encodeStream(const HDRRowSource& source, const HDRRenderOptions&
     const JPEGTransformBase transformBase = (highDynamicRange && makeTransformBase)
         ? makeTransformBase(result.width, result.height)
         : JPEGTransformBase{};
-    // 两份浮点源、紧凑编码输入及压缩产物；不依赖稀疏文件虚报可用空间。
     const uint64_t requiredBytes = streamScratchBytes(source.width, source.height, options, highDynamicRange);
     auto scratch = std::make_shared<Directory>(temporaryRoot, requiredBytes);
 

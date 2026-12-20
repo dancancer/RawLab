@@ -95,7 +95,6 @@ struct MetalContext {
 };
 
 MetalContext* getMetalContext() {
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const contextPtr = new MetalContext();
     MetalContext& context = *contextPtr;
     static std::once_flag once;
@@ -214,23 +213,15 @@ bool runKernel(MetalContext& context, const ImageLayout& layout,
         result = std::move(candidate);
         return true;
     } catch (const sony2fuji::ProcessingCancelled&) {
-        // Cancellation is not a stats failure: rethrow it unchanged.
-        // Forward-looking defence: the only FFI caller today,
-        // sony2fuji_analyze_image, is FORCE-only and installs no cancellation
-        // scope, so a stray cancellation maps to PROCESSING_ERROR there; what the
-        // rethrow prevents is this fallback turning a cancelled run into a plain
-        // `false` and inviting an AUTO caller to redo the whole image on CPU.
         throw;
     } catch (const std::exception&) {
         return false;
     } catch (...) {
-        // computeImageStatsMetal has a no-throw promise; catch non-std::exception
-        // throws so they do not escape to direct C++ callers.
         return false;
     }
 }
 
-} // namespace
+}
 
 namespace sony2fuji {
 
@@ -289,7 +280,6 @@ bool encodeImageStatsMetalTexture(
             id<MTLTexture> texture = (__bridge id<MTLTexture>)mtlTexture;
             id<MTLDevice> device = mtlDevice ? (__bridge id<MTLDevice>)mtlDevice : commandBuffer.device;
             if (!device || ![device isEqual:context->device]) {
-                // Only share compiled pipeline when device matches; Metal default device matches across process.
                 if (device != context->device && (!device || device.registryID != context->device.registryID)) {
                     return false;
                 }
@@ -423,4 +413,4 @@ bool computeImageStatsMetalResident(
     }
 }
 
-} // namespace sony2fuji
+}

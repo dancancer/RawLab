@@ -66,7 +66,7 @@ void clearOptionalBlob(sony2fuji_blob* blob) {
     if (blob) sony2fuji_release_blob(blob);
 }
 
-} // namespace
+}
 
 sony2fuji_status sony2fuji_xmp_inspect_file(
     const char* path,

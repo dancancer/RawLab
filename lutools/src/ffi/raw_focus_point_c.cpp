@@ -125,7 +125,7 @@ void writeOutProjection(
     dst->output_height = src.outputHeight;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -250,4 +250,4 @@ sony2fuji_status sony2fuji_session_project_focus_point(
     }
 }
 
-} // extern "C"
+}

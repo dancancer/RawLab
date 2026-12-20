@@ -244,8 +244,6 @@ cv::Mat guided(const cv::Mat& lab, const cv::Mat& source, int radius, double eps
     cv::Mat result(source.size(),source.type());
     constexpr int tile = sony2fuji::denoise_tiling::kChromaGuidedTile, halo = sony2fuji::denoise_tiling::kChromaGuidedHalo;
     for (int y = 0; y < source.rows; y += tile) for (int x = 0; x < source.cols; x += tile) {
-        // tile 之间互不相交（各写各的 result 矩形）且循环在调用线程上，tile 顶就是安全边界；
-        // 公开入口在 filter 完整结束后才把 Lab 转回 RGB，取消中途图像保持原像素。
         sony2fuji::checkProcessingCancellation();
         const cv::Rect center(x,y,std::min(tile,source.cols-x),std::min(tile,source.rows-y));
         const int left = std::max(0,x-halo), top = std::max(0,y-halo);
@@ -313,7 +311,6 @@ void filter(cv::Mat& lab, const NoiseProfile& noise, bool coarse, sony2fuji::Gpu
         const float protect = std::clamp((power.at<float>(y,x)-1.5f*variance)/(2*variance),0.f,1.f);
         ab.at<cv::Vec2f>(y,x) += delta.at<cv::Vec2f>(y,x)*(noise.confidence*(1-protect));
     }
-    // 去噪优先只增加受限的粗尺度修正；不让粗尺度结构自行触发降噪。
     if (coarse) {
         cv::Mat candidate = ab.clone();
         for (int scale : {4,16}) {
@@ -336,7 +333,6 @@ void filter(cv::Mat& lab, const NoiseProfile& noise, bool coarse, sony2fuji::Gpu
     cv::mixChannels(&ab,1,&lab,1,mapping,2);
 }
 
-// 使用全图坐标重建低分辨率修正，不为 INTER_LINEAR 放大分配完整 ab 图。
 cv::Vec2f resizedChroma(const cv::Mat& image, cv::Size destination, int x, int y) {
     const auto coordinate = [](int p, int source, int target, int& first, int& second, float& fraction) {
         const float position = static_cast<float>((p + .5) * double(source) / target - .5);
@@ -381,7 +377,7 @@ cv::Mat downsampleChroma(const cv::Mat& lab, cv::Size size, const cv::Mat* prior
 }
 
 
-} // namespace
+}
 #endif
 
 namespace sony2fuji {
@@ -442,7 +438,6 @@ ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostic
 #endif
 }
 
-// 只用于调用方拥有、失败后可丢弃的工作图；公开入口保留失败不修改输入的语义。
 ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDiagnostics* diagnostics, GpuMode gpuMode, ExportColorSpace colorSpace, bool allowUnbounded) {
     if (diagnostics) *diagnostics = {};
     if (mode < 0 || mode > 2) return ErrorCode::InvalidFormat;
@@ -458,7 +453,6 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
     const auto noise = estimate(pixels, true, gamut, useOpenCvSrgb);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
-    // 逐带 guided 在阶段内复用缓冲池的工作集，整个阶段结束后再收回。
     const FilterStageRelease stageRelease;
     try {
         const auto convertRows = [&](bool toLab) {
@@ -484,16 +478,12 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
                     0, 0, cv::INTER_AREA);
             }
         }
-        // guided 的两次半径 8 滤波、sigma .7 预平滑及 sigma 6 高通总支持小于 64。
-        // 先保存原 halo，再写回中心；后续分带永远不读取已降噪的邻域。
         constexpr int rowsPerBand = sony2fuji::denoise_tiling::kChromaRowsPerBand;
         constexpr int halo = sony2fuji::denoise_tiling::kChromaBandHalo;
         cv::Mat previous;
         int previousFirst = 0, previousEnd = 0;
         bool gpuUsed = false;
         for (int y = 0; y < pixels.rows; y += rowsPerBand) {
-            // 工作图入口逐带写回图像，带顶是调用方「失败即丢弃」契约认可的安全边界；
-            // 带内部的耗时大头（guided）另有 tile 级检查点，取消在下一带或下一 tile 返回。
             sony2fuji::checkProcessingCancellation();
             const int end = std::min(pixels.rows, y + rowsPerBand);
             const int top = std::max(0, y - halo), bottom = std::min(pixels.rows, end + halo);
@@ -542,4 +532,4 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
 #endif
 }
 
-} // namespace sony2fuji
+}

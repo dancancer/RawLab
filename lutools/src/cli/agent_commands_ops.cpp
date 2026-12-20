@@ -344,7 +344,7 @@ int handleSnapshotCommand(const AgentCommandOptions& opts, const std::string& re
     return 0;
 }
 
-} // namespace
+}
 
 int handleImportXmpCommand(const AgentCommandOptions& opts) {
     if (opts.importXmpFile.empty()) {
@@ -559,8 +559,6 @@ int emitRenderResult(
     }
     if (!lensResult.is_null()) result["lens_correction"] = lensResult;
     if (opts.preview) {
-        // Use exact FINAL + no-upscale sizing, so the preview is the final
-        // result at the requested size, without interactive approximations.
         std::ifstream png(std::filesystem::u8path(recipe.outputPath), std::ios::binary);
         unsigned char header[24]{};
         png.read(reinterpret_cast<char*>(header), sizeof(header));
@@ -585,7 +583,7 @@ int emitRenderResult(
     return 0;
 }
 
-} // namespace
+}
 
 int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession) {
     if (opts.printTransfer && (opts.recipeFile.empty() || !opts.inputFile.empty() || opts.preview ||
@@ -649,5 +647,5 @@ int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionSt
     return emitRenderResult(opts, recipe, hdrResult, sdrDiagRgba16, lensResult, sampleQueries);
 }
 
-} // namespace cli_detail
-} // namespace sony2fuji
+}
+}

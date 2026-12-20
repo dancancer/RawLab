@@ -82,7 +82,7 @@ sony2fuji_status runStoreOp(sony2fuji_store* store, Fn&& fn) {
     }
 }
 
-} // namespace
+}
 
 extern "C" sony2fuji_status sony2fuji_store_open(
     const char* data_dir,

@@ -41,7 +41,6 @@ inline MTLCompileOptions* createSafeMetalCompileOptions(bool strictMath) {
     return options;
 }
 
-// Compile options that change the library binary built from source. nil means Metal's defaults.
 inline std::string metalCompileOptionsTag(MTLCompileOptions* options) {
     if (!options) return "default";
     std::string tag = "lang=" + std::to_string(static_cast<unsigned long>(options.languageVersion));
@@ -82,10 +81,6 @@ inline std::string computeMetalArchiveKey(const char* libraryName, const char* s
         CC_SHA256_Update(&ctx, osVer, static_cast<CC_LONG>(std::strlen(osVer)));
     }
     CC_SHA256_Update(&ctx, "\n", 1);
-    // An archive only serves pipelines built from the same library binary, and an archive loaded
-    // from disk is never added to. Without the library origin and options in the key, an archive
-    // left by a runtime-compiled build (0.17.x) would be loaded and missed on every launch after
-    // switching to the precompiled libraries or to different compile options.
     if (precompiledBytes && precompiledSize > 0) {
         CC_SHA256_Update(&ctx, "precompiled\n", 12);
         CC_SHA256_Update(&ctx, precompiledBytes, static_cast<CC_LONG>(precompiledSize));
@@ -130,15 +125,13 @@ inline NSURL* resolveMetalArchiveURL(const char* libraryName, const std::string&
     return [NSURL fileURLWithPath:[baseDir stringByAppendingPathComponent:filename]];
 }
 
-// 二进制归档只是加速缓存：任何一步失败，管线都照常用普通方式创建。
-// 下面记录哪一步失败、Metal 给的错误是什么，只供测试和排查使用。
 enum class MetalArchiveStep : uint8_t {
     None = 0,
-    LoadFromDisk,  // 已有归档文件读不进来（随后会新建一个）
-    Create,        // newBinaryArchiveWithDescriptor 新建失败
-    ResolveUrl,    // 算不出归档文件路径
-    AddFunctions,  // addComputePipelineFunctionsWithDescriptor 失败
-    Serialize,     // 写盘失败，或归档目录不可用
+    LoadFromDisk,
+    Create,
+    ResolveUrl,
+    AddFunctions,
+    Serialize,
 };
 
 inline const char* metalArchiveStepName(MetalArchiveStep step) {
@@ -161,7 +154,6 @@ struct MetalLibraryLoadResult {
     bool usedPrecompiled = false;
     bool archiveLoadedFromDisk = false;
     bool archiveDirty = false;
-    // 最近一次失败的归档步骤和错误（错误可能为 nil：Metal 失败时不一定给出 NSError）。
     MetalArchiveStep archiveFailedStep = MetalArchiveStep::None;
     NSError* archiveError = nil;
 };
@@ -379,8 +371,6 @@ inline void pruneStaleMetalArchives(NSURL* keepURL, const std::string& libraryNa
                 prefix.length, entry.length - prefix.length - suffix.length)];
             if (!isLowerHexArchiveDigest(digest)) continue;
             NSString* fullPath = [dirPath stringByAppendingPathComponent:entry];
-            // Only delete regular files; attributesOfItemAtPath: does not follow symlinks,
-            // so symlinks, directories, and special files matching the pattern are preserved.
             NSDictionary* attrs = [fm attributesOfItemAtPath:fullPath error:nil];
             if (!attrs || ![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
             [fm removeItemAtPath:fullPath error:nil];
@@ -428,4 +418,4 @@ inline NSUInteger clampMetalPow2Threads(id<MTLComputePipelineState> pipeline, NS
     return p;
 }
 
-} // namespace sony2fuji
+}

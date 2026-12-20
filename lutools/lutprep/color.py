@@ -4,7 +4,6 @@ import numpy as np
 import PyOpenColorIO as ocio
 
 
-# Keep these bridge matrices and curves aligned with color_converter.cpp.
 SRGB_TO_XYZ = np.array([[.4124564, .3575761, .1804375],
                         [.2126729, .7151522, .0721750],
                         [.0193339, .1191920, .9503041]])

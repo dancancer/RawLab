@@ -117,12 +117,9 @@ ErrorCode applyLUTWithConfig(
         const auto high = lut->domainMax();
         const bool unitDomain = low.r == 0.0f && low.g == 0.0f && low.b == 0.0f &&
             high.r == 1.0f && high.g == 1.0f && high.b == 1.0f;
-        // 单位域输入原样交给后端：着色器自带 clamp(0,1)（与旧暂存路径的同值钳制逐位一致），
-        // 失败回退时 CPU 第一步也做同值钳制；提交任何瓦片之前调用方像素保持原样。
         ImageData staged;
         ImageData* working = &image;
         if (!unitDomain) {
-            // 自定义域归一化有损，CPU 回退必须看到原始像素，保持旧行为。
             staged = image;
             parallelPixelRanges(staged.pixels.size(), [&](size_t first, size_t last) {
                 for (size_t i = first; i < last; ++i) {
@@ -151,9 +148,6 @@ ErrorCode applyLUTWithConfig(
         if (config.mode == GpuMode::Force) {
             return gpuStatus;
         }
-        // Auto：单位域下失败点之前已有整块瓦片提交进 image（后端仅在瓦片完整成功后回写），
-        // 回退只补未提交的尾部 [completedPixels, end)，避免对已提交像素二次套 LUT；
-        // 自定义域的暂存在失败时整体丢弃，image 未动，照旧全量 CPU。
         if (unitDomain) {
             return applyLutCpu(lut, image, completedPixels);
         }

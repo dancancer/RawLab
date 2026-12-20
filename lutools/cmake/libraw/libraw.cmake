@@ -80,8 +80,6 @@ function(rawlab_add_libraw_shared)
         set(_rawlab_expected_source_dir "${_rawlab_fc_base}/libraw-src")
     endif()
 
-    # Re-extract pristine LibRaw sources whenever patch scripts or the manifest archive change
-    # so incremental build directories never fail with stale half-patched source files.
     set(_rawlab_patch_inputs "${_RAWLAB_LUTOOLS_CMAKE_DIR}/patch-libraw.cmake")
     file(GLOB _rawlab_extra_patches "${_RAWLAB_LUTOOLS_CMAKE_DIR}/libraw-*.cmake")
     list(SORT _rawlab_extra_patches)
@@ -133,7 +131,6 @@ function(rawlab_add_libraw_shared)
         endif()
     endif()
 
-    # Keep fetch_url stable across subsequent unchanged reconfigures whenever a verified cached archive exists.
     if(NOT _rawlab_using_android_cache AND EXISTS "${_rawlab_cached_archive}")
         file(SHA256 "${_rawlab_cached_archive}" _rawlab_cached_sha)
         if(_rawlab_cached_sha STREQUAL RAWLAB_LIBRAW_SHA256)

@@ -16,4 +16,4 @@ HDRStreamResult encodeStream(const HDRRowSource& source, const HDRRenderOptions&
     bool hdr, uint32_t quality, uint32_t baseColor, const std::filesystem::path& temporaryRoot,
     const std::function<JPEGTransformBase(uint32_t width, uint32_t height)>& makeTransformBase = {});
 
-} // namespace sony2fuji::hdr
+}

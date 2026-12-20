@@ -1,6 +1,5 @@
 include(FetchContent)
 
-# Build only the image operations used by denoising, with target rather than host libraries.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_WITH_STATIC_CRT OFF CACHE BOOL "" FORCE)
 set(BUILD_LIST core,imgproc CACHE STRING "" FORCE)
@@ -13,9 +12,6 @@ foreach(option BUILD_TESTS BUILD_PERF_TESTS BUILD_EXAMPLES BUILD_opencv_apps BUI
         BUILD_ZLIB WITH_ADE BUILD_opencv_gapi BUILD_opencv_dnn)
     set(${option} OFF CACHE BOOL "" FORCE)
 endforeach()
-# OpenCV 两个归档在 Windows native 门禁两次因出网 TLS 抖动（schannel: failed to decrypt data）下载失败，
-# 照 dng-sdk.cmake 先经 rawlab_download_archive 预取（3 次重试 + SHA256 校验 + 部分文件清理）再交给 FetchContent。
-# SHA256 于 2026-11-16 用 `curl -sL <tag 官方 tarball> | shasum -a 256` 实算，与既有 pin 一致。
 set(opencv_url https://github.com/opencv/opencv/archive/refs/tags/4.12.0.tar.gz)
 set(opencv_sha256 44c106d5bb47efec04e531fd93008b3fcd1d27138985c5baf4eafac0e1ec9e9d)
 FetchContent_GetProperties(rawlab_opencv)
@@ -70,8 +66,6 @@ file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/licenses")
 configure_file("${rawlab_opencv_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/licenses/OpenCV-LICENSE" COPYONLY)
 configure_file("${rawlab_wavelib_SOURCE_DIR}/COPYRIGHT" "${CMAKE_BINARY_DIR}/licenses/wavelib-COPYRIGHT" COPYONLY)
 
-# OpenCV 把部分第三方代码编进所链接的模块；与 Mac 安装目录 share/licenses/opencv4 用同样的文件名，
-# 只放本配置实际编译并链接的部分（BUILD_LIST 及其依赖 calib3d/features2d/flann/imgcodecs/video）。
 function(rawlab_copy_license_header source destination)
     file(READ "${source}" content)
     string(FIND "${content}" "*/" header_end)

@@ -388,7 +388,7 @@ PhotoRenderSetup buildPhotoRenderSetup(
     };
 }
 
-} // namespace
+}
 
 GlesPhotoRenderer::GlesPhotoRenderer() = default;
 GlesPhotoRenderer::~GlesPhotoRenderer() = default;
@@ -649,4 +649,4 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
     }
 }
 
-} // namespace sony2fuji
+}

@@ -66,7 +66,7 @@ sony2fuji_status compileBlob(bool validArguments, sony2fuji_blob* out_blob, sony
     }
 }
 
-} // namespace
+}
 
 extern "C" sony2fuji_status sony2fuji_compile_dcp(
     const void* data, size_t size_bytes, const char* source_name,

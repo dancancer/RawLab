@@ -32,8 +32,6 @@ void applyDehazeBanded(GlesPhotoContext& context, const PhotoRenderSetup& setup,
 
 void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSetup& setup,
                                         ImageData& native, uint32_t curW, uint32_t curH) {
-    // [4a] 校准与延迟 BasicToneV3（与 T0/CPU 同序：始终在污点修复之后建场，
-    // DisplayBuffer + 校准时在校准之后建场）。
     static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
     const auto& params = setup.params;
     restoreBandedPhotoProgramState(context);
@@ -104,9 +102,6 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
 
 bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                               ImageData& native, GpuRenderOutcome& outcome) {
-    // GLES T2 前段分带：先释放旧常驻源缓存，再按与 T0/CPU 一致的物理顺序分带执行：
-    // [2] 矩阵*曝光/白平衡 -> [3] 污点修复 -> [4a] 校准与 BasicToneV3 -> [4b] Analog 扩散
-    // -> [4c] 去紫边 -> [4d] 局部蒙版 -> [5+] Analog 胶片模拟 / 基础外观 + 去雾 + 基础影调。
     const auto& params = setup.params;
     context.shrinkSsbo(context.buffers[1], context.capacities[1]);
     const bool resizeNow = params.intent == RenderIntent::Preview &&
@@ -166,7 +161,7 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
             const auto st = runAnalogFilmGles(
                 linearTex.id, displayTex.id, static_cast<int>(curW), static_cast<int>(curH),
                 setup.diagSrcW, setup.diagSrcH, params.roiMap, params.analog, params.displayInput,
-                analogPurpose, /*seed=*/0u);
+                analogPurpose, 0u);
             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed", outcome)) return false;
             context.readAnalogTexture(displayTex.id, native);
         }
@@ -216,8 +211,6 @@ bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup
 
 bool runBandedAnalogPipeline(GlesPhotoContext& context, const PhotoRenderSetup& setup,
                              ImageData& native, GpuRenderOutcome& outcome) {
-    // Scheme A physical order on OpenGL ES 3.1 (banded fallback):
-    //   Matrix/Exposure/WB/Calibration/BasicToneV3 -> Hook 1 Diffusion -> Defringe -> Hook 2 Film (or BaseLook).
     const auto& params = setup.params;
     const uint32_t upw = setup.upw;
     const uint32_t uph = setup.uph;
@@ -253,7 +246,7 @@ bool runBandedAnalogPipeline(GlesPhotoContext& context, const PhotoRenderSetup& 
             checkProcessingCancellation();
             const auto st = runAnalogFilmGles(
                 linearTex.id, displayTex.id, setup.pw, setup.ph, setup.diagSrcW, setup.diagSrcH,
-                params.roiMap, params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+                params.roiMap, params.analog, params.displayInput, analogPurpose, 0u);
             if (!mapAnalogGpuError(st, "OpenGL ES RawLab Analog film emulation failed", outcome)) return false;
             context.readAnalogTexture(displayTex.id, native);
             displayTex.reset();
@@ -440,7 +433,7 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderS
     return true;
 }
 
-} // namespace
+}
 
 bool executeBandedPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                            ImageData& output, GpuRenderOutcome& outcome,
@@ -523,4 +516,4 @@ bool executeSimplePipeline(GlesPhotoContext& context, const PhotoRenderSetup& se
     return true;
 }
 
-} // namespace sony2fuji::gles_photo_detail
+}

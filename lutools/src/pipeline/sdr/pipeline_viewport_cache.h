@@ -48,4 +48,4 @@ struct PipelineViewportCache {
     );
 };
 
-} // namespace sony2fuji
+}

@@ -239,7 +239,7 @@ void computeSourceFingerprint(PhotoRenderState& state) {
     }
 }
 
-} // namespace
+}
 
 bool ensureResidentEncoder(PhotoRenderState& state) {
     if (state.activeEnc) return true;
@@ -405,7 +405,6 @@ bool runResidentPhotoStage(
             extraBuffer, extraBytes, extraBytesLen)) {
         return false;
     }
-    // Keep cached srcBuf strictly read-only after first stage writes to workA.
     if (state.current == state.srcBuf) {
         state.current = state.workA;
         state.next = state.workB;
@@ -461,6 +460,6 @@ bool executeResidentRender(PhotoRenderState& state, ImageData& output) {
     return finalizeResidentOutput(state, finalBuf, u8Buf, statsJob, output);
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

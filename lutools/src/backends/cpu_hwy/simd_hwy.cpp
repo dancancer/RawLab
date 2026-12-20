@@ -538,7 +538,7 @@ void sum3RowPackedRgbImpl(const float* HWY_RESTRICT src, float* HWY_RESTRICT dst
     }
 }
 
-} // namespace sony2fuji::simd_hwy::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -602,5 +602,5 @@ void sum3RowPackedRgb(const float* src, float* dst, int width) noexcept {
     HWY_DYNAMIC_DISPATCH(sum3RowPackedRgbImpl)(src, dst, width);
 }
 
-} // namespace sony2fuji::simd_hwy
+}
 #endif

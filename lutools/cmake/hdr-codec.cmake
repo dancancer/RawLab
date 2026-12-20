@@ -17,8 +17,6 @@ function(rawlab_add_hdr_codec)
             (NOT TARGET rawlab_jpeg AND NOT FETCHCONTENT_SOURCE_DIR_RAWLAB_JPEG_SOURCE))
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         if(NOT DEFINED RAWLAB_HDR_SOURCE_CACHE)
-            # 与 RAWLAB_LENS_SOURCE_CACHE 同式:CI 设跨 run 稳定目录后,hdr 归档与解包源码
-            # 不再随 workspace 冷启动重下;prepare_source 命中照样逐文件对照 SHA256 pin。
             set(RAWLAB_HDR_SOURCE_CACHE "$ENV{RAWLAB_HDR_SOURCE_CACHE}" CACHE PATH "Persistent hdr codec source cache root")
         endif()
         set(hdr_sources_args)

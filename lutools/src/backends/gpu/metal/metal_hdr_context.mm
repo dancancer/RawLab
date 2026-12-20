@@ -96,7 +96,6 @@ bool MetalHdrContext::ensureReady(std::string* outError) {
 }
 
 MetalHdrContext& sharedMetalContext() {
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const ctx = new MetalHdrContext();
     return *ctx;
 }
@@ -192,6 +191,6 @@ HdrBandBudget effectiveMetalHdrBudget(const MetalHdrContext& ctx, bool* outExhau
 #endif
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // __APPLE__
+#endif

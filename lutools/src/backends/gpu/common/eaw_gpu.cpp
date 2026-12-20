@@ -267,9 +267,9 @@ bool executeEawOnGpu(Operation operation) {
     return executeEawStandalone(operation);
 }
 
-#endif // SONY2FUJI_ENABLE_METAL || SONY2FUJI_ENABLE_GLES || SONY2FUJI_ENABLE_D3D11
+#endif
 
-} // namespace
+}
 
 void releaseIdleStandaloneEawBuffers() noexcept {
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
@@ -355,4 +355,4 @@ bool gpuEawFilter(
 #endif
 }
 
-} // namespace sony2fuji
+}

@@ -1,4 +1,3 @@
-//! 手动真实 RAW 基准，默认测试不依赖私人样片或机器性能。
 use super::*;
 use std::time::Instant;
 

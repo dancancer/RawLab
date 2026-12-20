@@ -19,7 +19,7 @@ struct alignas(16) EawShaderParams {
     uint32_t outHeight = 0;
     uint32_t regionX = 0;
     uint32_t regionY = 0;
-    uint32_t flags = 0; // bit0=writeDetail, bit1=accumFiltered, bit2=resetFiltered, bit3=addCoarse
+    uint32_t flags = 0;
 
     int32_t offsetX = 0;
     int32_t offsetY = 0;
@@ -77,7 +77,6 @@ public:
     virtual std::unique_ptr<FilterContext> activate() = 0;
     virtual size_t maxBufferFloats() const = 0;
     virtual void trimPool() {}
-    // 同 FilterDevice::releaseIdleBuffers。
     virtual void releaseIdleBuffers() {}
     virtual bool deviceLost() const { return false; }
     virtual void clearErrors() {}
@@ -142,10 +141,8 @@ using EawPatchSigmaFn = void (*)(const float* patchesRgb64x64, int patchCount, f
 
 bool eawGpuAvailable();
 
-// 渲染结束时调用：进程级 C5 小波设备在锁内把空闲缓冲收回固定上限。
 void releaseIdleStandaloneEawBuffers() noexcept;
 
-// C5 小波 GPU 阶段结束时调用，规则同 releaseIdleFilterBuffersAfterStage。
 void releaseIdleEawBuffersAfterStage() noexcept;
 struct EawStageRelease {
     EawStageRelease() = default;
@@ -154,8 +151,6 @@ struct EawStageRelease {
     ~EawStageRelease() { releaseIdleEawBuffersAfterStage(); }
 };
 
-// Executes C5 6-level EAW analysis (global band energy + 24x 64x64 patch MAD) on GPU.
-// On failure sets lastGpuFilterOutcome() and leaves `analysis` unmodified.
 bool gpuEawAnalyze(
     const float* rgb, int width, int height,
     const EawGpuModel& model,
@@ -164,8 +159,6 @@ bool gpuEawAnalyze(
     EawPatchSigmaFn patchSigmaFn,
     EawGpuAnalysis& analysis);
 
-// Executes C5 6-level EAW filtering + soft thresholding + sigma=3 variance-aware restoration on GPU.
-// On failure sets lastGpuFilterOutcome() and leaves `outputRgb` untouched.
 bool gpuEawFilter(
     const float* rgb, int width, int height,
     const EawGpuModel& model,
@@ -192,6 +185,6 @@ bool runEawFilterDevice(
     const float thresholds[6][3],
     float* outputRgb);
 
-} // namespace detail
+}
 
-} // namespace sony2fuji
+}

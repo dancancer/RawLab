@@ -161,8 +161,6 @@ sony2fuji_status sony2fuji_analyze_image(
         };
         sony2fuji::ImageStats stats;
 #if defined(SONY2FUJI_ENABLE_METAL)
-        // These pixels already live on the CPU. Upload/readback costs more than
-        // the optimized counting loop on measured Apple Silicon workloads.
         const bool complete = mode == SONY2FUJI_GPU_FORCE &&
             sony2fuji::computeImageStatsGpuMetal(view, stats, clipping_mask != nullptr);
         if (!complete) {
@@ -229,7 +227,7 @@ bool validBshImageBuffer(const sony2fuji_buffer* image, uint32_t& outChannels, u
     return requiredBytes <= image->size_bytes;
 }
 
-} // namespace
+}
 
 sony2fuji_status sony2fuji_diagnose_image(
     const sony2fuji_buffer* image,

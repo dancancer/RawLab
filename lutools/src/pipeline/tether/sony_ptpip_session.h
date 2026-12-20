@@ -117,7 +117,6 @@ struct BindListingItem {
     std::optional<std::string> sourceDigest;
 };
 
-// Maps itemId -> matched CameraRemoteAsset
 std::map<std::string, CameraRemoteAsset> bindTransferJobToListing(
     const std::string& originalListingOwner,
     const std::vector<BindListingItem>& items,
@@ -327,7 +326,6 @@ private:
     bool startNextDownloadChunk();
 };
 
-// Synchronous driver executing a PtpipSessionMachine workflow over IByteChannel.
 bool runPtpipWorkflow(
     PtpipSessionMachine& machine,
     IByteChannel& cmdChannel,
@@ -336,4 +334,4 @@ bool runPtpipWorkflow(
     const std::function<uint64_t()>& clockMsFn = nullptr,
     const std::function<void(uint32_t)>& sleepMsFn = nullptr);
 
-} // namespace sony2fuji::sony
+}

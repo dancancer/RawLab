@@ -12,7 +12,6 @@ struct RawInfoResult {
     nlohmann::json result = nullptr;
 };
 
-// Identification metadata only: no unpack, demosaic or final-size prediction.
 RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path);
 
-} // namespace sony2fuji
+}

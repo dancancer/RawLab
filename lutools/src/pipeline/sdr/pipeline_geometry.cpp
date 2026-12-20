@@ -70,4 +70,4 @@ RenderStatus Pipeline::finishGeometry(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

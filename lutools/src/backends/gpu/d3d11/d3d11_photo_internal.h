@@ -94,7 +94,7 @@ struct alignas(16) Parameters {
     float parametricSplits[4];
     float colorGradingGlobal[4];
     float colorGradingMix[4];
-    uint32_t band[4]; // source row, destination row, output rows, reserved
+    uint32_t band[4];
     uint32_t basicV3[4];
     float basicTone[4];
 };
@@ -168,7 +168,7 @@ struct PhotoPreparedSetup {
     uint32_t gpuBasicFieldH = 1u;
 };
 
-} // namespace sony2fuji::d3d11_detail
+}
 
 namespace sony2fuji {
 
@@ -452,4 +452,4 @@ struct D3D11PhotoRenderer::Impl {
         GpuExecutionTier tierFloor, PhotoPreparedSetup& setup, GpuRenderOutcome& outcome);
 };
 
-} // namespace sony2fuji
+}

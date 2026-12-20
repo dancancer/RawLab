@@ -44,7 +44,6 @@ bool exportProRawHdr(
     config.base_color = settings.baseColor;
     config.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
     config.metadata_source_path = recipe.inputPath.c_str();
-    // 全零 source_sha256：导出内部在 validate 单次读取时自采冻结摘要，CLI 不再前置扫盘。
     auto streamed = hdrInitial<sony2fuji_hdr_stream_result_v1>();
     const auto temporary = std::filesystem::temp_directory_path().u8string();
     result.status = sony2fuji_hdr_export_proraw_json(
@@ -97,7 +96,6 @@ bool decodeHdrSource(
     auto options = hdrInitial<sony2fuji_hdr_decode_options_v1>();
     options.intent = SONY2FUJI_INTENT_FINAL;
     if (cameraRAW) {
-        // 相机显影（白平衡、镜头、相机配置）随配方 JSON 的 input.camera_development 传入。
         result.status = directExport
             ? sony2fuji_hdr_decode_camera_raw_lazy_json(
                 sessionPtr, recipe.inputPath.c_str(), &options, editState.c_str(), &source.value, &result.diagnostic)
@@ -196,5 +194,5 @@ void exportRenderedHdrPair(
     if (result.status != SONY2FUJI_STATUS_OK) result.error = hdrMemoryErrorDetail(result.diagnostic);
 }
 
-} // namespace cli_detail
-} // namespace sony2fuji
+}
+}

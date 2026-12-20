@@ -15,7 +15,6 @@ public:
     GlesPhotoRenderer(const GlesPhotoRenderer&) = delete;
     GlesPhotoRenderer& operator=(const GlesPhotoRenderer&) = delete;
 
-    // decodeRevision is session-owned; zero disables reuse for mutable buffer inputs.
     GpuRenderOutcome renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);

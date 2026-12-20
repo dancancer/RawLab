@@ -46,4 +46,4 @@ NoiseParameters selectNoiseProfile(const std::string& cameraModel, float iso) {
     }
     throw std::invalid_argument("No DualDn noise profile for this ISO");
 }
-} // namespace sony2fuji::ai
+}

@@ -9,7 +9,7 @@ ThreadMemoryShortfall& lastMemoryShortfall() noexcept {
     return shortfall;
 }
 
-} // namespace sony2fuji::hdr_ffi
+}
 
 namespace {
 using namespace sony2fuji;
@@ -87,7 +87,7 @@ sony2fuji_status decodeCameraRawJsonEntry(
         header(options, SONY2FUJI_HDR_FIELD_REQUEST);
         requirePath(file);
         hdr::validateDecodeSize(options->intent, options->long_edge, true);
-        const auto state = resolveHdrEditStateForJson(session ? &session : nullptr, edit_state_json, /*requireHdr=*/false);
+        const auto state = resolveHdrEditStateForJson(session ? &session : nullptr, edit_state_json, false);
         std::string profilePath;
         const auto spec = buildCameraRawDevSpecFromState(
             session, state, options->intent == SONY2FUJI_INTENT_PREVIEW, options->long_edge, profilePath);
@@ -143,7 +143,7 @@ sony2fuji_status encodeHdrDisplay8Buffer(
         return SONY2FUJI_STATUS_PROCESSING_ERROR;
     }
 }
-} // namespace
+}
 
 extern "C" {
 sony2fuji_status sony2fuji_hdr_encode_rgba16(
@@ -185,7 +185,7 @@ sony2fuji_status sony2fuji_hdr_encode_rgba16(
             source->width,
             source->height,
             source->stride_bytes,
-            /*linearToSrgb=*/true);
+            true);
         if (!rgba16.data) {
             return SONY2FUJI_STATUS_OUT_OF_MEMORY;
         }
@@ -202,14 +202,14 @@ sony2fuji_status sony2fuji_hdr_encode_rgba8(
     const sony2fuji_hdr_buffer_v1* source,
     sony2fuji_buffer* out_rgba8
 ) {
-    return encodeHdrDisplay8Buffer(source, /*bgra=*/false, out_rgba8);
+    return encodeHdrDisplay8Buffer(source, false, out_rgba8);
 }
 
 sony2fuji_status sony2fuji_hdr_encode_bgra8(
     const sony2fuji_hdr_buffer_v1* source,
     sony2fuji_buffer* out_bgra8
 ) {
-    return encodeHdrDisplay8Buffer(source, /*bgra=*/true, out_bgra8);
+    return encodeHdrDisplay8Buffer(source, true, out_bgra8);
 }
 
 sony2fuji_status sony2fuji_hdr_encode_rgba8_into(
@@ -234,7 +234,7 @@ sony2fuji_status sony2fuji_hdr_encode_rgba8_into(
             source->width,
             source->height,
             source->stride_bytes,
-            /*bgra=*/false,
+            false,
             dst,
             dst_size_bytes,
             dst_stride_bytes));
@@ -286,7 +286,6 @@ sony2fuji_status sony2fuji_hdr_display_into(
         uint32_t(hdr::kDisplayBgra8Srgb) == SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB, "HDR display flags");
     const bool falseColor = (flags & SONY2FUJI_HDR_DISPLAY_FALSE_COLOR) != 0;
     const bool bgra8 = (flags & SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB) != 0;
-    // 8 位 sRGB 装不下扩展 HDR，也不能承载 P3 值：这些组合没有正确解释，直接拒绝。
     const bool contradictory = bgra8 &&
         ((flags & SONY2FUJI_HDR_DISPLAY_P3) != 0 || (!falseColor && (flags & SONY2FUJI_HDR_DISPLAY_SDR) == 0));
     if (!dst || (flags & ~uint32_t(hdr::kDisplayAllFlags)) != 0 || contradictory || (!sdrPlane && !falseColor) ||
@@ -655,7 +654,7 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_json(
     sony2fuji_hdr_image_pair_v1* result,
     sony2fuji_hdr_diagnostic_v1* diagnostic
 ) {
-    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, /*generateSdr=*/true, result, diagnostic);
+    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, true, result, diagnostic);
 }
 
 sony2fuji_status sony2fuji_hdr_decode_camera_raw_lazy_json(
@@ -666,7 +665,7 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_lazy_json(
     sony2fuji_hdr_image_pair_v1* result,
     sony2fuji_hdr_diagnostic_v1* diagnostic
 ) {
-    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, /*generateSdr=*/false, result, diagnostic);
+    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, false, result, diagnostic);
 }
 
 sony2fuji_status sony2fuji_hdr_ensure_sdr(
@@ -750,4 +749,4 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_committed(
         hdrSessionDidRenderCPU(session);
     });
 }
-} // extern "C"
+}

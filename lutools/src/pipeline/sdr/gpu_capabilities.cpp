@@ -40,4 +40,4 @@ bool computeImageStatsGpuMetal(const PixelBufferView& buffer, ImageStats& output
     return computeImageStatsMetal(buffer, output, includeClipping);
 }
 
-} // namespace sony2fuji
+}

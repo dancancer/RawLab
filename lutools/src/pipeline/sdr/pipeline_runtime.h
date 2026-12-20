@@ -160,4 +160,4 @@ struct PipelineRuntimeState {
     void releaseGpuWorkspaces() noexcept;
 };
 
-} // namespace sony2fuji
+}

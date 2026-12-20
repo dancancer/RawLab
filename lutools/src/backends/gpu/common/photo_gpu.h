@@ -31,14 +31,9 @@ enum class GpuBackendFault : int32_t {
     DeviceError = 4,
     FilterError = 5,
     UnsupportedCapability = 6,
-    // 显存预算。GpuFailureKind::OutOfMemory 时是运行期设备显存不足（可降一级重试，只在后端内部出现）；
-    // GpuFailureKind::Unsupported 时是没有放得下的 GPU 层级（Auto 退 CPU，Force 失败），对外报告回退原因 15。
     VramBudget = 7
 };
 
-// Maps a GPU filter failure to an ErrorCode for stages outside the photo tier-retry renderer (e.g., wavelet):
-// device VRAM exhaustion (VramBudget) maps to Unsupported so GpuMode::Auto falls back to CPU and GpuMode::Force
-// reports UnsupportedReason::ForceGpu with fallback reason 15, while host/non-VramBudget OOM stays OutOfMemory.
 inline ErrorCode errorCodeFromGpuFilterFailure(GpuFailureKind failure, GpuBackendFault fault) noexcept {
     if (failure == GpuFailureKind::Unsupported ||
         (failure == GpuFailureKind::OutOfMemory && fault == GpuBackendFault::VramBudget)) {
@@ -116,10 +111,6 @@ struct PhotoGpuCapabilities {
 
 PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height, uint32_t requiredLibraries = 0) noexcept;
 
-// `PhotoParams` (3544 bytes) is byte-frozen; secondary parameter buffers bind via dedicated
-// shared shader headers (`photo_color_science_shader.h`, `photo_spatial_shader.h`,
-// `dcp_look_shader.h`, `photo_film_optics_shader.h`).
-
 class MetalPhotoRenderer {
 public:
     MetalPhotoRenderer();
@@ -193,4 +184,4 @@ bool renderPhotoMetal(
     ImageData& output
 );
 
-} // namespace sony2fuji
+}

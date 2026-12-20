@@ -16,7 +16,7 @@
 namespace sony2fuji {
 struct GpuExecutionPlan;
 struct GpuMemoryBudget;
-} // namespace sony2fuji
+}
 
 namespace sony2fuji::hdr {
 
@@ -55,75 +55,75 @@ void setLastHdrRenderBackend(HdrGpuBackend backend) noexcept;
 size_t hdrGpuAutoMinPixels() noexcept;
 
 struct alignas(16) HdrEditGpuParams {
-    uint32_t dims[4]{};       // srcW, srcH, dstW, dstH
-    uint32_t meta[4]{};       // processingVersion, isHdr, integerGeom, cropX
-    uint32_t geom[4]{};       // cropY, quarterTurns, flipH, flipV
-    uint32_t flags0[4]{};     // useToneV2, hasCurve, hasParametric, curveApplyToLuma
-    uint32_t flags1[4]{};     // hslActive, gradingActive, gradingV2, useLook
-    uint32_t flags2[4]{};     // lutSize, peakLimitActive, trackMax, hasChannelCurves
-    float wbExp[4]{};         // wbR, wbG, wbB, exposureScale
-    float tone0[4]{};         // contrast, highlights, shadows, saturation
-    float tone1[4]{};         // blackPoint, whitePoint, curveStrength, vibrance
-    float rendition[4]{};     // peakLimit, sdrExposureScale, sdrContrast, sdrSaturation
-    float lookScalars[4]{};   // lookLow, lookHigh, lookStrength, workgroupCountX (unused=0)
-    float domainMin[4]{};     // r, g, b, 0
-    float domainMax[4]{};     // r, g, b, 0
+    uint32_t dims[4]{};
+    uint32_t meta[4]{};
+    uint32_t geom[4]{};
+    uint32_t flags0[4]{};
+    uint32_t flags1[4]{};
+    uint32_t flags2[4]{};
+    float wbExp[4]{};
+    float tone0[4]{};
+    float tone1[4]{};
+    float rendition[4]{};
+    float lookScalars[4]{};
+    float domainMin[4]{};
+    float domainMax[4]{};
     float hslHue[2][4]{};
     float hslSat[2][4]{};
     float hslLight[2][4]{};
-    float gradingCoef[4][4]{}; // shadow, mid, highlight, global (xyz), .w unused
-    float gradingMix[4]{};     // lum0, lum1, lum2, lum3
-    float gradingParams[4]{};  // blending, balance, 0, 0
+    float gradingCoef[4][4]{};
+    float gradingMix[4]{};
+    float gradingParams[4]{};
 };
 static_assert(sizeof(HdrEditGpuParams) == 400, "HdrEditGpuParams must be 400 bytes");
 static_assert(sizeof(HdrEditGpuParams) % 16 == 0);
 
 struct alignas(16) HdrCurveGpuParams {
-    uint32_t counts[4]{};        // master, R, G, B (each 0..32 segments)
-    uint32_t flags[4]{};         // applyToLuma, parametricActive, legacyStrengthActive, 0
-    float parametricAmps[4]{};   // shadows, darks, lights, highlights
-    float parametricSplits[4]{}; // splitShadow, splitMidtone, splitHighlight, legacyCurveStrength
-    float ranges[128][4]{};      // 0..31 master, 32..63 R, 64..95 G, 96..127 B: x0, x1, y0, y1
-    float tangents[128][4]{};    // 0..31 master, 32..63 R, 64..95 G, 96..127 B: t0, t1, h, dy
+    uint32_t counts[4]{};
+    uint32_t flags[4]{};
+    float parametricAmps[4]{};
+    float parametricSplits[4]{};
+    float ranges[128][4]{};
+    float tangents[128][4]{};
 };
 static_assert(sizeof(HdrCurveGpuParams) == 4160, "HdrCurveGpuParams must be 4160 bytes");
 
 struct alignas(16) HdrGeomGpuParams {
-    uint32_t dims[4]{};      // srcW, srcH, dstW, dstH
-    uint32_t xform[4]{};     // quarterTurns, flipH, flipV, active
-    float crop[4]{};         // cropX, cropY, cropW, cropH
-    float coeffs[4]{};       // cosine, sine, perspH, perspV
-    float canvas[4]{};       // scale, rotW, rotH, 0
+    uint32_t dims[4]{};
+    uint32_t xform[4]{};
+    float crop[4]{};
+    float coeffs[4]{};
+    float canvas[4]{};
 };
 static_assert(sizeof(HdrGeomGpuParams) == 80, "HdrGeomGpuParams must be 80 bytes");
 
 struct alignas(16) HdrResampleGpuParams {
-    uint32_t dims[4]{}; // srcW, srcH, dstW, dstH
+    uint32_t dims[4]{};
 };
 static_assert(sizeof(HdrResampleGpuParams) == 16, "HdrResampleGpuParams must be 16 bytes");
 
 struct alignas(16) HdrDetailGpuParams {
-    uint32_t dims[4]{};    // width, height, radius, pass (0=stops,1=blurH,2=blurV,3=apply,4=outSharpen)
-    float scalars[4]{};    // sharpening, clarity, dehaze, denoise
-    float extra[4]{};      // veil, peak, outputSharpenStrength, clarityNorm
+    uint32_t dims[4]{};
+    float scalars[4]{};
+    float extra[4]{};
 };
 static_assert(sizeof(HdrDetailGpuParams) == 48, "HdrDetailGpuParams must be 48 bytes");
 
 struct alignas(16) HdrEffectsGpuParams {
-    uint32_t dims[4]{};    // width, height, fullWidth, fullHeight
-    uint32_t flags[4]{};   // active, vignetteActive, grainActive, grainToneCurve
-    float vignette[4]{};   // amount, midpoint, roundness, feather
-    float vignetteEx[4]{}; // highlightProtection, roiOffX, roiOffY, roiScaleX
-    float grain[4]{};      // amount, size, roughness, color
-    float grainEx[4]{};    // shadows, highlights, seedAsFloatBits, roiScaleY
-    float extra[4]{};      // peakLimit, 0, 0, 0
+    uint32_t dims[4]{};
+    uint32_t flags[4]{};
+    float vignette[4]{};
+    float vignetteEx[4]{};
+    float grain[4]{};
+    float grainEx[4]{};
+    float extra[4]{};
 };
 static_assert(sizeof(HdrEffectsGpuParams) == 112, "HdrEffectsGpuParams must be 112 bytes");
 
 struct alignas(16) HdrDisplayGpuParams {
-    uint32_t dims[4]{};    // width, height, pixelCount, flags
-    uint32_t strides[4]{}; // outStrideBytes, 0, 0, 0
-    float headroom[4]{};   // displayHeadroom, contentHeadroom, shoulderA, isSdr
+    uint32_t dims[4]{};
+    uint32_t strides[4]{};
+    float headroom[4]{};
 };
 static_assert(sizeof(HdrDisplayGpuParams) == 48, "HdrDisplayGpuParams must be 48 bytes");
 
@@ -240,10 +240,7 @@ bool d3d11HdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint3
     const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
 void d3d11HdrTrimMemory() noexcept;
 uint64_t d3d11HdrBandedDispatchCount() noexcept;
-// Resident budget the shared HDR context sized from its adapter; 0 when no device can be created.
 size_t d3d11HdrResidentBudget() noexcept;
-// Diagnostics: the shared planner's last HDR decision, the budget it used, and the peak of the
-// HDR device's allocation ledger (reset restarts the peak from the live bytes).
 GpuExecutionPlan d3d11HdrLastExecutionPlan() noexcept;
 GpuMemoryBudget d3d11HdrLastMemoryBudget() noexcept;
 uint64_t d3d11HdrDeviceMemoryPeakBytes(bool reset = false) noexcept;
@@ -272,5 +269,5 @@ bool glesHdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32
 uint64_t glesHdrBandedDispatchCount() noexcept;
 #endif
 
-} // namespace detail
-} // namespace sony2fuji::hdr
+}
+}

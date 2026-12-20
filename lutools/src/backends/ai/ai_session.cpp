@@ -127,7 +127,7 @@ std::string AISession::packageStamp() const {
     return result.str();
 }
 
-void AISession::ensurePackage() {
+void AISession::ensureModelPackage() {
     try {
         const auto stamp = packageStamp();
         if (!package_ || stamp != stamp_) {
@@ -141,8 +141,10 @@ void AISession::ensurePackage() {
         throw std::runtime_error(lastError);
     }
     diagnostics_.field("model_digest",package_->digest);
+}
+
+void AISession::ensureRuntimeIdentity() {
     if (!runtimeDigest_.empty()) return;
-    // 显卡选择失败是设备错误，不包装成模型损坏；同一任务的全部网络固定到该设备。
     const auto identity = package_->digest + ":" + runtimeVersion();
     runtimeDigest_ = sha256Bytes(identity.data(),identity.size());
 }
@@ -152,7 +154,8 @@ std::string AISession::renderKey(const std::string& path, const RAWProcessOption
         lastError = "AI denoising does not support automatic white balance";
         throw Unsupported(lastError);
     }
-    ensurePackage();
+    ensureModelPackage();
+    ensureRuntimeIdentity();
     const auto id = sourceIdentity.empty() ? sourceIdentityKey(path) : sourceIdentity;
     if (package_->isV2()) {
         const std::string modeTag = mode_ == Mode::Quality ? "quality" : "fast";
@@ -219,14 +222,13 @@ PreparedDenoise AISession::loadPreparedResult(const std::string& path, const RAW
                 throw NotReady(lastError);
             }
             PreparedDenoise loaded;
-            loaded.bayer = RAWBayerOverride{metadata->width, metadata->height, std::move(raw->values), {}, /*protectSensorHighlights=*/true, 1.0f};
+            loaded.bayer = RAWBayerOverride{metadata->width, metadata->height, std::move(raw->values), {}, true, 1.0f};
             resolvedKey = key;
             lastError.clear();
             lastBackend = engine + "=" + rawProducer;
             return loaded;
         }
         const auto rawKey = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
-        // 只有 prepare 发布完整结果，渲染与导出不触发模型推理。
         if (auto scene = cache.load(sceneRGBCacheKey(rawKey, options), CacheKind::SceneRGB, 0, 0, {}, &rgbProducer)) {
             PreparedDenoise loaded;
             loaded.scene = std::move(*scene);
@@ -240,7 +242,6 @@ PreparedDenoise AISession::loadPreparedResult(const std::string& path, const RAW
         auto cameraCorrection = raw ? cache.loadRGBCorrection(rgbCacheKey(rawKey, options), metadata->width, metadata->height,
             rawPayload, &rgbProducer) : std::optional<std::vector<RGB>>{};
         if (!raw || !cameraCorrection) {
-            // 准备任务使用新会话；驱动/适配器身份变化或首次查询失败后，只刷新并重查一次。
             const auto runtime = package_->digest + ":" + runtimeVersion(true);
             const auto current = sha256Bytes(runtime.data(), runtime.size());
             if (attempt == 0 && current != runtimeDigest_) { runtimeDigest_ = current; continue; }
@@ -286,9 +287,9 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     lastBackend.clear();
     if (options.useAutoWhiteBalance) throw std::invalid_argument("AI denoising does not support automatic white balance");
     notify(progress, Phase::Loading, 0, 1);
-    ensurePackage();
+    ensureModelPackage();
+    ensureRuntimeIdentity();
     const AIExecution execution{selectedDevice_ ? &*selectedDevice_ : nullptr,&diagnostics_};
-    // 与 HDR prepare 同口径：身份哈希传入取消检查点，长文件哈希过程中也能取消。
     const auto sourceId = sourceIdentityKey(path, checkProcessingCancellation);
     const bool isV2 = package_->isV2();
     const auto rawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
@@ -362,7 +363,6 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
         } else {
             auto decode = options;
             decode.halfSize = false; decode.rawNoiseReduction = 0; decode.bayerOverride = nullptr;
-            // AI 输出就是细节阶段：AI 的输入解码不做 v4 捕获锐化（与 Pipeline::captureSharpeningActive 一致）。
             decode.captureSharpening = false;
             decode.outputLinear = true; decode.outputAdobe = false; decode.outputAces = false;
             decode.applyBaselineExposure = false; decode.matchEmbeddedPreviewExposure = false;
@@ -376,8 +376,6 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
                 *package_,backend_,report.rgb,[&](size_t done,size_t total) { return !progress || progress(Phase::RGB,done,total); },execution);
             scene = {};
             validateSource(); notify(progress,Phase::Saving,0,1);
-            // 对齐 prepareHDRBayer：notify(Saving,1,1)、validateSource 与取消检查全部在
-            // beforePublish 内、rename 提交点之前执行；发布之后不再轮询取消。
             cache.store(sceneKey,CacheKind::SceneRGB,correction.width,correction.height,
                 correction.values.data(),correction.values.size(),{},report.rgb.backend,[&] {
                     notify(progress,Phase::Saving,1,1); validateSource(); checkProcessingCancellation(); });
@@ -471,7 +469,6 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
                 [&](size_t done, size_t total) { return !progress || progress(Phase::Raw, done, total); },execution);
             validateSource();
             notify(progress, Phase::Saving, 0, 1);
-            // 第一阶段 RAW 缓存按阶段语义保留（可复用 .rawcache），只保留会话通道检查点。
             cache.store(rawKey, CacheKind::Raw, source.width, source.height, denoised.normalizedMosaic.data(),
                         denoised.normalizedMosaic.size(), {}, report.raw.backend,[&] { checkProcessingCancellation(); }, &rawPayload);
         }
@@ -488,16 +485,13 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             if (correction.width <= 0 || correction.height <= 0)
                 throw std::runtime_error("Invalid AI RGB correction dimensions");
             notify(progress, Phase::Saving, 0, 1);
-            // 对齐 prepareHDRBayer：最终 RGB 缓存在 rename 提交点前完成 notify、校验与取消检查；
-            // 发布之后不再轮询取消，迟到的取消不撤销已完整保存的结果。
             cache.store(rgbKey, CacheKind::RGB, correction.width, correction.height, correction.values.data(), correction.values.size(), rawPayload, report.rgb.backend,[&] {
                 notify(progress,Phase::Saving,1,1); validateSource(); checkProcessingCancellation(); });
             correction = {};
         }
     }
-    // 只清理本功能命名的可重建缓存；当前照片两阶段结果始终保留。
     try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {rawKey, rgbKey}); }
-    catch (const std::filesystem::filesystem_error&) { /* 并发缓存清理失败不撤销已完整保存的结果。 */ }
+    catch (const std::filesystem::filesystem_error&) {  }
     releaseResult(); lastError.clear();
     lastBackend = producers(report.raw.backend, report.rgb.backend);
     return report;
@@ -510,7 +504,8 @@ std::string AISession::hdrBayerKey(const std::string& path, bool legacySonyCrop,
     const bool supported = (backend_ == Backend::Auto || backend_ == Backend::CoreML) && CoreMLGraph::gpuPlanAvailable();
 #endif
     if (!supported) throw Unsupported("HDR Bayer AI requires the platform hardware GPU");
-    ensurePackage();
+    ensureModelPackage();
+    ensureRuntimeIdentity();
     const auto id = sourceIdentity.empty() ? sourceIdentityKey(path, checkProcessingCancellation) : sourceIdentity;
     if (package_->isV2()) {
         const std::string engine = v2EngineTag(mode_, false);
@@ -588,4 +583,4 @@ RAWBayerOverride AISession::loadHDRBayer(const std::string& key, const RAWBayerS
     lastBackend = producer;
     return {metadata.width, metadata.height, std::move(raw->values), {}, true};
 }
-} // namespace sony2fuji::ai
+}

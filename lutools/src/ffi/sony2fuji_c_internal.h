@@ -224,5 +224,5 @@ inline void writeViewportRoiResult(
     outResult->full_native_height = r.fullNativeHeight;
 }
 
-} // namespace ffi_detail
-} // namespace sony2fuji
+}
+}

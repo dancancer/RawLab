@@ -28,14 +28,12 @@ namespace sony2fuji {
 #if defined(SONY2FUJI_ENABLE_GLES)
 namespace {
 constexpr bool kGlesGeometrySupported = true;
-} // namespace
+}
 #endif
 
 RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* outBuffer) {
     try {
         beginAiOperation("render");
-        // 取消对预览到缓冲区、以及 FINAL 导出（文件或缓冲区）都生效。编码器在替换目标文件
-        // 之前还有一次提交点检查，所以 FINAL 取消既不会留下半成品，也不会覆盖已有目标。
         const bool cancellable =
             params.outputTarget == RenderOutputTarget::Buffer ||
             params.outputTarget == RenderOutputTarget::GpuSurface ||
@@ -196,14 +194,11 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     auto& rawCache = *pipeline_.rawCache_;
     auto& viewport = *pipeline_.viewportCache_;
     auto* runtime = pipeline_.runtime_.get();
-    // 后端直接读取 RAW 或视口 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
     const GpuSourceSpan activeGpuSourceSpan = gpuSourceIsViewportRaw_ ? viewport.viewportRawCache.sourceSpan()
         : (gpuSourceIsFullRaw_ ? rawCache.rawCache.sourceSpan() : GpuSourceSpan::fromImageData(image_));
     const uint64_t activeGpuRevision = !previewToBuffer_ ? 0
         : (gpuSourceIsViewportRaw_ ? viewport.viewportRawRevision
             : (gpuSourceIsFullRaw_ && runtime ? runtime->rawRevision : 0));
-    // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
-    // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
     auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, bool handlesGeometry, auto&& render)
         -> std::optional<RenderStatus> {
         checkProcessingCancellation();
@@ -419,7 +414,6 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
         return RenderStatus::Unsupported;
     }
 
-    // A pixel-radius filter must run at source resolution for preview/export parity.
     if (!neighborhoodActive && !geometryActive && local_.intent == RenderIntent::Preview && local_.sharpening <= 0.0f &&
         local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_)) {
         uint32_t width = 0, height = 0;
@@ -454,8 +448,6 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.resolvedSpotHeal = local_.resolvedSpotHeal.get();
     pass.spotHealAuxPatches = local_.spotHealAuxPatches.get();
     if (features_.basicTone && local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
-        // Auto GPU path skipped precomputing the CPU BasicToneV3Field; populate and reuse
-        // the session cache on CPU fallback so exposure sweeps do not rebuild every frame.
         ensureCpuBasicToneField();
     }
     if (local_.basicToneField && !local_.basicToneField->empty() &&
@@ -504,4 +496,4 @@ RenderStatus Pipeline::processImpl(
     return engine.run();
 }
 
-} // namespace sony2fuji
+}
