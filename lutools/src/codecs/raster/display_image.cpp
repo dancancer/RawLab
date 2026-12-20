@@ -30,7 +30,6 @@
 
 namespace {
 
-// iOS 保持 128 MP 的原因见 kMaxMobileRasterPixels。
 #if defined(__APPLE__) && TARGET_OS_IPHONE && !(defined(TARGET_OS_MACCATALYST) && TARGET_OS_MACCATALYST)
 constexpr bool kMobileRasterHost = true;
 #else
@@ -76,7 +75,6 @@ bool stringContains(CFStringRef value, CFStringRef needle) {
 
 bool isHDRColorSpace(CGColorSpaceRef colorSpace) {
     if (!colorSpace) return false;
-    // 内嵌 ICC 不一定有名字，须先检查实际传递函数和扩展范围。
     if (CGColorSpaceUsesITUR_2100TF(colorSpace) || CGColorSpaceUsesExtendedRange(colorSpace)) return true;
     CFUnique<CFStringRef> name(CGColorSpaceCopyName(colorSpace));
     return stringContains(name.get(), CFSTR("extended")) ||
@@ -230,7 +228,6 @@ bool hasSigmaTIFFPreview(const char* path, CGImageSourceRef source, CFDictionary
 }
 
 CGAffineTransform displayOrientation(int64_t orientation, CGFloat width, CGFloat height) {
-    // Convert the top-left EXIF mapping to Core Graphics' bottom-left origin.
     switch (orientation) {
         case 2: return CGAffineTransformMake(-1, 0, 0, 1, width, 0);
         case 3: return CGAffineTransformMake(-1, 0, 0, -1, width, height);
@@ -316,9 +313,6 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
         (mpfCount == 0 || imageCount != static_cast<size_t>(mpfCount))))
         return sony2fuji::RenderStatus::Unsupported;
 
-    // A gain map turns an otherwise ordinary 8-bit base image into an HDR asset.
-    // This adapter promises opaque SDR pixels, so reject it before ImageIO can
-    // hand us only the SDR base image.
     if (hasHDRGainMap(source.get())) return sony2fuji::RenderStatus::Unsupported;
 
     CFUnique<CFDictionaryRef> properties(CGImageSourceCopyPropertiesAtIndex(source.get(), 0, nullptr));
@@ -487,7 +481,7 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
 
 #endif
 
-} // namespace
+}
 
 namespace sony2fuji {
 
@@ -552,4 +546,4 @@ RenderStatus loadDisplayPreview(const char* path,
 #endif
 }
 
-} // namespace sony2fuji
+}

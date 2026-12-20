@@ -15,5 +15,5 @@ std::string allocateUniqueStoreUuid(
     const std::function<bool(const std::string&)>& idExists,
     const char* errMsg);
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

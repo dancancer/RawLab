@@ -38,7 +38,6 @@ constexpr std::array<HslChannelDef, SONY2FUJI_HSL_CHANNELS> kHslChannels = {{
 }};
 
 inline double roundHalfEven(double value) noexcept {
-    // Default IEEE-754 rounding mode is FE_TONEAREST (round-half-to-even), matching Python 3 round().
     return std::nearbyint(value);
 }
 
@@ -150,7 +149,7 @@ inline void decodePixelRgb(const uint8_t* px, uint32_t bitDepth, double& r, doub
     b = static_cast<double>(px[2]) / 255.0;
 }
 
-} // namespace
+}
 
 RenderStatus diagnosePixelBuffer(
     const PixelBufferView& view,
@@ -775,4 +774,4 @@ RenderStatus encodeDisplay8BufferFromFloatRgb(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

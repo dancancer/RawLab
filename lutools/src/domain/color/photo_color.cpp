@@ -65,13 +65,11 @@ RGB applyHsl(const RGB& pixel, const HslOptions& options) {
     float lightness = color.lightness;
     float saturation = color.saturation;
     const float baseChroma = (1 - std::abs(2 * lightness - 1)) * std::clamp(saturation, 0.0f, 1.0f);
-    // 按色度平滑建立选色蒙版（0..0.20），并用黑白锚定的比例明度曲线避免低饱和噪点、虚化边缘撕裂及暗高光死切。
     const float colorWeight = std::clamp(baseChroma * 5.0f, 0.0f, 1.0f);
     dl *= colorWeight * colorWeight * (3.0f - 2.0f * colorWeight);
     if (dh == 0 && ds == 0 && dl == 0) return pixel;
     RGB residual;
     if (minimum < 0 || maximum > 1) {
-        // HSL 限幅会改变越界像素的无调整基准；只叠加调整量，避免未调整色相边界跳变。
         const float scale = baseChroma / delta;
         const float offset = lightness - baseChroma*.5f;
         residual = RGB(pixel.r - ((pixel.r-minimum)*scale+offset),
@@ -147,4 +145,4 @@ bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& w
         preserveBrightHighlights);
 }
 
-} // namespace sony2fuji
+}

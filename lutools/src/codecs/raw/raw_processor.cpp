@@ -45,7 +45,7 @@ std::unordered_map<const RAWProcessor*, RoiHighlightFn>& processorRegistry() {
     static std::unordered_map<const RAWProcessor*, RoiHighlightFn> map;
     return map;
 }
-} // namespace
+}
 
 namespace detail {
 DualDemosaicTrace* currentDualDemosaicTrace() {
@@ -80,7 +80,7 @@ ErrorCode applyCameraAIHighlightProtectionROI(
 BayerHighlightProtectionStats lastCameraAIHighlightProtectionStats() {
     return tlsLastHighlightStats;
 }
-} // namespace detail
+}
 
 void configureLibRawConcurrency() {
     static std::once_flag hookOnce;
@@ -136,7 +136,6 @@ void RawLabLibRaw::dualInterpolate() {
     run.ran = true;
     const int width = imgdata.sizes.width, height = imgdata.sizes.height;
     const size_t pixels = size_t(width) * size_t(height);
-    // 权重用的亮度与 process() 相同的单位：rgb_cam × 1/(65535·绿通道白平衡)。
     dual_demosaic::CameraView view;
     view.width = width;
     view.height = height;
@@ -177,14 +176,12 @@ void RawLabLibRaw::dualInterpolate() {
         }
         return;
     }
-    // 额外内存：一份插值前图像（8 字节/像素），之后存 VNG 结果；混合只多用一个条带的浮点平面。
     std::unique_ptr<uint16_t[][4]> other(new uint16_t[pixels][4]);
     copyPixels(other.get(), imgdata.image, pixels);
     phase(detail::DualDemosaicTrace::Phase::Vng);
     vng_interpolate();
     view.pixels = imgdata.image;
     if (!run.haveParams) {
-        // ROI 窗口不能自己估计：整幅参数必须由调用方先求好（applyCameraAIHighlightProtectionROI 的预估）。
         if (!run.fullFrame) throw LIBRAW_EXCEPTION_DECODE_RAW;
         estimate();
     }
@@ -306,7 +303,6 @@ bool RAWProcessor::Impl::useCachedDualNoise(const DualNoiseKey& key, DualDemosai
     return false;
 }
 
-// 色温拖动后每次松手都可能是新请求，只留最近 4 个。
 void RAWProcessor::Impl::rememberDualNoise(const DualNoiseKey& key, const dual_demosaic::NoiseParams& params) {
     dualNoise_.erase(std::remove_if(dualNoise_.begin(), dualNoise_.end(),
         [&](const auto& entry) { return entry.first == key; }), dualNoise_.end());
@@ -471,10 +467,11 @@ ErrorCode RAWProcessor::Impl::estimatePreviewExposure(const RAWProcessOptions& o
 
     int width = 0, height = 0, channels = 0;
     float green = 0.0f;
-    const float unusedMul[4]{};
-    const ErrorCode runResult = runDcrawProcess(options, /*cameraWB=*/true, /*autoWB=*/false, /*customWB=*/false,
-        unusedMul, /*halfSize=*/options.halfSize && bayerSource_ && options.rawNoiseReduction == 0, options.rawNoiseReduction,
-        nullptr, nullptr, width, height, channels, green);
+    DcrawProcessRequest dcrawRequest;
+    dcrawRequest.whiteBalance = DcrawWhiteBalanceMode::Camera;
+    dcrawRequest.halfSize = options.halfSize && bayerSource_ && options.rawNoiseReduction == 0;
+    dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
+    const ErrorCode runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
     if (runResult != ErrorCode::Success) return runResult;
 
     struct ImageGuard {
@@ -683,4 +680,4 @@ void recordDemosaicExecution() noexcept {
     }
 }
 
-} // namespace sony2fuji
+}

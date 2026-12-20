@@ -403,7 +403,6 @@ int inspectSdrJpegMpfImpl(JpegReader& reader) {
     const uint64_t primaryEnd = reader.position();
     if (index.ranges.size() == 1) return 1;
 
-    // 若主图完整结束于 EOI 且其后已无任何非零字节（例如副图流被整体剥离只剩主图），按单流 SDR 放行。
     bool hasNonZeroTail = false;
     while (reader.position() < fileSize) {
         if (reader.byte() != 0) {
@@ -427,7 +426,7 @@ int inspectSdrJpegMpfImpl(JpegReader& reader) {
     return static_cast<int>(index.ranges.size());
 }
 
-} // namespace
+}
 
 bool isCompleteSingleStreamJpeg(const void* data, size_t size) {
     JpegReader reader(data, size);
@@ -454,4 +453,4 @@ int inspectSdrJpegMpf(const void* data, size_t size) {
     return inspectSdrJpegMpfImpl(reader);
 }
 
-} // namespace sony2fuji
+}

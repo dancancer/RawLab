@@ -64,7 +64,7 @@ void sortTilesByDistance(std::vector<PyramidTile>& tiles, double targetX, double
     });
 }
 
-} // namespace
+}
 
 int32_t pyramidLevel(double zoomScale, double baseScale) noexcept {
     if (!std::isfinite(zoomScale) || !std::isfinite(baseScale) ||
@@ -226,4 +226,4 @@ bool detailOverlayCovers(const DetailCoverageQuery& q) noexcept {
     return tileDensity >= neededDensity * 0.9;
 }
 
-} // namespace sony2fuji
+}

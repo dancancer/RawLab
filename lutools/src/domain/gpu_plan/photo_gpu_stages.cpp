@@ -27,7 +27,6 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.spotHeal.active(), GpuStage::SpotHeal);
     if (params.localMasks.active()) {
         stages.add(GpuStage::LocalMasks);
-        // 只有带空间操作的蒙版层才会分配 localMaskWork0/1/Aux（GPU 打包只收 active 的层）。
         addIf(std::any_of(params.localMasks.layers.begin(), params.localMasks.layers.end(),
             [](const LocalMaskLayer& layer) { return layer.active() && layer.adjustments.hasSpatialOps(); }),
             GpuStage::LocalMaskSpatial);
@@ -35,4 +34,4 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     return stages;
 }
 
-} // namespace sony2fuji
+}

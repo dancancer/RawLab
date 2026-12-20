@@ -80,7 +80,7 @@ std::filesystem::path makeStagingCandidate(
     return parent / std::filesystem::u8path(options.stagingPrefix + "-" + suffix + options.stagingExtension);
 }
 
-} // namespace
+}
 
 AtomicOutputTransaction::AtomicOutputTransaction(
     std::filesystem::path destination,
@@ -176,7 +176,7 @@ AtomicOutputStatus AtomicOutputTransaction::begin(std::string* outError) {
         if (h == INVALID_HANDLE_VALUE) {
             const DWORD err = ::GetLastError();
             if (err == ERROR_FILE_EXISTS) {
-                continue; // Belongs to another writer; never delete or open it.
+                continue;
             }
             lastWin32Error_ = static_cast<int>(err);
             setError(outError, "Cannot create staging file: Win32 error " + std::to_string(err));
@@ -194,7 +194,7 @@ AtomicOutputStatus AtomicOutputTransaction::begin(std::string* outError) {
         const int fd = ::open(candidate.c_str(), openFlags, mode);
         if (fd < 0) {
             if (errno == EEXIST) {
-                continue; // Belongs to another writer; never unlink or open it.
+                continue;
             }
             lastErrno_ = errno;
             setError(outError, "Cannot create staging file: " + std::string(std::strerror(lastErrno_)));
@@ -298,7 +298,7 @@ std::FILE* AtomicOutputTransaction::openStdioWrite() {
         lastErrno_ = errno;
         return nullptr;
     }
-    handle_ = INVALID_HANDLE_VALUE; // CRT descriptor now owns the Win32 HANDLE.
+    handle_ = INVALID_HANDLE_VALUE;
     std::FILE* f = ::_fdopen(crtFd, "wb");
     if (!f) {
         lastErrno_ = errno;
@@ -315,7 +315,7 @@ std::FILE* AtomicOutputTransaction::openStdioWrite() {
         lastErrno_ = errno;
         return nullptr;
     }
-    fd_ = -1; // FILE* now owns the POSIX file descriptor.
+    fd_ = -1;
     file_ = f;
     return file_;
 #endif
@@ -489,4 +489,4 @@ AtomicOutputStatus AtomicOutputTransaction::commit(
 #endif
 }
 
-} // namespace sony2fuji
+}

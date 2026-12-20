@@ -9,7 +9,6 @@
 namespace sony2fuji {
 namespace {
 struct Isotherm { double r, u, v, slope; };
-// Wyszecki & Stiles, Color Science, second edition, p. 228 (DNG SDK table).
 constexpr Isotherm table[] = {
     {0,.18006,.26352,-.24341}, {10,.18066,.26589,-.25479},
     {20,.18133,.26846,-.26876}, {30,.18208,.27119,-.28539},
@@ -199,8 +198,6 @@ bool CameraWhiteBalance::multipliers(double temperature, double tint, float outp
         double response=0;
         for (int j=0;j<3;++j) response+=m[c][j]*xyz[j];
         if (!std::isfinite(response)) return false;
-        // Extreme illuminants can leave the camera matrix's physical gamut.
-        // Project to a positive response rather than rejecting a valid slider value.
         output[c]=1/std::max(response,1e-4);
     }
     const float green=output[1];

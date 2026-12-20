@@ -12,8 +12,11 @@ namespace sony2fuji::noise_model {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kMinVarianceFloor = 1e-12;
+constexpr double kMinVarianceFloorSquared = kMinVarianceFloor * kMinVarianceFloor;
+constexpr float kMinMeasuredNoiseVariance = 1e-12f;
+constexpr double kMinDeterminant = 1e-20;
 
-// 周期图案判定：功率谱（三通道相加，只取 0…宽/2 列）最高 1% 的能量占比超过 0.35。
 bool periodicPower(std::vector<float>& power) {
     double sum=0,peak=0;
     for (float value:power) sum+=value;
@@ -25,7 +28,6 @@ bool periodicPower(std::vector<float>& power) {
 
 double hann(int i, int n) { return .5-.5*std::cos(2*kPi*i/(n-1)); }
 
-// 64 点基 2 FFT（原位，正向）。
 void fft64(std::complex<double>* data) {
     constexpr int n = kTileSize;
     for (int i = 1, j = 0; i < n; ++i) {
@@ -60,9 +62,8 @@ std::array<float, 2 * kBlurRadius + 1> gaussianKernelSigma3() {
     return result;
 }
 
-// 二变量凸回归用 soft-L1 的迭代加权最小二乘；边界解显式检查，避免负方差。
 void fitLinearVariance(const std::vector<float>& means, const std::vector<float>& variances, float& outA, float& outB) {
-    const double scale=std::max(double(quantile(variances)),1e-12);
+    const double scale=std::max(double(quantile(variances)), kMinVarianceFloor);
     const auto range=std::minmax_element(means.begin(),means.end());
     if (*range.second-*range.first<.01f) { outA=0; outB=scale; return; }
     double a=scale/std::max(double(quantile(means)),.01), b=scale*.1;
@@ -75,17 +76,17 @@ void fitLinearVariance(const std::vector<float>& means, const std::vector<float>
         }
         const double determinant=sw*sxx-sx*sx;
         double nextA=0, nextB=sy/sw;
-        if (determinant>1e-20) {
+        if (determinant > kMinDeterminant) {
             nextA=(sw*sxy-sx*sy)/determinant;
             nextB=(sy-nextA*sx)/sw;
         }
-        if (nextA<0 || nextB<1e-12) {
-            const double boundaryA=std::max(0.,(sxy-1e-12*sx)/std::max(sxx,1e-20));
-            const double boundaryB=std::max(1e-12,sy/sw);
+        if (nextA < 0 || nextB < kMinVarianceFloor) {
+            const double boundaryA=std::max(0., (sxy - kMinVarianceFloor * sx) / std::max(sxx, kMinDeterminant));
+            const double boundaryB=std::max(kMinVarianceFloor, sy / sw);
             const double zeroSlope=sw*boundaryB*boundaryB-2*sy*boundaryB;
-            const double zeroFloor=sxx*boundaryA*boundaryA+sw*1e-24+2*sx*boundaryA*1e-12-2*sxy*boundaryA-2*sy*1e-12;
+            const double zeroFloor=sxx*boundaryA*boundaryA + sw * kMinVarianceFloorSquared + 2 * sx * boundaryA * kMinVarianceFloor - 2*sxy*boundaryA - 2 * sy * kMinVarianceFloor;
             if (zeroSlope<=zeroFloor) { nextA=0; nextB=boundaryB; }
-            else { nextA=boundaryA; nextB=1e-12; }
+            else { nextA=boundaryA; nextB=kMinVarianceFloor; }
         }
         const double change=std::abs(nextA-a)+std::abs(nextB-b);
         a=nextA; b=nextB;
@@ -94,7 +95,6 @@ void fitLinearVariance(const std::vector<float>& means, const std::vector<float>
     outA=static_cast<float>(a); outB=static_cast<float>(b);
 }
 
-// BT.709 亮度残差：与样块判定相同的 σ=3 高斯与 MAD。
 void lumaStatistics(const float* patch, float& outMedian, float& outSigma) {
     std::vector<float> luma(size_t(kTileSize) * kTileSize), smooth(luma.size());
     for (size_t i = 0; i < luma.size(); ++i)
@@ -106,7 +106,7 @@ void lumaStatistics(const float* patch, float& outMedian, float& outSigma) {
     outMedian = quantile(std::move(luma));
 }
 
-} // namespace
+}
 
 float quantile(std::vector<float> values, double fraction) {
     if (values.empty()) return 0;
@@ -173,11 +173,9 @@ void finalizeFlatSamples(std::vector<FlatSample>& samples, NoiseTileRejectCounte
                          ProcessingVersion version, float sampleMeanMin[3], float sampleMeanMax[3]) {
     if (version != ProcessingVersion::Legacy && samples.size()>=8) {
         const auto model=fitChannelNoise(samples);
-        // 图案不能用自身抬高的 MAD 无限放宽结构门；固定首轮模型，只筛选一次。
         samples.erase(std::remove_if(samples.begin(),samples.end(),[&](const FlatSample& sample) {
             for (int c=0;c<3;++c) {
-                // 约束下限不是测得的噪声底，不用它收紧该通道的门限。
-                if (model.b[c]<=1e-12f) continue;
+                if (model.b[c] <= kMinMeasuredNoiseVariance) continue;
                 const float expected=model.a[c]*std::max(0.f,sample.mean[c])+model.b[c];
                 const float sigmaLimit=4*std::sqrt(expected);
                 if (std::isfinite(expected) && expected>0 &&
@@ -214,7 +212,6 @@ ChannelNoiseFit fitChannelNoise(const std::vector<FlatSample>& samples) {
 }
 
 void gaussianBlurTile(const float* source, float* destination, int channels) {
-    // σ=3、25 抽头，与 OpenCV 对 32 位浮点取的核长相同；核权重在双精度下归一化。
     constexpr int radius = kBlurRadius;
     static const std::array<float, 2 * kBlurRadius + 1> kernel = gaussianKernelSigma3();
     const int n = kTileSize;
@@ -289,7 +286,6 @@ LumaNoiseFit estimateLumaNoise(int width, int height, const TileLoader& load, Pr
         }
         fitLinearVariance(means, variances, fit.a, fit.b);
     } else {
-        // 平坦区不足时退回常数方差：取最安静的十分之一样块，避免把纹理当噪声而放松细节遮罩。
         const float sigma = quantile(std::move(tileSigmas), .1);
         fit.a = 0;
         fit.b = sigma * sigma;
@@ -298,4 +294,4 @@ LumaNoiseFit estimateLumaNoise(int width, int height, const TileLoader& load, Pr
     return fit;
 }
 
-} // namespace sony2fuji::noise_model
+}

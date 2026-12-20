@@ -29,7 +29,6 @@ static inline RGB tetrahedralLUT(const RGB* table, int size, float r, float g, f
     }
     return result;
 }
-/* 输入为 domain 归一化后的 [0,1] 或 NaN；有效表含 size^3 个 R-fast 元素，size 为 2..256。 */
 static inline RGB interpolateLUT(const RGB* table, int lutSize, float r, float g, float b) {
     float fr = r * (lutSize - 1);
     float fg = g * (lutSize - 1);
@@ -47,7 +46,6 @@ static inline RGB interpolateLUT(const RGB* table, int lutSize, float r, float g
     float dg = fg - g0;
     float db = fb - b0;
 
-    /* 索引把 NaN 归零；权重仍使用原始值，保留 NaN 传播和负零。 */
     const int base = (b0 * lutSize + g0) * lutSize + r0;
     const int red = r1 - r0;
     const int green = (g1 - g0) * lutSize;
@@ -74,4 +72,4 @@ static inline RGB interpolateLUT(const RGB* table, int lutSize, float r, float g
 
     return lerpRGB(c0, c1, dr);
 }
-} // namespace sony2fuji::detail
+}

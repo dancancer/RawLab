@@ -146,7 +146,6 @@ uint32_t orientation(const heif_context* context,const heif_image_handle* handle
     if (count<0 || count>16) invalid("Invalid HEIF transformations");
     std::array<heif_property_id,16> properties{};
     heif_item_get_transformation_properties(context,id,properties.data(),count);
-    // 归一化方形的三个角，按容器声明顺序组合，再识别为 EXIF 八种方向之一。
     std::array<std::array<int,2>,3> points={{{0,0},{1,0},{0,1}}};
     for (int i=0;i<count;++i) {
         const auto property=properties[i]; const auto type=heif_item_get_property_type(context,id,property);
@@ -274,8 +273,6 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
     const uint64_t nativePixels=uint64_t(std::max(width,0))*std::max(height,0);
     if (!nativePixels || nativePixels>kMaxSourcePixels)
         invalid("HEIF exceeds source pixel budget");
-    // Reserve the decoder canvas and the RGBA8 output before HEVC allocates
-    // its planes; the actual oriented canvas is bounded by the same pixels.
     admitMemory(nativePixels*32);
     auto profile=heifRGBProfile(primary,true);
     auto decoded=decode(primary,false,0,heif_chroma_interleaved_RGB);
@@ -490,8 +487,6 @@ HDRRowSource openHEIFRows(std::shared_ptr<std::vector<uint8_t>> bytes, std::func
             const uint64_t nativePixels = uint64_t(file.info.width) * file.info.height;
             const uint64_t gainPixels = uint64_t(heif_image_handle_get_ispe_width(file.gain.get())) *
                                         heif_image_handle_get_ispe_height(file.gain.get());
-            // Stream directly from compact decoded HEIF planes (6 B/px base + 1..6 B/px gain),
-            // never allocating full-frame float HDR/SDR canvases.
             admitStreamingMemory((nativePixels + gainPixels) * 8 + (64ull << 20));
             heif_colorspace gainSpace;
             heif_chroma gainChroma;
@@ -653,4 +648,4 @@ HDRRowSource openHEIFRows(std::shared_ptr<std::vector<uint8_t>> bytes, std::func
     };
     return rows;
 }
-} // namespace sony2fuji::hdr
+}

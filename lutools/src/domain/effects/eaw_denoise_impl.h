@@ -1,6 +1,5 @@
 #pragma once
 
-// Included inside wavelet_denoise.cpp's private namespace, after the shared noise model and inverse.
 namespace eaw {
 constexpr int depth=6, support=126, restoreBorder=12, centerSize=512;
 constexpr float gain=3.5928893089294434f;
@@ -80,7 +79,6 @@ cv::Vec3f medianSigma(const std::vector<cv::Vec3f>& estimates) {
     return result;
 }
 
-// 每层只计算后续需要的真实邻域；只在整图边缘 clamp，不在分块接缝复制像素。
 template<class Consume>
 cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& guideSigma,
                cv::Rect wanted, Consume consume, bool innerParallel = true, StagesScratch* scratch = nullptr) {
@@ -175,8 +173,6 @@ Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<
     const auto tiles = centers(rgb.size(), tileSize);
     std::vector<std::array<cv::Vec3d, depth>> tileEnergies(tiles.size());
 
-    // 外层 tile 并行，每块独立写入自己的 tileEnergies[tileIdx] 与互不相交的样块/保留金字塔区域；
-    // 收敛后严格按 0..N-1 顺序归约全局能量，保证单/多线程逐位一致。
     runParallelTiles(static_cast<int>(tiles.size()), 8, [&](int tileIdx) {
         const cv::Rect& center = tiles[static_cast<size_t>(tileIdx)];
         StagesScratch scratch;
@@ -202,7 +198,7 @@ Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<
             if (retained && retained->active) {
                 detail.copyTo(retained->detail[scale](center));
             }
-        }, /*innerParallel=*/false, &scratch);
+        }, false, &scratch);
 
         if (retained && retained->active) {
             coarse.copyTo(retained->coarse(center));
@@ -240,7 +236,6 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
         const float variance=analysis.sigma[scale][c]*analysis.sigma[scale][c];
         const float threshold=strength*scaleStrength*variance/
             std::sqrt(std::max(analysis.energy[scale][c]-variance,.05*variance));
-        // 保留冻结 C5 的乘法顺序，细层与粗层色度使用相同的高增益。
         const float bandGain=c==0 ? gain : gain*0.2783275280746028f*(scale==0 || scale>=4 ? gain : 1.f);
         thresholds[scale][c]=threshold*bandGain;
     }
@@ -272,7 +267,7 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
                         static_cast<size_t>(detail.cols),
                         thresholds[scale].val);
                 }
-            }, /*innerParallel=*/false, &scratch);
+            }, false, &scratch);
             filtered+=coarse;
         }
         cv::Mat restored=rgb(restoredRegion).clone();
@@ -367,4 +362,4 @@ inline bool filterGpu(const cv::Mat& rgb, const NoiseModel& model, const Analysi
     outRgb = std::move(output);
     return true;
 }
-} // namespace eaw
+}

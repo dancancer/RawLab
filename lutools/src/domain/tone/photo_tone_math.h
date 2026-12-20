@@ -50,7 +50,7 @@ RAWLAB_HS_FN RAWLAB_HS_RGB hsApplyHighlightsShadows(RAWLAB_HS_RGB pixel, float h
 
 namespace detail {
 RAWLAB_HIGHLIGHTS_SHADOWS_BODY
-} // namespace detail
+}
 
 #undef RAWLAB_HS_FN
 #undef RAWLAB_HS_RGB
@@ -59,4 +59,4 @@ RAWLAB_HIGHLIGHTS_SHADOWS_BODY
 #undef RAWLAB_HS_CLAMP01
 #undef RAWLAB_HS_POW
 
-} // namespace sony2fuji
+}

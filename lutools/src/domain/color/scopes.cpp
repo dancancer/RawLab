@@ -19,11 +19,11 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kLumaR = 0.2126;
 constexpr double kLumaG = 0.7152;
 constexpr double kLumaB = 0.0722;
-constexpr double kCbDiv = 2.0 * (1.0 - kLumaB); // 1.8556
-constexpr double kCrDiv = 2.0 * (1.0 - kLumaR); // 1.5748
-constexpr double kYCbCrToGCb = (kLumaB * kCbDiv) / kLumaG; // 0.187324...
-constexpr double kYCbCrToGCr = (kLumaR * kCrDiv) / kLumaG; // 0.468124...
-constexpr double kVectorscopeScale = 0.8;       // [-0.625, +0.625] -> [0, 1]
+constexpr double kCbDiv = 2.0 * (1.0 - kLumaB);
+constexpr double kCrDiv = 2.0 * (1.0 - kLumaR);
+constexpr double kYCbCrToGCb = (kLumaB * kCbDiv) / kLumaG;
+constexpr double kYCbCrToGCr = (kLumaR * kCrDiv) / kLumaG;
+constexpr double kVectorscopeScale = 0.8;
 constexpr double kWaveformTraceGamma = 0.45;
 constexpr double kVectorscopeTraceGamma = 0.42;
 constexpr double kVectorscopeTraceYBase = 0.72;
@@ -233,7 +233,7 @@ inline double quantileFromSortedOrNth(std::vector<float>& vals, double q) {
     return static_cast<double>(vals[static_cast<size_t>(idx)]);
 }
 
-} // namespace
+}
 
 double ScopeToneCurveSet::evaluateChannel(size_t channel, double x) const noexcept {
     double v = std::clamp(x, 0.0, 1.0);
@@ -299,12 +299,12 @@ void fillVectorscopeGraticule(
     float& outSkinY1
 ) noexcept {
     constexpr std::array<std::array<double, 3>, 6> kPrimaries = {{
-        {1.0, 0.0, 0.0}, // Red
-        {1.0, 1.0, 0.0}, // Yellow
-        {0.0, 1.0, 0.0}, // Green
-        {0.0, 1.0, 1.0}, // Cyan
-        {0.0, 0.0, 1.0}, // Blue
-        {1.0, 0.0, 1.0}, // Magenta
+        {1.0, 0.0, 0.0},
+        {1.0, 1.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 1.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {1.0, 0.0, 1.0},
     }};
     for (size_t i = 0; i < kPrimaries.size(); ++i) {
         const auto& p = kPrimaries[i];
@@ -453,7 +453,6 @@ RenderStatus computeScopesBuffer(
         }
     }
 
-    // Validate and sample probes first so invalid probe coordinates fail cleanly without touching outputs.
     std::array<sony2fuji_scope_probe_result_v1, SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS> anchorResults{};
     for (uint32_t i = 0; i < request.anchorCount; ++i) {
         const RenderStatus st = sampleProbe(
@@ -782,7 +781,6 @@ RenderStatus renderScopeTrace(
             }
             std::memset(outPixels, 0, requiredBytes);
             for (size_t outRow = 0; outRow < rows; ++outRow) {
-                // Core density row 0 = 0.0 (bottom), row rows-1 = 1.0 (top). Output row 0 is top.
                 const size_t srcRow = rows - 1u - outRow;
                 const size_t srcBase = srcRow * cols;
                 const size_t dstBase = outRow * cols * 4u;
@@ -896,7 +894,6 @@ RenderStatus renderScopeTrace(
                         std::clamp(static_cast<double>(v), 0.0, 1.0),
                         kVectorscopeTraceGamma);
 
-                    // Rec.709 YCbCr -> RGB chromatic tint centered around Y=0.72.
                     const double rChroma = std::clamp(kVectorscopeTraceYBase + kCrDiv * cr, 0.0, 1.0);
                     const double gChroma = std::clamp(
                         kVectorscopeTraceYBase - kYCbCrToGCb * cb - kYCbCrToGCr * cr,
@@ -925,4 +922,4 @@ RenderStatus renderScopeTrace(
     return RenderStatus::InvalidArgument;
 }
 
-} // namespace sony2fuji
+}

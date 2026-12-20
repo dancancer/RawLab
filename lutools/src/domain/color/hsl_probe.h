@@ -48,4 +48,4 @@ HslProbeSampleResult sampleHslProbe(
     float y
 );
 
-} // namespace sony2fuji
+}

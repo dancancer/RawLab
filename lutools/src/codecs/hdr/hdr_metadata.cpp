@@ -70,8 +70,6 @@ struct TIFF {
         parse();
     }
     void parse() {
-        // 没有 EXIF 时保留默认值；非 RAW 的内嵌 EXIF 仅作方向、色彩兜底与拍摄信息提取，
-        // 遇到残缺头或无关损坏目录时按可用前缀降级，不阻断有效像素与增益图的导入和导出。
         if (!size) return;
         if (size<8 || size>(rawSource ? 512ull*1024*1024 : 1024*1024)) {
             if (rawSource) invalid();
@@ -92,9 +90,6 @@ struct TIFF {
         std::set<uint16_t> tags;
         container.entries(ifd,[&](const tiff::Entry& field) {
             const uint16_t tag=field.tag,type=field.type; const uint32_t n=field.count;
-            // 只读取主图方向、色彩空间兜底、旧式 Apple MakerNote 及白名单拍摄标签；
-            // 跳过缩略图链（ifd.next）、Interop/SubIFDs、重复标签与无关私有字段，避免
-            // 手机固件或社交软件脱敏留下的无关元数据瑕疵拦截原本可正常解码的 HDR 照片。
             const bool capture = save==&primary ? primaryCaptureTags.count(tag)!=0 :
                 save==&exif ? exifCaptureTags.count(tag)!=0 : save==&gps && tag<=31;
             const bool needed = capture ||
@@ -298,7 +293,6 @@ AppleGainMapMetadata appleGainMapMetadata(const void* bytes,size_t size) {
         if (result.headroom && result.headroom<1) invalid();
         return result;
     }
-    // 旧式 Apple JPEG 使用 Adobe 元素，但仍须有真实的 Apple 辅助类型声明。
     if (handler.auxiliary!="urn:com:apple:photo:2020:aux:hdrgainmap") invalid();
     auto value=[&](const char* name) {const auto at=handler.tone.find(name);if(at==handler.tone.end())invalid();return numeric(at->second);};
     if (value("Version")!=1)
@@ -404,7 +398,6 @@ uint32_t iccColorDescription(const void* icc,size_t size,bool requireSRGBTransfe
     struct Close { cmsHPROFILE value; ~Close() { cmsCloseProfile(value); } } close{profile};
     if (cmsGetColorSpace(profile)!=cmsSigRgbData) invalid();
     if (requireSRGBTransfer) {
-        // JPEG 的 Ultra HDR 路径固定使用 sRGB inverse transfer，不能只比较原色。
         for (auto tag : {cmsSigRedTRCTag,cmsSigGreenTRCTag,cmsSigBlueTRCTag}) {
             const auto* curve=static_cast<const cmsToneCurve*>(cmsReadTag(profile,tag));
             if (!curve) return kHdrColorUnknown;
@@ -431,4 +424,4 @@ uint32_t iccColorDescription(const void* icc,size_t size,bool requireSRGBTransfe
     }
     return kHdrColorUnknown;
 }
-} // namespace sony2fuji::hdr
+}

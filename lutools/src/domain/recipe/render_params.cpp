@@ -12,11 +12,10 @@
 namespace sony2fuji {
 namespace {
 
-// 输出像素数上限取有符号 32 位上限（约 2.14G 像素），防止尺寸相乘或核心 int 像素计数溢出。
 constexpr uint64_t kMaxOutputPixels = static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
 static_assert(kMaxJpegSide > 0, "kMaxJpegSide must be positive");
 
-} // namespace
+}
 
 bool exceedsOutputPixelCap(uint32_t width, uint32_t height) {
     return uint64_t(width) * uint64_t(height) > kMaxOutputPixels;
@@ -45,8 +44,6 @@ bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t
         (width > static_cast<uint32_t>(kMaxJpegSide) || height > static_cast<uint32_t>(kMaxJpegSide))) {
         return true;
     }
-    // Rendered DNG uses a Classic TIFF container (<= 2^32 - 1 bytes) storing 16-bit 3-channel
-    // strips, strip offset/byte-count tables, 64 KiB metadata reservation, and neutral XMP.
     if (isDngFileOutput(params) && exceedsRenderedDngCapacity(width, height)) {
         return true;
     }
@@ -267,8 +264,6 @@ RenderStatus computeTargetSize(const RenderParams& params,
         longEdge = params.previewLongEdge;
     }
 
-    // Exact rational round-half-up scaling: floor(src * num / den + 0.5), clamped to >= 1.
-    // Avoids binary32 intermediate scale rounding (e.g. 127x93467 at short_edge=89 -> exact 65500, not 65501).
     auto scaleEdgeHalfUp = [](uint32_t src, uint32_t num, uint32_t den, uint32_t& out) -> bool {
         const uint64_t scaled =
             (static_cast<uint64_t>(src) * static_cast<uint64_t>(num) + static_cast<uint64_t>(den / 2u)) /
@@ -326,7 +321,6 @@ RenderStatus computeTargetSize(const RenderParams& params,
             return RenderStatus::Unsupported;
     }
 
-    // 所有 size mode 共用的收口上限与目标格式尺寸检查。
     if (exceedsOutputTargetCap(params, width, height)) {
         return RenderStatus::InvalidArgument;
     }
@@ -336,4 +330,4 @@ RenderStatus computeTargetSize(const RenderParams& params,
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

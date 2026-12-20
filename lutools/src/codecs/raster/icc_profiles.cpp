@@ -130,7 +130,7 @@ std::vector<uint8_t> buildNonAppleIccProfile(ExportColorSpace cs) {
 }
 #endif
 
-} // namespace
+}
 
 std::vector<uint8_t> iccProfileBytes(ExportColorSpace cs) {
 #if defined(__APPLE__)
@@ -239,4 +239,4 @@ bool appendTiffIccProfile(TIFF* tif, ExportColorSpace cs, std::string* error) {
     return true;
 }
 
-} // namespace sony2fuji
+}

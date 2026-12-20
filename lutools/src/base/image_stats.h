@@ -18,4 +18,4 @@ struct ImageStats {
 
 bool computeImageStatsCPU(const PixelBufferView& buffer, ImageStats& output, bool includeClipping = true);
 
-} // namespace sony2fuji
+}

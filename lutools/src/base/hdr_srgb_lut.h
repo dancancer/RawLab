@@ -16,8 +16,6 @@ inline uint8_t exactSrgbToUInt8(float value) {
     return static_cast<uint8_t>(std::lround(linearToSrgbUnit(value) * 255.0f));
 }
 
-// 16384 个 2 的幂分桶 + nextafter 守卫区间：桶内上下界量化值一致时免去 std::pow，
-// 边界桶回落精确计算，确保对全部 IEEE-754 float 与直接计算逐位一致。
 inline uint8_t srgbToUInt8(float value) {
     if (!(value > 0.0f)) {
         return 0;
@@ -44,4 +42,4 @@ inline uint8_t srgbToUInt8(float value) {
     return bucket.qLo == bucket.qHi ? bucket.qLo : exactSrgbToUInt8(value);
 }
 
-} // namespace sony2fuji::hdr
+}

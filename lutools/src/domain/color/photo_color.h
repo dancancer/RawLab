@@ -44,4 +44,4 @@ bool estimateAutoExposure(const RGB* pixels, int width, int height, ColorSpace s
 bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& whiteBalance, float& ev,
     bool preserveBrightHighlights = false);
 
-} // namespace sony2fuji
+}

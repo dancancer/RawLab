@@ -19,7 +19,7 @@ inline float luminance(const RGB& p) noexcept {
     return .2126f * p.r + .7152f * p.g + .0722f * p.b;
 }
 
-} // namespace
+}
 
 RGB cameraSdrPixel(const RGB& pixel) noexcept {
     const float y = luminance(pixel);
@@ -29,7 +29,6 @@ RGB cameraSdrPixel(const RGB& pixel) noexcept {
     const float mapped = neutralDisplayLinear(y);
     const float highest = std::max({pixel.r, pixel.g, pixel.b});
     const float lowest = std::min({pixel.r, pixel.g, pixel.b});
-    // Reduce chroma about mapped luminance only as far as sRGB requires.
     float chroma = mapped / y;
     if (highest > y) {
         chroma = std::min(chroma, (1.0f - mapped) / (highest - y));
@@ -136,4 +135,4 @@ bool applyExifOrientation(ImageData& image, uint32_t orientation) {
     }
 }
 
-} // namespace sony2fuji
+}

@@ -48,7 +48,6 @@ TargetCapabilities resolveTargetCapabilities(const Json& targetDoc, TargetPlatfo
     TargetCapabilities caps = TargetCapabilities::forPlatform(platform);
     if (targetDoc.contains("supports_raw_denoise") && targetDoc.at("supports_raw_denoise").is_boolean()) {
         caps.supportsRawDenoise = targetDoc.at("supports_raw_denoise").get<bool>();
-        // On iOS/Android/Windows fixtures, platform profile overrides raw denoise support if platform is explicitly ios/android/windows
         if (platform == TargetPlatform::IOS || platform == TargetPlatform::Android || platform == TargetPlatform::Windows) {
             caps.supportsRawDenoise = false;
         }
@@ -98,7 +97,6 @@ SdrPrepareState initSdrPrepareState(
         ctx.asShotTint = targetDoc.at("as_shot_wb")[1].get<double>();
     }
 
-    // Build initial target state from defaults + seed_payload + explicit target values
     ctx.state = detail::defaultSdrNeutralValues(targetIsRaw);
     ctx.targetProcVer = targetDoc.value("processing_version", 3);
     if (targetDoc.contains("seed_payload") && !targetDoc.at("seed_payload").is_null()) {
@@ -572,7 +570,7 @@ Json buildSdrTransferResult(SdrPrepareState& ctx, const TransferPayload& parsed,
     return out;
 }
 
-} // namespace
+}
 
 Json legacyPayloadFromHdr(const TransferPayload& payload) {
     payload.validate();
@@ -722,7 +720,6 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
         return prepareHdrTransferJson(payloadDoc, targetDoc, cameraRaw);
     }
 
-    // SDR target receiving HDR payload -> try legacy conversion
     if (parsed.source.isHdr()) {
         const Json legacyDoc = legacyPayloadFromHdr(parsed);
         return prepareTransferJson(legacyDoc, targetDoc);
@@ -750,4 +747,4 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     return buildSdrTransferResult(ctx, parsed, targetDoc);
 }
 
-} // namespace sony2fuji::transfer
+}

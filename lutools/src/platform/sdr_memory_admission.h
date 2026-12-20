@@ -7,7 +7,6 @@
 
 namespace sony2fuji {
 
-// 防止宽 * 高 * 像素字节数乘法溢出；溢出时返回最大值交由 admitMemory 拒绝。
 inline uint64_t sdrFrameBytes(uint64_t width, uint64_t height, uint64_t bytesPerPixel) noexcept {
     if (width == 0 || height == 0 || bytesPerPixel == 0) return 0;
     if (width > std::numeric_limits<uint64_t>::max() / height) {
@@ -22,8 +21,6 @@ inline uint64_t sdrFrameBytes(uint64_t width, uint64_t height, uint64_t bytesPer
 
 using SdrMemoryAdmitFn = void (*)(uint64_t additionalBytes);
 
-// 默认直接复用 HDR 的 hdr::admitMemory（不改变 Mac 物理内存一半 × 0.65 的公式）；
-// 测试可通过 SdrMemoryAdmitScope 在当前线程注入上限，验证分配前拒绝路径。
 void admitSdrMemory(uint64_t additionalBytes);
 
 struct SdrMemoryAdmitScope {
@@ -36,4 +33,4 @@ private:
     SdrMemoryAdmitFn previous_ = nullptr;
 };
 
-} // namespace sony2fuji
+}

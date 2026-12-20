@@ -6,13 +6,13 @@
 namespace sony2fuji {
 
 struct CameraCalibrationOptions {
-    float shadowTint = 0.0f;      // [-100, 100]
-    float redHue = 0.0f;          // [-100, 100]
-    float redSaturation = 0.0f;   // [-100, 100]
-    float greenHue = 0.0f;        // [-100, 100]
-    float greenSaturation = 0.0f; // [-100, 100]
-    float blueHue = 0.0f;         // [-100, 100]
-    float blueSaturation = 0.0f;  // [-100, 100]
+    float shadowTint = 0.0f;
+    float redHue = 0.0f;
+    float redSaturation = 0.0f;
+    float greenHue = 0.0f;
+    float greenSaturation = 0.0f;
+    float blueHue = 0.0f;
+    float blueSaturation = 0.0f;
 
     bool valid() const;
     bool active() const {
@@ -32,13 +32,12 @@ struct CameraCalibrationOptions {
 struct PreparedCameraCalibration {
     bool active = false;
     bool hasMatrix = false;
-    // Row-major 3x3 linear sRGB calibration matrix normalized so each row sums to 1.0.
     std::array<float, 9> matrix{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-    float shadowTint = 0.0f; // normalized [-1, 1]
+    float shadowTint = 0.0f;
 };
 
 PreparedCameraCalibration prepareCameraCalibration(const CameraCalibrationOptions& options);
 RGB applyCameraCalibrationPixel(const RGB& linearSrgb, const PreparedCameraCalibration& prep);
 void applyCameraCalibration(ImageData& image, const CameraCalibrationOptions& options);
 
-} // namespace sony2fuji
+}

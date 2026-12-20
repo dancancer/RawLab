@@ -19,8 +19,6 @@ constexpr size_t kLocalMaskMaxTotalBrushPoints = 32768;
 constexpr size_t kLocalMaskMaxIdBytes = 64;
 constexpr size_t kLocalMaskMaxNameBytes = 128;
 
-// Gradient handles / radial centers may extend off-canvas so diagonal or edge-feathered
-// gradients stay natural; [0, 1]^2 is the uncropped oriented source image rectangle.
 constexpr float kLocalMaskMinCoord = -2.0f;
 constexpr float kLocalMaskMaxCoord = 3.0f;
 constexpr float kLocalMaskBrushMinCoord = -1.0f;
@@ -45,7 +43,6 @@ enum class MaskComponentKind : uint32_t {
     LowSatProtect = 5
 };
 
-// Normalized uncropped oriented source image coordinate; [0, 1]^2 covers the source canvas.
 struct MaskPoint {
     float x = 0.5f;
     float y = 0.5f;
@@ -57,9 +54,9 @@ struct MaskPoint {
 };
 
 struct LinearGradientMask {
-    MaskPoint start{0.5f, 0.0f}; // full mask side (weight = 1)
-    MaskPoint end{0.5f, 1.0f};   // zero mask side (weight = 0)
-    float feather = 100.0f;      // [0, 100] smoothness curve across transition
+    MaskPoint start{0.5f, 0.0f};
+    MaskPoint end{0.5f, 1.0f};
+    float feather = 100.0f;
 
     bool valid() const;
     bool operator==(const LinearGradientMask& other) const noexcept {
@@ -69,11 +66,11 @@ struct LinearGradientMask {
 
 struct RadialGradientMask {
     MaskPoint center{0.5f, 0.5f};
-    float radiusX = 0.25f;      // [kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius]
-    float radiusY = 0.25f;      // [kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius]
-    float rotationDeg = 0.0f;   // [-180, 180], clockwise in source canvas
-    float feather = 50.0f;      // [0, 100], dual-ring inner-to-outer falloff width
-    float midpoint = 50.0f;     // [0, 100], falloff midpoint within feather ring
+    float radiusX = 0.25f;
+    float radiusY = 0.25f;
+    float rotationDeg = 0.0f;
+    float feather = 50.0f;
+    float midpoint = 50.0f;
 
     bool valid() const;
     bool operator==(const RadialGradientMask& other) const noexcept {
@@ -84,13 +81,13 @@ struct RadialGradientMask {
 };
 
 struct BrushStroke {
-    float radius = 0.03f;   // [kLocalMaskMinBrushRadius, kLocalMaskMaxBrushRadius], normalized to source long edge
-    float feather = 50.0f;  // [0, 100]
-    float flow = 100.0f;    // [0, 100]
-    float density = 100.0f; // [0, 100]
-    bool autoMask = false;  // edge-aware weighting
-    bool erase = false;     // subtractive stroke within this brush sub-component
-    std::vector<MaskPoint> points; // 1..kLocalMaskMaxPointsPerStroke in [kLocalMaskBrushMinCoord, kLocalMaskBrushMaxCoord]
+    float radius = 0.03f;
+    float feather = 50.0f;
+    float flow = 100.0f;
+    float density = 100.0f;
+    bool autoMask = false;
+    bool erase = false;
+    std::vector<MaskPoint> points;
 
     bool valid() const;
     bool operator==(const BrushStroke& other) const noexcept {
@@ -102,7 +99,7 @@ struct BrushStroke {
 };
 
 struct BrushMask {
-    std::vector<BrushStroke> strokes; // 0..kLocalMaskMaxStrokesPerBrush
+    std::vector<BrushStroke> strokes;
 
     bool valid() const;
     size_t totalPoints() const noexcept;
@@ -112,10 +109,10 @@ struct BrushMask {
 };
 
 struct LuminanceRangeMask {
-    float low = 0.0f;          // [0, 1], low <= high
-    float high = 1.0f;         // [0, 1]
-    float lowFeather = 0.1f;   // [0, 1], roll-off width below low
-    float highFeather = 0.1f;  // [0, 1], roll-off width above high
+    float low = 0.0f;
+    float high = 1.0f;
+    float lowFeather = 0.1f;
+    float highFeather = 0.1f;
 
     bool valid() const;
     bool operator==(const LuminanceRangeMask& other) const noexcept {
@@ -124,15 +121,14 @@ struct LuminanceRangeMask {
     }
 };
 
-// Reuses the 3D HSB tolerance conventions of PointColorSwatch.
 struct ColorRangeMask {
-    float srcHue = 0.0f;        // [0, 360)
-    float srcSaturation = 0.5f; // [0, 1]
-    float srcLuminance = 0.5f;  // [0, 1]
-    float range = 50.0f;        // [0, 100]
-    float hueRange = 50.0f;     // [0, 100]
-    float satRange = 50.0f;     // [0, 100]
-    float lumRange = 50.0f;     // [0, 100]
+    float srcHue = 0.0f;
+    float srcSaturation = 0.5f;
+    float srcLuminance = 0.5f;
+    float range = 50.0f;
+    float hueRange = 50.0f;
+    float satRange = 50.0f;
+    float lumRange = 50.0f;
 
     bool valid() const;
     bool operator==(const ColorRangeMask& other) const noexcept {
@@ -144,9 +140,9 @@ struct ColorRangeMask {
 };
 
 struct LowSatProtectMask {
-    float threshold = 0.35f; // [0, 1], full weight below this saturation
-    float feather = 0.25f;   // [0, 1], smooth roll-off width above threshold
-    float strength = 100.0f; // [0, 100]
+    float threshold = 0.35f;
+    float feather = 0.25f;
+    float strength = 100.0f;
 
     bool valid() const;
     bool operator==(const LowSatProtectMask& other) const noexcept {
@@ -161,7 +157,7 @@ struct MaskComponent {
     MaskBooleanOp op = MaskBooleanOp::Add;
     bool enabled = true;
     bool inverted = false;
-    float opacity = 100.0f; // [0, 100]
+    float opacity = 100.0f;
 
     LinearGradientMask linear{};
     RadialGradientMask radial{};
@@ -177,24 +173,23 @@ struct MaskComponent {
     bool operator==(const MaskComponent& other) const noexcept;
 };
 
-// Local operators applied per mask layer (zero-identity defaults).
 struct LocalMaskAdjustments {
-    float exposureEv = 0.0f;   // [-4, 4]
-    float contrast = 0.0f;     // [-1, 1]
-    float highlights = 0.0f;   // [-1, 1]
-    float shadows = 0.0f;      // [-1, 1]
-    float blackPoint = 0.0f;   // [-1, 1]
-    float whitePoint = 0.0f;   // [-1, 1]
-    float temperature = 0.0f;  // [-100, 100] local relative warmth delta
-    float tint = 0.0f;         // [-100, 100] local relative green/magenta delta
-    ToneCurveConfig toneCurve{}; // free endpoints when Custom
-    float saturation = 0.0f;   // [-1, 1]
-    float hueShift = 0.0f;     // [-180, 180] degrees
-    float texture = 0.0f;      // [-1, 1]
-    float clarity = 0.0f;      // [-1, 1]
-    float dehaze = 0.0f;       // [-1, 1]
-    float sharpening = 0.0f;   // [-1, 1]
-    float denoise = 0.0f;      // [0, 1]
+    float exposureEv = 0.0f;
+    float contrast = 0.0f;
+    float highlights = 0.0f;
+    float shadows = 0.0f;
+    float blackPoint = 0.0f;
+    float whitePoint = 0.0f;
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    ToneCurveConfig toneCurve{};
+    float saturation = 0.0f;
+    float hueShift = 0.0f;
+    float texture = 0.0f;
+    float clarity = 0.0f;
+    float dehaze = 0.0f;
+    float sharpening = 0.0f;
+    float denoise = 0.0f;
 
     bool valid() const;
     bool active() const;
@@ -211,8 +206,8 @@ struct LocalMaskLayer {
     std::string name;
     bool enabled = true;
     bool inverted = false;
-    float amount = 100.0f; // [0, 100]
-    std::vector<MaskComponent> components; // 0..kLocalMaskMaxComponentsPerLayer
+    float amount = 100.0f;
+    std::vector<MaskComponent> components;
     LocalMaskAdjustments adjustments{};
 
     bool valid() const;
@@ -225,7 +220,7 @@ struct LocalMaskLayer {
 };
 
 struct LocalMaskStackOptions {
-    std::vector<LocalMaskLayer> layers; // 0..kLocalMaskMaxLayers
+    std::vector<LocalMaskLayer> layers;
 
     bool valid() const;
     bool active() const;
@@ -240,7 +235,7 @@ struct LocalMaskStackOptions {
 };
 
 struct LocalMaskPreparedAnchors {
-    std::vector<float> rgbaLum; // 4 floats (R, G, B, Luma) per brush point in deterministic active layer/component/stroke/point order
+    std::vector<float> rgbaLum;
     uint64_t stackHash = 0;
     bool includesInactiveAdjustments = false;
 
@@ -302,7 +297,6 @@ struct LocalMaskPreparedCache {
     }
 };
 
-// Shared UTF-8 control-character-free validator used by mask/spot labels and IDs.
 bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept;
 
 uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept;
@@ -316,7 +310,6 @@ LocalMaskPreparedAnchors prepareLocalMaskAnchors(
     bool includeInactiveAdjustments = false
 );
 
-// Thin single-source coordinate projection wrappers delegating to photo_geometry.
 bool projectMaskPointOutputToSource(
     int sourceWidth,
     int sourceHeight,
@@ -341,7 +334,6 @@ void applyLocalMasks(
     bool unbounded = false
 );
 
-// Evaluates uncropped stage-[5] scalar mask weights [0, 1] for view-only overlay preview.
 bool evaluateLocalMaskOverlayWeights(
     const ImageData& stage4Image,
     const LocalMaskStackOptions& options,
@@ -352,4 +344,4 @@ bool evaluateLocalMaskOverlayWeights(
     std::vector<float>& outWeights
 );
 
-} // namespace sony2fuji
+}

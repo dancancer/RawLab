@@ -35,4 +35,4 @@ RGB applyColorGradingParameters(const RGB& pixel, const ColorGradingShaderParams
 RGB applyColorGrading(const RGB& pixel, const ColorGradingOptions& options);
 void applyColorGrading(ImageData& image, const ColorGradingOptions& options);
 
-} // namespace sony2fuji
+}

@@ -60,4 +60,4 @@ std::vector<PyramidTile> pyramidLevel0Grid(
 
 bool detailOverlayCovers(const DetailCoverageQuery& query) noexcept;
 
-} // namespace sony2fuji
+}

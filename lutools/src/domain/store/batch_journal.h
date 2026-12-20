@@ -17,7 +17,7 @@ namespace sony2fuji::batch {
 
 using Json = nlohmann::json;
 
-inline constexpr uint32_t kRbj3Magic = 0x52424a33u; // "RBJ3"
+inline constexpr uint32_t kRbj3Magic = 0x52424a33u;
 inline constexpr int kMaxJsonJobVersion = 3;
 inline constexpr int kMaxPropertiesJournalVersion = 4;
 inline constexpr int kCurrentProcessingVersion = 4;
@@ -152,24 +152,18 @@ struct BatchJob {
     Json toJson() const;
 };
 
-// Self-contained IEEE 802.3 CRC-32 (polynomial 0xEDB88320, zero zlib dependency).
 uint32_t crc32Ieee(const uint8_t* data, size_t size) noexcept;
 uint32_t crc32Ieee(const std::string& bytes) noexcept;
 
-// Checks whether raw snapshot bytes (JSON or .properties) describe a recognizable
-// future version (> current supported) that must NOT be quarantined.
 bool isUnsupportedFutureJournal(const std::string& rawBytes, int maxJobVersion = kMaxPropertiesJournalVersion);
 
-// "RBJ3" big-endian binary row log codec.
 std::vector<uint8_t> encodeRbj3Header(const std::string& generation);
 std::vector<uint8_t> encodeRbj3RowFrame(int rowIndex, const BatchRow& row);
 void replayRbj3RowLog(BatchJob& job, const std::string& expectedGeneration, const std::vector<uint8_t>& logBytes);
 
-// Recovery mapping: PROCESSING -> PENDING, PUBLISHING -> NEEDS_CONFIRMATION.
 BatchRowStatus recoverRowStatus(BatchRowStatus status) noexcept;
 void applyRecoveryToJob(BatchJob& job) noexcept;
 
-// Validated hex-64 SHA-256 predicate.
 bool isLowerHex64(const std::string& value) noexcept;
 
 class BatchJournal {
@@ -201,4 +195,4 @@ private:
     void saveLocked(const BatchJob& job, const std::string& generation);
 };
 
-} // namespace sony2fuji::batch
+}

@@ -92,7 +92,7 @@ Json formatSummaryField(const std::string& fid, const Json& val) {
     };
 }
 
-} // namespace
+}
 
 std::string TransferError::reasonId() const {
     switch (reason) {
@@ -294,7 +294,6 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
-    // 与客户端解析器一致收 1–4。
     if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 4) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
@@ -331,7 +330,6 @@ void TransferPayload::validate() const {
         }
     }
 
-    // Additional strict validation parity with Swift AdjustmentTransferPayload.valid(wavelet)
     if (values.contains("detail.denoise.wavelet") && !detail::isValidWaveletJson(values.at("detail.denoise.wavelet"))) {
         throw TransferError(TransferErrorReason::InvalidPayload, "detail.denoise.wavelet");
     }
@@ -649,7 +647,6 @@ std::string formatHalfUp(double value, int minimumFractionDigits, int maximumFra
     const double scale = std::pow(10.0, maxFrac);
     const bool neg = normalized < 0.0;
     const double absScaled = std::abs(normalized) * scale;
-    // IEEE-754 decimal half-up rounding
     const double roundedInt = std::floor(absScaled + 0.5 + 1e-12);
     if (roundedInt == 0.0) {
         normalized = 0.0;
@@ -767,4 +764,4 @@ Json summarizeTransferPayload(const TransferPayload& payload) {
     };
 }
 
-} // namespace sony2fuji::transfer
+}

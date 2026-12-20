@@ -53,7 +53,6 @@ public:
 
     void store(Entry& entry, const ImageData& image, const WaveletDenoiseOptions& options, GpuMode mode,
                bool cpuExecuted = true) {
-        // 精确输出也受单图预算约束；大图只复用小型分析模型。
         if (image.pixels.size() * sizeof(RGB) > previewBudget) {
             entry.image = {}; entry.completed = false;
             return;
@@ -63,7 +62,6 @@ public:
         entry.options = options; entry.mode = mode; entry.cpuExecuted = cpuExecuted; entry.completed = true;
         diagnostics.hasStoredMode = true;
         diagnostics.lastStoredMode = mode;
-        // 优先淘汰较旧的预览图像；小型分析模型和精确槽不受预览预算影响。
         while (previewBytes() > previewBudget) {
             Entry* oldest = nullptr;
             for (auto& preview : previews)
@@ -80,7 +78,6 @@ private:
     uint64_t clock = 0;
 };
 
-// 内部性能诊断，供原生基准和回归测试读取，不扩展公共 C ABI。
 WaveletCacheDiagnostics waveletCacheDiagnostics(const sony2fuji_session* session);
 
-} // namespace sony2fuji
+}

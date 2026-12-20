@@ -23,23 +23,13 @@ struct GeometryOptions {
     bool active() const;
 };
 
-// The input is already oriented. Rotate clockwise, flip in that canvas,
-// apply centered perspective, straighten clockwise within an inscribed canvas,
-// then crop. Perspective values are normalized -1..1.
-// Crop edges are floor(start * size) and ceil(end * size); ends up to 1e-6
-// beyond one are accepted for Float UI rounding and clamped to the canvas.
-// Output resizing belongs to the caller. Identity is an exact bypass;
-// failures preserve input.
 ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options);
 ErrorCode applyGeometryTo(const ImageData& src, ImageData& dst, const GeometryOptions& options);
 
-// 分块存储按全局输出坐标取样；读取器提供已定向的原始画布像素。
-// 整数旋转/翻转/裁切保留原始 float，透视/拉直沿用整图的单次双线性插值。
 using GeometryPixelReader = std::function<RGB(int, int)>;
 using GeometryPixelSampler = std::function<RGB(int, int, const GeometryPixelReader&)>;
 GeometryPixelSampler makeGeometrySampler(int width, int height, const GeometryOptions& options);
 
-/* 只计算画布，使用与像素变换相同的取整；无效参数返回零尺寸。 */
 std::pair<int, int> geometryOutputSize(int width, int height, const GeometryOptions& options);
 std::pair<int, int> geometryViewportSourceSize(int width, int height,
     const GeometryOptions& options, int target_width, int target_height);
@@ -123,4 +113,4 @@ ImageData applyGeometryROI(const ImageData& srcSubRect, const RoiSubRect& srcRec
     int fullSourceWidth, int fullSourceHeight, const GeometryOptions& options,
     const OutputRoiPlan& plan);
 
-} // namespace sony2fuji
+}

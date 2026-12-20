@@ -19,7 +19,6 @@ struct HdrProgress {
 
 inline thread_local HdrProgress hdrProgress{};
 
-// 仅在调用线程安装并向上游分发进度；并行工作线程与子作用域不得直接越级回退高水位。
 class HdrProgressScope {
     HdrProgress previous_;
     uint32_t highWater_ = 0;
@@ -93,4 +92,4 @@ inline void reportHdrProgress(uint32_t completed, uint32_t total) {
     hdrProgress.callback(hdrProgress.context, mapped, hdrProgress.rangeTotal);
 }
 
-} // namespace sony2fuji
+}

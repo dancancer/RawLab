@@ -31,4 +31,4 @@ inline RGB neutralDisplayFromLinearSrgb(
     return neutralDisplayRgb(targetLinear, sceneGamutCompress, gamut);
 }
 
-} // namespace sony2fuji
+}

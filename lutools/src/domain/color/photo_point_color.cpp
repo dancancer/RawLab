@@ -58,7 +58,7 @@ inline void applyPointColorShifts(
     l = std::clamp(l + (luminanceShift * 0.01f) * 0.40f * mask, 0.0f, 1.0f);
 }
 
-} // namespace
+}
 
 bool PointColorSwatch::valid() const {
     if (!std::isfinite(srcHue) || srcHue < 0.0f || srcHue >= 360.0f) return false;
@@ -219,4 +219,4 @@ void applyPointColor(ImageData& image, const PointColorOptions& options, bool un
     });
 }
 
-} // namespace sony2fuji
+}

@@ -103,9 +103,8 @@ void runParallelStepRanges(Index count, Index block, Index cancelStep, bool para
     cancellation.check();
 }
 
-} // namespace detail
+}
 
-// 只划分独立像素，不改变像素内部的运算或归约顺序；无 OpenCV 的核心仍可串行构建。
 template <typename Apply>
 void parallelPixelRanges(size_t count, Apply apply) {
     constexpr size_t block = 16384;
@@ -113,7 +112,6 @@ void parallelPixelRanges(size_t count, Apply apply) {
     detail::runParallelStepRanges<size_t>(count, block, cancelStep, count >= 4 * block, apply);
 }
 
-// 按行划分独立二维扫描线，避免工作线程共享行缓冲，同时在带回调时保持按行取消响应度。
 template <typename Apply>
 void parallelRowRanges(int rows, int cols, Apply apply) {
     if (rows <= 0 || cols <= 0) {
@@ -128,4 +126,4 @@ void parallelRowRanges(int rows, int cols, Apply apply) {
     detail::runParallelStepRanges<int>(rows, blockRows, 1, parallelEligible, apply);
 }
 
-} // namespace sony2fuji
+}

@@ -185,4 +185,4 @@ inline ImageData resample(const ImageData& image, uint32_t width, uint32_t heigh
     return output;
 }
 
-} // namespace sony2fuji::hdr
+}

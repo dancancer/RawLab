@@ -17,7 +17,7 @@ namespace sony2fuji {
 namespace {
 
 constexpr size_t kSniffPrefixBytes = 64;
-constexpr uint16_t kTagDngVersion = 50706u; // 0xC612
+constexpr uint16_t kTagDngVersion = 50706u;
 
 std::string toLowerAscii(std::string_view input) {
     std::string out;
@@ -215,7 +215,7 @@ enum class DngTagProbe {
 
 DngTagProbe probeDngVersionTag(tiff::Reader& reader, size_t availableSize) noexcept {
     uint64_t ifd0Offset = 0;
-    if (!reader.header(ifd0Offset, /*allowBigTiff=*/true)) {
+    if (!reader.header(ifd0Offset, true)) {
         return availableSize < 16 ? DngTagProbe::Truncated : DngTagProbe::Absent;
     }
     const uint64_t minOffset = reader.bigTiff() ? 16u : 8u;
@@ -228,7 +228,6 @@ DngTagProbe probeDngVersionTag(tiff::Reader& reader, size_t availableSize) noexc
     }
     tiff::Directory ifd0{};
     if (!reader.directory(ifd0Offset, ifd0)) {
-        // Check whether IFD0 simply extends past a truncated in-memory prefix.
         const size_t entryBytes = reader.bigTiff() ? 20u : 12u;
         const size_t nextBytes = reader.bigTiff() ? 8u : 4u;
         uint64_t count = 0;
@@ -284,7 +283,6 @@ FileDetection classifyTiff(
         return {SONY2FUJI_STATUS_OK, SONY2FUJI_FILE_KIND_RAW, SONY2FUJI_FILE_CONTAINER_RAW_TIFF};
     }
     if (!isFullFile && dngProbe == DngTagProbe::Truncated) {
-        // IFD0 lies beyond the provided prefix buffer; caller must inspect the full file to rule out DNG.
         return {SONY2FUJI_STATUS_OK, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF};
     }
     if (isTiffExtension(ext) || isTiffMime(lowerMime)) {
@@ -293,7 +291,7 @@ FileDetection classifyTiff(
     return {SONY2FUJI_STATUS_OK, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF};
 }
 
-} // namespace
+}
 
 bool hasDngVersionTag(const std::string& path) noexcept {
     if (path.empty()) return false;
@@ -345,7 +343,7 @@ FileDetection detectStreamKind(
             input.clear();
             tiff::Reader reader(input, totalSize);
             const DngTagProbe dngProbe = probeDngVersionTag(reader, totalSize);
-            return classifyTiff(prefix.data(), prefixLen, dngProbe, /*isFullFile=*/true, ext, lowerMime);
+            return classifyTiff(prefix.data(), prefixLen, dngProbe, true, ext, lowerMime);
         }
 
         FileDetection detected{};
@@ -406,7 +404,7 @@ FileDetection detectBytesKind(
         if (sizeBytes > 0 && isTiffHeader(bytes, sizeBytes)) {
             tiff::Reader reader(bytes, sizeBytes);
             const DngTagProbe dngProbe = probeDngVersionTag(reader, sizeBytes);
-            return classifyTiff(bytes, sizeBytes, dngProbe, /*isFullFile=*/false, ext, lowerMime);
+            return classifyTiff(bytes, sizeBytes, dngProbe, false, ext, lowerMime);
         }
 
         FileDetection detected{};
@@ -419,4 +417,4 @@ FileDetection detectBytesKind(
     }
 }
 
-} // namespace sony2fuji
+}

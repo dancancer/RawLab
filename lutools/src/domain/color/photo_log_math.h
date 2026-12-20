@@ -42,11 +42,11 @@ RAWLAB_FN float decodePhotoLog(float encoded, bool isFLog) { \
 
 namespace detail {
 RAWLAB_LOG_FUNCTIONS_BODY
-} // namespace detail
+}
 
 #undef RAWLAB_FN
 #undef RAWLAB_CLAMP01
 #undef RAWLAB_LOG10
 #undef RAWLAB_POW
 
-} // namespace sony2fuji
+}

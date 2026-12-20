@@ -26,7 +26,6 @@ struct BasicToneV3Field {
     bool empty() const { return width <= 0 || height <= 0 || slope.empty() || intercept.empty(); }
 };
 
-// 在线性光中改变照明基底，保留局部细节和进入外观曲线前的高光余量。
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     int sourceWidth = 0, int sourceHeight = 0);
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
@@ -51,7 +50,6 @@ void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
 void applyBasicToneV3(ImageData& image, const BasicToneV3& options,
     int sourceWidth = 0, int sourceHeight = 0);
 
-// Prepared row/pixel evaluator shared between applyBasicToneV3WithField and fused CPU pre-look pass.
 struct BasicToneV3Prepared {
     bool active = false;
     float shadows = 0.0f;
@@ -262,4 +260,4 @@ struct BasicBlackWhiteV3Prepared {
     }
 };
 
-} // namespace sony2fuji
+}

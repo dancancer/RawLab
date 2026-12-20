@@ -126,7 +126,7 @@ Json localMaskAdjustmentsToJson(const EditLocalMaskAdjustmentsConfig& a) {
     return aj;
 }
 
-} // namespace
+}
 
 Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
     Json layers = Json::array();
@@ -206,7 +206,7 @@ Json validateAndCanonicalizeV22Section(const Json& section, bool isLocalMasks) {
                         : canonicalSpotHealToJson(parsed.spotHeal);
 }
 
-} // namespace sony2fuji::transfer::detail
+}
 
 namespace sony2fuji {
 namespace {
@@ -542,7 +542,7 @@ void appendSdrV21TransferValues(Json& values, const EditRecipe& recipe) {
         : Json(nullptr);
 }
 
-} // namespace
+}
 
 nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
     if (recipe.hdr) {
@@ -556,8 +556,6 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
     appendSdrV21TransferValues(values, recipe);
 
     const int procVer = static_cast<int>(recipe.processingVersion);
-    // 传递载荷收版本 1–4；更高版本明确拒绝，不能静默写成 v1。
-    // raw_detail 属于处理身份，不随载荷传递，目标保留自己的设置。
     if (procVer < 1 || procVer > 4) {
         throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
             "Transfer payloads support processing versions 1-4");
@@ -585,7 +583,7 @@ std::string recipeToTransferPayloadJson(const EditRecipe& recipe) {
     return store::dumpCompactJson(recipeToTransferPayload(recipe));
 }
 
-} // namespace sony2fuji
+}
 
 namespace sony2fuji::transfer {
 
@@ -769,4 +767,4 @@ Json captureTransferJson(const Json& requestDoc) {
     return out.toJson();
 }
 
-} // namespace sony2fuji::transfer
+}

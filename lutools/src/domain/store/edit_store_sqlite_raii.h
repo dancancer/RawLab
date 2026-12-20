@@ -70,5 +70,5 @@ void writeBackupBytesOnce(const std::string& rawBytes, const std::filesystem::pa
 bool hasSqliteHeader100(const std::filesystem::path& p);
 std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outSize);
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

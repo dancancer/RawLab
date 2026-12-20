@@ -168,7 +168,6 @@ ColorConverter::Matrix3x3 ColorConverter::getSonyNativeToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getFGamutToXYZ() {
-    // F-Gamut primaries match Rec.2020 (D65)
     return Matrix3x3{{
         {0.6369580f, 0.1446169f, 0.1688810f},
         {0.2627002f, 0.6779981f, 0.0593017f},
@@ -225,7 +224,6 @@ ColorConverter::Matrix3x3 ColorConverter::getSRGBToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getDisplayP3ToXYZ() {
-    // SMPTE RP 431-2 primaries, D65 whitepoint
     return Matrix3x3{{
         {0.4865688f, 0.2656727f, 0.1982285f},
         {0.2289736f, 0.6917516f, 0.0792748f},
@@ -278,24 +276,24 @@ ColorConverter::Matrix3x3 ColorConverter::identityMatrix() {
 }
 
 ColorConverter::XYZ ColorConverter::getWhitePointXYZ(ColorSpace cs) {
-    static const XYZ whitepoints[] = {
-        XYZ{{0.95047f, 1.00000f, 1.08883f}},  // SonyNative (D65)
-        XYZ{{0.95047f, 1.00000f, 1.08883f}},  // FujiFilm_FGamut (D65)
-        XYZ{{0.9520f, 1.0000f, 1.0080f}},     // ACEScg (D60)
-        XYZ{{0.95047f, 1.00000f, 1.08883f}},  // BT709 (D65)
-        XYZ{{0.96422f, 1.00000f, 0.82521f}},  // ProPhotoRGB (D50)
-        XYZ{{0.95047f, 1.00000f, 1.08883f}},
-        XYZ{{0.95047f, 1.00000f, 1.08883f}},  // sRGB (D65)
-        XYZ{{0.9520f, 1.0000f, 1.0080f}},     // ACES2065-1 (D60)
-        XYZ{{0.95047f, 1.00000f, 1.08883f}}   // DisplayP3 (D65)
-    };
-
-    size_t index = static_cast<size_t>(cs);
-    if (index >= (sizeof(whitepoints) / sizeof(whitepoints[0]))) {
-        return whitepoints[static_cast<size_t>(ColorSpace::sRGB)];
+    constexpr XYZ kD65{{0.95047f, 1.00000f, 1.08883f}};
+    constexpr XYZ kD50{{0.96422f, 1.00000f, 0.82521f}};
+    constexpr XYZ kAcesD60{{0.9520f, 1.0000f, 1.0080f}};
+    switch (cs) {
+        case ColorSpace::ACEScg:
+        case ColorSpace::ACES2065_1:
+            return kAcesD60;
+        case ColorSpace::ProPhotoRGB:
+            return kD50;
+        case ColorSpace::SonyNative:
+        case ColorSpace::FujiFilm_FGamut:
+        case ColorSpace::BT709:
+        case ColorSpace::AdobeRGB:
+        case ColorSpace::sRGB:
+        case ColorSpace::DisplayP3:
+            return kD65;
     }
-
-    return whitepoints[index];
+    return kD65;
 }
 
 ColorConverter::XYZ ColorConverter::multiplyXYZ(const Matrix3x3& matrix, const XYZ& value) {
@@ -389,7 +387,6 @@ GammaConverter::FLog2Diagnostics GammaConverter::applyFLog2ToImage(
     if (image.pixels.empty()) return result;
     result.min_linear = std::numeric_limits<float>::max();
     result.max_linear = std::numeric_limits<float>::lowest();
-    // Encoding must not change exposure based on image content.
     for (size_t i = 0; i < image.pixels.size(); ++i) {
         if (i % 4096 == 0) checkProcessingCancellation();
         auto& pixel = image.pixels[i];
@@ -420,4 +417,4 @@ RGB GammaConverter::removeGammaFromRGB(const RGB& rgb, float gamma) {
     );
 }
 
-} // namespace sony2fuji
+}

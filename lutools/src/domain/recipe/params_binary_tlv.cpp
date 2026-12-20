@@ -98,7 +98,7 @@ bool isValidUtf8NoNul(const uint8_t* data, size_t len) noexcept {
         size_t extra = 0;
         uint32_t cp = 0;
         if ((c & 0xE0u) == 0xC0u) {
-            if (c < 0xC2u) return false; // overlong
+            if (c < 0xC2u) return false;
             cp = c & 0x1Fu;
             extra = 1;
         } else if ((c & 0xF0u) == 0xE0u) {
@@ -415,7 +415,7 @@ CanonicalEditState makeCanonicalDefaults(FrameMode mode) {
     return state;
 }
 
-} // namespace
+}
 
 FrameBuilder::FrameBuilder(FrameOp op, FrameMode mode)
     : op_(op), mode_(mode) {}
@@ -1101,7 +1101,6 @@ bool decodeEditStateBinaryFrame(
 
         const Tag t = static_cast<Tag>(tag);
 
-        // Enforce strict SDR vs HDR tag separation.
         if (!isHdr && tag >= 0x0700u && tag <= 0x081Fu) {
             return fail("HDR-only tag rejected in SDR frame");
         }
@@ -2146,7 +2145,6 @@ bool decodeEditStateBinaryFrame(
         return fail("Trailing bytes after RFB1 record_count");
     }
 
-    // Mode-specific normalization matching parseCanonicalEditState
     if (!isHdr) {
         if (candidate.rasterInput && !sawExposureMode &&
             (op == FrameOp::FullSnapshot || !hasCommittedState)) {
@@ -2182,4 +2180,4 @@ bool decodeEditStateBinaryFrame(
     return true;
 }
 
-} // namespace sony2fuji::tlv
+}

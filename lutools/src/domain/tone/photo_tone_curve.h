@@ -38,8 +38,6 @@ struct ToneCurveParametricConfig {
     bool active() const noexcept;
 };
 
-// 端点放开的程度随持久化版本递进：v1 固定 (0,0)/(1,1)；SDR v17 / HDR v9 只放开端点 y；
-// SDR v18 / HDR v10 起端点 x 也可内移，超出 [x0, x_{n-1}] 的输入平直截断。
 enum class ToneCurveEndpoints : uint8_t {
     Pinned = 0,
     FreeY = 1,
@@ -48,7 +46,6 @@ enum class ToneCurveEndpoints : uint8_t {
 
 bool validToneCurve(const ToneCurveConfig& config, ToneCurveEndpoints endpoints = ToneCurveEndpoints::Pinned);
 
-// 归一化区间切线避免把很窄区间展开成溢出的三次多项式系数。
 struct ToneCurveSegment {
     double x0 = 0, x1 = 1, y0 = 0, y1 = 1, tangent0 = 1, tangent1 = 1;
 };
@@ -80,7 +77,7 @@ public:
     double evaluate(double value) const noexcept;
 
 private:
-    std::array<double, 4> amps_{}; // shadows, darks, lights, highlights
+    std::array<double, 4> amps_{};
     std::array<double, 3> splits_{0.25, 0.50, 0.75};
     bool active_ = false;
 };
@@ -141,4 +138,4 @@ struct ToneCurveParametricLut {
     }
 };
 
-} // namespace sony2fuji
+}

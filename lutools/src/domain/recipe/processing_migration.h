@@ -7,7 +7,6 @@
 
 namespace sony2fuji {
 
-// exposure, contrast, highlights, shadows, saturation, black, white, vibrance, clarity, dehaze.
 using MigrationParameters = std::array<float, 10>;
 
 struct MigrationQuality {
@@ -22,10 +21,8 @@ struct MigrationFrame {
     int width = 0, height = 0;
     int sourceWidth = 0, sourceHeight = 0;
     std::vector<RGB> overview;
-    // 拟合阶段采集网格中心及右、下邻居；最终验收另检查所有像素。
     std::vector<RGB> detail;
     bool retainNativePixels = false;
-    // 最终验收保留量化到 16 bit 的完整显示像素，每通道误差不超过 1/65535。
     std::vector<uint16_t> nativePixels;
     const MigrationFrame* validationReference = nullptr;
     MigrationQuality nativeQuality;
@@ -38,4 +35,4 @@ MigrationQuality migrationQuality(const MigrationFrame& reference, const Migrati
 MigrationParameters fitMigrationParameters(const MigrationParameters& initial, const MigrationFrame& reference,
     const std::function<MigrationFrame(const MigrationParameters&)>& render);
 
-} // namespace sony2fuji
+}

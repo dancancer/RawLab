@@ -82,7 +82,7 @@ ResourceFileStamp stampFromStat(const struct stat& info) {
 }
 #endif
 
-} // namespace
+}
 
 void (*sourceReadTestHook)() = nullptr;
 
@@ -393,7 +393,6 @@ SourcePinStatus PinnedSourceFile::pinAndStream(
     }
 #endif
 
-    // Verify path identity still refers to the same pinned file (catches atomic rename swaps during read).
     if (options.rejectSymlink && isSymlinkOrReparse(path)) {
         if (outBytes) outBytes->clear();
         setMessage(outMessage, "Source changed to a symbolic link");
@@ -541,4 +540,4 @@ bool PinnedSourceFile::verifyUnchanged() const {
     return current.has_value() && (*current == stamp_);
 }
 
-} // namespace sony2fuji
+}

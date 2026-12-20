@@ -15,4 +15,4 @@ public:
 
 void recordDemosaicExecution() noexcept;
 
-} // namespace sony2fuji
+}

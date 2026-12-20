@@ -108,7 +108,6 @@ RGB applyParameters(const RGB& pixel, const ColorGradingShaderParams& params) {
         (p.r - y) * yScale + amplitude * delta.r,
         (p.g - y) * yScale + amplitude * delta.g,
         (p.b - y) * yScale + amplitude * delta.b);
-    // 保留旧阶段已有的越界极值，避免微小新强度触发一次不连续的 SDR 裁切。
     const float low = std::min({0.f, p.r, p.g, p.b});
     const float high = std::max({1.f, p.r, p.g, p.b});
     float gain = 1.0f;
@@ -120,7 +119,7 @@ RGB applyParameters(const RGB& pixel, const ColorGradingShaderParams& params) {
                encoded(std::clamp(targetY + gain * chroma.g, low, high)),
                encoded(std::clamp(targetY + gain * chroma.b, low, high)));
 }
-} // namespace
+}
 
 bool ColorGradingOptions::valid() const {
     auto validWheel = [](const ColorGradingWheel& w) {
@@ -201,4 +200,4 @@ void applyColorGrading(ImageData& image, const ColorGradingOptions& options) {
         }
     });
 }
-} // namespace sony2fuji
+}

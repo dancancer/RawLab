@@ -21,4 +21,4 @@ ProbeSizeResult probeInputHeaderSize(
     uint32_t& outHeight
 );
 
-} // namespace sony2fuji
+}

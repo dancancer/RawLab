@@ -66,7 +66,6 @@ public:
                 }
                 value = signal + blend * (value - signal);
             } else if (replacement->protectSensorHighlights) {
-                // 在白平衡和 LibRaw 高光混合前渐退，保留接近饱和的原始传感器值。
                 const float signal = (pixel - black) / range;
                 if (signal >= .9f) continue;
                 const float t = std::clamp((signal - .6f) / .3f, 0.f, 1.f);
@@ -116,7 +115,7 @@ bool buildSensorClipMask(const libraw_data_t& data, int width, int height, Captu
     });
     return true;
 }
-} // namespace
+}
 
 ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& options) const {
     if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
@@ -158,14 +157,15 @@ ErrorCode RAWProcessor::Impl::resolveProcessWhiteBalance(
     const RAWProcessOptions& options,
     const HDRCameraProfile* cameraProfile,
     const CameraInputProfile* inputProfile,
-    bool& cameraWB,
-    bool& autoWB,
-    bool& customWB,
+    DcrawWhiteBalanceMode& whiteBalance,
     float multipliers[4]
 ) const {
-    customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
-    cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
-    autoWB = options.useAutoWhiteBalance && !customWB;
+    const bool customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
+    const bool cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
+    const bool autoWB = options.useAutoWhiteBalance && !customWB;
+    whiteBalance = customWB ? DcrawWhiteBalanceMode::Custom
+        : (autoWB ? DcrawWhiteBalanceMode::Auto
+        : (cameraWB ? DcrawWhiteBalanceMode::Camera : DcrawWhiteBalanceMode::None));
     std::copy_n(options.customWhiteBalance, 4, multipliers);
     if (options.useTemperatureWhiteBalance) {
         if (inputProfile) {
@@ -174,16 +174,12 @@ ErrorCode RAWProcessor::Impl::resolveProcessWhiteBalance(
         } else if (rawProcessor_->imgdata.idata.colors == 1) {
             multipliers[0] = multipliers[1] = multipliers[2] = multipliers[3] = 1.0f;
         } else if (rawProcessor_->imgdata.idata.colors == 4) {
-            // Four-color CFAs (CMYG/RGBE) have no 3-channel RGB color-matrix temperature solver;
-            // validate slider bounds and fall back to LibRaw's 4-channel camera WB instead of
-            // returning InvalidFormat or imposing flat {1,1,1,1} multipliers.
             if (!std::isfinite(options.temperature) || !std::isfinite(options.tint) ||
                 options.temperature < 2000.0f || options.temperature > 50000.0f ||
                 std::abs(options.tint) > 150.0f) {
                 return ErrorCode::InvalidFormat;
             }
-            customWB = false;
-            cameraWB = true;
+            whiteBalance = DcrawWhiteBalanceMode::Camera;
         } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
             cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
             return ErrorCode::InvalidFormat;
@@ -426,21 +422,19 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
 
     const auto* cameraProfile = options.hdrCameraProfile;
     const auto* inputProfile = options.inputProfile;
-    bool customWB = false, cameraWB = false, autoWB = false;
-    float multipliers[4]{};
+    DcrawWhiteBalanceMode wbMode = DcrawWhiteBalanceMode::None;
+    std::array<float, 4> multipliers{};
     const ErrorCode wbStatus = resolveProcessWhiteBalance(
-        options, cameraProfile, inputProfile, cameraWB, autoWB, customWB, multipliers);
+        options, cameraProfile, inputProfile, wbMode, multipliers.data());
     if (wbStatus != ErrorCode::Success) return wbStatus;
 
     const auto* replacement = options.bayerOverride;
     const bool overrideMetadataReady = bayerMetadataReady_ || cfaMetadataReady_;
     const auto& overrideMetadata = bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_;
-    if (!validateBayerOverride(options, overrideMetadata, overrideMetadataReady, autoWB)) {
+    if (!validateBayerOverride(options, overrideMetadata, overrideMetadataReady, wbMode == DcrawWhiteBalanceMode::Auto)) {
         return ErrorCode::InvalidFormat;
     }
 
-    // 捕获锐化（v4）：有 AI Bayer 替换（任何强度，包括 0）时 AI 输出就是细节阶段，不锐化；半尺寸代理只在
-    // 白平衡拖动期间存在，松手后的整幅解码会锐化。LibRaw 只在没有 FBDD 降噪时真正走半尺寸，判定与之相同。
     const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
     const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
@@ -450,9 +444,14 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
 
     int width = 0, height = 0, channels = 0;
     float green = 0.0f;
-    const ErrorCode runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
-        options.halfSize, options.rawNoiseReduction, replacement, cameraProfile,
-        width, height, channels, green);
+    DcrawProcessRequest dcrawRequest;
+    dcrawRequest.whiteBalance = wbMode;
+    dcrawRequest.multipliers = multipliers;
+    dcrawRequest.halfSize = options.halfSize;
+    dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
+    dcrawRequest.replacement = replacement;
+    dcrawRequest.cameraProfile = cameraProfile;
+    const ErrorCode runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
     if (runResult != ErrorCode::Success) return runResult;
 
     struct ImageGuard {
@@ -482,11 +481,9 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     previewExposureEV_ = 0;
     baselineExposureEV_ = measureBaselineEV(width, height, channels, cameraMatrix, scale,
         correction, replacement, options, &previewExposureEV_);
-    // User EV remains relative to a fixed per-file baseline, before the LUT.
     const float gain = std::exp2(baselineExposureEV_ + options.exposure) * options.brightness;
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
 
-    // 曝光锚点已在未锐化的数据上测得，开关不影响预览曝光；锐化在镜头几何与矩阵采样之前、传感器坐标上进行。
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
         sharpen, width, height, channels, cameraMatrix, scale, clipMask);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
@@ -600,26 +597,21 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
 
 ErrorCode RAWProcessor::Impl::runDcrawProcess(
     const RAWProcessOptions& options,
-    bool cameraWB,
-    bool autoWB,
-    bool customWB,
-    const float multipliers[4],
-    bool halfSize,
-    int rawNoiseReduction,
-    const RAWBayerOverride* replacement,
-    const HDRCameraProfile* cameraProfile,
+    const DcrawProcessRequest& request,
     int& outWidth,
     int& outHeight,
     int& outChannels,
     float& outGreen
 ) {
+    const bool cameraWB = (request.whiteBalance == DcrawWhiteBalanceMode::Camera);
+    const bool autoWB = (request.whiteBalance == DcrawWhiteBalanceMode::Auto);
+    const bool customWB = (request.whiteBalance == DcrawWhiteBalanceMode::Custom);
     auto& params = rawProcessor_->imgdata.params;
     // half_size skips the LibRaw interpolation stage that runs FBDD.
-    params.half_size = halfSize && rawNoiseReduction == 0 ? 1 : 0;
-    params.fbdd_noiserd = rawNoiseReduction;
+    params.half_size = request.halfSize && request.rawNoiseReduction == 0 ? 1 : 0;
+    params.fbdd_noiserd = request.rawNoiseReduction;
     const ErrorCode identificationResult = ensureIdentificationMode(cameraWB, autoWB);
     if (identificationResult != ErrorCode::Success) return identificationResult;
-    // 非 Bayer 必须重置，避免复用处理器时把 X-Trans 误送入 VNG。
     params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
     params.use_camera_matrix = 3;
     if (rawProcessor_->imgdata.idata.colors == 1) {
@@ -630,7 +622,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
         params.use_camera_wb = cameraWB ? 1 : 0;
         params.use_auto_wb = autoWB ? 1 : 0;
         for (int c = 0; c < 4; ++c) {
-            const float value = c == 3 && multipliers[c] == 0 ? multipliers[1] : multipliers[c];
+            const float value = c == 3 && request.multipliers[c] == 0 ? request.multipliers[1] : request.multipliers[c];
             if (customWB && (!std::isfinite(value) || value <= 0))
                 return ErrorCode::InvalidFormat;
             params.user_mul[c] = customWB ? value : 0;
@@ -641,19 +633,17 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     params.no_auto_bright = 1;
     params.no_auto_scale = 0;
     params.adjust_maximum_thr = 0;
-    // Blend clipped highlight chroma before the camera matrix and film LUT.
     params.highlight = 2;
     params.gamm[0] = params.gamm[1] = 1;
     params.bright = 1;
     params.exp_correc = 0;
     lastDualRun_ = {};
     const bool dual = dualDemosaicApplies(options.bayerDemosaic);
-    // AI 替换的马赛克不是加载的原片，噪声参数只用于这一次解码，不进缓存。
-    const bool originalMosaic = !(replacement && std::clamp(replacement->blend, 0.0f, 1.0f) > 0.0f);
+    const bool originalMosaic = !(request.replacement && std::clamp(request.replacement->blend, 0.0f, 1.0f) > 0.0f);
     const DualNoiseKey dualKey = dualNoiseKey();
     DualDemosaicRun dualRun;
     if (dual && originalMosaic) useCachedDualNoise(dualKey, dualRun);
-    BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, replacement);
+    BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, request.replacement);
     DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
     recordDemosaicExecution();
     const int processed = rawProcessor_->dcraw_process();
@@ -670,7 +660,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     }
     auto& data = rawProcessor_->imgdata;
     const int channels = data.idata.colors;
-    if ((channels != 1 && channels != 3 && channels != 4) || (cameraProfile && channels != 3)) {
+    if ((channels != 1 && channels != 3 && channels != 4) || (request.cameraProfile && channels != 3)) {
         rawProcessor_->free_image();
         return ErrorCode::InvalidFormat;
     }
@@ -686,7 +676,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
          std::abs(data.sizes.pixel_aspect - 1.0) > .005);
     const int width = postprocessGeometry ? data.sizes.width : data.sizes.iwidth;
     const int height = postprocessGeometry ? data.sizes.height : data.sizes.iheight;
-    if (replacement && (width != replacement->width || height != replacement->height)) {
+    if (request.replacement && (width != request.replacement->width || height != request.replacement->height)) {
         rawProcessor_->free_image();
         return ErrorCode::InvalidFormat;
     }
@@ -728,4 +718,4 @@ void RAWProcessor::Impl::snapshotLastAppliedColor(const libraw_data_t& data, int
     lastAppliedWbValid_ = true;
 }
 
-} // namespace sony2fuji
+}

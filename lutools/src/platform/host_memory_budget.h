@@ -36,13 +36,9 @@ public:
         message, neededBytes, availableBytes);
 }
 
-// 分阶段估算新增临时内存，当前工作图已计入进程占用；预算不足须在分配前返回。
 void admitMemory(uint64_t additionalBytes);
-// 流式导出按已释放解码器后的 codec 峰值估算，并保留进程/系统余量。
 void admitStreamingMemory(uint64_t additionalBytes);
 
-// 测试注入缝：非空时，覆盖 admitMemory / admitStreamingMemory 观察到的可用主机内存（字节），
-// 用于在单元测试中稳定触发内存准入拒绝与流式回退，不改动生产准入规则。生产恒为空。
 inline uint64_t (*availableMemoryTestOverride)() = nullptr;
 
-} // namespace sony2fuji::hdr
+}

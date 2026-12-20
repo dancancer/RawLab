@@ -44,14 +44,8 @@ constexpr uint64_t kMaxClassicTiffBytes = (uint64_t{1} << 32) - 1;
 constexpr uint32_t kThumbnailLongEdge = 160;
 constexpr int kPreviewJpegQuality = 95;
 
-// The reservation covers the classic TIFF header/IFD, DNG value arrays, and
-// the neutral XMP packet. It is deliberately conservative so libtiff never
-// has to fall back to a BigTIFF layout after this preflight.
 constexpr uint64_t kMetadataReservation = 64 * 1024;
 
-// These are the D65 sRGB primaries adapted to the D50 PCS with Bradford, as
-// defined by the rendered-DNG experiment. DNG stores the inverse in
-// ColorMatrix1 and the forward matrix in ForwardMatrix1.
 constexpr float kColorMatrix[9] = {
     3.1341358529001178f, -1.6173859980180429f, -0.49066221791109732f,
     -0.97879547655577737f, 1.9162543773959879f, 0.033442873390366848f,
@@ -63,8 +57,6 @@ constexpr float kForwardMatrix[9] = {
     0.013923921463169377f, 0.097081324231410165f, 0.71409935681588099f,
 };
 
-// Keep the neutral Adobe Camera Raw settings identical to the verified
-// experiment. This prevents a second tone, sharpening, noise, or effects pass.
 constexpr char kNeutralXmp[] =
     "<x:xmpmeta xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" "
     "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" "
@@ -271,9 +263,6 @@ void makePreviewRow(RowReader& image, PreviewSize size, uint32_t y, std::vector<
         return;
     }
 
-    // Integrate each output pixel's source area to avoid aliasing fine detail.
-    // Coordinates use integer units of the destination dimensions, so partial
-    // edge pixels receive their exact proportional weight.
     const uint64_t top = static_cast<uint64_t>(y) * sourceHeight;
     const uint64_t bottom = static_cast<uint64_t>(y + 1) * sourceHeight;
     const uint64_t firstY = top / size.height;
@@ -398,7 +387,7 @@ ErrorCode writeJpegPreview(TIFF* tif, RowReader& image, PreviewSize size, uint64
     return ErrorCode::Success;
 }
 
-} // namespace
+}
 
 bool exceedsRenderedDngCapacity(uint32_t width, uint32_t height, uint64_t* remainingPreviewBytes) {
     if (remainingPreviewBytes) *remainingPreviewBytes = 0;
@@ -673,7 +662,6 @@ ErrorCode saveRenderedDNGRows(const RenderedDNGRows& source, const std::string& 
     }
 #endif
     tiffGuard.close();
-    // 提交点：编码完成后、替换目标文件之前再看一次取消。
     checkProcessingCancellation();
     if (beforePublish) beforePublish();
     try {
@@ -686,4 +674,4 @@ ErrorCode saveRenderedDNGRows(const RenderedDNGRows& source, const std::string& 
     return ErrorCode::Success;
 }
 
-} // namespace sony2fuji
+}

@@ -363,7 +363,7 @@ ImageData expandJPEGPlanes(JPEGView base,JPEGView map,
     const auto [width,height]=targetSize(nativeWidth,nativeHeight,longEdge);
     return width==uint32_t(linear.width) && height==uint32_t(linear.height) ? std::move(linear) : resample(linear,width,height);
 }
-} // namespace
+}
 
 JPEGInfo probeJPEG(const void* data,size_t size) {
     auto dec=decoder(data,size,false);
@@ -446,7 +446,6 @@ ImageData decodeJPEG(const void* data,size_t size,uint32_t longEdge) {
     const int gainWidth=uhdr_dec_get_gainmap_width(dec.get()),gainHeight=uhdr_dec_get_gainmap_height(dec.get());
     if (gainWidth<=0 || gainHeight<=0 || uint64_t(gainWidth)*gainHeight>kMaxSourcePixels)
         throw std::invalid_argument("Ultra HDR gain map exceeds source budget");
-    // 上游 FINAL 路径完整解码底图与 gain map；辅助图可以大于底图。
     admitMemory(uint64_t(w)*h*48+uint64_t(gainWidth)*gainHeight*24);
     if (longEdge && uint32_t(std::max(w,h))>longEdge) {
         const double scale=double(longEdge)/std::max(w,h);
@@ -510,7 +509,6 @@ std::vector<uint8_t> encodeSDRJPEG(const ImageData& image,uint32_t quality) {
 std::vector<uint8_t> encodeSDRJPEGRows(uint32_t width, uint32_t height, uint32_t quality, const JPEGRowReader& read) {
     if (!width || !height || width>kMaxJpegSide || height>kMaxJpegSide || quality<1 || quality>100 || !read)
         throw std::invalid_argument("Invalid SDR JPEG dimensions or quality");
-    // Keep the current buffer owned by C++ even if encoding exits before jpeg_finish_compress.
     struct Destination : jpeg_destination_mgr {
         std::vector<uint8_t> bytes = std::vector<uint8_t>(4096);
 
@@ -716,7 +714,7 @@ std::vector<uint8_t> finishEncodeJPEG(Encoder& enc, uint32_t quality, float head
     return output;
 }
 
-} // namespace
+}
 
 std::vector<uint8_t> encodeJPEG(const HDRImagePair& image,uint32_t quality,uint32_t baseColor,
     const JPEGTransformBase& transformBase) {
@@ -972,17 +970,17 @@ struct JpegRowStreamState {
     std::array<float, 256> srgbLinear{};
     std::array<float, 256> inverse709{};
 
-    // Streaming state (orientation 1 or 2)
+    enum class StreamPass { None, Sdr, Hdr };
+
     JpegScanlineStream baseStream;
     GainRowWindow gainWindow;
-    int activePass = -1; // -1 none, 1 hdr, 0 sdr
+    StreamPass activePass = StreamPass::None;
     uint32_t expectedNextRow = 0;
 
-    // Compact 8-bit buffers (orientation 3..8)
     std::vector<uint8_t> compactBase;
     std::vector<uint8_t> compactGain;
     bool compactBaseYcbcr = false;
-    int compactPassLoaded = -1; // -1 none, 1 hdr, 0 sdr
+    StreamPass compactPassLoaded = StreamPass::None;
 
     std::function<void()> onFinish;
 
@@ -993,8 +991,8 @@ struct JpegRowStreamState {
         std::vector<uint8_t>().swap(compactGain);
         std::vector<uint8_t>().swap(baseBytes);
         std::vector<uint8_t>().swap(gainBytes);
-        compactPassLoaded = -1;
-        activePass = -1;
+        compactPassLoaded = StreamPass::None;
+        activePass = StreamPass::None;
     }
     ~JpegRowStreamState() { release(); }
 
@@ -1171,17 +1169,15 @@ struct JpegRowStreamState {
     }
 
     void loadCompactIfNeeded(bool hdr) {
-        const int wantPass = hdr ? 1 : 0;
+        const StreamPass wantPass = hdr ? StreamPass::Hdr : StreamPass::Sdr;
         if (compactPassLoaded == wantPass) return;
         const uint64_t baseSizeBytes = uint64_t(bw) * bh * 3;
         const uint64_t gainSizeBytes = hdr ? uint64_t(gw) * gh * gc : 0;
         if (compactBase.empty()) {
             admitStreamingMemory(baseSizeBytes + gainSizeBytes + (32ull << 20));
         }
-        // Pass 2 (SDR) decodes directly to RGB with fancy upsampling, matching decodeSDRJPEG bit-for-bit,
-        // reusing the compactBase allocation after pass 1 already freed compactGain.
-        if (compactPassLoaded != -1 && !hdr && !compactBaseYcbcr) {
-            compactPassLoaded = 0;
+        if (compactPassLoaded != StreamPass::None && !hdr && !compactBaseYcbcr) {
+            compactPassLoaded = StreamPass::Sdr;
             return;
         }
         {
@@ -1215,7 +1211,7 @@ struct JpegRowStreamState {
     }
 };
 
-} // namespace
+}
 
 HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
                           uint32_t orientation, uint32_t protocol,
@@ -1341,7 +1337,6 @@ HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
             }
         }
     }
-    // Release full container buffer now that primary & gain JPEG slices are separated.
     bytes.reset();
 
     HDRRowSource rows;
@@ -1356,7 +1351,9 @@ HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
             throw std::runtime_error("HDR JPEG row source already finished");
         }
         if (state->orientation <= 2) {
-            const int wantPass = hdr ? 1 : 0;
+            const JpegRowStreamState::StreamPass wantPass = hdr
+                ? JpegRowStreamState::StreamPass::Hdr
+                : JpegRowStreamState::StreamPass::Sdr;
             if (state->activePass != wantPass || first != state->expectedNextRow) {
                 if (first != 0) {
                     throw std::invalid_argument("HDR JPEG row stream must start from row 0");
@@ -1403,12 +1400,11 @@ HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
                 state->baseStream.close();
                 state->gainWindow.close();
                 if (hdr) std::vector<uint8_t>().swap(state->gainBytes);
-                state->activePass = -1;
+                state->activePass = JpegRowStreamState::StreamPass::None;
             }
             return;
         }
 
-        // Oriented 3..8: compact 8-bit buffers (3 B/px base + 1..3 B/px gain released after pass 1).
         state->loadCompactIfNeeded(hdr);
         if (hdr && state->compactGain.empty()) {
             throw std::runtime_error("HDR JPEG gain-map buffer already released");
@@ -1447,4 +1443,4 @@ HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
     };
     return rows;
 }
-} // namespace sony2fuji::hdr
+}

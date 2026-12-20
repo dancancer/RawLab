@@ -36,8 +36,6 @@ void renderHDROutputSharpening(OutputSharpening level, int width, int height, do
 void renderHDROutputSharpening(OutputSharpening level, int width, int height, double peak,
     const RGB* input, RGB* output, GpuMode gpuMode);
 
-// The input covers the center rows and the required halo on the full canvas.
-// Input and output are separate; the output receives only the center rows.
 void renderHDRDetailBand(const HDRDetailPlan& plan, const RGB* input, int inputTop, int inputRows,
     RGB* output, int outputTop, int outputRows);
 
@@ -45,4 +43,4 @@ void renderHDROutputSharpeningBand(OutputSharpening level, int width, int height
     const RGB* input, int inputTop, int inputRows,
     RGB* output, int outputTop, int outputRows);
 
-} // namespace sony2fuji
+}

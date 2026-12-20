@@ -15,7 +15,6 @@ struct AtmosphereOptions {
     bool active() const { return clarity != 0 || dehaze != 0 || texture != 0; }
 };
 
-// 完整源尺寸固定分析尺度；内容签名和工作尺寸区分视口近似与完整源分析。
 struct DehazeAnalysis {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     uint64_t fingerprint = 0;
@@ -69,4 +68,4 @@ void applyClarity(ImageData& image, float amount, int sourceWidth = 0, int sourc
 float textureBlurSigma(int width, int height);
 void applyTexture(ImageData& image, float amount, int sourceWidth = 0, int sourceHeight = 0);
 
-} // namespace sony2fuji
+}

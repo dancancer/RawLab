@@ -33,6 +33,83 @@ struct Payload {
     size_t width = 0;
 };
 
+namespace FieldType {
+inline constexpr uint16_t kByte = 1;
+inline constexpr uint16_t kAscii = 2;
+inline constexpr uint16_t kShort = 3;
+inline constexpr uint16_t kLong = 4;
+inline constexpr uint16_t kRational = 5;
+inline constexpr uint16_t kSByte = 6;
+inline constexpr uint16_t kUndefined = 7;
+inline constexpr uint16_t kSShort = 8;
+inline constexpr uint16_t kSLong = 9;
+inline constexpr uint16_t kSRational = 10;
+inline constexpr uint16_t kFloat = 11;
+inline constexpr uint16_t kDouble = 12;
+inline constexpr uint16_t kIfd = 13;
+inline constexpr uint16_t kLong8 = 16;
+inline constexpr uint16_t kSLong8 = 17;
+inline constexpr uint16_t kIfd8 = 18;
+}
+
+namespace DngTag {
+inline constexpr uint16_t kDngTagDngVersion = 50706;
+inline constexpr uint16_t kDngTagUniqueCameraModel = 50708;
+inline constexpr uint16_t kDngTagColorMatrix1 = 50721;
+inline constexpr uint16_t kDngTagColorMatrix2 = 50722;
+inline constexpr uint16_t kDngTagCalibrationIlluminant1 = 50778;
+inline constexpr uint16_t kDngTagCalibrationIlluminant2 = 50779;
+inline constexpr uint16_t kDngTagExtraCameraProfiles = 50933;
+inline constexpr uint16_t kDngTagProfileName = 50936;
+inline constexpr uint16_t kDngTagProfileHueSatMapDims = 50937;
+inline constexpr uint16_t kDngTagProfileHueSatMapData1 = 50938;
+inline constexpr uint16_t kDngTagProfileHueSatMapData2 = 50939;
+inline constexpr uint16_t kDngTagProfileToneCurve = 50940;
+inline constexpr uint16_t kDngTagForwardMatrix1 = 50964;
+inline constexpr uint16_t kDngTagForwardMatrix2 = 50965;
+inline constexpr uint16_t kDngTagProfileLookTableDims = 50981;
+inline constexpr uint16_t kDngTagProfileLookTableData = 50982;
+inline constexpr uint16_t kDngTagProfileHueSatMapEncoding = 51107;
+inline constexpr uint16_t kDngTagProfileLookTableEncoding = 51108;
+inline constexpr uint16_t kDngTagBaselineExposureOffset = 51109;
+inline constexpr uint16_t kDngTagDefaultBlackRender = 51110;
+inline constexpr uint16_t kDngTagProfileGainTableMap = 52525;
+inline constexpr uint16_t kDngTagColorMatrix3 = 52529;
+inline constexpr uint16_t kDngTagCalibrationIlluminant3 = 52531;
+inline constexpr uint16_t kDngTagCameraCalibration3 = 52532;
+inline constexpr uint16_t kDngTagReductionMatrix3 = 52533;
+inline constexpr uint16_t kDngTagIlluminantData1 = 52534;
+inline constexpr uint16_t kDngTagIlluminantData2 = 52535;
+inline constexpr uint16_t kDngTagForwardMatrix3 = 52537;
+inline constexpr uint16_t kDngTagProfileHueSatMapData3 = 52539;
+inline constexpr uint16_t kDngTagProfileDynamicRange = 52543;
+inline constexpr uint16_t kDngTagProfileGroupName = 52544;
+inline constexpr uint16_t kDngTagProfileGainTableMap2 = 52551;
+}
+
+namespace ExifLightSource {
+inline constexpr uint16_t kLightSourceDaylight = 1;
+inline constexpr uint16_t kLightSourceFluorescent = 2;
+inline constexpr uint16_t kLightSourceTungsten = 3;
+inline constexpr uint16_t kLightSourceFlash = 4;
+inline constexpr uint16_t kLightSourceFineWeather = 9;
+inline constexpr uint16_t kLightSourceCloudyWeather = 10;
+inline constexpr uint16_t kLightSourceShade = 11;
+inline constexpr uint16_t kLightSourceDaylightFluorescent = 12;
+inline constexpr uint16_t kLightSourceDayWhiteFluorescent = 13;
+inline constexpr uint16_t kLightSourceCoolWhiteFluorescent = 14;
+inline constexpr uint16_t kLightSourceWhiteFluorescent = 15;
+inline constexpr uint16_t kLightSourceWarmWhiteFluorescent = 16;
+inline constexpr uint16_t kLightSourceStandardLightA = 17;
+inline constexpr uint16_t kLightSourceStandardLightB = 18;
+inline constexpr uint16_t kLightSourceStandardLightC = 19;
+inline constexpr uint16_t kLightSourceD55 = 20;
+inline constexpr uint16_t kLightSourceD65 = 21;
+inline constexpr uint16_t kLightSourceD75 = 22;
+inline constexpr uint16_t kLightSourceD50 = 23;
+inline constexpr uint16_t kLightSourceIsoStudioTungsten = 24;
+}
+
 inline size_t elementWidth(uint16_t type) {
     static constexpr uint8_t widths[] = {
         0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 0, 0, 8, 0, 8
@@ -42,7 +119,6 @@ inline size_t elementWidth(uint16_t type) {
 
 class Reader {
 public:
-    // 借用输入及其长度；内存或流的生命周期须覆盖读取过程。
     Reader(const void* data, size_t size) : data_(static_cast<const uint8_t*>(data)), size_(size) {}
     Reader(std::istream& input, size_t size) : size_(size), input_(&input) {}
 
@@ -58,7 +134,6 @@ public:
             if (offset > uint64_t(std::numeric_limits<std::streamoff>::max()) ||
                 length > size_t(std::numeric_limits<std::streamsize>::max())) return false;
             try {
-                // 部分读取/EOF 会置位流状态标志，重新定位前先清除以允许后续读取恢复。
                 input_->clear();
                 input_->seekg(std::streamoff(offset));
                 if (!input_->read(static_cast<char*>(target), std::streamsize(length))) return false;
@@ -78,7 +153,6 @@ public:
         return true;
     }
 
-    // 首目录是否允许为零由调用方决定；DCP 另接受 0x4352 魔数。
     bool header(uint32_t& first, uint16_t alternateMagic = 42) {
         uint64_t offset = 0;
         if (!header(offset, false, alternateMagic) || offset > std::numeric_limits<uint32_t>::max())
@@ -121,7 +195,6 @@ public:
         const size_t entryBytes = bigTiff_ ? 20 : 12;
         const size_t nextBytes = bigTiff_ ? 8 : 4;
         uint64_t count = 0, next = 0;
-        // 一次校验整张目录及尾部 next-offset，再向调用方提供条目。
         if (!integer(offset, countBytes, count) || count > 4096) return false;
         const uint64_t tableBytes = count * entryBytes;
         const uint64_t totalBytes = countBytes + tableBytes + nextBytes;
@@ -160,7 +233,6 @@ public:
         return true;
     }
 
-    // RAW 会跳过不属于拍摄元数据的标签，须在筛选之后才校验其类型和载荷。
     bool payload(const Entry& entry, Payload& output) const {
         const size_t width = elementWidth(entry.type);
         if (!width) return false;
@@ -199,7 +271,6 @@ public:
         return std::find(visited_.begin(), visited_.end(), offset) != visited_.end();
     }
 
-    // 子目录与 next 链共用访问记录；默认沿用 HDR 的深度 8、目录总量 32 上限。
     bool open(const Reader& reader, uint64_t offset, unsigned depth, Directory& output) {
         const uint64_t minOffset = reader.bigTiff() ? 16ULL : 8ULL;
         if (offset < minOffset || depth > maxDepth_ || visited_.size() >= maxDirectories_) return false;
@@ -214,4 +285,4 @@ private:
     std::vector<uint64_t> visited_;
 };
 
-} // namespace sony2fuji::tiff
+}

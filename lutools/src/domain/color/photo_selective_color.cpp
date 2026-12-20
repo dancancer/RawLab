@@ -39,14 +39,12 @@ RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& opti
     const float midC = r + g + b - maxC - minC;
 
     float weights[kSelectiveColorBandCount]{};
-    // 0: reds, 1: yellows, 2: greens, 3: cyans, 4: blues, 5: magentas
     weights[0] = (r >= g && r >= b) ? (r - midC) : 0.0f;
     weights[1] = (b <= r && b <= g) ? (midC - b) : 0.0f;
     weights[2] = (g >= r && g >= b) ? (g - midC) : 0.0f;
     weights[3] = (r <= g && r <= b) ? (midC - r) : 0.0f;
     weights[4] = (b >= r && b >= g) ? (b - midC) : 0.0f;
     weights[5] = (g <= r && g <= b) ? (midC - g) : 0.0f;
-    // 6: whites, 7: neutrals, 8: blacks
     weights[6] = minC > 0.5f ? (minC - 0.5f) * 2.0f : 0.0f;
     weights[7] = std::max(0.0f, 1.0f - std::abs(maxC - 0.5f) - std::abs(minC - 0.5f));
     weights[8] = maxC < 0.5f ? (0.5f - maxC) * 2.0f : 0.0f;
@@ -94,4 +92,4 @@ void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options,
     });
 }
 
-} // namespace sony2fuji
+}

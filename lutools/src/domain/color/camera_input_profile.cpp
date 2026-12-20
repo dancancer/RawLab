@@ -30,8 +30,8 @@ using Vector = std::array<double, 3>;
 constexpr uint64_t kMaxTableCells = 4'000'000;
 constexpr std::size_t kToneSamples = 4097;
 constexpr double kFloatMagnitudeLimit = static_cast<double>(std::numeric_limits<float>::max());
+using namespace tiff::DngTag;
 
-// Exact DNG SDK D50_xy_coord (0.3457, 0.3585) -> PCStoXYZ().
 constexpr WhitePoint kD50XY{0.3457, 0.3585};
 constexpr Vector kD50XYZ{
     0.3457 / 0.3585,
@@ -43,13 +43,11 @@ constexpr Matrix kBradford = {
     -0.7502,  1.7135,  0.0367,
      0.0389, -0.0685,  1.0296};
 
-// Linear sRGB -> XYZ D65 (IEC 61966-2-1 / RawLab color-contract.md).
 constexpr Matrix kSrgbToXyzD65 = {
     0.4124564, 0.3575761, 0.1804375,
     0.2126729, 0.7151522, 0.0721750,
     0.0193339, 0.1191920, 0.9503041};
 
-// DNG SDK dng_space_ProPhoto base matrix before PCStoXYZ row normalization.
 constexpr Matrix kProPhotoBaseToXyz = {
     0.7977, 0.1352, 0.0313,
     0.2880, 0.7119, 0.0001,
@@ -108,7 +106,6 @@ bool finiteMatrix(const Matrix& m) noexcept {
     });
 }
 
-// One-sided Jacobi SVD conditioning check (matches dcp_compiler.cpp).
 bool fullRank(const Matrix& m) noexcept {
     double values[3][3]{};
     for (int row = 0; row < 3; ++row) {
@@ -172,7 +169,6 @@ WhitePoint xyzToXy(const Vector& xyz) noexcept {
     return {xyz[0] / sum, xyz[1] / sum};
 }
 
-// Linearized Bradford white-point chromatic adaptation matrix (DNG SDK MapWhiteMatrix).
 Matrix mapWhiteMatrix(WhitePoint white1, WhitePoint white2) noexcept {
     Vector w1 = multiply(kBradford, xyToXyz(white1));
     Vector w2 = multiply(kBradford, xyToXyz(white2));
@@ -211,8 +207,6 @@ Matrix proPhotoToLinearSrgbMatrix() noexcept {
     return multiply(multiply(xyzD65ToSrgb, d50ToD65), proPhotoToXyzD50Matrix());
 }
 
-// Unbounded continuous sRGB transfer for scene-linear value-axis encoding (encoding == 1).
-// Identical to IEC 61966-2-1 on [0, 1] and smoothly invertible for all v >= 0 including v > 1.
 double srgbEncodeUnbounded(double v) noexcept {
     if (v <= 0.0) return 0.0;
     return v <= 0.0031308 ? (12.92 * v) : (1.055 * std::pow(v, 1.0 / 2.4) - 0.055);
@@ -229,10 +223,6 @@ double wrapHue(double h) noexcept {
     return h >= 6.0 ? 0.0 : h;
 }
 
-// Scene-linear unbounded HSV table evaluation on linear ProPhoto RGB.
-// Only table lookup coordinates are clamped to [0, 1]; hue/sat/val adjustments act on
-// unclamped values so HDR headroom (> 1) and wide-gamut saturation (S > 1) are preserved.
-// Pixels already containing negative ProPhoto channels pass through unchanged and are counted.
 Vector applyUnboundedHsvTable(const Vector& rgb, const DcpTable& table, bool* outOfProPhotoFlag) noexcept {
     if (table.entries.empty() || table.hues < 1 || table.saturations < 2 || table.values < 1) {
         return rgb;
@@ -265,7 +255,6 @@ Vector applyUnboundedHsvTable(const Vector& rgb, const DcpTable& table, bool* ou
         h = wrapHue(h);
     }
 
-    // Clamp lookup coordinates ONLY.
     const double hp = h * static_cast<double>(table.hues) / 6.0;
     const uint32_t h0 = std::min(static_cast<uint32_t>(hp), table.hues - 1);
     const uint32_t h1 = (h0 + 1) % table.hues;
@@ -324,7 +313,7 @@ Vector applyUnboundedHsvTable(const Vector& rgb, const DcpTable& table, bool* ou
     }
 
     const double h2 = wrapHue(h + adj[0] / 60.0);
-    const double s2 = s * adj[1]; // Unclamped: S > 1 yields wide-gamut opponent values.
+    const double s2 = s * adj[1];
     double v2 = 0.0;
     if (table.encoding == 1) {
         v2 = srgbDecodeUnbounded(srgbEncodeUnbounded(high) * adj[2]);
@@ -358,7 +347,6 @@ double evalToneOverrange(const std::array<double, kToneSamples>& tone, double sl
     return tone[4096] + slopeAtOne * (x - 1.0);
 }
 
-// Hue-preserving DNG RGBTone with smooth linear overrange extension above 1.0.
 Vector applyOverrangeToneCurve(
     const Vector& rgb,
     const std::array<double, kToneSamples>& tone,
@@ -416,33 +404,34 @@ struct IfdTagView {
     }
 
     std::vector<double> numbers(const TagEntry& tag) const {
+        using namespace tiff::FieldType;
         size_t width = 0;
         switch (tag.type) {
-            case 3: width = 2; break;
-            case 4: width = 4; break;
-            case 5: width = 8; break;
-            case 10: width = 8; break;
-            case 11: width = 4; break;
-            case 12: width = 8; break;
+            case kShort: width = 2; break;
+            case kLong: width = 4; break;
+            case kRational: width = 8; break;
+            case kSRational: width = 8; break;
+            case kFloat: width = 4; break;
+            case kDouble: width = 8; break;
             default: failParse(CameraInputProfileError::Malformed);
         }
         std::vector<double> out;
         out.reserve(tag.count);
         for (uint32_t i = 0; i < tag.count; ++i) {
             const size_t off = tag.offset + static_cast<size_t>(i) * width;
-            if (tag.type == 3 || tag.type == 4) {
+            if (tag.type == kShort || tag.type == kLong) {
                 out.push_back(static_cast<double>(integer(off, width)));
-            } else if (tag.type == 5) {
+            } else if (tag.type == kRational) {
                 const uint32_t num = static_cast<uint32_t>(integer(off, 4));
                 const uint32_t den = static_cast<uint32_t>(integer(off + 4, 4));
                 if (den == 0) failParse(CameraInputProfileError::Malformed);
                 out.push_back(static_cast<double>(num) / static_cast<double>(den));
-            } else if (tag.type == 10) {
+            } else if (tag.type == kSRational) {
                 const int32_t num = static_cast<int32_t>(integer(off, 4));
                 const int32_t den = static_cast<int32_t>(integer(off + 4, 4));
                 if (den == 0) failParse(CameraInputProfileError::Malformed);
                 out.push_back(static_cast<double>(num) / static_cast<double>(den));
-            } else if (tag.type == 11) {
+            } else if (tag.type == kFloat) {
                 const uint32_t bits = static_cast<uint32_t>(integer(off, 4));
                 float v = 0.0f;
                 std::memcpy(&v, &bits, sizeof(v));
@@ -471,7 +460,8 @@ struct IfdTagView {
     std::string asciiText(uint16_t key) const {
         const auto it = tags.find(key);
         if (it == tags.end()) return {};
-        if ((it->second.type != 2 && it->second.type != 1) || it->second.count == 0 || it->second.count > 65536) {
+        if ((it->second.type != tiff::FieldType::kAscii && it->second.type != tiff::FieldType::kByte) ||
+            it->second.count == 0 || it->second.count > 65536) {
             failParse(CameraInputProfileError::Malformed);
         }
         std::string text(reinterpret_cast<const char*>(bytes + it->second.offset), it->second.count);
@@ -481,7 +471,7 @@ struct IfdTagView {
 
     Matrix readMatrix(uint16_t key) const {
         const auto it = tags.find(key);
-        if (it == tags.end() || it->second.type != 10 || it->second.count != 9) {
+        if (it == tags.end() || it->second.type != tiff::FieldType::kSRational || it->second.count != 9) {
             failParse(CameraInputProfileError::InvalidCalibration);
         }
         const auto vals = numbers(it->second);
@@ -495,10 +485,11 @@ struct IfdTagView {
         const auto dataIt = tags.find(dataKey);
         if (dataIt == tags.end()) return {};
         if (dimsIt == tags.end()) failParse(CameraInputProfileError::InvalidTable);
-        if (dimsIt->second.type != 4 || (dimsIt->second.count != 2 && dimsIt->second.count != 3)) {
+        if (dimsIt->second.type != tiff::FieldType::kLong ||
+            (dimsIt->second.count != 2 && dimsIt->second.count != 3)) {
             failParse(CameraInputProfileError::InvalidTable);
         }
-        if (dataIt->second.type != 11) failParse(CameraInputProfileError::InvalidTable);
+        if (dataIt->second.type != tiff::FieldType::kFloat) failParse(CameraInputProfileError::InvalidTable);
         const auto dims = numbers(dimsIt->second);
         const uint32_t hues = static_cast<uint32_t>(dims[0]);
         const uint32_t sats = static_cast<uint32_t>(dims[1]);
@@ -508,7 +499,7 @@ struct IfdTagView {
             failParse(CameraInputProfileError::InvalidTable);
         }
         const uint64_t cells = uint64_t(hues) * sats * vals;
-        const double encCode = scalar(encodingKey, 4, 0.0);
+        const double encCode = scalar(encodingKey, tiff::FieldType::kLong, 0.0);
         if (encCode != 0.0 && encCode != 1.0) failParse(CameraInputProfileError::InvalidTable);
         if (vals == 1 && encCode == 1.0) failParse(CameraInputProfileError::InvalidTable);
         const uint64_t omittedCount = uint64_t(hues) * (sats - 1) * vals * 3;
@@ -617,20 +608,22 @@ bool isValidAsciiModel(const std::string& model) noexcept {
 
 bool isProfileTag(uint16_t key) noexcept {
     switch (key) {
-        case 50708: // UniqueCameraModel
-        case 50721: case 50722: // ColorMatrix1/2
-        case 50778: case 50779: // CalibrationIlluminant1/2
-        case 50936: // ProfileName
-        case 50937: case 50938: case 50939: // ProfileHueSatMapDims/Data1/Data2
-        case 50940: // ProfileToneCurve
-        case 50964: case 50965: // ForwardMatrix1/2
-        case 50981: case 50982: // ProfileLookTableDims/Data
-        case 51107: case 51108: // ProfileHueSatMapEncoding / ProfileLookTableEncoding
-        case 51109: case 51110: // BaselineExposureOffset / DefaultBlackRender
-        // Rejected DNG 1.6 / unsupported stage tags (collected so validation catches them)
-        case 52525: case 52529: case 52531: case 52532: case 52533:
-        case 52534: case 52535: case 52537: case 52539: case 52543:
-        case 52544: case 52551:
+        case kDngTagUniqueCameraModel:
+        case kDngTagColorMatrix1: case kDngTagColorMatrix2:
+        case kDngTagCalibrationIlluminant1: case kDngTagCalibrationIlluminant2:
+        case kDngTagProfileName:
+        case kDngTagProfileHueSatMapDims: case kDngTagProfileHueSatMapData1:
+        case kDngTagProfileHueSatMapData2: case kDngTagProfileToneCurve:
+        case kDngTagForwardMatrix1: case kDngTagForwardMatrix2:
+        case kDngTagProfileLookTableDims: case kDngTagProfileLookTableData:
+        case kDngTagProfileHueSatMapEncoding: case kDngTagProfileLookTableEncoding:
+        case kDngTagBaselineExposureOffset: case kDngTagDefaultBlackRender:
+        case kDngTagProfileGainTableMap: case kDngTagColorMatrix3:
+        case kDngTagCalibrationIlluminant3: case kDngTagCameraCalibration3:
+        case kDngTagReductionMatrix3: case kDngTagIlluminantData1:
+        case kDngTagIlluminantData2: case kDngTagForwardMatrix3:
+        case kDngTagProfileHueSatMapData3: case kDngTagProfileDynamicRange:
+        case kDngTagProfileGroupName: case kDngTagProfileGainTableMap2:
             return true;
         default:
             return false;
@@ -670,82 +663,87 @@ CameraInputProfile parseProfileFromIfd(
     bool strictContainer,
     const void* rawHashData,
     size_t rawHashSize) {
-    for (uint16_t tripleTag : {uint16_t(52529), uint16_t(52531), uint16_t(52532), uint16_t(52537)}) {
+    for (uint16_t tripleTag : {kDngTagColorMatrix3, kDngTagCalibrationIlluminant3,
+             kDngTagCameraCalibration3, kDngTagForwardMatrix3}) {
         if (view.tags.find(tripleTag) != view.tags.end()) {
             failParse(CameraInputProfileError::TripleIlluminant);
         }
     }
-    for (uint16_t customIllumTag : {uint16_t(52533), uint16_t(52534), uint16_t(52535)}) {
+    for (uint16_t customIllumTag : {kDngTagReductionMatrix3, kDngTagIlluminantData1, kDngTagIlluminantData2}) {
         if (view.tags.find(customIllumTag) != view.tags.end()) {
             failParse(CameraInputProfileError::UnsupportedIlluminant);
         }
     }
-    for (uint16_t unsupportedTag : {uint16_t(52525), uint16_t(52539), uint16_t(52543), uint16_t(52544), uint16_t(52551)}) {
+    for (uint16_t unsupportedTag : {kDngTagProfileGainTableMap, kDngTagProfileHueSatMapData3,
+             kDngTagProfileDynamicRange, kDngTagProfileGroupName, kDngTagProfileGainTableMap2}) {
         if (view.tags.find(unsupportedTag) != view.tags.end()) {
             failParse(CameraInputProfileError::UnsupportedStages);
         }
     }
 
     CameraInputProfile profile{};
-    profile.uniqueCameraModel = view.asciiText(50708);
+    profile.uniqueCameraModel = view.asciiText(kDngTagUniqueCameraModel);
     if (profile.uniqueCameraModel.empty() && !fallbackCameraModel.empty()) {
         profile.uniqueCameraModel.assign(fallbackCameraModel.data(), fallbackCameraModel.size());
     }
     if (!isValidAsciiModel(profile.uniqueCameraModel)) {
         failParse(CameraInputProfileError::InvalidCalibration);
     }
-    profile.profileName = view.asciiText(50936);
+    profile.profileName = view.asciiText(kDngTagProfileName);
 
-    if (view.tags.find(51109) != view.tags.end()) {
-        const double offset = view.scalar(51109, 10, 0.0);
+    if (view.tags.find(kDngTagBaselineExposureOffset) != view.tags.end()) {
+        const double offset = view.scalar(kDngTagBaselineExposureOffset, tiff::FieldType::kSRational, 0.0);
         if (!std::isfinite(offset) || std::abs(offset) > 16.0) {
             failParse(CameraInputProfileError::InvalidCalibration);
         }
         profile.baselineExposureOffset = offset;
     }
-    if (view.tags.find(51110) != view.tags.end()) {
-        const double bdr = view.scalar(51110, 4, 1.0);
+    if (view.tags.find(kDngTagDefaultBlackRender) != view.tags.end()) {
+        const double bdr = view.scalar(kDngTagDefaultBlackRender, tiff::FieldType::kLong, 1.0);
         if (bdr < 0.0 || bdr > 10.0) failParse(CameraInputProfileError::Malformed);
         profile.defaultBlackRender = static_cast<uint32_t>(bdr);
     }
 
-    // Slot 1 (required).
-    if (view.tags.find(50778) == view.tags.end() || view.tags.find(50721) == view.tags.end()) {
+    if (view.tags.find(kDngTagCalibrationIlluminant1) == view.tags.end() ||
+        view.tags.find(kDngTagColorMatrix1) == view.tags.end()) {
         failParse(CameraInputProfileError::InvalidCalibration);
     }
     InputProfileCalibration cal1{};
-    cal1.illuminant = static_cast<uint16_t>(view.scalar(50778, 3, 0.0));
+    cal1.illuminant = static_cast<uint16_t>(
+        view.scalar(kDngTagCalibrationIlluminant1, tiff::FieldType::kShort, 0.0));
     cal1.temperatureK = dngIlluminantTemperature(cal1.illuminant);
-    cal1.colorMatrix = view.readMatrix(50721);
-    if (view.tags.find(50964) != view.tags.end()) {
+    cal1.colorMatrix = view.readMatrix(kDngTagColorMatrix1);
+    if (view.tags.find(kDngTagForwardMatrix1) != view.tags.end()) {
         cal1.hasForwardMatrix = true;
-        cal1.forwardMatrix = view.readMatrix(50964);
+        cal1.forwardMatrix = view.readMatrix(kDngTagForwardMatrix1);
     }
-    cal1.hueSatMap = view.readTable(50937, 50938, 51107);
+    cal1.hueSatMap = view.readTable(
+        kDngTagProfileHueSatMapDims, kDngTagProfileHueSatMapData1, kDngTagProfileHueSatMapEncoding);
     validateCalibrationSlot(cal1);
     profile.calibrations.push_back(std::move(cal1));
 
-    // Slot 2 (optional).
-    const bool hasIllum2 = view.tags.find(50779) != view.tags.end();
-    const bool hasCm2 = view.tags.find(50722) != view.tags.end();
-    const bool hasFm2 = view.tags.find(50965) != view.tags.end();
-    const bool hasHsm2 = view.tags.find(50939) != view.tags.end();
+    const bool hasIllum2 = view.tags.find(kDngTagCalibrationIlluminant2) != view.tags.end();
+    const bool hasCm2 = view.tags.find(kDngTagColorMatrix2) != view.tags.end();
+    const bool hasFm2 = view.tags.find(kDngTagForwardMatrix2) != view.tags.end();
+    const bool hasHsm2 = view.tags.find(kDngTagProfileHueSatMapData2) != view.tags.end();
     if (hasIllum2 || hasCm2 || hasFm2 || hasHsm2) {
         if (!hasIllum2 || !hasCm2) {
             failParse(CameraInputProfileError::InvalidCalibration);
         }
         InputProfileCalibration cal2{};
-        cal2.illuminant = static_cast<uint16_t>(view.scalar(50779, 3, 0.0));
+        cal2.illuminant = static_cast<uint16_t>(
+            view.scalar(kDngTagCalibrationIlluminant2, tiff::FieldType::kShort, 0.0));
         cal2.temperatureK = dngIlluminantTemperature(cal2.illuminant);
-        cal2.colorMatrix = view.readMatrix(50722);
+        cal2.colorMatrix = view.readMatrix(kDngTagColorMatrix2);
         if (hasFm2) {
             cal2.hasForwardMatrix = true;
-            cal2.forwardMatrix = view.readMatrix(50965);
+            cal2.forwardMatrix = view.readMatrix(kDngTagForwardMatrix2);
         }
         if (profile.calibrations[0].hasForwardMatrix != cal2.hasForwardMatrix) {
             failParse(CameraInputProfileError::InvalidCalibration);
         }
-        cal2.hueSatMap = view.readTable(50937, 50939, 51107);
+        cal2.hueSatMap = view.readTable(
+            kDngTagProfileHueSatMapDims, kDngTagProfileHueSatMapData2, kDngTagProfileHueSatMapEncoding);
         if (!profile.calibrations[0].hueSatMap.entries.empty() && !cal2.hueSatMap.entries.empty()) {
             const auto& h1 = profile.calibrations[0].hueSatMap;
             const auto& h2 = cal2.hueSatMap;
@@ -761,18 +759,18 @@ CameraInputProfile parseProfileFromIfd(
         }
     }
 
-    profile.lookTable = view.readTable(50981, 50982, 51108);
+    profile.lookTable = view.readTable(
+        kDngTagProfileLookTableDims, kDngTagProfileLookTableData, kDngTagProfileLookTableEncoding);
 
-    const auto toneIt = view.tags.find(50940);
+    const auto toneIt = view.tags.find(kDngTagProfileToneCurve);
     if (toneIt != view.tags.end()) {
-        if (toneIt->second.type != 11) failParse(CameraInputProfileError::InvalidToneCurve);
+        if (toneIt->second.type != tiff::FieldType::kFloat) failParse(CameraInputProfileError::InvalidToneCurve);
         profile.tone = resampleAdobeToneSpline(view.numbers(toneIt->second));
     }
 
     if (strictContainer && rawHashData && rawHashSize > 0) {
         profile.sha256 = hexToSha256(hash::sha256Bytes(rawHashData, rawHashSize));
     } else {
-        // Canonical deterministic hash over the embedded profile's parsed tag payloads.
         std::vector<uint8_t> canonical;
         auto appendBytes = [&](const void* p, size_t n) {
             const auto* b = static_cast<const uint8_t*>(p);
@@ -807,14 +805,15 @@ IfdTagView collectDirectoryTags(
         if (filterProfileTagsOnly && !isProfileTag(entry.tag)) {
             return true;
         }
-        if (view.tags.find(entry.tag) != view.tags.end() || entry.type == 0 || entry.type > 12) {
+        if (view.tags.find(entry.tag) != view.tags.end() ||
+            entry.type == 0 || entry.type > tiff::FieldType::kDouble) {
             failParse(CameraInputProfileError::Malformed);
         }
         tiff::Payload payload{};
         if (!container.payload(entry, payload)) {
             failParse(CameraInputProfileError::Malformed);
         }
-        if (entry.type == 5 || entry.type == 10) {
+        if (entry.type == tiff::FieldType::kRational || entry.type == tiff::FieldType::kSRational) {
             if (entry.count > size / 8 - rationalCount) {
                 failParse(CameraInputProfileError::TooLarge);
             }
@@ -894,41 +893,41 @@ bool neutralToWhiteXY(
     return true;
 }
 
-} // namespace
+}
 
 double dngIlluminantTemperature(uint16_t illuminant) noexcept {
-    // Matches Adobe DNG SDK dng_camera_profile::IlluminantToTemperature.
+    using namespace tiff::ExifLightSource;
     switch (illuminant) {
-        case 17: // Standard light A
-        case 3:  // Tungsten (incandescent)
+        case kLightSourceStandardLightA:
+        case kLightSourceTungsten:
             return 2850.0;
-        case 24: // ISO studio tungsten
+        case kLightSourceIsoStudioTungsten:
             return 3200.0;
-        case 23: // D50
+        case kLightSourceD50:
             return 5000.0;
-        case 20: // D55
-        case 1:  // Daylight
-        case 9:  // Fine weather
-        case 4:  // Flash
-        case 18: // Standard light B
+        case kLightSourceD55:
+        case kLightSourceDaylight:
+        case kLightSourceFineWeather:
+        case kLightSourceFlash:
+        case kLightSourceStandardLightB:
             return 5500.0;
-        case 21: // D65
-        case 19: // Standard light C
-        case 10: // Cloudy weather
+        case kLightSourceD65:
+        case kLightSourceStandardLightC:
+        case kLightSourceCloudyWeather:
             return 6500.0;
-        case 22: // D75
-        case 11: // Shade
+        case kLightSourceD75:
+        case kLightSourceShade:
             return 7500.0;
-        case 12: // Daylight fluorescent (D 5700 - 7100K)
+        case kLightSourceDaylightFluorescent:
             return (5700.0 + 7100.0) * 0.5;
-        case 13: // Day white fluorescent (N 4600 - 5500K)
+        case kLightSourceDayWhiteFluorescent:
             return (4600.0 + 5500.0) * 0.5;
-        case 14: // Cool white fluorescent (W 3800 - 4500K)
-        case 2:  // Fluorescent
+        case kLightSourceCoolWhiteFluorescent:
+        case kLightSourceFluorescent:
             return (3800.0 + 4500.0) * 0.5;
-        case 15: // White fluorescent (WW 3250 - 3800K)
+        case kLightSourceWhiteFluorescent:
             return (3250.0 + 3800.0) * 0.5;
-        case 16: // Warm white fluorescent (L 2600 - 3250K)
+        case kLightSourceWarmWhiteFluorescent:
             return (2600.0 + 3250.0) * 0.5;
         default:
             return 0.0;
@@ -990,12 +989,15 @@ std::vector<CameraInputProfile> readDngEmbeddedProfiles(const void* data, std::s
         bool isDng = false;
         std::vector<uint64_t> extraProfileOffsets;
         const bool scanned = container.entries(ifd0, [&](const tiff::Entry& entry) {
-            if (entry.tag == 50706 && entry.type == 1 && entry.count == 4) {
+            if (entry.tag == tiff::DngTag::kDngTagDngVersion &&
+                entry.type == tiff::FieldType::kByte && entry.count == 4) {
                 isDng = true;
-            } else if (entry.tag == 50933 && (entry.type == 4 || entry.type == 16) && entry.count > 0 && entry.count <= 64) {
+            } else if (entry.tag == tiff::DngTag::kDngTagExtraCameraProfiles &&
+                       (entry.type == tiff::FieldType::kLong || entry.type == tiff::FieldType::kLong8) &&
+                       entry.count > 0 && entry.count <= 64) {
                 tiff::Payload payload{};
                 if (container.payload(entry, payload)) {
-                    const size_t w = entry.type == 16 ? 8 : 4;
+                    const size_t w = entry.type == tiff::FieldType::kLong8 ? 8 : 4;
                     for (uint32_t i = 0; i < entry.count; ++i) {
                         uint64_t off = 0;
                         if (container.integer(payload.offset + static_cast<size_t>(i) * w, w, off)) {
@@ -1010,18 +1012,15 @@ std::vector<CameraInputProfile> readDngEmbeddedProfiles(const void* data, std::s
             return result;
         }
 
-        // Primary profile in IFD0.
         std::string defaultModel;
         try {
             const IfdTagView ifd0View = collectDirectoryTags(container, bytes, size, ifd0, true);
-            defaultModel = ifd0View.asciiText(50708);
+            defaultModel = ifd0View.asciiText(tiff::DngTag::kDngTagUniqueCameraModel);
             auto primary = parseProfileFromIfd(ifd0View, defaultModel, false, nullptr, 0);
             result.push_back(std::move(primary));
         } catch (const ParseFailure&) {
-            // IFD0 may lack a valid full profile while ExtraCameraProfiles still holds valid profiles.
         }
 
-        // ExtraCameraProfiles (tag 50933).
         for (uint64_t offset : extraProfileOffsets) {
             tiff::Directory extraDir{};
             if (!traversal.open(container, offset, 1, extraDir)) {
@@ -1032,7 +1031,6 @@ std::vector<CameraInputProfile> readDngEmbeddedProfiles(const void* data, std::s
                 auto extra = parseProfileFromIfd(extraView, defaultModel, false, nullptr, 0);
                 result.push_back(std::move(extra));
             } catch (const ParseFailure&) {
-                // Skip invalid individual extra profiles while keeping valid siblings.
             }
         }
     } catch (...) {
@@ -1120,8 +1118,6 @@ std::optional<ResolvedInputTransform> resolveInputTransform(
         camBalToXyzD50 = multiply(diagonal(norm), fm);
         usedForwardMatrix = true;
     } else {
-        // DNG Spec Chapter 6 fallback when ForwardMatrix is absent:
-        // adapt whiteXY -> D50 via linearized Bradford and invert CM(T) * diag(camWhite).
         Matrix invCm{};
         if (!inverse(cm, invCm)) return std::nullopt;
         const Vector xyzWhite = xyToXyz(whiteXY);
@@ -1241,4 +1237,4 @@ bool cameraProfileMatchesModel(std::string_view rawCameraModel, std::string_view
     return true;
 }
 
-} // namespace sony2fuji
+}

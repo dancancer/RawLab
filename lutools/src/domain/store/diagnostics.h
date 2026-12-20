@@ -50,7 +50,7 @@ struct DiagnosticEnvironment {
 struct DiagnosticBreadcrumb {
     std::string timestamp;
     int seq = 0;
-    std::string level = "info"; // "info" | "warn" | "error"
+    std::string level = "info";
     std::string category;
     std::string stage;
     std::string message;
@@ -92,11 +92,9 @@ struct DiagnosticReportBundle {
     std::string readmeText;
 };
 
-// RL-YYYYMMDD-XXXXXXXX generator & validator
 std::string generateReportId(int64_t epochSeconds = -1);
 bool isValidReportId(const std::string& value) noexcept;
 
-// Deterministic linear-time redactor (zero std::regex).
 struct DiagnosticRedactor {
     static std::string cleanText(
         const std::string& input,
@@ -109,19 +107,15 @@ struct DiagnosticRedactor {
 
     static std::string cleanIdentifier(const std::string& value, const std::string& fallback = "unknown");
 
-    // 33-extension subset (without cube/dcp) matching ErrorDiagnostics.swift
     static std::string allowedExtension(const std::string& suffix);
 
-    // Strips dyn.* and validates extension/declaredType
     static std::map<std::string, std::string> redactedContext(const std::map<std::string, std::string>& values);
 
-    // Applies redactedContext + sorts + truncates to max 24 keys + cleanIdentifier/cleanText
     static std::map<std::string, std::string> cleanContext(
         const std::map<std::string, std::string>& raw,
         const std::vector<std::pair<std::string, std::string>>& extraPaths = {});
 };
 
-// Bounded breadcrumb ring buffer + error event store + bundle builder.
 class DiagnosticSessionStore {
 public:
     explicit DiagnosticSessionStore(
@@ -187,9 +181,8 @@ private:
     std::string encodeBreadcrumbsJsonl() const;
 };
 
-// SLS WebTracking validation & payload builder
 bool isValidSlsEndpoint(const std::string& url, bool allowLoopback = false) noexcept;
 std::string validateSlsEndpoint(const std::string& url, bool allowLoopback = false);
 Json buildSlsPayload(const DiagnosticReportBundle& bundle);
 
-} // namespace sony2fuji::diagnostics
+}

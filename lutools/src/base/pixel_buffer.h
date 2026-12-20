@@ -128,4 +128,4 @@ inline RenderStatus mapErrorCode(ErrorCode code) noexcept {
     }
 }
 
-} // namespace sony2fuji
+}

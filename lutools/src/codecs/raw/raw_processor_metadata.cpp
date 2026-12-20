@@ -17,8 +17,6 @@
 namespace sony2fuji {
 
 namespace {
-// 全画幅对角线 / 传感器对角线。只收尺寸明确的画幅；LIBRAW_FORMAT_MF、645、66 等
-// 一类涵盖多种尺寸，按未知处理。
 float libRawFormatCropFactor(unsigned format, unsigned makerIndex) noexcept {
     switch (format) {
     case LIBRAW_FORMAT_FF: return 1.0f;
@@ -28,15 +26,15 @@ float libRawFormatCropFactor(unsigned format, unsigned makerIndex) noexcept {
     case LIBRAW_FORMAT_1div2p3INCH: return 5.6f;
     case LIBRAW_FORMAT_1div1p7INCH: return 4.6f;
     case LIBRAW_FORMAT_FT: return 2.0f;
-    case LIBRAW_FORMAT_CROP645: return 0.79f;     // 44x33mm
-    case LIBRAW_FORMAT_LeicaS: return 0.8f;       // 45x30mm
-    case LIBRAW_FORMAT_SigmaAPSC: return 1.7f;    // 20.7x13.8mm
-    case LIBRAW_FORMAT_SigmaMerrill: return 1.5f; // 24x16mm
-    case LIBRAW_FORMAT_SigmaAPSH: return 1.35f;   // 26.7x17.9mm
+    case LIBRAW_FORMAT_CROP645: return 0.79f;
+    case LIBRAW_FORMAT_LeicaS: return 0.8f;
+    case LIBRAW_FORMAT_SigmaAPSC: return 1.7f;
+    case LIBRAW_FORMAT_SigmaMerrill: return 1.5f;
+    case LIBRAW_FORMAT_SigmaAPSH: return 1.35f;
     default: return 0.0f;
     }
 }
-} // namespace
+}
 
 float resolveRawFocalLength35mm(const libraw_data_t& data) noexcept {
     const auto usable = [](float v) { return std::isfinite(v) && v > 0.0f; };
@@ -59,7 +57,6 @@ LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3) {
     metadata.aperture = data.other.aperture;
     if (metadata.focalLength > 0 && data.lens.FocalLengthIn35mmFormat > 0)
         metadata.cropFactor = data.lens.FocalLengthIn35mmFormat / metadata.focalLength;
-    // SDK Stage3 may contain a spatial correction; conservatively avoid stacking a profile.
     metadata.embeddedGeometry = sdkStage3;
     return metadata;
 }
@@ -95,7 +92,6 @@ ErrorCode RAWProcessor::Impl::loadFile(const std::string& filepath, X3fMode mode
 ErrorCode RAWProcessor::Impl::inspectFile(const std::string& filepath) {
     const auto status = loadFile(filepath, X3fMode::Legacy, true);
     if (status != ErrorCode::Success) return status;
-    // Align getWidth/getHeight with unpacked active inset crop without decoding mosaic pixels.
     rawProcessor_->adjust_to_raw_inset_crop(3);
     snapshotCalibration();
     return ErrorCode::Success;
@@ -349,7 +345,6 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     dualNoise_.clear();
 
     RawOpenOptions openOpts;
-    // 切换白平衡不能同时切换相机色矩阵，3 表示始终使用内嵌色彩数据。
     openOpts.useCameraMatrix = true;
     openOpts.setWhiteBalanceFlags = true;
     openOpts.cameraWB = cameraWB;
@@ -361,7 +356,6 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     if (openResult != LIBRAW_SUCCESS) return openResult;
     if (!unpack) return LIBRAW_SUCCESS;
 
-    // JPEG XL 预先切到 SDK，其他 DNG 优先走 LibRaw 原生解包并在失败时自动回退到 Adobe DNG SDK。
     if (!usedDngSdk_ && isDngSdkEnabled() && isJxlDngPlaceholder(*rawProcessor_)) {
         // LibRaw 在 open_file 内根据 Stage2 决定 WB 校正，必须带正确标志重新识别。
         return retryUnpackWithDngSdk(cameraWB, autoWB);
@@ -406,7 +400,6 @@ void RAWProcessor::Impl::snapshotCalibration() {
     height_ = data.sizes.height;
     fullIWidth_ = data.sizes.iwidth;
     fullIHeight_ = data.sizes.iheight;
-    // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
     int channels = 0, bits = 0;
     rawProcessor_->get_mem_image_format(&nativeOutputSize_.first, &nativeOutputSize_.second, &channels, &bits);
     cameraMake_ = data.idata.make;
@@ -607,7 +600,6 @@ ProbeSizeResult RAWProcessor::probeOutputSize(const std::string& filepath, bool 
         return static_cast<bool>(testStream);
     };
     if (!canOpenInput()) return ProbeSizeResult::OpenFailed;
-    // Normal X3F uses x3f-bridge CAMF KeepImageArea, which differs from LibRaw foveon_data.
     if (x3fMode == X3fMode::Normal && hasX3fSignature(filepath)) {
         return ProbeSizeResult::DeferredPostDecode;
     }
@@ -725,4 +717,4 @@ ErrorCode RAWProcessor::inspectIdentificationMetadata(const std::string& filepat
     }
 }
 
-} // namespace sony2fuji
+}

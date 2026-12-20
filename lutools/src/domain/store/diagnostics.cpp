@@ -68,20 +68,14 @@ bool isSlash(unsigned char c) noexcept {
     return c == '/' || c == '\\';
 }
 
-// Scans a path tail starting at `pos` (where `s[pos]` is `/` or `\`), returning the end index
-// after consuming 0 or more path segments matching `pathTailPattern` in strict O(N) time.
 size_t scanPathTail(const std::string& s, size_t pos) noexcept {
     size_t cur = pos;
     while (cur < s.size() && isSlash(static_cast<unsigned char>(s[cur]))) {
         const size_t segStart = cur + 1;
         if (segStart >= s.size()) {
-            // Trailing slash only
             cur = segStart;
             break;
         }
-        // Try to match a directory segment ending with `/` or `\`, or a leaf segment.
-        // Look ahead for the next separator, allowing spaces inside segment names up to 120 bytes
-        // when followed by `/` or `\`, or a leaf with extension, or a non-space leaf.
         size_t i = segStart;
         bool hitHardStop = false;
         size_t nextSlash = std::string::npos;
@@ -104,7 +98,6 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
         }
 
         if (nextSlash != std::string::npos) {
-            // Directory segment if non-empty and doesn't start or end with whitespace
             if (nextSlash > segStart &&
                 !isWsOrControl(static_cast<unsigned char>(s[segStart])) &&
                 !isWsOrControl(static_cast<unsigned char>(s[nextSlash - 1])) &&
@@ -112,7 +105,6 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
                 cur = nextSlash;
                 continue;
             }
-            // Otherwise treat non-space prefix before firstSpace as leaf
             if (firstSpace != std::string::npos && firstSpace > segStart) {
                 size_t leafEnd = segStart;
                 while (leafEnd < firstSpace && !isPathLeafStop(static_cast<unsigned char>(s[leafEnd]))) {
@@ -123,8 +115,6 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
             return cur;
         }
 
-        // No further slash: leaf segment.
-        // Check if there's an extension `.ext` (1..10 alnum chars) bounded by word boundary.
         size_t limit = hitHardStop ? i : std::min(s.size(), segStart + 132);
         size_t extLeafEnd = std::string::npos;
         if (!isWsOrControl(static_cast<unsigned char>(s[segStart]))) {
@@ -141,7 +131,6 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
                     }
                     if (extEnd > extStart &&
                         (extEnd == s.size() || (!isAsciiAlnum(static_cast<unsigned char>(s[extEnd])) && s[extEnd] != '_'))) {
-                        // Make sure no whitespace immediately precedes the dot? Actually spaced filenames like "my photo.arw" are allowed.
                         extLeafEnd = extEnd;
                     }
                 }
@@ -203,7 +192,6 @@ std::string replaceUris(const std::string& input) {
 }
 
 std::string replacePrefix(const std::string& input, const std::string& rawPrefix, const std::string& token) {
-    // Trim leading and trailing slashes
     size_t b = 0;
     while (b < rawPrefix.size() && isSlash(static_cast<unsigned char>(rawPrefix[b]))) ++b;
     size_t e = rawPrefix.size();
@@ -212,7 +200,6 @@ std::string replacePrefix(const std::string& input, const std::string& rawPrefix
     const std::string trimmed = rawPrefix.substr(b, e - b);
     const bool hasLeadingSlash = !rawPrefix.empty() && isSlash(static_cast<unsigned char>(rawPrefix[0]));
 
-    // Split trimmed into segments by `/` or `\`
     std::vector<std::string> parts;
     size_t cur = 0;
     while (cur < trimmed.size()) {
@@ -260,7 +247,6 @@ std::string replacePrefix(const std::string& input, const std::string& rawPrefix
                 p = scanPathTail(input, p);
             } else if (p < input.size() && !isWsOrControl(static_cast<unsigned char>(input[p])) &&
                        !isPathLeafStop(static_cast<unsigned char>(input[p]))) {
-                // Only match on boundary (avoid matching prefix of a longer name)
                 matched = false;
             }
         }
@@ -280,7 +266,6 @@ std::string replaceWindowsPaths(const std::string& input) {
     out.reserve(input.size());
     size_t i = 0;
     while (i < input.size()) {
-        // Drive path: [A-Za-z]:[/\]...
         if (i + 2 < input.size() && isAsciiAlpha(static_cast<unsigned char>(input[i])) &&
             input[i + 1] == ':' && isSlash(static_cast<unsigned char>(input[i + 2]))) {
             const size_t endPos = scanPathTail(input, i + 2);
@@ -290,7 +275,6 @@ std::string replaceWindowsPaths(const std::string& input) {
                 continue;
             }
         }
-        // UNC path: \\server\share...
         if (i + 3 < input.size() && input[i] == '\\' && input[i + 1] == '\\' &&
             !isPathStopStrict(static_cast<unsigned char>(input[i + 2]))) {
             size_t j = i + 2;
@@ -384,7 +368,6 @@ std::string replaceBareMediaFilenames(const std::string& input) {
                     continue;
                 }
             }
-            // Advance safely past UTF-8 code point or non-match prefix
             out.push_back(input[i]);
             ++i;
             continue;
@@ -448,7 +431,7 @@ std::string sanitizeErrorDomain(const std::string& domain) {
     return domain;
 }
 
-} // namespace
+}
 
 Json DiagnosticEnvironment::toJson() const {
     return {
@@ -608,7 +591,6 @@ std::string DiagnosticRedactor::cleanIdentifier(const std::string& value, const 
             ++i;
             ++count;
         } else {
-            // Non-ASCII scalar mapped to '_'
             size_t adv = 1;
             if ((b & 0xE0u) == 0xC0u) adv = 2;
             else if ((b & 0xF0u) == 0xE0u) adv = 3;
@@ -842,7 +824,6 @@ DiagnosticReportBundle DiagnosticSessionStore::buildBundle(
 }
 
 bool isValidSlsEndpoint(const std::string& url, bool allowLoopback) noexcept {
-    // Reject query or fragment
     if (url.find('?') != std::string::npos || url.find('#') != std::string::npos) return false;
     auto schemeEnd = url.find("://");
     if (schemeEnd == std::string::npos) return false;
@@ -867,7 +848,6 @@ bool isValidSlsEndpoint(const std::string& url, bool allowLoopback) noexcept {
     const std::string lowerHost = store::asciiLower(host);
     if (lowerHost.empty()) return false;
 
-    // Validate path: /logstores/<name>/track
     const std::string path = url.substr(pathStart);
     std::vector<std::string> parts;
     size_t p = 0;
@@ -996,4 +976,4 @@ Json buildSlsPayload(const DiagnosticReportBundle& bundle) {
     return envelope;
 }
 
-} // namespace sony2fuji::diagnostics
+}

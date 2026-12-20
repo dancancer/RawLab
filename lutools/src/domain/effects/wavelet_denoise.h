@@ -71,8 +71,6 @@ public:
 
 bool waveletDenoiseAvailable();
 bool validWaveletDenoiseOptions(const WaveletDenoiseOptions& options);
-// immutableSource 必须是完整且不变的输入，image 为它按 sourceSpace 转换到 sRGB 的工作副本。
-// noiseSource 供缩小的 C5 视口拟合源图噪声模型；滤波及频带统计仍读取 image。
 ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& options,
                             WaveletDenoiseDiagnostics* diagnostics = nullptr, GpuMode gpuMode = GpuMode::Off,
                             WaveletDenoiseAnalysisCache* analysis = nullptr, const std::string& sourceKey = {},
@@ -81,8 +79,6 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
 
 using WaveletLinearSrgbRectLoader = std::function<ErrorCode(int x0, int y0, int x1, int y1, ImageData& outLinearSrgb)>;
 
-// 从完整源画布的稀疏样块与分层能量网格预构建全局小波噪声与频带统计（不分配整幅工作图），
-// 供放大视口瓦片与局部修补块共享，避免单块缺少平坦区域时误把树叶/岩石纹理当作噪声底而产生色块与接缝。
 ErrorCode prepareWaveletRoiAnalysis(
     int canvasWidth,
     int canvasHeight,
@@ -100,4 +96,4 @@ ErrorCode applyWaveletDenoiseRoi(
     WaveletDenoiseDiagnostics* diagnostics = nullptr,
     GpuMode gpuMode = GpuMode::Off);
 
-} // namespace sony2fuji
+}

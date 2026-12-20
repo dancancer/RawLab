@@ -102,4 +102,4 @@ DiskSpaceCheckResult checkDiskSpace(
 
 std::vector<std::string> cleanupStaleTempItems(const std::filesystem::path& storageRoot);
 
-} // namespace sony2fuji::ai_models
+}

@@ -225,7 +225,7 @@ SnapshotRow readSnapshotRowCommon(const SqliteStmt& st) {
     return row;
 }
 
-} // namespace
+}
 
 std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJson, const PresetCallbacks& callbacks) {
     const ParsedSnapshotCreateReq parsed = parseSnapshotCreateRequest(requestJson, platform_, callbacks);
@@ -238,7 +238,6 @@ std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJs
     uint64_t seq = 0;
     std::string outJson;
     executeWithEditsCorruptRecoveryLocked([&]() {
-        // Enforce unique healthy name within (lookup_key, rendition)
         {
             SqliteStmt dupSt(editsDb_,
                 "SELECT 1 FROM edit_snapshots "
@@ -792,5 +791,5 @@ bool EditStoreSqlite::deleteEditSnapshot(const std::string& snapshotId) {
     return deleted;
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

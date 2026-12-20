@@ -18,7 +18,6 @@ using Json = nlohmann::json;
 struct ParsedAdjustments {
     int procVer = 3;
     std::string x3fMode = "normal-v1";
-    // raw_detail：未给出时为空；null 与 "on" 都表示恢复默认开启。
     std::optional<bool> rawDetail;
     std::string expModeCanonical = "preview";
     std::string wbModeInput = "camera";
@@ -61,8 +60,8 @@ struct ParsedAdjustments {
     std::optional<Json> opticalDiffusion;
     std::optional<Json> filmEmulsion;
     std::optional<Json> toneCurveConfig;
-    std::optional<Json> colorGradingCanonical; // lowercase keys
-    std::optional<Json> hsl;                   // {hue:[8], saturation:[8], lightness:[8]}
+    std::optional<Json> colorGradingCanonical;
+    std::optional<Json> hsl;
     struct Effects {
         double vignetteAmount = 0.0;
         double vignetteMidpoint = 50.0;
@@ -107,7 +106,6 @@ struct ParsedAdjustments {
     std::optional<std::string> masterRecipeId;
     std::string filmId;
 
-    // Track which canonical adjustment inputs were explicitly passed (non-null or explicit null reset)
     std::unordered_set<std::string> explicitInputs;
     std::unordered_set<std::string> explicitNulls;
     bool hasWhiteBalanceMode = false;
@@ -137,5 +135,5 @@ store::EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
     bool& outHadExisting,
     Json& outFinalResultInfo);
 
-} // namespace gui_store
-} // namespace sony2fuji
+}
+}

@@ -21,4 +21,4 @@ inline size_t hostPageSizeBytes() noexcept {
 #endif
 }
 
-} // namespace sony2fuji
+}

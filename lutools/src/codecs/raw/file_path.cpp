@@ -99,10 +99,15 @@ int openRawPathDirect(LibRaw& raw, const std::string& path) {
 #endif
 }
 
-int applyOpenParameters(LibRaw& raw, RawDngHostPtr& dngHost, const RawOpenOptions& options, bool useSdk) {
+enum class OpenBackend {
+    LibRawNative,
+    DngSdk,
+};
+
+int applyOpenParameters(LibRaw& raw, RawDngHostPtr& dngHost, const RawOpenOptions& options, OpenBackend backend) {
     raw.imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
 #ifdef SONY2FUJI_ENABLE_DNGSDK
-    if (useSdk) {
+    if (backend == OpenBackend::DngSdk) {
         raw.imgdata.rawparams.use_dngsdk = LIBRAW_DNG_ALL;
         raw.imgdata.rawparams.options |= kDngSdkRawOptions;
         try {
@@ -122,7 +127,7 @@ int applyOpenParameters(LibRaw& raw, RawDngHostPtr& dngHost, const RawOpenOption
     }
 #else
     (void)dngHost;
-    (void)useSdk;
+    (void)backend;
 #endif
     if (options.useCameraMatrix) {
         raw.imgdata.params.use_camera_matrix = 3;
@@ -134,7 +139,7 @@ int applyOpenParameters(LibRaw& raw, RawDngHostPtr& dngHost, const RawOpenOption
     return LIBRAW_SUCCESS;
 }
 
-} // namespace
+}
 
 void RawDngHostDeleter::operator()(void* host) const noexcept {
 #ifdef SONY2FUJI_ENABLE_DNGSDK
@@ -235,7 +240,8 @@ int openRawFile(
         atomicDiagnostics().dngSdkMemoHits.fetch_add(1, std::memory_order_relaxed);
     }
 
-    const int paramCode = applyOpenParameters(raw, dngHost, options, startWithSdk);
+    const int paramCode = applyOpenParameters(
+        raw, dngHost, options, startWithSdk ? OpenBackend::DngSdk : OpenBackend::LibRawNative);
     if (paramCode != LIBRAW_SUCCESS) {
         result.code = paramCode;
         result.usedDngSdk = startWithSdk;
@@ -257,7 +263,7 @@ int openRawFile(
         if (options.beforeRetry) {
             options.beforeRetry(raw);
         }
-        const int retryParamCode = applyOpenParameters(raw, dngHost, options, /*useSdk=*/true);
+        const int retryParamCode = applyOpenParameters(raw, dngHost, options, OpenBackend::DngSdk);
         if (retryParamCode != LIBRAW_SUCCESS) {
             result.code = retryParamCode;
             result.usedDngSdk = true;
@@ -276,4 +282,4 @@ int openRawFile(
     return code;
 }
 
-} // namespace sony2fuji
+}

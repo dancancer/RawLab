@@ -142,7 +142,6 @@ struct MemJpegEncoder {
         jpeg_set_defaults(&codec);
         const int effectiveQuality = static_cast<int>(std::clamp(quality, 1u, 100u));
         jpeg_set_quality(&codec, effectiveQuality, TRUE);
-        // Matches ImageEncoder::saveJPEG: 4:2:0 for q <= 90, 4:4:4 for q > 90.
         const bool subsample = effectiveQuality <= 90;
         codec.comp_info[0].h_samp_factor = subsample ? 2 : 1;
         codec.comp_info[0].v_samp_factor = subsample ? 2 : 1;
@@ -171,7 +170,7 @@ double fallbackBytesPerPixel(uint32_t quality) noexcept {
     return 1.90 + 0.17 * t + 0.018 * t * t;
 }
 
-} // namespace
+}
 
 bool computeJpegExportDimensions(
     uint32_t nativeWidth,
@@ -259,7 +258,6 @@ RenderStatus estimateJpegFileSize(
                         ? static_cast<double>(encodedSampleBytes - kSampleHeaderBytes)
                         : static_cast<double>(encodedSampleBytes) * 0.25;
                     const double ratio = outPixels / std::max(1.0, samplePixels);
-                    // Mild sub-linear scale for full-res smoothness while preserving strict monotonicity in outPixels.
                     const double scaleFactor = ratio <= 1.0 ? ratio : std::pow(ratio, 0.97);
                     const double qualityTiebreak = static_cast<double>(config.jpegQuality) * 8.0;
                     sdrPayloadBytes = rawPayload * scaleFactor + qualityTiebreak;
@@ -306,4 +304,4 @@ RenderStatus estimateJpegFileSize(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

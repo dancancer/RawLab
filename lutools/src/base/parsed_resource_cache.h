@@ -35,4 +35,4 @@ public:
         return entries_.front().value;
     }
 };
-} // namespace sony2fuji
+}

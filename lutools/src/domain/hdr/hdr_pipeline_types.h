@@ -18,7 +18,7 @@ namespace sony2fuji {
 class HDRLook;
 struct RAWBayerOverride;
 struct RAWBayerSource;
-} // namespace sony2fuji
+}
 
 namespace sony2fuji::hdr {
 
@@ -79,4 +79,4 @@ struct StreamSourceSpec {
 
 std::shared_ptr<const HDRLook> loadLookResource(const char* file, std::string_view expected = {});
 
-} // namespace sony2fuji::hdr
+}

@@ -45,7 +45,7 @@ inline void extractClampedLumaRow(const RGB* src, float* dst, int width) noexcep
     }
 }
 
-} // namespace
+}
 
 bool SharpenV2Options::valid() const {
     if (!std::isfinite(radius) || radius < 0.5f || radius > 3.0f) return false;
@@ -193,7 +193,6 @@ void computeSharpenEdgeMask(
 }
 
 void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& options, bool unbounded) {
-    // Exact zero-value bypass when luminanceV2 is off or amount == 0.
     if (!options.valid() || !options.active() || !std::isfinite(amount) || amount <= 0.0f) return;
     const int w = image.width;
     const int h = image.height;
@@ -216,7 +215,7 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
         buildGaussianWeights(0.5f * radius, 5, maskBlurRadius, maskWeights);
     }
     const int maskTaps = hasMask ? (2 * maskBlurRadius + 1) : 0;
-    const int maskHalo = hasMask ? (maskBlurRadius + 2) : 0; // +1 for 3x3 Sobel, +1 for 3x3 max dilation
+    const int maskHalo = hasMask ? (maskBlurRadius + 2) : 0;
     const int totalHalo = std::max(blurRadius, maskHalo);
 
     const float coring = coefficients.coring;
@@ -228,8 +227,6 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
     const size_t rowStride = static_cast<size_t>(w);
     const int boundaryRowsPerCut = 2 * totalHalo;
 
-    // Pre-snapshot only the 2*totalHalo luma rows straddling each inter-partition boundary so
-    // parallel workers writing image.pixels in-place never race with neighbor halo reads.
     std::vector<float> boundaryLuma;
     if (plan.numPartitions > 1) {
         const int numCuts = plan.numPartitions - 1;
@@ -363,7 +360,6 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
         const float* maskPtrs[kMaxMaskTaps];
         for (int y = yBegin; y < yEnd; ++y) {
             checkProcessingCancellation();
-            // Load luma ahead to y + totalHalo before overwriting image.pixels[y].
             ensureLumaLoaded(y + totalHalo);
             ensureBlurHoriz(y + blurRadius);
             for (int k = -blurRadius; k <= blurRadius; ++k) {
@@ -396,7 +392,6 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
                 float delta = std::clamp(mask * detailWeight * detailGain * diff, -0.35f, 0.35f);
                 if (delta == 0.0f) continue;
 
-                // Clamp delta within neutral channel headroom when in-gamut to prevent chromatic clipping halos.
                 const float minC = std::min({p.r, p.g, p.b});
                 const float maxC = std::max({p.r, p.g, p.b});
                 if (minC >= 0.0f && maxC <= 1.0f) {
@@ -416,4 +411,4 @@ void applySharpenV2(ImageData& image, float amount, const SharpenV2Options& opti
     });
 }
 
-} // namespace sony2fuji
+}

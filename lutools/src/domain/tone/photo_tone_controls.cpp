@@ -11,7 +11,6 @@ float smooth(float t) {
 }
 
 float luminance(const RGB& p) {
-    // 差值形式令灰色的亮度严格等于其通道值，避免系数求和误差。
     return p.g + .2126f*(p.r-p.g) + .0722f*(p.b-p.g);
 }
 
@@ -32,7 +31,7 @@ float skinMask(const RGB& p, float maximum, float chroma, float y) {
     const float chromaWeight = smooth((chroma-.02f)/.08f)*(1-smooth((chroma-.6f)/.25f));
     return hueWeight*lightWeight*chromaWeight;
 }
-} // namespace
+}
 
 bool ToneControlsOptions::valid() const {
     for (float value : {blackPoint,whitePoint,vibrance})
@@ -59,8 +58,6 @@ RGB applyVibrance(const RGB& pixel, const ToneControlsOptions& options) {
     const float chroma = maximum-minimum;
     if (chroma == 0) return p;
     const bool inGamut = minimum >= 0 && maximum <= 1;
-    // 已越界的旧 tone 工作值不能先截断，否则微小鲜艳度也会改变后续 HSL。
-    // 正向在色域边界停止增强；负向沿原色度向量连续收敛到原亮度灰色。
     if (options.vibrance > 0 && !inGamut) return p;
     const float y = luminance(p);
     float gain;
@@ -69,7 +66,6 @@ RGB applyVibrance(const RGB& pixel, const ToneControlsOptions& options) {
         const float saturation = chroma/maximum;
         const float lowSaturation = (1-saturation)*(1-saturation);
         gain = 1+options.vibrance*lowSaturation*(1-.75f*skinMask(p,maximum,chroma,y));
-        // 沿恒亮度色度向量收敛到色域边界，不逐通道截断增强后的颜色。
         for (float channel : {p.r,p.g,p.b}) {
             const float difference = channel-y;
             if (difference > 0) gain = std::min(gain,(1-y)/difference);
@@ -96,4 +92,4 @@ void applyVibrance(ImageData& image, const ToneControlsOptions& options) {
         for (size_t i=first;i<last;++i) image.pixels[i]=applyVibrance(image.pixels[i],options);
     });
 }
-} // namespace sony2fuji
+}

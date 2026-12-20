@@ -25,7 +25,6 @@ namespace sony2fuji {
 
 struct CaptureClipMask;
 
-// Private LibRaw option used by the Sony DefaultCrop backport in patch-libraw.cmake.
 inline constexpr unsigned kLegacySonyCrop = 1u << 31;
 
 inline bool validBayerDemosaic(BayerDemosaicMethod method) {
@@ -55,25 +54,17 @@ public:
     ~RawCancellationScope() { raw_.set_progress_handler(nullptr, nullptr); }
 };
 
-// 一次 dcraw_process 的 v4 双去马赛克任务（RAWProcessor 填输入，插值回调填输出）。
 struct DualDemosaicRun {
-    // ROI 解码前的整幅参数预估：跑完 VNG、估计参数就返回，图像留着 VNG 结果（调用方丢弃）。
     bool paramsOnly = false;
-    // params 已给定：同一照片、同一白平衡请求先前在整幅 VNG 结果上估计的参数。
     bool haveParams = false;
-    // 解码覆盖整幅有效区域；只有整幅解码可以自己估计参数。
     bool fullFrame = true;
     dual_demosaic::NoiseParams params;
     bool ran = false, estimated = false, blended = false;
     dual_demosaic::BlendStats stats;
 };
 
-// LibRaw 0.22 的 interpolate_bayer_cb 接管 dcraw_process 的 Bayer 插值；双去马赛克装在这里，不改 LibRaw 源码。
-// VNG、AAHD 仍是打过 RawLab 并行补丁的 LibRaw 实现；本类只负责保存插值前数据、跑两次插值、按权重混合。
-// 高光混合、色彩矩阵、镜头校正与捕获锐化都在之后对混合结果照常进行。
 class RawLabLibRaw final : public LibRaw {
 public:
-    // 只在这次 dcraw_process 期间装上；nullptr 恢复 LibRaw 自己的分派。
     void setDualDemosaic(DualDemosaicRun* run);
 
 private:
@@ -95,7 +86,6 @@ private:
     RawLabLibRaw& raw_;
 };
 
-// 双去马赛克噪声参数的缓存键：同一照片里决定插值前数据的 dcraw 请求（白平衡方式、手动倍率、FBDD 档位）。
 struct DualNoiseKey {
     int cameraWb = 0, autoWb = 0, fbdd = 0;
     std::array<float, 4> userMul{};
@@ -105,8 +95,6 @@ struct DualNoiseKey {
     }
 };
 
-// 捕获锐化的过曝保护按传感器真实饱和判定：rawdata 中未减黑电平、未乘白平衡的 CFA 样本
-// 达到 maximum − 0.5% ×（maximum − 该样本的黑电平）即视为饱和。
 class SensorSaturation {
 public:
     explicit SensorSaturation(const libraw_data_t& data)
@@ -119,11 +107,9 @@ public:
             minBlack += *std::min_element(color_.cblack + 6, color_.cblack + 6 + patternRows_ * patternCols_);
         minBlack += color_.black;
         valid_ = white_ > 0 && (cfa_.filters > 1000 || cfa_.filters == 9);
-        // 黑电平最低时阈值最低：低于它的样本直接跳过。
         lowest_ = (199 * white_ + minBlack + 199) / 200;
     }
     bool valid() const { return valid_; }
-    // sample ≥ maximum − (maximum − black) / 200，整数比较避免舍入。
     bool operator()(uint16_t sample, int row, int col) const {
         if (sample < lowest_) return false;
         const int color = cfa_.filters == 9 ? cfa_.xtrans[row % 6][col % 6]
@@ -143,7 +129,7 @@ private:
 
 namespace detail {
 DualDemosaicTrace* currentDualDemosaicTrace();
-} // namespace detail
+}
 
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false);
 void configureLibRawConcurrency();
@@ -263,16 +249,25 @@ private:
         const RAWProcessOptions& options,
         float* outPreviewEV
     );
+    enum class DcrawWhiteBalanceMode {
+        None,
+        Camera,
+        Auto,
+        Custom,
+    };
+
+    struct DcrawProcessRequest {
+        DcrawWhiteBalanceMode whiteBalance = DcrawWhiteBalanceMode::Camera;
+        std::array<float, 4> multipliers{};
+        bool halfSize = false;
+        int rawNoiseReduction = 0;
+        const RAWBayerOverride* replacement = nullptr;
+        const HDRCameraProfile* cameraProfile = nullptr;
+    };
+
     ErrorCode runDcrawProcess(
         const RAWProcessOptions& options,
-        bool cameraWB,
-        bool autoWB,
-        bool customWB,
-        const float multipliers[4],
-        bool halfSize,
-        int rawNoiseReduction,
-        const RAWBayerOverride* replacement,
-        const HDRCameraProfile* cameraProfile,
+        const DcrawProcessRequest& request,
         int& outWidth,
         int& outHeight,
         int& outChannels,
@@ -285,9 +280,7 @@ private:
         const RAWProcessOptions& options,
         const HDRCameraProfile* cameraProfile,
         const CameraInputProfile* inputProfile,
-        bool& cameraWB,
-        bool& autoWB,
-        bool& customWB,
+        DcrawWhiteBalanceMode& whiteBalance,
         float multipliers[4]
     ) const;
     static bool validateBayerOverride(
@@ -423,7 +416,6 @@ private:
     RAWInputProfileReport lastInputProfile_;
     ProfileCompatibilitySnapshot profileSourceSnapshot_;
     DualDemosaicRun lastDualRun_;
-    // 每张照片的双去马赛克噪声参数，按 dcraw 请求区分；换照片或重新解包时清空。
     std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;
@@ -453,4 +445,4 @@ private:
     bool cfaMetadataReady_ = false;
 };
 
-} // namespace sony2fuji
+}

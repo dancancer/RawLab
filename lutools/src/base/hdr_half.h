@@ -3,7 +3,6 @@
 #include <cstring>
 
 namespace sony2fuji::hdr {
-// IEEE 754 binary16，不依赖 MSVC 不支持的 _Float16；舍入模式固定为 ties-to-even。
 inline uint16_t floatToHalf(float value) {
     uint32_t bits; std::memcpy(&bits,&value,sizeof(bits));
     const uint16_t sign=uint16_t((bits>>16)&0x8000);
@@ -29,4 +28,4 @@ inline float halfToFloat(uint16_t value) {
     else bits=sign | (exponent==31 ? 255u : exponent+112)<<23 | mantissa<<13;
     float result; std::memcpy(&result,&bits,sizeof(result)); return result;
 }
-} // namespace sony2fuji::hdr
+}

@@ -6,11 +6,13 @@
 
 namespace sony2fuji {
 
-// Process-wide bounded CPU concurrency coordinator.
-// Caps worker concurrency to min(hardware_concurrency, 8) (clamped >= 1,
-// overridable via SONY2FUJI_MAX_THREADS or testing helpers), avoids nested
-// oversubscription via thread-local recursion tracking, and preserves inline
-// execution for small inputs and single-threaded builds/tests.
+enum class ExecutorStageKind : uint32_t {
+    All = 0,
+    Decode = 1,
+    Develop = 2,
+    Encode = 3,
+};
+
 class CpuExecutor {
 public:
     using RangeCallback = void (*)(void* context, size_t begin, size_t end);
@@ -20,6 +22,7 @@ public:
     static int effectiveThreads(int callerThreadCap = 0);
     static int subBudget();
     static int aiIntraOpThreads();
+    static uint32_t recommendedConcurrency(ExecutorStageKind stageKind) noexcept;
     static uint32_t recommendedConcurrency(uint32_t stageKind) noexcept;
     static bool inWorker();
 
@@ -59,4 +62,4 @@ public:
     };
 };
 
-} // namespace sony2fuji
+}

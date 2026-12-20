@@ -36,7 +36,6 @@ uint32_t hash(uint32_t value) {
     return value ^ (value >> 16);
 }
 
-// Fixed spatial noise: no mutable RNG, frame time, thread order or output-size seed.
 float normal(int x, int y, uint32_t seed) {
     const uint32_t a = hash(uint32_t(x) ^ hash(uint32_t(y) + seed));
     const uint32_t b = hash(a ^ 0x9e3779b9u);
@@ -49,7 +48,6 @@ float correlatedNoise(float x, float y, uint32_t seed) {
     const float fx = smooth(x - ix), fy = smooth(y - iy);
     const float top = normal(ix, iy, seed) * (1 - fx) + normal(ix + 1, iy, seed) * fx;
     const float bottom = normal(ix, iy + 1, seed) * (1 - fx) + normal(ix + 1, iy + 1, seed) * fx;
-    // Normalize interpolation variance so cell boundaries do not form a texture grid.
     const float variance = ((1 - fx) * (1 - fx) + fx * fx) * ((1 - fy) * (1 - fy) + fy * fy);
     return (top * (1 - fy) + bottom * fy) / std::sqrt(variance);
 }
@@ -119,7 +117,7 @@ struct GrainRowAxis {
     }
 };
 
-} // namespace
+}
 
 PhotoEffectSampler::PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height, bool unbounded)
     : options_(options), centerX_(width * .5f), centerY_(height * .5f), unbounded_(unbounded) {
@@ -379,4 +377,4 @@ void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, 
     });
 }
 
-} // namespace sony2fuji
+}

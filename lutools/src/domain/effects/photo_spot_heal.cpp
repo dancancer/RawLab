@@ -240,7 +240,7 @@ inline float rgbLuma709(const RGB& c) noexcept {
     return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
 }
 
-} // namespace
+}
 
 uint64_t fnvHashSpotHeal(const SpotHealOptions& options) noexcept {
     uint64_t h = 14695981039346656037ULL;
@@ -789,7 +789,7 @@ void spotHealItemNormBounds(const SpotHealItem& item, float& minU, float& maxU, 
     }
 }
 
-} // namespace
+}
 
 int spotHealItemHaloPx(const SpotHealItem& item, int canvasW, int canvasH) noexcept {
     const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
@@ -897,4 +897,4 @@ ImageData downsampleSpotHealGuide(
     return out;
 }
 
-} // namespace sony2fuji
+}

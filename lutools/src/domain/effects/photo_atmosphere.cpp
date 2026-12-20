@@ -18,7 +18,6 @@ bool inGamut(const RGB& p) {
 }
 bool finite(const RGB& p) { return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b); }
 
-// 面积平均先解 sRGB，避免高频纹理混叠进中尺度信号；完整源图只读一次。
 ImageData analysisImage(const RGB* sourcePixels, int srcWidth, int srcHeight, int sourceWidth, int sourceHeight) {
     const double scale=std::min(1.,double(analysisLongEdge)/std::max(sourceWidth,sourceHeight));
     const int width=std::max(1,int(std::lround(sourceWidth*scale)));
@@ -47,7 +46,6 @@ ImageData analysisImage(const RGB* sourcePixels, int srcWidth, int srcHeight, in
                     double mr=0,mg=0,mb=0;
                     for(int ix=ix0+1;ix<ix1-1;++ix) {
                         const auto& p=row[ix];
-                        // 扩展工作值仅在统计里限幅；应用阶段保留其连续的工作范围。
                         mr+=decode(std::clamp(p.r,0.f,1.f));
                         mg+=decode(std::clamp(p.g,0.f,1.f));
                         mb+=decode(std::clamp(p.b,0.f,1.f));
@@ -63,7 +61,6 @@ ImageData analysisImage(const RGB* sourcePixels, int srcWidth, int srcHeight, in
                     for(int ix=ix0;ix<ix1;++ix) {
                         const double weight=(std::min(right,double(ix+1))-std::max(left,double(ix)))*wy;
                         const auto& p=row[ix];
-                        // 扩展工作值仅在统计里限幅；应用阶段保留其连续的工作范围。
                         r+=weight*decode(std::clamp(p.r,0.f,1.f));
                         g+=weight*decode(std::clamp(p.g,0.f,1.f));
                         b+=weight*decode(std::clamp(p.b,0.f,1.f));
@@ -84,7 +81,6 @@ std::vector<float> lumaPlane(const ImageData& image) {
     });
     return result;
 }
-// 截断窗口按实际样本数归一化，double 累加避免大面积平场的浮点漂移。
 std::vector<float> mean(const std::vector<float>& in, int width, int height, int radius) {
     std::vector<float> horizontal(in.size()), out(in.size());
     parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
@@ -270,7 +266,6 @@ void analyzeDehaze(const ImageData& image,DehazeAnalysis& result,ProcessingVersi
     });
     dark=minimum(dark,width,height,radius);
     const size_t count=std::max(size_t(1),pixelCount/500);
-    // 相等时固定索引顺序，避免不同标准库在大平场选择不同空气光。
     auto better=[&](size_t a,size_t b) { return dark[a]!=dark[b] ? dark[a]>dark[b] : a<b; };
     std::vector<size_t> top(count);
     std::iota(top.begin(), top.end(), size_t(0));
@@ -293,7 +288,6 @@ void analyzeDehaze(const ImageData& image,DehazeAnalysis& result,ProcessingVersi
     }
     const RGB air(r/count,g/count,b/count);
     const float gray=luminance(air);
-    // 中性占主导，限制偶然亮色物体引入的整体色偏。
     result.airlight=RGB(std::clamp(.85f*gray+.15f*air.r,.1f,.95f),
         std::clamp(.85f*gray+.15f*air.g,.1f,.95f),std::clamp(.85f*gray+.15f*air.b,.1f,.95f));
     const float invAirR = 1.f / result.airlight.r;
@@ -331,7 +325,6 @@ RGB softBoundedMove(const RGB& p,const RGB& delta) {
         if(deltas[c]>0) pressure=std::max(pressure,deltas[c]/(1-values[c]));
         if(deltas[c]<0) pressure=std::max(pressure,-deltas[c]/values[c]);
     }
-    // 在到达边界前连续压缩，避免有色高光被投到同一面而出现斑块。
     const float scale=1/(1+pressure);
     return RGB(p.r+scale*delta.r,p.g+scale*delta.g,p.b+scale*delta.b);
 }
@@ -363,7 +356,7 @@ void analyzeClarity(const ImageData& analysis, ClarityField& result, ProcessingV
     result.residual = std::move(residual);
     ++result.builds;
 }
-} // namespace
+}
 
 bool AtmosphereOptions::valid() const {
     return std::isfinite(clarity) && std::abs(clarity)<=1 &&
@@ -499,7 +492,6 @@ void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int imgWidth, int 
         }
         const float gain = std::max(-1.f, delta / luma);
         if (bounded) dstRow[x] = encodedFast(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
-        // 收缩扩展工作值仍连续；向外扩张在色域边界停止，不能先截断旧 tone/LUT。
         else if (gain < 0) dstRow[x] = encodedExtendedFast(RGB(p.r * (1 + gain), p.g * (1 + gain), p.b * (1 + gain)));
         else dstRow[x] = encodedPixel;
     }
@@ -623,7 +615,6 @@ void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int img
             const float variance = oneMinusDy * (oneMinusDx * varRow0[x0] + dx * varRow0[x1]) +
                 dy * (oneMinusDx * varRow1[x0] + dx * varRow1[x1]);
             const float flatBright = smooth((luma - .08f) / .22f) * (1 - smooth(variance / .001f));
-            // 有理暗部权重避免 smoothstep 的陡导数在灰阶渐变里造成反转。
             const float protect = basicV3 ? (luma / (luma + .015f)) * (1 - .4f * smooth((luma - .6f) / .35f)) :
                 (luma / (luma + .03f)) * (1 - .8f * smooth((luma - .5f) / .4f)) * (1 - .75f * flatBright);
             const float effective = std::max(basicV3 ? .2f : .5f, 1 - amount * protect * (1 - t));
@@ -849,4 +840,4 @@ void applyTexture(ImageData& image, float amount, int sourceWidth, int sourceHei
         }
     });
 }
-} // namespace sony2fuji
+}

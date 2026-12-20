@@ -75,4 +75,4 @@ TCV_FN TCV_RGB tcLuminosityFinish(TCV_RGB pL, float Y, float uPrime, float Y0) {
     return TCV_RGB3(TCV_LINEAR_TO_SRGB(outL.r), TCV_LINEAR_TO_SRGB(outL.g), TCV_LINEAR_TO_SRGB(outL.b)); \
 }
 
-} // namespace sony2fuji
+}

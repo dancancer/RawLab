@@ -75,7 +75,6 @@ struct Reader {
         if (size > maxDcpSourceBytes) fail(DcpCompilerError::TooLarge);
         uint32_t first = 0;
         tiff::Directory directory;
-        // DCP 只接受一个非空起始目录，任何非零 next-offset 均按既有规则拒绝。
         if (!container.header(first, 0x4352) || first < 8 ||
             !container.directory(first, directory) || directory.next != 0) fail(DcpCompilerError::Malformed);
         std::size_t rationalCount = 0;
@@ -148,7 +147,6 @@ struct Reader {
         if (tag.kind != 1 && tag.kind != 2) fail(DcpCompilerError::Malformed);
         std::vector<uint8_t> value(bytes + tag.offset, bytes + tag.offset + tag.count);
         while (!value.empty() && value.back() == 0) value.pop_back();
-        // Match String(decoding:as:) by replacing malformed UTF-8 sequences.
         std::string result;
         result.reserve(value.size());
         for (std::size_t index = 0; index < value.size();) {
@@ -291,8 +289,6 @@ bool finiteMatrix(const Matrix& matrix) {
 }
 
 bool fullRank(const Matrix& matrix) {
-    // One-sided Jacobi SVD keeps the conditioning of A itself. Diagonalizing
-    // A^T*A would square the condition number and hide near-singular matrices.
     double values[3][3]{};
     for (int row = 0; row < 3; ++row)
         for (int column = 0; column < 3; ++column) values[row][column] = matrix[row * 3 + column];
@@ -502,8 +498,6 @@ HDRCameraProfile cameraProfile(const CameraMatrices& matrices) {
             fail(DcpCompilerError::InvalidCalibration);
         normalize[i] = d50[i] / forwardWhite[i];
     }
-    // The decoder supplies white-balanced camera channels with one common
-    // exposure scale. The ForwardMatrix therefore maps directly to XYZ D50.
     Matrix xyzToSrgb{}, inverseBradford{};
     if (!inverse(srgb, xyzToSrgb) || !inverse(bradford, inverseBradford))
         fail(DcpCompilerError::InvalidCalibration);
@@ -513,8 +507,6 @@ HDRCameraProfile cameraProfile(const CameraMatrices& matrices) {
         targetWhite[0] / sourceWhite[0], targetWhite[1] / sourceWhite[1], targetWhite[2] / sourceWhite[2]})), bradford);
     const auto transform = multiply(multiply(xyzToSrgb, d50ToD65),
                                     multiply(diagonal(normalize), matrices.forward));
-    // Extremely large, cancelling coefficients cannot preserve a stable
-    // neutral axis after conversion to the float RAW pixel pipeline.
     if (!std::all_of(transform.begin(), transform.end(), [](double value) {
         return std::isfinite(value) && std::abs(value) <= 16;
     })) fail(DcpCompilerError::InvalidCalibration);
@@ -685,7 +677,7 @@ std::vector<uint8_t> compileImpl(const void* data, std::size_t size, const std::
     return result;
 }
 
-} // namespace
+}
 
 std::vector<uint8_t> compileDcp(const void* data, std::size_t size, const std::string& sourceName,
                                 DcpCompilerError& error) {
@@ -737,4 +729,4 @@ std::optional<HDRCameraProfile> readHDRCameraProfile(const void* data, std::size
     }
 }
 
-} // namespace sony2fuji
+}

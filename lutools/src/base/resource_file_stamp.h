@@ -44,7 +44,6 @@ inline std::optional<ResourceFileStamp> resourceFileStampFromHandle(HANDLE file)
 }
 #endif
 
-// ctime/ChangeTime 与文件身份保留同大小覆写后恢复 mtime 的失效语义。
 inline std::optional<ResourceFileStamp> resourceFileStamp(const std::filesystem::path& path) {
 #ifdef _WIN32
     const auto file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
@@ -74,4 +73,4 @@ inline std::string resourceFileStampKey(const ResourceFileStamp& stamp) {
     return key;
 }
 
-} // namespace sony2fuji
+}

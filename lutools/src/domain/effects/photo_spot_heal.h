@@ -32,7 +32,6 @@ enum class SpotHealSourceMode : uint32_t {
     Manual = 1
 };
 
-// Normalized uncropped oriented source image coordinate in [0, 1]^2.
 struct SpotHealPoint {
     float x = 0.5f;
     float y = 0.5f;
@@ -49,12 +48,12 @@ struct SpotHealItem {
     SpotHealShape shape = SpotHealShape::Circle;
     SpotHealSourceMode sourceMode = SpotHealSourceMode::Auto;
     bool enabled = true;
-    float radius = 0.01f;   // [kSpotHealMinRadius, kSpotHealMaxRadius], normalized to source long edge
-    float feather = 50.0f;  // [0, 100]
-    float opacity = 100.0f; // [0, 100]
+    float radius = 0.01f;
+    float feather = 50.0f;
+    float opacity = 100.0f;
     SpotHealPoint target{0.5f, 0.5f};
     SpotHealPoint source{0.5f, 0.5f};
-    std::vector<SpotHealPoint> points; // empty for Circle; 2..kSpotHealMaxPointsPerStroke for Stroke
+    std::vector<SpotHealPoint> points;
 
     bool valid() const;
     bool active() const noexcept { return enabled && opacity > 0.0f; }
@@ -79,12 +78,6 @@ enum class SpotHealTargetKind : uint8_t {
     RoiGuide = 1
 };
 
-// Host-resolved normalized source offset shared identically by CPU, Metal, D3D11, and GLES 3.1.
-// Anchor rule:
-// - SpotHealSourceMode::Manual: anchor C = item.target for BOTH Circle and Stroke
-//   so (du, dv) = (item.source.x - item.target.x, item.source.y - item.target.y).
-// - SpotHealSourceMode::Auto: C = item.target (Circle) or bounding-box midpoint of points (Stroke),
-//   and (du, dv) = (S.x - C.x, S.y - C.y) from deterministic 3-ring x 16-angle search on <= 512px guide.
 struct ResolvedSpotHealItem {
     bool active = false;
     float du = 0.0f;
@@ -98,7 +91,7 @@ struct SpotHealAuxPatch {
     float normY1 = 1.0f;
     int width = 0;
     int height = 0;
-    std::vector<RGB> pixels; // tightly packed RGB working linear sRGB
+    std::vector<RGB> pixels;
 };
 
 struct SpotHealAuxPatchSet {
@@ -142,7 +135,6 @@ void resolveSpotHealSources(
     std::vector<ResolvedSpotHealItem>& outResolved
 );
 
-// Thin single-source coordinate projection wrappers delegating to photo_geometry.
 bool projectSpotHealPointOutputToSource(
     int sourceWidth,
     int sourceHeight,
@@ -168,4 +160,4 @@ void applySpotHeal(
     bool unbounded = false
 );
 
-} // namespace sony2fuji
+}

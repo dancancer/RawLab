@@ -249,7 +249,7 @@ std::optional<Json> validateAndCanonicalizeV22Block(const Json& section, bool is
     return canonicalSpotHealToJson(parsed.spotHeal);
 }
 
-} // namespace
+}
 
 ParsedAdjustments parseAndValidateAdjustments(
     const Json& adjustments,
@@ -277,9 +277,6 @@ ParsedAdjustments parseAndValidateAdjustments(
         if (kAllowedKeys.find(kv.key()) == kAllowedKeys.end()) {
             throw StoreError(2, "invalid_argument", "Unsupported adjustment key: " + kv.key());
         }
-        if (!kv.value().is_null()) {
-            // Note: white_balance_mode handled specifically too
-        }
     }
 
     ParsedAdjustments out;
@@ -293,7 +290,6 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
-        // Mac 与 Windows 桌面端均支持 v1–v4。
         if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 4) {
             throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
         }
@@ -309,7 +305,6 @@ ParsedAdjustments parseAndValidateAdjustments(
             }
             out.rawDetail = detail.get<std::string>() == "on";
         }
-        // 核心只接受处理 v4 RAW 的 raw_detail off；显式版本不符时提前拒绝，未给版本时按合并后的记录检查。
         if (!*out.rawDetail && (isRaster || (adjustments.contains("processing_version") && out.procVer != 4))) {
             throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
         }
@@ -967,5 +962,5 @@ ParsedAdjustments parseAndValidateAdjustments(
     return out;
 }
 
-} // namespace gui_store
-} // namespace sony2fuji
+}
+}

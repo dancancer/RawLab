@@ -23,7 +23,6 @@ double innerTangent(double target, double left, double right, double dyLeft, dou
     const double myl = std::frexp(dyLeft, &eyl), myr = std::frexp(dyRight, &eyr);
     const double mt = std::frexp(target, &et);
     const int exponent = std::max(el - eyl, er - eyr);
-    // 先在共同指数下相加，避免无穷中间量吞掉仍可表示的 subnormal 切线。
     const double denominator = std::ldexp(w1 * ml / myl, el - eyl - exponent)
         + std::ldexp(w2 * mr / myr, er - eyr - exponent);
     return std::ldexp(mt * (w1 + w2) / denominator, et - exponent);
@@ -36,7 +35,7 @@ double endTangent(double h0, double h1, double dy0, double dy1) {
     return std::clamp(tangent, 0.0, 3 * dy0);
 }
 
-} // namespace
+}
 
 bool ToneCurveParametricConfig::valid() const noexcept {
     const float bands[] = {highlights, lights, darks, shadows};
@@ -96,7 +95,6 @@ ToneCurve::ToneCurve(const ToneCurveConfig& config, ToneCurveEndpoints endpoints
             s.tangent1 = i + 1 == count_ ? endTangent(h[i], h[i - 1], dy[i], dy[i - 1])
                 : innerTangent(h[i], h[i], h[i + 1], dy[i], dy[i + 1]);
         }
-        // 三次 Bezier 导数的保守上界；坐标舍入引起的误差受同一上界约束。
         const float gpuWidth = static_cast<float>(s.x1) - static_cast<float>(s.x0);
         if (gpuWidth < std::numeric_limits<float>::min() || 3 * dy[i] / h[i] > 16)
             gpuSupported_ = false;
@@ -126,7 +124,7 @@ double smoothstepBump(double x, double left, double center, double right) noexce
     return t * t * (3.0 - 2.0 * t);
 }
 
-} // namespace
+}
 
 ToneCurveParametric::ToneCurveParametric(const ToneCurveParametricConfig& config) {
     if (!config.valid()) throw std::invalid_argument("invalid parametric tone curve");
@@ -262,4 +260,4 @@ ToneCurveParametricLut::ToneCurveParametricLut(const ToneCurveParametric& parame
     table[kTableSize] = 1.0f;
 }
 
-} // namespace sony2fuji
+}

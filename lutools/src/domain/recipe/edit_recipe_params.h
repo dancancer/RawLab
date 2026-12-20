@@ -140,7 +140,6 @@ struct CanonicalSdrRecipe {
     uint32_t schemaVersion = 1;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
-    // raw_detail：v4 RAW 细节优化（捕获锐化）开关，缺省开；关只对 v4 RAW 合法。
     bool rawDetail = true;
     std::string inputPath;
     bool rasterInput = false;
@@ -187,7 +186,7 @@ struct CanonicalSdrRecipe {
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
     bool hasAiDenoiseMode = false;
-    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
+    uint8_t aiDenoiseMode = 0;
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;
@@ -261,7 +260,7 @@ struct CanonicalEditState {
     bool hasAiDenoiseBlend = false;
     float aiDenoiseBlend = 1.0f;
     bool hasAiDenoiseMode = false;
-    uint8_t aiDenoiseMode = 0; // 0 = fast, 1 = quality
+    uint8_t aiDenoiseMode = 0;
     MasterRecipeWbConfig masterRecipe{};
     RenderOutputFormat outputFormat = RenderOutputFormat::JPEG;
     uint32_t jpegQuality = 95;
@@ -312,9 +311,6 @@ bool parseCanonicalEditState(
     const EditStateParseOptions& options = {}
 );
 
-// Parses canonical SDR recipe JSON (schema_version 1..5, 7, 17, or 18).
-// When allowRasterLensCorrection is false (CLI/Agent JSON contract), active lens
-// correction on raster inputs is rejected. Invalid documents leave out unchanged.
 bool parseCanonicalSdrRecipe(
     const std::string& document,
     CanonicalSdrRecipe& out,
@@ -322,4 +318,4 @@ bool parseCanonicalSdrRecipe(
     bool allowRasterLensCorrection = false
 );
 
-} // namespace sony2fuji
+}

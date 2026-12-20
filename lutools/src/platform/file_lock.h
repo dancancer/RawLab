@@ -65,5 +65,5 @@ std::string normalizePresetNameUtf8(const std::string& rawName);
 std::string generateUuidV4Lowercase();
 int64_t currentUnixMillis();
 
-} // namespace platform
-} // namespace sony2fuji
+}
+}

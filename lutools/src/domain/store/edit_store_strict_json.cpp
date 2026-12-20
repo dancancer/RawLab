@@ -556,7 +556,7 @@ void validateScalarAgainstProto(const std::string& key, const Json& val, const T
     }
 }
 
-} // namespace
+}
 
 std::unordered_set<std::string> hdrSupportedFields(int version) {
     std::unordered_set<std::string> out = {
@@ -1439,5 +1439,5 @@ bool isCanonicalPresetEntry(const Json& entry) {
 }
 
 
-} // namespace store
-} // namespace sony2fuji
+}
+}
