@@ -29,7 +29,6 @@ int main(int argc, char** argv) {
     using namespace sony2fuji::ai;
     try {
         if (argc != 2) throw std::runtime_error("requires a test directory");
-        // 构建目录会保留到下一次运行，失败或被中止的运行会留下这个目录：先清空再建。
         fs::remove_all(argv[1]);
         if (!fs::create_directories(argv[1])) throw std::runtime_error("cannot create test directory");
         const fs::path file = fs::path(argv[1]) / "source.raw";

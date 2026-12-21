@@ -24,7 +24,6 @@ int main(int argc, char** argv) {
     try {
         require(argc == 2, "requires temporary directory path");
         const auto root = std::filesystem::u8path(argv[1]);
-        // 构建目录会保留到下一次运行，失败或被中止的运行会留下这个目录：先清空再建。
         std::filesystem::remove_all(root);
         require(std::filesystem::create_directories(root), "cannot create temporary directory");
         const auto raw = root / "source.raw";

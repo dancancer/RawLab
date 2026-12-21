@@ -38,7 +38,6 @@ int main(int argc, char** argv) {
             else if (pathCase == "supplementary") root += std::filesystem::u8path(u8"-\U0001f4f7 \u6a21\u578b");
             else throw std::runtime_error("unknown path case");
         }
-        // 构建目录会保留到下一次运行，失败或被中止的运行会留下这个目录：先清空再建。
         std::filesystem::remove_all(root);
         if (!std::filesystem::create_directories(root)) throw std::runtime_error("cannot create temporary directory");
         created = true;

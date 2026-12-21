@@ -79,10 +79,6 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # Comma list of local runner pools (apple, windows, linux); unset keeps every job hosted. The
-          # selector routes only trusted automatic models runs, with `apple-full` also the arm64 macOS rows
-          # of a trusted release/hotfix full gate, and with `linux` every trusted run of the Linux job,
-          # manual ones included (docs/process/ci.md).
           RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
 
@@ -1490,12 +1486,8 @@ jobs:
     # in the CMake tree (native_cache.py has no Linux platform), runs CTest and the CLI CPU vs GLES
     # compare, then tools/mcp drives the CLI it built. With no fast model suite, automatic runs select
     # the job only when a Linux input changed (affected_platforms.affected).
-    # Trusted runs take the local linux pool when RAWLAB_LOCAL_RUNNERS lists `linux` (docs/process/ci.md,
-    # section 5): there the job runs on the host, because Docker access would make the CI account root;
-    # the owner preinstalls the toolchain, caches live in the slot's RAWLAB_LOCAL_CACHE, and the build
-    # tree stays for an incremental build unless the run is cold. Hosted runs (forks, pool switched off)
-    # use root in ubuntu:24.04 to install the toolchain without sudo; in that container github.workspace
-    # and runner.temp name host paths, so paths here come from the shell or from env an earlier step exported.
+    # In a container job github.workspace and runner.temp name host paths, so paths here come from the
+    # shell or from env an earlier step exported.
     name: Linux core (x86_64, headless)
     needs: changes
     if: needs.changes.outputs.linux == 'true'
@@ -1547,7 +1539,6 @@ jobs:
               echo "::error::Local Linux runners set RAWLAB_CI_JOBS, the build parallelism of one slot, in the runner .env."
               exit 1
             fi
-            # The owner preinstalls these (scripts/ci/jit/install-linux-owner.sh); a local job installs nothing.
             bash scripts/ci/require-tools.sh cc c++ clang cmake ninja pkg-config nasm glslangValidator git curl \
               python3 rustup uv
             toolchain="$(sed -n 's/^rustup toolchain install \([0-9][0-9.]*\) .*/\1/p' scripts/ci/prepare-rust.sh)"

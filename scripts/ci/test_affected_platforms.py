@@ -1364,7 +1364,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
             ("release pull request", "pull_request", release, "automatic", "full", {"macos", "linux"}),
             ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full",
              {"macos", "linux"}),
-            # Every manual group stays hosted except the Linux job (owner decision 2026-12-21), cold full included.
             *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
                "manual", checks, set() if checks == "contracts" else {"linux"}) for checks in selection.CHECK_GROUPS],
         ]
@@ -1503,8 +1502,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                   for platform in ("linux", "all") for checks in ("models", "build", "native", "full")]]
 
     def test_every_trusted_linux_run_asks_for_the_linux_pool_with_its_word_alone(self):
-        # Owner decision 2026-12-21: automatic runs, release/hotfix full gates and manual runs (the cold
-        # full gate included) take VM 105; hosted ubuntu stays for forks and a variable without `linux`.
         for event_name, event in self.linux_groups():
             hosted = self.outputs(event_name, event)
             self.assertEqual(hosted["linux"], "true")

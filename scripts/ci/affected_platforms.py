@@ -98,19 +98,15 @@ LOCAL_RUNNERS_VARIABLE = "RAWLAB_LOCAL_RUNNERS"
 LOCAL_POOLS = ("apple", "windows", "linux")
 LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
-# Manual groups keep every job hosted except Linux (owner decision 2026-12-21): its pool keeps a warm
-# build tree, and a cold manual run there wipes it and builds from scratch.
 LOCAL_ROUTED_JOBS = {
     ("automatic", "models"): frozenset({"macos", "ios", "windows", "linux"}),
     ("automatic", "full"): frozenset({"macos", "linux"}),
     **{("manual", checks): frozenset({"linux"}) for checks in ("models", "build", "native", "full")},
 }
 LOCAL_ROUTABLE_GROUPS = frozenset(LOCAL_ROUTED_JOBS)
-# The word RAWLAB_LOCAL_RUNNERS must list for a pool to take a group, when it is not the pool's own name.
 LOCAL_GROUP_SWITCHES = {("automatic", "full"): {"apple": "apple-full"}}
 LOCAL_POOL_JOBS = {"apple": frozenset({"macos", "ios"}), "windows": frozenset({"windows"}),
                    "linux": frozenset({"linux"})}
-# Jobs that take one runner label from the selector output `<job>_runner`: (name in errors, local pool).
 RUNNER_OUTPUTS = {"windows": ("Windows", "windows"), "ios": ("iOS", "apple"), "linux": ("Linux", "linux")}
 LOCAL_MACOS_JOBS = "6"
 TREE_ARTIFACT_PREFIX = "ci-tested-tree-"
