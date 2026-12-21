@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="$PATH:/sbin:/usr/sbin"
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 BUILD_DIR="${RAWLAB_LINUX_BUILD_DIR:-$ROOT/.cache/tmp/linux-headless-build}"
@@ -11,32 +12,65 @@ mkdir -p "$BUILD_DIR" "$SRC_DIR"
 
 eval "$(python3 "$ROOT/lutools/cmake/libraw/manifest.py" --shell)"
 
+verify_sha256() {
+    local file="$1" sha256="$2"
+    [[ -f "$file" && ! -L "$file" ]] && echo "$sha256  $file" | sha256sum -c - >/dev/null 2>&1
+}
+
 fetch_archive() {
     local archive="$1"
     local sha256="$2"
     local url="$3"
     local dest="$BUILD_DIR/archives/$archive"
+    local tmp="$dest.tmp.$$"
     mkdir -p "$(dirname "$dest")"
-    if [[ -f "$CACHE_DIR/$archive" ]]; then
-        cp -f "$CACHE_DIR/$archive" "$dest"
-    elif [[ -f "$CACHE_DIR/macos-sources/$archive" ]]; then
-        cp -f "$CACHE_DIR/macos-sources/$archive" "$dest"
-    elif [[ ! -f "$dest" ]]; then
-        curl -fL --retry 3 "$url" -o "$dest"
+    rm -f "$tmp"
+    if ! verify_sha256 "$dest" "$sha256"; then
+        rm -f "$dest"
+        if [[ -n "$CACHE_DIR" ]] && verify_sha256 "$CACHE_DIR/$archive" "$sha256"; then
+            cp -f "$CACHE_DIR/$archive" "$tmp" && mv -f "$tmp" "$dest"
+        elif [[ -n "$CACHE_DIR" ]] && verify_sha256 "$CACHE_DIR/macos-sources/$archive" "$sha256"; then
+            cp -f "$CACHE_DIR/macos-sources/$archive" "$tmp" && mv -f "$tmp" "$dest"
+        else
+            if [[ -n "$CACHE_DIR" && -w "$CACHE_DIR" && ( -f "$CACHE_DIR/$archive" || -L "$CACHE_DIR/$archive" ) ]]; then
+                rm -f "$CACHE_DIR/$archive"
+            fi
+            if ! curl -fL --retry 3 "$url" -o "$tmp" || ! echo "$sha256  $tmp" | sha256sum -c -; then
+                rm -f "$tmp"
+                return 1
+            fi
+            mv -f "$tmp" "$dest"
+        fi
     fi
     echo "$sha256  $dest" | sha256sum -c -
+    if [[ -n "$CACHE_DIR" && -d "$CACHE_DIR" && -w "$CACHE_DIR" ]] && ! verify_sha256 "$CACHE_DIR/$archive" "$sha256"; then
+        if [[ ! -d "$CACHE_DIR/$archive" || -L "$CACHE_DIR/$archive" ]]; then
+            [[ -L "$CACHE_DIR/$archive" ]] && rm -f "$CACHE_DIR/$archive"
+            cp -f "$dest" "$CACHE_DIR/$archive.tmp.$$" && mv -f "$CACHE_DIR/$archive.tmp.$$" "$CACHE_DIR/$archive"
+        fi
+    fi
 }
 
 fetch_archive "$RAWLAB_LIBRAW_ARCHIVE" "$RAWLAB_LIBRAW_SHA256" "$RAWLAB_LIBRAW_URL"
 fetch_archive "$RAWLAB_LIBRAW_CMAKE_ARCHIVE" "$RAWLAB_LIBRAW_CMAKE_SHA256" "$RAWLAB_LIBRAW_CMAKE_URL"
 
-if [[ ! -f "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched" ]]; then
-    rm -rf "${SRC_DIR:?}/$RAWLAB_LIBRAW_DIRECTORY" "${SRC_DIR:?}/$RAWLAB_LIBRAW_CMAKE_DIRECTORY"
-    tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_ARCHIVE" -C "$SRC_DIR"
-    tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_CMAKE_ARCHIVE" -C "$SRC_DIR"
+patch_inputs=("$ROOT/lutools/cmake/patch-libraw.cmake" "$ROOT/lutools/cmake/libraw/manifest.py")
+[[ -f "$ROOT/lutools/cmake/libraw/manifest.json" ]] && patch_inputs+=("$ROOT/lutools/cmake/libraw/manifest.json")
+[[ -f "$ROOT/lutools/third_party/rawspeed-camera-calibration.inc" ]] && \
+    patch_inputs+=("$ROOT/lutools/third_party/rawspeed-camera-calibration.inc")
+for patch_part in "$ROOT/lutools/cmake/libraw-"*.cmake \
+                  "$ROOT/lutools/third_party/nikon_he/"* \
+                  "$ROOT/lutools/third_party/libraw/"*; do
+    [[ -f "$patch_part" ]] && patch_inputs+=("$patch_part")
+done
+patch_stamp="$(sha256sum "${patch_inputs[@]}" | LC_ALL=C sort | sha256sum | awk '{print $1}')"
+if [[ "$(cat "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched" 2>/dev/null || true)" != "$patch_stamp" ]]; then
+    rm -rf "${SRC_DIR:?}/$RAWLAB_LIBRAW_DIRECTORY" "${SRC_DIR:?}/$RAWLAB_LIBRAW_CMAKE_DIRECTORY" "$BUILD_DIR/core/raw-dependencies"
+    tar -xmf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_ARCHIVE" -C "$SRC_DIR"
+    tar -xmf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_CMAKE_ARCHIVE" -C "$SRC_DIR"
     cmake -DLIBRAW_SOURCE_DIR="$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY" \
         -P "$ROOT/lutools/cmake/patch-libraw.cmake"
-    touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"
+    printf '%s\n' "$patch_stamp" > "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"
 fi
 
 export RAWLAB_SOURCE_ARCHIVE_CACHE="$CACHE_DIR"
@@ -62,6 +96,9 @@ CMAKE_ARGS=(
     -DSONY2FUJI_BUILD_DENOISE_DEPS=ON
 )
 
+if [[ -n "${RAWLAB_HDR_SOURCE_CACHE:-}" ]]; then
+    CMAKE_ARGS+=(-DRAWLAB_HDR_SOURCE_CACHE="$RAWLAB_HDR_SOURCE_CACHE")
+fi
 if [[ -n "${RAWLAB_CARGO_HOME:-}" ]]; then
     export CARGO_HOME="$RAWLAB_CARGO_HOME"
 fi
@@ -71,11 +108,13 @@ cmake --build "$BUILD_DIR/core" -j "$JOBS"
 
 ctest --test-dir "$BUILD_DIR/core" \
     -R '^(gles_shader|analog_engine_gles_parity|photo_spatial_gpu|spot_heal_gpu|local_masks_gpu|gpu_gles_hdr|gpu_gles_binding_order_.*|gpu_gles_lut_.*|perf_invariants|mobile_memory_budget|gui_store|x3f_.*)$' \
+    --no-tests=error \
     --output-on-failure
 
 ctest --test-dir "$BUILD_DIR/core" \
     -LE '^(external_raw|large_photo|ai_model|directml)$' \
     -j "$JOBS" \
+    --no-tests=error \
     --output-on-failure
 
 CLI="$BUILD_DIR/core/bin/sony2fuji"

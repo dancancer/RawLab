@@ -28,7 +28,9 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     using namespace sony2fuji::ai;
     try {
-        if (argc != 2 || !fs::create_directory(argv[1])) throw std::runtime_error("requires fresh test directory");
+        if (argc != 2) throw std::runtime_error("requires a test directory");
+        fs::remove_all(argv[1]);
+        if (!fs::create_directories(argv[1])) throw std::runtime_error("cannot create test directory");
         const fs::path file = fs::path(argv[1]) / "source.raw";
         { std::ofstream(file) << "original"; }
         const auto identity = sourceIdentityKey(file.string());

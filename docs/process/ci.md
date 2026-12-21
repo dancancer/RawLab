@@ -154,25 +154,27 @@ The machine-enforced rules for local runner pools live in `scripts/ci/`: `affect
 | macOS Intel rows | `macos-26-intel` | none | never |
 | iOS | `xcode-27` | `apple` | an ordinary run that may route locally (never in a full gate) |
 | Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | an ordinary run that may route locally (never in a full gate) |
+| Linux headless core (`x86_64`) | `ubuntu-24.04` (in `ubuntu:24.04` container) | `linux` | any trusted run that selects the job (automatic `models`, release/hotfix `full` gate, or manual including `cold`) |
 | Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never |
 
-Phase 1 enables only the `apple` pool (the Mac mini). The `windows` routing exists, but stays off until a Windows host has a launcher. Phase 2 step 1 adds the full gate's two arm64 macOS rows behind their own switch word, `apple-full`.
+Phase 1 enables the `apple` pool (the Mac mini) and the `linux` pool (Proxmox VM 105). The `windows` routing exists, but stays off until a Windows host has a launcher. Phase 2 step 1 adds the full gate's two arm64 macOS rows behind their own switch word, `apple-full`.
 
 A run routes locally only when all of the following hold:
 
-- Repository variable `RAWLAB_LOCAL_RUNNERS` lists the pool (comma list, e.g. `apple,windows`).
+- Repository variable `RAWLAB_LOCAL_RUNNERS` lists the pool (comma list, e.g. `apple,windows,linux`).
 - The event is a push to this repository, a non-draft pull request whose head is this repository, a manual run, or a scheduled run.
-- The run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py` (`("automatic", "models")` moves arm64 macOS rows, iOS, and Windows; `("automatic", "full")` moves only arm64 macOS app + CTest rows when `apple-full` is also set). Every manual group stays hosted, including the cold full gate.
+- For `apple` and `windows`, the run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py` (`("automatic", "models")` moves arm64 macOS rows, iOS, and Windows; `("automatic", "full")` moves only arm64 macOS app + CTest rows when `apple-full` is also set), so every manual group on those pools stays hosted, including the cold full gate. For `linux`, the word `linux` alone routes every trusted run that selects `linux` (automatic `models`, release/hotfix `full` gates, and manual `workflow_dispatch` runs including `cold`); only fork pull requests and a variable without `linux` stay hosted.
 
 A routed job requests exactly one label, `rawlab-<pool>-<run id>`, unique to its run (`self-hosted` or generic labels are never requested). A reused `development` push (`mode=reuse`) runs no platform job and routes nothing.
 
 ### Switching Pools On and Off
 
-1. **Enable a pool**: In GitHub **Settings > Secrets and variables > Actions > Variables**, set `RAWLAB_LOCAL_RUNNERS` to `apple` (or `windows`, `apple,windows`).
+1. **Enable a pool**: In GitHub **Settings > Secrets and variables > Actions > Variables**, set `RAWLAB_LOCAL_RUNNERS` to `apple` (or `linux`, `apple,linux`, `apple,windows,linux`).
 2. **Probe JIT delivery** (as the dispatcher account, with dispatcher and launcher running):
 
    ```bash
    python3 scripts/ci/jit_dispatch.py --probe-jit-config apple
+   python3 scripts/ci/jit_dispatch.py --probe-jit-config linux
    ```
 
    Expect output ending with `launcher check: pass` (registers a throwaway `rawlab-probe-` runner, verifies `.runner` metadata and launcher config check without printing credentials, and deletes the registration).
@@ -199,6 +201,7 @@ Accounts: the dispatcher runs in unprivileged Debian 12 Proxmox container `rawla
 - **Workflow branching**: Local steps branch on `runner.environment == 'self-hosted'`, take Xcode from `DEVELOPER_DIR`, Python/Rust from `PATH`, `RAWLAB_CI_JOBS` from runner `.env`, and fail missing Homebrew tools via `scripts/ci/require-tools.sh`.
 - **Apple local caches (`$RAWLAB_LOCAL_CACHE`)**: Per-slot folder `/Volumes/RawLabCI/cache/slot<N>` (non-symlink). Skips `actions/cache`; stores `RAWLAB_ASSET_CACHE`, `RAWLAB_APPLE_LOCAL_SOURCE_ARCHIVES`, `RAWLAB_SOURCE_CACHE`, `RAWLAB_HDR_SOURCE_CACHE`, versioned `sparkle/<hash>`, `RAWLAB_RUM_CACHE`, `PIP_CACHE_DIR`, `RAWLAB_AI_SHARED_CACHE`, `CARGO_HOME`, `RAWLAB_LOCAL_CACHE/swiftpm/<key>` (`scripts/ci/local-swiftpm-cache.sh`, `keep=2`), and platform-isolated native stores `lc/macos-native` and `lc/ios-native` (`scripts/ci/local_apple_cache.py`, `.complete` marker, `keep=2`, respecting `cold == 'true'`). Non-cold runs preserve `build/macos-deps/`, `build/lensfun/`, `lutools/build-macos/`, and `lutools/build-ios-libraw/` gated by per-scope stamps (clearing `x3f-rust` + notices if `lutools/x3f-bridge/**` or `scripts/ci/prepare-rust.sh` changes). Local macOS builds record `vm_stat 20` in `build/ci/macos-vmstat.log` (`LOCAL_MACOS_JOBS = "6"`).
 - **Windows local caches (`RAWLAB_CI_ROOT`)**: Stores tool/download caches under `RAWLAB_CI_ROOT`, Cargo/rustup in launcher `CARGO_HOME`/`RUSTUP_HOME`, and restores/saves `native-cache` + `x3f-rust-cache` via `scripts/ci/local_windows_cache.py` (`keep=2`, `.complete` marker). Non-cold runs preserve `build/windows-native` via `git -c core.longpaths=true clean -ffdx -e /build/windows-native/` and per-scope stamps. `RawLabWindows/scripts/build-exiftool.ps1` reuses `RAWLAB_SOURCE_ARCHIVE_CACHE` (lock file, 60 s timeout, SHA-256 verification). Windows pool hosts require Windows Developer Mode enabled and an active NTFS USN change journal (`fsutil usn createjournal`).
+- **Linux local caches (`$RAWLAB_LOCAL_CACHE`)**: Runs directly on VM 105 without Docker (`container:` evaluates to `''` on local labels so `rawlab-ci` never gets Docker/root access), with root-owned toolchain packages, `/opt/rust` (`RUSTUP_HOME=/opt/rust/rustup`, pinned Rust toolchain + `$(uname -m)-unknown-linux-gnu` target + `rust-docs`), and `/usr/local/bin/uv` preinstalled via `scripts/ci/jit/install-linux-owner.sh --provision`. Per-slot folder `/srv/rawlab-ci/cache/slot<N>` (non-symlink) skips `actions/cache` and stores `CARGO_HOME` (`cargo`), `RAWLAB_SOURCE_ARCHIVE_CACHE` (`source-archives`), `RAWLAB_HDR_SOURCE_CACHE` (per-slot root, `hdr-codecs/`), `RAWLAB_ASSET_CACHE` (`assets`), and `UV_CACHE_DIR` (`uv`, with `UV_PYTHON_DOWNLOADS=never`). Non-cold local runs preserve `/build/linux-headless/` via `git clean -ffdx -e /build/linux-headless/` (`actions/checkout` `clean: false`); cold and hosted runs use `clean: true`. Local jobs force Mesa software EGL (`__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`, `LIBGL_ALWAYS_SOFTWARE=1`), set `PYTHONDONTWRITEBYTECODE=1`, and use `RAWLAB_CI_JOBS=16` per slot.
 - **macOS `bash` 3.2 constraint**: The pinned hook shell folder puts `/bin/bash` (3.2) and `/usr/bin/tar` first on `PATH`; keep macOS/iOS CI scripts compatible with bash 3.2 (avoid `declare -A`, `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`).
 
 ### Maintaining the Mac Mini External Volume (`/Volumes/RawLabCI`)
@@ -233,6 +236,11 @@ Accounts: the dispatcher runs in unprivileged Debian 12 Proxmox container `rawla
 | Launcher/guard Python | Mac mini `/Library/Developer/CommandLineTools/usr/bin/python3` | `root` | Admin |
 | Launcher config, spool, runner archive, slots, work/cache dirs, logs | Mac mini `/Volumes/RawLabCI/{jit,work,cache}` | `rawlab-ci` | `rawlab-ci` over SSH |
 | Forced-command `authorized_keys` | Mac mini `~rawlab-ci/.ssh` | `rawlab-ci` | `rawlab-ci` |
+| `jit_launcher.py`, `runner_job_guard.py`, `job-started.sh`, `shell/{bash,tar}` | Linux host `/usr/local/libexec/rawlab-jit` | `root:root` | `scripts/ci/jit/install-linux-owner.sh` (from verified `git archive`) |
+| Launcher systemd unit | Linux host `/etc/systemd/system/rawlab-jit-launcher.service` | `root:root` | `scripts/ci/jit/install-linux-owner.sh` |
+| Preinstalled toolchain, `/opt/rust`, `/usr/local/bin/uv` | Linux host system paths | `root:root` | `scripts/ci/jit/install-linux-owner.sh --provision` |
+| Launcher config, spool, runner archive, slots, work/cache/tmp dirs | Linux host `/srv/rawlab-ci/{jit,work,cache,tmp}` (0700) | `rawlab-ci` | Owner / `rawlab-ci` |
+| Forced-command `authorized_keys` | Linux host `~rawlab-ci/.ssh` | `rawlab-ci` | Owner / `rawlab-ci` |
 
 ### How to Run Attack Verification
 
@@ -262,4 +270,4 @@ Run once after enabling a pool and after any change to the dispatcher, launcher,
 
 - **Shared CI account**: All local jobs in a pool share `rawlab-ci` (and slot SwiftPM/AI caches); only trusted same-repository runs execute there until ephemeral VM runners replace shared hosts.
 - **Guard/API lag**: A registration deleted due to API list lag or a queued fork `self-hosted` request affects availability, never trust. Keep the container DHCP reservation stable for SSH `authorized_keys` IP pinning, and refresh the pinned runner archive on new GitHub runner releases.
-- **Phase 2 status**: Step 1 (`apple-full` for trusted release/hotfix PR arm64 macOS rows) is implemented. Step 2 (`windows` pool using `scripts/ci/jit/job-started-windows.sh` under admin-owned Git bash with ancestor `icacls <root> /grant "rawlab-ci:(RX)"` and `C:\Program Files\dotnet` in `runner_path`) has its hook implemented and awaits Windows VM provisioning and attack drill step 5. Android `linux` pool awaits LAN TLS resolution for CMake FetchContent.
+- **Phase 2 status**: Step 1 (`apple-full` for trusted release/hotfix PR arm64 macOS rows) and the `linux` core pool on Proxmox VM 105 are implemented. Step 2 (`windows` pool using `scripts/ci/jit/job-started-windows.sh` under admin-owned Git bash with ancestor `icacls <root> /grant "rawlab-ci:(RX)"` and `C:\Program Files\dotnet` in `runner_path`) has its hook implemented and awaits Windows VM provisioning and attack drill step 5. Android on a local Linux pool remains hosted pending LAN TLS resolution for CMake FetchContent.

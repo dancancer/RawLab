@@ -51,9 +51,19 @@ if(SONY2FUJI_ENABLE_CHROMA_DENOISE)
     include_directories(SYSTEM "${rawlab_opencv_contrib_SOURCE_DIR}/modules/ximgproc/include")
 endif()
 
+set(wavelib_source_uri https://github.com/rafat/wavelib/archive/7f61bf592f3c470b2a7d8199431fde821d7253ac.tar.gz)
+set(wavelib_digest 62247c314bc98d395b0558882b37254b653753f0e1635cd5bd9807b27c79f96e)
+FetchContent_GetProperties(rawlab_wavelib)
+if(NOT rawlab_wavelib_POPULATED AND NOT FETCHCONTENT_SOURCE_DIR_RAWLAB_WAVELIB
+        AND NOT FETCHCONTENT_FULLY_DISCONNECTED)
+    include("${CMAKE_CURRENT_LIST_DIR}/download-archive.cmake")
+    rawlab_archive_path(rawlab_wavelib wavelib-7f61bf592f3c470b2a7d8199431fde821d7253ac.tar.gz wavelib_archive)
+    rawlab_download_archive("${wavelib_source_uri}" "${wavelib_digest}" "${wavelib_archive}")
+    set(wavelib_source_uri "${wavelib_archive}")
+endif()
 FetchContent_Declare(rawlab_wavelib
-    URL https://github.com/rafat/wavelib/archive/7f61bf592f3c470b2a7d8199431fde821d7253ac.tar.gz
-    URL_HASH SHA256=62247c314bc98d395b0558882b37254b653753f0e1635cd5bd9807b27c79f96e
+    URL "${wavelib_source_uri}"
+    URL_HASH "SHA256=${wavelib_digest}"
     SOURCE_SUBDIR rawlab-no-upstream-build)
 FetchContent_MakeAvailable(rawlab_wavelib)
 set(WAVELIB_SOURCE_DIR "${rawlab_wavelib_SOURCE_DIR}")
