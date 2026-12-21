@@ -44,6 +44,22 @@ ImageData input(int width, int height) {
     return image;
 }
 
+// IEEE 754 不规定两个 NaN 参与运算时保留哪一个的位型，也不解释 NaN 的符号；编译器把浮点加法
+// 当作可交换（x86_64 上的 GCC 会因寄存器分配不同而交换操作数），所以 NaN 只比"都是 NaN"，其余值逐位比较。
+bool sameBits(float actual, float expected) {
+    if (std::isnan(actual)) return std::isnan(expected);
+    return std::memcmp(&actual, &expected, sizeof(float)) == 0;
+}
+
+bool samePixels(const ImageData& actual, const ImageData& expected) {
+    for (size_t i = 0; i < actual.pixels.size(); ++i) {
+        const RGB& a = actual.pixels[i];
+        const RGB& e = expected.pixels[i];
+        if (!sameBits(a.r, e.r) || !sameBits(a.g, e.g) || !sameBits(a.b, e.b)) return false;
+    }
+    return true;
+}
+
 void compare(const ImageData& source, const GeometryOptions& options) {
     if (!options.valid()) throw std::runtime_error("Invalid test options");
     auto actual = source, expected = source;
@@ -52,7 +68,7 @@ void compare(const ImageData& source, const GeometryOptions& options) {
     ++comparisons;
     if (status != ErrorCode::Success || status != reference || actual.width != expected.width ||
         actual.height != expected.height || actual.pixels.size() != expected.pixels.size() ||
-        std::memcmp(actual.pixels.data(), expected.pixels.data(), actual.pixels.size() * sizeof(RGB))) {
+        !samePixels(actual, expected)) {
         std::cerr << "Mismatch #" << comparisons << " source=" << source.width << 'x' << source.height
                   << " turns=" << options.quarter_turns << " flips=" << options.flip_horizontal
                   << options.flip_vertical << " angle=" << options.straighten_degrees
