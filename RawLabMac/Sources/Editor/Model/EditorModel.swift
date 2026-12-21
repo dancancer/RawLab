@@ -191,6 +191,7 @@ final class EditorModel {
     @ObservationIgnored var agentIpcServer: AgentIpcServer?
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
+    @ObservationIgnored var publishedResultTileRenderID: UUID?
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceEngine: RenderEngine?
@@ -234,6 +235,7 @@ final class EditorModel {
         let editingGeometry: Bool
         let previewScope: MacExactPreviewCache.Scope?
         let includeClipping: Bool
+        let tileRenderID: UUID
     }
 
     enum CanvasProbeKind {
@@ -274,6 +276,7 @@ final class EditorModel {
     @ObservationIgnored var editRevision = UUID() { didSet {
         cancelProcessingMigration()
         exactPreviewCache.useScope(nil)
+        clearDetailTiles(evictCache: true)
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
@@ -477,6 +480,13 @@ final class EditorModel {
         viewportTileEngine.setGPUMode(initialGPUMode.coreMode)
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
+        agentController.onPreviewOverrideChanged = { [weak self] isActive, forPhotoSwitch in
+            guard let self else { return }
+            self.clearDetailTiles(evictCache: true)
+            if !isActive && !forPhotoSwitch && self.file != nil {
+                self.schedule(forceExact: true)
+            }
+        }
         aiModelPackageState = aiModelManager.state
         recentLooks = RecentLooks.load(from: recentLooksURL)
         independentRecipeLookIDs.formUnion(recentLooks.ids.filter { $0.hasPrefix("recipe-lut:") })
