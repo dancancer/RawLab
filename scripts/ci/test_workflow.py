@@ -1,4 +1,5 @@
 """Semantic invariant guards for the hosted CI workflows."""
+import json
 import os
 from pathlib import Path
 import re
@@ -33,6 +34,7 @@ SELECTOR_RUNS_ON = {
     "macos": "${{ matrix.runner }}",
     "windows": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
     "windows-batch-selection": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
+    "linux": "${{ fromJSON(needs.changes.outputs.linux_runner) }}",
     "ios": "${{ fromJSON(needs.changes.outputs.ios_runner) }}",
 }
 SELF_HOSTED_BRANCHES = (
@@ -224,6 +226,8 @@ def _eval_gha_expr(expr, context):
                 if val == "format":
                     fmt = str(args[0])
                     return fmt.format(*["" if a is None else a for a in args[1:]])
+                if val == "fromJSON":
+                    return json.loads(str(args[0]))
                 raise ValueError(f"Unsupported function {val} in {expr}")
             if val == "true":
                 return True
@@ -891,6 +895,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(select["env"]["RAWLAB_LOCAL_RUNNERS"], "${{ vars.RAWLAB_LOCAL_RUNNERS }}")
         self.assertEqual(self.text.count("vars.RAWLAB_LOCAL_RUNNERS"), 1)
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["ios_runner"], "${{ steps.select.outputs.ios_runner }}")
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["linux_runner"], "${{ steps.select.outputs.linux_runner }}")
 
     def test_local_runner_steps_never_install_with_sudo_or_homebrew(self):
         for job in self.workflow["jobs"].values():
@@ -902,6 +907,8 @@ class WorkflowContractTests(unittest.TestCase):
                     if step.get("uses", "").startswith("actions/setup-python@"):
                         self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     run = step.get("run", "")
+                    if "apt-get" in _non_comment_text(run):
+                        self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     if "brew install" not in run:
                         continue
                     self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
@@ -967,7 +974,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_every_cache_of_a_locally_routable_job_is_separated_or_verified(self):
         seen = 0
         routable = sorted(name for name, job in self.workflow["jobs"].items() if "${{" in str(job.get("runs-on")))
-        self.assertEqual(routable, ["ios", "macos", "windows", "windows-batch-selection"])
+        self.assertEqual(routable, ["ios", "linux", "macos", "windows", "windows-batch-selection"])
         for job_name in routable:
             job = self.workflow["jobs"][job_name]
             for step in job["steps"]:
@@ -2178,22 +2185,29 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(_strip_expr(job["if"]), "needs.changes.outputs.linux == 'true'")
         self.assertEqual(jobs["changes"]["outputs"]["linux"], "${{ steps.select.outputs.linux }}")
         self.assertIn("linux", _needs_set(jobs["result"]))
-        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["runs-on"], SELECTOR_RUNS_ON["linux"])
         container = job["container"]
-        self.assertEqual(container if isinstance(container, str) else container["image"], "ubuntu:24.04")
+        self.assertIsInstance(container, str, "container must stay a string expression so empty disables Docker")
+        for runner_label, want_image in (("ubuntu-24.04", "ubuntu:24.04"), ("rawlab-linux-123", "")):
+            ctx = {"needs": {"changes": {"outputs": {"linux_runner": json.dumps(runner_label)}}}}
+            self.assertEqual(_eval_gha_template(container, ctx), want_image)
+        self.assertEqual(job["env"]["LIBGL_ALWAYS_SOFTWARE"], "1")
+        self.assertEqual(job["env"]["PYTHONDONTWRITEBYTECODE"], "1")
 
         steps = job["steps"]
         names = [step.get("name", "") for step in steps]
         install = next(i for i, step in enumerate(steps) if "apt-get install" in step.get("run", ""))
         checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+        configure = names.index("Configure the Linux runner")
         self.assertIn(" git ", f" {_norm(steps[install]['run'])} ", "git before checkout keeps .git for git check-attr")
         self.assertLess(install, checkout)
+        self.assertLess(checkout, configure)
         builds = [i for i, step in enumerate(steps) if "bash lutools/platform/linux/verify-headless.sh" in step.get("run", "")]
         mcps = [i for i, step in enumerate(steps)
                 if "python -m unittest discover -s tools/mcp/tests" in step.get("run", "")]
         self.assertEqual((len(builds), len(mcps)), (1, 1))
         build, mcp = builds[0], mcps[0]
-        self.assertLess(checkout, build)
+        self.assertLess(configure, build)
         self.assertLess(build, mcp, "tools/mcp drives the CLI verify-headless.sh built")
         for index in (build, mcp):
             self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs both suites")
@@ -2201,7 +2215,9 @@ class WorkflowContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = str(Path(directory).resolve())
-            built = self._run_linux_step(steps[build], workspace)
+            self._run_linux_step(steps[configure], workspace, {"CI_RUNNER_ENVIRONMENT": "github-hosted"})
+            hosted_env = dict(line.split("=", 1) for line in Path(workspace, "env").read_text().splitlines())
+            built = self._run_linux_step(steps[build], workspace, hosted_env)
             verify = [call for call in built if call[0] == "bash lutools/platform/linux/verify-headless.sh"]
             self.assertEqual(len(verify), 1, built)
             _, build_dir, archives, _ = verify[0]
@@ -2226,15 +2242,17 @@ class WorkflowContractTests(unittest.TestCase):
         source_path = steps[restores["source-archives-cache"]]["with"]["path"].strip()
         self.assertEqual(archives, f"{workspace}/{source_path}", "the build reads the archives the cache restored")
         self.assertEqual(steps[restores["assets-cache"]]["with"]["path"].strip(), ".cache/shared/assets")
-        fork = {"_success": True, "github": {"repository": "dancancer/RawLab", "event_name": "pull_request",
-                                             "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}}}}
+        fork = {"_success": True, "runner": {"environment": "github-hosted"},
+                "github": {"repository": "dancancer/RawLab", "event_name": "pull_request",
+                           "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}}}}
         internal = {**fork, "github": {**fork["github"], "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}}}}
         push = {**fork, "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}}}
+        local_push = {**push, "runner": {"environment": "self-hosted"}}
         for cache_id, restore in restores.items():
             with self.subTest(cache=cache_id):
                 self.assertLess(restore, build, "restore before the build downloads anything")
                 self.assertEqual(steps[restore].get("continue-on-error"), "true")
-                self.assertNotIn("if", steps[restore])
+                self.assertEqual(_strip_expr(steps[restore].get("if", "")), "runner.environment == 'github-hosted'")
                 matching = [step for step in saves if step["with"]["key"] == steps[restore]["with"]["key"]]
                 self.assertEqual(len(matching), 1)
                 save = matching[0]
@@ -2243,6 +2261,7 @@ class WorkflowContractTests(unittest.TestCase):
                 expr = _strip_expr(save["if"])
                 outcome = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "false"}}}}
                 self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**fork, **outcome})), "fork pull requests never save")
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**local_push, **outcome})), "self-hosted runners never save actions/cache")
                 self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**internal, **outcome})))
                 self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**push, **outcome})))
                 hit = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "true"}}}}
@@ -2272,6 +2291,197 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "contracts"}}))
         self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "macos", "checks": "native"}}))
         self.assertIn("linux", self.workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"])
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_linux_local_runner_caches_warm_tree_and_configuration_contracts(self):
+        job = self.workflow["jobs"]["linux"]
+        steps = job["steps"]
+
+        container = job["container"]
+        self.assertIsInstance(container, str)
+        self.assertEqual(
+            _eval_gha_template(container, {"needs": {"changes": {"outputs": {"linux_runner": json.dumps("ubuntu-24.04")}}}}),
+            "ubuntu:24.04",
+        )
+        self.assertEqual(
+            _eval_gha_template(container, {"needs": {"changes": {"outputs": {"linux_runner": json.dumps("rawlab-linux-123")}}}}),
+            "",
+        )
+        self.assertEqual(job["env"].get("PYTHONDONTWRITEBYTECODE"), "1")
+
+        hosted_only_names = {"Install the headless core toolchain", "Prepare X3F Rust renderer toolchain"}
+        local_ctx = {
+            "_success": True,
+            "runner": {"environment": "self-hosted"},
+            "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+            "steps": {
+                "assets-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                "cargo-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                "source-archives-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+            },
+        }
+        hosted_ctx = {**local_ctx, "runner": {"environment": "github-hosted"}}
+        seen_hosted_only = set()
+        seen_caches = 0
+        for step in steps:
+            name = step.get("name", "")
+            uses = step.get("uses", "")
+            if name in hosted_only_names or uses.startswith(("actions/cache/restore@", "actions/cache/save@")):
+                expr = _strip_expr(step.get("if", ""))
+                self.assertIn("runner.environment == 'github-hosted'", expr, name or uses)
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, local_ctx)), f"{name or uses} must skip self-hosted")
+                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, hosted_ctx)), f"{name or uses} must run github-hosted")
+                if name in hosted_only_names:
+                    seen_hosted_only.add(name)
+                else:
+                    seen_caches += 1
+        self.assertEqual(seen_hosted_only, hosted_only_names)
+        self.assertEqual(seen_caches, 6)
+
+        checkout_idx, checkout = next((i, s) for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/checkout@"))
+        clean_idx, clean_step = next(
+            (i, s) for i, s in enumerate(steps)
+            if s.get("name") == "Clean untracked workspace files outside the warm build tree"
+        )
+        cfg_idx, cfg_step = next(
+            (i, s) for i, s in enumerate(steps)
+            if s.get("name") == "Configure the Linux runner"
+        )
+        self.assertLess(checkout_idx, clean_idx)
+        self.assertLess(clean_idx, cfg_idx)
+        self.assertEqual(clean_step.get("run", "").strip(), "git clean -ffdx -e /build/linux-headless/")
+        checkout_clean = _strip_expr(checkout["with"].get("clean", ""))
+        clean_if = _strip_expr(clean_step.get("if", ""))
+        hosted_warm = {"runner": {"environment": "github-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+        local_warm = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+        local_cold = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "true"}}}}
+        self.assertTrue(_gha_truthy(_eval_gha_expr(checkout_clean, hosted_warm)))
+        self.assertTrue(_gha_truthy(_eval_gha_expr(checkout_clean, local_cold)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(checkout_clean, local_warm)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, hosted_warm)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, local_cold)))
+        self.assertTrue(_gha_truthy(_eval_gha_expr(clean_if, local_warm)))
+
+        self.assertEqual(cfg_step.get("env", {}).get("CI_RUNNER_ENVIRONMENT"), "${{ runner.environment }}")
+        self.assertIn("egl=/usr/share/glvnd/egl_vendor.d/50_mesa.json", cfg_step["run"])
+        pinned_toolchain = re.search(
+            r"^rustup toolchain install ([0-9][0-9.]*) ",
+            (ROOT / "scripts/ci/prepare-rust.sh").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        ).group(1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "work"
+            (work / "scripts/ci").mkdir(parents=True)
+            for rel in ("scripts/ci/require-tools.sh", "scripts/ci/prepare-rust.sh"):
+                shutil.copy2(ROOT / rel, work / rel)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            git_log = root / "git.log"
+            for tool in ("cc", "c++", "clang", "cmake", "ninja", "pkg-config", "nasm",
+                         "glslangValidator", "curl", "python3", "uv"):
+                p = bin_dir / tool
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+            (bin_dir / "nproc").write_text("#!/bin/sh\necho 8\n", encoding="utf-8")
+            (bin_dir / "nproc").chmod(0o755)
+            (bin_dir / "git").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GIT_LOG"\n', encoding="utf-8")
+            (bin_dir / "git").chmod(0o755)
+            (bin_dir / "rustup").write_text(
+                f'#!/bin/sh\n'
+                f'if [ "$2" = target ]; then printf "%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                f'if [ "$2" = component ]; then printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                f'exit 1\n',
+                encoding="utf-8",
+            )
+            (bin_dir / "rustup").chmod(0o755)
+
+            mesa = root / "50_mesa.json"
+            mesa.write_text('{"file_format_version": "1.0.0"}\n', encoding="utf-8")
+            script = cfg_step["run"].replace("/usr/share/glvnd/egl_vendor.d/50_mesa.json", str(mesa))
+            slot_dir = root / "slot1"
+            slot_dir.mkdir()
+            link_dir = root / "slot_link"
+            os.symlink(slot_dir, link_dir)
+            gh_env = root / "github_env"
+            base_env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "GITHUB_ENV": str(gh_env),
+                "GIT_LOG": str(git_log),
+                "HOME": str(root / "home"),
+            }
+            (root / "home").mkdir()
+
+            def run_cfg(extra_env):
+                gh_env.write_text("", encoding="utf-8")
+                git_log.write_text("", encoding="utf-8")
+                return subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                    cwd=str(work),
+                    env={**base_env, **extra_env},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+
+            ok = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir) + "/",
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            exported = dict(line.split("=", 1) for line in gh_env.read_text().splitlines() if "=" in line)
+            self.assertEqual(exported, {
+                "JOBS": "16",
+                "CMAKE_BUILD_PARALLEL_LEVEL": "16",
+                "RUSTUP_TOOLCHAIN": pinned_toolchain,
+                "CARGO_HOME": str(slot_dir / "cargo"),
+                "RAWLAB_SOURCE_ARCHIVE_CACHE": str(slot_dir / "source-archives"),
+                "RAWLAB_ASSET_CACHE": str(slot_dir / "assets"),
+                "UV_CACHE_DIR": str(slot_dir / "uv"),
+                "UV_PYTHON_DOWNLOADS": "never",
+                "__EGL_VENDOR_LIBRARY_FILENAMES": str(mesa),
+            })
+            for sub in ("cargo", "source-archives", "assets", "uv"):
+                self.assertTrue((slot_dir / sub).is_dir(), sub)
+
+            for bad_cache in (None, "/", "rel/cache", str(root / "missing"), str(link_dir), str(link_dir) + "/"):
+                with self.subTest(bad_cache=bad_cache):
+                    env = {"CI_RUNNER_ENVIRONMENT": "self-hosted", "RAWLAB_CI_JOBS": "16"}
+                    if bad_cache is not None:
+                        env["RAWLAB_LOCAL_CACHE"] = bad_cache
+                    res = run_cfg(env)
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad RAWLAB_LOCAL_CACHE={bad_cache!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+
+            for bad_jobs in (None, "0", "-4", "abc"):
+                with self.subTest(bad_jobs=bad_jobs):
+                    env = {"CI_RUNNER_ENVIRONMENT": "self-hosted", "RAWLAB_LOCAL_CACHE": str(slot_dir)}
+                    if bad_jobs is not None:
+                        env["RAWLAB_CI_JOBS"] = bad_jobs
+                    res = run_cfg(env)
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad RAWLAB_CI_JOBS={bad_jobs!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+
+            mesa.unlink()
+            missing_mesa = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertNotEqual(missing_mesa.returncode, 0)
+            self.assertIn("::error::", missing_mesa.stdout + missing_mesa.stderr)
+
+            hosted = run_cfg({"CI_RUNNER_ENVIRONMENT": "github-hosted"})
+            self.assertEqual(hosted.returncode, 0, hosted.stdout + hosted.stderr)
+            hosted_exported = dict(line.split("=", 1) for line in gh_env.read_text().splitlines() if "=" in line)
+            self.assertEqual(hosted_exported, {
+                "JOBS": "8",
+                "CMAKE_BUILD_PARALLEL_LEVEL": "8",
+                "RAWLAB_SOURCE_ARCHIVE_CACHE": str(work / ".cache/ci/rawlab-deps"),
+            })
+            self.assertIn(f"config --global --add safe.directory {work}", git_log.read_text())
 
     def test_workflow_and_job_env_do_not_reference_invalid_contexts(self):
         workflow_files = sorted(
