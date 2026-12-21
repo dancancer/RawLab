@@ -2401,6 +2401,18 @@ class WorkflowContractTests(unittest.TestCase):
                                  [f"--cache-root {slot2}", f"--portable --cache-root {slot2}"])
                 self.assertIn(f"UHDR={slot2 / 'uhdr'}", r3.stdout)
                 self.assertIn(f"JPEG={slot2 / 'jpeg'}", r3.stdout)
+                # Warm user override of FETCHCONTENT_SOURCE_DIR_RAWLAB_ULTRAHDR must not be clobbered.
+                custom_uhdr = probe / "custom_uhdr"
+                custom_uhdr.mkdir()
+                r3b = subprocess.run(
+                    ["cmake", "-S", str(src), "-B", str(bld),
+                     f"-DFETCHCONTENT_SOURCE_DIR_RAWLAB_ULTRAHDR={custom_uhdr}"],
+                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot2)},
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(r3b.returncode, 0, r3b.stdout + r3b.stderr)
+                self.assertIn(f"UHDR={custom_uhdr}", r3b.stdout)
+                self.assertIn(f"JPEG={slot2 / 'jpeg'}", r3b.stdout)
                 bld_empty = probe / "bld_empty"
                 log_file.write_text("", encoding="utf-8")
                 r4 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld_empty), "-DRAWLAB_HDR_SOURCE_CACHE="],

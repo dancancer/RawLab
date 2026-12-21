@@ -117,16 +117,18 @@ for cur, dirs, files in os.walk(root, followlinks=False):
             if name in dirs:
                 sys.exit(f"{p} is a directory symbolic link")
             raw_target = os.readlink(p)
+            if not raw_target or ".." in raw_target.split(os.sep):
+                sys.exit(f"{p} link target {raw_target!r} must not contain '..'")
             hop = os.path.normpath(raw_target if os.path.isabs(raw_target) else os.path.join(os.path.dirname(p), raw_target))
             if not hop.startswith(real_root + os.sep):
                 sys.exit(f"{p} link target {raw_target} leaves {real_root} ({hop})")
-            if not os.path.lexists(hop):
+            if not os.path.exists(p) or not os.path.lexists(hop):
                 sys.exit(f"{p} is a broken symbolic link ({hop})")
             hst = os.lstat(hop)
             if not stat.S_ISREG(hst.st_mode) or hst.st_uid != 0 or hst.st_gid != 0 or (hst.st_mode & 0o022) != 0:
                 sys.exit(f"{p} link target {hop} is not a root:root read-only regular file")
-            if os.path.realpath(hop) != hop:
-                sys.exit(f"{p} link target {hop} traverses a symbolic link")
+            if os.path.realpath(p) != hop or os.path.realpath(hop) != hop:
+                sys.exit(f"{p} resolves differently from {hop} ({os.path.realpath(p)})")
         else:
             if (lst.st_mode & 0o022) != 0:
                 sys.exit(f"{p} has group/world-writable mode {oct(lst.st_mode & 0o777)}")
@@ -457,9 +459,11 @@ for path in /srv /opt /usr/local/bin /usr/local/bin/uv /usr/local/bin/uvx; do
     require_root_path "$path"
   fi
 done
-if [ -e /usr/local/bin/uv ]; then
-  "$RUNUSER" -u "$ACCOUNT" -- test -x /usr/local/bin/uv || die "$ACCOUNT cannot execute /usr/local/bin/uv"
-fi
+for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
+  if [ -e "$uv_bin" ]; then
+    "$RUNUSER" -u "$ACCOUNT" -- test -x "$uv_bin" || die "$ACCOUNT cannot execute $uv_bin"
+  fi
+done
 if [ -e "$RUST_ROOT" ] || [ -L "$RUST_ROOT" ]; then
   require_root_path "$RUST_ROOT"
   verify_rust_tree strict
