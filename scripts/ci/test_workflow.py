@@ -2281,6 +2281,112 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual((build_dir / "archives" / "a.tar.gz").read_bytes(), payload)
             self.assertEqual((cache_dir / "a.tar.gz").read_bytes(), payload)
 
+        # Behavior check: patch_stamp must change when LibRaw third_party payload files change.
+        stamp_start = script.index("patch_inputs=(")
+        stamp_end = script.index('if [[ "$(cat "$SRC_DIR/')
+        stamp_block = script[stamp_start:stamp_end]
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            for rel in (
+                "lutools/cmake/patch-libraw.cmake",
+                "lutools/cmake/libraw/manifest.py",
+                "lutools/cmake/libraw/manifest.json",
+                "lutools/cmake/libraw-aahd.cmake",
+                "lutools/third_party/rawspeed-camera-calibration.inc",
+                "lutools/third_party/nikon_he/codec.h",
+                "lutools/third_party/libraw/sony_arw6.cpp",
+            ):
+                dst = fake_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(f"initial-{rel}\n", encoding="utf-8")
+
+            def compute_stamp():
+                out = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c",
+                     'export PATH="$PATH:/sbin:/usr/sbin"\n' + stamp_block + '\nprintf "%s" "$patch_stamp"\n'],
+                    env={**os.environ, "ROOT": str(fake_root)},
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                return out.stdout.strip()
+
+            base_stamp = compute_stamp()
+            for mutated in (
+                "lutools/third_party/nikon_he/codec.h",
+                "lutools/third_party/libraw/sony_arw6.cpp",
+                "lutools/third_party/rawspeed-camera-calibration.inc",
+            ):
+                p = fake_root / mutated
+                p.write_text("mutated\n", encoding="utf-8")
+                self.assertNotEqual(compute_stamp(), base_stamp, f"patch_stamp missed {mutated}")
+                p.write_text(f"initial-{mutated}\n", encoding="utf-8")
+
+        if shutil.which("cmake"):
+            # Behavior check: warm HDR CMakeCache recovers after git clean and honors env vs explicit empty -D.
+            with tempfile.TemporaryDirectory() as tmp:
+                probe = Path(tmp)
+                cmake_dir = probe / "cmake"
+                cmake_dir.mkdir()
+                shutil.copy2(ROOT / "lutools/cmake/hdr-codec.cmake", cmake_dir / "hdr-codec.cmake")
+                shutil.copy2(ROOT / "lutools/cmake/hdr-portable.cmake", cmake_dir / "hdr-portable.cmake")
+                log_file = probe / "hdr_calls.log"
+                (cmake_dir / "hdr_sources.py").write_text(
+                    "import pathlib, sys\n"
+                    f"log = pathlib.Path({str(log_file)!r})\n"
+                    "log.open('a', encoding='utf-8').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                    "root = pathlib.Path(sys.argv[sys.argv.index('--cache-root') + 1]) if '--cache-root' in sys.argv else "
+                    f"pathlib.Path({str(probe / 'default_shared')!r})\n"
+                    "dirs = [root / n for n in ('uhdr', 'jpeg', 'heif', 'de265', 'lcms')]\n"
+                    "for d in dirs:\n"
+                    "    d.mkdir(parents=True, exist_ok=True)\n"
+                    "print(';'.join(str(d) for d in (dirs if '--portable' in sys.argv else dirs[:2])))\n",
+                    encoding="utf-8",
+                )
+                (cmake_dir / "probe.cmake").write_text(
+                    'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-codec.cmake" _hc)\n'
+                    'string(FIND "${_hc}" "if(NOT TARGET rawlab_jpeg)" _hc_cut)\n'
+                    'string(SUBSTRING "${_hc}" 0 ${_hc_cut} _hc_head)\n'
+                    'string(APPEND _hc_head "endfunction()\\nrawlab_add_hdr_codec()\\n")\n'
+                    'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/hc_stub.cmake" "${_hc_head}")\n'
+                    'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-portable.cmake" _hp)\n'
+                    'string(FIND "${_hp}" "set(BUILD_SHARED_LIBS OFF)" _hp_cut)\n'
+                    'string(SUBSTRING "${_hp}" 0 ${_hp_cut} _hp_head)\n'
+                    'string(APPEND _hp_head "endfunction()\\nrawlab_add_portable_hdr_codecs()\\n")\n'
+                    'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/hp_stub.cmake" "${_hp_head}")\n'
+                    'include("${CMAKE_CURRENT_LIST_DIR}/hc_stub.cmake")\n'
+                    'include("${CMAKE_CURRENT_LIST_DIR}/hp_stub.cmake")\n',
+                    encoding="utf-8",
+                )
+                src = probe / "src"
+                src.mkdir()
+                (src / "CMakeLists.txt").write_text(
+                    'cmake_minimum_required(VERSION 3.20)\nproject(hdr_probe NONE)\n'
+                    f'include("{cmake_dir / "probe.cmake"}")\n',
+                    encoding="utf-8",
+                )
+                bld = probe / "bld"
+                env_no_hdr = {k: v for k, v in os.environ.items() if k != "RAWLAB_HDR_SOURCE_CACHE"}
+                r1 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld)], env=env_no_hdr,
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+                shutil.rmtree(probe / "default_shared")
+                log_file.write_text("", encoding="utf-8")
+                slot = probe / "slot1"
+                r2 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld)],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+                calls2 = log_file.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(calls2, [f"--cache-root {slot}", f"--portable --cache-root {slot}"])
+                bld_empty = probe / "bld_empty"
+                log_file.write_text("", encoding="utf-8")
+                r3 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld_empty), "-DRAWLAB_HDR_SOURCE_CACHE="],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+                calls3 = log_file.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(calls3, ["", "--portable"])
+
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])
         self.assertLess(prep, build)

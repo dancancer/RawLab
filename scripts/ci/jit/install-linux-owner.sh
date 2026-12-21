@@ -36,6 +36,7 @@ check_account_unprivileged() {
   uid="$(id -u "$ACCOUNT")" || die "cannot look up $ACCOUNT"
   [ "$uid" != 0 ] || die "$ACCOUNT must not have UID 0"
   primary_gid="$(id -g "$ACCOUNT")"
+  [ "$primary_gid" != 0 ] || die "$ACCOUNT must not have GID 0"
   all_gids="$(id -G "$ACCOUNT")"
   primary_group="$(id -gn "$ACCOUNT")"
   if [ "$primary_group" != "$ACCOUNT" ] || [ "$all_gids" != "$primary_gid" ]; then
@@ -74,7 +75,76 @@ require_root_path() {
     die "$ACCOUNT can write or owns $target"
   fi
 }
+require_root_unwritable_entry() {
+  local target="$1" kind="$2"
+  "$PYTHON" -I -c '
+import os, stat, sys
+path, kind = sys.argv[1], sys.argv[2]
+lst = os.lstat(path)
+if stat.S_ISLNK(lst.st_mode):
+    sys.exit(f"{path} must not be a symbolic link")
+if kind == "dir" and not stat.S_ISDIR(lst.st_mode):
+    sys.exit(f"{path} is not a directory")
+if kind == "file" and not stat.S_ISREG(lst.st_mode):
+    sys.exit(f"{path} is not a regular file")
+if lst.st_uid != 0 or lst.st_gid != 0:
+    sys.exit(f"{path} is owned by uid:gid {lst.st_uid}:{lst.st_gid}, expected 0:0")
+if (lst.st_mode & 0o022) != 0:
+    sys.exit(f"{path} has group/world-writable mode {oct(lst.st_mode & 0o777)}")
+' "$target" "$kind" || die "unsafe host path: $target"
+}
+verify_rust_tree() {
+  local mode="$1"
+  "$PYTHON" -I -c '
+import os, stat, sys
+root, mode = sys.argv[1], sys.argv[2]
+if os.path.islink(root) or not os.path.isdir(root):
+    sys.exit(f"{root} is not a real directory")
+real_root = os.path.realpath(root)
+if real_root != root:
+    sys.exit(f"{root} resolves through a symbolic link ({real_root})")
+if mode == "strict":
+    rustup = os.path.join(root, "cargo", "bin", "rustup")
+    if os.path.islink(rustup) or not os.path.isfile(rustup) or not os.access(rustup, os.X_OK):
+        sys.exit(f"{rustup} must be a regular executable file")
+for cur, dirs, files in os.walk(root, followlinks=False):
+    for name in [None, *dirs, *files]:
+        p = cur if name is None else os.path.join(cur, name)
+        lst = os.lstat(p)
+        if lst.st_uid != 0 or lst.st_gid != 0:
+            sys.exit(f"{p} is owned by {lst.st_uid}:{lst.st_gid}, expected 0:0")
+        if stat.S_ISLNK(lst.st_mode):
+            if name in dirs:
+                sys.exit(f"{p} is a directory symbolic link")
+            target = os.path.realpath(p)
+            if not (target == real_root or target.startswith(real_root + os.sep)):
+                sys.exit(f"{p} points outside {real_root} ({target})")
+            if not os.path.exists(target):
+                sys.exit(f"{p} is a broken symbolic link")
+            tst = os.stat(p)
+            if not stat.S_ISREG(tst.st_mode) or tst.st_uid != 0 or tst.st_gid != 0 or (tst.st_mode & 0o022) != 0:
+                sys.exit(f"{p} target {target} is not a root:root read-only regular file")
+        else:
+            if (lst.st_mode & 0o022) != 0:
+                sys.exit(f"{p} has group/world-writable mode {oct(lst.st_mode & 0o777)}")
+' "$RUST_ROOT" "$mode" || die "unsafe Rust tree under $RUST_ROOT"
+}
+check_archive_not_world_writable() {
+  "$PYTHON" -I -c '
+import os, sys
+p = sys.argv[1]
+while True:
+    st = os.lstat(p)
+    if (st.st_mode & 0o002) != 0:
+        sys.exit(f"{p} is world-writable: build the archive in a folder only you can write, such as your home folder")
+    parent = os.path.dirname(p)
+    if parent == p:
+        break
+    p = parent
+' "$archive_real" || die "unsafe archive path $archive_real"
+}
 check_archive_isolation() {
+  check_archive_not_world_writable
   local path="$archive_real"
   while :; do
     if account_owns_or_writes "$path"; then
@@ -105,9 +175,12 @@ if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo or as r
 
 archive_real="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$archive")"
 [ -f "$archive_real" ] && [ ! -L "$archive_real" ] || die "$archive_real is not a regular file"
-if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
-  check_account_unprivileged
-  check_archive_isolation
+if [ "$dry_run" = 0 ]; then
+  check_archive_not_world_writable
+  if id "$ACCOUNT" >/dev/null 2>&1; then
+    check_account_unprivileged
+    check_archive_isolation
+  fi
 fi
 
 stage="$(mktemp -d)"
@@ -164,8 +237,26 @@ if [ "$provision" = 1 ]; then
       libxcb-keysyms1 libxcb-render-util0 libxcb-render0 libxcb-shape0 \
       libxcb-xkb1 libxkbcommon-x11-0 libxkbcommon0 >/dev/null
 
-    [ ! -L "$RUST_ROOT" ] || die "$RUST_ROOT is a symbolic link; remove it before provisioning"
-    install -d -o root -g root -m 755 "$RUST_ROOT"
+    for sys_dir in / /usr /usr/local; do
+      require_root_unwritable_entry "$sys_dir" dir
+    done
+    for sys_dir in /opt /usr/local/bin; do
+      if [ -e "$sys_dir" ] || [ -L "$sys_dir" ]; then
+        require_root_unwritable_entry "$sys_dir" dir
+      else
+        install -d -o root -g root -m 755 "$sys_dir"
+      fi
+    done
+
+    if [ -e "$RUST_ROOT" ] || [ -L "$RUST_ROOT" ]; then
+      if [ -e "$RUST_ROOT/cargo/bin/rustup" ] || [ -L "$RUST_ROOT/cargo/bin/rustup" ]; then
+        verify_rust_tree strict
+      else
+        verify_rust_tree preexisting
+      fi
+    else
+      install -d -o root -g root -m 755 "$RUST_ROOT"
+    fi
     if [ ! -x "$RUST_ROOT/cargo/bin/rustup" ]; then
       rustup_url="https://static.rust-lang.org/rustup/dist/$rust_target/rustup-init"
       curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$rustup_url" --output "$stage/rustup-init"
@@ -185,17 +276,22 @@ if [ "$provision" = 1 ]; then
     chmod -R a+rX,go-w "$RUST_ROOT"
     say "provisioned Rust $rust_toolchain ($rust_target + rust-docs) under $RUST_ROOT"
 
+    for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
+      if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
+        require_root_unwritable_entry "$uv_bin" file
+      fi
+    done
     if [ ! -x /usr/local/bin/uv ]; then
       curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "https://astral.sh/uv/$UV_VERSION/install.sh" \
         | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+      for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
+        if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
+          [ ! -L "$uv_bin" ] && [ -f "$uv_bin" ] || die "$uv_bin must be a regular file"
+          chown root:root "$uv_bin"
+          chmod 755 "$uv_bin"
+        fi
+      done
     fi
-    for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
-      if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
-        [ ! -L "$uv_bin" ] || die "$uv_bin must not be a symbolic link"
-        chown root:root "$uv_bin"
-        chmod 755 "$uv_bin"
-      fi
-    done
     say "provisioned /usr/local/bin/uv"
 
     [ -x "$USERADD" ] || die "$USERADD is missing"
@@ -332,11 +428,8 @@ for path in /srv /opt /usr/local/bin /usr/local/bin/uv /usr/local/bin/uvx; do
   fi
 done
 if [ -e "$RUST_ROOT" ] || [ -L "$RUST_ROOT" ]; then
-  [ ! -L "$RUST_ROOT" ] || die "$RUST_ROOT is a symbolic link"
   require_root_path "$RUST_ROOT"
-  [ -x "$RUST_ROOT/cargo/bin/rustup" ] && [ ! -L "$RUST_ROOT/cargo/bin/rustup" ] || die "$RUST_ROOT/cargo/bin/rustup must be a regular executable"
-  bad_rust="$(find "$RUST_ROOT" \( -not -uid 0 -o -not -gid 0 -o \( -not -type l -perm /022 \) \) -print -quit)"
-  [ -z "$bad_rust" ] || die "$bad_rust under $RUST_ROOT is not root:root read-only"
+  verify_rust_tree strict
 fi
 say "$ACCOUNT can read but not change the installed files"
 
