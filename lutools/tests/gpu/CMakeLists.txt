@@ -227,7 +227,9 @@ if(NOT IOS AND NOT ANDROID)
             COMPILE_OPTIONS ${gles_photo_opts}
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
-        if(SONY2FUJI_ENABLE_GLES)
+        # sony2fuji_core 里的 gpu_memory_budget.cpp 在 Linux 上按宿主 /proc/meminfo 定预算；
+        # GLES 关闭时若链接它，测试结果会随宿主内存变化。所以非 Apple 的 Unix 一律自带桩版源文件。
+        if(SONY2FUJI_ENABLE_GLES OR (UNIX AND NOT APPLE))
             set(gles_hdr_vm_sources
                 src/backends/gpu/gles/gles_hdr.cpp
                 src/backends/gpu/gles/gles_hdr_context.cpp
