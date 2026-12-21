@@ -141,26 +141,25 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(raw_info["focus_point"]["oriented_source_size"], {"width": 24, "height": 32})
                 self.assertIsNone(raw_info["focus_point"]["point"])
                 self.assertIsNone(raw_info["focus_point"]["box"])
-                if sys.platform in ("darwin", "win32"):
-                    raster_png = root / "raster.png"
-                    ihdr = struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0)
-                    raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * 4 for _ in range(3))
-                    def png_chunk(kind: bytes, data: bytes) -> bytes:
-                        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-                    raster_png.write_bytes(
-                        b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(raw_rows)) + png_chunk(b"IEND", b"")
-                    )
-                    raster_info = await call("image_info", image_path=str(raster_png))
-                    self.assertEqual(raster_info, direct("--info", raster_png))
-                    self.assertEqual(raster_info["focus_point"], {
-                        "available": False,
-                        "status": "not_raw",
-                        "source": "none",
-                        "focus_mode": "unknown",
-                        "oriented_source_size": {"width": 4, "height": 3},
-                        "point": None,
-                        "box": None,
-                    })
+                raster_png = root / "raster.png"
+                ihdr = struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0)
+                raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * 4 for _ in range(3))
+                def png_chunk(kind: bytes, data: bytes) -> bytes:
+                    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                raster_png.write_bytes(
+                    b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(raw_rows)) + png_chunk(b"IEND", b"")
+                )
+                raster_info = await call("image_info", image_path=str(raster_png))
+                self.assertEqual(raster_info, direct("--info", raster_png))
+                self.assertEqual(raster_info["focus_point"], {
+                    "available": False,
+                    "status": "not_raw",
+                    "source": "none",
+                    "focus_mode": "unknown",
+                    "oriented_source_size": {"width": 4, "height": 3},
+                    "point": None,
+                    "box": None,
+                })
                 self.assertEqual(await call("validate_recipe", recipe_path=str(recipe)),
                                  direct("--recipe", recipe, "--print-recipe"))
                 preview = root / "mcp-preview.png"
@@ -856,25 +855,24 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
 
             async with Client(params) as client:
-                if sys.platform in ("darwin", "win32"):
-                    diag_portrait = await client.call_tool("diagnose_image", {
-                        "image_path": str(portrait_png),
-                        "samples": ["0.25,0.5,face_cheek", "0.75,0.5,face_forehead"],
-                    })
-                    self.assertFalse(diag_portrait.is_error, str(diag_portrait))
-                    p_res = diag_portrait.structured_content["result"]
-                    self.assertTrue(p_res["portrait_diagnostics"]["blotchy_variance_detected"])
-                    self.assertIn("color.point_color", " ".join(p_res["portrait_diagnostics"]["recommendations"]))
-                    self.assertIn("color.point_color", " ".join(p_res["auto_diagnostics"]))
-                    self.assertEqual(p_res["v014_guidance"]["detail_and_texture"]["recommended_masking_min"], 50.0)
+                diag_portrait = await client.call_tool("diagnose_image", {
+                    "image_path": str(portrait_png),
+                    "samples": ["0.25,0.5,face_cheek", "0.75,0.5,face_forehead"],
+                })
+                self.assertFalse(diag_portrait.is_error, str(diag_portrait))
+                p_res = diag_portrait.structured_content["result"]
+                self.assertTrue(p_res["portrait_diagnostics"]["blotchy_variance_detected"])
+                self.assertIn("color.point_color", " ".join(p_res["portrait_diagnostics"]["recommendations"]))
+                self.assertIn("color.point_color", " ".join(p_res["auto_diagnostics"]))
+                self.assertEqual(p_res["v014_guidance"]["detail_and_texture"]["recommended_masking_min"], 50.0)
 
-                    diag_mono = await client.call_tool("diagnose_image", {
-                        "image_path": str(mono_png),
-                    })
-                    self.assertFalse(diag_mono.is_error, str(diag_mono))
-                    m_res = diag_mono.structured_content["result"]
-                    self.assertTrue(m_res["v014_guidance"]["film_and_color"]["monochrome_candidate"])
-                    self.assertIn("color.bw.enabled=true", " ".join(m_res["auto_diagnostics"]))
+                diag_mono = await client.call_tool("diagnose_image", {
+                    "image_path": str(mono_png),
+                })
+                self.assertFalse(diag_mono.is_error, str(diag_mono))
+                m_res = diag_mono.structured_content["result"]
+                self.assertTrue(m_res["v014_guidance"]["film_and_color"]["monochrome_candidate"])
+                self.assertIn("color.bw.enabled=true", " ".join(m_res["auto_diagnostics"]))
 
                 saved = await client.call_tool("save_preset", {
                     "name": "All 29 V20 Fields",

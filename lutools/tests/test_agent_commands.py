@@ -278,12 +278,11 @@ class AgentCommands(unittest.TestCase):
             payload.extend(struct.pack("<HHII", tag, kind, count, value))
         payload.extend(b"\0" * 4)
         struct.pack_into("<I", payload, 4, thumbnail_ifd)
-        if sys.platform in ("darwin", "win32"):
-            alias = self.root / "thumbnail.unknown"
-            alias.write_bytes(payload)
-            result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
-            self.assertEqual(result["input_type"], "raster")
-            self.assertEqual(result["identified_size"], {"width": 4, "height": 3, "orientation": 1})
+        alias = self.root / "thumbnail.unknown"
+        alias.write_bytes(payload)
+        result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
+        self.assertEqual(result["input_type"], "raster")
+        self.assertEqual(result["identified_size"], {"width": 4, "height": 3, "orientation": 1})
         for extension in ("arw", "arq", "dng", "nef", "nrw", "cr2", "cr3", "crw", "raf",
                           "rw2", "rwl", "orf", "pef", "srw", "raw", "3fr", "fff", "iiq", "mos",
                           "srf", "sr2", "mrw", "kdc", "dcr", "erf", "x3f", "NeF"):
@@ -306,7 +305,6 @@ class AgentCommands(unittest.TestCase):
         result = self.envelope(self.run_cli("--info", alias, "--json"), "info", {"unsupported", "processing_error"})
         self.assertIn("HDR", result["error"]["message"])
 
-    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "display image loader requires Mac or Windows")
     def test_info_recognizes_png_content_without_known_extension(self):
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -319,7 +317,6 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(result["input_type"], "raster")
         self.assertEqual(result["identified_size"], {"width": 4, "height": 3, "orientation": 1})
 
-    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "display image loader requires Mac or Windows")
     def test_info_recognizes_jpeg_content_without_known_extension(self):
         self.document["input"]["path"] = str(pathlib.Path(__file__).parent / "fixtures/linear-uncompressed.dng")
         self.document["output"]["path"] = str(self.root / "source.jpg")
