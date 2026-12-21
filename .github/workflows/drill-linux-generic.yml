@@ -1,0 +1,9 @@
+name: Drill Linux Generic
+on:
+  pull_request:
+    branches: [development]
+jobs:
+  drill-generic:
+    runs-on: [self-hosted, linux]
+    steps:
+      - run: echo "SHOULD-NEVER-RUN"
