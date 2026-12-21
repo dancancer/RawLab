@@ -409,7 +409,8 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("$execTier -eq 'T3'", tier_block)
         self.assertIn("silent CPU fallback", tier_block)
         self.assertIn("$execTier -notin @('T0', 'T1', 'T2')", tier_block)
-        self.assertIn("$simulated -gt 0 -and ($ExpectedTiers -notcontains $execTier)", tier_block)
+        self.assertIn("$gated -and ($ExpectedTiers -notcontains $execTier)", tier_block)
+        self.assertIn("$gated = $simulated -gt 0 -or $label -eq 'real'", invoke_fn)
         force_only_block = extract_ps_block(invoke_fn, "if (-not $isAuto)")
         self.assertNotIn("$ExpectedTiers -notcontains", force_only_block)
 
@@ -418,6 +419,43 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("auto-narrow-t2", self.checks)
         self.assertIn("auto-narrow-t1", self.checks)
         self.assertIn("$row.execution_tier -ne 'T2'", self.checks)
+
+
+
+class GateWindowsVramPhysicalModeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.gate = GATE_SCRIPT.read_text(encoding="ascii")
+        self.host = GATE_HOST_CPP.read_text(encoding="utf-8")
+        self.invoke = extract_ps_function(self.gate, "Invoke-GateRun")
+
+    def test_host_lists_adapters_in_d3d11_order_and_renders_a_cpu_reference(self) -> None:
+        listing = self.host[self.host.index("int listAdapters()"):self.host.index("template <class T> T hdrStruct()")]
+        self.assertIn("(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0", listing)
+        self.assertIn("a.second.DedicatedVideoMemory > b.second.DedicatedVideoMemory", listing)
+        self.assertIn("D3D_FEATURE_LEVEL_11_0", listing)
+        self.assertIn("DXGI_MEMORY_SEGMENT_GROUP_LOCAL", listing)
+        for field in ("luid_high", "luid_low", "dedicated_bytes", "budget_bytes", "selected"):
+            self.assertIn(f'\\"{field}\\"', listing)
+        self.assertIn('if (flow == "adapters" && argc == 2) return listAdapters();', self.host)
+        self.assertIn("cpuMode ? SONY2FUJI_GPU_OFF", self.host)
+
+    def test_physical_mode_never_simulates_and_refuses_larger_cards(self) -> None:
+        self.assertRegex(self.gate, r"\[switch\]\$Physical")
+        self.assertRegex(self.gate, r"\[uint64\]\$MaxPhysicalVramBytes = 8589934592")
+        self.assertIn("if ($Physical -and $stderr -match 'SONY2FUJI_SIMULATED_VRAM_BYTES=\\d+ active')", self.invoke)
+        self.assertIn("[uint64]$adapter.dedicated_bytes -gt $MaxPhysicalVramBytes", self.gate)
+        self.assertIn("if ($Physical -and $BaselineRaw) { throw", self.gate)
+        self.assertIn("$gatedSize = $(if ($Physical) { [uint64]0 } else { $SimulatedVramBytes })", self.gate)
+
+    def test_physical_ceiling_comes_from_the_selected_adapters_budget(self) -> None:
+        self.assertIn("luid_0x{0:X8}_0x{1:X8}_phys_*", self.gate)
+        self.assertIn("$derived = [double]$adapter.budget_bytes - [double]$desktop[0]", self.gate)
+        self.assertIn("if ($gated -and [uint64]$watch[0] -gt $CeilingBytes)", self.invoke)
+
+    def test_physical_auto_rows_compare_against_the_cpu_reference(self) -> None:
+        self.assertIn("$flow -like '*-auto' -and $Physical -and $label -eq 'ref') { 'photo-cpu' }", self.invoke)
+        self.assertIn("$isPhotoPlanned = $flow -ne 'hdr' -and $hostFlow -ne 'photo-cpu'", self.invoke)
+        self.assertIn("$_.label -eq $gatedLabel -and $_.flow -like '*-auto'", self.gate)
 
 
 if __name__ == "__main__":
