@@ -17,7 +17,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from affected_platforms import (CACHE_KEY_INPUTS, EDIT_JOB, IOS_HOSTED_RUNNER, LOCAL_LABEL, PLATFORMS, SELECT_JOB,
-                                SUB_CHECKS, TREE_ARTIFACT_PREFIX, TREE_RECORD_FILE, macos_matrix, windows_runner)
+                                SUB_CHECKS, TREE_ARTIFACT_PREFIX, TREE_RECORD_FILE, affected, macos_matrix, select,
+                                windows_runner)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -382,6 +383,9 @@ def _ctest_invocations(run_script):
 
 NATIVE_BUILD_IF = {platform: "needs.changes.outputs.build == 'true'" for platform in PLATFORMS}
 NATIVE_BUILD_IF["macos"] = "needs.changes.outputs.build == 'true' || matrix.suite == 'ctest'"
+# These jobs split a fast models step from a native build behind an exact native cache. The Linux headless core job
+# has no fast model suite and compiles its dependencies in the CMake tree (native_cache.py has no linux platform).
+CACHED_NATIVE_PLATFORMS = tuple(platform for platform in PLATFORMS if platform != "linux")
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -566,7 +570,7 @@ class WorkflowContractTests(unittest.TestCase):
                         f"Missing custom runner labels in actionlint.yaml: {custom_runs_on - set(labels)}")
 
     def test_exact_native_caches_are_reused_except_by_cold_builds(self):
-        for name in PLATFORMS:
+        for name in CACHED_NATIVE_PLATFORMS:
             with self.subTest(job=name):
                 steps = self.workflow["jobs"][name]["steps"]
                 restores = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
@@ -671,7 +675,7 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertLess(steps.index(build), steps.index(extra_save))
 
     def test_fast_models_are_separate_from_native_builds_on_every_platform(self):
-        for platform in PLATFORMS:
+        for platform in CACHED_NATIVE_PLATFORMS:
             with self.subTest(platform=platform):
                 steps = self.workflow["jobs"][platform]["steps"]
                 model_steps = [s for s in steps if "needs.changes.outputs.models" in s.get("if", "")]
@@ -1947,14 +1951,31 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_models_runs_build_natively_only_in_the_core_ctest_row(self):
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["core_ctest"], "${{ steps.select.outputs.core_ctest }}")
+        # The Linux job has no fast model suite, so its core gate is the selection: the job's `if` reads what the
+        # selector chose for the diff.
+        def selected(paths):
+            return {platform: "true" if platform in affected(paths) else "false" for platform in PLATFORMS}
         for name in PLATFORMS:
             rows = macos_matrix("models") if name == "macos" else [{}]
             for row in rows:
                 for step in self.workflow["jobs"][name]["steps"]:
                     if self._is_native_step(step):
                         with self.subTest(job=name, row=row.get("suite"), step=step.get("name")):
-                            self.assertFalse(self._runs(step, self._models_ctx(row)),
-                                             "a models run without core changes must not build natively")
+                            runs = self._runs(step, self._models_ctx(row))
+                            if name == "linux":
+                                ctx = self._models_ctx(row)
+                                ctx["needs"]["changes"]["outputs"].update(selected(["scripts/ci/test_workflow.py"]))
+                                runs = runs and self._runs(self.workflow["jobs"][name], ctx)
+                            self.assertFalse(runs, "a models run without core changes must not build natively")
+        linux = self.workflow["jobs"]["linux"]
+        core = self._models_ctx({})
+        core["needs"]["changes"]["outputs"].update(selected(["lutools/src/pipeline/sdr/pipeline.cpp"]))
+        self.assertTrue(self._runs(linux, core))
+        native = [step for step in linux["steps"] if self._is_native_step(step)]
+        self.assertGreaterEqual(len(native), 3)
+        for step in native:
+            with self.subTest(linux_core_change=step.get("name")):
+                self.assertTrue(self._runs(step, core))
         steps = self.workflow["jobs"]["macos"]["steps"]
         arm, ctest = macos_matrix("models", core_ctest=True)
         native = [step for step in steps if self._is_native_step(step)]
@@ -2136,6 +2157,121 @@ class WorkflowContractTests(unittest.TestCase):
         restore = next(step for step in cargo_paths if step.get("id") == "cargo-cache")
         self.assertIn("${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache", restore["with"]["path"],
                       "the cached registry must live in the CARGO_HOME the Rust prep step exports")
+
+    def _run_linux_step(self, step, directory, env=None):
+        stubs = "".join(f'{name}() {{ printf "%s|%s|%s|%s\\n" "{name} $*" "${{RAWLAB_LINUX_BUILD_DIR-}}" '
+                        f'"${{RAWLAB_SOURCE_ARCHIVE_CACHE-}}" "${{RAWLAB_MCP_CLI-}}" >> "$CALLS"; }}\n'
+                        for name in ("git", "nproc", "bash", "uv"))
+        calls = Path(directory, "calls")
+        calls.write_text("")
+        subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step["run"]], cwd=directory,
+                       check=True, capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "CALLS": str(calls), "GITHUB_ENV": str(Path(directory, "env")),
+                            **(env or {})})
+        return [line.split("|") for line in calls.read_text().splitlines()]
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_linux_headless_core_job_builds_then_drives_tools_mcp_behind_the_core_gate(self):
+        jobs = self.workflow["jobs"]
+        self.assertIn("linux", set(jobs), "the hosted Linux headless core job is missing")
+        job = jobs["linux"]
+        self.assertEqual(_strip_expr(job["if"]), "needs.changes.outputs.linux == 'true'")
+        self.assertEqual(jobs["changes"]["outputs"]["linux"], "${{ steps.select.outputs.linux }}")
+        self.assertIn("linux", _needs_set(jobs["result"]))
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        container = job["container"]
+        self.assertEqual(container if isinstance(container, str) else container["image"], "ubuntu:24.04")
+
+        steps = job["steps"]
+        names = [step.get("name", "") for step in steps]
+        install = next(i for i, step in enumerate(steps) if "apt-get install" in step.get("run", ""))
+        checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertIn(" git ", f" {_norm(steps[install]['run'])} ", "git before checkout keeps .git for git check-attr")
+        self.assertLess(install, checkout)
+        builds = [i for i, step in enumerate(steps) if "bash lutools/platform/linux/verify-headless.sh" in step.get("run", "")]
+        mcps = [i for i, step in enumerate(steps)
+                if "python -m unittest discover -s tools/mcp/tests" in step.get("run", "")]
+        self.assertEqual((len(builds), len(mcps)), (1, 1))
+        build, mcp = builds[0], mcps[0]
+        self.assertLess(checkout, build)
+        self.assertLess(build, mcp, "tools/mcp drives the CLI verify-headless.sh built")
+        for index in (build, mcp):
+            self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs both suites")
+            self.assertNotIn("continue-on-error", steps[index])
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = str(Path(directory).resolve())
+            built = self._run_linux_step(steps[build], workspace)
+            verify = [call for call in built if call[0] == "bash lutools/platform/linux/verify-headless.sh"]
+            self.assertEqual(len(verify), 1, built)
+            _, build_dir, archives, _ = verify[0]
+            exported = dict(line.split("=", 1) for line in Path(workspace, "env").read_text().splitlines())
+            self.assertEqual(exported.get("RAWLAB_LINUX_BUILD_DIR"), build_dir)
+            self.assertTrue(build_dir.startswith(workspace + "/"), build_dir)
+            driven = self._run_linux_step(steps[mcp], workspace, exported)
+            runs = [call for call in driven if call[0].startswith("uv run --project tools/mcp --frozen python -m unittest")]
+            self.assertEqual(len(runs), 1, driven)
+            self.assertEqual(runs[0][3], f"{build_dir}/core/bin/sony2fuji", "RAWLAB_MCP_CLI is the CLI the build made")
+        script = (ROOT / "lutools/platform/linux/verify-headless.sh").read_text(encoding="utf-8")
+        self.assertIn('BUILD_DIR="${RAWLAB_LINUX_BUILD_DIR:-', script)
+        self.assertIn('CLI="$BUILD_DIR/core/bin/sony2fuji"', script)
+
+        prep = names.index("Prepare X3F Rust renderer toolchain")
+        self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])
+        self.assertLess(prep, build)
+        restores = {step.get("id"): i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/cache/restore@")}
+        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+        self.assertTrue({"assets-cache", "cargo-cache", "source-archives-cache"}.issubset(restores), restores)
+        self.assertLess(prep, restores["cargo-cache"], "restore after the Rust toolchain owns CARGO_HOME")
+        source_path = steps[restores["source-archives-cache"]]["with"]["path"].strip()
+        self.assertEqual(archives, f"{workspace}/{source_path}", "the build reads the archives the cache restored")
+        self.assertEqual(steps[restores["assets-cache"]]["with"]["path"].strip(), ".cache/shared/assets")
+        fork = {"_success": True, "github": {"repository": "dancancer/RawLab", "event_name": "pull_request",
+                                             "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}}}}
+        internal = {**fork, "github": {**fork["github"], "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}}}}
+        push = {**fork, "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}}}
+        for cache_id, restore in restores.items():
+            with self.subTest(cache=cache_id):
+                self.assertLess(restore, build, "restore before the build downloads anything")
+                self.assertEqual(steps[restore].get("continue-on-error"), "true")
+                self.assertNotIn("if", steps[restore])
+                matching = [step for step in saves if step["with"]["key"] == steps[restore]["with"]["key"]]
+                self.assertEqual(len(matching), 1)
+                save = matching[0]
+                self.assertEqual(save["with"]["path"], steps[restore]["with"]["path"])
+                self.assertGreater(steps.index(save), mcp)
+                expr = _strip_expr(save["if"])
+                outcome = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "false"}}}}
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**fork, **outcome})), "fork pull requests never save")
+                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**internal, **outcome})))
+                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**push, **outcome})))
+                hit = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "true"}}}}
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**push, **hit})))
+        self.assertEqual(len(saves), len(restores))
+
+        def linux_job_runs(event_name, event, changed=()):
+            platforms = select(event_name, event, "s", lambda base: list(changed), lambda kind: "base")[0]
+            outputs = {platform: "true" if platform in platforms else "false" for platform in PLATFORMS}
+            return _gha_truthy(_eval_gha_expr(_strip_expr(job["if"]), {"needs": {"changes": {"outputs": outputs}}}))
+
+        pull = {"pull_request": {"base": {"ref": "development"}, "head": {"ref": "feature/x"}, "draft": False}}
+        for changed, expected in ((["lutools/src/pipeline/sdr/pipeline.cpp"], True),
+                                  (["tools/mcp/src/rawlab_mcp/server.py"], True),
+                                  (["scripts/ci/affected_platforms.py", "scripts/ci/test_workflow.py"], False),
+                                  ([".github/workflows/ci.yml"], False), (["RawLabMac/build.sh"], False),
+                                  (["docs/process/ci.md"], False)):
+            for event_name, event in (("pull_request", pull), ("push", {})):
+                with self.subTest(gate=event_name, changed=changed):
+                    self.assertEqual(linux_job_runs(event_name, event, changed), expected)
+        release = {"pull_request": {"base": {"ref": "main"}, "head": {"ref": "release/1.0.0"}, "draft": False}}
+        self.assertTrue(linux_job_runs("pull_request", release), "release and hotfix full gates always run it")
+        for platform in ("linux", "all"):
+            for checks in ("models", "build", "native", "full"):
+                with self.subTest(manual=platform, checks=checks):
+                    self.assertTrue(linux_job_runs("workflow_dispatch", {"inputs": {"platform": platform, "checks": checks}}))
+        self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "contracts"}}))
+        self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "macos", "checks": "native"}}))
+        self.assertIn("linux", self.workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"])
 
     def test_workflow_and_job_env_do_not_reference_invalid_contexts(self):
         workflow_files = sorted(

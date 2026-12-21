@@ -108,7 +108,7 @@ struct Binding {
 };
 
 sony2fuji::ErrorCode initContext(GlesContext& context) {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
     context.display = sony2fuji::openGlesOffscreenDisplay();
     if (context.display == EGL_NO_DISPLAY) {
         return sony2fuji::ErrorCode::Unsupported;

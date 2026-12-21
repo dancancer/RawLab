@@ -21,14 +21,13 @@ if _CI_DIR not in sys.path:
 from high_risk_paths import D3D11_SHADER_DIRECTORIES  # noqa: E402
 
 
-PLATFORMS = ("macos", "windows", "android", "ios")
+PLATFORMS = ("macos", "windows", "android", "ios", "linux")
 CHECK_GROUPS = ("contracts", "models", "build", "native", "full")
 DOC_PREFIXES = (
     "docs/",
     ".impeccable/",
     "experiments/",
     "tools/camera-transfer/",
-    "tools/mcp/",
     ".github/ISSUE_TEMPLATE/",
 )
 DOC_FILES = {
@@ -40,6 +39,7 @@ DOC_FILES = {
     ".dsh-kanban.json",
     ".github/PULL_REQUEST_TEMPLATE.md",
     "pyproject.toml",
+    "tools/mcp/README.md",
 }
 DOC_NAMES = {"AGENTS.md", "CLAUDE.md"}
 PACKAGED_DOCS = {"docs/reference/licensing.md", "lutools/third_party/nikon_he/README.md"}
@@ -47,8 +47,10 @@ IOS_PACKAGED_DOCS = {"lutools/platform/ios/ThirdPartyNotices.md"}
 SHARED_MAC_PREFIXES = ("RawLabMac/Resources/",)
 MAC_AND_IOS_FILES = {"RawLabMac/tests/DCPTestFixtures.swift", "RawLabMac/tests/ax-gate.sh", "Package.swift"}
 APPLE_SHARED_PREFIXES = ("tests/RawLabKitTests/",)
+# tools/mcp's own tests run in the contracts job; only the Linux job drives them with a real CLI.
 CLIENT_DIRECTORIES = {"RawLab/": "ios", "RawLabMac/": "macos",
-                      "RawLabWindows/": "windows", "RawLabAndroid/": "android"}
+                      "RawLabWindows/": "windows", "RawLabAndroid/": "android",
+                      "RawLabLinux/": "linux", "tools/mcp/": "linux"}
 CLIENT_FILES = {"global.json": "windows"}
 SHARED_PREFIXES = ("lutools/", "Shared/", "scripts/", "tests/", ".github/workflows/")
 SHARED_FILES = {".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION", "LICENSE-RAWLAB-ANALOG-EXCEPTION", ".github/actionlint.yaml"}
@@ -64,6 +66,10 @@ CORE_INPUT_FILES = {
 }
 CORE_INPUT_PREFIXES = ("Shared/BundledLooks/",)
 CORE_EXCLUDED_PREFIXES = ("lutools/platform/ios/",)
+# Besides lutools code, what verify-headless.sh (CTest, CPU vs GLES compare) and the CLI-driven tools/mcp tests read.
+LINUX_INPUT_FILES = {"Shared/assets-manifest.json", "Shared/ai-models/catalog.json", "scripts/assets/prepare.py",
+                     "scripts/ci/test_abi_layout.py", "scripts/ci/prepare-rust.sh"}
+LINUX_INPUT_PREFIXES = ("RawLabLinux/", "tools/mcp/", "Shared/BundledLooks/", "Shared/fixtures/", "Shared/specs/")
 D3D11_BUILD_INPUT_PREFIXES = (
     "RawLabWindows/tests/native/d3d11/",
     "lutools/src/base/",
@@ -171,6 +177,15 @@ def is_core_path(path):
     return path in CORE_INPUT_FILES or path.startswith(CORE_INPUT_PREFIXES)
 
 
+def is_linux_input(path):
+    """Whether a changed path can change the result of the Linux headless core job."""
+    if "linux" not in platforms_for(path):
+        return False
+    if path.startswith("lutools/"):
+        return is_core_path(path)
+    return path in LINUX_INPUT_FILES or path.startswith(LINUX_INPUT_PREFIXES)
+
+
 def is_d3d11_build_input(path):
     """Whether a changed path is compiled into the standalone D3D11 test project."""
     if path.rsplit("/", 1)[-1] in DOC_NAMES or (path.startswith("lutools/") and _is_lutools_doc(path)):
@@ -255,9 +270,13 @@ def wants_core_ctest(config, platforms, draft, paths):
 
 
 def affected(paths):
+    """The platforms a diff selects. Linux has no fast model suite: every Linux run builds the core cold and runs all
+    of CTest, so a diff selects it only when a Linux input changed. Manual runs and release gates select it as usual."""
     selected = set()
     for path in paths:
         selected |= platforms_for(path)
+    if not any(is_linux_input(path) for path in paths):
+        selected.discard("linux")
     return selected
 
 
@@ -944,7 +963,7 @@ def main():
     if args.mode == "classify":
         paths = args.paths or [line.strip() for line in sys.stdin if line.strip()]
         for path in paths:
-            print(f"{','.join(sorted(platforms_for(path))) or '-'}\t{path}")
+            print(f"{','.join(sorted(affected([path]))) or '-'}\t{path}")
         print(f"selected: {','.join(p for p in PLATFORMS if p in affected(paths)) or 'none'}")
         return 0
     if args.mode == "verify":
