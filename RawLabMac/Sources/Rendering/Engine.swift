@@ -402,6 +402,7 @@ final class RenderEngine {
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: clampedEdge, output: nil,
             interactive: false, exportLongEdge: nil, viewportPreview: true)
         var options = plan.options
+        options.preview_long_edge = 0
         var roi = sony2fuji_viewport_roi()
         roi.struct_size = UInt32(MemoryLayout<sony2fuji_viewport_roi>.size)
         roi.enabled = 1

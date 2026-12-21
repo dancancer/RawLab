@@ -59,7 +59,7 @@ extension EditorModel {
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
-        clearDetailTiles(evictCache: true)
+        clearDetailTiles(evictCache: true, releaseEngine: true)
         clearFocusPointCache()
         clearScopesCache()
         clearExportSizeEstimate()

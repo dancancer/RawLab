@@ -145,6 +145,7 @@ struct MacAgentTests {
         try await testOfflineDarkroomReplayFixture()
         try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
+        try await testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard()
         print("ALL MAC AGENT TESTS PASSED")
     }
 
@@ -1243,5 +1244,337 @@ struct MacAgentTests {
         )
         check(abs(wbSettings.temperature - 9750.0) < 1e-3,
               "applying sanitized +4418K delta with disambiguateDiffTargets=false warms 5332K -> 9750K (not 4418K)")
+    }
+
+    private static func makeLargeGridFixturePNG(at url: URL, width: Int = 2400, height: Int = 1600) throws {
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let off = (y * width + x) * 4
+                let cellX = (x / 128) & 1
+                let cellY = (y / 128) & 1
+                let bright: UInt8 = (cellX ^ cellY) == 0 ? 196 : 84
+                pixels[off] = UInt8((x * 255) / max(1, width - 1))
+                pixels[off + 1] = UInt8((y * 255) / max(1, height - 1))
+                pixels[off + 2] = bright
+                pixels[off + 3] = 255
+            }
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        let img = CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )!
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw RenderError.failed("PNG destination failed")
+        }
+        CGImageDestinationAddImage(dest, img, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw RenderError.failed("PNG finalize failed")
+        }
+    }
+
+    @MainActor
+    static func testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard() async throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rawlab-mac-agent-tiles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let photo = scratch.appendingPathComponent("grid-2400x1600.png")
+        try makeLargeGridFixturePNG(at: photo, width: 2400, height: 1600)
+
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.updatePreviewLongEdge(800)
+        model.open(photo)
+        let openedLargeGrid = await waitUntil(20.0) { !model.busy && model.result?.nativeWidth == 2400 && model.result?.nativeHeight == 1600 }
+        check(openedLargeGrid, "large grid fixture opens with 2400x1600 native dimensions")
+
+        let rightHalfRequest = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.35, y: 0.20, width: 0.45, height: 0.45),
+            overscanRect: CGRect(x: 0.25, y: 0.15, width: 0.65, height: 0.65),
+            zoomScale: 1.0,
+            baseScale: 800.0 / 2400.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        model.fullResolution = true
+        model.updateDetailRequest(rightHalfRequest)
+        let initialTilesLoaded = await waitUntil(20.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty && model.detailTileCacheCount > 0 }
+        check(initialTilesLoaded, "initial 1:1 inspection populates uncropped detail tiles")
+        let initialEditRev = model.editRevision
+        check(
+            model.detailTiles.allSatisfy {
+                abs($0.fullNativeSize.width - 2400) <= 1 &&
+                abs($0.fullNativeSize.height - 1600) <= 1 &&
+                $0.renderID == initialEditRev
+            },
+            "initial detail tiles match 2400x1600 native geometry and initial editRevision"
+        )
+
+        // Scenario A: Darkroom Assistant zero-write preview override with vertical crop (~2400x1280) and active film LUT.
+        var previewSettings = model.settings
+        previewSettings.exposure = 0.5
+        var croppedPreviewGeo = previewSettings.geometrySettings
+        croppedPreviewGeo.cropHeight = 0.80
+        previewSettings.setGeometrySettings(croppedPreviewGeo)
+        let previewFilm = model.films.first
+        let previewFilmID = previewFilm?.id ?? model.selectedFilmID
+        let currentScopes = try await model.computeCurrentAgentScopes()
+        let proposal = DarkroomAssistantProposal(
+            prompt: "Crop and brighten",
+            proposedChanges: ["light.exposure": .number(0.5), "geometry.crop.height": .number(-20.0)],
+            targetSettings: previewSettings,
+            targetFilmID: previewFilmID,
+            steps: [],
+            finalScopes: currentScopes,
+            convergenceTriggered: false,
+            jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0.5, shadowsDeltaUI: 0),
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil
+        )
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
+            "activating zero-write preview override immediately evicts stale detail tiles"
+        )
+        // Panning before the cropped base preview finishes must not render mismatched tiles.
+        model.updateDetailRequest(rightHalfRequest)
+        check(
+            model.detailTiles.isEmpty,
+            "detail tile request waits until cropped preview result matches active tileRenderID"
+        )
+        let previewCroppedLoaded = await waitUntil(20.0) {
+            !model.busy &&
+            !model.detailLoading &&
+            abs((model.result?.nativeHeight ?? 0) - 1280) <= 2 &&
+            !model.detailTiles.isEmpty
+        }
+        check(
+            previewCroppedLoaded,
+            "zero-write preview override renders cropped ~2400x1280 base preview and detail tiles"
+        )
+        let overrideRev = model.agentController.previewOverrideRevision
+        let expectedPreviewNativeH = CGFloat(model.result?.nativeHeight ?? 0)
+        check(
+            model.detailTiles.allSatisfy {
+                abs($0.fullNativeSize.width - 2400) <= 1 &&
+                abs($0.fullNativeSize.height - expectedPreviewNativeH) <= 1 &&
+                $0.renderID == overrideRev &&
+                PhotoCanvas.detailTileMatchesFrame($0, frame: model.result!)
+            },
+            "zero-write preview detail tiles use preview override crop geometry and override revision"
+        )
+        let refEngine = try RenderEngine()
+        let previewSampleTile = model.detailTiles[0]
+        let expectedPreviewTile = try refEngine.renderViewportTile(
+            photo,
+            settings: previewSettings,
+            lut: previewFilm?.url,
+            normalizedRect: previewSampleTile.normalizedRect,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        let previewTileBytes = previewSampleTile.cgImage!.dataProvider!.data! as Data
+        let expectedPreviewTileBytes = expectedPreviewTile.image.dataProvider!.data! as Data
+        check(
+            previewTileBytes == expectedPreviewTileBytes,
+            "zero-write preview detail tile pixels match preview override settings and activeAgentPreviewFilmID LUT"
+        )
+
+        // Stopping active takeover while zero-write preview is active must clear preview, re-render baseline, and unblock tiles.
+        model.agentController.beginOrContinueTakeover(sessionID: "stop-preview-sess", sourceKind: .agentAssistant, label: "Preview")
+        model.agentController.stopActiveTakeover()
+        check(!model.agentController.isAssistantPreviewActive, "stopActiveTakeover clears active preview override")
+        let restoredAfterStop = await waitUntil(20.0) {
+            !model.busy &&
+            !model.detailLoading &&
+            model.result?.nativeHeight == 1600 &&
+            !model.detailTiles.isEmpty
+        }
+        check(restoredAfterStop, "stopActiveTakeover re-renders committed 2400x1600 baseline and restores detail tiles")
+        check(
+            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialEditRev },
+            "restored uncropped tiles after stopActiveTakeover match 2400x1600 geometry"
+        )
+
+        // Toggle preview ON then OFF explicitly as well.
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        let toggledOnAgain = await waitUntil(20.0) {
+            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1280) <= 2 && !model.detailTiles.isEmpty
+        }
+        check(toggledOnAgain, "re-enabling zero-write preview renders cropped detail tiles")
+        model.toggleAssistantZeroWritePreview(proposal, enabled: false)
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
+            "disabling zero-write preview override immediately evicts preview detail tiles"
+        )
+        let restoredUncroppedLoaded = await waitUntil(20.0) {
+            !model.busy &&
+            !model.detailLoading &&
+            model.result?.nativeHeight == 1600 &&
+            !model.detailTiles.isEmpty
+        }
+        check(restoredUncroppedLoaded, "disabling zero-write preview restores uncropped 2400x1600 detail tiles")
+        check(
+            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialEditRev },
+            "restored uncropped tiles match 2400x1600 geometry"
+        )
+
+        // Scenario B: applyAgentMutation applies cropHeight=0.86 (~2400x1376) while uncropped tiles are cached.
+        let agentApplied = try model.applyAgentMutation(
+            sessionID: "tile-repro-session",
+            changes: ["light.exposure": 0.4, "geometry.crop.height": 86.0],
+            mode: "absolute",
+            units: "ui",
+            confirmLargeJump: false,
+            sourceKind: .agentMCP,
+            sourceNote: "Crop to 86% height"
+        )
+        model.agentController.showRecentEditBanner(
+            baselineSnapshot: agentApplied.baselineSnapshot,
+            photoPath: agentApplied.baselineSnapshot.photoKey,
+            sourceKind: .agentMCP,
+            summary: "Crop to 86% height"
+        )
+        let postAgentEditRev = model.editRevision
+        check(postAgentEditRev != initialEditRev, "applyAgentMutation bumps editRevision")
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
+            "applyAgentMutation immediately clears and evicts stale detail tiles"
+        )
+        let postAgentLoaded = await waitUntil(20.0) {
+            !model.busy &&
+            !model.detailLoading &&
+            model.result?.nativeWidth == 2400 &&
+            abs((model.result?.nativeHeight ?? 0) - 1376) <= 2 &&
+            !model.detailTiles.isEmpty
+        }
+        check(postAgentLoaded, "post-agent cropped preview and detail tiles finish at ~2400x1376")
+        let expectedPostAgentNativeH = CGFloat(model.result?.nativeHeight ?? 0)
+        let widePanRequest = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.05, y: 0.10, width: 0.85, height: 0.70),
+            overscanRect: CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0),
+            zoomScale: 1.0,
+            baseScale: 800.0 / 2400.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        model.updateDetailRequest(widePanRequest)
+        let multiTileLoaded = await waitUntil(20.0) { !model.detailLoading && model.detailTiles.count >= 4 }
+        check(multiTileLoaded, "panning across tile boundaries after agent crop loads multi-tile grid")
+        check(
+            model.detailTiles.allSatisfy {
+                abs($0.fullNativeSize.width - 2400) <= 1 &&
+                abs($0.fullNativeSize.height - expectedPostAgentNativeH) <= 1 &&
+                $0.renderID == postAgentEditRev &&
+                PhotoCanvas.detailTileMatchesFrame($0, frame: model.result!)
+            },
+            "every detail tile across boundaries matches post-agent crop and revision"
+        )
+
+        // Scenario C: cancelAdjustmentInteraction bumps editRevision and clears stale detail tiles.
+        model.setInteracting(true)
+        model.settings.exposure += 0.35
+        let midInteractRev = model.editRevision
+        check(midInteractRev != postAgentEditRev, "interactive edit advances editRevision")
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
+            "interactive edit clears and evicts detail tiles so stale overlays do not linger"
+        )
+        model.cancelAdjustmentInteraction()
+        let postCancelRev = model.editRevision
+        check(
+            postCancelRev != midInteractRev && postCancelRev != postAgentEditRev,
+            "cancelAdjustmentInteraction bumps editRevision"
+        )
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
+            "cancelAdjustmentInteraction clears and evicts detail tiles"
+        )
+        let postCancelLoaded = await waitUntil(20.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
+        check(postCancelLoaded, "cancelling interaction re-renders detail tiles for restored adjustments")
+        check(
+            model.detailTiles.allSatisfy { $0.renderID == postCancelRev },
+            "post-cancel detail tiles carry the post-cancel editRevision"
+        )
+
+        // Scenario D: PhotoCanvas native-dimension alignment guard & comparison-pane tile gating.
+        let goodTile = model.detailTiles[0]
+        check(
+            PhotoCanvas.detailTileMatchesFrame(goodTile, frame: model.result!),
+            "PhotoCanvas accepts detail tiles matching frame native dimensions"
+        )
+        let mismatchedTile = PhotoDetailOverlay(
+            cgImage: goodTile.cgImage,
+            beforeCGImage: nil,
+            hdr: nil,
+            beforeHDR: nil,
+            normalizedRect: goodTile.normalizedRect,
+            pixelSize: goodTile.pixelSize,
+            fullNativeSize: CGSize(width: 2400, height: 1600),
+            renderID: goodTile.renderID,
+            tileKey: goodTile.tileKey
+        )
+        check(
+            !PhotoCanvas.detailTileMatchesFrame(mismatchedTile, frame: model.result!),
+            "PhotoCanvas rejects detail tiles whose fullNativeSize disagrees with frame native dimensions"
+        )
+        check(
+            EditorView.shouldShowResultDetailTiles(geometryDraftActive: false, isResultFrame: true, holdingBefore: false),
+            "result pane shows detail tiles when not holding before or editing geometry"
+        )
+        check(
+            !EditorView.shouldShowResultDetailTiles(geometryDraftActive: false, isResultFrame: false, holdingBefore: false),
+            "side-by-side before pane suppresses after-edit detail tiles"
+        )
+        check(
+            !EditorView.shouldShowResultDetailTiles(geometryDraftActive: false, isResultFrame: true, holdingBefore: true),
+            "holding before suppresses after-edit detail tiles"
+        )
+        check(
+            !EditorView.shouldShowResultDetailTiles(geometryDraftActive: true, isResultFrame: true, holdingBefore: false),
+            "geometry draft suppresses detail tiles"
+        )
+
+        // Scenario E: restoreBeforeAgentEdit while a zero-write preview override is active clears override,
+        // restores baseline 2400x1600 geometry, and reloads detail tiles without deadlocking publishedResultTileRenderID.
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        let overrideBeforeRestoreLoaded = await waitUntil(20.0) {
+            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1280) <= 2 && !model.detailTiles.isEmpty
+        }
+        check(overrideBeforeRestoreLoaded, "preview override active prior to restoreBeforeAgentEdit")
+        check(model.restoreBeforeAgentEdit(), "restoreBeforeAgentEdit succeeds while preview override is active")
+        check(!model.agentController.isAssistantPreviewActive, "restoreBeforeAgentEdit clears preview override")
+        let baselineRestoredLoaded = await waitUntil(20.0) {
+            !model.busy && !model.detailLoading && model.result?.nativeHeight == 1600 && !model.detailTiles.isEmpty
+        }
+        check(baselineRestoredLoaded, "restoreBeforeAgentEdit restores 2400x1600 baseline and reloads detail tiles")
+        check(
+            model.detailTiles.allSatisfy {
+                abs($0.fullNativeSize.height - 1600) <= 1 &&
+                $0.renderID == model.editRevision &&
+                PhotoCanvas.detailTileMatchesFrame($0, frame: model.result!)
+            },
+            "detail tiles after restoreBeforeAgentEdit match restored 2400x1600 baseline"
+        )
+        model.reclaimPreviewCaches()
+        check(
+            model.detailTiles.isEmpty && model.detailTileCacheCount == 0 && model.detailTileCacheBytes == 0,
+            "reclaimPreviewCaches clears detail tiles and evicts MacViewportTileEngine cache"
+        )
     }
 }

@@ -122,7 +122,8 @@ extension EditorModel {
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
-                          previewScope: scope, includeClipping: clippingOverlayEnabled)
+                          previewScope: scope, includeClipping: clippingOverlayEnabled,
+                          tileRenderID: detailTileRenderID)
     }
 
     func setClippingOverlayEnabled(_ enabled: Bool) {
@@ -307,13 +308,15 @@ extension EditorModel {
         }
         guard workerActive, scheduler.latest?.id == request.id, sameFile,
               request.value.source == file.map({ referenceSource($0) }) else { return }
-        let degradedLook = missingFilm || missingMasterRecipe
+        let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
         guard request.value.draftEpoch == geometryDraftEpoch,
               (!degradedLook || request.value.lut == nil) else { return }
         if request.value.pass == .interactive && request.value.edge != renderPreviewLongEdge { return }
         clearOpeningPreview()
         if !request.value.editingGeometry { pendingGeometryPresentation = nil }
         self.result = result
+        self.publishedResultTileRenderID = request.value.pass == .exact ? request.value.tileRenderID : nil
+        if request.value.pass == .interactive { clearDetailTiles() }
         if request.value.settings.geometrySettings.isIdentity {
             self.sourceNativeSize = CGSize(
                 width: CGFloat(result.nativeWidth ?? result.pixelWidth),
@@ -359,7 +362,7 @@ extension EditorModel {
                 }
                 break
             }
-            let degradedLook = missingFilm || missingMasterRecipe
+            let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
             guard sameFile, request.value.draftEpoch == geometryDraftEpoch,
                   (!degradedLook || request.value.lut == nil) else { break }
             if completion == .publishInteractive && request.value.edge != renderPreviewLongEdge { break }
@@ -387,6 +390,8 @@ extension EditorModel {
                 if !request.value.editingGeometry { pendingGeometryPresentation = nil }
                 self.neutral = neutral
                 self.result = result
+                self.publishedResultTileRenderID = completion == .publishExact ? request.value.tileRenderID : nil
+                if completion == .publishInteractive { clearDetailTiles() }
                 if let originalSourceSize {
                     self.sourceNativeSize = originalSourceSize
                 } else if request.value.settings.geometrySettings.isIdentity {
@@ -800,9 +805,13 @@ final class MacViewportTileEngine {
 }
 
 extension EditorModel {
-    func clearDetailTiles(evictCache: Bool = false) {
-        if evictCache {
-            viewportTileEngine.reset(forNewSource: false)
+    var detailTileRenderID: UUID {
+        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : editRevision
+    }
+
+    func clearDetailTiles(evictCache: Bool = false, releaseEngine: Bool = false) {
+        if evictCache || releaseEngine {
+            viewportTileEngine.reset(forNewSource: releaseEngine)
         }
         detailTiles = []
         detailLoading = false
@@ -821,9 +830,12 @@ extension EditorModel {
     }
 
     func scheduleDetailTilesIfNeeded(explicitRequest: PhotoDetailRequest? = nil) {
+        let preview = geometryPreviewSettings
+        let tileRenderID = detailTileRenderID
         guard let file,
               let result,
-              !settings.isHDREditing,
+              publishedResultTileRenderID == tileRenderID,
+              !preview.isHDREditing,
               geometryDraft == nil,
               !scheduler.interacting else {
             clearDetailTiles()
@@ -853,21 +865,25 @@ extension EditorModel {
             clearDetailTiles()
             return
         }
-        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let degradedLook = activeAgentPreviewSettings == nil && (missingFilm || missingMasterRecipe)
+        let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
+        let lut: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)
         let expectedFile = file.standardizedFileURL
         let expectedEditRev = editRevision
         let expectedDraftRev = geometryDraftRevision
         viewportTileEngine.request(
             file: file,
-            settings: settings,
+            settings: preview,
             lut: lut,
             nativeSize: CGSize(width: nativeW, height: nativeH),
             request: effectiveRequest,
-            renderID: editRevision
+            renderID: tileRenderID
         ) { [weak self] overlays, loading in
             guard let self else { return }
             guard self.file?.standardizedFileURL == expectedFile,
                   self.editRevision == expectedEditRev,
+                  self.detailTileRenderID == tileRenderID,
+                  self.publishedResultTileRenderID == tileRenderID,
                   self.geometryDraftRevision == expectedDraftRev,
                   (self.fullResolution || self.activeDetailRequest != nil) else {
                 return

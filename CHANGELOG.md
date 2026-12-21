@@ -3,6 +3,15 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.18.1]
+
+### Fixed
+
+- **macOS Zoomed Detail-Tile Misalignment After Agent Edits & Zero-Write Previews (`RawLabMac`)**:
+  - Fixed zoomed 1:1 detail-tile seams and geometry misalignment after external Agent (`apply_edits`) or Darkroom Assistant edits (especially crop/geometry changes) by advancing `editRevision` in `applyAgentMutation` and `cancelAdjustmentInteraction`, immediately clearing and evicting `ViewportTileCache` on `editRevision` and preview-override transitions, and updating `scheduleDetailTilesIfNeeded` to use `geometryPreviewSettings`, `activeAgentPreviewFilmID`, and a `publishedResultTileRenderID`-gated `detailTileRenderID`.
+  - Fixed `RenderEngine.renderViewportTile` passing `preview_long_edge = 1024` into raster `withInput`, which previously downsampled high-resolution JPEG/PNG/TIFF/HEIC inputs before ROI tiling (`options.preview_long_edge = 0`).
+  - Added a defensive `PhotoCanvas.detailTileMatchesFrame` native-dimension guard and restricted `EditorView` detail-tile overlays/requests to the active result pane so after-edit detail tiles never bleed onto side-by-side "Before" or hold-`\` views. Anchored with revert-to-red multi-tile regression tests in `RawLabMac/tests/agent/MacAgentTests.swift`.
+
 ## [0.18.0]
 
 ### Added

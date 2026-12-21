@@ -310,6 +310,7 @@ extension EditorModel {
                     }
                     else if !self.selectedFilmID.isEmpty && !self.films.contains(where: { $0.id == self.selectedFilmID }) {
                         if let file = self.file { self.invalidateEditedThumbnail(for: file) }
+                        self.clearDetailTiles(evictCache: true)
                         self.schedule()
                     }
                     self.lookImportReport = change.report

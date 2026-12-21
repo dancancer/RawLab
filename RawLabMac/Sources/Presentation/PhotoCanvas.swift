@@ -110,7 +110,7 @@ struct PhotoCanvas: View {
                     .overlay {
                         if !detailTiles.isEmpty && frame.hdr == nil && inspectionOverlay == .none && sharpenMaskOverlay == nil {
                             ForEach(Array(detailTiles.enumerated()), id: \.offset) { _, tile in
-                                if let cg = tile.cgImage {
+                                if Self.detailTileMatchesFrame(tile, frame: frame), let cg = tile.cgImage {
                                     Image(decorative: cg, scale: 1)
                                         .resizable()
                                         .interpolation(viewport.pixelMode ? .none : .high)
@@ -376,6 +376,17 @@ struct PhotoCanvas: View {
                 .onChange(of: actualToFitRatio, initial: true) { _, ratio in onActualToFitRatioChange?(ratio) }
                 .onChange(of: detailRequest, initial: true) { _, req in onDetailRequest?(req) }
         }
+    }
+
+    static func detailTileMatchesFrame(_ tile: PhotoDetailOverlay, frame: RenderedImage) -> Bool {
+        let expectedWidth = CGFloat(frame.nativeWidth ?? frame.pixelWidth)
+        let expectedHeight = CGFloat(frame.nativeHeight ?? frame.pixelHeight)
+        guard expectedWidth > 0, expectedHeight > 0,
+              tile.fullNativeSize.width > 0, tile.fullNativeSize.height > 0 else {
+            return false
+        }
+        return abs(tile.fullNativeSize.width - expectedWidth) <= 1.0 &&
+               abs(tile.fullNativeSize.height - expectedHeight) <= 1.0
     }
 
     private func computeDetailRequest(
