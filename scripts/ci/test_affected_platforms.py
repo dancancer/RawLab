@@ -294,6 +294,7 @@ class WindowsSchedulingTests(unittest.TestCase):
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 self.assertIn("windows_runner", values)
                 self.assertEqual(json.loads(values["windows_runner"]), want)
+                self.assertEqual(json.loads(values["linux_runner"]), "ubuntu-24.04")
                 self.assertEqual(values["mode"], "manual" if event_name == "workflow_dispatch" else "automatic")
                 config = selection.configuration(event_name, event)
                 self.assertEqual(values["checks"], config["checks"])
@@ -1172,6 +1173,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
     RUN = "43556316863"
     APPLE = f"rawlab-apple-{RUN}"
     WINDOWS = f"rawlab-windows-{RUN}"
+    LINUX = f"rawlab-linux-{RUN}"
     CHANGED = ["lutools/src/pipeline/sdr/pipeline.cpp"]
 
     def outputs(self, event_name, event, variable=None, run_id=RUN, repository=OWN, changed=None,
@@ -1230,7 +1232,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
 
     def assert_hosted(self, values):
         rows, windows, ios = self.labels(values)
-        self.assertEqual((windows, ios), ("windows-2022", "xcode-27"))
+        self.assertEqual((windows, ios, json.loads(values["linux_runner"])), ("windows-2022", "xcode-27", "ubuntu-24.04"))
         self.assertTrue(all(not runner.startswith("rawlab-") for runner in rows), rows)
 
     def cases(self):
@@ -1249,8 +1251,8 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         for event_name, event in self.cases():
             baseline = self.outputs(event_name, event)
             self.assert_hosted(baseline)
-            for variable in ("", " ", ",", "nope", "linux", "APPLES", "self-hosted", "rawlab-apple",
-                             "apple-full", "windows-full,apple-full", "full"):
+            for variable in ("", " ", ",", "nope", "linuxes", "linux-full", "rawlab-linux", "APPLES", "self-hosted",
+                             "rawlab-apple", "apple-full", "windows-full,apple-full", "full"):
                 with self.subTest(event=event_name, payload=event, variable=variable):
                     self.assertEqual(self.outputs(event_name, event, variable=variable), baseline)
 
@@ -1351,17 +1353,19 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                     self.assertIn(error, selection.verify(broken, "pull_request", run_id=self.RUN))
 
     EVERYTHING = "apple,windows,apple-full,windows-full"
+    ALL_POOLS = EVERYTHING + ",linux"
 
     def group_table(self):
         release = self.same_repo_pull(base="main", head="release/0.18.0")
-        phase1 = {"macos", "ios", "windows"}
+        models = {"macos", "ios", "windows", "linux"}
         return [
-            ("push", "push", self.push(), "automatic", "models", phase1),
-            ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", phase1),
-            ("release pull request", "pull_request", release, "automatic", "full", {"macos"}),
-            ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full", {"macos"}),
+            ("push", "push", self.push(), "automatic", "models", models),
+            ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", models),
+            ("release pull request", "pull_request", release, "automatic", "full", {"macos", "linux"}),
+            ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full",
+             {"macos", "linux"}),
             *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
-               "manual", checks, set()) for checks in selection.CHECK_GROUPS],
+               "manual", checks, set() if checks == "contracts" else {"linux"}) for checks in selection.CHECK_GROUPS],
         ]
 
     def test_the_group_table_decides_which_runs_route_locally(self):
@@ -1375,13 +1379,15 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                     self.assertEqual(selection.may_route_locally(mode, checks), (mode, checks) in routable)
         for case, event_name, event, mode, checks, jobs in table:
             with self.subTest(case=case):
-                values = self.outputs(event_name, event, variable=self.EVERYTHING)
+                values = self.outputs(event_name, event, variable=self.ALL_POOLS)
                 self.assertEqual((values["mode"], values["checks"]), (mode, checks))
                 if jobs:
                     rows, windows, ios = self.labels(values)
                     arm = [runner for row, runner in zip(json.loads(values["macos_matrix"]), rows) if row["arch"] == "arm64"]
                     moved = {job for job, local in (("macos", set(arm) == {self.APPLE}), ("ios", ios == self.APPLE),
-                                                    ("windows", windows == self.WINDOWS)) if local}
+                                                    ("windows", windows == self.WINDOWS),
+                                                    ("linux", json.loads(values["linux_runner"]) == self.LINUX))
+                             if local}
                     self.assertEqual(moved, jobs)
                     self.assertTrue(all(row["runner"] == "macos-26-intel" for row in json.loads(values["macos_matrix"])
                                         if row["arch"] == "x86_64"))
@@ -1401,19 +1407,21 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                 ("pull_request", pull(base="main", head="release/0.18.0")),
                 ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0", draft=True)),
                 ("push", self.push("contributor/RawLab")),
-                ("push", {})):
+                ("push", {}),
+                ("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "full"},
+                                       "repository": {"full_name": "contributor/RawLab"}})):
             with self.subTest(event=event_name, payload=event):
-                self.assert_hosted(self.outputs(event_name, event, variable=self.EVERYTHING))
+                self.assert_hosted(self.outputs(event_name, event, variable=self.ALL_POOLS))
 
     def test_a_fork_cannot_pass_as_this_repository_by_case_or_prefix(self):
         for head in ("dancancer/RawLab-fork", "dancancer/RawLa", "contributor/dancancer/RawLab", ""):
             event = self.same_repo_pull()
             event["pull_request"]["head"]["repo"] = {"full_name": head}
             with self.subTest(head=head):
-                self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows"))
+                self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows,linux"))
         event = self.same_repo_pull()
         event["pull_request"]["head"]["repo"] = None
-        self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows"))
+        self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows,linux"))
 
     def test_untrusted_event_names_never_route_locally(self):
         config = {"mode": "automatic", "checks": "models"}
@@ -1441,8 +1449,8 @@ class LocalRunnerRoutingTests(unittest.TestCase):
 
     def test_intel_rows_never_route_locally(self):
         for checks in selection.CHECK_GROUPS:
-            rows, _, _ = selection.route_locally({"apple", "windows"}, self.RUN, selection.macos_matrix(checks),
-                                                 "windows-2022", "xcode-27", {"macos", "ios", "windows"})
+            rows, _ = selection.route_locally({"apple", "windows", "linux"}, self.RUN, selection.macos_matrix(checks),
+                                              selection.hosted_runners(), {"macos", "ios", "windows", "linux"})
             with self.subTest(checks=checks):
                 for row in rows:
                     if row["arch"] == "x86_64":
@@ -1451,7 +1459,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                         self.assertEqual(row["runner"], self.APPLE)
 
     def verify_needs(self, values, mode="automatic", checks="models"):
-        outputs = {key: values[key] for key in ("macos_matrix", "windows_runner", "ios_runner")}
+        outputs = {key: values[key] for key in ("macos_matrix", "windows_runner", "ios_runner", "linux_runner")}
         outputs.update({platform: "false" for platform in selection.PLATFORMS}, mode=mode, scope="affected",
                        checks=checks, contracts="true", models="true", build="false", native="false",
                        cold="false", core_ctest="false")
@@ -1465,15 +1473,100 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         self.assertEqual(selection.verify(self.verify_needs(routed), run_id=None), [])
         self.assertTrue(any("invalid local runner label" in e for e in selection.verify(self.verify_needs(routed), run_id="999")))
         manual = selection.verify(self.verify_needs(routed, mode="manual"), run_id=self.RUN)
-        self.assertTrue(any("outside the locally routable groups" in e for e in manual), manual)
+        self.assertIn("Windows routed to a local runner, but manual/models keeps it hosted", manual)
+        self.assertIn("iOS routed to a local runner, but manual/models keeps it hosted", manual)
+        contracts = selection.verify(self.verify_needs(routed, mode="manual", checks="contracts"), run_id=self.RUN)
+        self.assertTrue(any("outside the locally routable groups (manual/contracts)" in e for e in contracts), contracts)
         for field, bad in (("windows_runner", json.dumps(f"rawlab-apple-{self.RUN}")),
                            ("ios_runner", json.dumps(f"rawlab-windows-{self.RUN}")),
                            ("ios_runner", json.dumps("rawlab-apple")),
+                           ("ios_runner", json.dumps(f"rawlab-linux-{self.RUN}")),
+                           ("linux_runner", json.dumps(f"rawlab-apple-{self.RUN}")),
+                           ("linux_runner", json.dumps("rawlab-linux")),
                            ("macos_matrix", json.dumps([{"runner": self.APPLE, "arch": "x86_64", "jobs": "4"}]))):
             with self.subTest(field=field, bad=bad):
                 needs = self.verify_needs(routed)
                 needs["changes"]["outputs"][field] = bad
                 self.assertTrue(any("invalid local runner label" in e for e in selection.verify(needs, run_id=self.RUN)))
+
+    def passing_needs(self, values):
+        batch = values["mode"] == "automatic" and values["checks"] == "models" and values["windows"] == "true"
+        return {"changes": {"result": "success", "outputs": values},
+                "contracts": {"result": "success" if values["contracts"] == "true" else "skipped"},
+                "windows-batch-selection": {"result": "success" if batch else "skipped"},
+                **{platform: {"result": "success" if values[platform] == "true" else "skipped"}
+                   for platform in selection.PLATFORMS}}
+
+    def linux_groups(self):
+        return [("push", self.push()), ("pull_request", self.same_repo_pull()),
+                *[("pull_request", event) for _, event in self.full_gates()],
+                *[("workflow_dispatch", {"inputs": {"platform": platform, "checks": checks}})
+                  for platform in ("linux", "all") for checks in ("models", "build", "native", "full")]]
+
+    def test_every_trusted_linux_run_asks_for_the_linux_pool_with_its_word_alone(self):
+        for event_name, event in self.linux_groups():
+            hosted = self.outputs(event_name, event)
+            self.assertEqual(hosted["linux"], "true")
+            for variable in ("linux", " Linux ", "LINUX,windows-full,apple-full"):
+                with self.subTest(event=event_name, payload=event, variable=variable):
+                    values = self.outputs(event_name, event, variable=variable)
+                    self.assertEqual(json.loads(values["linux_runner"]), self.LINUX)
+                    self.assertEqual({**values, "linux_runner": hosted["linux_runner"]}, hosted,
+                                     "only the Linux label differs")
+                    self.assertEqual(selection.verify(self.passing_needs(values), event_name, run_id=self.RUN), [])
+        own_manual = self.outputs(
+            "workflow_dispatch",
+            {"inputs": {"platform": "linux", "checks": "full"}, "repository": {"full_name": self.OWN}},
+            variable="linux",
+        )
+        self.assertEqual(json.loads(own_manual["linux_runner"]), self.LINUX)
+
+    def test_manual_runs_move_only_the_linux_job(self):
+        for event_name, event in self.linux_groups():
+            if event_name != "workflow_dispatch":
+                continue
+            with self.subTest(payload=event):
+                values = self.outputs(event_name, event, variable=self.ALL_POOLS)
+                self.assertEqual(json.loads(values["linux_runner"]), self.LINUX)
+                rows, windows, ios = self.labels(values)
+                self.assertEqual((windows, ios), ("windows-2022", "xcode-27"))
+                self.assertTrue(all(not runner.startswith("rawlab-") for runner in rows), rows)
+                self.assertEqual(selection.verify(self.passing_needs(values), event_name, run_id=self.RUN), [])
+        contracts = self.outputs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "contracts"}},
+                                 variable=self.ALL_POOLS)
+        self.assertEqual(contracts["linux"], "false")
+        self.assert_hosted(contracts)
+
+    def test_linux_stays_hosted_without_its_own_word(self):
+        for event_name, event in self.linux_groups():
+            for variable in ("apple,windows,apple-full,windows-full", "linux-full", "linuxes", "rawlab-linux"):
+                with self.subTest(event=event_name, payload=event, variable=variable):
+                    values = self.outputs(event_name, event, variable=variable)
+                    self.assertEqual(json.loads(values["linux_runner"]), "ubuntu-24.04")
+
+    def test_verify_rejects_linux_labels_outside_the_rules(self):
+        values = self.outputs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "full"}}, variable="linux")
+        self.assertEqual(values["cold"], "true", "the manual cold gate routes locally too")
+        needs = self.passing_needs(values)
+        self.assertEqual(selection.verify(needs, "workflow_dispatch", run_id=self.RUN), [])
+        for field, bad, error in (
+                ("linux_runner", json.dumps(self.APPLE), f"Linux asks for an invalid local runner label: {self.APPLE}"),
+                ("linux_runner", json.dumps("rawlab-linux-999"),
+                 "Linux asks for an invalid local runner label: rawlab-linux-999"),
+                ("ios_runner", json.dumps(self.LINUX), f"iOS asks for an invalid local runner label: {self.LINUX}"),
+                ("windows_runner", json.dumps(self.WINDOWS),
+                 "Windows routed to a local runner, but manual/full keeps it hosted"),
+                ("ios_runner", json.dumps(self.APPLE), "iOS routed to a local runner, but manual/full keeps it hosted")):
+            with self.subTest(field=field, bad=bad):
+                broken = {**needs, "changes": {"result": "success", "outputs": {**values, field: bad}}}
+                self.assertIn(error, selection.verify(broken, "workflow_dispatch", run_id=self.RUN))
+        reused = self.outputs("push", self.push(), variable="linux", ref="refs/heads/development", tested_tree="77")
+        self.assertEqual(json.loads(reused["linux_runner"]), "ubuntu-24.04", "a reused push routes nothing")
+        broken = {"changes": {"result": "success", "outputs": {**reused, "linux_runner": json.dumps(self.LINUX)}},
+                  "contracts": {"result": "success"}, "windows-batch-selection": {"result": "skipped"},
+                  **{platform: {"result": "skipped"} for platform in selection.PLATFORMS}}
+        self.assertIn("Linux routed to a local runner outside the locally routable groups (reuse/models)",
+                      selection.verify(broken, "push", run_id=self.RUN))
 
     def test_verify_recognises_the_local_core_ctest_row(self):
         values = self.outputs("push", self.push(), variable="apple")
@@ -1814,10 +1907,12 @@ class TreeReuseEligibilityTests(unittest.TestCase):
                      "lutools/third_party/lensfun/db.xml", "lutools/third_party/libraw/version.txt",
                      "RawLabMac/scripts/build-dependencies.sh", "RawLabMac/build.sh", "RawLabWindows/build.ps1",
                      "RawLabAndroid/settings.gradle.kts", "RawLabAndroid/app/build.gradle.kts",
-                     "lutools/platform/ios/build-framework.sh"):
+                     "lutools/platform/ios/build-framework.sh",
+                     "lutools/platform/linux/verify-headless.sh"):
             with self.subTest(path=path):
                 self.assertTrue(selection.cache_key_input(path))
                 self.assertIn("exact cache key inputs changed", self.blocker(paths=("README.md", path)))
+        self.assertIn("lutools/platform/linux/verify-headless.sh", selection.CACHE_KEY_INPUTS)
         for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/editing/edit-model.sh",
                      "lutools/third_party/lensfun/data/db/x.xml", "lutools/cmake/README", "RawLabAndroid/app/src/main/A.kt",
                      "scripts/ci/test_workflow.py", ".github/workflows/ci-retry.yml", "Shared/assets-manifest.jsonx"):

@@ -1,6 +1,22 @@
 function(rawlab_add_portable_hdr_codecs)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/hdr_sources.py" --portable
+    if(NOT DEFINED CACHE{RAWLAB_HDR_SOURCE_CACHE} AND NOT DEFINED RAWLAB_HDR_SOURCE_CACHE)
+        set(RAWLAB_HDR_SOURCE_CACHE "$ENV{RAWLAB_HDR_SOURCE_CACHE}" CACHE PATH "Persistent hdr codec source cache root")
+        set(_RAWLAB_HDR_SOURCE_CACHE_FROM_EMPTY_ENV FALSE CACHE INTERNAL "")
+        if("${RAWLAB_HDR_SOURCE_CACHE}" STREQUAL "")
+            set(_RAWLAB_HDR_SOURCE_CACHE_FROM_EMPTY_ENV TRUE CACHE INTERNAL "")
+        endif()
+    elseif("${RAWLAB_HDR_SOURCE_CACHE}" STREQUAL ""
+            AND _RAWLAB_HDR_SOURCE_CACHE_FROM_EMPTY_ENV
+            AND NOT "$ENV{RAWLAB_HDR_SOURCE_CACHE}" STREQUAL "")
+        set(RAWLAB_HDR_SOURCE_CACHE "$ENV{RAWLAB_HDR_SOURCE_CACHE}" CACHE PATH "Persistent hdr codec source cache root" FORCE)
+        set(_RAWLAB_HDR_SOURCE_CACHE_FROM_EMPTY_ENV FALSE CACHE INTERNAL "")
+    endif()
+    set(hdr_sources_args --portable)
+    if(RAWLAB_HDR_SOURCE_CACHE)
+        list(APPEND hdr_sources_args --cache-root "${RAWLAB_HDR_SOURCE_CACHE}")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/hdr_sources.py" ${hdr_sources_args}
         RESULT_VARIABLE result OUTPUT_VARIABLE sources ERROR_VARIABLE error OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Portable HDR sources: ${error}")
