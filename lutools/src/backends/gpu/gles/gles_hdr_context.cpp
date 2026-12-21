@@ -9,10 +9,14 @@ EGLDisplay sharedDisplay() {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     if (display == EGL_NO_DISPLAY) {
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+        display = sony2fuji::openGlesOffscreenDisplay();
+#else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if (candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr)) {
             display = candidate;
         }
+#endif
     }
     return display;
 }
@@ -120,6 +124,16 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
         return false;
     }
 
+    EGLConfig config = nullptr;
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    if (!sony2fuji::createGlesOffscreenSurface(display, true, config, surface)) {
+        initError = "No GLES3 EGLConfig available";
+        retry.failed(now);
+        if (outErr) *outErr = initError;
+        return false;
+    }
+    const bool surfaceOk = true;
+#else
     const EGLint configAttrs[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
@@ -129,7 +143,6 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
         EGL_ALPHA_SIZE, 8,
         EGL_NONE
     };
-    EGLConfig config = nullptr;
     EGLint count = 0;
     if (!eglChooseConfig(display, configAttrs, &config, 1, &count) || count == 0) {
         initError = "No GLES3 EGLConfig available";
@@ -139,9 +152,11 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
     }
     const EGLint pbufferAttrs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     surface = eglCreatePbufferSurface(display, config, pbufferAttrs);
+    const bool surfaceOk = (surface != EGL_NO_SURFACE);
+#endif
     const EGLint ctxAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctxAttrs);
-    if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) {
+    if (!surfaceOk || context == EGL_NO_CONTEXT) {
         destroyAll();
         initError = "Failed to create EGL GLES3 context";
         retry.failed(now);

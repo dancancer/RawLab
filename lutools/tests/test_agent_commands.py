@@ -13,6 +13,9 @@ import unittest
 import sys
 import zlib
 
+_IS_DESKTOP_GUI_SYNC = sys.platform in ("darwin", "win32") or sys.platform.startswith("linux")
+_IS_POSIX_GUI_SYNC = sys.platform == "darwin" or sys.platform.startswith("linux")
+
 
 ERROR_CODES = {
     "invalid_argument", "invalid_recipe", "io_error", "processing_error",
@@ -111,15 +114,36 @@ class AgentCommands(unittest.TestCase):
         declared = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         proraw = "proraw" in declared["input_types"]
         gpu_disabled = False
-        cmake_cache = CLI.parent / "CMakeCache.txt"
-        if cmake_cache.is_file():
-            cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
-            if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
-                gpu_disabled = True
+        gles_enabled = False
+        for cmake_cache in (CLI.parent / "CMakeCache.txt", CLI.parent.parent / "CMakeCache.txt"):
+            if cmake_cache.is_file():
+                cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
+                if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
+                    gpu_disabled = True
+                def _cache_has_found(var_prefix: str) -> bool:
+                    for line in cache_text.splitlines():
+                        if line.startswith(var_prefix):
+                            val = line.split("=", 1)[1].strip()
+                            return bool(val) and not val.endswith("-NOTFOUND")
+                    return False
+
+                if "SONY2FUJI_ENABLE_GLES:BOOL=ON" in cache_text or all(
+                    _cache_has_found(prefix)
+                    for prefix in (
+                        "RAWLAB_EGL_INCLUDE_DIR:PATH=",
+                        "RAWLAB_GLES31_INCLUDE_DIR:PATH=",
+                        "RAWLAB_EGL_LIBRARY:FILEPATH=",
+                        "RAWLAB_GLES_LIBRARY:FILEPATH=",
+                    )
+                ):
+                    gles_enabled = True
+                break
         if not gpu_disabled and sys.platform == "darwin":
             expected_gpu_backend, expected_gpu_force = "metal", "supported"
         elif not gpu_disabled and sys.platform == "win32":
             expected_gpu_backend, expected_gpu_force = "d3d11", "supported"
+        elif not gpu_disabled and gles_enabled and sys.platform.startswith("linux"):
+            expected_gpu_backend, expected_gpu_force = "gles", "supported"
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
@@ -676,7 +700,7 @@ class AgentCommands(unittest.TestCase):
             encoding="utf-8",
         )
         sync_proc = self.run_cli("--sync-photo-edit", "--request", sync_req, "--json")
-        if sys.platform in ("darwin", "win32"):
+        if _IS_DESKTOP_GUI_SYNC:
             sync_env = self.envelope(sync_proc, "sync_photo_edit")
             self.assertEqual(sync_env["result"]["action"], "created")
             self.assertEqual(sync_env["result"]["filmID"], "builtin:classic_chrome")
@@ -779,7 +803,7 @@ class AgentCommands(unittest.TestCase):
             },
         }), encoding="utf-8")
         sync_proc = self.run_cli("--sync-photo-edit", "--request", sync_req, "--json")
-        if sys.platform not in ("darwin", "win32"):
+        if not _IS_DESKTOP_GUI_SYNC:
             self.assertEqual(sync_proc.returncode, 4)
             return
         sync_env = self.envelope(sync_proc, "sync_photo_edit")
@@ -787,7 +811,7 @@ class AgentCommands(unittest.TestCase):
         edits_file = data_dir / "Edits" / "edits.json"
         doc = json.loads(edits_file.read_text(encoding="utf-8"))
 
-        if sys.platform == "darwin":
+        if _IS_POSIX_GUI_SYNC:
             st = doc["records"][photo_key]["state"]["settings"]
             st["hdr"] = {"mode": "hdr"}
             st["aiDenoiseEnabled"] = True
@@ -820,7 +844,7 @@ class AgentCommands(unittest.TestCase):
         }), encoding="utf-8")
         self.envelope(self.run_cli("--sync-photo-edit", "--request", reset_req, "--json"), "sync_photo_edit")
         after = json.loads(edits_file.read_text(encoding="utf-8"))
-        if sys.platform == "darwin":
+        if _IS_POSIX_GUI_SYNC:
             st2 = after["records"][photo_key]["state"]["settings"]
             for k in ("atmosphere", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"):
                 self.assertNotIn(k, st2)
@@ -1105,7 +1129,7 @@ class AgentCommands(unittest.TestCase):
             hdr_bad_path.write_text(json.dumps(hdr_bad), encoding="utf-8")
             self.envelope(self.run_cli("--recipe", hdr_bad_path, "--print-recipe", "--json"), "validate_recipe", "invalid_recipe")
 
-        if sys.platform in ("darwin", "win32"):
+        if _IS_DESKTOP_GUI_SYNC:
             data_dir = self.root / "gui-v22"
             sync_req = self.root / "v22_sync.json"
             sync_req.write_text(json.dumps({
@@ -1118,7 +1142,7 @@ class AgentCommands(unittest.TestCase):
             photo_key = sync_env["result"]["photo_path"]
             edits_file = data_dir / "Edits" / "edits.json"
             doc = json.loads(edits_file.read_text(encoding="utf-8"))
-            if sys.platform == "darwin":
+            if _IS_POSIX_GUI_SYNC:
                 st = doc["records"][photo_key]["state"]["settings"]
                 self.assertEqual(st["schemaVersion"], 22)
                 self.assertEqual(len(st["localMasks"]["layers"]), 1)
@@ -1138,7 +1162,7 @@ class AgentCommands(unittest.TestCase):
             }), encoding="utf-8")
             self.envelope(self.run_cli("--sync-photo-edit", "--request", reset_req, "--json"), "sync_photo_edit")
             after = json.loads(edits_file.read_text(encoding="utf-8"))
-            if sys.platform == "darwin":
+            if _IS_POSIX_GUI_SYNC:
                 st2 = after["records"][photo_key]["state"]["settings"]
                 self.assertNotIn("localMasks", st2)
                 self.assertNotIn("spotHeal", st2)
@@ -1639,7 +1663,7 @@ class AgentCommands(unittest.TestCase):
         self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export", "invalid_argument")
 
     def test_sync_photo_edit_provenance_and_auto_snapshot_flags(self):
-        if sys.platform not in ("darwin", "win32"):
+        if not _IS_DESKTOP_GUI_SYNC:
             return
         data_dir = self.root / "prov-data"
         photo = self.root / "prov.dng"

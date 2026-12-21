@@ -1,7 +1,7 @@
 #include "analog_engine.h"
 #include "export_gate.h"
 
-#if defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+#if defined(RAWLAB_ANALOG_ENABLE_GLES)
 
 #include "gpu/gles_analog_shaders.h"
 

@@ -781,7 +781,7 @@ RenderStatus Pipeline::processPreviewRoi(
             void* dpy = runtime_->glesRenderer->glesDisplayHandle();
             void* ctx = runtime_->glesRenderer->glesContextHandle();
             void* surf = runtime_->glesRenderer->glesSurfaceHandle();
-            if (dpy && ctx && surf &&
+            if (dpy && ctx &&
                 (runtime_->filterContext->nativeDevice != dpy ||
                  runtime_->filterContext->nativeQueue != ctx ||
                  runtime_->filterContext->nativeSurface != surf)) {
@@ -883,7 +883,7 @@ RenderStatus Pipeline::processPreviewRoi(
             void* dpy = runtime_->glesRenderer->glesDisplayHandle();
             void* ctx = runtime_->glesRenderer->glesContextHandle();
             void* surf = runtime_->glesRenderer->glesSurfaceHandle();
-            if (dpy && ctx && surf &&
+            if (dpy && ctx &&
                 (runtime_->filterContext->nativeDevice != dpy ||
                  runtime_->filterContext->nativeQueue != ctx ||
                  runtime_->filterContext->nativeSurface != surf)) {

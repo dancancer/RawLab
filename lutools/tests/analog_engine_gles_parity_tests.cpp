@@ -4,6 +4,7 @@
 #include "sony2fuji/ffi/analog_extension.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "backends/gpu/gles/gles_photo.h"
+#include "backends/gpu/gles/gles_recovery.h"
 #include "analog_synthetic_assets.h"
 
 #include <EGL/egl.h>
@@ -217,6 +218,21 @@ int main() {
     }
 
     {
+#if defined(__linux__) && !defined(__ANDROID__)
+        EGLDisplay dpy = sony2fuji::openGlesOffscreenDisplay();
+        check(dpy != EGL_NO_DISPLAY, "EGL initialized");
+        eglBindAPI(EGL_OPENGL_ES_API);
+        EGLConfig cfg = nullptr;
+        EGLSurface surf = EGL_NO_SURFACE;
+        const bool surfReady = dpy != EGL_NO_DISPLAY && sony2fuji::createGlesOffscreenSurface(dpy, true, cfg, surf);
+        check(surfReady, "EGL config/surface chosen");
+        const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+        EGLContext ctx = surfReady ? eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxAttribs) : EGL_NO_CONTEXT;
+        check(ctx != EGL_NO_CONTEXT &&
+              eglMakeCurrent(dpy, surf, surf, ctx) == EGL_TRUE, "EGL ES3.1 context current");
+
+        if (ctx != EGL_NO_CONTEXT) {
+#else
         EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         EGLint maj = 0, min = 0;
         check(dpy != EGL_NO_DISPLAY && eglInitialize(dpy, &maj, &min) == EGL_TRUE, "EGL initialized");
@@ -237,6 +253,7 @@ int main() {
               eglMakeCurrent(dpy, surf, surf, ctx) == EGL_TRUE, "EGL ES3.1 context current");
 
         if (surf != EGL_NO_SURFACE && ctx != EGL_NO_CONTEXT) {
+#endif
             const int w = 16, h = 16;
             const size_t n = static_cast<size_t>(w * h);
             std::vector<float> linRgb(n * 3u);
@@ -314,6 +331,9 @@ int main() {
 
             const char* rbSrc =
                 "#version 310 es\n"
+                "precision highp float;\n"
+                "precision highp int;\n"
+                "precision highp sampler2D;\n"
                 "layout(local_size_x = 16, local_size_y = 16) in;\n"
                 "layout(binding = 0) uniform sampler2D srcTex;\n"
                 "layout(std430, binding = 0) writeonly buffer OutBuf { float outData[]; };\n"
@@ -381,11 +401,21 @@ int main() {
             }
 
             {
+#if defined(__linux__) && !defined(__ANDROID__)
+                EGLConfig cfgB = nullptr;
+                EGLSurface surfB = EGL_NO_SURFACE;
+                const bool surfBReady = sony2fuji::createGlesOffscreenSurface(dpy, true, cfgB, surfB);
+                EGLContext ctxB = surfBReady ? eglCreateContext(dpy, cfgB, EGL_NO_CONTEXT, ctxAttribs) : EGL_NO_CONTEXT;
+                check(ctxB != EGL_NO_CONTEXT &&
+                      eglMakeCurrent(dpy, surfB, surfB, ctxB) == EGL_TRUE, "Second EGL context ctxB created & current");
+                if (ctxB != EGL_NO_CONTEXT) {
+#else
                 EGLSurface surfB = eglCreatePbufferSurface(dpy, cfg, pbAttribs);
                 EGLContext ctxB = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxAttribs);
                 check(surfB != EGL_NO_SURFACE && ctxB != EGL_NO_CONTEXT &&
                       eglMakeCurrent(dpy, surfB, surfB, ctxB) == EGL_TRUE, "Second EGL context ctxB created & current");
                 if (surfB != EGL_NO_SURFACE && ctxB != EGL_NO_CONTEXT) {
+#endif
                     GLuint inTexB = makeTex32(linRgba.data());
                     GLuint outTexB = makeTex32(poisonRgba.data());
                     rawlab_analog_gles_view_v1 viewB{};
@@ -424,7 +454,7 @@ int main() {
                     glDeleteTextures(1, &outTexB);
                     eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                     eglDestroyContext(dpy, ctxB);
-                    eglDestroySurface(dpy, surfB);
+                    if (surfB != EGL_NO_SURFACE) eglDestroySurface(dpy, surfB);
                     eglMakeCurrent(dpy, surf, surf, ctx);
                     check(rawlab::analog::runFilmGlesImpl(&view, &filmEx) == RAWLAB_ANALOG_OK,
                           "GLES film still succeeds on ctxA after ctxB was released and destroyed");
@@ -437,7 +467,7 @@ int main() {
             glDeleteTextures(1, &outTex);
             eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             eglDestroyContext(dpy, ctx);
-            eglDestroySurface(dpy, surf);
+            if (surf != EGL_NO_SURFACE) eglDestroySurface(dpy, surf);
         }
         if (dpy != EGL_NO_DISPLAY) eglTerminate(dpy);
     }

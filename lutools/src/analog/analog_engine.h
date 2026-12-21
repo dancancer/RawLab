@@ -919,7 +919,7 @@ void releaseD3d11AnalogDevice(void* d3dDevice) noexcept;
 void* d3d11AnalogCachedDevice() noexcept;
 #endif
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(RAWLAB_ANALOG_ENABLE_GLES)
 int32_t runDiffusionGlesImpl(const rawlab_analog_gles_view_v1* view, const rawlab_analog_diffusion_exec_v1* exec);
 int32_t runFilmGlesImpl(const rawlab_analog_gles_view_v1* view, const rawlab_analog_film_exec_v1* exec);
 void trimGlesAnalogMemory() noexcept;

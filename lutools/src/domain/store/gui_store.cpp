@@ -44,6 +44,8 @@ std::optional<GuiStorePlatform> currentHostPlatform() {
     return GuiStorePlatform::MacOS;
 #elif defined(_WIN32)
     return GuiStorePlatform::Windows;
+#elif defined(__linux__) && !defined(__ANDROID__)
+    return GuiStorePlatform::Linux;
 #else
     return std::nullopt;
 #endif
@@ -166,7 +168,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
             ? options.targetPlatform
             : currentHostPlatform();
         if (!target.has_value()) {
-            throw StoreError(4, "unsupported", "sync_photo_edit targets macOS or Windows desktop RawLab");
+            throw StoreError(4, "unsupported", "sync_photo_edit targets macOS, Windows, or Linux desktop RawLab");
         }
 
         const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
@@ -246,7 +248,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         GuiStoreFileIdentity identity;
         if (options.readIdentity) {
             identity = options.readIdentity(photoPathStr, *target);
-        } else if (*target == GuiStorePlatform::MacOS) {
+        } else if (*target == GuiStorePlatform::MacOS || *target == GuiStorePlatform::Linux) {
             const MacFileIdentity macId = platform::readMacFileIdentity(platform::pathFromUtf8(photoPathStr));
             identity.path = macId.path;
             identity.size = macId.size;

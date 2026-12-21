@@ -75,4 +75,14 @@ elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS gpu analog hw_gpu
     )
+elseif(SONY2FUJI_ENABLE_GPU AND SONY2FUJI_ENABLE_GLES AND NOT ANDROID)
+    rawlab_add_test(
+        NAME analog_engine_gles_parity
+        SOURCES tests/analog_engine_gles_parity_tests.cpp
+        INCLUDES src src/analog tests "${RAWLAB_EGL_INCLUDE_DIR}" "${RAWLAB_GLES31_INCLUDE_DIR}"
+        LIBRARIES sony2fuji_core "${RAWLAB_EGL_LIBRARY}" "${RAWLAB_GLES_LIBRARY}"
+        DEFINES RAWLAB_ANALOG_ENABLE_GLES=1
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS gpu analog hw_gpu
+    )
 endif()

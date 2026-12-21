@@ -4,12 +4,12 @@ namespace sony2fuji::gles_photo_detail {
 namespace {
 
 uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
-    if (setup.revision == 0u || (!setup.dehazeActive && !setup.clarityActive)) {
+    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive)) {
         return 0u;
     }
     const auto& params = setup.params;
     uint64_t key = 14695981039346656037ull;
-    key = fnvHashVal(key, setup.revision);
+    key = fnvHashVal(key, setup.sourceFingerprint);
     key = fnvHashVal(key, setup.upw);
     key = fnvHashVal(key, setup.uph);
     key = fnvHashVal(key, setup.diagSrcW);
@@ -528,7 +528,21 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
                 clarityKey = fnvHashVal(clarityKey, params.highlights);
                 clarityKey = fnvHashVal(clarityKey, params.shadows);
                 clarityKey = fnvHashVal(clarityKey, params.toneCurve);
-                clarityKey = fnvHashVal(clarityKey, setup.anyCurve);
+                clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
+                clarityKey = fnvHashVal(clarityKey, params.toneControls);
+                clarityKey = fnvHashVal(clarityKey, params.hsl);
+                clarityKey = fnvHashVal(clarityKey, params.colorGrading);
+                clarityKey = fnvHashVal(clarityKey, params.calibration);
+                clarityKey = fnvHashVal(clarityKey, params.bw);
+                clarityKey = fnvHashVal(clarityKey, params.pointColor);
+                clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
+                clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
+                const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
+                clarityKey = fnvHashVal(clarityKey, customCurveParams);
+                for (const auto& cc : params.channelCurves) {
+                    const auto ccParams = toneCurveGpuParameters(cc);
+                    clarityKey = fnvHashVal(clarityKey, ccParams);
+                }
             }
             GLuint clarityFieldBuf = 0u;
             context.runClarityGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,

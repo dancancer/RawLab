@@ -365,7 +365,7 @@ void trimMemoryCb(void*) {
     trimMetalAnalogMemory();
 #elif defined(_WIN32) && defined(RAWLAB_ANALOG_ENABLE_D3D11)
     trimD3d11AnalogMemory();
-#elif defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+#elif defined(RAWLAB_ANALOG_ENABLE_GLES)
     trimGlesAnalogMemory();
 #endif
 }
@@ -382,7 +382,7 @@ void releaseGpuDeviceCb(void*, uint32_t backend, void* device) {
     if (backend == RAWLAB_ANALOG_GPU_METAL) releaseMetalAnalogDevice(device);
 #elif defined(_WIN32) && defined(RAWLAB_ANALOG_ENABLE_D3D11)
     if (backend == RAWLAB_ANALOG_GPU_D3D11) releaseD3d11AnalogDevice(device);
-#elif defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+#elif defined(RAWLAB_ANALOG_ENABLE_GLES)
     if (backend == RAWLAB_ANALOG_GPU_GLES) releaseGlesAnalogContext(device);
 #else
     (void)backend;
@@ -418,7 +418,7 @@ int32_t filmD3d11Cb(void*, const rawlab_analog_d3d11_view_v1* view, const rawlab
 }
 #endif
 
-#if defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+#if defined(RAWLAB_ANALOG_ENABLE_GLES)
 int32_t diffusionGlesCb(void*, const rawlab_analog_gles_view_v1* view, const rawlab_analog_diffusion_exec_v1* exec) {
     return runDiffusionGlesImpl(view, exec);
 }
@@ -1098,7 +1098,7 @@ extern "C" int32_t rawlab_analog_get_provider_v1(rawlab_analog_v1* out_provider)
     provider.run_diffusion_d3d11 = rawlab::analog::diffusionD3d11Cb;
     provider.run_film_d3d11 = rawlab::analog::filmD3d11Cb;
 #endif
-#if defined(__ANDROID__) && defined(RAWLAB_ANALOG_ENABLE_GLES)
+#if defined(RAWLAB_ANALOG_ENABLE_GLES)
     provider.capabilities |= RAWLAB_ANALOG_CAP_GLES;
     provider.run_diffusion_gles = rawlab::analog::diffusionGlesCb;
     provider.run_film_gles = rawlab::analog::filmGlesCb;

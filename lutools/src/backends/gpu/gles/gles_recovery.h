@@ -3,6 +3,11 @@
 #include "backends/gpu/common/device_retry.h"
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+#include <cstdarg>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #if defined(RAWLAB_GLES_TESTING)
@@ -49,5 +54,133 @@ inline bool glesLostDevice(const std::exception& error) {
     if (const auto* egl = dynamic_cast<const EglFailure*>(&error)) return egl->deviceLost();
     return false;
 }
+
+inline void glesLogWarn(const char* fmt, ...) noexcept {
+#ifdef __ANDROID__
+    va_list args;
+    va_start(args, fmt);
+    __android_log_vprint(ANDROID_LOG_WARN, "RawLabGPU", fmt, args);
+    va_end(args);
+#else
+    (void)fmt;
+#endif
+}
+
+inline void glesLogInfo(const char* fmt, ...) noexcept {
+#ifdef __ANDROID__
+    va_list args;
+    va_start(args, fmt);
+    __android_log_vprint(ANDROID_LOG_INFO, "RawLabGPU", fmt, args);
+    va_end(args);
+#else
+    (void)fmt;
+#endif
+}
+
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES) && defined(EGL_EXTENSIONS)
+inline bool glesHasExtensionToken(const char* extList, const char* token) noexcept {
+    if (!extList || !token || !*token) return false;
+    const size_t len = std::strlen(token);
+    const char* cur = extList;
+    while (*cur) {
+        while (*cur == ' ') ++cur;
+        if (!*cur) break;
+        const char* end = cur;
+        while (*end && *end != ' ') ++end;
+        if (static_cast<size_t>(end - cur) == len && std::memcmp(cur, token, len) == 0) {
+            return true;
+        }
+        cur = end;
+    }
+    return false;
+}
+
+inline EGLDisplay openGlesOffscreenDisplay() noexcept {
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+        return display;
+    }
+    constexpr EGLenum kEglPlatformSurfacelessMesa = 0x31DD;
+    const char* clientExts = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    if (!glesHasExtensionToken(clientExts, "EGL_MESA_platform_surfaceless")) {
+        return EGL_NO_DISPLAY;
+    }
+    using FnGetPlatformDisplayExt = EGLDisplay (*)(EGLenum, void*, const EGLint*);
+    auto getPlatformExt = reinterpret_cast<FnGetPlatformDisplayExt>(
+        eglGetProcAddress("eglGetPlatformDisplayEXT"));
+    if (getPlatformExt) {
+        display = getPlatformExt(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr);
+        if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+            return display;
+        }
+    }
+#ifdef EGL_VERSION_1_5
+    using FnGetPlatformDisplay = EGLDisplay (*)(EGLenum, void*, const EGLAttrib*);
+    auto getPlatform = reinterpret_cast<FnGetPlatformDisplay>(
+        eglGetProcAddress("eglGetPlatformDisplay"));
+    if (getPlatform) {
+        display = getPlatform(kEglPlatformSurfacelessMesa, EGL_DEFAULT_DISPLAY, nullptr);
+        if (display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr)) {
+            return display;
+        }
+    }
+#endif
+    return EGL_NO_DISPLAY;
+}
+
+inline bool createGlesOffscreenSurface(
+    EGLDisplay display,
+    bool withRgba8,
+    EGLConfig& outConfig,
+    EGLSurface& outSurface
+) noexcept {
+    outConfig = nullptr;
+    outSurface = EGL_NO_SURFACE;
+    const EGLint pbufferConfigRgba[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_NONE
+    };
+    const EGLint pbufferConfigMin[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_NONE
+    };
+    EGLint count = 0;
+    if (eglChooseConfig(display, withRgba8 ? pbufferConfigRgba : pbufferConfigMin, &outConfig, 1, &count) && count > 0) {
+        const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+        outSurface = eglCreatePbufferSurface(display, outConfig, surfaceAttributes);
+        if (outSurface != EGL_NO_SURFACE) {
+            return true;
+        }
+    }
+    const char* dpyExts = eglQueryString(display, EGL_EXTENSIONS);
+    if (!glesHasExtensionToken(dpyExts, "EGL_KHR_surfaceless_context")) {
+        return false;
+    }
+    const EGLint surfacelessConfigRgba[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_NONE
+    };
+    const EGLint surfacelessConfigMin[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_NONE
+    };
+    count = 0;
+    if (eglChooseConfig(display, withRgba8 ? surfacelessConfigRgba : surfacelessConfigMin, &outConfig, 1, &count) && count > 0) {
+        outSurface = EGL_NO_SURFACE;
+        return true;
+    }
+    return false;
+}
+#endif
 
 }

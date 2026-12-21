@@ -32,7 +32,6 @@
 
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
-#include <android/log.h>
 
 #include <algorithm>
 #include <atomic>
@@ -457,6 +456,7 @@ struct PhotoRenderSetup {
     ColorScienceGpuParams csUbo{};
     RenderParams effectiveParams;
     std::shared_ptr<const BasicToneV3Field> fallbackBasicFieldPtr;
+    uint64_t sourceFingerprint = 0;
 };
 
 bool mapAnalogGpuError(RenderStatus st, const char* stageName, GpuRenderOutcome& outcome);

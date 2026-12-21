@@ -572,6 +572,46 @@ void testLegacySharpeningZeroDrift() {
     checkPass(outJson == outC, "Legacy luminanceV2=false with sharpening>0 matches pre-v0.14 bytes exactly");
 }
 
+void testClarityCacheInvalidationOnPreClarityParamChange() {
+    if (!rawlabtest::nativeGpuAvailable()) return;
+    const int w = 96, h = 96;
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 3u);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+            const bool hi = ((x / 8) + (y / 8)) % 2 == 0;
+            pixels[idx + 0] = hi ? 210 : 75;
+            pixels[idx + 1] = hi ? 90 : 40;
+            pixels[idx + 2] = hi ? 60 : 35;
+        }
+    }
+    const auto makeDoc = [](double blackPoint, double whitePoint, double vibrance) {
+        Json doc = baseSchema20Json();
+        doc["edits"]["tone"]["black_point"] = blackPoint;
+        doc["edits"]["tone"]["white_point"] = whitePoint;
+        doc["edits"]["color"] = {{"vibrance", vibrance}};
+        doc["edits"]["effects"] = {{"clarity", 0.65}};
+        return doc.dump();
+    };
+    const std::string docA = makeDoc(0.0, 0.0, 0.0);
+    const std::string docB = makeDoc(-0.35, 0.55, 0.75);
+    const auto opts = makeRenderOpts(pixels.data(), w, h);
+
+    auto sGpu = makeSession(SONY2FUJI_GPU_FORCE);
+    (void)renderJson(sGpu.get(), opts, docA);
+    const auto gpuB = renderJson(sGpu.get(), opts, docB);
+
+    auto sCpu = makeSession(SONY2FUJI_GPU_OFF);
+    const auto cpuB = renderJson(sCpu.get(), opts, docB);
+
+    int maxDiff = 0;
+    for (size_t i = 0; i < gpuB.size(); ++i) {
+        maxDiff = std::max(maxDiff, std::abs(int(gpuB[i]) - int(cpuB[i])));
+    }
+    checkPass(maxDiff <= 2, "Clarity cache invalidates on pre-clarity HSL/whitePoint change (maxDiff=" +
+                                std::to_string(maxDiff) + ")");
+}
+
 }
 
 int main() {
@@ -582,5 +622,6 @@ int main() {
     testSkinVsEyelashMaskingAndPreview();
     testDefringeEdgeVsFlatPatches();
     testLegacySharpeningZeroDrift();
+    testClarityCacheInvalidationOnPreClarityParamChange();
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }

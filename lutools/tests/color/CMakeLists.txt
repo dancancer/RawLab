@@ -330,7 +330,7 @@ if(NOT IOS AND NOT ANDROID)
         NAME export_color_delivery
         SOURCES tests/export_color_delivery_tests.cpp
         INCLUDES src
-        LIBRARIES sony2fuji_core
+        LIBRARIES sony2fuji_core rawlab_jpeg
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
