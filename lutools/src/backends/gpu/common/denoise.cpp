@@ -11,7 +11,6 @@
 #include <new>
 #include <string>
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include <android/log.h>
 #include "backends/gpu/gles/gles_recovery.h"
 #elif defined(SONY2FUJI_ENABLE_D3D11)
 #include <windows.h>
@@ -81,7 +80,7 @@ bool runWithDevice(FilterDevice& device, Operation operation) {
 #if defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
 void logFilterError(const char* message) {
 #if defined(SONY2FUJI_ENABLE_GLES)
-    __android_log_print(ANDROID_LOG_WARN, "RawLabGPU", "%s", message);
+    glesLogWarn("%s", message);
 #else
     OutputDebugStringA(message);
 #endif

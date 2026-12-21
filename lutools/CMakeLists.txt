@@ -2,11 +2,18 @@ cmake_minimum_required(VERSION 3.15)
 project(Sony2FujiLUT VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-ffp-contract=off)
+endif()
 
 option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
 option(SONY2FUJI_ENABLE_GPU "Enable GPU acceleration" ON)
+option(SONY2FUJI_REQUIRE_GLES "Fail configure when Linux EGL or GLES 3.1 development files are missing" OFF)
+if(BUILD_SHARED_LIB AND UNIX AND NOT APPLE)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 include(CTest)
 include(cmake/ThirdPartyDeps.cmake)
 include(cmake/rawlab_add_test.cmake)
@@ -355,23 +362,37 @@ if(SONY2FUJI_ENABLE_GPU)
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
         set_source_files_properties(${SONY2FUJI_METAL_ARC_SOURCES} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
+    set(SONY2FUJI_GLES_SOURCES
+        src/backends/gpu/gles/gles_lut.cpp
+        src/backends/gpu/gles/gles_photo.cpp
+        src/backends/gpu/gles/gles_photo_context.cpp
+        src/backends/gpu/gles/gles_photo_passes.cpp
+        src/backends/gpu/gles/gles_photo_spatial.cpp
+        src/backends/gpu/gles/gles_photo_prelook.cpp
+        src/backends/gpu/gles/gles_photo_surface.cpp
+        src/backends/gpu/gles/gles_photo_resident.cpp
+        src/backends/gpu/gles/gles_photo_dispatch.cpp
+        src/backends/gpu/gles/gles_denoise.cpp
+        src/backends/gpu/gles/gles_hdr.cpp
+        src/backends/gpu/gles/gles_hdr_context.cpp
+        src/backends/gpu/gles/gles_hdr_passes.cpp
+        src/backends/gpu/gles/gles_hdr_surface.cpp)
     if(ANDROID)
-        list(APPEND CORE_SOURCES
-            src/backends/gpu/gles/gles_lut.cpp
-            src/backends/gpu/gles/gles_photo.cpp
-            src/backends/gpu/gles/gles_photo_context.cpp
-            src/backends/gpu/gles/gles_photo_passes.cpp
-            src/backends/gpu/gles/gles_photo_spatial.cpp
-            src/backends/gpu/gles/gles_photo_prelook.cpp
-            src/backends/gpu/gles/gles_photo_surface.cpp
-            src/backends/gpu/gles/gles_photo_resident.cpp
-            src/backends/gpu/gles/gles_photo_dispatch.cpp
-            src/backends/gpu/gles/gles_denoise.cpp
-            src/backends/gpu/gles/gles_hdr.cpp
-            src/backends/gpu/gles/gles_hdr_context.cpp
-            src/backends/gpu/gles/gles_hdr_passes.cpp
-            src/backends/gpu/gles/gles_hdr_surface.cpp)
+        list(APPEND CORE_SOURCES ${SONY2FUJI_GLES_SOURCES})
+        set(SONY2FUJI_ENABLE_GLES ON)
         add_compile_definitions(SONY2FUJI_ENABLE_GLES)
+    elseif(UNIX AND NOT APPLE)
+        find_path(RAWLAB_EGL_INCLUDE_DIR EGL/egl.h)
+        find_path(RAWLAB_GLES31_INCLUDE_DIR GLES3/gl31.h)
+        find_library(RAWLAB_EGL_LIBRARY NAMES EGL)
+        find_library(RAWLAB_GLES_LIBRARY NAMES GLESv2 GLESv3)
+        if(RAWLAB_EGL_INCLUDE_DIR AND RAWLAB_GLES31_INCLUDE_DIR AND RAWLAB_EGL_LIBRARY AND RAWLAB_GLES_LIBRARY)
+            list(APPEND CORE_SOURCES ${SONY2FUJI_GLES_SOURCES})
+            set(SONY2FUJI_ENABLE_GLES ON)
+            add_compile_definitions(SONY2FUJI_ENABLE_GLES)
+        elseif(SONY2FUJI_REQUIRE_GLES)
+            message(FATAL_ERROR "EGL and OpenGL ES 3.1 development files are required when SONY2FUJI_REQUIRE_GLES=ON")
+        endif()
     endif()
 endif()
 
@@ -407,6 +428,11 @@ if(SONY2FUJI_ENABLE_GPU AND WIN32)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES d3d11 dxgi d3dcompiler)
 endif()
 if(SONY2FUJI_ENABLE_LENSFUN)
+    if(TARGET ${LENSFUN_LIBRARY})
+        target_include_directories(sony2fuji_core_objects PRIVATE $<TARGET_PROPERTY:${LENSFUN_LIBRARY},INTERFACE_INCLUDE_DIRECTORIES>)
+    elseif(LENSFUN_INCLUDE_DIRS)
+        target_include_directories(sony2fuji_core_objects PRIVATE ${LENSFUN_INCLUDE_DIRS})
+    endif()
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ${LENSFUN_LIBRARY})
 endif()
 if(SONY2FUJI_ENABLE_DNGSDK)
@@ -436,6 +462,9 @@ if(SONY2FUJI_ENABLE_GPU AND APPLE)
 endif()
 if(SONY2FUJI_ENABLE_GPU AND ANDROID)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES EGL GLESv3 log)
+elseif(SONY2FUJI_ENABLE_GPU AND SONY2FUJI_ENABLE_GLES AND UNIX AND NOT APPLE)
+    target_include_directories(sony2fuji_core_objects PRIVATE "${RAWLAB_EGL_INCLUDE_DIR}" "${RAWLAB_GLES31_INCLUDE_DIR}")
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "${RAWLAB_EGL_LIBRARY}" "${RAWLAB_GLES_LIBRARY}")
 endif()
 
 find_package(Threads REQUIRED)

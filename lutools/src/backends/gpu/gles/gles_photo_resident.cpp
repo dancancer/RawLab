@@ -4,12 +4,12 @@ namespace sony2fuji::gles_photo_detail {
 namespace {
 
 uint64_t computeResidentAtmoKey(const PhotoRenderSetup& setup) noexcept {
-    if (setup.revision == 0u || (!setup.dehazeActive && !setup.clarityActive)) {
+    if (setup.sourceFingerprint == 0u || (!setup.dehazeActive && !setup.clarityActive)) {
         return 0u;
     }
     const auto& params = setup.params;
     uint64_t key = 14695981039346656037ull;
-    key = fnvHashVal(key, setup.revision);
+    key = fnvHashVal(key, setup.sourceFingerprint);
     key = fnvHashVal(key, setup.upw);
     key = fnvHashVal(key, setup.uph);
     key = fnvHashVal(key, setup.diagSrcW);

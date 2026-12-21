@@ -111,15 +111,24 @@ class AgentCommands(unittest.TestCase):
         declared = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         proraw = "proraw" in declared["input_types"]
         gpu_disabled = False
-        cmake_cache = CLI.parent / "CMakeCache.txt"
-        if cmake_cache.is_file():
-            cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
-            if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
-                gpu_disabled = True
+        gles_enabled = False
+        for cmake_cache in (CLI.parent / "CMakeCache.txt", CLI.parent.parent / "CMakeCache.txt"):
+            if cmake_cache.is_file():
+                cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
+                if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
+                    gpu_disabled = True
+                if (
+                    "SONY2FUJI_ENABLE_GLES:BOOL=ON" in cache_text
+                    or ("RAWLAB_GLES_LIBRARY:FILEPATH=" in cache_text and "RAWLAB_GLES_LIBRARY-NOTFOUND" not in cache_text)
+                ):
+                    gles_enabled = True
+                break
         if not gpu_disabled and sys.platform == "darwin":
             expected_gpu_backend, expected_gpu_force = "metal", "supported"
         elif not gpu_disabled and sys.platform == "win32":
             expected_gpu_backend, expected_gpu_force = "d3d11", "supported"
+        elif not gpu_disabled and gles_enabled and sys.platform.startswith("linux"):
+            expected_gpu_backend, expected_gpu_force = "gles", "supported"
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {

@@ -390,9 +390,15 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
             continue;
         }
         if (!hasBackend(entry.at("backends"), "cpu")) continue;
-        ++executedCases;
 
         const auto recipe = parseAndResolveRecipe(entry, fixtureDir);
+#if !defined(__APPLE__) && !defined(_WIN32)
+        if (recipe.rasterInput) {
+            std::cout << "INFO skipping platform-raster case " << name << '\n';
+            continue;
+        }
+#endif
+        ++executedCases;
         const std::string lensDb = entry.contains("lens_database")
             ? (fixtureDir / std::filesystem::u8path(entry.at("lens_database").get<std::string>())).lexically_normal().u8string()
             : std::string();
@@ -473,7 +479,11 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
 
         verifyAgainstGolden(name + " [CPU]", m1, entry.at("cpu"), 0.05, 0.15, 1);
     }
+#if !defined(__APPLE__) && !defined(_WIN32)
+    checkPass(executedCases >= 5, "executed core CPU Edit-JSON golden cases");
+#else
     checkPass(executedCases >= 6, "executed core CPU Edit-JSON golden cases");
+#endif
     return rawlab::test::exitCode();
 }
 

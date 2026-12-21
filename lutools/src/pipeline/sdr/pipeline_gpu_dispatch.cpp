@@ -123,7 +123,7 @@ RenderStatus PipelineRenderEngine::run() {
         void* dpy = runtime->glesRenderer->glesDisplayHandle();
         void* ctx = runtime->glesRenderer->glesContextHandle();
         void* surf = runtime->glesRenderer->glesSurfaceHandle();
-        if (dpy && ctx && surf &&
+        if (dpy && ctx &&
             (runtime->filterContext->nativeDevice != dpy ||
              runtime->filterContext->nativeQueue != ctx ||
              runtime->filterContext->nativeSurface != surf)) {
@@ -312,7 +312,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                     void* dpy = runtime->glesRenderer->glesDisplayHandle();
                     void* ctx = runtime->glesRenderer->glesContextHandle();
                     void* surf = runtime->glesRenderer->glesSurfaceHandle();
-                    if (dpy && ctx && surf &&
+                    if (dpy && ctx &&
                         (runtime->filterContext->nativeDevice != dpy ||
                          runtime->filterContext->nativeQueue != ctx ||
                          runtime->filterContext->nativeSurface != surf)) {

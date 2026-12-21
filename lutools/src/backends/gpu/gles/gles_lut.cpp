@@ -2,6 +2,7 @@
 
 #include "backends/gpu/common/lut_gpu_internal.h"
 #include "backends/gpu/gles/gles_program_cache.h"
+#include "backends/gpu/gles/gles_recovery.h"
 
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
@@ -107,6 +108,16 @@ struct Binding {
 };
 
 sony2fuji::ErrorCode initContext(GlesContext& context) {
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    context.display = sony2fuji::openGlesOffscreenDisplay();
+    if (context.display == EGL_NO_DISPLAY) {
+        return sony2fuji::ErrorCode::Unsupported;
+    }
+    EGLConfig config = nullptr;
+    if (!sony2fuji::createGlesOffscreenSurface(context.display, true, config, context.surface)) {
+        return sony2fuji::ErrorCode::Unsupported;
+    }
+#else
     context.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (context.display == EGL_NO_DISPLAY) {
         return sony2fuji::ErrorCode::Unsupported;
@@ -138,6 +149,7 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
     if (context.surface == EGL_NO_SURFACE) {
         return sony2fuji::ErrorCode::ProcessingError;
     }
+#endif
     const EGLint context_attribs[] = {
         EGL_CONTEXT_CLIENT_VERSION, 3,
         EGL_NONE
@@ -199,7 +211,7 @@ struct ThreadOwnedGlesContext {
     GlesContext value;
     ~ThreadOwnedGlesContext() {
         if (value.display == EGL_NO_DISPLAY) return;
-        if (value.program != 0 && value.context != EGL_NO_CONTEXT && value.surface != EGL_NO_SURFACE) {
+        if (value.program != 0 && value.context != EGL_NO_CONTEXT) {
             Binding binding(value);
             if (binding.bound) {
                 glDeleteProgram(value.program);

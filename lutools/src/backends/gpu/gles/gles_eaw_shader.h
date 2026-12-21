@@ -56,9 +56,8 @@ const float kEawGauss25[25] = float[25](
 int eawReflect101(int index, int length) {
     if (length <= 1) return 0;
     int period = 2 * (length - 1);
-    index = index % period;
-    if (index < 0) index += period;
-    return index < length ? index : period - index;
+    int r = index < 0 ? (period - 1 - ((-index - 1) % period)) : (index % period);
+    return r < length ? r : (period - r);
 }
 
 vec3 eawNormalize(vec3 v, vec3 a, vec3 b, vec3 r) {
@@ -91,8 +90,7 @@ vec2 eawTwoSum(float a, float b) {
 
 vec2 eawDfAdd(vec2 x, vec2 y) {
     vec2 s = eawTwoSum(x.x, y.x);
-    s.y += x.y + y.y;
-    return eawTwoSum(s.x, s.y);
+    return eawTwoSum(s.x, s.y + x.y + y.y);
 }
 )glsl";
 

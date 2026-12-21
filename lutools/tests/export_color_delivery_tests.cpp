@@ -12,10 +12,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <jpeglib.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -96,13 +98,47 @@ std::vector<uint8_t> extractSingleSrgbIccProfile(const std::vector<uint8_t>& jpe
 std::vector<uint8_t> decodeJpegRgb(const std::filesystem::path& path, uint32_t& width, uint32_t& height) {
     sony2fuji_buffer out{};
     const auto status = sony2fuji_load_display_image(path.u8string().c_str(), &out);
+    if (status == SONY2FUJI_STATUS_OK) {
+        width = out.width;
+        height = out.height;
+        std::vector<uint8_t> pixels(static_cast<const uint8_t*>(out.data),
+                                    static_cast<const uint8_t*>(out.data) + out.size_bytes);
+        sony2fuji_release_buffer(&out);
+        return pixels;
+    }
+#if !defined(__APPLE__) && !defined(_WIN32)
+    assert(status == SONY2FUJI_STATUS_UNSUPPORTED);
+    const auto bytes = readBytes(path);
+    jpeg_decompress_struct cinfo{};
+    jpeg_error_mgr jerr{};
+    cinfo.err = jpeg_std_error(&jerr);
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, bytes.data(), static_cast<unsigned long>(bytes.size()));
+    assert(jpeg_read_header(&cinfo, TRUE) == JPEG_HEADER_OK);
+    cinfo.out_color_space = JCS_RGB;
+    assert(jpeg_start_decompress(&cinfo) == TRUE);
+    width = cinfo.output_width;
+    height = cinfo.output_height;
+    std::vector<uint8_t> rgba(size_t(width) * height * 4u, 255u);
+    std::vector<uint8_t> rowBuf(size_t(width) * cinfo.output_components);
+    while (cinfo.output_scanline < cinfo.output_height) {
+        JSAMPROW rowPtr = rowBuf.data();
+        const uint32_t y = cinfo.output_scanline;
+        assert(jpeg_read_scanlines(&cinfo, &rowPtr, 1) == 1);
+        for (uint32_t x = 0; x < width; ++x) {
+            const size_t dst = (size_t(y) * width + x) * 4u;
+            rgba[dst + 0] = rowBuf[size_t(x) * 3u + 0];
+            rgba[dst + 1] = rowBuf[size_t(x) * 3u + 1];
+            rgba[dst + 2] = rowBuf[size_t(x) * 3u + 2];
+        }
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    return rgba;
+#else
     assert(status == SONY2FUJI_STATUS_OK);
-    width = out.width;
-    height = out.height;
-    std::vector<uint8_t> pixels(static_cast<const uint8_t*>(out.data),
-                                static_cast<const uint8_t*>(out.data) + out.size_bytes);
-    sony2fuji_release_buffer(&out);
-    return pixels;
+    return {};
+#endif
 }
 
 double edgeContrastMetric(const uint8_t* rgb, uint32_t width, uint32_t height, uint32_t channels) {

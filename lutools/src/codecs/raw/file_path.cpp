@@ -93,10 +93,21 @@ bool sniffDngVersionTag(const std::string& path) {
 int openRawPathDirect(LibRaw& raw, const std::string& path) {
     atomicDiagnostics().librawOpenCalls.fetch_add(1, std::memory_order_relaxed);
 #ifdef _WIN32
-    return raw.open_file(std::filesystem::u8path(path).c_str());
+    const auto fsPath = std::filesystem::u8path(path);
+    const int code = raw.open_file(fsPath.c_str());
 #else
-    return raw.open_file(path.c_str());
+    const auto fsPath = std::filesystem::path(path);
+    const int code = raw.open_file(path.c_str());
 #endif
+    if (code == LIBRAW_INPUT_CLOSED) return LIBRAW_IO_ERROR;
+    if (code != LIBRAW_SUCCESS) {
+        std::error_code ec;
+        const auto st = std::filesystem::status(fsPath, ec);
+        if (ec || !std::filesystem::exists(st) || std::filesystem::is_directory(st)) {
+            return LIBRAW_IO_ERROR;
+        }
+    }
+    return code;
 }
 
 enum class OpenBackend {
