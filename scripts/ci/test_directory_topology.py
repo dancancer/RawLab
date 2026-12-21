@@ -36,6 +36,7 @@ ALLOWED_TOP_DIRS = frozenset({
     ".impeccable",
     "RawLab",
     "RawLabAndroid",
+    "RawLabLinux",
     "RawLabMac",
     "RawLabWindows",
     "Shared",
@@ -116,6 +117,12 @@ SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
         frozenset({"Resources", "Sources", "scripts", "tests"}),
         frozenset({"Info.plist", "README.md", "build.sh"}),
         True,
+    ),
+    # 只登记已用到的子目录，其余按 docs/design/linux-desktop-plan.md 随后续 PR 逐个登记。
+    "RawLabLinux": (
+        frozenset({"App", "Qml", "scripts", "tests"}),
+        frozenset({"CMakeLists.txt", "README.md", "ThirdPartyNotices.md", "build.sh"}),
+        False,
     ),
     "RawLabWindows": (
         frozenset({
