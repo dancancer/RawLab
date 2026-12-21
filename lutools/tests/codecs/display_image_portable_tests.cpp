@@ -338,9 +338,7 @@ void testIccAndCicpColorConversion(const std::filesystem::path& dir) {
     const Bytes adobeIcc = sony2fuji::iccProfileBytes(sony2fuji::ExportColorSpace::AdobeRGB);
     RAWLAB_REQUIRE(!p3Icc.empty() && !adobeIcc.empty(), "build Display P3 and AdobeRGB ICC profiles");
 
-    // In Display P3, (204, 51, 26) maps to a noticeably higher R (>215) in sRGB.
     const std::vector<uint8_t> solidP3 = {204, 51, 26, 204, 51, 26, 204, 51, 26, 204, 51, 26};
-    // In AdobeRGB, (40, 200, 50) maps to a noticeably higher G (>204) and lower R (<30) in sRGB.
     const std::vector<uint8_t> solidAdobe = {40, 200, 50, 40, 200, 50, 40, 200, 50, 40, 200, 50};
 
     const auto p3Jpg = dir / "p3-split-icc.jpg";
@@ -438,7 +436,6 @@ void testIccAndCicpColorConversion(const std::filesystem::path& dir) {
 }
 
 void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
-    // Transparent PNG8 and PNG16 rejection
     const std::vector<uint8_t> transRgba8 = {255, 0, 0, 255, 0, 255, 0, 128};
     const auto transPng8 = dir / "trans8.png";
     writeFile(transPng8, encodePngBytes(2, 1, 8, SPNG_COLOR_TYPE_TRUECOLOR_ALPHA, transRgba8.data(), transRgba8.size()));
@@ -460,7 +457,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
                   "Transparent PNG16 is rejected");
     }
 
-    // Grayscale PNG rejection
     const std::vector<uint8_t> grayBytes = {64, 192};
     const auto grayPng = dir / "gray8.png";
     writeFile(grayPng, encodePngBytes(2, 1, 8, SPNG_COLOR_TYPE_GRAYSCALE, grayBytes.data(), grayBytes.size()));
@@ -470,7 +466,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
                   "Grayscale PNG8 is rejected");
     }
 
-    // Real bundled HDR gain-map JPEG must be rejected on all platforms.
 #if defined(TEST_FIXTURE_DIR)
     {
         const auto realGainMap = std::filesystem::path(TEST_FIXTURE_DIR) / "hdr" / "apple-legacy-macos26.jpg";
@@ -481,7 +476,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
     }
 #endif
 
-    // Gain-map PNG iTXt rejection (pre-scan guard on non-Apple decoders)
     const std::vector<uint8_t> rgb2x1 = {100, 120, 140, 80, 90, 100};
 #if !defined(__APPLE__)
     const Bytes plainPng = encodePngBytes(2, 1, 8, SPNG_COLOR_TYPE_TRUECOLOR, rgb2x1.data(), rgb2x1.size());
@@ -495,7 +489,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
     }
 #endif
 
-    // Gain-map JPEG (with secondary stream) rejected, orphan XMP single-stream accepted
     const Bytes plainJpg = encodeJpegBytes(2, 1, rgb2x1, 95);
     const std::string xmpPayload = std::string("http://ns.adobe.com/xap/1.0/\0", 29) +
         "<x:xmpmeta><rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/></x:xmpmeta>";
@@ -527,7 +520,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
     }
 #endif
 
-    // CMYK TIFF rejection
     const std::vector<uint8_t> cmykBytes = {0, 32, 64, 16};
     const auto cmykTif = dir / "cmyk.tif";
     writeTiffFile(cmykTif, 1, 1, 8, 4, PHOTOMETRIC_SEPARATED, 1, cmykBytes.data());
@@ -538,7 +530,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
                   "CMYK TIFF is rejected");
     }
 
-    // Sigma Photo Pro 16-bit + 160px 8-bit preview pair acceptance
     const auto sigmaPath = dir / "sigma-pair.tif";
     {
         std::unique_ptr<TIFF, decltype(&TIFFClose)> tif(TIFFOpen(sigmaPath.string().c_str(), "wl"), TIFFClose);
@@ -572,7 +563,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
                   "Sigma Photo Pro 16-bit TIFF pair imports primary RGBA16 image");
     }
 
-    // Invalid args & missing file clear stale outputs
     {
         sony2fuji::OwnedPixelBuffer stale;
         stale.data = std::malloc(4);
@@ -596,7 +586,6 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
 }
 
 void testPreviewDownscaleAndDecodeCount(const std::filesystem::path& dir) {
-    // 640x480 JPEG with orientation 6 -> oriented source 480x640; preview edge 160 -> 120x160.
     std::vector<uint8_t> img640x480(640 * 480 * 3);
     for (uint32_t y = 0; y < 480; ++y) {
         for (uint32_t x = 0; x < 640; ++x) {
@@ -626,7 +615,6 @@ void testPreviewDownscaleAndDecodeCount(const std::filesystem::path& dir) {
 #endif
     }
 
-    // 16-bit PNG preview must return RGBA8 with full oriented dims.
     std::vector<uint8_t> png16Data(32 * 16 * 6, 0x80);
     const auto png16Path = dir / "prev16.png";
     writeFile(png16Path, encodePngBytes(32, 16, 16, SPNG_COLOR_TYPE_TRUECOLOR, png16Data.data(), png16Data.size()));
@@ -690,7 +678,6 @@ void writeConstantCompressedTiff(const std::filesystem::path& path, uint32_t wid
 }
 
 void testLargeDesktopTiffLimits(const std::filesystem::path& dir) {
-    // 6000x5500 = 33 MP (> 32 MP mobile 16-bit cap, <= 200 MP desktop cap).
     const auto largeTif16 = dir / "desktop-33mp-16bit.tif";
     std::vector<uint16_t> row16(6000u * 3u);
     for (size_t x = 0; x < 6000u; ++x) {
@@ -717,7 +704,6 @@ void testLargeDesktopTiffLimits(const std::filesystem::path& dir) {
     }
 
 #if !defined(__APPLE__) && !defined(_WIN32)
-    // 16000x8064 = 129.024 MP (> 128 MP mobile 8-bit cap, <= 200 MP desktop cap).
     const auto largeTif8 = dir / "desktop-129mp-8bit.tif";
     std::vector<uint8_t> row8(16000u * 3u, 0x80u);
     writeConstantCompressedTiff(largeTif8, 16000u, 8064u, 8u, COMPRESSION_PACKBITS, row8.data());
