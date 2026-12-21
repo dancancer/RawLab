@@ -36,6 +36,6 @@ bash RawLabLinux/scripts/ci-build-smoke.sh   # CI 入口：以 root 运行时先
 ## 约定
 
 - 只包含 `lutools/include/sony2fuji/ffi/` 下的头文件，不引用 `lutools/src/` 私有头。
-- 色彩矩阵、逐像素循环等图像数学只在 `lutools` 里实现；`scripts/ci/test_architecture_boundaries.py` 会扫描本目录的 `.cpp`、`.h`、`.qml`。
+- 色彩矩阵、逐像素循环等图像数学只在 `lutools` 里实现；`scripts/ci/test_architecture_boundaries.py` 会扫描本目录的 C/C++（`.c`/`.cc`/`.cpp`/`.cxx`/`.h`/`.hh`/`.hpp`/`.hxx`）及 QML/JS（`.qml`/`.js`/`.mjs`）文件。
 - UI 线程不做整图或分块的像素循环，显影放到后台线程。
 - 新建子目录前先在 `scripts/ci/test_directory_topology.py` 登记。

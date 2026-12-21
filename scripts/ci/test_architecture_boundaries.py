@@ -19,7 +19,9 @@ PRODUCTION_EXTS = {
     ".cpp",
     ".cxx",
     ".h",
+    ".hh",
     ".hpp",
+    ".hxx",
     ".mm",
     ".m",
     ".swift",
@@ -28,6 +30,8 @@ PRODUCTION_EXTS = {
     ".cs",
     ".py",
     ".qml",
+    ".js",
+    ".mjs",
 }
 BUILD_EXTS = {".cmake", ".csproj", ".pbxproj"}
 EXCLUDED_SEGMENTS = {
@@ -81,8 +85,22 @@ MATH_ROOTS = (
     "tools/",
 )
 MATH_EXTS = {".swift", ".kt", ".java", ".cs", ".py"}
-# Linux 壳的界面层就是 C++ 与 QML，所以对它额外扫描这些后缀；其他客户端的原生 C++ 桥不在此列。
-MATH_EXTS_BY_ROOT = {"RawLabLinux/": {".cpp", ".h", ".qml"}}
+# Linux 壳的界面层就是 C++ 与 QML/JS，所以对它额外扫描这些后缀；其他客户端的原生 C++ 桥不在此列。
+MATH_EXTS_BY_ROOT = {
+    "RawLabLinux/": {
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".qml",
+        ".js",
+        ".mjs",
+    }
+}
 
 _C_COMMENTS_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
 _PY_COMMENTS_RE = re.compile(r"#[^\n]*")
@@ -391,7 +409,11 @@ class ArchitectureBoundariesTests(unittest.TestCase):
         files = {
             "RawLabLinux/Bridge/Fill.cpp": loop_cpp,
             "RawLabLinux/Bridge/Matrix.h": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.hpp": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.hh": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.cc": loop_cpp,
             "RawLabLinux/Qml/Luma.qml": "property real luma: 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b\n",
+            "RawLabLinux/Qml/Helper.js": "function luma(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }\n",
             "RawLabLinux/tests/FillTests.cpp": loop_cpp,
             "RawLabWindows/native/Fill.cpp": loop_cpp,
         }
@@ -405,8 +427,12 @@ class ArchitectureBoundariesTests(unittest.TestCase):
             self.assertEqual(
                 scan_boundaries(root, ratchet),
                 [
+                    "legacy_pixel_loops: new unbaselined occurrence in RawLabLinux/Bridge/Extra.cc (1)",
                     "legacy_pixel_loops: new unbaselined occurrence in RawLabLinux/Bridge/Fill.cpp (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Extra.hh (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Extra.hpp (1)",
                     "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Matrix.h (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Qml/Helper.js (1)",
                     "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Qml/Luma.qml (1)",
                 ],
             )

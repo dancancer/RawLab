@@ -36,14 +36,14 @@ int main(int argc, char* argv[]) {
         if (window == nullptr) {
             return 1;
         }
-        // 只在冒烟退出前抓一帧存盘；像素检查交给外部脚本，应用自身不在 UI 线程遍历像素。
+        // 只在冒烟退出前通过队列信号抓一帧存盘，避免 basic 渲染循环内重入；像素检查交给外部脚本。
         QObject::connect(
-            window, &QQuickWindow::frameSwapped, &app,
+            window, &QQuickWindow::frameSwapped, window,
             [window, path = parser.value(smoke)] {
                 const QImage frame = window->grabWindow();
                 QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
             },
-            Qt::SingleShotConnection);
+            static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
     }
     return QGuiApplication::exec();
 }
