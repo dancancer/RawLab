@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 用 aqtinstall 装的官方 Qt 6.8.3 构建 RawLabLinux，链接已构建好的 lutools（libsony2fuji.so）。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+QT_VERSION=6.8.3
+AQT_VERSION=3.3.0
+QT_ROOT="${RAWLAB_QT_ROOT:-$ROOT/.cache/shared/qt}"
+LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR:-${RAWLAB_LINUX_BUILD_DIR:-$ROOT/.cache/tmp/linux-headless-build}/core}"
+BUILD_DIR="${RAWLAB_LINUX_APP_BUILD_DIR:-$ROOT/.cache/tmp/rawlab-linux-app}"
+JOBS="${JOBS:-$(nproc)}"
+
+case "$(uname -m)" in
+    x86_64) qt_host=linux qt_arch=linux_gcc_64 qt_dir=gcc_64 ;;
+    aarch64) qt_host=linux_arm64 qt_arch=linux_gcc_arm64 qt_dir=gcc_arm64 ;;
+    *) echo "unsupported architecture: $(uname -m)" >&2; exit 2 ;;
+esac
+QT_PREFIX="$QT_ROOT/$QT_VERSION/$qt_dir"
+
+# Qt 缓存目录可能被多个构建同时使用：加锁后检查安装完成标记，中途失败的半成品会被清掉重装。
+mkdir -p "$QT_ROOT"
+exec 9>"$QT_ROOT/.install.lock"
+flock 9
+if [[ ! -f "$QT_PREFIX/.rawlab-installed" ]]; then
+    rm -rf "$QT_PREFIX"
+    # aqt 把 aqtinstall.log 写到当前目录，在缓存目录里运行，免得落进仓库根目录。
+    (cd "$QT_ROOT" && uvx --from "aqtinstall==$AQT_VERSION" aqt install-qt "$qt_host" desktop "$QT_VERSION" "$qt_arch" \
+        --outputdir .)
+    touch "$QT_PREFIX/.rawlab-installed"
+fi
+flock -u 9
+
+cmake -S "$ROOT/RawLabLinux" -B "$BUILD_DIR" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+    -DRAWLAB_LUTOOLS_BUILD_DIR="$LUTOOLS_BUILD_DIR"
+cmake --build "$BUILD_DIR" -j "$JOBS"
+echo "built $BUILD_DIR/rawlab"
