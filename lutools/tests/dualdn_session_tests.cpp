@@ -15,7 +15,10 @@ int main(int argc, char** argv) {
     using namespace sony2fuji::ai;
     namespace fs = std::filesystem;
     try {
-        if (argc != 3 || !fs::create_directory(argv[2])) throw std::runtime_error("requires model and fresh cache directory");
+        if (argc != 3) throw std::runtime_error("requires model and cache directory");
+        // 构建目录会保留到下一次运行，失败或被中止的运行会留下这个目录：先清空再建。
+        fs::remove_all(argv[2]);
+        if (!fs::create_directories(argv[2])) throw std::runtime_error("cannot create cache directory");
         auto require = [](bool value, const char* reason) { if (!value) throw std::runtime_error(reason); };
         const fs::path source = fs::path(argv[2]) / "source.raw";
         { std::ofstream(source) << "source identity fixture"; }
