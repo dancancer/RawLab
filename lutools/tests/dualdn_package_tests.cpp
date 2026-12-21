@@ -38,7 +38,8 @@ int main(int argc, char** argv) {
             else if (pathCase == "supplementary") root += std::filesystem::u8path(u8"-\U0001f4f7 \u6a21\u578b");
             else throw std::runtime_error("unknown path case");
         }
-        if (!std::filesystem::create_directory(root)) throw std::runtime_error("temporary directory already exists");
+        std::filesystem::remove_all(root);
+        if (!std::filesystem::create_directories(root)) throw std::runtime_error("cannot create temporary directory");
         created = true;
         const auto sample = root / "sample";
         { std::ofstream out(sample); }

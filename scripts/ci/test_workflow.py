@@ -1,4 +1,5 @@
 """Semantic invariant guards for the hosted CI workflows."""
+import json
 import os
 from pathlib import Path
 import re
@@ -33,6 +34,7 @@ SELECTOR_RUNS_ON = {
     "macos": "${{ matrix.runner }}",
     "windows": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
     "windows-batch-selection": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
+    "linux": "${{ fromJSON(needs.changes.outputs.linux_runner) }}",
     "ios": "${{ fromJSON(needs.changes.outputs.ios_runner) }}",
 }
 SELF_HOSTED_BRANCHES = (
@@ -224,6 +226,8 @@ def _eval_gha_expr(expr, context):
                 if val == "format":
                     fmt = str(args[0])
                     return fmt.format(*["" if a is None else a for a in args[1:]])
+                if val == "fromJSON":
+                    return json.loads(str(args[0]))
                 raise ValueError(f"Unsupported function {val} in {expr}")
             if val == "true":
                 return True
@@ -891,6 +895,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(select["env"]["RAWLAB_LOCAL_RUNNERS"], "${{ vars.RAWLAB_LOCAL_RUNNERS }}")
         self.assertEqual(self.text.count("vars.RAWLAB_LOCAL_RUNNERS"), 1)
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["ios_runner"], "${{ steps.select.outputs.ios_runner }}")
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["linux_runner"], "${{ steps.select.outputs.linux_runner }}")
 
     def test_local_runner_steps_never_install_with_sudo_or_homebrew(self):
         for job in self.workflow["jobs"].values():
@@ -902,6 +907,8 @@ class WorkflowContractTests(unittest.TestCase):
                     if step.get("uses", "").startswith("actions/setup-python@"):
                         self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     run = step.get("run", "")
+                    if "apt-get" in _non_comment_text(run):
+                        self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     if "brew install" not in run:
                         continue
                     self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
@@ -967,7 +974,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_every_cache_of_a_locally_routable_job_is_separated_or_verified(self):
         seen = 0
         routable = sorted(name for name, job in self.workflow["jobs"].items() if "${{" in str(job.get("runs-on")))
-        self.assertEqual(routable, ["ios", "macos", "windows", "windows-batch-selection"])
+        self.assertEqual(routable, ["ios", "linux", "macos", "windows", "windows-batch-selection"])
         for job_name in routable:
             job = self.workflow["jobs"][job_name]
             for step in job["steps"]:
@@ -2178,30 +2185,41 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(_strip_expr(job["if"]), "needs.changes.outputs.linux == 'true'")
         self.assertEqual(jobs["changes"]["outputs"]["linux"], "${{ steps.select.outputs.linux }}")
         self.assertIn("linux", _needs_set(jobs["result"]))
-        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["runs-on"], SELECTOR_RUNS_ON["linux"])
         container = job["container"]
-        self.assertEqual(container if isinstance(container, str) else container["image"], "ubuntu:24.04")
+        self.assertIsInstance(container, str, "container must stay a string expression so empty disables Docker")
+        for runner_label, want_image in (("ubuntu-24.04", "ubuntu:24.04"), ("rawlab-linux-123", "")):
+            ctx = {"needs": {"changes": {"outputs": {"linux_runner": json.dumps(runner_label)}}}}
+            self.assertEqual(_eval_gha_template(container, ctx), want_image)
+        self.assertEqual(job["env"]["LIBGL_ALWAYS_SOFTWARE"], "1")
+        self.assertEqual(job["env"]["PYTHONDONTWRITEBYTECODE"], "1")
 
         steps = job["steps"]
         names = [step.get("name", "") for step in steps]
         install = next(i for i, step in enumerate(steps) if "apt-get install" in step.get("run", ""))
         checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+        configure = names.index("Configure the Linux runner")
         self.assertIn(" git ", f" {_norm(steps[install]['run'])} ", "git before checkout keeps .git for git check-attr")
         self.assertLess(install, checkout)
+        self.assertLess(checkout, configure)
         builds = [i for i, step in enumerate(steps) if "bash lutools/platform/linux/verify-headless.sh" in step.get("run", "")]
         mcps = [i for i, step in enumerate(steps)
                 if "python -m unittest discover -s tools/mcp/tests" in step.get("run", "")]
-        self.assertEqual((len(builds), len(mcps)), (1, 1))
-        build, mcp = builds[0], mcps[0]
-        self.assertLess(checkout, build)
+        apps = [i for i, step in enumerate(steps) if "bash RawLabLinux/scripts/ci-build-smoke.sh" in step.get("run", "")]
+        self.assertEqual((len(builds), len(mcps), len(apps)), (1, 1, 1))
+        build, mcp, app = builds[0], mcps[0], apps[0]
+        self.assertLess(configure, build)
         self.assertLess(build, mcp, "tools/mcp drives the CLI verify-headless.sh built")
-        for index in (build, mcp):
-            self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs both suites")
+        self.assertLess(mcp, app, "RawLabLinux links libsony2fuji.so after core and tools/mcp pass")
+        for index in (build, mcp, app):
+            self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs every Linux suite")
             self.assertNotIn("continue-on-error", steps[index])
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = str(Path(directory).resolve())
-            built = self._run_linux_step(steps[build], workspace)
+            self._run_linux_step(steps[configure], workspace, {"CI_RUNNER_ENVIRONMENT": "github-hosted"})
+            hosted_env = dict(line.split("=", 1) for line in Path(workspace, "env").read_text().splitlines())
+            built = self._run_linux_step(steps[build], workspace, hosted_env)
             verify = [call for call in built if call[0] == "bash lutools/platform/linux/verify-headless.sh"]
             self.assertEqual(len(verify), 1, built)
             _, build_dir, archives, _ = verify[0]
@@ -2215,6 +2233,211 @@ class WorkflowContractTests(unittest.TestCase):
         script = (ROOT / "lutools/platform/linux/verify-headless.sh").read_text(encoding="utf-8")
         self.assertIn('BUILD_DIR="${RAWLAB_LINUX_BUILD_DIR:-', script)
         self.assertIn('CLI="$BUILD_DIR/core/bin/sony2fuji"', script)
+        ctest_calls = _ctest_invocations(script)
+        self.assertEqual(len(ctest_calls), 2, ctest_calls)
+        for invocation in ctest_calls:
+            self.assertIn("--no-tests=error", invocation, f"verify-headless.sh ctest missing --no-tests=error: {invocation}")
+        self.assertIn("patch-libraw.cmake", script)
+        self.assertIn("manifest.py", script)
+        self.assertIn("patch_stamp=", script)
+        self.assertIn("tar -xmf", script)
+        self.assertIn("$BUILD_DIR/core/raw-dependencies", script)
+        self.assertNotIn('touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"', script)
+        self.assertIn("$CACHE_DIR/$archive.tmp.$$", script)
+        self.assertIn("verify_sha256", script)
+
+        # Behavior check: fetch_archive must self-heal truncated warm archives and corrupt cache entries.
+        import hashlib
+        fetch_start = script.index("verify_sha256() {")
+        fetch_end = script.index('fetch_archive "$RAWLAB_LIBRAW_ARCHIVE"')
+        fetch_defs = script[fetch_start:fetch_end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_dir = root / "build"
+            cache_dir = root / "cache"
+            cache_dir.mkdir()
+            payload = b"valid-libraw-tarball-bytes\n"
+            good_sha = hashlib.sha256(payload).hexdigest()
+            (build_dir / "archives").mkdir(parents=True)
+            (build_dir / "archives" / "a.tar.gz").write_bytes(b"truncated")
+            (cache_dir / "a.tar.gz").write_bytes(b"corrupt-cache")
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            curl_stub = stub_bin / "curl"
+            curl_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "out=''\n"
+                "while [[ $# -gt 0 ]]; do\n"
+                "  if [[ \"$1\" == '-o' ]]; then out=\"$2\"; shift 2; else shift; fi\n"
+                "done\n"
+                f"printf 'valid-libraw-tarball-bytes\\n' > \"$out\"\n",
+                encoding="utf-8",
+            )
+            curl_stub.chmod(0o755)
+            probe_env = {**os.environ, "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}",
+                         "BUILD_DIR": str(build_dir), "CACHE_DIR": str(cache_dir)}
+            res = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c",
+                 fetch_defs + f'\nfetch_archive "a.tar.gz" "{good_sha}" "https://example.invalid/a.tar.gz"\n'],
+                env=probe_env, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual((build_dir / "archives" / "a.tar.gz").read_bytes(), payload)
+            self.assertEqual((cache_dir / "a.tar.gz").read_bytes(), payload)
+
+        # Behavior check: patch_stamp must change when LibRaw third_party payload files change.
+        stamp_start = script.index("patch_inputs=(")
+        stamp_end = script.index('if [[ "$(cat "$SRC_DIR/')
+        stamp_block = script[stamp_start:stamp_end]
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            for rel in (
+                "lutools/cmake/patch-libraw.cmake",
+                "lutools/cmake/libraw/manifest.py",
+                "lutools/cmake/libraw/manifest.json",
+                "lutools/cmake/libraw-aahd.cmake",
+                "lutools/third_party/rawspeed-camera-calibration.inc",
+                "lutools/third_party/nikon_he/codec.h",
+                "lutools/third_party/libraw/sony_arw6.cpp",
+            ):
+                dst = fake_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(f"initial-{rel}\n", encoding="utf-8")
+
+            def compute_stamp():
+                out = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c",
+                     'export PATH="$PATH:/sbin:/usr/sbin"\n' + stamp_block + '\nprintf "%s" "$patch_stamp"\n'],
+                    env={**os.environ, "ROOT": str(fake_root)},
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                return out.stdout.strip()
+
+            base_stamp = compute_stamp()
+            for mutated in (
+                "lutools/third_party/nikon_he/codec.h",
+                "lutools/third_party/libraw/sony_arw6.cpp",
+                "lutools/third_party/rawspeed-camera-calibration.inc",
+            ):
+                p = fake_root / mutated
+                p.write_text("mutated\n", encoding="utf-8")
+                self.assertNotEqual(compute_stamp(), base_stamp, f"patch_stamp missed {mutated}")
+                p.write_text(f"initial-{mutated}\n", encoding="utf-8")
+
+        if shutil.which("cmake"):
+            # Behavior check: warm HDR CMakeCache recovers across git clean and cache-root switches including raw-jpeg.cmake.
+            with tempfile.TemporaryDirectory() as tmp:
+                probe = Path(tmp)
+                cmake_dir = probe / "cmake"
+                cmake_dir.mkdir()
+                shutil.copy2(ROOT / "lutools/cmake/hdr-codec.cmake", cmake_dir / "hdr-codec.cmake")
+                shutil.copy2(ROOT / "lutools/cmake/hdr-portable.cmake", cmake_dir / "hdr-portable.cmake")
+                shutil.copy2(ROOT / "lutools/cmake/raw-jpeg.cmake", cmake_dir / "raw-jpeg.cmake")
+                log_file = probe / "hdr_calls.log"
+                (cmake_dir / "hdr_sources.py").write_text(
+                    "import pathlib, sys\n"
+                    f"log = pathlib.Path({str(log_file)!r})\n"
+                    "log.open('a', encoding='utf-8').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                    "root = pathlib.Path(sys.argv[sys.argv.index('--cache-root') + 1]) if '--cache-root' in sys.argv else "
+                    f"pathlib.Path({str(probe / 'default_shared')!r})\n"
+                    "dirs = [root / n for n in ('uhdr', 'jpeg', 'heif', 'de265', 'lcms')]\n"
+                    "for d in dirs:\n"
+                    "    d.mkdir(parents=True, exist_ok=True)\n"
+                    "jpeg = dirs[1]\n"
+                    "(jpeg / 'LICENSE.md').write_text('ok\\n', encoding='utf-8')\n"
+                    "(jpeg / 'README.ijg').write_text('ok\\n', encoding='utf-8')\n"
+                    "(jpeg / 'CMakeLists.txt').write_text(\n"
+                    "    'cmake_minimum_required(VERSION 3.20)\\nproject(stub_jpeg NONE)\\n'\n"
+                    "    'install(FILES LICENSE.md DESTINATION include)\\n', encoding='utf-8')\n"
+                    "print(';'.join(f'{d}//' for d in (dirs if '--portable' in sys.argv else dirs[:2])))\n",
+                    encoding="utf-8",
+                )
+                (cmake_dir / "probe.cmake").write_text(
+                    'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-codec.cmake" _hc)\n'
+                    'string(FIND "${_hc}" "set(patched_uhdr_dir" _hc_cut)\n'
+                    'string(SUBSTRING "${_hc}" 0 ${_hc_cut} _hc_head)\n'
+                    'string(APPEND _hc_head "message(STATUS \\"UHDR=\\${rawlab_ultrahdr_SOURCE_DIR}\\")\\n'
+                    'message(STATUS \\"JPEG=\\${rawlab_jpeg_source_SOURCE_DIR}\\")\\nendfunction()\\nrawlab_add_hdr_codec()\\n")\n'
+                    'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/hc_stub.cmake" "${_hc_head}")\n'
+                    'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-portable.cmake" _hp)\n'
+                    'string(FIND "${_hp}" "set(BUILD_SHARED_LIBS OFF)" _hp_cut)\n'
+                    'string(SUBSTRING "${_hp}" 0 ${_hp_cut} _hp_head)\n'
+                    'string(APPEND _hp_head "endfunction()\\nrawlab_add_portable_hdr_codecs()\\n")\n'
+                    'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/hp_stub.cmake" "${_hp_head}")\n'
+                    'include("${CMAKE_CURRENT_LIST_DIR}/hc_stub.cmake")\n'
+                    'include("${CMAKE_CURRENT_LIST_DIR}/hp_stub.cmake")\n',
+                    encoding="utf-8",
+                )
+                src = probe / "src"
+                src.mkdir()
+                (src / "CMakeLists.txt").write_text(
+                    'cmake_minimum_required(VERSION 3.20)\nproject(hdr_probe NONE)\n'
+                    f'include("{cmake_dir / "probe.cmake"}")\n',
+                    encoding="utf-8",
+                )
+                bld = probe / "bld"
+                env_no_hdr = {k: v for k, v in os.environ.items() if k != "RAWLAB_HDR_SOURCE_CACHE"}
+                r1 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld)], env=env_no_hdr,
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+                shutil.rmtree(probe / "default_shared")
+                log_file.write_text("", encoding="utf-8")
+                slot1 = probe / "slot1"
+                r2 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld)],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(),
+                                 [f"--cache-root {slot1}", f"--portable --cache-root {slot1}"])
+                self.assertIn(f"UHDR={slot1 / 'uhdr'}", r2.stdout)
+                self.assertIn(f"JPEG={slot1 / 'jpeg'}", r2.stdout)
+                # Warm cache-root switch while slot1 still exists must update both hdr-codec and raw-jpeg.
+                log_file.write_text("", encoding="utf-8")
+                slot2 = probe / "slot2"
+                r3 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld), f"-DRAWLAB_HDR_SOURCE_CACHE={slot2}"],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot2)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(),
+                                 [f"--cache-root {slot2}", f"--portable --cache-root {slot2}"])
+                self.assertIn(f"UHDR={slot2 / 'uhdr'}", r3.stdout)
+                self.assertIn(f"JPEG={slot2 / 'jpeg'}", r3.stdout)
+                # Warm user override of FETCHCONTENT_SOURCE_DIR_RAWLAB_ULTRAHDR must not be clobbered.
+                custom_uhdr = probe / "custom_uhdr"
+                custom_uhdr.mkdir()
+                r3b = subprocess.run(
+                    ["cmake", "-S", str(src), "-B", str(bld),
+                     f"-DFETCHCONTENT_SOURCE_DIR_RAWLAB_ULTRAHDR={custom_uhdr}"],
+                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot2)},
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(r3b.returncode, 0, r3b.stdout + r3b.stderr)
+                self.assertIn(f"UHDR={custom_uhdr}", r3b.stdout)
+                self.assertIn(f"JPEG={slot2 / 'jpeg'}", r3b.stdout)
+                bld_empty = probe / "bld_empty"
+                log_file.write_text("", encoding="utf-8")
+                r4 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld_empty), "-DRAWLAB_HDR_SOURCE_CACHE="],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(), ["", "--portable"])
+                # Windows/Android/iOS order: pre-existing rawlab_jpeg target must not cache JPEG_SOURCE.
+                src_pre = probe / "src_pre"
+                src_pre.mkdir()
+                (src_pre / "CMakeLists.txt").write_text(
+                    'cmake_minimum_required(VERSION 3.20)\nproject(hdr_pre NONE)\n'
+                    'add_library(rawlab_jpeg STATIC IMPORTED GLOBAL)\n'
+                    f'include("{cmake_dir / "probe.cmake"}")\n',
+                    encoding="utf-8",
+                )
+                bld_pre = probe / "bld_pre"
+                r5 = subprocess.run(["cmake", "-S", str(src_pre), "-B", str(bld_pre)],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r5.returncode, 0, r5.stdout + r5.stderr)
+                self.assertNotIn("FETCHCONTENT_SOURCE_DIR_RAWLAB_JPEG_SOURCE:PATH=",
+                                 (bld_pre / "CMakeCache.txt").read_text(encoding="utf-8"))
 
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])
@@ -2226,23 +2449,27 @@ class WorkflowContractTests(unittest.TestCase):
         source_path = steps[restores["source-archives-cache"]]["with"]["path"].strip()
         self.assertEqual(archives, f"{workspace}/{source_path}", "the build reads the archives the cache restored")
         self.assertEqual(steps[restores["assets-cache"]]["with"]["path"].strip(), ".cache/shared/assets")
-        fork = {"_success": True, "github": {"repository": "dancancer/RawLab", "event_name": "pull_request",
-                                             "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}}}}
+        fork = {"_success": True, "runner": {"environment": "github-hosted"},
+                "github": {"repository": "dancancer/RawLab", "event_name": "pull_request",
+                           "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}}}}
         internal = {**fork, "github": {**fork["github"], "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}}}}
         push = {**fork, "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}}}
+        local_push = {**push, "runner": {"environment": "self-hosted"}}
         for cache_id, restore in restores.items():
             with self.subTest(cache=cache_id):
                 self.assertLess(restore, build, "restore before the build downloads anything")
                 self.assertEqual(steps[restore].get("continue-on-error"), "true")
-                self.assertNotIn("if", steps[restore])
+                self.assertEqual(_strip_expr(steps[restore].get("if", "")), "runner.environment == 'github-hosted'")
                 matching = [step for step in saves if step["with"]["key"] == steps[restore]["with"]["key"]]
                 self.assertEqual(len(matching), 1)
                 save = matching[0]
                 self.assertEqual(save["with"]["path"], steps[restore]["with"]["path"])
                 self.assertGreater(steps.index(save), mcp)
+                self.assertGreater(steps.index(save), app)
                 expr = _strip_expr(save["if"])
                 outcome = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "false"}}}}
                 self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**fork, **outcome})), "fork pull requests never save")
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**local_push, **outcome})), "self-hosted runners never save actions/cache")
                 self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**internal, **outcome})))
                 self.assertTrue(_gha_truthy(_eval_gha_expr(expr, {**push, **outcome})))
                 hit = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "true"}}}}
@@ -2256,6 +2483,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         pull = {"pull_request": {"base": {"ref": "development"}, "head": {"ref": "feature/x"}, "draft": False}}
         for changed, expected in ((["lutools/src/pipeline/sdr/pipeline.cpp"], True),
+                                  (["RawLabLinux/App/main.cpp"], True),
                                   (["tools/mcp/src/rawlab_mcp/server.py"], True),
                                   (["scripts/ci/affected_platforms.py", "scripts/ci/test_workflow.py"], False),
                                   ([".github/workflows/ci.yml"], False), (["RawLabMac/build.sh"], False),
@@ -2272,6 +2500,286 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "contracts"}}))
         self.assertFalse(linux_job_runs("workflow_dispatch", {"inputs": {"platform": "macos", "checks": "native"}}))
         self.assertIn("linux", self.workflow["on"]["workflow_dispatch"]["inputs"]["platform"]["options"])
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_linux_local_runner_caches_warm_tree_and_configuration_contracts(self):
+        job = self.workflow["jobs"]["linux"]
+        steps = job["steps"]
+
+        container = job["container"]
+        self.assertIsInstance(container, str)
+        self.assertEqual(
+            _eval_gha_template(container, {"needs": {"changes": {"outputs": {"linux_runner": json.dumps("ubuntu-24.04")}}}}),
+            "ubuntu:24.04",
+        )
+        self.assertEqual(
+            _eval_gha_template(container, {"needs": {"changes": {"outputs": {"linux_runner": json.dumps("rawlab-linux-123")}}}}),
+            "",
+        )
+        self.assertEqual(job["env"].get("PYTHONDONTWRITEBYTECODE"), "1")
+
+        hosted_only_names = {"Install the headless core toolchain", "Prepare X3F Rust renderer toolchain"}
+        local_ctx = {
+            "_success": True,
+            "runner": {"environment": "self-hosted"},
+            "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+            "steps": {
+                "assets-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                "cargo-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                "source-archives-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+            },
+        }
+        hosted_ctx = {**local_ctx, "runner": {"environment": "github-hosted"}}
+        seen_hosted_only = set()
+        seen_caches = 0
+        for step in steps:
+            name = step.get("name", "")
+            uses = step.get("uses", "")
+            if name in hosted_only_names or uses.startswith(("actions/cache/restore@", "actions/cache/save@")):
+                expr = _strip_expr(step.get("if", ""))
+                self.assertIn("runner.environment == 'github-hosted'", expr, name or uses)
+                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, local_ctx)), f"{name or uses} must skip self-hosted")
+                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, hosted_ctx)), f"{name or uses} must run github-hosted")
+                if name in hosted_only_names:
+                    seen_hosted_only.add(name)
+                else:
+                    seen_caches += 1
+        self.assertEqual(seen_hosted_only, hosted_only_names)
+        self.assertEqual(seen_caches, 6)
+
+        checkout_idx, checkout = next((i, s) for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/checkout@"))
+        clean_idx, clean_step = next(
+            (i, s) for i, s in enumerate(steps)
+            if s.get("name") == "Clean untracked workspace files outside the warm build tree"
+        )
+        cfg_idx, cfg_step = next(
+            (i, s) for i, s in enumerate(steps)
+            if s.get("name") == "Configure the Linux runner"
+        )
+        self.assertLess(checkout_idx, clean_idx)
+        self.assertLess(clean_idx, cfg_idx)
+        self.assertEqual(clean_step.get("run", "").strip(), "git clean -ffdx -e /build/linux-headless/")
+        checkout_clean = _strip_expr(checkout["with"].get("clean", ""))
+        clean_if = _strip_expr(clean_step.get("if", ""))
+        hosted_warm = {"runner": {"environment": "github-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+        local_warm = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+        local_cold = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "true"}}}}
+        self.assertTrue(_gha_truthy(_eval_gha_expr(checkout_clean, hosted_warm)))
+        self.assertTrue(_gha_truthy(_eval_gha_expr(checkout_clean, local_cold)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(checkout_clean, local_warm)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, hosted_warm)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, local_cold)))
+        self.assertTrue(_gha_truthy(_eval_gha_expr(clean_if, local_warm)))
+
+        self.assertEqual(cfg_step.get("env", {}).get("CI_RUNNER_ENVIRONMENT"), "${{ runner.environment }}")
+        self.assertIn("egl=/usr/share/glvnd/egl_vendor.d/50_mesa.json", cfg_step["run"])
+        pinned_toolchain = re.search(
+            r"^rustup toolchain install ([0-9][0-9.]*) ",
+            (ROOT / "scripts/ci/prepare-rust.sh").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        ).group(1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "work"
+            (work / "scripts/ci").mkdir(parents=True)
+            for rel in ("scripts/ci/require-tools.sh", "scripts/ci/prepare-rust.sh"):
+                shutil.copy2(ROOT / rel, work / rel)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            git_log = root / "git.log"
+            for tool in ("cc", "c++", "clang", "cmake", "ninja", "pkg-config", "nasm",
+                         "glslangValidator", "curl", "python3", "uv", "uvx"):
+                p = bin_dir / tool
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+            (bin_dir / "nproc").write_text("#!/bin/sh\necho 8\n", encoding="utf-8")
+            (bin_dir / "nproc").chmod(0o755)
+            (bin_dir / "git").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GIT_LOG"\n', encoding="utf-8")
+            (bin_dir / "git").chmod(0o755)
+            (bin_dir / "rustup").write_text(
+                f'#!/bin/sh\n'
+                f'if [ "$2" = target ]; then printf "%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                f'if [ "$2" = component ]; then printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                f'exit 1\n',
+                encoding="utf-8",
+            )
+            (bin_dir / "rustup").chmod(0o755)
+
+            mesa = root / "50_mesa.json"
+            mesa.write_text('{"file_format_version": "1.0.0"}\n', encoding="utf-8")
+            script = cfg_step["run"].replace("/usr/share/glvnd/egl_vendor.d/50_mesa.json", str(mesa))
+            slot_dir = root / "slot1"
+            slot_dir.mkdir()
+            link_dir = root / "slot_link"
+            os.symlink(slot_dir, link_dir)
+            gh_env = root / "github_env"
+            base_env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "GITHUB_ENV": str(gh_env),
+                "GIT_LOG": str(git_log),
+                "HOME": str(root / "home"),
+            }
+            (root / "home").mkdir()
+
+            def run_cfg(extra_env):
+                gh_env.write_text("", encoding="utf-8")
+                git_log.write_text("", encoding="utf-8")
+                return subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                    cwd=str(work),
+                    env={**base_env, **extra_env},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+
+            ok = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir) + "/",
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            exported = dict(line.split("=", 1) for line in gh_env.read_text().splitlines() if "=" in line)
+            self.assertEqual(exported, {
+                "JOBS": "16",
+                "CMAKE_BUILD_PARALLEL_LEVEL": "16",
+                "RUSTUP_TOOLCHAIN": pinned_toolchain,
+                "CARGO_HOME": str(slot_dir / "cargo"),
+                "RAWLAB_SOURCE_ARCHIVE_CACHE": str(slot_dir / "source-archives"),
+                "RAWLAB_HDR_SOURCE_CACHE": str(slot_dir),
+                "RAWLAB_ASSET_CACHE": str(slot_dir / "assets"),
+                "RAWLAB_QT_ROOT": str(slot_dir / "qt"),
+                "UV_CACHE_DIR": str(slot_dir / "uv"),
+                "UV_PYTHON_DOWNLOADS": "never",
+                "__EGL_VENDOR_LIBRARY_FILENAMES": str(mesa),
+            })
+            for sub in ("cargo", "source-archives", "assets", "uv", "qt"):
+                self.assertTrue((slot_dir / sub).is_dir(), sub)
+            rust_stamp = work / "build/linux-headless/.rust-toolchain"
+            self.assertTrue(rust_stamp.is_file(), "Configure step must stamp build/linux-headless/.rust-toolchain")
+            self.assertEqual(rust_stamp.read_text(encoding="utf-8").strip(), pinned_toolchain)
+
+            # Warm x3f-rust survives when the stamp matches, and is purged when the stamp is stale or missing.
+            x3f_rust = work / "build/linux-headless/core/x3f-rust"
+            x3f_rust.mkdir(parents=True)
+            (x3f_rust / "marker").write_text("warm", encoding="utf-8")
+            ok_warm = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok_warm.returncode, 0, ok_warm.stdout + ok_warm.stderr)
+            self.assertTrue((x3f_rust / "marker").is_file(), "matching toolchain stamp must preserve warm x3f-rust")
+
+            for stale_state in ("0.0.1", None):
+                with self.subTest(stale_rust_stamp=stale_state):
+                    x3f_rust.mkdir(parents=True, exist_ok=True)
+                    (x3f_rust / "marker").write_text("stale", encoding="utf-8")
+                    if stale_state is None:
+                        rust_stamp.unlink(missing_ok=True)
+                    else:
+                        rust_stamp.write_text(stale_state + "\n", encoding="utf-8")
+                    ok_stale = run_cfg({
+                        "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                        "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                        "RAWLAB_CI_JOBS": "16",
+                    })
+                    self.assertEqual(ok_stale.returncode, 0, ok_stale.stdout + ok_stale.stderr)
+                    self.assertFalse(x3f_rust.exists(), f"stale toolchain stamp ({stale_state!r}) must purge x3f-rust")
+                    self.assertEqual(rust_stamp.read_text(encoding="utf-8").strip(), pinned_toolchain)
+
+            # Large rustup output must not trip SIGPIPE under bash -eo pipefail.
+            rustup_stub = bin_dir / "rustup"
+            orig_rustup = rustup_stub.read_text(encoding="utf-8")
+            rustup_stub.write_text(
+                '#!/bin/sh\n'
+                'if [ "$2" = target ]; then\n'
+                '  printf "%s-unknown-linux-gnu\\n" "$(uname -m)"\n'
+                '  i=0; while [ "$i" -lt 4000 ]; do printf "extra-target-%d-padding-padding-padding\\n" "$i"; i=$((i+1)); done\n'
+                '  exit 0\n'
+                'fi\n'
+                'if [ "$2" = component ]; then\n'
+                '  printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"\n'
+                '  i=0; while [ "$i" -lt 4000 ]; do printf "extra-component-%d-padding-padding-padding\\n" "$i"; i=$((i+1)); done\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 1\n',
+                encoding="utf-8",
+            )
+            ok_large = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok_large.returncode, 0, ok_large.stdout + ok_large.stderr)
+
+            # Missing target or missing rust-docs must fail closed with ::error::.
+            for label, body in (
+                ("missing_target",
+                 '#!/bin/sh\n'
+                 'if [ "$2" = target ]; then printf "aarch64-unknown-none\\n"; exit 0; fi\n'
+                 'if [ "$2" = component ]; then printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'exit 1\n'),
+                ("missing_rust_docs",
+                 '#!/bin/sh\n'
+                 'if [ "$2" = target ]; then printf "%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'if [ "$2" = component ]; then printf "cargo-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'exit 1\n'),
+            ):
+                with self.subTest(rustup_failure=label):
+                    rustup_stub.write_text(body, encoding="utf-8")
+                    res = run_cfg({
+                        "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                        "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                        "RAWLAB_CI_JOBS": "16",
+                    })
+                    self.assertNotEqual(res.returncode, 0, f"accepted {label}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+            rustup_stub.write_text(orig_rustup, encoding="utf-8")
+
+            for bad_env in ("unknown", ""):
+                with self.subTest(bad_runner_env=bad_env):
+                    res = run_cfg({"CI_RUNNER_ENVIRONMENT": bad_env})
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad CI_RUNNER_ENVIRONMENT={bad_env!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+
+            for bad_cache in (None, "/", "rel/cache", str(root / "missing"), str(link_dir), str(link_dir) + "/"):
+                with self.subTest(bad_cache=bad_cache):
+                    env = {"CI_RUNNER_ENVIRONMENT": "self-hosted", "RAWLAB_CI_JOBS": "16"}
+                    if bad_cache is not None:
+                        env["RAWLAB_LOCAL_CACHE"] = bad_cache
+                    res = run_cfg(env)
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad RAWLAB_LOCAL_CACHE={bad_cache!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+
+            for bad_jobs in (None, "0", "-4", "abc"):
+                with self.subTest(bad_jobs=bad_jobs):
+                    env = {"CI_RUNNER_ENVIRONMENT": "self-hosted", "RAWLAB_LOCAL_CACHE": str(slot_dir)}
+                    if bad_jobs is not None:
+                        env["RAWLAB_CI_JOBS"] = bad_jobs
+                    res = run_cfg(env)
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad RAWLAB_CI_JOBS={bad_jobs!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+
+            mesa.unlink()
+            missing_mesa = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertNotEqual(missing_mesa.returncode, 0)
+            self.assertIn("::error::", missing_mesa.stdout + missing_mesa.stderr)
+
+            hosted = run_cfg({"CI_RUNNER_ENVIRONMENT": "github-hosted"})
+            self.assertEqual(hosted.returncode, 0, hosted.stdout + hosted.stderr)
+            hosted_exported = dict(line.split("=", 1) for line in gh_env.read_text().splitlines() if "=" in line)
+            self.assertEqual(hosted_exported, {
+                "JOBS": "8",
+                "CMAKE_BUILD_PARALLEL_LEVEL": "8",
+                "RAWLAB_SOURCE_ARCHIVE_CACHE": str(work / ".cache/ci/rawlab-deps"),
+            })
+            self.assertIn(f"config --global --add safe.directory {work}", git_log.read_text())
 
     def test_workflow_and_job_env_do_not_reference_invalid_contexts(self):
         workflow_files = sorted(

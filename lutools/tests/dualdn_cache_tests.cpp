@@ -22,9 +22,10 @@ void require(bool value, const char* message) { if (!value) throw std::runtime_e
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 2, "requires fresh temporary directory");
+        require(argc == 2, "requires temporary directory path");
         const auto root = std::filesystem::u8path(argv[1]);
-        require(std::filesystem::create_directory(root), "temporary directory already exists");
+        std::filesystem::remove_all(root);
+        require(std::filesystem::create_directories(root), "cannot create temporary directory");
         const auto raw = root / "source.raw";
         { std::ofstream(raw) << "immutable RAW fixture"; }
         const auto key = rawCacheKey(raw.string(), std::string(64, 'a'), 0);
