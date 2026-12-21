@@ -323,7 +323,10 @@ function Get-RowPixels($row) {
 function Resolve-KnownIssue($row, [uint64]$framePixels) {
     if (-not $row -or -not $row.gated -or $row.pass -or -not $row.host) { return '' }
     $text = '{0} {1}' -f $row.host.error, $row.host.gpu_error
-    $residentBudget = Get-SimulatedResidentBudget ([uint64]$row.planning_vram_bytes)
+    $planning = Get-HostInt64 $row 'planning_vram_bytes'
+    if ($planning -le 0) { $planning = Get-HostInt64 $row 'simulated_vram_bytes' }
+    if ($planning -le 0) { return '' }
+    $residentBudget = Get-SimulatedResidentBudget ([uint64]$planning)
     $frameRgbBytes = [decimal]$framePixels * 12
     foreach ($known in $script:knownIssues) {
         if ($known.flows -notcontains $row.flow) { continue }
@@ -629,7 +632,9 @@ try {
         $known = Resolve-KnownIssue $row $pixels
         if ($known) {
             $row.known_issue = $known
-            $budgetMiB = (Get-SimulatedResidentBudget ([uint64]$row.planning_vram_bytes)) / 1MB
+            $planning = Get-HostInt64 $row 'planning_vram_bytes'
+            if ($planning -le 0) { $planning = Get-HostInt64 $row 'simulated_vram_bytes' }
+            $budgetMiB = (Get-SimulatedResidentBudget ([uint64]$planning)) / 1MB
             Write-Output ('KNOWN-ISSUE: {0,-10} {1,-60} {2,-8} [known issue {3}] (frame {4:N1}MP, {5:N1} MiB/buf > {6:N1} MiB budget)' -f
                 $row.flow, $row.raw, $row.label, $known, ($pixels / 1e6), (([decimal]$pixels * 12) / 1MB), $budgetMiB)
         }
