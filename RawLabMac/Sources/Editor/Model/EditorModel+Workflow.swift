@@ -293,6 +293,7 @@ extension EditorModel {
         if let stagedResult {
             clearOpeningPreview()
             invalidateScheduledRenders()
+            publishedResultTileRenderID = detailTileRenderID
             acceptedOriginalSource=referenceSource(url)
             if let hdrEdge, let hdrSource, hdrSource == acceptedOriginalSource, let stagedNeutral,
                stagedResult.hdr != nil {

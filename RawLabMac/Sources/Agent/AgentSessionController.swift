@@ -88,6 +88,8 @@ public final class AgentSessionController {
     public var assistantPreviewSettings: Adjustments? = nil
     public var assistantPreviewFilmID: String? = nil
     public var isAssistantPreviewActive: Bool = false
+    public private(set) var previewOverrideRevision = UUID()
+    @ObservationIgnored public var onPreviewOverrideChanged: ((_ isActive: Bool, _ forPhotoSwitch: Bool) -> Void)?
 
     private var approvedSessionIDs: Set<String> = []
     private var revokedSessionIDs: Set<String> = []
@@ -401,19 +403,33 @@ public final class AgentSessionController {
     }
 
     public func setPreviewOverride(settings: Adjustments, filmID: String) {
+        let changed = !isAssistantPreviewActive ||
+            assistantPreviewSettings != settings ||
+            assistantPreviewFilmID != filmID
         assistantPreviewSettings = settings
         assistantPreviewFilmID = filmID
         isAssistantPreviewActive = true
+        if changed {
+            previewOverrideRevision = UUID()
+            onPreviewOverrideChanged?(true, false)
+        }
     }
 
-    public func clearPreviewOverride() {
+    public func clearPreviewOverride(forPhotoSwitch: Bool = false) {
+        let changed = isAssistantPreviewActive ||
+            assistantPreviewSettings != nil ||
+            assistantPreviewFilmID != nil
         assistantPreviewSettings = nil
         assistantPreviewFilmID = nil
         isAssistantPreviewActive = false
+        if changed {
+            previewOverrideRevision = UUID()
+            onPreviewOverrideChanged?(false, forPhotoSwitch)
+        }
     }
 
     public func resetForPhotoSwitch() {
-        clearPreviewOverride()
+        clearPreviewOverride(forPhotoSwitch: true)
         if !isTakeoverActive {
             steps = []
             errorMessage = nil

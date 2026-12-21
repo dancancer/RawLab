@@ -423,7 +423,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         committedEdit = finalSaved
         restoreAdjustmentState(finalSaved.state ?? targetState)
-        dirty = false
+        dirty = false; editRevision = UUID()
         agentController.clearPreviewOverride()
         adjustmentHistoryRevision &+= 1
         reloadEditSnapshots()
@@ -440,10 +440,10 @@ extension EditorModel: AgentWindowRpcHandler {
         guard let file else { return false }
         let currentKey = canonicalSnapshotPhotoKey(file)
         guard currentKey == banner.photoPath else { return false }
+        agentController.clearPreviewOverride()
         let restored = applyEditSnapshot(banner.baselineSnapshot)
         if restored {
             agentController.dismissRecentEditBanner()
-            agentController.clearPreviewOverride()
         }
         return restored
     }
