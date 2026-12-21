@@ -2205,12 +2205,14 @@ class WorkflowContractTests(unittest.TestCase):
         builds = [i for i, step in enumerate(steps) if "bash lutools/platform/linux/verify-headless.sh" in step.get("run", "")]
         mcps = [i for i, step in enumerate(steps)
                 if "python -m unittest discover -s tools/mcp/tests" in step.get("run", "")]
-        self.assertEqual((len(builds), len(mcps)), (1, 1))
-        build, mcp = builds[0], mcps[0]
+        apps = [i for i, step in enumerate(steps) if "bash RawLabLinux/scripts/ci-build-smoke.sh" in step.get("run", "")]
+        self.assertEqual((len(builds), len(mcps), len(apps)), (1, 1, 1))
+        build, mcp, app = builds[0], mcps[0], apps[0]
         self.assertLess(configure, build)
         self.assertLess(build, mcp, "tools/mcp drives the CLI verify-headless.sh built")
-        for index in (build, mcp):
-            self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs both suites")
+        self.assertLess(mcp, app, "RawLabLinux links libsony2fuji.so after core and tools/mcp pass")
+        for index in (build, mcp, app):
+            self.assertNotIn("if", steps[index], "a selected Linux job always builds and runs every Linux suite")
             self.assertNotIn("continue-on-error", steps[index])
 
         with tempfile.TemporaryDirectory() as directory:
@@ -2463,6 +2465,7 @@ class WorkflowContractTests(unittest.TestCase):
                 save = matching[0]
                 self.assertEqual(save["with"]["path"], steps[restore]["with"]["path"])
                 self.assertGreater(steps.index(save), mcp)
+                self.assertGreater(steps.index(save), app)
                 expr = _strip_expr(save["if"])
                 outcome = {"steps": {cache_id: {"outcome": "success", "outputs": {"cache-hit": "false"}}}}
                 self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**fork, **outcome})), "fork pull requests never save")
@@ -2480,6 +2483,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         pull = {"pull_request": {"base": {"ref": "development"}, "head": {"ref": "feature/x"}, "draft": False}}
         for changed, expected in ((["lutools/src/pipeline/sdr/pipeline.cpp"], True),
+                                  (["RawLabLinux/App/main.cpp"], True),
                                   (["tools/mcp/src/rawlab_mcp/server.py"], True),
                                   (["scripts/ci/affected_platforms.py", "scripts/ci/test_workflow.py"], False),
                                   ([".github/workflows/ci.yml"], False), (["RawLabMac/build.sh"], False),
@@ -2585,7 +2589,7 @@ class WorkflowContractTests(unittest.TestCase):
             bin_dir.mkdir()
             git_log = root / "git.log"
             for tool in ("cc", "c++", "clang", "cmake", "ninja", "pkg-config", "nasm",
-                         "glslangValidator", "curl", "python3", "uv"):
+                         "glslangValidator", "curl", "python3", "uv", "uvx"):
                 p = bin_dir / tool
                 p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
@@ -2645,11 +2649,12 @@ class WorkflowContractTests(unittest.TestCase):
                 "RAWLAB_SOURCE_ARCHIVE_CACHE": str(slot_dir / "source-archives"),
                 "RAWLAB_HDR_SOURCE_CACHE": str(slot_dir),
                 "RAWLAB_ASSET_CACHE": str(slot_dir / "assets"),
+                "RAWLAB_QT_ROOT": str(slot_dir / "qt"),
                 "UV_CACHE_DIR": str(slot_dir / "uv"),
                 "UV_PYTHON_DOWNLOADS": "never",
                 "__EGL_VENDOR_LIBRARY_FILENAMES": str(mesa),
             })
-            for sub in ("cargo", "source-archives", "assets", "uv"):
+            for sub in ("cargo", "source-archives", "assets", "uv", "qt"):
                 self.assertTrue((slot_dir / sub).is_dir(), sub)
             rust_stamp = work / "build/linux-headless/.rust-toolchain"
             self.assertTrue(rust_stamp.is_file(), "Configure step must stamp build/linux-headless/.rust-toolchain")

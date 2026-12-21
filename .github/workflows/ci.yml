@@ -1540,7 +1540,7 @@ jobs:
               exit 1
             fi
             bash scripts/ci/require-tools.sh cc c++ clang cmake ninja pkg-config nasm glslangValidator git curl \
-              python3 rustup uv
+              python3 rustup uv uvx
             toolchain="$(sed -n 's/^rustup toolchain install \([0-9][0-9.]*\) .*/\1/p' scripts/ci/prepare-rust.sh)"
             target="$(uname -m)-unknown-linux-gnu"
             installed_targets="$(rustup +"$toolchain" target list --installed 2>/dev/null || true)"
@@ -1562,7 +1562,7 @@ jobs:
               echo "::error::Missing on this local runner: $egl (Mesa's EGL vendor)."
               exit 1
             fi
-            mkdir -p "$local_cache/cargo" "$local_cache/source-archives" "$local_cache/assets" "$local_cache/uv"
+            mkdir -p "$local_cache/cargo" "$local_cache/source-archives" "$local_cache/assets" "$local_cache/uv" "$local_cache/qt"
             {
               printf 'JOBS=%s\n' "$RAWLAB_CI_JOBS"
               printf 'CMAKE_BUILD_PARALLEL_LEVEL=%s\n' "$RAWLAB_CI_JOBS"
@@ -1571,6 +1571,7 @@ jobs:
               printf 'RAWLAB_SOURCE_ARCHIVE_CACHE=%s\n' "$local_cache/source-archives"
               printf 'RAWLAB_HDR_SOURCE_CACHE=%s\n' "$local_cache"
               printf 'RAWLAB_ASSET_CACHE=%s\n' "$local_cache/assets"
+              printf 'RAWLAB_QT_ROOT=%s\n' "$local_cache/qt"
               printf 'UV_CACHE_DIR=%s\n' "$local_cache/uv"
               printf 'UV_PYTHON_DOWNLOADS=never\n'
               printf '__EGL_VENDOR_LIBRARY_FILENAMES=%s\n' "$egl"
