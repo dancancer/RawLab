@@ -9,7 +9,7 @@ EGLDisplay sharedDisplay() {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     if (display == EGL_NO_DISPLAY) {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
         display = sony2fuji::openGlesOffscreenDisplay();
 #else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -125,7 +125,7 @@ bool GlesHdrContext::ensureReady(std::string* outErr) {
     }
 
     EGLConfig config = nullptr;
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
     if (!sony2fuji::createGlesOffscreenSurface(display, true, config, surface)) {
         initError = "No GLES3 EGLConfig available";
         retry.failed(now);

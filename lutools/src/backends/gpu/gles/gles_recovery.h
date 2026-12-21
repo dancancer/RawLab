@@ -18,6 +18,14 @@
 #define GL_CONTEXT_LOST 0x0507
 #endif
 
+// Real-EGL builds other than Android (Linux and any other Unix) open a headless offscreen
+// display. The helpers below and every caller test this one macro, so the definition and the
+// call sites cannot disagree on a platform. EGL_EXTENSIONS tells real EGL headers apart from
+// tests/gles_stub, which some tests compile this header against without SONY2FUJI_FAKE_EGL_GLES.
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES) && defined(EGL_EXTENSIONS)
+#define RAWLAB_GLES_OFFSCREEN_EGL 1
+#endif
+
 namespace sony2fuji {
 
 class GlesFailure : public std::runtime_error {
@@ -77,7 +85,7 @@ inline void glesLogInfo(const char* fmt, ...) noexcept {
 #endif
 }
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES) && defined(EGL_EXTENSIONS)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
 inline bool glesHasExtensionToken(const char* extList, const char* token) noexcept {
     if (!extList || !token || !*token) return false;
     const size_t len = std::strlen(token);

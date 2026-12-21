@@ -130,7 +130,7 @@ public:
         const bool reuseCaller =
             nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT &&
             (nativeSurface != EGL_NO_SURFACE
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
              || sony2fuji::glesHasExtensionToken(eglQueryString(nativeDisplay, EGL_EXTENSIONS), "EGL_KHR_surfaceless_context")
 #endif
             );
@@ -141,7 +141,7 @@ public:
             ownsContext = false;
             ownsSurface = false;
         } else {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
             if (display == EGL_NO_DISPLAY) {
                 throw GpuUnavailableError("EGL filter display unavailable");
@@ -200,7 +200,7 @@ public:
         checked();
     }
     std::unique_ptr<FilterContext> activate() override {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
         if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) throw std::runtime_error("GLES filter initialization failed");
 #else
         if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) throw std::runtime_error("GLES filter initialization failed");
@@ -389,7 +389,7 @@ public:
         const bool reuseCaller =
             nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT &&
             (nativeSurface != EGL_NO_SURFACE
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
              || sony2fuji::glesHasExtensionToken(eglQueryString(nativeDisplay, EGL_EXTENSIONS), "EGL_KHR_surfaceless_context")
 #endif
             );
@@ -400,7 +400,7 @@ public:
             ownsContext = false;
             ownsSurface = false;
         } else {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
             if (display == EGL_NO_DISPLAY) {
                 throw GpuUnavailableError("EGL C5 EAW display unavailable");
@@ -480,7 +480,7 @@ public:
     }
 
     std::unique_ptr<FilterContext> activate() override {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
         if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
             throw std::runtime_error("GLES C5 EAW initialization failed");
         }

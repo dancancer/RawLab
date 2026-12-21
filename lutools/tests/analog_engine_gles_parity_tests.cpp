@@ -218,7 +218,7 @@ int main() {
     }
 
     {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
         EGLDisplay dpy = sony2fuji::openGlesOffscreenDisplay();
         check(dpy != EGL_NO_DISPLAY, "EGL initialized");
         eglBindAPI(EGL_OPENGL_ES_API);
@@ -401,7 +401,7 @@ int main() {
             }
 
             {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
                 EGLConfig cfgB = nullptr;
                 EGLSurface surfB = EGL_NO_SURFACE;
                 const bool surfBReady = sony2fuji::createGlesOffscreenSurface(dpy, true, cfgB, surfB);

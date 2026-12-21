@@ -136,7 +136,7 @@ EGLDisplay sharedDisplay() {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     if (display == EGL_NO_DISPLAY) {
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
         display = sony2fuji::openGlesOffscreenDisplay();
 #else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -319,7 +319,7 @@ void GlesPhotoContext::initialize() {
     display = sharedDisplay();
     if (display == EGL_NO_DISPLAY) throw GpuUnavailableError("EGL display unavailable");
     EGLConfig config{};
-#if !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
     if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface))
         throw GpuUnavailableError("EGL compute config unavailable");
     const bool surfaceOk = true;
