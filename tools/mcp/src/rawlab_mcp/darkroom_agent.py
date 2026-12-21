@@ -374,7 +374,13 @@ def pack_darkroom_telemetry(
 def _ui_spec_for_platform(desc: dict[str, Any], platform: str | None = None) -> dict[str, Any]:
     plat = platform or ("windows" if os.name == "nt" else ("linux" if sys.platform.startswith("linux") else "macos"))
     ui = desc.get("ui") or {}
-    return ui.get(plat) or ui.get("macos") or {}
+    if plat in ui:
+        entry = ui[plat]
+        return entry if isinstance(entry, dict) else {}
+    if plat == "linux":
+        fallback = ui.get("macos")
+        return fallback if isinstance(fallback, dict) else {}
+    return {}
 
 
 def _ui_bounds(

@@ -114,9 +114,11 @@ std::vector<uint8_t> decodeJpegRgb(const std::filesystem::path& path, uint32_t& 
     cinfo.err = jpeg_std_error(&jerr);
     jpeg_create_decompress(&cinfo);
     jpeg_mem_src(&cinfo, bytes.data(), static_cast<unsigned long>(bytes.size()));
-    assert(jpeg_read_header(&cinfo, TRUE) == JPEG_HEADER_OK);
+    const int headerOk = jpeg_read_header(&cinfo, TRUE);
+    assert(headerOk == JPEG_HEADER_OK);
     cinfo.out_color_space = JCS_RGB;
-    assert(jpeg_start_decompress(&cinfo) == TRUE);
+    const boolean started = jpeg_start_decompress(&cinfo);
+    assert(started == TRUE);
     width = cinfo.output_width;
     height = cinfo.output_height;
     std::vector<uint8_t> rgba(size_t(width) * height * 4u, 255u);
@@ -124,7 +126,8 @@ std::vector<uint8_t> decodeJpegRgb(const std::filesystem::path& path, uint32_t& 
     while (cinfo.output_scanline < cinfo.output_height) {
         JSAMPROW rowPtr = rowBuf.data();
         const uint32_t y = cinfo.output_scanline;
-        assert(jpeg_read_scanlines(&cinfo, &rowPtr, 1) == 1);
+        const JDIMENSION readLines = jpeg_read_scanlines(&cinfo, &rowPtr, 1);
+        assert(readLines == 1);
         for (uint32_t x = 0; x < width; ++x) {
             const size_t dst = (size_t(y) * width + x) * 4u;
             rgba[dst + 0] = rowBuf[size_t(x) * 3u + 0];

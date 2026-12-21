@@ -100,7 +100,7 @@ int openRawPathDirect(LibRaw& raw, const std::string& path) {
     const int code = raw.open_file(path.c_str());
 #endif
     if (code == LIBRAW_INPUT_CLOSED) return LIBRAW_IO_ERROR;
-    if (code != LIBRAW_SUCCESS) {
+    if (code != LIBRAW_SUCCESS && code != LIBRAW_CANCELLED_BY_CALLBACK) {
         std::error_code ec;
         const auto st = std::filesystem::status(fsPath, ec);
         if (ec || !std::filesystem::exists(st) || std::filesystem::is_directory(st)) {

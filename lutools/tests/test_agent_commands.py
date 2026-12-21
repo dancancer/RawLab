@@ -120,9 +120,21 @@ class AgentCommands(unittest.TestCase):
                 cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
                 if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
                     gpu_disabled = True
-                if (
-                    "SONY2FUJI_ENABLE_GLES:BOOL=ON" in cache_text
-                    or ("RAWLAB_GLES_LIBRARY:FILEPATH=" in cache_text and "RAWLAB_GLES_LIBRARY-NOTFOUND" not in cache_text)
+                def _cache_has_found(var_prefix: str) -> bool:
+                    for line in cache_text.splitlines():
+                        if line.startswith(var_prefix):
+                            val = line.split("=", 1)[1].strip()
+                            return bool(val) and not val.endswith("-NOTFOUND")
+                    return False
+
+                if "SONY2FUJI_ENABLE_GLES:BOOL=ON" in cache_text or all(
+                    _cache_has_found(prefix)
+                    for prefix in (
+                        "RAWLAB_EGL_INCLUDE_DIR:PATH=",
+                        "RAWLAB_GLES31_INCLUDE_DIR:PATH=",
+                        "RAWLAB_EGL_LIBRARY:FILEPATH=",
+                        "RAWLAB_GLES_LIBRARY:FILEPATH=",
+                    )
                 ):
                     gles_enabled = True
                 break

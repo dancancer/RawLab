@@ -528,7 +528,21 @@ bool runResidentPostFilters(GlesPhotoContext& context, const PhotoRenderSetup& s
                 clarityKey = fnvHashVal(clarityKey, params.highlights);
                 clarityKey = fnvHashVal(clarityKey, params.shadows);
                 clarityKey = fnvHashVal(clarityKey, params.toneCurve);
-                clarityKey = fnvHashVal(clarityKey, setup.anyCurve);
+                clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
+                clarityKey = fnvHashVal(clarityKey, params.toneControls);
+                clarityKey = fnvHashVal(clarityKey, params.hsl);
+                clarityKey = fnvHashVal(clarityKey, params.colorGrading);
+                clarityKey = fnvHashVal(clarityKey, params.calibration);
+                clarityKey = fnvHashVal(clarityKey, params.bw);
+                clarityKey = fnvHashVal(clarityKey, params.pointColor);
+                clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
+                clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
+                const auto customCurveParams = toneCurveGpuParameters(params.customCurve);
+                clarityKey = fnvHashVal(clarityKey, customCurveParams);
+                for (const auto& cc : params.channelCurves) {
+                    const auto ccParams = toneCurveGpuParameters(cc);
+                    clarityKey = fnvHashVal(clarityKey, ccParams);
+                }
             }
             GLuint clarityFieldBuf = 0u;
             context.runClarityGpu(cur, curW, curH, setup.diagSrcW, setup.diagSrcH, params.processingVersion,
