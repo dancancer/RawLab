@@ -80,7 +80,7 @@ class ClassificationTests(unittest.TestCase):
                      ".impeccable/design.json",
                      "experiments/hamada-neural/runs/a.cube",
                      "tools/camera-transfer/cmd/rawlab-camera/main.go",
-                     "tools/mcp/README.md", "tools/mcp/src/rawlab_mcp/server.py",
+                     "tools/mcp/README.md",
                      ".github/PULL_REQUEST_TEMPLATE.md",
                      ".github/ISSUE_TEMPLATE/bug.yml",
                      "lutools/README.md", "lutools/PROJECT_SUMMARY.md", "lutools/docs/color-contract.md",
@@ -209,8 +209,8 @@ class SelectionTests(unittest.TestCase):
     def test_fork_pull_request_leaves_a_consistent_verify_result(self):
         files = {"HEAD^1": ["Shared/RawLabKit/AdjustmentTransfer.swift"]}
         platforms, _, _, _ = selection.select("pull_request", pull(external=True), "s", files.__getitem__, unavailable)
-        self.assertEqual(platforms, EVERY)
-        results = {platform: "success" for platform in selection.PLATFORMS}
+        self.assertEqual(platforms, EVERY - {"linux"})
+        results = {platform: "success" if platform in platforms else "skipped" for platform in selection.PLATFORMS}
         needs = VerifyTests().needs(platforms, results)
         self.assertEqual(selection.verify(needs), [])
         for platform in ("macos", "ios"):
@@ -878,7 +878,7 @@ class VerifyTests(unittest.TestCase):
                 **{platform: {"result": result} for platform, result in results.items()}}
 
     def test_selected_checks_pass_and_unselected_checks_stay_skipped(self):
-        results = {"macos": "skipped", "windows": "skipped", "android": "success", "ios": "skipped"}
+        results = {"macos": "skipped", "windows": "skipped", "android": "success", "ios": "skipped", "linux": "skipped"}
         self.assertEqual(selection.verify(self.needs({"android"}, results)), [])
 
     def test_failed_cancelled_or_unexpected_checks_fail_the_gate(self):
@@ -886,7 +886,7 @@ class VerifyTests(unittest.TestCase):
                                  ("ios", "success"), ("ios", "failure")):
             with self.subTest(platform=platform, result=result):
                 results = {"macos": "skipped", "windows": "skipped", "android": "success", "ios": "skipped",
-                           platform: result}
+                           "linux": "skipped", platform: result}
                 self.assertTrue(selection.verify(self.needs({"android"}, results)))
 
     def test_selection_or_contract_failures_fail_the_gate(self):

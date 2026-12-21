@@ -17,7 +17,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from affected_platforms import (CACHE_KEY_INPUTS, EDIT_JOB, IOS_HOSTED_RUNNER, LOCAL_LABEL, PLATFORMS, SELECT_JOB,
-                                SUB_CHECKS, TREE_ARTIFACT_PREFIX, TREE_RECORD_FILE, macos_matrix, select, windows_runner)
+                                SUB_CHECKS, TREE_ARTIFACT_PREFIX, TREE_RECORD_FILE, affected, macos_matrix, select,
+                                windows_runner)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -382,6 +383,9 @@ def _ctest_invocations(run_script):
 
 NATIVE_BUILD_IF = {platform: "needs.changes.outputs.build == 'true'" for platform in PLATFORMS}
 NATIVE_BUILD_IF["macos"] = "needs.changes.outputs.build == 'true' || matrix.suite == 'ctest'"
+# These jobs split a fast models step from a native build behind an exact native cache. The Linux headless core job
+# has no fast model suite and compiles its dependencies in the CMake tree (native_cache.py has no linux platform).
+CACHED_NATIVE_PLATFORMS = tuple(platform for platform in PLATFORMS if platform != "linux")
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -566,7 +570,7 @@ class WorkflowContractTests(unittest.TestCase):
                         f"Missing custom runner labels in actionlint.yaml: {custom_runs_on - set(labels)}")
 
     def test_exact_native_caches_are_reused_except_by_cold_builds(self):
-        for name in PLATFORMS:
+        for name in CACHED_NATIVE_PLATFORMS:
             with self.subTest(job=name):
                 steps = self.workflow["jobs"][name]["steps"]
                 restores = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
@@ -671,7 +675,7 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertLess(steps.index(build), steps.index(extra_save))
 
     def test_fast_models_are_separate_from_native_builds_on_every_platform(self):
-        for platform in PLATFORMS:
+        for platform in CACHED_NATIVE_PLATFORMS:
             with self.subTest(platform=platform):
                 steps = self.workflow["jobs"][platform]["steps"]
                 model_steps = [s for s in steps if "needs.changes.outputs.models" in s.get("if", "")]
@@ -1947,14 +1951,31 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_models_runs_build_natively_only_in_the_core_ctest_row(self):
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["core_ctest"], "${{ steps.select.outputs.core_ctest }}")
+        # The Linux job has no fast model suite, so its core gate is the selection: the job's `if` reads what the
+        # selector chose for the diff.
+        def selected(paths):
+            return {platform: "true" if platform in affected(paths) else "false" for platform in PLATFORMS}
         for name in PLATFORMS:
             rows = macos_matrix("models") if name == "macos" else [{}]
             for row in rows:
                 for step in self.workflow["jobs"][name]["steps"]:
                     if self._is_native_step(step):
                         with self.subTest(job=name, row=row.get("suite"), step=step.get("name")):
-                            self.assertFalse(self._runs(step, self._models_ctx(row)),
-                                             "a models run without core changes must not build natively")
+                            runs = self._runs(step, self._models_ctx(row))
+                            if name == "linux":
+                                ctx = self._models_ctx(row)
+                                ctx["needs"]["changes"]["outputs"].update(selected(["scripts/ci/test_workflow.py"]))
+                                runs = runs and self._runs(self.workflow["jobs"][name], ctx)
+                            self.assertFalse(runs, "a models run without core changes must not build natively")
+        linux = self.workflow["jobs"]["linux"]
+        core = self._models_ctx({})
+        core["needs"]["changes"]["outputs"].update(selected(["lutools/src/pipeline/sdr/pipeline.cpp"]))
+        self.assertTrue(self._runs(linux, core))
+        native = [step for step in linux["steps"] if self._is_native_step(step)]
+        self.assertGreaterEqual(len(native), 3)
+        for step in native:
+            with self.subTest(linux_core_change=step.get("name")):
+                self.assertTrue(self._runs(step, core))
         steps = self.workflow["jobs"]["macos"]["steps"]
         arm, ctest = macos_matrix("models", core_ctest=True)
         native = [step for step in steps if self._is_native_step(step)]
