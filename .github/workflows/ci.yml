@@ -1567,6 +1567,12 @@ jobs:
           exec > >(tee build/ci/linux-mcp.log) 2>&1
           RAWLAB_MCP_CLI="$RAWLAB_LINUX_BUILD_DIR/core/bin/sony2fuji" \
             uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -v
+      - name: Build RawLabLinux and smoke-launch it headless
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          exec > >(tee build/ci/linux-app.log) 2>&1
+          bash RawLabLinux/scripts/ci-build-smoke.sh
       - name: Save externalized asset cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
