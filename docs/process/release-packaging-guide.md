@@ -178,6 +178,7 @@
    - **第 3 次（`-Flows "mask;heal;mask-auto;heal-auto"`）**：Sony ILCE-7RM5、Panasonic DC-G9M2、Pentax K-1（对照）。
    - **门禁判断**：Force 行（`photo`、`hdr`、`ai-fast`、`ai-quality`、`mask`、`heal`）须成功且真实走 D3D11/DirectML 无回退、stderr 有开关生效行、专用显存峰值 `> 0` 且 `<= 7.0 GiB`、退出码 `0`；Auto 行（`photo-auto`、`mask-auto`、`heal-auto`）须退出码 `0` 且与参考行像素一致（平均绝对差 `<= 0.5/255`、差值 `> 4` 像素 `<= 0.1%`）。将 `GATE:` / `PASS:` 行与 `results.json` 归档写入 `BUILD-PROVENANCE.json`。
    - 本门禁只按 8 GB 卡的预算限制 RawLab 自己的显存规划，不能复现真实 8 GB 显卡上的驱动换页和显存耗尽；实体 8 GB 卡的验证跟踪见 #1038。
+   - **实卡模式（`-Physical`，可选，不替代本步）**：在专用显存不超过 `-MaxPhysicalVramBytes`（默认 8 GiB）的实体卡上用同样三次调用（去掉 `-BaselineRaw`）加 `-Physical`。脚本不设模拟开关并要求 stderr 没有开关生效行；门禁宿主的 `adapters` 子命令按 RawLab 的选卡顺序列出显卡，所选显卡超过上限即拒绝；默认显存上限取该卡的 DXGI 本地预算减去运行前桌面在该卡上的专用占用，向下取整到 0.25 GiB；Auto 行改与同一编辑的 GPU Off（CPU）输出比对，阈值不变。
 6. **Windows >128 MP 大图门禁与真机下载冒烟**：
    在物理 GPU Windows 主机运行：
    ```bash

@@ -8,6 +8,13 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
+
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
 
 namespace {
 
@@ -198,6 +205,62 @@ void runAi(sony2fuji_session* session, const std::string& recipe, const std::str
         report.aiBackend.find("CPU") == std::string::npos;
 }
 
+std::string utf8(const wchar_t* wide) {
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 1) return {};
+    std::string out(static_cast<size_t>(bytes - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), bytes, nullptr, nullptr);
+    return out;
+}
+
+// Same order as the D3D11 photo context: hardware adapters by dedicated memory, the first one that
+// creates a feature level 11.0 device is the one RawLab plans against. Budget is this process's
+// DXGI local-segment budget, read before RawLab allocates anything.
+int listAdapters() {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) {
+        std::cout << "{\"ok\":false,\"error\":\"CreateDXGIFactory1 failed\",\"adapters\":[]}" << std::endl;
+        return 1;
+    }
+    std::vector<std::pair<ComPtr<IDXGIAdapter1>, DXGI_ADAPTER_DESC1>> adapters;
+    for (UINT i = 0;; ++i) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (!adapter || FAILED(adapter->GetDesc1(&desc))) continue;
+        if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)) continue;
+        adapters.emplace_back(adapter, desc);
+    }
+    std::stable_sort(adapters.begin(), adapters.end(),
+        [](const auto& a, const auto& b) { return a.second.DedicatedVideoMemory > b.second.DedicatedVideoMemory; });
+    std::cout << "{\"ok\":true,\"adapters\":[";
+    bool selected = false;
+    for (size_t i = 0; i < adapters.size(); ++i) {
+        const auto& [adapter, desc] = adapters[i];
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+        ComPtr<ID3D11Device> device;
+        const bool d3d11 = SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, 1,
+            D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr));
+        device.Reset();
+        ComPtr<IDXGIAdapter3> adapter3;
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        const bool hasInfo = SUCCEEDED(adapter.As(&adapter3)) &&
+            SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info));
+        const bool isSelected = d3d11 && !selected;
+        selected = selected || isSelected;
+        std::cout << (i ? "," : "") << "{\"name\":\"" << escape(utf8(desc.Description)) << "\",\"vendor_id\":" << desc.VendorId
+                  << ",\"device_id\":" << desc.DeviceId << ",\"luid_high\":" << static_cast<uint32_t>(desc.AdapterLuid.HighPart)
+                  << ",\"luid_low\":" << static_cast<uint32_t>(desc.AdapterLuid.LowPart) << ",\"dedicated_bytes\":" << static_cast<unsigned long long>(desc.DedicatedVideoMemory)
+                  << ",\"shared_bytes\":" << static_cast<unsigned long long>(desc.SharedSystemMemory)
+                  << ",\"d3d11\":" << (d3d11 ? "true" : "false") << ",\"has_budget\":" << (hasInfo ? "true" : "false")
+                  << ",\"budget_bytes\":" << info.Budget << ",\"current_usage_bytes\":" << info.CurrentUsage
+                  << ",\"selected\":" << (isSelected ? "true" : "false") << "}";
+    }
+    std::cout << "]}" << std::endl;
+    return selected ? 0 : 1;
+}
+
 template <class T> T hdrStruct() {
     T value{};
     value.version = 1;
@@ -261,9 +324,12 @@ int main(int argc, char** argv) {
     Report report;
     const std::string flow = argc > 1 ? argv[1] : "";
     const bool ai = flow == "ai";
+    if (flow == "adapters" && argc == 2) return listAdapters();
     const bool autoMode = flow == "photo-auto";
-    if (!((flow == "photo" || autoMode || flow == "hdr") && argc == 5) && !(ai && argc == 7)) {
-        std::cerr << "usage: vram_gate_host photo|photo-auto|hdr RECIPE INPUT OUTPUT | ai RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR\n";
+    const bool cpuMode = flow == "photo-cpu";
+    if (!((flow == "photo" || autoMode || cpuMode || flow == "hdr") && argc == 5) && !(ai && argc == 7)) {
+        std::cerr << "usage: vram_gate_host photo|photo-auto|photo-cpu|hdr RECIPE INPUT OUTPUT | ai RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR"
+                     " | adapters\n";
         return 2;
     }
     report.flow = flow;
@@ -273,10 +339,10 @@ int main(int argc, char** argv) {
     report.stage = "session";
     report.status = sony2fuji_session_create(&session);
     if (report.status == SONY2FUJI_STATUS_OK)
-        report.status = setGpuMode(session, autoMode ? SONY2FUJI_GPU_AUTO : SONY2FUJI_GPU_FORCE);
+        report.status = setGpuMode(session, cpuMode ? SONY2FUJI_GPU_OFF : autoMode ? SONY2FUJI_GPU_AUTO : SONY2FUJI_GPU_FORCE);
     if (report.status != SONY2FUJI_STATUS_OK) report.error = text(sony2fuji_status_message(report.status));
     else if (recipe.empty()) report.error = "empty recipe";
-    else if (flow == "photo" || autoMode) renderSdr(session, recipe, input, output, report);
+    else if (flow == "photo" || autoMode || cpuMode) renderSdr(session, recipe, input, output, report);
     else if (flow == "hdr") runHdr(session, recipe, input, output, report);
     else runAi(session, recipe, input, output, argv[5], argv[6], report);
     if (session) sony2fuji_session_destroy(session);

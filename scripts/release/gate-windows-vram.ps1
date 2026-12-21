@@ -61,6 +61,15 @@
   (see docs/process/release-packaging-guide.md). An explicit -CeilingBytes wins.
   -BaselineRaw runs each non-auto flow once more without the switch, reported for reference, not
   gated.
+  -Physical (#1038) runs on a card that really has at most -MaxPhysicalVramBytes (default 8 GiB)
+  instead of simulating one: the switch is never set and its line must not appear, the gate host
+  lists the hardware adapters in RawLab's own order (dedicated memory, first with a D3D11 device)
+  and the gate refuses a larger card, and the default ceiling is that adapter's DXGI local budget
+  minus the desktop's dedicated usage on it before the runs, rounded down to 0.25 GiB. Auto flows
+  pair with a GPU Off run of the same edit (the CPU reference) instead of an un-switched run, so
+  banding seams and driver paging artefacts show as pixel differences. The same pass criteria
+  apply otherwise; -BaselineRaw is rejected because every run is already un-switched. The
+  simulated mode stays the release gate.
   Results go to -OutDir: results.json, one samples CSV and one stderr log per run. The work
   directory is removed in finally; RAWLAB_APPDATA_ROOT is isolated inside it and
   %LOCALAPPDATA%\RawLab is fingerprinted before and after. The GUI is never launched.
@@ -85,6 +94,8 @@ param(
     [uint64]$SimulatedVramBytes = 8589934592,
     [uint64]$CeilingBytes = 0,
     [string]$BaselineRaw = '',
+    [switch]$Physical,
+    [uint64]$MaxPhysicalVramBytes = 8589934592,
     [int]$SampleMilliseconds = 50,
     [int]$TimeoutMinutes = 30,
     [string]$WorkRoot = ''
@@ -168,12 +179,12 @@ public static class RawLabGpuMemory {
         } finally { PdhCloseQuery(query); }
     }
 
-    public static long[] AdapterDedicated() {
+    public static long[] AdapterDedicated(string instance) {
         IntPtr query;
         if (PdhOpenQueryW(null, IntPtr.Zero, out query) != 0) return new long[] { 0, 0 };
         try {
             IntPtr counter;
-            if (PdhAddEnglishCounterW(query, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out counter) != 0 ||
+            if (PdhAddEnglishCounterW(query, @"\GPU Adapter Memory(" + instance + @")\Dedicated Usage", IntPtr.Zero, out counter) != 0 ||
                 PdhCollectQueryData(query) != 0)
                 return new long[] { 0, 0 };
             return Sum(counter);
@@ -312,7 +323,7 @@ function Get-RowPixels($row) {
 function Resolve-KnownIssue($row, [uint64]$framePixels) {
     if (-not $row -or -not $row.gated -or $row.pass -or -not $row.host) { return '' }
     $text = '{0} {1}' -f $row.host.error, $row.host.gpu_error
-    $residentBudget = Get-SimulatedResidentBudget ([uint64]$row.simulated_vram_bytes)
+    $residentBudget = Get-SimulatedResidentBudget ([uint64]$row.planning_vram_bytes)
     $frameRgbBytes = [decimal]$framePixels * 12
     foreach ($known in $script:knownIssues) {
         if ($known.flows -notcontains $row.flow) { continue }
@@ -389,8 +400,8 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     $output = Join-Path $runDir 'out.jpg'
     $recipePath = Join-Path $runDir 'recipe.json'
     [IO.File]::WriteAllText($recipePath, (New-Recipe $flow $rawPath $output), (New-Object Text.UTF8Encoding $false))
-    $hostFlow = if ($flow -like 'ai-*') { 'ai' } elseif ($flow -like '*-auto') { 'photo-auto' }
-        elseif ($script:editStates.ContainsKey($flow)) { 'photo' } else { $flow }
+    $hostFlow = if ($flow -like 'ai-*') { 'ai' } elseif ($flow -like '*-auto' -and $Physical -and $label -eq 'ref') { 'photo-cpu' }
+        elseif ($flow -like '*-auto') { 'photo-auto' } elseif ($script:editStates.ContainsKey($flow)) { 'photo' } else { $flow }
     $arguments = '{0} "{1}" "{2}" "{3}"' -f $hostFlow, $recipePath, $rawPath, $output
     if ($hostFlow -eq 'ai') { $arguments += (' "{0}" "{1}"' -f $script:model, (Join-Path $runDir 'ai-cache')) }
     $name = '{0:D2}-{1}-{2}-{3}' -f $index, $flow, [IO.Path]::GetFileNameWithoutExtension($rawPath), $label
@@ -424,7 +435,8 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     $result = $null
     if ($hostLine) { $result = $hostLine | ConvertFrom-Json }
     $switchLogged = $stderr -match ('SONY2FUJI_SIMULATED_VRAM_BYTES={0} active' -f $simulated)
-    $isAuto = $hostFlow -eq 'photo-auto'
+    $isAuto = $hostFlow -eq 'photo-auto' -or $hostFlow -eq 'photo-cpu'
+    $gated = $simulated -gt 0 -or $label -eq 'real'
     $problems = @()
     if ($watch[4] -eq 1) { $problems += "timed out after $TimeoutMinutes min" }
     if (-not $result) { $problems += "no result line (exit $exitCode)" }
@@ -443,7 +455,7 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     $haloRows = Get-HostInt64 $result 'halo_rows'
     $plannedPeakBytes = Get-HostInt64 $result 'planned_peak_bytes'
     $budgetBytes = Get-HostInt64 $result 'budget_bytes'
-    $isPhotoPlanned = $flow -ne 'hdr'
+    $isPhotoPlanned = $flow -ne 'hdr' -and $hostFlow -ne 'photo-cpu'
     if ($isPhotoPlanned -and $result -and $result.ok) {
         if (-not $execTier) {
             $problems += 'missing execution_tier from host report'
@@ -451,22 +463,23 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
             $problems += "unexpected execution tier T3 (silent CPU fallback; expected $($ExpectedTiers -join '/'), fallback=$($result.gpu_fallback_reason), retries=$tierRetries)"
         } elseif ($execTier -notin @('T0', 'T1', 'T2')) {
             $problems += "unexpected execution tier $execTier (expected T0/T1/T2, planned=$plannedTier, retries=$tierRetries)"
-        } elseif ($simulated -gt 0 -and ($ExpectedTiers -notcontains $execTier)) {
+        } elseif ($gated -and ($ExpectedTiers -notcontains $execTier)) {
             $problems += "unexpected execution tier $execTier (expected $($ExpectedTiers -join '/'), planned=$plannedTier, retries=$tierRetries)"
         }
     }
     if (-not $isAuto) {
         if ($simulated -gt 0 -and -not $switchLogged) { $problems += 'switch line missing from stderr' }
+        if ($Physical -and $stderr -match 'SONY2FUJI_SIMULATED_VRAM_BYTES=\d+ active') { $problems += 'switch active in physical mode' }
         if ($watch[3] -eq 0) { $problems += 'no GPU memory sample saw the process' }
-        if ($simulated -gt 0 -and [uint64]$watch[0] -gt $CeilingBytes) {
+        if ($gated -and [uint64]$watch[0] -gt $CeilingBytes) {
             $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
         }
     }
-    $gated = $simulated -gt 0
     $outputPath = $(if ($result -and $result.ok -and $exitCode -eq 0 -and (Test-Path -LiteralPath $output -PathType Leaf)) { $output } else { '' })
     $row = [ordered]@{
         name = $name; flow = $flow; raw = [IO.Path]::GetFileName($rawPath); raw_path = $rawPath
         run_index = $index; pair_id = $pairId; simulated_vram_bytes = $simulated
+        planning_vram_bytes = $(if ($simulated -gt 0) { $simulated } else { $script:physicalDedicated })
         gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; known_issue = ''; exit_code = $exitCode
         label = $label; output_path = $outputPath; compare = $null
         gpu_executed = [bool]($result -and $result.gpu_executed); backend = $(if ($result) { $result.backend } else { '' })
@@ -496,6 +509,8 @@ $failure = $null
 $results = @()
 $script:runIndex = 0
 $script:framePixelsByPath = @{}
+$script:physicalDedicated = [uint64]0
+$adapter = $null
 try {
     if ([bool]$PackageZip -eq [bool]$PackageDir) { throw 'Pass exactly one of -PackageZip or -PackageDir.' }
     if (-not [Environment]::Is64BitProcess) { throw 'Run the gate from 64-bit PowerShell.' }
@@ -516,8 +531,9 @@ try {
         }
         $script:model = (Resolve-Path -LiteralPath $ModelDir).Path.TrimEnd('\', '/')
     }
-    if ($SimulatedVramBytes -eq 0) { throw 'The gate needs a simulated size.' }
-    if ($CeilingBytes -eq 0) {
+    if ($Physical -and $BaselineRaw) { throw '-BaselineRaw has no meaning with -Physical: every run is un-switched.' }
+    if (-not $Physical -and $SimulatedVramBytes -eq 0) { throw 'The gate needs a simulated size.' }
+    if (-not $Physical -and $CeilingBytes -eq 0) {
         # DXGI budget share and idle desktop usage measured on DESKTOP-216 (2026-12-17).
         $quarter = [uint64]256MB
         $derived = [double]$SimulatedVramBytes * 47860 / 48628 - 0.86 * 1GB
@@ -545,9 +561,35 @@ try {
 
     $gpu = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'NVIDIA|AMD|Radeon|Intel\(R\) Arc' } |
         ForEach-Object { "$($_.Name) driver $($_.DriverVersion)" }) -join '; '
-    $desktop = [RawLabGpuMemory]::AdapterDedicated()
-    Write-Output ('GATE: {0}, {1}; desktop dedicated usage before runs {2:N2} GiB; switch {3:N2} GiB; ceiling {4:N2} GiB' -f
-        $env:COMPUTERNAME, $gpu, ($desktop[0] / 1GB), ($SimulatedVramBytes / 1GB), ($CeilingBytes / 1GB))
+    if ($Physical) {
+        $listing = @(& $script:hostExe adapters 2>&1 | ForEach-Object { "$_" })
+        $listLine = @($listing | Where-Object { $_.StartsWith('{') }) | Select-Object -Last 1
+        if (-not $listLine) { throw "Gate host listed no adapters: $($listing -join ' ')" }
+        $adapter = @(($listLine | ConvertFrom-Json).adapters | Where-Object { $_.selected }) | Select-Object -First 1
+        if (-not $adapter) { throw "No hardware adapter creates a Direct3D 11 device: $listLine" }
+        if (-not $adapter.has_budget -or [uint64]$adapter.budget_bytes -eq 0) { throw "No DXGI local budget for $($adapter.name)" }
+        if ([uint64]$adapter.dedicated_bytes -gt $MaxPhysicalVramBytes) {
+            throw ('{0} has {1:N2} GiB dedicated, above -MaxPhysicalVramBytes {2:N2} GiB; RawLab would plan against this card.' -f
+                $adapter.name, ([uint64]$adapter.dedicated_bytes / 1GB), ($MaxPhysicalVramBytes / 1GB))
+        }
+        $script:physicalDedicated = [uint64]$adapter.dedicated_bytes
+        $desktop = [RawLabGpuMemory]::AdapterDedicated(('luid_0x{0:X8}_0x{1:X8}_phys_*' -f [uint32]$adapter.luid_high, [uint32]$adapter.luid_low))
+        if ($CeilingBytes -eq 0) {
+            $quarter = [uint64]256MB
+            $derived = [double]$adapter.budget_bytes - [double]$desktop[0]
+            if ($derived -lt $quarter) { throw ('DXGI budget {0:N2} GiB leaves no room for a ceiling; pass -CeilingBytes.' -f ($adapter.budget_bytes / 1GB)) }
+            $CeilingBytes = [uint64]([math]::Floor($derived / $quarter)) * $quarter
+        }
+        Write-Output ('GATE: {0}, {1}; physical adapter {2}, {3:N2} GiB dedicated, DXGI budget {4:N2} GiB; desktop dedicated usage on it before runs {5:N2} GiB; ceiling {6:N2} GiB' -f
+            $env:COMPUTERNAME, $gpu, $adapter.name, ($adapter.dedicated_bytes / 1GB), ($adapter.budget_bytes / 1GB),
+            ($desktop[0] / 1GB), ($CeilingBytes / 1GB))
+    } else {
+        $desktop = [RawLabGpuMemory]::AdapterDedicated('*')
+        Write-Output ('GATE: {0}, {1}; desktop dedicated usage before runs {2:N2} GiB; switch {3:N2} GiB; ceiling {4:N2} GiB' -f
+            $env:COMPUTERNAME, $gpu, ($desktop[0] / 1GB), ($SimulatedVramBytes / 1GB), ($CeilingBytes / 1GB))
+    }
+    $gatedSize = $(if ($Physical) { [uint64]0 } else { $SimulatedVramBytes })
+    $gatedLabel = $(if ($Physical) { 'real' } else { 'sim' })
 
     $plan = @()
     $pairId = 0
@@ -556,10 +598,10 @@ try {
         foreach ($flow in $Flows) {
             if ($flow -like '*-auto') {
                 $pairId++
-                $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', $pairId)
+                $plan += ,@($flow, $fullRawPath, $gatedSize, $gatedLabel, $pairId)
                 $plan += ,@($flow, $fullRawPath, [uint64]0, 'ref', $pairId)
             } else {
-                $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', 0)
+                $plan += ,@($flow, $fullRawPath, $gatedSize, $gatedLabel, 0)
             }
         }
     }
@@ -587,12 +629,12 @@ try {
         $known = Resolve-KnownIssue $row $pixels
         if ($known) {
             $row.known_issue = $known
-            $budgetMiB = (Get-SimulatedResidentBudget ([uint64]$row.simulated_vram_bytes)) / 1MB
+            $budgetMiB = (Get-SimulatedResidentBudget ([uint64]$row.planning_vram_bytes)) / 1MB
             Write-Output ('KNOWN-ISSUE: {0,-10} {1,-60} {2,-8} [known issue {3}] (frame {4:N1}MP, {5:N1} MiB/buf > {6:N1} MiB budget)' -f
                 $row.flow, $row.raw, $row.label, $known, ($pixels / 1e6), (([decimal]$pixels * 12) / 1MB), $budgetMiB)
         }
     }
-    foreach ($row in @($results | Where-Object { $_.label -eq 'sim' -and $_.flow -like '*-auto' })) {
+    foreach ($row in @($results | Where-Object { $_.label -eq $gatedLabel -and $_.flow -like '*-auto' })) {
         $reference = Find-AutoReference $row $results
         $row.compare = [ordered]@{
             reference_name = $(if ($reference) { $reference.name } else { '' })
@@ -626,7 +668,7 @@ try {
             $row.pass = $false
         }
         $cmpVerdict = if ($row.compare.pass) { 'PASS' } else { 'FAIL' }
-        Write-Output ('COMPARE: {0} {1,-10} {2,-60} 8GB {3} {4:N1}s vs reference {5} {6:N1}s: {7}' -f $cmpVerdict, $row.flow, $row.raw, $row.backend,
+        Write-Output ('COMPARE: {0} {1,-10} {2,-60} {3} {4} {5:N1}s vs reference {6} {7:N1}s: {8}' -f $cmpVerdict, $row.flow, $row.raw, $gatedLabel, $row.backend,
             $row.wall_seconds, $row.compare.reference_backend, $(if ($reference) { $reference.wall_seconds } else { 0 }),
             $(if ($row.compare.Contains('error')) { $row.compare.error } else {
                 'mean |diff| {0}/255, {1:P2} of pixels off by more than 4, {2}' -f $row.compare.mean_abs_diff,
@@ -634,7 +676,8 @@ try {
     }
     $summary = [ordered]@{
         computer = $env:COMPUTERNAME; gpu = $gpu; desktop_dedicated_bytes = $desktop[0]
-        simulated_vram_bytes = $SimulatedVramBytes; ceiling_bytes = $CeilingBytes; sample_ms = $SampleMilliseconds
+        mode = $(if ($Physical) { 'physical' } else { 'simulated' }); adapter = $adapter
+        simulated_vram_bytes = $gatedSize; ceiling_bytes = $CeilingBytes; sample_ms = $SampleMilliseconds
         runs = $results
     }
     [IO.File]::WriteAllText((Join-Path $OutDir 'results.json'), ($summary | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
