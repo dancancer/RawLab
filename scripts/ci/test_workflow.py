@@ -2240,6 +2240,46 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("patch_stamp=", script)
         self.assertNotIn('touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"', script)
         self.assertIn("$CACHE_DIR/$archive.tmp.$$", script)
+        self.assertIn("verify_sha256", script)
+
+        # Behavior check: fetch_archive must self-heal truncated warm archives and corrupt cache entries.
+        import hashlib
+        fetch_start = script.index("verify_sha256() {")
+        fetch_end = script.index('fetch_archive "$RAWLAB_LIBRAW_ARCHIVE"')
+        fetch_defs = script[fetch_start:fetch_end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_dir = root / "build"
+            cache_dir = root / "cache"
+            cache_dir.mkdir()
+            payload = b"valid-libraw-tarball-bytes\n"
+            good_sha = hashlib.sha256(payload).hexdigest()
+            (build_dir / "archives").mkdir(parents=True)
+            (build_dir / "archives" / "a.tar.gz").write_bytes(b"truncated")
+            (cache_dir / "a.tar.gz").write_bytes(b"corrupt-cache")
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            curl_stub = stub_bin / "curl"
+            curl_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "out=''\n"
+                "while [[ $# -gt 0 ]]; do\n"
+                "  if [[ \"$1\" == '-o' ]]; then out=\"$2\"; shift 2; else shift; fi\n"
+                "done\n"
+                f"printf 'valid-libraw-tarball-bytes\\n' > \"$out\"\n",
+                encoding="utf-8",
+            )
+            curl_stub.chmod(0o755)
+            probe_env = {**os.environ, "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}",
+                         "BUILD_DIR": str(build_dir), "CACHE_DIR": str(cache_dir)}
+            res = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c",
+                 fetch_defs + f'\nfetch_archive "a.tar.gz" "{good_sha}" "https://example.invalid/a.tar.gz"\n'],
+                env=probe_env, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual((build_dir / "archives" / "a.tar.gz").read_bytes(), payload)
+            self.assertEqual((cache_dir / "a.tar.gz").read_bytes(), payload)
 
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])

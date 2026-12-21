@@ -11,21 +11,36 @@ mkdir -p "$BUILD_DIR" "$SRC_DIR"
 
 eval "$(python3 "$ROOT/lutools/cmake/libraw/manifest.py" --shell)"
 
+verify_sha256() {
+    local file="$1" sha256="$2"
+    [[ -f "$file" && ! -L "$file" ]] && echo "$sha256  $file" | sha256sum -c - >/dev/null 2>&1
+}
+
 fetch_archive() {
     local archive="$1"
     local sha256="$2"
     local url="$3"
     local dest="$BUILD_DIR/archives/$archive"
+    local tmp="$dest.tmp.$$"
     mkdir -p "$(dirname "$dest")"
-    if [[ -f "$CACHE_DIR/$archive" ]]; then
-        cp -f "$CACHE_DIR/$archive" "$dest"
-    elif [[ -f "$CACHE_DIR/macos-sources/$archive" ]]; then
-        cp -f "$CACHE_DIR/macos-sources/$archive" "$dest"
-    elif [[ ! -f "$dest" ]]; then
-        curl -fL --retry 3 "$url" -o "$dest"
+    rm -f "$tmp"
+    if ! verify_sha256 "$dest" "$sha256"; then
+        rm -f "$dest"
+        if [[ -n "$CACHE_DIR" ]] && verify_sha256 "$CACHE_DIR/$archive" "$sha256"; then
+            cp -f "$CACHE_DIR/$archive" "$tmp" && mv -f "$tmp" "$dest"
+        elif [[ -n "$CACHE_DIR" ]] && verify_sha256 "$CACHE_DIR/macos-sources/$archive" "$sha256"; then
+            cp -f "$CACHE_DIR/macos-sources/$archive" "$tmp" && mv -f "$tmp" "$dest"
+        else
+            if [[ -n "$CACHE_DIR" && -e "$CACHE_DIR/$archive" && -w "$CACHE_DIR" ]]; then
+                rm -f "$CACHE_DIR/$archive"
+            fi
+            curl -fL --retry 3 "$url" -o "$tmp"
+            echo "$sha256  $tmp" | sha256sum -c -
+            mv -f "$tmp" "$dest"
+        fi
     fi
     echo "$sha256  $dest" | sha256sum -c -
-    if [[ -n "$CACHE_DIR" && ! -f "$CACHE_DIR/$archive" && -d "$CACHE_DIR" && -w "$CACHE_DIR" ]]; then
+    if [[ -n "$CACHE_DIR" && -d "$CACHE_DIR" && -w "$CACHE_DIR" ]] && ! verify_sha256 "$CACHE_DIR/$archive" "$sha256"; then
         cp -f "$dest" "$CACHE_DIR/$archive.tmp.$$" && mv -f "$CACHE_DIR/$archive.tmp.$$" "$CACHE_DIR/$archive"
     fi
 }

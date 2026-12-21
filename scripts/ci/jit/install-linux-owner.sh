@@ -8,6 +8,7 @@
 #     sudo bash -s -- --provision --commit <40-hex commit> --archive ~/rawlab-jit-linux.tar
 set -euo pipefail
 umask 022
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 ACCOUNT=rawlab-ci
 LIBEXEC=/usr/local/libexec/rawlab-jit
@@ -19,6 +20,7 @@ SERVICE=rawlab-jit-launcher
 CONFIG=/srv/rawlab-ci/jit/launcher.json
 PYTHON=/usr/bin/python3
 RUNUSER=/usr/sbin/runuser
+USERADD=/usr/sbin/useradd
 RUST_ROOT=/opt/rust
 UV_VERSION=0.9.5
 FILES="scripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644
@@ -30,8 +32,14 @@ scripts/ci/prepare-rust.sh - -"
 say() { printf '%s\n' "$*"; }
 die() { printf 'install-linux-owner: %s\n' "$*" >&2; exit 1; }
 check_account_unprivileged() {
-  if id -nG "$ACCOUNT" | tr ' ' '\n' | grep -qxE 'sudo|docker|wheel|admin'; then
-    die "$ACCOUNT belongs to a privileged group; remove it from sudo/docker/wheel/admin"
+  local uid primary_gid all_gids primary_group
+  uid="$(id -u "$ACCOUNT")" || die "cannot look up $ACCOUNT"
+  [ "$uid" != 0 ] || die "$ACCOUNT must not have UID 0"
+  primary_gid="$(id -g "$ACCOUNT")"
+  all_gids="$(id -G "$ACCOUNT")"
+  primary_group="$(id -gn "$ACCOUNT")"
+  if [ "$primary_group" != "$ACCOUNT" ] || [ "$all_gids" != "$primary_gid" ]; then
+    die "$ACCOUNT must belong only to its own unprivileged primary group (got groups: $(id -nG "$ACCOUNT"))"
   fi
 }
 account_can_write() {
@@ -42,6 +50,39 @@ account_can_write() {
     1) return 1 ;;
     *) die "$RUNUSER check failed for $1 (exit $rc)" ;;
   esac
+}
+account_owns_or_writes() {
+  local target="$1" account_uid owner_uid
+  account_uid="$(id -u "$ACCOUNT")"
+  owner_uid="$(stat -c '%u' "$target")" || die "cannot stat $target"
+  [ "$owner_uid" = "$account_uid" ] && return 0
+  if [ -L "$target" ]; then
+    owner_uid="$(stat -L -c '%u' "$target")" || die "cannot stat target of $target"
+    [ "$owner_uid" = "$account_uid" ] && return 0
+  fi
+  account_can_write "$target"
+}
+require_root_path() {
+  local target="$1" owner
+  owner="$(stat -c '%u:%g' "$target")" || die "cannot stat $target"
+  [ "$owner" = "0:0" ] || die "$target is owned by uid:gid $owner, expected 0:0"
+  if [ -L "$target" ]; then
+    owner="$(stat -L -c '%u:%g' "$target")" || die "cannot stat target of $target"
+    [ "$owner" = "0:0" ] || die "$target points to uid:gid $owner, expected 0:0"
+  fi
+  if account_owns_or_writes "$target"; then
+    die "$ACCOUNT can write or owns $target"
+  fi
+}
+check_archive_isolation() {
+  local path="$archive_real"
+  while :; do
+    if account_owns_or_writes "$path"; then
+      die "$ACCOUNT can write or owns $path: build the archive in a folder only you can write, such as your home folder"
+    fi
+    [ "$path" = / ] && break
+    path="$(dirname "$path")"
+  done
 }
 
 commit='' archive='' dry_run=0 provision=0 start=1
@@ -66,14 +107,7 @@ archive_real="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.argv
 [ -f "$archive_real" ] && [ ! -L "$archive_real" ] || die "$archive_real is not a regular file"
 if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
   check_account_unprivileged
-  path="$archive_real"
-  while :; do
-    if account_can_write "$path"; then
-      die "$ACCOUNT can write $path: build the archive in a folder only you can write, such as your home folder"
-    fi
-    [ "$path" = / ] && break
-    path="$(dirname "$path")"
-  done
+  check_archive_isolation
 fi
 
 stage="$(mktemp -d)"
@@ -130,11 +164,12 @@ if [ "$provision" = 1 ]; then
       libxcb-keysyms1 libxcb-render-util0 libxcb-render0 libxcb-shape0 \
       libxcb-xkb1 libxkbcommon-x11-0 libxkbcommon0 >/dev/null
 
+    [ ! -L "$RUST_ROOT" ] || die "$RUST_ROOT is a symbolic link; remove it before provisioning"
     install -d -o root -g root -m 755 "$RUST_ROOT"
     if [ ! -x "$RUST_ROOT/cargo/bin/rustup" ]; then
       rustup_url="https://static.rust-lang.org/rustup/dist/$rust_target/rustup-init"
-      curl --fail --location --silent --show-error --retry 3 "$rustup_url" --output "$stage/rustup-init"
-      curl --fail --location --silent --show-error --retry 3 "$rustup_url.sha256" --output "$stage/rustup-init.sha256"
+      curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$rustup_url" --output "$stage/rustup-init"
+      curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$rustup_url.sha256" --output "$stage/rustup-init.sha256"
       expected_rustup="$(awk '{print $1}' "$stage/rustup-init.sha256")"
       actual_rustup="$(sha256 "$stage/rustup-init")"
       [ "$expected_rustup" = "$actual_rustup" ] || die "rustup-init SHA-256 mismatch"
@@ -151,17 +186,48 @@ if [ "$provision" = 1 ]; then
     say "provisioned Rust $rust_toolchain ($rust_target + rust-docs) under $RUST_ROOT"
 
     if [ ! -x /usr/local/bin/uv ]; then
-      curl --fail --location --silent --show-error --retry 3 "https://astral.sh/uv/$UV_VERSION/install.sh" \
+      curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "https://astral.sh/uv/$UV_VERSION/install.sh" \
         | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
     fi
-    chown root:root /usr/local/bin/uv
-    chmod 755 /usr/local/bin/uv
+    for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
+      if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
+        [ ! -L "$uv_bin" ] || die "$uv_bin must not be a symbolic link"
+        chown root:root "$uv_bin"
+        chmod 755 "$uv_bin"
+      fi
+    done
     say "provisioned /usr/local/bin/uv"
 
-    id "$ACCOUNT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$ACCOUNT"
+    [ -x "$USERADD" ] || die "$USERADD is missing"
+    id "$ACCOUNT" >/dev/null 2>&1 || "$USERADD" --create-home --shell /bin/bash "$ACCOUNT"
     check_account_unprivileged
-    install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 700 \
-      /srv/rawlab-ci /srv/rawlab-ci/jit /srv/rawlab-ci/work /srv/rawlab-ci/cache /srv/rawlab-ci/tmp
+    check_archive_isolation
+    [ ! -L /srv ] || die "/srv is a symbolic link"
+    [ -d /srv ] || install -d -o root -g root -m 755 /srv
+    require_root_path /srv
+    [ ! -L /srv/rawlab-ci ] || die "/srv/rawlab-ci is a symbolic link"
+    if [ ! -e /srv/rawlab-ci ]; then
+      install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 700 /srv/rawlab-ci
+    fi
+    [ -d /srv/rawlab-ci ] && [ ! -L /srv/rawlab-ci ] || die "/srv/rawlab-ci is not a regular directory"
+    [ "$(stat -c '%U:%G' /srv/rawlab-ci)" = "$ACCOUNT:$ACCOUNT" ] || die "/srv/rawlab-ci must be owned by $ACCOUNT:$ACCOUNT"
+    "$RUNUSER" -u "$ACCOUNT" -- "$PYTHON" -I -c '
+import os, stat, sys
+base = "/srv/rawlab-ci"
+st = os.lstat(base)
+if not stat.S_ISDIR(st.st_mode):
+    sys.exit(f"{base} is not a directory")
+os.chmod(base, 0o700)
+for sub in ("jit", "work", "cache", "tmp"):
+    path = os.path.join(base, sub)
+    if os.path.lexists(path):
+        pst = os.lstat(path)
+        if not stat.S_ISDIR(pst.st_mode):
+            sys.exit(f"{path} is a symlink or non-directory")
+    else:
+        os.mkdir(path, 0o700)
+    os.chmod(path, 0o700)
+' || die "failed to prepare /srv/rawlab-ci subdirectories as $ACCOUNT"
     say "provisioned $ACCOUNT and /srv/rawlab-ci/{jit,work,cache,tmp}"
   fi
 fi
@@ -170,8 +236,9 @@ say "== install"
 if [ "$dry_run" = 1 ]; then
   say "would create $LIBEXEC (root:root 755)"
 else
-  [ ! -L "$LIBEXEC" ] || die "$LIBEXEC is a symbolic link; remove it before installing"
-  [ ! -L "$SHELL_DIR" ] || die "$SHELL_DIR is a symbolic link; remove it before installing"
+  for dir in /usr /usr/local /usr/local/libexec "$LIBEXEC" "$SHELL_DIR" /etc /etc/systemd /etc/systemd/system "$UNIT"; do
+    [ ! -L "$dir" ] || die "$dir is a symbolic link; remove it before installing"
+  done
   install -d -o root -g root -m 755 /usr/local/libexec "$LIBEXEC"
 fi
 index=0
@@ -249,23 +316,28 @@ done <<< "$SHIMS"
 [ ! -L "$SHELL_DIR" ] || die "$SHELL_DIR is a symbolic link"
 id "$ACCOUNT" >/dev/null 2>&1 || die "there is no account $ACCOUNT (pass --provision to create it)"
 check_account_unprivileged
-for path in /usr /usr/local /usr/local/libexec "$LIBEXEC" "$LIBEXEC/jit_launcher.py" \
-            "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh" \
+for path in / /usr /usr/local /usr/local/libexec "$LIBEXEC" "$LIBEXEC/jit_launcher.py" \
+            "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh" "$LIBEXEC/installed-commit" \
             "$SHELL_DIR" "$SHELL_DIR/bash" "$SHELL_DIR/tar" \
             /etc /etc/systemd /etc/systemd/system "$UNIT"; do
-  if account_can_write "$path"; then
-    die "$ACCOUNT can write $path; it must not be able to change the launcher or its hook"
-  fi
+  require_root_path "$path"
 done
 for path in "$LIBEXEC/jit_launcher.py" "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh"; do
   "$RUNUSER" -u "$ACCOUNT" -- test -r "$path" || die "$ACCOUNT cannot read $path"
 done
-for path in /opt "$RUST_ROOT" "$RUST_ROOT/rustup" "$RUST_ROOT/cargo" "$RUST_ROOT/cargo/bin" \
-            /usr/local/bin /usr/local/bin/uv; do
-  if [ -e "$path" ] && account_can_write "$path"; then
-    die "$ACCOUNT can write $path"
+for path in /srv /opt /usr/local/bin /usr/local/bin/uv /usr/local/bin/uvx; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    [ ! -L "$path" ] || die "$path must not be a symbolic link"
+    require_root_path "$path"
   fi
 done
+if [ -e "$RUST_ROOT" ] || [ -L "$RUST_ROOT" ]; then
+  [ ! -L "$RUST_ROOT" ] || die "$RUST_ROOT is a symbolic link"
+  require_root_path "$RUST_ROOT"
+  [ -x "$RUST_ROOT/cargo/bin/rustup" ] && [ ! -L "$RUST_ROOT/cargo/bin/rustup" ] || die "$RUST_ROOT/cargo/bin/rustup must be a regular executable"
+  bad_rust="$(find "$RUST_ROOT" \( -not -uid 0 -o -not -gid 0 -o \( -not -type l -perm /022 \) \) -print -quit)"
+  [ -z "$bad_rust" ] || die "$bad_rust under $RUST_ROOT is not root:root read-only"
+fi
 say "$ACCOUNT can read but not change the installed files"
 
 if [ "$start" = 0 ]; then
