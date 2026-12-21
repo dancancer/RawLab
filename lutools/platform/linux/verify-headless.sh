@@ -65,9 +65,9 @@ for patch_part in "$ROOT/lutools/cmake/libraw-"*.cmake \
 done
 patch_stamp="$(sha256sum "${patch_inputs[@]}" | LC_ALL=C sort | sha256sum | awk '{print $1}')"
 if [[ "$(cat "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched" 2>/dev/null || true)" != "$patch_stamp" ]]; then
-    rm -rf "${SRC_DIR:?}/$RAWLAB_LIBRAW_DIRECTORY" "${SRC_DIR:?}/$RAWLAB_LIBRAW_CMAKE_DIRECTORY"
-    tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_ARCHIVE" -C "$SRC_DIR"
-    tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_CMAKE_ARCHIVE" -C "$SRC_DIR"
+    rm -rf "${SRC_DIR:?}/$RAWLAB_LIBRAW_DIRECTORY" "${SRC_DIR:?}/$RAWLAB_LIBRAW_CMAKE_DIRECTORY" "$BUILD_DIR/core/raw-dependencies"
+    tar -xmf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_ARCHIVE" -C "$SRC_DIR"
+    tar -xmf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_CMAKE_ARCHIVE" -C "$SRC_DIR"
     cmake -DLIBRAW_SOURCE_DIR="$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY" \
         -P "$ROOT/lutools/cmake/patch-libraw.cmake"
     printf '%s\n' "$patch_stamp" > "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"

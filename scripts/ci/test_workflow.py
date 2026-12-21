@@ -2238,6 +2238,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("patch-libraw.cmake", script)
         self.assertIn("manifest.py", script)
         self.assertIn("patch_stamp=", script)
+        self.assertIn("tar -xmf", script)
+        self.assertIn("$BUILD_DIR/core/raw-dependencies", script)
         self.assertNotIn('touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"', script)
         self.assertIn("$CACHE_DIR/$archive.tmp.$$", script)
         self.assertIn("verify_sha256", script)
@@ -2322,13 +2324,14 @@ class WorkflowContractTests(unittest.TestCase):
                 p.write_text(f"initial-{mutated}\n", encoding="utf-8")
 
         if shutil.which("cmake"):
-            # Behavior check: warm HDR CMakeCache recovers after git clean and honors env vs explicit empty -D.
+            # Behavior check: warm HDR CMakeCache recovers across git clean and cache-root switches including raw-jpeg.cmake.
             with tempfile.TemporaryDirectory() as tmp:
                 probe = Path(tmp)
                 cmake_dir = probe / "cmake"
                 cmake_dir.mkdir()
                 shutil.copy2(ROOT / "lutools/cmake/hdr-codec.cmake", cmake_dir / "hdr-codec.cmake")
                 shutil.copy2(ROOT / "lutools/cmake/hdr-portable.cmake", cmake_dir / "hdr-portable.cmake")
+                shutil.copy2(ROOT / "lutools/cmake/raw-jpeg.cmake", cmake_dir / "raw-jpeg.cmake")
                 log_file = probe / "hdr_calls.log"
                 (cmake_dir / "hdr_sources.py").write_text(
                     "import pathlib, sys\n"
@@ -2339,14 +2342,21 @@ class WorkflowContractTests(unittest.TestCase):
                     "dirs = [root / n for n in ('uhdr', 'jpeg', 'heif', 'de265', 'lcms')]\n"
                     "for d in dirs:\n"
                     "    d.mkdir(parents=True, exist_ok=True)\n"
+                    "jpeg = dirs[1]\n"
+                    "(jpeg / 'LICENSE.md').write_text('ok\\n', encoding='utf-8')\n"
+                    "(jpeg / 'README.ijg').write_text('ok\\n', encoding='utf-8')\n"
+                    "(jpeg / 'CMakeLists.txt').write_text(\n"
+                    "    'cmake_minimum_required(VERSION 3.20)\\nproject(stub_jpeg NONE)\\n'\n"
+                    "    'install(FILES LICENSE.md DESTINATION include)\\n', encoding='utf-8')\n"
                     "print(';'.join(str(d) for d in (dirs if '--portable' in sys.argv else dirs[:2])))\n",
                     encoding="utf-8",
                 )
                 (cmake_dir / "probe.cmake").write_text(
                     'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-codec.cmake" _hc)\n'
-                    'string(FIND "${_hc}" "if(NOT TARGET rawlab_jpeg)" _hc_cut)\n'
+                    'string(FIND "${_hc}" "set(patched_uhdr_dir" _hc_cut)\n'
                     'string(SUBSTRING "${_hc}" 0 ${_hc_cut} _hc_head)\n'
-                    'string(APPEND _hc_head "endfunction()\\nrawlab_add_hdr_codec()\\n")\n'
+                    'string(APPEND _hc_head "message(STATUS \\"UHDR=\\${rawlab_ultrahdr_SOURCE_DIR}\\")\\n'
+                    'message(STATUS \\"JPEG=\\${rawlab_jpeg_source_SOURCE_DIR}\\")\\nendfunction()\\nrawlab_add_hdr_codec()\\n")\n'
                     'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/hc_stub.cmake" "${_hc_head}")\n'
                     'file(READ "${CMAKE_CURRENT_LIST_DIR}/hdr-portable.cmake" _hp)\n'
                     'string(FIND "${_hp}" "set(BUILD_SHARED_LIBS OFF)" _hp_cut)\n'
@@ -2371,21 +2381,33 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
                 shutil.rmtree(probe / "default_shared")
                 log_file.write_text("", encoding="utf-8")
-                slot = probe / "slot1"
+                slot1 = probe / "slot1"
                 r2 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld)],
-                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot)},
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
                                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
-                calls2 = log_file.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(calls2, [f"--cache-root {slot}", f"--portable --cache-root {slot}"])
-                bld_empty = probe / "bld_empty"
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(),
+                                 [f"--cache-root {slot1}", f"--portable --cache-root {slot1}"])
+                self.assertIn(f"UHDR={slot1 / 'uhdr'}", r2.stdout)
+                self.assertIn(f"JPEG={slot1 / 'jpeg'}", r2.stdout)
+                # Warm cache-root switch while slot1 still exists must update both hdr-codec and raw-jpeg.
                 log_file.write_text("", encoding="utf-8")
-                r3 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld_empty), "-DRAWLAB_HDR_SOURCE_CACHE="],
-                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot)},
+                slot2 = probe / "slot2"
+                r3 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld), f"-DRAWLAB_HDR_SOURCE_CACHE={slot2}"],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot2)},
                                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
-                calls3 = log_file.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(calls3, ["", "--portable"])
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(),
+                                 [f"--cache-root {slot2}", f"--portable --cache-root {slot2}"])
+                self.assertIn(f"UHDR={slot2 / 'uhdr'}", r3.stdout)
+                self.assertIn(f"JPEG={slot2 / 'jpeg'}", r3.stdout)
+                bld_empty = probe / "bld_empty"
+                log_file.write_text("", encoding="utf-8")
+                r4 = subprocess.run(["cmake", "-S", str(src), "-B", str(bld_empty), "-DRAWLAB_HDR_SOURCE_CACHE="],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+                self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(), ["", "--portable"])
 
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])

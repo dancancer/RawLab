@@ -116,14 +116,17 @@ for cur, dirs, files in os.walk(root, followlinks=False):
         if stat.S_ISLNK(lst.st_mode):
             if name in dirs:
                 sys.exit(f"{p} is a directory symbolic link")
-            target = os.path.realpath(p)
-            if not (target == real_root or target.startswith(real_root + os.sep)):
-                sys.exit(f"{p} points outside {real_root} ({target})")
-            if not os.path.exists(target):
-                sys.exit(f"{p} is a broken symbolic link")
-            tst = os.stat(p)
-            if not stat.S_ISREG(tst.st_mode) or tst.st_uid != 0 or tst.st_gid != 0 or (tst.st_mode & 0o022) != 0:
-                sys.exit(f"{p} target {target} is not a root:root read-only regular file")
+            raw_target = os.readlink(p)
+            hop = os.path.normpath(raw_target if os.path.isabs(raw_target) else os.path.join(os.path.dirname(p), raw_target))
+            if not hop.startswith(real_root + os.sep):
+                sys.exit(f"{p} link target {raw_target} leaves {real_root} ({hop})")
+            if not os.path.lexists(hop):
+                sys.exit(f"{p} is a broken symbolic link ({hop})")
+            hst = os.lstat(hop)
+            if not stat.S_ISREG(hst.st_mode) or hst.st_uid != 0 or hst.st_gid != 0 or (hst.st_mode & 0o022) != 0:
+                sys.exit(f"{p} link target {hop} is not a root:root read-only regular file")
+            if os.path.realpath(hop) != hop:
+                sys.exit(f"{p} link target {hop} traverses a symbolic link")
         else:
             if (lst.st_mode & 0o022) != 0:
                 sys.exit(f"{p} has group/world-writable mode {oct(lst.st_mode & 0o777)}")
@@ -279,16 +282,23 @@ if [ "$provision" = 1 ]; then
     for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
       if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
         require_root_unwritable_entry "$uv_bin" file
+        "$PYTHON" -I -c 'import os, sys
+st = os.lstat(sys.argv[1])
+if (st.st_mode & 0o111) != 0o111:
+    sys.exit(f"{sys.argv[1]} must be world-executable (got {oct(st.st_mode & 0o777)})")
+' "$uv_bin" || die "unsafe permissions on $uv_bin"
       fi
     done
-    if [ ! -x /usr/local/bin/uv ]; then
+    if [ ! -e /usr/local/bin/uv ]; then
+      install -d -o root -g root -m 700 "$stage/uv"
       curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "https://astral.sh/uv/$UV_VERSION/install.sh" \
-        | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
-      for uv_bin in /usr/local/bin/uv /usr/local/bin/uvx; do
-        if [ -e "$uv_bin" ] || [ -L "$uv_bin" ]; then
-          [ ! -L "$uv_bin" ] && [ -f "$uv_bin" ] || die "$uv_bin must be a regular file"
-          chown root:root "$uv_bin"
-          chmod 755 "$uv_bin"
+        | env UV_INSTALL_DIR="$stage/uv" UV_NO_MODIFY_PATH=1 sh
+      [ -f "$stage/uv/uv" ] && [ ! -L "$stage/uv/uv" ] || die "uv installer did not produce regular file $stage/uv/uv"
+      for uv_name in uv uvx; do
+        if [ -e "$stage/uv/$uv_name" ] || [ -L "$stage/uv/$uv_name" ]; then
+          [ -f "$stage/uv/$uv_name" ] && [ ! -L "$stage/uv/$uv_name" ] || die "$stage/uv/$uv_name must be a regular file"
+          install -o root -g root -m 755 "$stage/uv/$uv_name" "/usr/local/bin/$uv_name.new"
+          mv -fT "/usr/local/bin/$uv_name.new" "/usr/local/bin/$uv_name"
         fi
       done
     fi
@@ -332,9 +342,17 @@ say "== install"
 if [ "$dry_run" = 1 ]; then
   say "would create $LIBEXEC (root:root 755)"
 else
-  for dir in /usr /usr/local /usr/local/libexec "$LIBEXEC" "$SHELL_DIR" /etc /etc/systemd /etc/systemd/system "$UNIT"; do
-    [ ! -L "$dir" ] || die "$dir is a symbolic link; remove it before installing"
+  for sys_dir in / /usr /usr/local /etc /etc/systemd /etc/systemd/system; do
+    require_root_unwritable_entry "$sys_dir" dir
   done
+  for opt_dir in /usr/local/libexec "$LIBEXEC" "$SHELL_DIR"; do
+    if [ -e "$opt_dir" ] || [ -L "$opt_dir" ]; then
+      require_root_unwritable_entry "$opt_dir" dir
+    fi
+  done
+  if [ -e "$UNIT" ] || [ -L "$UNIT" ]; then
+    require_root_unwritable_entry "$UNIT" file
+  fi
   install -d -o root -g root -m 755 /usr/local/libexec "$LIBEXEC"
 fi
 index=0
@@ -421,15 +439,31 @@ done
 for path in "$LIBEXEC/jit_launcher.py" "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh"; do
   "$RUNUSER" -u "$ACCOUNT" -- test -r "$path" || die "$ACCOUNT cannot read $path"
 done
+"$PYTHON" -I -c '
+import os, sys
+libexec, shell_dir = sys.argv[1], sys.argv[2]
+want_shell = {"bash", "tar"}
+got_shell = set(os.listdir(shell_dir))
+if got_shell != want_shell:
+    sys.exit(f"unexpected entries in {shell_dir}: extra={sorted(got_shell - want_shell)} missing={sorted(want_shell - got_shell)}")
+want_libexec = {"jit_launcher.py", "runner_job_guard.py", "job-started.sh", "installed-commit", "shell"}
+got_libexec = set(os.listdir(libexec))
+if got_libexec != want_libexec:
+    sys.exit(f"unexpected entries in {libexec}: extra={sorted(got_libexec - want_libexec)} missing={sorted(want_libexec - got_libexec)}")
+' "$LIBEXEC" "$SHELL_DIR" || die "unexpected files under $LIBEXEC"
 for path in /srv /opt /usr/local/bin /usr/local/bin/uv /usr/local/bin/uvx; do
   if [ -e "$path" ] || [ -L "$path" ]; then
     [ ! -L "$path" ] || die "$path must not be a symbolic link"
     require_root_path "$path"
   fi
 done
+if [ -e /usr/local/bin/uv ]; then
+  "$RUNUSER" -u "$ACCOUNT" -- test -x /usr/local/bin/uv || die "$ACCOUNT cannot execute /usr/local/bin/uv"
+fi
 if [ -e "$RUST_ROOT" ] || [ -L "$RUST_ROOT" ]; then
   require_root_path "$RUST_ROOT"
   verify_rust_tree strict
+  "$RUNUSER" -u "$ACCOUNT" -- test -x "$RUST_ROOT/cargo/bin/rustup" || die "$ACCOUNT cannot execute $RUST_ROOT/cargo/bin/rustup"
 fi
 say "$ACCOUNT can read but not change the installed files"
 
