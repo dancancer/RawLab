@@ -57,7 +57,7 @@ if(BUILD_TESTING)
     # Release GPU memory gate (#909): scripts/release/gate-windows-vram.ps1 runs it beside the packaged DLLs.
     add_executable(windows_vram_gate_host ../tests/native/vram_gate_host.cpp)
     target_include_directories(windows_vram_gate_host PRIVATE "${REPO}/lutools/include")
-    target_link_libraries(windows_vram_gate_host PRIVATE sony2fuji)
+    target_link_libraries(windows_vram_gate_host PRIVATE sony2fuji dxgi d3d11)
     set_target_properties(windows_vram_gate_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_executable(windows_denoise_probe EXCLUDE_FROM_ALL ../tests/native/denoise_probe.cpp)
     target_include_directories(windows_denoise_probe PRIVATE "${REPO}/lutools/include" "${REPO}/lutools/src")
