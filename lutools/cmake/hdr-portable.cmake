@@ -1,6 +1,13 @@
 function(rawlab_add_portable_hdr_codecs)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/hdr_sources.py" --portable
+    if(NOT DEFINED RAWLAB_HDR_SOURCE_CACHE)
+        set(RAWLAB_HDR_SOURCE_CACHE "$ENV{RAWLAB_HDR_SOURCE_CACHE}" CACHE PATH "Persistent hdr codec source cache root")
+    endif()
+    set(hdr_sources_args --portable)
+    if(RAWLAB_HDR_SOURCE_CACHE)
+        list(APPEND hdr_sources_args --cache-root "${RAWLAB_HDR_SOURCE_CACHE}")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/hdr_sources.py" ${hdr_sources_args}
         RESULT_VARIABLE result OUTPUT_VARIABLE sources ERROR_VARIABLE error OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Portable HDR sources: ${error}")

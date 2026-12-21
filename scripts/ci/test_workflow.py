@@ -2447,6 +2447,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "RUSTUP_TOOLCHAIN": pinned_toolchain,
                 "CARGO_HOME": str(slot_dir / "cargo"),
                 "RAWLAB_SOURCE_ARCHIVE_CACHE": str(slot_dir / "source-archives"),
+                "RAWLAB_HDR_SOURCE_CACHE": str(slot_dir),
                 "RAWLAB_ASSET_CACHE": str(slot_dir / "assets"),
                 "UV_CACHE_DIR": str(slot_dir / "uv"),
                 "UV_PYTHON_DOWNLOADS": "never",

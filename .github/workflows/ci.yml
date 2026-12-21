@@ -1569,6 +1569,7 @@ jobs:
               printf 'RUSTUP_TOOLCHAIN=%s\n' "$toolchain"
               printf 'CARGO_HOME=%s\n' "$local_cache/cargo"
               printf 'RAWLAB_SOURCE_ARCHIVE_CACHE=%s\n' "$local_cache/source-archives"
+              printf 'RAWLAB_HDR_SOURCE_CACHE=%s\n' "$local_cache"
               printf 'RAWLAB_ASSET_CACHE=%s\n' "$local_cache/assets"
               printf 'UV_CACHE_DIR=%s\n' "$local_cache/uv"
               printf 'UV_PYTHON_DOWNLOADS=never\n'
