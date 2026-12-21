@@ -441,8 +441,14 @@ extension EditorView {
         let localOverlayBuilder = localEditOverlayActive
             ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))
             : nil
-        let isActiveResultPane = model.result?.storageIdentity === frame.storageIdentity && !wipe && !viewing.holdingBefore
-        return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
+        let isResultFrame = model.result?.storageIdentity === frame.storageIdentity
+        let isActiveResultPane = isResultFrame && !wipe && !viewing.holdingBefore
+        let showsResultDetailTiles = Self.shouldShowResultDetailTiles(
+            geometryDraftActive: model.geometryDraft != nil,
+            isResultFrame: isResultFrame,
+            holdingBefore: viewing.holdingBefore
+        )
+        return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: frame.nativeWidth ?? (isResultFrame ? model.result?.nativeWidth : nil) ?? frame.pixelWidth,
                     clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? (wipeFrame ?? model.neutral) : nil,
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
@@ -461,7 +467,7 @@ extension EditorView {
                     },
                     onSpacePanActivity: { spaceDidDrag = true },
                     contextMenuProvider: { point in buildCanvasContextMenu(at: point) },
-                    sourceHeight: model.result?.nativeHeight,
+                    sourceHeight: frame.nativeHeight ?? (isResultFrame ? model.result?.nativeHeight : nil),
                     onActualToFitRatioChange: { actualToFitRatio = $0 },
                     cropSettings: model.geometryDraftPreviewReady ? model.geometryDraft?.geometry : nil,
                     pendingGeometry: model.geometryDraft == nil ? model.pendingGeometryPresentation : nil,
@@ -479,8 +485,8 @@ extension EditorView {
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     onInspectionAnchorTap: { index, optionClick in model.handleInspectionAnchorCanvasTap(index: index, optionClick: optionClick) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
-                    detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
-                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil,
+                    detailTiles: showsResultDetailTiles ? model.detailTiles : [],
+                    onDetailRequest: showsResultDetailTiles ? { model.updateDetailRequest($0) } : nil,
                     maskOverlayImage: model.localEditMode == .localMasks && !localEditOverlayActive && model.result?.storageIdentity === frame.storageIdentity && model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,
                     localEditOverlay: localOverlayBuilder)
             .accessibilityElement(children: .contain).accessibilityLabel(title)
@@ -491,6 +497,14 @@ extension EditorView {
                     }
                 }
             }
+    }
+
+    static func shouldShowResultDetailTiles(
+        geometryDraftActive: Bool,
+        isResultFrame: Bool,
+        holdingBefore: Bool
+    ) -> Bool {
+        !geometryDraftActive && isResultFrame && !holdingBefore
     }
 
     func exitHSLTarget() {

@@ -187,6 +187,7 @@ extension EditorModel {
         restoreAdjustmentState(restored)
         dirty = interactionWasDirty || aiChanged
         interactionEntry = nil
+        editRevision = UUID()
         if dirty { _ = saveEdits() }
         schedule(forceExact: true)
     }

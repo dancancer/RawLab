@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/zh/blog/rawlab-0-18/"><b>0.18 深度解析</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.18/v0.18.0.md">0.18.0 发布说明</a> ·
+  <a href="releases/v0.18/v0.18.1.md">0.18.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -51,7 +51,7 @@
 | **200 MP、显存规划与格式** | 源图上限升至 `200 MP`，分层 GPU 显存预算规划（`T1`/`T2` 分条蒙版与污点修复、运行时 OOM 降档重试），核心内容探测、Android 8/16 位光栅 TIFF、松下 `DC-S1RM2`（`177 MP`）Format-8 解码、Sigma Classic/Merrill/Quattro 全系 X3F `normal-v1` 扩展线性高光余量及超大 RAW 有界原生元数据。 |
 | **核心 DAG 与治理门禁** | `lutools` 8 层单向 DAG 与 GPU 后端对称拆分、`R-GOV-1` / `R-ROT-1/2/4` 棘轮、`R-PERF-1/2` 门禁及 Windows `8 GB` 显存 / Android 实体 GPU 发布门禁。 |
 
-官方 `0.18.0` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.18.0](releases/v0.18/v0.18.0.md)、[v0.17.2](releases/v0.17/v0.17.2.md) 与 [v0.17.0](releases/v0.17/v0.17.0.md) 发布说明。
+官方 `0.18.1` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.18.1](releases/v0.18/v0.18.1.md)、[v0.18.0](releases/v0.18/v0.18.0.md) 与 [v0.17.2](releases/v0.17/v0.17.2.md) 发布说明。
 
 ## 界面预览
 
@@ -204,7 +204,7 @@ bash lutools/build.sh ios                           # iOS 核心框架，随后�
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.18.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [RawLab 0.18 深度技术解析](https://raw-lab.io/zh/blog/rawlab-0-18/)（[English](https://raw-lab.io/blog/rawlab-0-18/)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.18.0 发布说明（构建 35）](releases/v0.18/v0.18.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.18.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [RawLab 0.18 深度技术解析](https://raw-lab.io/zh/blog/rawlab-0-18/)（[English](https://raw-lab.io/blog/rawlab-0-18/)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.18.1 发布说明（构建 36）](releases/v0.18/v0.18.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [胶片模拟数据调研](architecture/film-simulation-data-survey-2026-12-16.md)（历史路线图与设计原型见 git 历史 `079a60a7b`）
 

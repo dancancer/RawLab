@@ -246,6 +246,7 @@ extension EditorModel {
             InspectionOverlayRenderer.shared.clear()
             viewportTileEngine.reset(forNewSource: true)
             activeDetailRequest = nil
+            publishedResultTileRenderID = nil
             canvasState.detailTiles = []
             canvasState.detailLoading = false
             canvasState.detailScale = 1
