@@ -137,7 +137,7 @@
        -DSONY2FUJI_TEST_RAW_GATE_DIRECTORY="$S/raw-gate-2026-12"
      ctest --test-dir "$RAWLAB_BUILD_DIR" -L external_raw -E '^(raw_gate_|large_photo_)' --output-on-failure
      ```
-     `raw_gate_*` 由 4.3.1 的 `raw_gate.py` 覆盖（它同时读取两个样张目录），`large_photo_*` 由上一步大图门禁覆盖，这里都排除。其余测试须全部 `Passed`，以下两项除外并写入 `BUILD-PROVENANCE.json`：`sony_arw6_photo` 需要 ARW6 压缩（Compression `32766`）的 ILCE-7M5 照片 `DSC06333.ARW`，共享缓存中没有，未配置时显示 `Skipped`，记为未覆盖；`rendered_dng_lens_wavelet` 在 #1039 修复前已知失败（v0.17.2 起即如此），记录其输出，其中新增的失败项不算已知。
+     `raw_gate_*` 由 4.3.1 的 `raw_gate.py` 覆盖（它同时读取两个样张目录），`large_photo_*` 由上一步大图门禁覆盖，这里都排除。其余测试须全部 `Passed`，只有 `sony_arw6_photo` 例外并写入 `BUILD-PROVENANCE.json`：它需要 ARW6 压缩（Compression `32766`）的 ILCE-7M5 照片 `DSC06333.ARW`，共享缓存中没有，未配置时显示 `Skipped`，记为未覆盖。
    - **真实启动与二机验签**：启动 `arm64` 正式包确认初始无内置模型、界面触发一次下载并在 Core ML GPU 跑通 AI 降噪；`x86_64` 确认常规启动与更新。传输到 `Mac-mini.lan` 执行 `codesign --verify --deep --strict --all-architectures` 及 `DYLD_PRINT_LIBRARIES=1 "<app>/Contents/MacOS/RawLabMac" --smoke missing.raw /tmp/dyld-smoke`（切勿传 `--help`）。
 
 ### 4.2 Windows（`x64`）与 `windows-stable.json`
