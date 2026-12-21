@@ -2348,7 +2348,7 @@ class WorkflowContractTests(unittest.TestCase):
                     "(jpeg / 'CMakeLists.txt').write_text(\n"
                     "    'cmake_minimum_required(VERSION 3.20)\\nproject(stub_jpeg NONE)\\n'\n"
                     "    'install(FILES LICENSE.md DESTINATION include)\\n', encoding='utf-8')\n"
-                    "print(';'.join(str(d) for d in (dirs if '--portable' in sys.argv else dirs[:2])))\n",
+                    "print(';'.join(f'{d}//' for d in (dirs if '--portable' in sys.argv else dirs[:2])))\n",
                     encoding="utf-8",
                 )
                 (cmake_dir / "probe.cmake").write_text(
@@ -2420,6 +2420,22 @@ class WorkflowContractTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
                 self.assertEqual(log_file.read_text(encoding="utf-8").splitlines(), ["", "--portable"])
+                # Windows/Android/iOS order: pre-existing rawlab_jpeg target must not cache JPEG_SOURCE.
+                src_pre = probe / "src_pre"
+                src_pre.mkdir()
+                (src_pre / "CMakeLists.txt").write_text(
+                    'cmake_minimum_required(VERSION 3.20)\nproject(hdr_pre NONE)\n'
+                    'add_library(rawlab_jpeg STATIC IMPORTED GLOBAL)\n'
+                    f'include("{cmake_dir / "probe.cmake"}")\n',
+                    encoding="utf-8",
+                )
+                bld_pre = probe / "bld_pre"
+                r5 = subprocess.run(["cmake", "-S", str(src_pre), "-B", str(bld_pre)],
+                                    env={**env_no_hdr, "RAWLAB_HDR_SOURCE_CACHE": str(slot1)},
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(r5.returncode, 0, r5.stdout + r5.stderr)
+                self.assertNotIn("FETCHCONTENT_SOURCE_DIR_RAWLAB_JPEG_SOURCE:PATH=",
+                                 (bld_pre / "CMakeCache.txt").read_text(encoding="utf-8"))
 
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])
