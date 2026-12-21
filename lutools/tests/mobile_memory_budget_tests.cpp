@@ -339,6 +339,47 @@ void testAndroidGlesBudgetAndHostAdmission() {
     RAWLAB_CHECK(androidHostAvailableMemoryBytes(AndroidMemoryHint{}, procSample, 4 * kGiB, 656 * kMiB, 100 * kMiB, 80) == 0,
         "pending TRIM_MEMORY_COMPLETE (80) must zero /proc/meminfo host headroom");
 
+    const uint64_t kTabletTotal = 11480140ull * kKiB;
+    const uint64_t kTabletAvail = 8298216ull * kKiB;
+    AndroidMemoryHint tabletHint;
+    tabletHint.valid = true;
+    tabletHint.availMemBytes = kTabletAvail;
+    tabletHint.thresholdBytes = 512 * kMiB;
+    tabletHint.totalMemBytes = kTabletTotal;
+    ProcMemInfo tabletProc;
+    tabletProc.valid = true;
+    tabletProc.hasMemAvailable = true;
+    tabletProc.memTotalBytes = kTabletTotal;
+    tabletProc.memAvailableBytes = kTabletAvail;
+    const uint64_t tabletHintAvail = androidHostAvailableMemoryBytes(
+        tabletHint, tabletProc, kTabletTotal, kTabletAvail, 601 * kMiB);
+    const uint64_t tabletProcAvail = androidHostAvailableMemoryBytes(
+        AndroidMemoryHint{}, tabletProc, kTabletTotal, kTabletAvail, 601 * kMiB);
+    RAWLAB_CHECK(static_cast<uint64_t>(static_cast<double>(tabletHintAvail) * 0.65) >= 176800000ull * 24ull,
+        "12 GB Android hint host admission must admit 176.8 MP dual-demosaic without half-RAM double-cap");
+    RAWLAB_CHECK(static_cast<uint64_t>(static_cast<double>(tabletProcAvail) * 0.65) >= 176800000ull * 24ull,
+        "12 GB Android /proc/meminfo host admission must admit 176.8 MP dual-demosaic without half-RAM double-cap");
+
+    ProcMemInfo tabletMidProc = tabletProc;
+    tabletMidProc.memAvailableBytes = 5872025600ull;
+    const uint64_t tabletMidAvail = androidHostAvailableMemoryBytes(
+        tabletHint, tabletMidProc, kTabletTotal, tabletMidProc.memAvailableBytes, 2624 * kMiB);
+    RAWLAB_CHECK(tabletMidAvail == tabletMidProc.memAvailableBytes - 256 * kMiB,
+        "live /proc/meminfo decay must tighten a stale pre-call Android hint mid-pipeline");
+    RAWLAB_CHECK(static_cast<uint64_t>(static_cast<double>(tabletMidAvail) * 0.65) >= 176800000ull * 12ull,
+        "12 GB Android mid-pipeline admission must still admit 176.8 MP rawCache frame");
+
+    ProcMemInfo phoneProc;
+    phoneProc.valid = true;
+    phoneProc.hasMemAvailable = true;
+    phoneProc.memTotalBytes = 4 * kGiB;
+    phoneProc.memAvailableBytes = 1536 * kMiB;
+    const uint64_t phoneAvail = androidHostAvailableMemoryBytes(
+        AndroidMemoryHint{}, phoneProc, 4 * kGiB, 1536 * kMiB, 400 * kMiB);
+    const uint64_t phoneBudget = static_cast<uint64_t>(static_cast<double>(phoneAvail) * 0.65);
+    RAWLAB_CHECK(phoneAvail == 1280 * kMiB && phoneBudget >= 24000000ull * 24ull && phoneBudget < 100000000ull * 24ull,
+        "4 GB Android phone host admission must still admit 24 MP and reject 100 MP");
+
     for (uint64_t tiny : {uint64_t(1), uint64_t(2), uint64_t(12), uint64_t(15)}) {
         AndroidGlesMemoryInput tinyIn = healthy;
         tinyIn.headroomBytes = tiny;
@@ -521,6 +562,9 @@ int main() {
 #if defined(__ANDROID__)
     testRealAndroidDeviceProcMemInfoAndGles();
 #endif
+    if (rawlab::test::failureCount() != 0) {
+        return rawlab::test::exitCode();
+    }
     std::cout << "mobile_memory_budget_tests PASSED\n";
     return 0;
 }

@@ -401,16 +401,26 @@ uint64_t androidHostAvailableMemoryBytes(
     const uint64_t effectiveTotal = osTotalBytes > 0u
         ? osTotalBytes
         : (hint.valid && hint.totalMemBytes > 0u ? hint.totalMemBytes : procMemInfo.memTotalBytes);
+    const uint64_t totalCap = effectiveTotal > 0u
+        ? effectiveTotal : std::numeric_limits<uint64_t>::max();
+    if (hint.valid) {
+        uint64_t headroom = std::min(androidAvailableHeadroomBytes(hint), totalCap);
+        if (procMemInfo.valid) {
+            const int32_t effectiveTrim = std::max(hint.trimLevel, pendingTrimLevel);
+            const uint64_t liveProc = applyAndroidTrimLevel(
+                procMemInfoAvailableHeadroomBytes(procMemInfo), effectiveTrim);
+            headroom = std::min(headroom, liveProc);
+        }
+        return headroom;
+    }
+    if (procMemInfo.valid) {
+        const uint64_t headroom = applyAndroidTrimLevel(
+            procMemInfoAvailableHeadroomBytes(procMemInfo), pendingTrimLevel);
+        return std::min(headroom, totalCap);
+    }
     const uint64_t processCap = effectiveTotal > 0u
         ? (processResidentBytes < effectiveTotal / 2u ? effectiveTotal / 2u - processResidentBytes : 0u)
         : std::numeric_limits<uint64_t>::max();
-    if (hint.valid) {
-        return std::min(androidAvailableHeadroomBytes(hint), processCap);
-    }
-    if (procMemInfo.valid) {
-        const uint64_t headroom = applyAndroidTrimLevel(procMemInfoAvailableHeadroomBytes(procMemInfo), pendingTrimLevel);
-        return std::min(headroom, processCap);
-    }
     const uint64_t scaledOs = applyAndroidTrimLevel(osAvailableBytes, pendingTrimLevel);
     return std::min(scaledOs, processCap);
 }
