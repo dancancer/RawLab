@@ -762,6 +762,113 @@ class CoreCtestSelectionTests(unittest.TestCase):
         self.assertIn("Core CTest belongs to automatic models runs", ctest_errors(full, core_ctest="true"))
 
 
+class LinuxSelectionTests(unittest.TestCase):
+    # Every Linux job builds the core cold and runs all of CTest plus the CLI-driven tools/mcp tests, so automatic
+    # models runs start it only when one of its inputs changed.
+    INPUTS = ("lutools/src/backends/gpu/gles/gles_recovery.h", "lutools/platform/linux/verify-headless.sh",
+              "lutools/CMakeLists.txt", "lutools/cmake/libraw/manifest.py", "lutools/x3f-bridge/Cargo.lock",
+              "lutools/tests/fixtures/bayer-demosaic.dng", "lutools/docs/edit-json-v15.schema.json",
+              "RawLabLinux/CMakeLists.txt", "tools/mcp/src/rawlab_mcp/server.py", "tools/mcp/tests/test_real_cli.py",
+              "tools/mcp/uv.lock", "Shared/specs/agent-policy-v1.json", "Shared/fixtures/agent-ipc-v1.json",
+              "Shared/BundledLooks/HDR/HDR Silver.cube", "Shared/ai-models/catalog.json", "Shared/assets-manifest.json",
+              "scripts/assets/prepare.py", "scripts/ci/test_abi_layout.py", "scripts/ci/prepare-rust.sh")
+    NOT_INPUTS = ("scripts/ci/affected_platforms.py", "scripts/ci/test_workflow.py", "scripts/ci/native_cache.py",
+                  "scripts/ci/apple-sdk-env.sh", "scripts/version/generate.py", ".github/workflows/ci.yml",
+                  ".github/actionlint.yaml", "tests/test_localization.py", "Shared/RawLabKit/Edit.swift",
+                  "Shared/version.json", "Shared/strings/en.json", "RawLabMac/Resources/FilmIcons/acros.png",
+                  "RawLabMac/build.sh", "RawLabMac/Sources/Editor/Model/EditorModel.swift", "RawLab/RawLab/App.swift",
+                  "RawLabWindows/App.xaml.cs", "global.json", "RawLabAndroid/app/build.gradle.kts", "Package.swift",
+                  "tests/RawLabKitTests/HDRTransferTests.swift", "lutools/platform/ios/build-framework.sh",
+                  "lutools/platform/ios/ThirdPartyNotices.md", "lutools/README.md", "lutools/docs/color-contract.md",
+                  "lutools/AGENTS.md", "tools/mcp/README.md", "docs/process/ci.md", "docs/reference/licensing.md",
+                  "LICENSE", ".gitattributes", "README.md")
+
+    def test_linux_only_directories_select_only_linux(self):
+        for path in ("RawLabLinux/CMakeLists.txt", "RawLabLinux/App/main.cpp", "tools/mcp/src/rawlab_mcp/server.py",
+                     "tools/mcp/tests/test_real_cli.py", "tools/mcp/pyproject.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(selection.platforms_for(path), {"linux"})
+                self.assertEqual(selection.affected([path]), {"linux"})
+        for path in ("tools/mcp/README.md", "RawLabLinux/AGENTS.md"):
+            with self.subTest(path=path):
+                self.assertEqual(selection.affected([path]), set())
+
+    def test_automatic_runs_start_linux_only_for_its_inputs(self):
+        for path in self.INPUTS:
+            with self.subTest(path=path):
+                self.assertIn("linux", selection.affected([path]))
+                self.assertIn("linux", selection.affected(["scripts/ci/test_workflow.py", path, "docs/process/ci.md"]))
+        for path in self.NOT_INPUTS:
+            with self.subTest(path=path):
+                self.assertEqual(selection.affected([path]), selection.platforms_for(path) - {"linux"},
+                                 "the Linux gate drops only Linux")
+        self.assertEqual(selection.affected(["scripts/ci/affected_platforms.py"]), {"macos", "windows", "android", "ios"})
+
+    def test_pull_requests_and_pushes_apply_the_gate(self):
+        for event_name, event in (("pull_request", pull()), ("push", {})):
+            for changed, linux in ((["lutools/src/pipeline/sdr/pipeline.cpp"], True), (["tools/mcp/src/rawlab_mcp/cli.py"], True),
+                                   (["RawLabLinux/CMakeLists.txt"], True), (["scripts/ci/affected_platforms.py"], False),
+                                   ([".github/workflows/ci.yml"], False), (["RawLabMac/build.sh"], False),
+                                   (["docs/process/ci.md"], False)):
+                with self.subTest(event=event_name, changed=changed):
+                    files = lambda base: list(changed)
+                    platforms, cold, draft, _ = selection.select(event_name, event, "s", files, {"push": "base"}.get)
+                    self.assertEqual(("linux" in platforms, cold, draft), (linux, False, False))
+
+    def test_unavailable_diffs_release_gates_and_manual_runs_always_select_linux(self):
+        def broken(_):
+            raise subprocess.CalledProcessError(128, "git fetch")
+        self.assertIn("linux", selection.select("pull_request", pull(), "s", broken, unavailable)[0])
+        self.assertIn("linux", selection.select("push", {}, "s", broken, {"push": "base"}.get)[0])
+        release = selection.select("pull_request", pull("main", "release/1.0.0"), "s", unavailable, unavailable)
+        self.assertIn("linux", release[0])
+        self.assertEqual(selection.configuration("pull_request", pull("main", "release/1.0.0"))["checks"], "full")
+        for platform in ("linux", "all"):
+            for checks in ("models", "build", "native", "full"):
+                with self.subTest(platform=platform, checks=checks):
+                    event = {"inputs": {"platform": platform, "checks": checks}}
+                    self.assertIn("linux", selection.select("workflow_dispatch", event, "s", unavailable, unavailable)[0])
+        contracts = {"inputs": {"platform": "linux", "checks": "contracts"}}
+        self.assertEqual(selection.select("workflow_dispatch", contracts, "s", unavailable, unavailable)[0], set())
+        other = {"inputs": {"platform": "macos", "checks": "native"}}
+        self.assertNotIn("linux", selection.select("workflow_dispatch", other, "s", unavailable, unavailable)[0])
+
+    def test_selection_outputs_carry_the_gate(self):
+        outputs = CoreCtestSelectionTests().outputs
+        for changed, linux in ((["lutools/src/pipeline/sdr/pipeline.cpp"], "true"), (["tools/mcp/src/rawlab_mcp/cli.py"], "true"),
+                               (["scripts/ci/test_workflow.py"], "false"), (["RawLabMac/build.sh"], "false"),
+                               (["docs/process/ci.md"], "false")):
+            with self.subTest(changed=changed):
+                self.assertEqual(outputs("pull_request", pull(action="synchronize"), changed=changed)["linux"], linux)
+        manual = outputs("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "native"}})
+        self.assertEqual((manual["linux"], manual["macos"], manual["build"]), ("true", "false", "true"))
+
+    def needs(self, linux="true", result="success", mode="automatic", scope="affected", checks="models"):
+        outputs = {platform: "false" for platform in selection.PLATFORMS}
+        outputs.update(linux=linux, mode=mode, scope=scope, checks=checks, contracts="true" if mode == "automatic" else "false",
+                       models=str(checks in ("models", "full")).lower(), build=str(checks != "models").lower(),
+                       native=str(checks in ("native", "full")).lower(), cold="false")
+        return {"changes": {"result": "success", "outputs": outputs},
+                "contracts": {"result": "success" if mode == "automatic" else "skipped"},
+                "windows-batch-selection": {"result": "skipped"},
+                **{platform: {"result": "skipped"} for platform in selection.PLATFORMS}, "linux": {"result": result}}
+
+    def test_ci_result_requires_the_linux_job_exactly_when_selected(self):
+        self.assertEqual(selection.verify(self.needs()), [])
+        self.assertEqual(selection.verify(self.needs(linux="false", result="skipped")), [])
+        for linux, result in (("true", "failure"), ("true", "cancelled"), ("true", "skipped"), ("true", None),
+                              ("false", "success"), ("maybe", "skipped")):
+            with self.subTest(linux=linux, result=result):
+                errors = selection.verify(self.needs(linux=linux, result=result))
+                self.assertTrue(any("linux" in error for error in errors), errors)
+        manual = self.needs(mode="manual", scope="linux", checks="native")
+        self.assertEqual(selection.verify(manual), [])
+        for linux, result in (("false", "skipped"), ("true", "skipped")):
+            with self.subTest(manual=linux, result=result):
+                errors = selection.verify(self.needs(linux=linux, result=result, mode="manual", scope="linux", checks="native"))
+                self.assertTrue(any("linux" in error for error in errors), errors)
+
+
 class VerifyTests(unittest.TestCase):
     def needs(self, selected, results, changes="success", contracts="success"):
         outputs = {platform: "true" if platform in selected else "false" for platform in selection.PLATFORMS}
