@@ -394,7 +394,7 @@ RenderStatus downsampleRgba8(const OwnedPixelBuffer& src, uint32_t dstWidth, uin
 RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previewEdge,
                                 PortableDecodeResult& out) {
     try {
-        const auto info = rawlab::inspectTiff(path);
+        const auto info = rawlab::inspectTiff(path, kMaxDisplayPixels, kMaxDisplayPixels);
         if (!info.iccProfile.empty()) {
             const auto st = validateIccProfileStatus(info.iccProfile.data(), info.iccProfile.size());
             if (st != RenderStatus::Ok) return st;
@@ -410,7 +410,8 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
             if (st != RenderStatus::Ok) return st;
             incrementDisplayImageDecodeCount();
             rawlab::decodeTiffThumbnail8(path, info, static_cast<int>(dstW), static_cast<int>(dstH),
-                                         static_cast<uint8_t*>(buf.data), buf.strideBytes);
+                                         static_cast<uint8_t*>(buf.data), buf.strideBytes,
+                                         kMaxDisplayPixels, kMaxDisplayPixels);
             if (!info.iccProfile.empty()) {
                 const auto iccSt = convertRgba8ToSrgbStatus(
                     static_cast<uint8_t*>(buf.data), dstW, dstH, buf.strideBytes,
@@ -425,7 +426,7 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
 
         if (info.bitDepth == 16) {
             incrementDisplayImageDecodeCount();
-            auto pixels = rawlab::decodeTiff16(path, info);
+            auto pixels = rawlab::decodeTiff16(path, info, kMaxDisplayPixels, kMaxDisplayPixels);
             const size_t pixelCount = static_cast<size_t>(orientedW) * orientedH;
             if (!info.iccProfile.empty()) {
                 const auto iccSt = convertRgba16ToSrgbStatus(
@@ -448,7 +449,8 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
         const auto st = allocatePixelBuffer(orientedW, orientedH, PixelBufferFormat::RGBA8, buf);
         if (st != RenderStatus::Ok) return st;
         incrementDisplayImageDecodeCount();
-        rawlab::decodeTiff8(path, info, static_cast<uint8_t*>(buf.data), buf.strideBytes);
+        rawlab::decodeTiff8(path, info, static_cast<uint8_t*>(buf.data), buf.strideBytes,
+                            kMaxDisplayPixels, kMaxDisplayPixels);
         if (!info.iccProfile.empty()) {
             const auto iccSt = convertRgba8ToSrgbStatus(
                 static_cast<uint8_t*>(buf.data), orientedW, orientedH, buf.strideBytes,

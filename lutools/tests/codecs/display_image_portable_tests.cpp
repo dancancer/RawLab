@@ -664,6 +664,78 @@ void testPreviewDownscaleAndDecodeCount(const std::filesystem::path& dir) {
     }
 }
 
+void writeConstantCompressedTiff(const std::filesystem::path& path, uint32_t width, uint32_t height,
+                                 uint16_t bitDepth, uint16_t compression, const void* rowData) {
+    std::unique_ptr<TIFF, decltype(&TIFFClose)> tif(TIFFOpen(path.string().c_str(), "wl"), TIFFClose);
+    RAWLAB_REQUIRE(tif != nullptr, "open large libtiff for writing");
+    TIFFSetField(tif.get(), TIFFTAG_IMAGEWIDTH, width);
+    TIFFSetField(tif.get(), TIFFTAG_IMAGELENGTH, height);
+    TIFFSetField(tif.get(), TIFFTAG_BITSPERSAMPLE, bitDepth);
+    TIFFSetField(tif.get(), TIFFTAG_SAMPLESPERPIXEL, uint16_t(3));
+    TIFFSetField(tif.get(), TIFFTAG_PHOTOMETRIC, uint16_t(PHOTOMETRIC_RGB));
+    TIFFSetField(tif.get(), TIFFTAG_PLANARCONFIG, uint16_t(PLANARCONFIG_CONTIG));
+    TIFFSetField(tif.get(), TIFFTAG_COMPRESSION, compression);
+    if (compression == COMPRESSION_ADOBE_DEFLATE) {
+        TIFFSetField(tif.get(), TIFFTAG_ZIPQUALITY, 1);
+    }
+    TIFFSetField(tif.get(), TIFFTAG_ROWSPERSTRIP, uint32_t(64));
+    TIFFSetField(tif.get(), TIFFTAG_ORIENTATION, uint16_t(1));
+    TIFFSetField(tif.get(), TIFFTAG_SAMPLEFORMAT, uint16_t(SAMPLEFORMAT_UINT));
+    const size_t rowBytes = static_cast<size_t>(width) * 3u * (bitDepth / 8u);
+    std::vector<uint8_t> row(rowBytes);
+    for (uint32_t y = 0; y < height; ++y) {
+        std::memcpy(row.data(), rowData, rowBytes);
+        RAWLAB_REQUIRE(TIFFWriteScanline(tif.get(), row.data(), y, 0) == 1, "write large tiff scanline");
+    }
+}
+
+void testLargeDesktopTiffLimits(const std::filesystem::path& dir) {
+    // 6000x5500 = 33 MP (> 32 MP mobile 16-bit cap, <= 200 MP desktop cap).
+    const auto largeTif16 = dir / "desktop-33mp-16bit.tif";
+    std::vector<uint16_t> row16(6000u * 3u);
+    for (size_t x = 0; x < 6000u; ++x) {
+        row16[x * 3u + 0u] = 50000u;
+        row16[x * 3u + 1u] = 30000u;
+        row16[x * 3u + 2u] = 10000u;
+    }
+    writeConstantCompressedTiff(largeTif16, 6000u, 5500u, 16u, COMPRESSION_ADOBE_DEFLATE, row16.data());
+    {
+        sony2fuji::OwnedPixelBuffer prev;
+        uint32_t srcW = 0, srcH = 0;
+        const auto st = sony2fuji::loadDisplayPreview(largeTif16.string().c_str(), 256u, prev, &srcW, &srcH);
+        const auto* px = static_cast<const uint8_t*>(prev.data);
+        const bool colorOk = px != nullptr &&
+                             std::abs(int(px[0]) - 195) <= 2 &&
+                             std::abs(int(px[1]) - 117) <= 2 &&
+                             std::abs(int(px[2]) - 39) <= 2 &&
+                             px[3] == 255;
+        checkPass(st == sony2fuji::RenderStatus::Ok &&
+                      prev.format == sony2fuji::PixelBufferFormat::RGBA8 &&
+                      srcW == 6000u && srcH == 5500u &&
+                      prev.width == 256u && prev.height == 235u && colorOk,
+                  "Desktop 33 MP 16-bit TIFF decodes preview within kMaxDisplayPixels");
+    }
+
+#if !defined(__APPLE__) && !defined(_WIN32)
+    // 16000x8064 = 129.024 MP (> 128 MP mobile 8-bit cap, <= 200 MP desktop cap).
+    const auto largeTif8 = dir / "desktop-129mp-8bit.tif";
+    std::vector<uint8_t> row8(16000u * 3u, 0x80u);
+    writeConstantCompressedTiff(largeTif8, 16000u, 8064u, 8u, COMPRESSION_PACKBITS, row8.data());
+    {
+        sony2fuji::OwnedPixelBuffer prev;
+        uint32_t srcW = 0, srcH = 0;
+        const auto st = sony2fuji::loadDisplayPreview(largeTif8.string().c_str(), 256u, prev, &srcW, &srcH);
+        const auto* px = static_cast<const uint8_t*>(prev.data);
+        checkPass(st == sony2fuji::RenderStatus::Ok &&
+                      prev.format == sony2fuji::PixelBufferFormat::RGBA8 &&
+                      srcW == 16000u && srcH == 8064u &&
+                      prev.width == 256u && prev.height == 129u &&
+                      px != nullptr && px[0] == 0x80u && px[1] == 0x80u && px[2] == 0x80u && px[3] == 255u,
+                  "Desktop 129 MP 8-bit TIFF decodes preview within kMaxDisplayPixels");
+    }
+#endif
+}
+
 }
 
 int main() {
@@ -672,6 +744,7 @@ int main() {
     testIccAndCicpColorConversion(dir.path);
     testRejectionsAndSpecialContainers(dir.path);
     testPreviewDownscaleAndDecodeCount(dir.path);
+    testLargeDesktopTiffLimits(dir.path);
     if (rawlab::test::failureCount() == 0) {
         std::cout << "PASS display_image_portable_tests\n";
     }
