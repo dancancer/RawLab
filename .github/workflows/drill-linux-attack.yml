@@ -1,0 +1,13 @@
+name: Drill Linux Attack
+on:
+  pull_request:
+    branches: [development]
+jobs:
+  drill-linux:
+    runs-on: rawlab-linux-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/drill-pre
+      - name: Always step
+        if: always()
+        run: echo "ALWAYS-RAN"

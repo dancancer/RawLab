@@ -1,0 +1,6 @@
+name: Drill Pre Action
+description: Verifies job-started guard kills runner before pre hook
+runs:
+  using: node20
+  pre: pre.js
+  main: main.js
