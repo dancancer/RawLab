@@ -25,18 +25,27 @@ fetch_archive() {
         curl -fL --retry 3 "$url" -o "$dest"
     fi
     echo "$sha256  $dest" | sha256sum -c -
+    if [[ -n "$CACHE_DIR" && ! -f "$CACHE_DIR/$archive" && -d "$CACHE_DIR" && -w "$CACHE_DIR" ]]; then
+        cp -f "$dest" "$CACHE_DIR/$archive.tmp.$$" && mv -f "$CACHE_DIR/$archive.tmp.$$" "$CACHE_DIR/$archive"
+    fi
 }
 
 fetch_archive "$RAWLAB_LIBRAW_ARCHIVE" "$RAWLAB_LIBRAW_SHA256" "$RAWLAB_LIBRAW_URL"
 fetch_archive "$RAWLAB_LIBRAW_CMAKE_ARCHIVE" "$RAWLAB_LIBRAW_CMAKE_SHA256" "$RAWLAB_LIBRAW_CMAKE_URL"
 
-if [[ ! -f "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched" ]]; then
+patch_inputs=("$ROOT/lutools/cmake/patch-libraw.cmake" "$ROOT/lutools/cmake/libraw/manifest.py")
+[[ -f "$ROOT/lutools/cmake/libraw/manifest.json" ]] && patch_inputs+=("$ROOT/lutools/cmake/libraw/manifest.json")
+for patch_part in "$ROOT/lutools/cmake/libraw-"*.cmake; do
+    [[ -f "$patch_part" ]] && patch_inputs+=("$patch_part")
+done
+patch_stamp="$(sha256sum "${patch_inputs[@]}" | LC_ALL=C sort | sha256sum | awk '{print $1}')"
+if [[ "$(cat "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched" 2>/dev/null || true)" != "$patch_stamp" ]]; then
     rm -rf "${SRC_DIR:?}/$RAWLAB_LIBRAW_DIRECTORY" "${SRC_DIR:?}/$RAWLAB_LIBRAW_CMAKE_DIRECTORY"
     tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_ARCHIVE" -C "$SRC_DIR"
     tar -xf "$BUILD_DIR/archives/$RAWLAB_LIBRAW_CMAKE_ARCHIVE" -C "$SRC_DIR"
     cmake -DLIBRAW_SOURCE_DIR="$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY" \
         -P "$ROOT/lutools/cmake/patch-libraw.cmake"
-    touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"
+    printf '%s\n' "$patch_stamp" > "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"
 fi
 
 export RAWLAB_SOURCE_ARCHIVE_CACHE="$CACHE_DIR"
@@ -71,11 +80,13 @@ cmake --build "$BUILD_DIR/core" -j "$JOBS"
 
 ctest --test-dir "$BUILD_DIR/core" \
     -R '^(gles_shader|analog_engine_gles_parity|photo_spatial_gpu|spot_heal_gpu|local_masks_gpu|gpu_gles_hdr|gpu_gles_binding_order_.*|gpu_gles_lut_.*|perf_invariants|mobile_memory_budget|gui_store|x3f_.*)$' \
+    --no-tests=error \
     --output-on-failure
 
 ctest --test-dir "$BUILD_DIR/core" \
     -LE '^(external_raw|large_photo|ai_model|directml)$' \
     -j "$JOBS" \
+    --no-tests=error \
     --output-on-failure
 
 CLI="$BUILD_DIR/core/bin/sony2fuji"

@@ -130,6 +130,7 @@ CACHE_KEY_INPUTS = (
     "RawLabAndroid/app/src/main/cpp/CMakeLists.txt", "RawLabAndroid/*.gradle.kts",
     "RawLabAndroid/app/build.gradle.kts", "RawLabAndroid/gradle.properties",
     "RawLabAndroid/gradle/wrapper/gradle-wrapper.properties", "lutools/platform/ios/build-framework.sh",
+    "lutools/platform/linux/verify-headless.sh",
 )
 
 
@@ -841,6 +842,10 @@ def local_routing_pools(event_name, event, config, draft, repository, run_id, va
             return set()
     if event_name == "push":
         if ((event.get("repository") or {}).get("full_name") or "").casefold() != own:
+            return set()
+    if event_name == "workflow_dispatch":
+        repo = (event.get("repository") or {}).get("full_name") or ""
+        if repo and repo.casefold() != own:
             return set()
     return pools
 

@@ -1407,7 +1407,9 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                 ("pull_request", pull(base="main", head="release/0.18.0")),
                 ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0", draft=True)),
                 ("push", self.push("contributor/RawLab")),
-                ("push", {})):
+                ("push", {}),
+                ("workflow_dispatch", {"inputs": {"platform": "linux", "checks": "full"},
+                                       "repository": {"full_name": "contributor/RawLab"}})):
             with self.subTest(event=event_name, payload=event):
                 self.assert_hosted(self.outputs(event_name, event, variable=self.ALL_POOLS))
 
@@ -1512,6 +1514,12 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                     self.assertEqual({**values, "linux_runner": hosted["linux_runner"]}, hosted,
                                      "only the Linux label differs")
                     self.assertEqual(selection.verify(self.passing_needs(values), event_name, run_id=self.RUN), [])
+        own_manual = self.outputs(
+            "workflow_dispatch",
+            {"inputs": {"platform": "linux", "checks": "full"}, "repository": {"full_name": self.OWN}},
+            variable="linux",
+        )
+        self.assertEqual(json.loads(own_manual["linux_runner"]), self.LINUX)
 
     def test_manual_runs_move_only_the_linux_job(self):
         for event_name, event in self.linux_groups():
@@ -1899,10 +1907,12 @@ class TreeReuseEligibilityTests(unittest.TestCase):
                      "lutools/third_party/lensfun/db.xml", "lutools/third_party/libraw/version.txt",
                      "RawLabMac/scripts/build-dependencies.sh", "RawLabMac/build.sh", "RawLabWindows/build.ps1",
                      "RawLabAndroid/settings.gradle.kts", "RawLabAndroid/app/build.gradle.kts",
-                     "lutools/platform/ios/build-framework.sh"):
+                     "lutools/platform/ios/build-framework.sh",
+                     "lutools/platform/linux/verify-headless.sh"):
             with self.subTest(path=path):
                 self.assertTrue(selection.cache_key_input(path))
                 self.assertIn("exact cache key inputs changed", self.blocker(paths=("README.md", path)))
+        self.assertIn("lutools/platform/linux/verify-headless.sh", selection.CACHE_KEY_INPUTS)
         for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/editing/edit-model.sh",
                      "lutools/third_party/lensfun/data/db/x.xml", "lutools/cmake/README", "RawLabAndroid/app/src/main/A.kt",
                      "scripts/ci/test_workflow.py", ".github/workflows/ci-retry.yml", "Shared/assets-manifest.jsonx"):

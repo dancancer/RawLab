@@ -1543,11 +1543,19 @@ jobs:
               python3 rustup uv
             toolchain="$(sed -n 's/^rustup toolchain install \([0-9][0-9.]*\) .*/\1/p' scripts/ci/prepare-rust.sh)"
             target="$(uname -m)-unknown-linux-gnu"
-            if ! rustup +"$toolchain" target list --installed 2>/dev/null | grep -qx "$target" \
-                || ! rustup +"$toolchain" component list --installed 2>/dev/null | grep -q '^rust-docs-'; then
+            installed_targets="$(rustup +"$toolchain" target list --installed 2>/dev/null || true)"
+            installed_components="$(rustup +"$toolchain" component list --installed 2>/dev/null || true)"
+            if [[ -z "$toolchain" ]] \
+                || ! grep -qx "$target" <<< "$installed_targets" \
+                || ! grep -q '^rust-docs-' <<< "$installed_components"; then
               echo "::error::Missing on this local runner: Rust $toolchain with $target and rust-docs (docs/process/ci.md)."
               exit 1
             fi
+            if [[ -d build/linux-headless/core/x3f-rust && "$(cat build/linux-headless/.rust-toolchain 2>/dev/null || true)" != "$toolchain" ]]; then
+              rm -rf build/linux-headless/core/x3f-rust
+            fi
+            mkdir -p build/linux-headless
+            printf '%s\n' "$toolchain" > build/linux-headless/.rust-toolchain
             # A GPU passed through to the VM would otherwise win EGL vendor selection; the GLES checks run on Mesa llvmpipe.
             egl=/usr/share/glvnd/egl_vendor.d/50_mesa.json
             if [[ ! -f "$egl" ]]; then

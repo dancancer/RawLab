@@ -2231,6 +2231,15 @@ class WorkflowContractTests(unittest.TestCase):
         script = (ROOT / "lutools/platform/linux/verify-headless.sh").read_text(encoding="utf-8")
         self.assertIn('BUILD_DIR="${RAWLAB_LINUX_BUILD_DIR:-', script)
         self.assertIn('CLI="$BUILD_DIR/core/bin/sony2fuji"', script)
+        ctest_calls = _ctest_invocations(script)
+        self.assertEqual(len(ctest_calls), 2, ctest_calls)
+        for invocation in ctest_calls:
+            self.assertIn("--no-tests=error", invocation, f"verify-headless.sh ctest missing --no-tests=error: {invocation}")
+        self.assertIn("patch-libraw.cmake", script)
+        self.assertIn("manifest.py", script)
+        self.assertIn("patch_stamp=", script)
+        self.assertNotIn('touch "$SRC_DIR/$RAWLAB_LIBRAW_DIRECTORY/.rawlab-patched"', script)
+        self.assertIn("$CACHE_DIR/$archive.tmp.$$", script)
 
         prep = names.index("Prepare X3F Rust renderer toolchain")
         self.assertIn("scripts/ci/prepare-rust.sh", steps[prep]["run"])
@@ -2445,6 +2454,93 @@ class WorkflowContractTests(unittest.TestCase):
             })
             for sub in ("cargo", "source-archives", "assets", "uv"):
                 self.assertTrue((slot_dir / sub).is_dir(), sub)
+            rust_stamp = work / "build/linux-headless/.rust-toolchain"
+            self.assertTrue(rust_stamp.is_file(), "Configure step must stamp build/linux-headless/.rust-toolchain")
+            self.assertEqual(rust_stamp.read_text(encoding="utf-8").strip(), pinned_toolchain)
+
+            # Warm x3f-rust survives when the stamp matches, and is purged when the stamp is stale or missing.
+            x3f_rust = work / "build/linux-headless/core/x3f-rust"
+            x3f_rust.mkdir(parents=True)
+            (x3f_rust / "marker").write_text("warm", encoding="utf-8")
+            ok_warm = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok_warm.returncode, 0, ok_warm.stdout + ok_warm.stderr)
+            self.assertTrue((x3f_rust / "marker").is_file(), "matching toolchain stamp must preserve warm x3f-rust")
+
+            for stale_state in ("0.0.1", None):
+                with self.subTest(stale_rust_stamp=stale_state):
+                    x3f_rust.mkdir(parents=True, exist_ok=True)
+                    (x3f_rust / "marker").write_text("stale", encoding="utf-8")
+                    if stale_state is None:
+                        rust_stamp.unlink(missing_ok=True)
+                    else:
+                        rust_stamp.write_text(stale_state + "\n", encoding="utf-8")
+                    ok_stale = run_cfg({
+                        "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                        "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                        "RAWLAB_CI_JOBS": "16",
+                    })
+                    self.assertEqual(ok_stale.returncode, 0, ok_stale.stdout + ok_stale.stderr)
+                    self.assertFalse(x3f_rust.exists(), f"stale toolchain stamp ({stale_state!r}) must purge x3f-rust")
+                    self.assertEqual(rust_stamp.read_text(encoding="utf-8").strip(), pinned_toolchain)
+
+            # Large rustup output must not trip SIGPIPE under bash -eo pipefail.
+            rustup_stub = bin_dir / "rustup"
+            orig_rustup = rustup_stub.read_text(encoding="utf-8")
+            rustup_stub.write_text(
+                '#!/bin/sh\n'
+                'if [ "$2" = target ]; then\n'
+                '  printf "%s-unknown-linux-gnu\\n" "$(uname -m)"\n'
+                '  i=0; while [ "$i" -lt 4000 ]; do printf "extra-target-%d-padding-padding-padding\\n" "$i"; i=$((i+1)); done\n'
+                '  exit 0\n'
+                'fi\n'
+                'if [ "$2" = component ]; then\n'
+                '  printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"\n'
+                '  i=0; while [ "$i" -lt 4000 ]; do printf "extra-component-%d-padding-padding-padding\\n" "$i"; i=$((i+1)); done\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 1\n',
+                encoding="utf-8",
+            )
+            ok_large = run_cfg({
+                "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                "RAWLAB_CI_JOBS": "16",
+            })
+            self.assertEqual(ok_large.returncode, 0, ok_large.stdout + ok_large.stderr)
+
+            # Missing target or missing rust-docs must fail closed with ::error::.
+            for label, body in (
+                ("missing_target",
+                 '#!/bin/sh\n'
+                 'if [ "$2" = target ]; then printf "aarch64-unknown-none\\n"; exit 0; fi\n'
+                 'if [ "$2" = component ]; then printf "rust-docs-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'exit 1\n'),
+                ("missing_rust_docs",
+                 '#!/bin/sh\n'
+                 'if [ "$2" = target ]; then printf "%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'if [ "$2" = component ]; then printf "cargo-%s-unknown-linux-gnu\\n" "$(uname -m)"; exit 0; fi\n'
+                 'exit 1\n'),
+            ):
+                with self.subTest(rustup_failure=label):
+                    rustup_stub.write_text(body, encoding="utf-8")
+                    res = run_cfg({
+                        "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                        "RAWLAB_LOCAL_CACHE": str(slot_dir),
+                        "RAWLAB_CI_JOBS": "16",
+                    })
+                    self.assertNotEqual(res.returncode, 0, f"accepted {label}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
+            rustup_stub.write_text(orig_rustup, encoding="utf-8")
+
+            for bad_env in ("unknown", ""):
+                with self.subTest(bad_runner_env=bad_env):
+                    res = run_cfg({"CI_RUNNER_ENVIRONMENT": bad_env})
+                    self.assertNotEqual(res.returncode, 0, f"accepted bad CI_RUNNER_ENVIRONMENT={bad_env!r}")
+                    self.assertIn("::error::", res.stdout + res.stderr)
 
             for bad_cache in (None, "/", "rel/cache", str(root / "missing"), str(link_dir), str(link_dir) + "/"):
                 with self.subTest(bad_cache=bad_cache):

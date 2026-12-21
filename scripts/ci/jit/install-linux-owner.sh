@@ -18,6 +18,7 @@ UNIT=/etc/systemd/system/rawlab-jit-launcher.service
 SERVICE=rawlab-jit-launcher
 CONFIG=/srv/rawlab-ci/jit/launcher.json
 PYTHON=/usr/bin/python3
+RUNUSER=/usr/sbin/runuser
 RUST_ROOT=/opt/rust
 UV_VERSION=0.9.5
 FILES="scripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644
@@ -28,12 +29,26 @@ scripts/ci/prepare-rust.sh - -"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install-linux-owner: %s\n' "$*" >&2; exit 1; }
+check_account_unprivileged() {
+  if id -nG "$ACCOUNT" | tr ' ' '\n' | grep -qxE 'sudo|docker|wheel|admin'; then
+    die "$ACCOUNT belongs to a privileged group; remove it from sudo/docker/wheel/admin"
+  fi
+}
+account_can_write() {
+  local rc=0
+  "$RUNUSER" -u "$ACCOUNT" -- test -w "$1" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) die "$RUNUSER check failed for $1 (exit $rc)" ;;
+  esac
+}
 
 commit='' archive='' dry_run=0 provision=0 start=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --commit) commit="${2-}"; shift 2 ;;
-    --archive) archive="${2-}"; shift 2 ;;
+    --commit) [ $# -ge 2 ] || die "--commit requires a value"; commit="$2"; shift 2 ;;
+    --archive) [ $# -ge 2 ] || die "--archive requires a value"; archive="$2"; shift 2 ;;
     --provision) provision=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --no-start) start=0; shift ;;
@@ -42,6 +57,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "--commit must be the full 40-character commit id"
 [ -x "$PYTHON" ] || die "$PYTHON is missing (apt-get install python3)"
+[ -x "$RUNUSER" ] || die "$RUNUSER is missing"
 [ ! -L "$archive" ] || die "--archive $archive is a symbolic link; pass the archive itself"
 [ -f "$archive" ] || die "--archive $archive is not a file"
 if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo or as root"; fi
@@ -49,9 +65,10 @@ if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo or as r
 archive_real="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$archive")"
 [ -f "$archive_real" ] && [ ! -L "$archive_real" ] || die "$archive_real is not a regular file"
 if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
+  check_account_unprivileged
   path="$archive_real"
   while :; do
-    if runuser -u "$ACCOUNT" -- test -w "$path"; then
+    if account_can_write "$path"; then
       die "$ACCOUNT can write $path: build the archive in a folder only you can write, such as your home folder"
     fi
     [ "$path" = / ] && break
@@ -142,9 +159,7 @@ if [ "$provision" = 1 ]; then
     say "provisioned /usr/local/bin/uv"
 
     id "$ACCOUNT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$ACCOUNT"
-    if id -nG "$ACCOUNT" | tr ' ' '\n' | grep -qxE 'sudo|docker|wheel|admin'; then
-      die "$ACCOUNT belongs to a privileged group; remove it from sudo/docker/wheel/admin"
-    fi
+    check_account_unprivileged
     install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 700 \
       /srv/rawlab-ci /srv/rawlab-ci/jit /srv/rawlab-ci/work /srv/rawlab-ci/cache /srv/rawlab-ci/tmp
     say "provisioned $ACCOUNT and /srv/rawlab-ci/{jit,work,cache,tmp}"
@@ -155,6 +170,8 @@ say "== install"
 if [ "$dry_run" = 1 ]; then
   say "would create $LIBEXEC (root:root 755)"
 else
+  [ ! -L "$LIBEXEC" ] || die "$LIBEXEC is a symbolic link; remove it before installing"
+  [ ! -L "$SHELL_DIR" ] || die "$SHELL_DIR is a symbolic link; remove it before installing"
   install -d -o root -g root -m 755 /usr/local/libexec "$LIBEXEC"
 fi
 index=0
@@ -176,7 +193,10 @@ while read -r member target mode; do
   mv -fT "$target.new" "$target"
   say "$state $target"
 done <<< "$FILES"
-[ "$dry_run" = 1 ] || install -d -o root -g root -m 755 "$SHELL_DIR"
+if [ "$dry_run" = 0 ]; then
+  [ ! -L "$SHELL_DIR" ] || die "$SHELL_DIR is a symbolic link; remove it before installing"
+  install -d -o root -g root -m 755 "$SHELL_DIR"
+fi
 while read -r tool target; do
   link=$SHELL_DIR/$tool
   if [ "$(readlink "$link" 2>/dev/null || true)" = "$target" ]; then state=unchanged; else state=changed; fi
@@ -225,23 +245,27 @@ while read -r tool target; do
   [ "$owner" = root:root ] || die "$link is $owner, expected root:root"
   say "$link -> $target (root:root)"
 done <<< "$SHIMS"
+[ ! -L "$LIBEXEC" ] || die "$LIBEXEC is a symbolic link"
+[ ! -L "$SHELL_DIR" ] || die "$SHELL_DIR is a symbolic link"
 id "$ACCOUNT" >/dev/null 2>&1 || die "there is no account $ACCOUNT (pass --provision to create it)"
+check_account_unprivileged
 for path in /usr /usr/local /usr/local/libexec "$LIBEXEC" "$LIBEXEC/jit_launcher.py" \
             "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh" \
             "$SHELL_DIR" "$SHELL_DIR/bash" "$SHELL_DIR/tar" \
             /etc /etc/systemd /etc/systemd/system "$UNIT"; do
-  if runuser -u "$ACCOUNT" -- test -w "$path"; then
+  if account_can_write "$path"; then
     die "$ACCOUNT can write $path; it must not be able to change the launcher or its hook"
   fi
 done
 for path in "$LIBEXEC/jit_launcher.py" "$LIBEXEC/runner_job_guard.py" "$LIBEXEC/job-started.sh"; do
-  runuser -u "$ACCOUNT" -- test -r "$path" || die "$ACCOUNT cannot read $path"
+  "$RUNUSER" -u "$ACCOUNT" -- test -r "$path" || die "$ACCOUNT cannot read $path"
 done
-if [ -d "$RUST_ROOT" ]; then
-  if runuser -u "$ACCOUNT" -- test -w "$RUST_ROOT"; then
-    die "$ACCOUNT can write $RUST_ROOT"
+for path in /opt "$RUST_ROOT" "$RUST_ROOT/rustup" "$RUST_ROOT/cargo" "$RUST_ROOT/cargo/bin" \
+            /usr/local/bin /usr/local/bin/uv; do
+  if [ -e "$path" ] && account_can_write "$path"; then
+    die "$ACCOUNT can write $path"
   fi
-fi
+done
 say "$ACCOUNT can read but not change the installed files"
 
 if [ "$start" = 0 ]; then
@@ -250,7 +274,13 @@ if [ "$start" = 0 ]; then
 fi
 
 say "== service"
-[ -f "$CONFIG" ] || say "warning: $CONFIG is missing; the launcher will exit until it exists"
+if [ ! -f "$CONFIG" ]; then
+  say "warning: $CONFIG is missing; the launcher will exit until it exists"
+  systemctl daemon-reload
+  systemctl enable "$SERVICE" >/dev/null 2>&1
+  say "installed and enabled; write $CONFIG then run 'systemctl start $SERVICE'"
+  exit 0
+fi
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1
 systemctl restart "$SERVICE"
