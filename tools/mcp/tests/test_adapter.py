@@ -132,7 +132,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
             if "--sync-photo-edit" in args:
                 req = json.loads(pathlib.Path(args[args.index("--request") + 1]).read_text(encoding="utf-8"))
-                if sys.platform not in ("darwin", "win32") or os.environ.get("FAKE_GUI_ERROR") == "unsupported":
+                if (sys.platform not in ("darwin", "win32") and not sys.platform.startswith("linux")) or os.environ.get("FAKE_GUI_ERROR") == "unsupported":
                     emit(envelope("sync_photo_edit", error={"code": "unsupported", "message": "Unsupported OS", "status": 4}), 4)
                 data_dir = pathlib.Path(req["data_dir"])
                 edits_file = data_dir / "Edits" / "edits.json"
@@ -1245,7 +1245,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             adjustments={"exposure": 0.65},
             film_id="builtin:classic_chrome",
         )
-        if sys.platform in ("darwin", "win32"):
+        if sys.platform in ("darwin", "win32") or sys.platform.startswith("linux"):
             self.assertTrue(sync_res.ok, str(sync_res.error))
             argv_sync = json.loads(self.argv_log.read_text(encoding="utf-8"))
             self.assertEqual(argv_sync[0], "--sync-photo-edit")
@@ -1255,6 +1255,21 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         else:
             self.assertFalse(sync_res.ok)
             self.assertEqual(sync_res.error.code, "unsupported")
+
+        unsup_adapter = CliAdapter(gui_config, environment={
+            "FAKE_ARGV_LOG": str(self.argv_log),
+            "FAKE_RECIPE_LOG": str(self.recipe_log),
+            "RAWLAB_MCP_TEST_CLI_SCRIPT": str(self.cli),
+            "FAKE_GUI_ERROR": "unsupported",
+        })
+        await unsup_adapter.start()
+        unsup_res = await unsup_adapter.sync_photo_edit(
+            photo_path=str(self.input_path),
+            adjustments={"exposure": 0.25},
+        )
+        self.assertFalse(unsup_res.ok)
+        self.assertEqual(unsup_res.error.code, "unsupported")
+        self.assertEqual(unsup_res.error.status, 4)
 
     def test_transfer_spec_matches_shared_adjustment_fields_v1(self):
         repo_root = Path(__file__).resolve().parents[3]

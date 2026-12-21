@@ -16,6 +16,8 @@ from mcp import Client, StdioServerParameters
 
 CLI = os.environ.get("RAWLAB_MCP_CLI")
 ROOT = Path(__file__).resolve().parents[3]
+_IS_DESKTOP_GUI_SYNC = sys.platform in ("darwin", "win32") or sys.platform.startswith("linux")
+_IS_POSIX_GUI_SYNC = sys.platform == "darwin" or sys.platform.startswith("linux")
 
 
 @unittest.skipUnless(CLI, "Set RAWLAB_MCP_CLI to run real CLI compatibility checks")
@@ -627,7 +629,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "adjustments": {"exposure": 0.65, "processing_version": 2},
                     "film_id": "builtin:classic_chrome",
                 })
-                if sys.platform not in ("darwin", "win32"):
+                if not _IS_DESKTOP_GUI_SYNC:
                     self.assertTrue(sync_first.is_error)
                     self.assertEqual(sync_first.structured_content["error"]["code"], "unsupported")
                     self.assertEqual(sync_first.structured_content["error"]["status"], 4)
@@ -641,7 +643,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
 
                 sibling_slice = '{"customSibling":123.000,"identity":{"size":11}}'
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     edits_doc["records"][photo_key]["state"]["settings"]["customUntouched"] = "keep-me"
                     edits_doc["processingMigrations"] = {
                         photo_key: {"status": "kept"},
@@ -679,7 +681,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 final_edits_raw = edits_path.read_text(encoding="utf-8")
                 self.assertIn(sibling_slice, final_edits_raw)
                 final_edits = json.loads(final_edits_raw)
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     self.assertEqual(final_edits["records"][photo_key]["state"]["settings"]["customUntouched"], "keep-me")
                     self.assertEqual(final_edits["records"][photo_key]["state"]["settings"]["exposure"], 1.1)
                     self.assertNotIn(photo_key, final_edits.get("processingMigrations", {}))
@@ -710,7 +712,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(preset_res["action"], "created")
                 self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
 
-                if sys.platform in ("darwin", "win32"):
+                if _IS_DESKTOP_GUI_SYNC:
                     edit_res = gui_sync.sync_photo_edit(
                         data_dir=data_dir,
                         photo_canonical=photo,
@@ -912,7 +914,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "adjustments": all_29_adjustments,
                     "film_id": "builtin:classic_chrome",
                 })
-                if sys.platform not in ("darwin", "win32"):
+                if not _IS_DESKTOP_GUI_SYNC:
                     self.assertTrue(synced.is_error)
                     self.assertEqual(synced.structured_content["error"]["status"], 4)
                     return
@@ -922,7 +924,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 edits_path = data_dir / "Edits" / "edits.json"
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
                 sibling_slice = '{"customSibling":42,"identity":{"size":7}}'
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     st = edits_doc["records"][photo_key]["state"]["settings"]
                     self.assertEqual(st["atmosphere"]["texture"], 32.5)
                     self.assertEqual(st["cameraCalibration"]["shadowTint"], -12.0)
@@ -983,7 +985,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 after_raw = edits_path.read_text(encoding="utf-8")
                 self.assertIn(sibling_slice, after_raw)
                 after_doc = json.loads(after_raw)
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     st2 = after_doc["records"][photo_key]["state"]["settings"]
                     for erased in ("atmosphere", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"):
                         self.assertNotIn(erased, st2, f"Expected {erased} erased after reset")
@@ -1173,12 +1175,12 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "photo_path": str(source),
                     "adjustments": {"local_masks": local_masks, "spot_heal": spot_heal},
                 })
-                if sys.platform in ("darwin", "win32"):
+                if _IS_DESKTOP_GUI_SYNC:
                     self.assertFalse(sync_res.is_error, str(sync_res))
                     photo_key = sync_res.structured_content["result"]["photo_path"]
                     edits_path = data_dir / "Edits" / "edits.json"
                     edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
-                    if sys.platform == "darwin":
+                    if _IS_POSIX_GUI_SYNC:
                         st = edits_doc["records"][photo_key]["state"]["settings"]
                         self.assertEqual(st["schemaVersion"], 22)
                         self.assertEqual(len(st["localMasks"]["layers"]), 1)
@@ -1195,7 +1197,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     })
                     self.assertFalse(reset_res.is_error, str(reset_res))
                     after_doc = json.loads(edits_path.read_text(encoding="utf-8"))
-                    if sys.platform == "darwin":
+                    if _IS_POSIX_GUI_SYNC:
                         st2 = after_doc["records"][photo_key]["state"]["settings"]
                         self.assertNotIn("localMasks", st2)
                         self.assertNotIn("spotHeal", st2)

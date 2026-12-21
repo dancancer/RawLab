@@ -11,6 +11,7 @@ namespace gui_store {
 enum class GuiStorePlatform {
     MacOS,
     Windows,
+    Linux,
 };
 
 enum class GuiStoreStatus {

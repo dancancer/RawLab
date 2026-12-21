@@ -342,15 +342,14 @@ def pack_darkroom_telemetry(
             raise AdapterError("Region anchor must be a RegionAnchor or dict", "invalid_argument")
 
     spec = spec_v25 if spec_v25 is not None else load_agent_spec_v25()
-    plat_key = "windows" if os.name == "nt" else "macos"
     ui_descriptors = {
         fid: {
             "group": desc.get("group"),
             "value_type": desc.get("value_type"),
-            "ui": (desc.get("ui") or {}).get(plat_key),
+            "ui": ui_spec,
         }
         for fid, desc in spec["parameters"].items()
-        if ((desc.get("ui") or {}).get(plat_key) or {}).get("exposed")
+        if (ui_spec := _ui_spec_for_platform(desc)).get("exposed")
     }
     packed: dict[str, Any] = {
         "protocol": "agent-darkroom-v1",
@@ -372,14 +371,19 @@ def pack_darkroom_telemetry(
     return enrich_telemetry_with_skill(packed, requested_profile=skill_profile, intent=intent, region_anchors=packed_anchors)
 
 
+def _ui_spec_for_platform(desc: dict[str, Any], platform: str | None = None) -> dict[str, Any]:
+    plat = platform or ("windows" if os.name == "nt" else ("linux" if sys.platform.startswith("linux") else "macos"))
+    ui = desc.get("ui") or {}
+    return ui.get(plat) or ui.get("macos") or {}
+
+
 def _ui_bounds(
     desc: dict[str, Any],
     *,
     rendition: str = "sdr",
     platform: str | None = None,
 ) -> tuple[float | None, float | None]:
-    plat = platform or ("windows" if os.name == "nt" else "macos")
-    ui_spec = (desc.get("ui") or {}).get(plat) or {}
+    ui_spec = _ui_spec_for_platform(desc, platform)
     proto = desc.get("protocol") or {}
     if rendition == "hdr" and ui_spec.get("hdr_min") is not None and ui_spec.get("hdr_max") is not None:
         return float(ui_spec["hdr_min"]), float(ui_spec["hdr_max"])
@@ -446,7 +450,7 @@ def sanitize_and_clamp_changes(
                 raise AdapterError(f"Field '{fid}' must be numeric", "invalid_argument")
             val = float(raw_val)
             lo, hi = _ui_bounds(desc, rendition=rendition, platform=platform)
-            cur_raw = next_state.get(fid, ((desc.get("ui") or {}).get(platform or ("windows" if os.name == "nt" else "macos")) or {}).get("default", 0.0))
+            cur_raw = next_state.get(fid, _ui_spec_for_platform(desc, platform).get("default", 0.0))
             cur = float(cur_raw) if isinstance(cur_raw, (int, float)) and not isinstance(cur_raw, bool) else 0.0
             target = resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val
             was_clamped = False
