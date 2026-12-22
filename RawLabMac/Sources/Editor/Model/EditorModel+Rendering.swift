@@ -82,7 +82,7 @@ extension EditorModel {
             invalidateEditedThumbnail(for: file)
         }
         let preview = geometryPreviewSettings
-        let interactive = geometryDraft == nil && scheduler.interacting && !forceExact && preview.geometrySettings.isIdentity
+        let interactive = geometryDraft == nil && scheduler.interacting && !forceExact
         let work = renderWork(file: file, preview: preview,
                               edge: renderPreviewLongEdge,
                               pass: interactive ? .interactive : .exact)
@@ -114,10 +114,11 @@ extension EditorModel {
         let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
         let effectiveLUT: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
-        let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
-        let scope: MacExactPreviewCache.Scope? = activeAgentPreviewSettings == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        let eligibleForExactScope = activeAgentPreviewSettings == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
-            source.modified != nil && source.size != nil && (effectiveLUT == nil || lookIdentity != nil)
+            source.modified != nil && source.size != nil
+        let lookIdentity = eligibleForExactScope ? effectiveLUT.flatMap { try? OriginalFileIdentity($0) } : nil
+        let scope: MacExactPreviewCache.Scope? = eligibleForExactScope && (effectiveLUT == nil || lookIdentity != nil)
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
@@ -179,6 +180,8 @@ extension EditorModel {
                     }
                 }
                 let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
+                let shouldCancelRef: () -> Bool = { [weak self] in self?.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) ?? true }
+                let shouldCancelExact: (() -> Bool)? = work.pass == .exact ? shouldCancelRef : nil
                 if work.settings.isHDREditing {
                     self.originalCache = nil
                     let neutralSettings = work.settings.neutralGeometrySettings
@@ -188,13 +191,13 @@ extension EditorModel {
                     if let cached = self.geometryReferenceCache, cached.key == key, cached.frame.hdr != nil {
                         neutral = cached.frame
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: neutralSettings, lut: nil, edge: neutralEdge)
+                        neutral = try activeEngine.render(work.file, settings: neutralSettings, lut: nil, edge: neutralEdge, shouldCancel: shouldCancelRef)
                         self.geometryReferenceCache = neutral.map { (key, $0) }
                     }
                     var preview = work.settings
                     preview.hdr = work.settings.hdr?.previewSettings()
                     let result=try activeEngine.render(work.file,settings:preview,lut:nil,edge:work.edge,
-                        interactive:work.pass == .interactive)
+                        interactive:work.pass == .interactive, shouldCancel: shouldCancelExact)
                     if needsCameraHDRProbe { cameraHDRGroup.wait() }
                     let hdrProbe: HDRSourceInfo?? = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
                     DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil,probedCameraHDR:hdrProbe) }
@@ -212,7 +215,8 @@ extension EditorModel {
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
                                                      viewportPreview: work.edge != nil,
-                                                     includeClipping: work.includeClipping)
+                                                     includeClipping: work.includeClipping,
+                                                     shouldCancel: shouldCancelExact)
                     if needsCameraHDRProbe { cameraHDRGroup.wait() }
                     let earlyCameraHDR: HDRSourceInfo?? = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
                     if let result {
@@ -229,22 +233,17 @@ extension EditorModel {
                     self.originalCache = nil
                     self.geometryReferenceCache = nil
                     if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
-                                                              includeClipping: false) {
+                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
                         self.originalCache = (originalKey, original)
                     }
                     if key.usesOriginal {
                         neutral = self.originalCache?.frame
                     } else if self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) {
-                        DispatchQueue.main.async {
-                            self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR)
-                        }
+                        DispatchQueue.main.async { self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR) }
                         return
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
-                                                          lut: nil, edge: nil,
-                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
-                                                          includeClipping: false)
+                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
                         if let neutral { self.geometryReferenceCache = (key, neutral) }
                     }
                     origSize = self.originalCache.map {
@@ -257,8 +256,7 @@ extension EditorModel {
                         self.originalCache = nil
                         self.geometryReferenceCache = nil
                         if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                                  referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
-                                                                  includeClipping: false) {
+                                                                  referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
                             self.originalCache = (originalKey, original)
                         }
                     }
@@ -269,17 +267,13 @@ extension EditorModel {
                         neutral = cached.frame
                         self.geometryReferenceCache = (key, cached.frame)
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
-                                                          lut: nil, edge: nil,
-                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
-                                                          includeClipping: false)
+                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
                         if let neutral { self.geometryReferenceCache = (key, neutral) }
                     }
                     result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
-                                                     edge: work.edge, output: nil,
-                                                     interactive: work.pass == .interactive,
-                                                     viewportPreview: work.edge != nil,
-                                                     includeClipping: work.includeClipping)
+                                                     edge: work.edge, output: nil, interactive: work.pass == .interactive,
+                                                     viewportPreview: work.edge != nil, includeClipping: work.includeClipping, shouldCancel: shouldCancelExact)
                     origSize = self.originalCache.map {
                         CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
                                height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
@@ -292,12 +286,15 @@ extension EditorModel {
                                 originalSourceSize: origSize, probedCameraHDR: resolvedCameraHDR)
                 }
             } catch {
-                DispatchQueue.main.async {
-                    self.finish(request, neutral: nil, result: nil, failure: error)
-                }
+                let failure: Error? = Self.isCancellationError(error) ? nil : error
+                DispatchQueue.main.async { self.finish(request, neutral: nil, result: nil, failure: failure) }
             }
         }
         refreshBusy()
+    }
+
+    private static func isCancellationError(_ error: Error) -> Bool {
+        (error as? RenderError)?.isCancelled == true || (error as? HDRNativeError)?.status == SONY2FUJI_STATUS_CANCELLED
     }
 
     private func publishEarlyResult(_ request: RenderRequest<RenderWork>, result: RenderedImage, probedCameraHDR: HDRSourceInfo??) {
@@ -341,7 +338,7 @@ extension EditorModel {
 
     private func finish(_ request: RenderRequest<RenderWork>, neutral: RenderedImage?, result: RenderedImage?, failure: Error?, originalSourceSize: CGSize? = nil, probedCameraHDR: HDRSourceInfo?? = nil) {
         workerActive = false
-        if failure == nil {
+        if failure == nil, (result != nil || neutral != nil) {
             acceptedOriginalSource = request.value.source
             if let neutral, let result {
                 exactPreviewCache.store(neutral: neutral, result: result, for: request.value)
@@ -387,18 +384,19 @@ extension EditorModel {
             } else if let neutral, let result {
                 clearOpeningPreview()
                 let previousCanvas = geometryCanvasSize
-                if !request.value.editingGeometry { pendingGeometryPresentation = nil }
+                if !request.value.editingGeometry, pendingGeometryPresentation != nil { pendingGeometryPresentation = nil }
                 self.neutral = neutral
                 self.result = result
                 self.publishedResultTileRenderID = completion == .publishExact ? request.value.tileRenderID : nil
-                if completion == .publishInteractive { clearDetailTiles() }
+                if completion == .publishInteractive && (!detailTiles.isEmpty || detailLoading) { clearDetailTiles() }
                 if let originalSourceSize {
-                    self.sourceNativeSize = originalSourceSize
+                    if self.sourceNativeSize != originalSourceSize { self.sourceNativeSize = originalSourceSize }
                 } else if request.value.settings.geometrySettings.isIdentity {
-                    self.sourceNativeSize = CGSize(
+                    let nextSize = CGSize(
                         width: CGFloat(result.nativeWidth ?? result.pixelWidth),
                         height: CGFloat(result.nativeHeight ?? result.pixelHeight)
                     )
+                    if self.sourceNativeSize != nextSize { self.sourceNativeSize = nextSize }
                 }
                 if request.value.settings.isHDREditing { self.error = request.value.settings.hdr?.missingResourceMessage }
                 if completion == .publishExact { previewOutdated = degradedLook }
@@ -425,7 +423,8 @@ extension EditorModel {
                     saveStatusKey = "此照片的 HDR 需 macOS 15 才能编辑，已按 SDR 打开。"
                     clearSaveStatusLater()
                 }
-                rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+                let nextSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+                if rawSourceSupportsDetail != nextSupportsDetail { rawSourceSupportsDetail = nextSupportsDetail }
                 if !request.value.settings.isHDREditing {
                     updatingMetadata = true
                     settings.resolveWhiteBalance(result.asShotWhiteBalance)
@@ -606,55 +605,6 @@ extension EditorModel {
                 self.pumpNextMasterRecipePreview()
             }
         }
-    }
-}
-
-struct MacExactPreviewCache {
-    struct Scope: Equatable {
-        let source: MacReferenceSource
-        let editRevision: UUID
-        let look: OriginalFileIdentity?
-    }
-
-    private var scope: Scope?
-    private var entries: [(edge: Int?, neutral: RenderedImage, result: RenderedImage, bytes: Int)] = []
-    private static let budget = 512 * 1024 * 1024
-
-    mutating func useScope(_ scope: Scope?) {
-        guard self.scope != scope else { return }
-        self.scope = scope
-        entries.removeAll()
-    }
-
-    func frames(for work: EditorModel.RenderWork) -> (neutral: RenderedImage, result: RenderedImage)? {
-        guard work.pass == .exact, scope != nil, work.previewScope == scope,
-              let entry = entries.first(where: { $0.edge == work.edge }) else { return nil }
-        if work.includeClipping && entry.result.clipping == nil { return nil }
-        return (entry.neutral, entry.result)
-    }
-
-    mutating func store(neutral: RenderedImage, result: RenderedImage, for work: EditorModel.RenderWork) {
-        guard work.pass == .exact, scope != nil, work.previewScope == scope,
-              (result.hdr != nil || result.histogram.count == 3),
-              (neutral.hdr != nil || neutral.histogram.count == 3) else { return }
-        entries.removeAll { $0.edge == work.edge }
-        entries.append((work.edge, neutral, result, Self.bytes(result)))
-        while entries.count > 3 || totalBytes > Self.budget { entries.removeFirst() }
-    }
-
-    var totalBytes: Int {
-        var countedNeutrals = Set<ObjectIdentifier>()
-        return entries.reduce(0) { $0 + $1.bytes }
-            + entries.reduce(into: 0) { total, entry in
-                if countedNeutrals.insert(ObjectIdentifier(entry.neutral.storageIdentity)).inserted {
-                    total += Self.bytes(entry.neutral)
-                }
-            }
-    }
-
-    static func bytes(_ frame: RenderedImage) -> Int {
-        let mask = frame.clipping.map { $0.bytesPerRow * $0.height } ?? 0
-        return frame.estimatedByteCount + mask + (frame.hdr?.image.byteCount ?? 0)
     }
 }
 

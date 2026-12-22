@@ -8,8 +8,10 @@ enum RenderError: LocalizedError, BatchRenderError {
     case aiNotReady(String)
     case aiFailed(String)
     case aiCancelled
+    case cancelled
 
     var isAICancelled: Bool { if case .aiCancelled = self { return true }; return false }
+    var isCancelled: Bool { if case .cancelled = self { return true }; return false }
     var isOutputIO: Bool { if case .outputIO = self { return true }; return false }
 
     var errorDescription: String? {
@@ -18,6 +20,7 @@ enum RenderError: LocalizedError, BatchRenderError {
         case .aiNotReady(let text): return text
         case .aiFailed(let text): return text
         case .aiCancelled: return L10n.text("AI 降噪已取消。")
+        case .cancelled: return ""
         case .outputIO: return L10n.text("无法写入成片，请检查输出位置和剩余空间。")
         case .analogLicenseRequired:
             return L10n.text("当前配方暂时无法导出。")
@@ -46,6 +49,8 @@ enum RenderError: LocalizedError, BatchRenderError {
         unsupportedReason: sony2fuji_unsupported_reason? = nil
     ) -> RenderError {
         switch status {
+        case SONY2FUJI_STATUS_CANCELLED:
+            return .cancelled
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR:
             return .outputIO
         case SONY2FUJI_STATUS_LICENSE_REQUIRED:

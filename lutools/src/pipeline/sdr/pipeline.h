@@ -475,6 +475,7 @@ private:
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
+    void invalidateRawDerivedCaches();
 
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;
     bool buildRawCacheWbKeys(

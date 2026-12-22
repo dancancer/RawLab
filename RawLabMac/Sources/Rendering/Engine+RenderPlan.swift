@@ -445,6 +445,22 @@ extension RenderEngine {
         init(_ shouldCancel: @escaping () -> Bool) { self.shouldCancel = shouldCancel }
     }
 
+    func withCancellationCallback<T>(_ shouldCancel: (() -> Bool)?, _ body: () throws -> T) rethrows -> T {
+        guard let shouldCancel, let session else {
+            return try body()
+        }
+        let probe = CancellationProbe(shouldCancel)
+        let context = Unmanaged.passUnretained(probe).toOpaque()
+        _ = sony2fuji_session_set_cancellation_callback(session, { pointer in
+            guard let pointer else { return 0 }
+            return Unmanaged<CancellationProbe>.fromOpaque(pointer).takeUnretainedValue().shouldCancel() ? 1 : 0
+        }, context)
+        defer {
+            _ = sony2fuji_session_set_cancellation_callback(session, nil, nil)
+        }
+        return try body()
+    }
+
     func predecodeForBatch(_ url: URL, settings: Adjustments, exportFormat: ExportFormat? = nil,
                            shouldCancel: (() -> Bool)? = nil) throws {
         if shouldCancel?() == true { throw RenderError.aiCancelled }

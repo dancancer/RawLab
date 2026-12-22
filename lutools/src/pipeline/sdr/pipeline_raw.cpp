@@ -331,6 +331,22 @@ bool Pipeline::buildRawCacheWbKeys(
     return true;
 }
 
+void Pipeline::invalidateRawDerivedCaches() {
+    clearViewportRawCache();
+    if (fieldCaches_) {
+        fieldCaches_->spotHealCache.reset();
+        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->lastSourceIdentityKey = 0;
+    }
+    if (viewportCache_) {
+        viewportCache_->clearRoiCaches();
+    }
+    if (runtime_) {
+        runtime_->releaseGpuSourceCaches();
+        runtime_->releaseGpuWorkspaces();
+    }
+}
+
 RenderStatus Pipeline::loadRawImage(
     const RenderParams& params,
     ImageData& image,
@@ -401,19 +417,15 @@ RenderStatus Pipeline::loadRawImage(
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
-        rawCache_->resetDecodedRawCache();
-        clearViewportRawCache();
-        if (fieldCaches_) {
-            fieldCaches_->spotHealCache.reset();
-            fieldCaches_->localMaskCache.reset();
-            fieldCaches_->lastSourceIdentityKey = 0;
-        }
-        if (viewportCache_) {
-            viewportCache_->clearRoiCaches();
-        }
-        if (runtime_) {
-            runtime_->releaseGpuSourceCaches();
-            runtime_->releaseGpuWorkspaces();
+        // When re-decoding the same photo/config for a different WB or resolution, keep the
+        // previous decoded cache intact until decode succeeds so cancelling an interrupted exact
+        // decode preserves the warm cache for immediate interactive dragging.
+        const bool preserveExistingOnAbort = !rawCache_->rawCache.empty() &&
+            !rawCache_->rawCacheWbBaseKey.empty() &&
+            rawCache_->rawCacheWbBaseKey == wbBaseKey;
+        if (!preserveExistingOnAbort) {
+            rawCache_->resetDecodedRawCache();
+            invalidateRawDerivedCaches();
         }
         if (!rawCache_->rawProcessor || rawCache_->processorKey != fileKey) {
             rawCache_->rawProcessor.reset();
@@ -522,6 +534,9 @@ RenderStatus Pipeline::loadRawImage(
             prepared.reset();
         }
 #endif
+        if (preserveExistingOnAbort) {
+            invalidateRawDerivedCaches();
+        }
         rawCache_->rawNativeSize = halfSize ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
         if (rawCache_->rawNativeSize.first > 0 && rawCache_->rawNativeSize.second > 0) {
             rawCache_->probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state_->x3fMode));
@@ -637,7 +652,11 @@ RenderStatus Pipeline::loadRawImage(
          params.outputTarget == RenderOutputTarget::GpuSurface) &&
         rawCache_->rawCache.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
     if (!keepMosaic && rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
-        rawCache_->resetProcessorAndWbValidity();
+        if (rawCache_->hasCachedRawWb) {
+            rawCache_->resetProcessorOnly();
+        } else {
+            rawCache_->resetProcessorAndWbValidity();
+        }
     }
     fieldCaches_->lensReport = fieldCaches_->rawLensReport;
     if (copyImage) image = rawCache_->rawCache.toImageData();

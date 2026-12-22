@@ -335,7 +335,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         if (viewport.interactivePreview && viewportPreview_ && previewToBuffer_ &&
             !waveletActive && !roiActive_ && !normalX3f_ && !useAI_ &&
             !((geometryActive || atmosphereActive) && std::pair{rawCache.rawCache.width, rawCache.rawCache.height} != rawCache.rawNativeSize) &&
-            !rawCache.rawDisplayReferred && !rawCache.rawCache.empty() && rawCache.rawCacheWbValid && rawCache.rawProcessor &&
+            !rawCache.rawDisplayReferred && !rawCache.rawCache.empty() && rawCache.rawCacheWbValid &&
+            (rawCache.rawProcessor || rawCache.hasCachedRawWb) &&
             local_.wbMode != RenderWhiteBalanceMode::Auto &&
             rawCache.rawNativeSize.first > 0 && rawCache.rawNativeSize.second > 0) {
             std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
@@ -364,7 +365,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                         std::copy_n(rawCache.rawCacheAsShotWbMul.data(), 3, targetMul);
                         hasTarget = true;
                     } else if (local_.wbMode == RenderWhiteBalanceMode::Temperature) {
-                        hasTarget = rawCache.rawProcessor->computeTemperatureWhiteBalanceMultipliers(
+                        hasTarget = rawCache.computeCachedTemperatureWhiteBalanceMultipliers(
                             local_.temperature, local_.tint, targetMul);
                     } else if (local_.wbMode == RenderWhiteBalanceMode::Custom &&
                                std::isfinite(local_.wbMul[0]) && local_.wbMul[0] > 0.0f &&
@@ -498,6 +499,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     status = computeTargetSize(local_, nativeWidth_, nativeHeight_, &targetWidth_, &targetHeight_);
     if (status != RenderStatus::Ok) return status;
 
+    bool resizedViewportRaw = false;
     if (viewportPreview_) {
         uint32_t width = targetWidth_, height = targetHeight_;
         if (neighborhoodActive && width >= nativeWidth_ && height >= nativeHeight_) {
@@ -530,10 +532,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                     if (!viewport.acquireViewportRawResize(rawCache.rawCache, sourceSize.first, sourceSize.second, runtime)) {
                         return RenderStatus::OutOfMemory;
                     }
-                    if (c5Wavelet_ && !rawCache.rawCache.empty()) {
-                        waveletRawNoiseCopy_ = rawCache.rawCache.toImageData();
-                        waveletNoiseSource_ = &waveletRawNoiseCopy_;
-                    }
+                    resizedViewportRaw = true;
                     if (gpuPipeline_ && !waveletActive) {
                         image_.width = viewport.viewportRawCache.width;
                         image_.height = viewport.viewportRawCache.height;
@@ -611,7 +610,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             };
             lastGpuFilterOutcome() = {};
             if (local_.inputType == RenderInputType::Raw && !rawCache.rawCache.empty() &&
-                !viewportPreview_ && !fastWavelet_) {
+                ((c5Wavelet_ && resizedViewportRaw) || (!viewportPreview_ && !fastWavelet_))) {
                 waveletRawNoiseCopy_ = rawCache.rawCache.toImageData();
                 waveletNoiseSource_ = &waveletRawNoiseCopy_;
             }

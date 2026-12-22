@@ -47,11 +47,13 @@ extension EditorModel {
     var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
     var sharpenMaskCacheBytes: Int { cachedMaskSourceData?.count ?? 0 }
 
-    func reclaimPreviewCaches() {
+    func reclaimPreviewCaches(releaseEngine: Bool = true) {
         clearOpeningPreview()
         clearReferenceView(evictCache: true)
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
+        cachedReferenceSource = nil
+        cachedFolderReferenceCandidates = nil
         InspectionSamplerCache.shared.clear()
         AgentProbeSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
@@ -59,12 +61,12 @@ extension EditorModel {
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
-        clearDetailTiles(evictCache: true, releaseEngine: true)
+        clearDetailTiles(evictCache: true, releaseEngine: releaseEngine)
         clearFocusPointCache()
         clearScopesCache()
         clearExportSizeEstimate()
         queue.async { [weak self] in
-            if let self {
+            if releaseEngine, let self {
                 self.originalCache = nil
                 self.geometryReferenceCache = nil
                 self.engine?.releaseSurfaceCaches()
@@ -224,5 +226,54 @@ extension EditorModel {
                 self.sharpenMaskOverlay = maskImage
             }
         }
+    }
+}
+
+struct MacExactPreviewCache {
+    struct Scope: Equatable {
+        let source: MacReferenceSource
+        let editRevision: UUID
+        let look: OriginalFileIdentity?
+    }
+
+    private var scope: Scope?
+    private var entries: [(edge: Int?, neutral: RenderedImage, result: RenderedImage, bytes: Int)] = []
+    private static let budget = 512 * 1024 * 1024
+
+    mutating func useScope(_ scope: Scope?) {
+        guard self.scope != scope else { return }
+        self.scope = scope
+        entries.removeAll()
+    }
+
+    func frames(for work: EditorModel.RenderWork) -> (neutral: RenderedImage, result: RenderedImage)? {
+        guard work.pass == .exact, scope != nil, work.previewScope == scope,
+              let entry = entries.first(where: { $0.edge == work.edge }) else { return nil }
+        if work.includeClipping && entry.result.clipping == nil { return nil }
+        return (entry.neutral, entry.result)
+    }
+
+    mutating func store(neutral: RenderedImage, result: RenderedImage, for work: EditorModel.RenderWork) {
+        guard work.pass == .exact, scope != nil, work.previewScope == scope,
+              (result.hdr != nil || result.histogram.count == 3),
+              (neutral.hdr != nil || neutral.histogram.count == 3) else { return }
+        entries.removeAll { $0.edge == work.edge }
+        entries.append((work.edge, neutral, result, Self.bytes(result)))
+        while entries.count > 3 || totalBytes > Self.budget { entries.removeFirst() }
+    }
+
+    var totalBytes: Int {
+        var countedNeutrals = Set<ObjectIdentifier>()
+        return entries.reduce(0) { $0 + $1.bytes }
+            + entries.reduce(into: 0) { total, entry in
+                if countedNeutrals.insert(ObjectIdentifier(entry.neutral.storageIdentity)).inserted {
+                    total += Self.bytes(entry.neutral)
+                }
+            }
+    }
+
+    static func bytes(_ frame: RenderedImage) -> Int {
+        let mask = frame.clipping.map { $0.bytesPerRow * $0.height } ?? 0
+        return frame.estimatedByteCount + mask + (frame.hdr?.image.byteCount ?? 0)
     }
 }

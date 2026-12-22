@@ -735,6 +735,64 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
+    static func stage1ResponsivenessChecks(root: URL, input raw: URL) throws {
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("stage1-looks"),
+            editDirectory: root.appendingPathComponent("stage1-edits"),
+            batchDirectory: root.appendingPathComponent("stage1-batch")
+        )
+        model.updatePreviewLongEdge(1000)
+        model.open(raw)
+        try waitForRender(model, "stage1 initial RAW open")
+
+        // 1. Collapsed scopes must not eagerly materialize a GPU surface into a CPU CGImage.
+        if let frame = model.result, frame.gpuSurface != nil {
+            try check(!model.scopesPanelExpanded && !frame.hasMaterializedCGImage,
+                      "collapsed scopes leave GPU surface unmaterialized on main thread")
+        }
+
+        // 2. Non-identity geometry outside geometryDraft must use .interactive pass while dragging.
+        model.settings.setGeometry(.straightenDegrees, to: 2.0)
+        try waitForRender(model, "stage1 non-identity geometry settle")
+        model.setInteracting(true)
+        model.settings.exposure = 0.5
+        let interactiveDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < interactiveDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.status.hasPrefix(L10n.text("交互预览")),
+                  "non-identity geometry outside geometryDraft renders with interactive pass during drag (got \(model.status))")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-drag exact settle")
+
+        // 3. Soft memory-pressure reclaim (releaseEngine: false) preserves warm engine & originalCache.
+        model.reclaimPreviewCaches(releaseEngine: false)
+        let afterSoftReclaim = model.queue.sync {
+            (hasOriginal: model.originalCache != nil, hasEngine: model.engine != nil)
+        }
+        try check(model.exactPreviewCache.totalBytes == 0 && model.completedEditPreview == nil,
+                  "soft memory-pressure reclaim clears secondary preview caches")
+        try check(afterSoftReclaim.hasOriginal && afterSoftReclaim.hasEngine,
+                  "soft memory-pressure reclaim retains warm engine and originalCache")
+
+        // 4. Superseding an in-flight exact WB render with an interactive drag cancels cleanly without error.
+        let asShotTemp = model.settings.asShotWhiteBalance?.temperature ?? 5500
+        model.settings.set(.temperature, to: asShotTemp - 1800)
+        model.launchNextRender()
+        let startedExact = model.workerActive
+        model.setInteracting(true)
+        model.settings.exposure = 0.85
+        let cancelDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < cancelDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(startedExact && model.error == nil && !model.previewOutdated && model.result != nil,
+                  "cancelling superseded exact WB render produces no error and publishes queued interactive frame")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-cancel exact settle")
+        print("PASS: Stage 1 responsiveness checks (collapsed scopes, geometry interactive pass, soft reclaim, exact cancellation)")
+    }
+
     static func analogResetHostChecks(root: URL, source: URL) throws {
         defer { EditorModel.analogAvailabilityOverride = nil }
         for available in [false, true] {
@@ -1401,6 +1459,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 .appendingPathComponent("../../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
         if FileManager.default.fileExists(atPath: detailRAW.path) {
             try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+            try autoreleasepool { try stage1ResponsivenessChecks(root: root, input: detailRAW) }
         } else {
             print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
         }

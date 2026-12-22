@@ -298,7 +298,7 @@ extension EditorView {
     var anyTargetActive: Bool {
         model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive || model.maskRangeEyedropperActive
     }
-    var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.result != nil && model.neutral != nil && model.canComparePreview && !viewing.enabled }
+    var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.hasResult && model.hasNeutral && model.canComparePreview && !viewing.enabled }
 
     private var hslTargetInput: HSLTargetCanvasInput {
         let source = model.sourceRevision, axis = model.hslTargetAxis, hdr = model.settings.isHDREditing

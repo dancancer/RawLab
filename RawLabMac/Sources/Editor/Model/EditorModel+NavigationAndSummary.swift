@@ -7,8 +7,9 @@ extension EditorModel {
     static var analogAvailabilityOverride: Bool?
 
     var adjustmentContext: MacEditorAdjustmentContext {
-        MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+        let isRaster = RenderEngine.isRasterInput(file)
+        return MacEditorAdjustmentContext(isRaw: !isRaster,
+            defaultExposureMode: isRaster ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
             analogAvailable: adjustmentAnalogAvailable)
     }
 

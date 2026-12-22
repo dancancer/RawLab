@@ -12,6 +12,8 @@ final class EditorModel {
     final class CanvasState {
         var neutral: RenderedImage?
         var result: RenderedImage?
+        var hasResult = false
+        var hasNeutral = false
         var openingPreview: CGImage?
         var detailTiles: [PhotoDetailOverlay] = []
         var detailLoading = false
@@ -35,6 +37,11 @@ final class EditorModel {
     @Observable
     final class SettingsState {
         var settings = Adjustments()
+        var isHDREditing = false
+        var hasMissingHDRResource = false
+        var committedGeometry = GeometrySettings()
+        var masterRecipeID: String? = nil
+        var recipeSettingsVersion = Adjustments().recipeSettingsVersion
         var films = Film.bundled()
         var lookBrowser = LookBrowserState()
         var recentLooks = RecentLooks()
@@ -244,7 +251,7 @@ final class EditorModel {
 
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
 
-    enum Status {
+    enum Status: Equatable {
         case none, applied(Int), interactive(Int, Int), preview(Int, Int, original: Bool), exported(String)
     }
 
@@ -309,7 +316,11 @@ final class EditorModel {
     }
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false
-    @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
+    @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) } {
+        didSet { cachedReferenceSource = nil }
+    }
+    @ObservationIgnored var cachedReferenceSource: MacReferenceSource?
+    @ObservationIgnored var cachedFolderReferenceCandidates: (folderPath: String, modified: Date?, photos: [URL])?
     @ObservationIgnored var probeCameraRAWSource: (URL, sony2fuji_processing_version) throws -> HDRSourceInfo? = {
         try HDRSourceInfo.probeRAW($0, processing: $1)
     }
@@ -520,7 +531,11 @@ final class EditorModel {
         debounceTimer = timer
         startExternalStoreWatcher()
         let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressureSource.setEventHandler { [weak self] in self?.reclaimPreviewCaches() }
+        pressureSource.setEventHandler { [weak self] in
+            guard let self else { return }
+            let isCritical = self.memoryPressureSource?.data.contains(.critical) == true
+            self.reclaimPreviewCaches(releaseEngine: isCritical)
+        }
         pressureSource.resume()
         memoryPressureSource = pressureSource
         aiModelManager.refresh()
