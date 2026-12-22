@@ -22,6 +22,7 @@
 #include "backends/ai/windows_file_changes.h"
 #else
 #include <sys/stat.h>
+#include <time.h>
 #endif
 
 namespace sony2fuji::ai {
@@ -54,6 +55,18 @@ struct SourceMetadata {
     std::string stamp() const { return digestJson({identity, changed, sequence}); }
 };
 std::atomic<bool> metadataFallbackForced{false};
+#ifdef __linux__
+// Linux 内核给 inode 记 ctime 用的是粗粒度时钟（一个节拍，HZ=1000 时为 1 ms），同一节拍内的同尺寸覆写
+// 不改变任何元数据，戳记相同就不能说明内容相同。交出戳记前先等时钟走过 ctime，之后的写入必然得到更晚的 ctime。
+// 网络文件系统的时间戳可能领先本机时钟，所以最多等 20 ms，超时按原来的方式继续。
+void waitUntilClockPasses(const timespec& changed) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
+    for (timespec now{}; clock_gettime(CLOCK_REALTIME_COARSE, &now) == 0 &&
+         std::make_pair(now.tv_sec, now.tv_nsec) <= std::make_pair(changed.tv_sec, changed.tv_nsec) &&
+         std::chrono::steady_clock::now() < deadline;)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+#endif
 SourceMetadata sourceMetadata(const std::filesystem::path& path, bool model = false) {
     const bool forced = model && metadataFallbackForced.load(std::memory_order_relaxed);
 #ifdef _WIN32
@@ -79,6 +92,9 @@ SourceMetadata sourceMetadata(const std::filesystem::path& path, bool model = fa
     const auto modified = info.st_mtimespec, changed = info.st_ctimespec;
 #else
     const auto modified = info.st_mtim, changed = info.st_ctim;
+#ifdef __linux__
+    waitUntilClockPasses(changed);
+#endif
 #endif
     return {{{"file", path.u8string()}, {"device", info.st_dev}, {"index", info.st_ino},
         {"modified", {modified.tv_sec, modified.tv_nsec}}, {"bytes", info.st_size}},

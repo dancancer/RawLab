@@ -6,6 +6,8 @@
 #include <string>
 #include <memory>
 #include <array>
+#include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace sony2fuji {
@@ -33,6 +35,88 @@ enum class RawCfaKind : int32_t {
     FourColor = 5,
     SuperCcd = 6,
     Other = 7
+};
+
+enum class CaptureSharpeningRadiusMode : int32_t {
+    V4Legacy = 0,
+    Auto = 1,
+    Manual = 2
+};
+
+enum class CaptureSharpeningThresholdMode : int32_t {
+    Auto = 0,
+    Manual = 1
+};
+
+enum class CaptureSharpeningAutoSource : int32_t {
+    None = 0,
+    ExifDiffractionAndImage = 1,
+    ExifDiffractionOnly = 2,
+    ImageOnly = 3,
+    FallbackBaseline = 4
+};
+
+struct CaptureSharpeningConfig {
+    bool enabled = true;
+    CaptureSharpeningRadiusMode radiusMode = CaptureSharpeningRadiusMode::V4Legacy;
+    float radius = 0.80f;
+    CaptureSharpeningThresholdMode thresholdMode = CaptureSharpeningThresholdMode::Auto;
+    float threshold = 50.0f;
+    int iterations = 3;
+    bool antiRinging = true;
+    float cornerBoost = 0.0f;
+
+    bool isValid() const noexcept {
+        const bool validRadiusMode =
+            radiusMode == CaptureSharpeningRadiusMode::V4Legacy ||
+            radiusMode == CaptureSharpeningRadiusMode::Auto ||
+            radiusMode == CaptureSharpeningRadiusMode::Manual;
+        const bool validThresholdMode =
+            thresholdMode == CaptureSharpeningThresholdMode::Auto ||
+            thresholdMode == CaptureSharpeningThresholdMode::Manual;
+        return validRadiusMode && validThresholdMode &&
+            std::isfinite(radius) && radius >= 0.40f && radius <= 1.50f &&
+            std::isfinite(threshold) && threshold >= 0.0f && threshold <= 100.0f &&
+            iterations >= 1 && iterations <= 10 &&
+            std::isfinite(cornerBoost) && cornerBoost >= 0.0f && cornerBoost <= 0.50f;
+    }
+
+    bool isLegacyV4Default() const noexcept {
+        return enabled &&
+            radiusMode == CaptureSharpeningRadiusMode::V4Legacy &&
+            std::abs(radius - 0.80f) <= 1e-5f &&
+            thresholdMode == CaptureSharpeningThresholdMode::Auto &&
+            std::abs(threshold - 50.0f) <= 1e-5f &&
+            iterations == 3 &&
+            antiRinging &&
+            std::abs(cornerBoost) <= 1e-6f;
+    }
+
+    bool isLegacyV4SimpleOff() const noexcept {
+        return !enabled &&
+            radiusMode == CaptureSharpeningRadiusMode::V4Legacy &&
+            std::abs(radius - 0.80f) <= 1e-5f &&
+            thresholdMode == CaptureSharpeningThresholdMode::Auto &&
+            std::abs(threshold - 50.0f) <= 1e-5f &&
+            iterations == 3 &&
+            antiRinging &&
+            std::abs(cornerBoost) <= 1e-6f;
+    }
+
+    bool operator==(const CaptureSharpeningConfig& other) const noexcept {
+        return enabled == other.enabled &&
+            radiusMode == other.radiusMode &&
+            radius == other.radius &&
+            thresholdMode == other.thresholdMode &&
+            threshold == other.threshold &&
+            iterations == other.iterations &&
+            antiRinging == other.antiRinging &&
+            cornerBoost == other.cornerBoost;
+    }
+
+    bool operator!=(const CaptureSharpeningConfig& other) const noexcept {
+        return !(*this == other);
+    }
 };
 
 enum class ProbeSizeResult {
@@ -83,6 +167,40 @@ struct RAWBayerOverride {
     float blend = 1.0f;
 };
 
+struct CaptureSharpeningGpuRequest {
+    uint16_t (*image)[4] = nullptr;
+    int width = 0;
+    int height = 0;
+    float lumaWeights[3]{};
+    const uint8_t* clipBits = nullptr;
+    size_t clipRowBytes = 0;
+    float sigma = 0.8f;
+    int iterations = 3;
+    float maskLow = 2.0f;
+    float maskHigh = 4.0f;
+    float rangeTolerance = 0.0f;
+    int clipGuardRadius = 3;
+    int bandRows = 0;
+    float cornerBoost = 0.0f;
+    float noiseA = 0.0f;
+    float noiseB = 0.0f;
+    float detailNoiseResponse = 0.0f;
+    bool collectStats = false;
+};
+
+struct CaptureSharpeningGpuResult {
+    bool applied = false;
+    ErrorCode errorCode = ErrorCode::ProcessingError;
+    double meanMask = 0.0;
+    int bands = 0;
+    size_t clippedPixels = 0;
+};
+
+using CaptureSharpeningGpuFn = bool (*)(
+    const CaptureSharpeningGpuRequest& request,
+    CaptureSharpeningGpuResult* result,
+    void* context);
+
 /**
  * @brief RAW 处理选项
  */
@@ -119,6 +237,10 @@ struct RAWProcessOptions {
     // Foveon/X3F、非方形像素）跳过；相机 HDR 的 D65 配置（hdrCameraProfile）使用配置矩阵照常锐化。
     // 调用方只在 v4 时打开。
     bool captureSharpening = false;
+    CaptureSharpeningConfig captureSharpeningConfig{};
+    CaptureSharpeningGpuFn captureSharpeningGpuFn = nullptr;
+    void* captureSharpeningGpuContext = nullptr;
+    bool captureSharpeningForceGpu = false;
 
     RAWProcessOptions()
         : useAutoWhiteBalance(false)
@@ -143,12 +265,21 @@ struct RAWProcessOptions {
 
 // 最近一次 process() 的捕获锐化结果，供测试与诊断。
 struct RAWCaptureSharpeningReport {
-    bool requested = false;   // options.captureSharpening
+    bool requested = false;   // options.captureSharpening && options.captureSharpeningConfig.enabled
     bool eligible = false;    // 输入与解码方式在适用范围内
     bool applied = false;     // 阶段实际运行并写回
     int noiseTiles = 0;
     size_t clippedPixels = 0;  // 3×3 邻域内有饱和原始样本的像素数（外扩 3 像素之前）
     double meanMask = 0;
+    float appliedSigma = 0.0f;
+    float estimatedAutoSigma = 0.0f;
+    float diffractionSigma = 0.0f;
+    float imageSigma = 0.0f;
+    float pixelPitchUm = 0.0f;
+    float aperture = 0.0f;
+    CaptureSharpeningAutoSource autoSource = CaptureSharpeningAutoSource::None;
+    float cornerBoost = 0.0f;
+    int iterations = 0;
 };
 
 // 最近一次 process() 的 v4 双去马赛克结果，供测试与诊断。
@@ -223,6 +354,17 @@ public:
      * @return 错误码
      */
     ErrorCode process(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode renderCaptureSharpeningMaskPreview(
+        const RAWProcessOptions& options,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight);
+    void releaseCaptureSharpeningCache() noexcept;
+    bool hasWarmCaptureSharpeningCache() const noexcept;
     // Estimates scene/preview-matched baseline EV via camera-WB demosaic without building a full ImageData.
     // Uses half-size Bayer demosaic only when options.halfSize is true and rawNoiseReduction == 0;
     // otherwise (including any FBDD level > 0) runs a full-size decode, so switching FBDD under custom WB

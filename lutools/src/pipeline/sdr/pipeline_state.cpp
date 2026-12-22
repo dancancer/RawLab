@@ -1,6 +1,7 @@
 #include "pipeline/sdr/pipeline_state.h"
 
 #include "domain/effects/chroma_denoise.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/params_binary_tlv.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -374,7 +375,8 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.schemaVersion = recipe.schemaVersion;
     state.processingVersion = recipe.processingVersion;
     state.x3fMode = recipe.x3fMode;
-    state.rawDetail = recipe.rawDetail;
+    state.captureSharpening = resolveEffectiveCaptureSharpening(recipe.rawDetail, recipe.captureSharpening);
+    state.rawDetail = state.captureSharpening.enabled;
     state.inputPath = recipe.inputPath;
     state.rasterInput = recipe.rasterInput;
     state.outputPath = recipe.outputPath;
@@ -463,9 +465,11 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
             fieldCaches_->dehazeAnalysis = {};
             fieldCaches_->clarityField = {};
         }
+        const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(state.rawDetail, state.captureSharpening);
         state_->processingVersion = state.processingVersion;
         state_->x3fMode = state.x3fMode;
-        state_->rawDetail = state.rawDetail;
+        state_->captureSharpening = effCs;
+        state_->rawDetail = effCs.enabled;
         state_->inputProfile = state.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
@@ -515,6 +519,8 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->lensCorrection = std::move(lens);
         state_->masterRecipeWb = state.masterRecipe;
         state_->committedEditState = state;
+        state_->committedEditState.captureSharpening = effCs;
+        state_->committedEditState.rawDetail = effCs.enabled;
         state_->committedEditState.geometry = validated.geometry;
         state_->committedEditState.wavelet = validated.wavelet;
         state_->committedEditState.aiDenoiseBlend = state_->aiDenoiseBlend;
@@ -676,9 +682,11 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
             fieldCaches_->dehazeAnalysis = {};
             fieldCaches_->clarityField = {};
         }
+        const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(candidate.rawDetail, candidate.captureSharpening);
         state_->processingVersion = candidate.processingVersion;
         state_->x3fMode = candidate.x3fMode;
-        state_->rawDetail = candidate.rawDetail;
+        state_->captureSharpening = effCs;
+        state_->rawDetail = effCs.enabled;
         state_->inputProfile = candidate.inputProfile;
         fieldCaches_->x3fError.clear();
         fieldCaches_->unsupportedReason = UnsupportedReason::None;
@@ -712,20 +720,16 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->outputSharpening = candidate.outputSharpening;
         state_->tiffCompression = candidate.tiffCompression;
         state_->exportColorSpace = candidate.exportColorSpace;
-        if (candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
-            state_->rasterRelativeWbActive = true;
-            state_->rasterRelativeTemp = candidate.temperatureKelvin;
-            state_->rasterRelativeTint = candidate.tint;
-        } else {
-            state_->rasterRelativeWbActive = false;
-            state_->rasterRelativeTemp = 6500.0f;
-            state_->rasterRelativeTint = 0.0f;
-        }
+        state_->rasterRelativeWbActive = candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative;
+        state_->rasterRelativeTemp = state_->rasterRelativeWbActive ? candidate.temperatureKelvin : 6500.0f;
+        state_->rasterRelativeTint = state_->rasterRelativeWbActive ? candidate.tint : 0.0f;
         state_->geometry = validated.geometry;
         fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
         state_->lensCorrection = std::move(lens);
         state_->masterRecipeWb = candidate.masterRecipe;
         state_->committedEditState = std::move(candidate);
+        state_->committedEditState.captureSharpening = effCs;
+        state_->committedEditState.rawDetail = effCs.enabled;
         state_->committedEditState.geometry = validated.geometry;
         state_->committedEditState.wavelet = validated.wavelet;
         if (state_->committedEditState.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {

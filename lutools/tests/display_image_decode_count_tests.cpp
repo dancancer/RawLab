@@ -232,6 +232,38 @@ int main() {
         verifySingleDecodeLoad(heicOri6, 3, 2, SONY2FUJI_PIXEL_RGBA8, "8-bit HEIC orientation=6");
     }
 
+    {
+        const auto img16x12 = makeRgb16Image(16, 12, sRGB);
+        const auto hif10Ori6 = dir / "sdr10_ori6.hif";
+        if (img16x12.image && writeImage(hif10Ori6, CFSTR("public.heic"), img16x12.image, ori6Props)) {
+            verifySingleDecodeLoad(hif10Ori6, 12, 16, SONY2FUJI_PIXEL_RGBA16, "10-bit SDR HIF orientation=6");
+
+            sony2fuji::resetDisplayImageDecodeCount();
+            sony2fuji::OwnedPixelBuffer hifPreview;
+            uint32_t srcW = 0, srcH = 0;
+            const auto st = sony2fuji::loadDisplayPreview(hif10Ori6.u8string().c_str(), 8, hifPreview, &srcW, &srcH);
+            checkPass(st == sony2fuji::RenderStatus::Ok &&
+                      hifPreview.format == sony2fuji::PixelBufferFormat::RGBA8 &&
+                      srcW == 12 && srcH == 16 &&
+                      hifPreview.width == 6 && hifPreview.height == 8 &&
+                      sony2fuji::displayImageDecodeCount() == 1,
+                      "loadDisplayPreview 10-bit SDR HIF ori=6 returns bounded RGBA8 in 1 decode");
+        }
+        auto* hlg = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_HLG);
+        if (hlg) {
+            const auto imgHlg = makeRgb16Image(16, 12, hlg);
+            const auto hlgHif = dir / "hdr10_hlg.hif";
+            if (imgHlg.image && writeImage(hlgHif, CFSTR("public.heic"), imgHlg.image)) {
+                sony2fuji::OwnedPixelBuffer rejected;
+                checkPass(sony2fuji::loadDisplayImage(hlgHif.u8string().c_str(), rejected) == sony2fuji::RenderStatus::Unsupported,
+                          "loadDisplayImage rejects 10-bit Rec.2100 HLG HIF");
+                checkPass(sony2fuji::loadDisplayPreview(hlgHif.u8string().c_str(), 8, rejected) == sony2fuji::RenderStatus::Unsupported,
+                          "loadDisplayPreview rejects 10-bit Rec.2100 HLG HIF");
+            }
+            CGColorSpaceRelease(hlg);
+        }
+    }
+
     const std::vector<uint8_t> pixels2x2 = {
         12, 34, 56,   78, 90, 123,
         45, 67, 89,   200, 150, 100,

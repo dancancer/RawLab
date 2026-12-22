@@ -57,7 +57,7 @@ final class EditorLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: true).map(\.id),
                        ["looks", "light", "color", "detail", "geometry", "effects", "local", "hdrRendition"])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .looks), [.film, .recipe])
-        XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .detail), [.adjustment(.sharpening), .adjustment(.noiseReduction)])
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .detail), [.captureSharpening, .adjustment(.noiseReduction), .adjustment(.sharpening)])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .effects),
                        [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom])
     }

@@ -1,10 +1,77 @@
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public enum PhotoInputClassification {
+    private final class DetectionCache: @unchecked Sendable {
+        struct Key: Hashable {
+            let path: String
+            let dev: Int64
+            let ino: UInt64
+            let size: Int64
+            let mtimeSec: Int64
+            let mtimeNsec: Int64
+            let hintName: String?
+            let hintMime: String?
+            let backendID: ObjectIdentifier
+        }
+
+        private let lock = NSLock()
+        private var entries: [Key: CoreFileDetection?] = [:]
+
+        func lookup(_ key: Key) -> CoreFileDetection?? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries[key]
+        }
+
+        func store(_ value: CoreFileDetection?, for key: Key) {
+            lock.lock()
+            if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
+            entries[key] = value
+            lock.unlock()
+        }
+    }
+
+    private static let detectionCache = DetectionCache()
+
     public static func detect(_ url: URL?, hintName: String? = nil, hintMime: String? = nil) -> CoreFileDetection? {
-        guard let url, url.isFileURL else { return nil }
-        return RawLabCoreBackends.fileDetect?.detectFile(at: url, hintName: hintName, hintMime: hintMime)
+        guard let url, url.isFileURL, let backend = RawLabCoreBackends.fileDetect else { return nil }
+        #if canImport(Darwin) || canImport(Glibc)
+        let path = url.standardizedFileURL.path
+        var st = stat()
+        if stat(path, &st) == 0 {
+            #if canImport(Darwin)
+            let mtimeSec = Int64(st.st_mtimespec.tv_sec)
+            let mtimeNsec = Int64(st.st_mtimespec.tv_nsec)
+            #else
+            let mtimeSec = Int64(st.st_mtim.tv_sec)
+            let mtimeNsec = Int64(st.st_mtim.tv_nsec)
+            #endif
+            let key = DetectionCache.Key(
+                path: path,
+                dev: Int64(st.st_dev),
+                ino: UInt64(st.st_ino),
+                size: Int64(st.st_size),
+                mtimeSec: mtimeSec,
+                mtimeNsec: mtimeNsec,
+                hintName: hintName,
+                hintMime: hintMime,
+                backendID: ObjectIdentifier(backend as AnyObject)
+            )
+            if let cached = detectionCache.lookup(key) {
+                return cached
+            }
+            let detected = backend.detectFile(at: url, hintName: hintName, hintMime: hintMime)
+            detectionCache.store(detected, for: key)
+            return detected
+        }
+        #endif
+        return backend.detectFile(at: url, hintName: hintName, hintMime: hintMime)
     }
 
     public static func isRasterInput(_ url: URL?) -> Bool {
@@ -200,7 +267,7 @@ public enum EditorAdjustmentGroup: String, CaseIterable, Identifiable, Sendable 
         case .light: return [.exposure, .highlights, .shadows, .blackPoint, .whitePoint, .contrast, .toneCurve]
         case .color: return [.whiteBalance, .saturation, .vibrance, .hsl, .pointColor, .selectiveColor, .bwMixer, .colorGrading, .cameraCalibration]
         case .effects: return [.clarity, .dehaze, .texture, .vignette, .grain, .halation, .bloom]
-        case .detail: return [.denoise, .sharpening]
+        case .detail: return [.captureSharpening, .denoise, .sharpening]
         case .geometry: return [.geometry, .lens]
         case .hdrRendition: return [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation]
         }
@@ -212,7 +279,7 @@ public enum EditorAdjustmentGroup: String, CaseIterable, Identifiable, Sendable 
 
 public enum EditorAdjustmentTool: String, CaseIterable, Identifiable, Sendable {
     case film, recipe, strength, exposure, highlights, shadows, blackPoint, whitePoint, vibrance, contrast, toneCurve
-    case clarity, dehaze, texture, whiteBalance, saturation, hsl, pointColor, selectiveColor, bwMixer, colorGrading, cameraCalibration, vignette, grain, halation, bloom, denoise, sharpening, geometry, lens
+    case clarity, dehaze, texture, whiteBalance, saturation, hsl, pointColor, selectiveColor, bwMixer, colorGrading, cameraCalibration, vignette, grain, halation, bloom, captureSharpening, denoise, sharpening, geometry, lens
     case hdrPeakLimit, hdrSDRExposure, hdrSDRContrast, hdrSDRSaturation
     public var id: String { rawValue }
     public var group: EditorAdjustmentGroup { EditorAdjustmentGroup.allCases.first { $0.tools.contains(self) }! }
@@ -245,6 +312,7 @@ public enum EditorAdjustmentTool: String, CaseIterable, Identifiable, Sendable {
         case .toneCurve: return L10n.text("曲线"); case .hsl: return "HSL"
         case .geometry: return L10n.text("几何"); case .lens: return L10n.text("镜头")
         case .halation: return L10n.text("光晕"); case .bloom: return L10n.text("柔光")
+        case .captureSharpening: return L10n.text("捕获锐化")
         case .hdrPeakLimit: return L10n.text("HDR 亮度上限"); case .hdrSDRExposure: return L10n.text("SDR 底图曝光")
         case .hdrSDRContrast: return L10n.text("SDR 底图对比度"); case .hdrSDRSaturation: return L10n.text("SDR 底图饱和度")
         default: return parameter!.spec.title
@@ -257,6 +325,7 @@ public enum EditorAdjustmentTool: String, CaseIterable, Identifiable, Sendable {
         case .bwMixer: return "circle.lefthalf.filled"; case .cameraCalibration: return "camera.aperture"
         case .hsl: return "slider.horizontal.3"; case .geometry: return "crop.rotate"; case .lens: return "viewfinder"
         case .halation: return "sun.haze"; case .bloom: return "rays"
+        case .captureSharpening: return "scope"
         case .hdrPeakLimit: return "sun.max"; case .hdrSDRExposure: return "plusminus.circle"
         case .hdrSDRContrast: return "circle.lefthalf.filled"; case .hdrSDRSaturation: return "drop.halffull"
         default: return parameter!.symbol

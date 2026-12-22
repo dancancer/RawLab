@@ -11,6 +11,7 @@ struct BatchSelectionView: View {
     @State private var fields: Set<AdjustmentTransferField>
     @State private var includeMasks = false
     @State private var includeHeal = false
+    @State private var includeCaptureSharpening = false
     @State private var message: String?
 
     init(model: EditorModel) {
@@ -135,10 +136,11 @@ struct BatchSelectionView: View {
             let selectedScope: AdjustmentTransferScope = {
                 let masks = !model.settings.isHDREditing && includeMasks
                 let heal = !model.settings.isHDREditing && includeHeal
+                let cs = model.canTransferCaptureSharpening && includeCaptureSharpening
                 switch scope {
-                case "all": return .all(includeMasks: masks, includeHeal: heal)
-                case "modified": return .modified(includeMasks: masks, includeHeal: heal)
-                default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+                case "all": return .all(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: cs)
+                case "modified": return .modified(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: cs)
+                default: return .custom(fields, includeMasks: masks, includeHeal: heal, includeCaptureSharpening: cs)
                 }
             }()
             AdjustmentScopeEditor(scope: $scope, fields: $fields,
@@ -147,7 +149,9 @@ struct BatchSelectionView: View {
                                   allowed: model.adjustmentTransferFields,
                                   includeMasks: $includeMasks,
                                   includeHeal: $includeHeal,
-                                  allowsLocalEdits: !model.settings.isHDREditing)
+                                  allowsLocalEdits: !model.settings.isHDREditing,
+                                  includeCaptureSharpening: $includeCaptureSharpening,
+                                  allowsCaptureSharpening: model.canTransferCaptureSharpening)
             if let file = model.file, let source, model.batchSelectionPhotos[source]?.url == file, model.collectionHasDraft(source) {
                 Text(L10n.text("来源有未完成的调整，请先应用或放弃。"))
                 HStack {

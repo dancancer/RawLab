@@ -339,7 +339,7 @@ ResolvedMobileHeadroom currentAndroidMemoryHeadroom() noexcept {
     if (hint.valid) {
         return resolveAndroidMemoryHeadroom(hint, ProcMemInfo{});
     }
-#if defined(__ANDROID__)
+#if (defined(__ANDROID__) || defined(__linux__)) && !defined(SONY2FUJI_FAKE_EGL_GLES)
     const ProcMemInfo procInfo = readProcMemInfo();
     ResolvedMobileHeadroom resolved = resolveAndroidMemoryHeadroom(hint, procInfo);
     if (resolved.source == GpuBudgetSource::ProcMemInfo && pendingTrim > 0) {

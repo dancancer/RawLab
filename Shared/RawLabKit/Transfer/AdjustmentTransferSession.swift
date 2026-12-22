@@ -210,6 +210,7 @@ public final class EditTransferSession<Identity: Equatable, Record: Equatable> {
             operationID: operation.id, action: operation.action, fields: operation.payload.fields,
             includesLocalMasks: operation.payload.localMasks != nil,
             includesSpotHeal: operation.payload.spotHeal != nil,
+            includesCaptureSharpening: operation.payload.captureSharpening != nil,
             sourceIdentifier: operation.payload.source.identifier,
             targets: specs, skipping: skipping, rememberUnchanged: backend.rememberUnchanged,
             saveTarget: { try self.backend.saveTransferred($1, $0, x3fTargets.contains(self.backend.keyOf(self.backend.identityOf($0)))) },

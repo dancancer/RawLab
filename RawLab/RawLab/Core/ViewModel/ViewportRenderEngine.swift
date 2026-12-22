@@ -17,6 +17,7 @@ final class ViewportRenderEngine {
     let hdrDetailMaxCount = 4
 
     var detailDebounceWorkItem: DispatchWorkItem?
+    var detailPrewarmDelayWorkItem: DispatchWorkItem?
     var detailRenderToken = UUID()
     var lastDetailRequest: PhotoDetailRequest?
     var detailPrewarmEnabled = true
@@ -61,7 +62,7 @@ final class ViewportRenderEngine {
     }
 
     deinit {
-        detailDebounceWorkItem?.cancel()
+        detailDebounceWorkItem?.cancel(); detailPrewarmDelayWorkItem?.cancel()
     }
 
 
@@ -129,7 +130,7 @@ final class ViewportRenderEngine {
             basePreviewLens: vm.basePreviewLens,
             comparisonReferenceKey: vm.comparisonReferenceKey,
             rawWhiteBalance: vm.rawWhiteBalance,
-            rawSourceSupportsDetail: vm.rawSourceSupportsDetail,
+            rawSourceSupportsDetail: vm.rawSourceSupportsDetail, captureSharpeningReport: vm.captureSharpeningReport,
             lensInfo: vm.lensInfo,
             sourceOrientation: vm.sourceOrientation
         )
@@ -204,8 +205,8 @@ final class ViewportRenderEngine {
         keepRequest: Bool = false,
         preservePrewarmFrameID: UUID? = nil
     ) {
-        detailDebounceWorkItem?.cancel()
-        detailDebounceWorkItem = nil
+        detailDebounceWorkItem?.cancel(); detailDebounceWorkItem = nil
+        detailPrewarmDelayWorkItem?.cancel(); detailPrewarmDelayWorkItem = nil
         if let vm = viewModel {
             vm.detailOverlay = nil
             if !vm.detailTiles.isEmpty {
@@ -276,18 +277,23 @@ final class ViewportRenderEngine {
               vm.acceptedPreviewRequest?.quality == .final,
               let frameID = vm.acceptedPreviewFrameID,
               let native = vm.viewportNativeSize,
-              Int(max(native.width, native.height).rounded()) > vm.previewLongEdge else {
-            return
+              Int(max(native.width, native.height).rounded()) > vm.previewLongEdge else { return }
+        detailPrewarmDelayWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let vm = self.viewModel, self.detailPrewarmEnabled,
+                  !vm.isBusy, !vm.previewRendering, !vm.previewResizePending,
+                  vm.acceptedPreviewRequest?.quality == .final,
+                  vm.acceptedPreviewFrameID == frameID else { return }
+            self.detailPrewarmDelayWorkItem = nil
+            self.renderStateLock.lock()
+            if self.detailPrewarmScheduledFrameID == frameID { self.renderStateLock.unlock(); return }
+            self.detailPrewarmScheduledFrameID = frameID
+            self.detailPrewarmPending = true
+            self.renderStateLock.unlock()
+            self.ensureDetailWorkerRunning(for: frameID)
         }
-        renderStateLock.lock()
-        if detailPrewarmScheduledFrameID == frameID {
-            renderStateLock.unlock()
-            return
-        }
-        detailPrewarmScheduledFrameID = frameID
-        detailPrewarmPending = true
-        renderStateLock.unlock()
-        ensureDetailWorkerRunning(for: frameID)
+        detailPrewarmDelayWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     func updateViewport(_ request: PhotoDetailRequest?) {
@@ -463,11 +469,11 @@ final class ViewportRenderEngine {
             : min(2048, request.maxOutputLongEdge)
     }
 
-    private func makeNeutralSettings(from referenceSettings: RawSettings) -> RawSettings {
+    private func makeNeutralSettings(from referenceSettings: RawSettings, baselineCaptureSharpening: CaptureSharpeningSettings) -> RawSettings {
         var neutral = RawSettings.default
         neutral.geometrySettings = referenceSettings.geometrySettings
         neutral.processing = referenceSettings.processing
-        neutral.rawDetail = referenceSettings.rawDetail
+        neutral.captureSharpening = baselineCaptureSharpening
         neutral.x3fMode = referenceSettings.x3fMode
         neutral.inputProfile = referenceSettings.inputProfile
         neutral.lensCorrection = referenceSettings.lensSettings
@@ -542,7 +548,7 @@ final class ViewportRenderEngine {
         expectedSourceRevision: UUID,
         expectedFrameID: UUID,
         settings: RawSettings,
-        referenceSettings: RawSettings,
+        referenceSettings: RawSettings, baselineCaptureSharpening: CaptureSharpeningSettings,
         lutURL: URL?,
         draftBuffer: Sony2FujiProcessor.Buffer?,
         cachedFullRaster: inout Sony2FujiProcessor.Buffer?,
@@ -557,7 +563,7 @@ final class ViewportRenderEngine {
     ) throws -> PhotoDetailOverlay {
         let edgeLimit = min(2048, maxOutputLongEdge)
         let roi = Sony2FujiProcessor.ViewportROI(normalizedRect: normalizedRect, maxOutputLongEdge: edgeLimit)
-        let neutral = makeNeutralSettings(from: referenceSettings)
+        let neutral = makeNeutralSettings(from: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening)
         let reuseAsBefore = hasReference && canReuseAfterAsBefore(
             settings: settings,
             neutral: neutral,
@@ -697,7 +703,7 @@ final class ViewportRenderEngine {
         sourceKind: ImageSourceKind,
         expectedSourceRevision: UUID,
         settings: RawSettings,
-        referenceSettings: RawSettings,
+        referenceSettings: RawSettings, baselineCaptureSharpening: CaptureSharpeningSettings,
         lutURL: URL?,
         draftBuffer: Sony2FujiProcessor.Buffer?,
         cachedFullRaster: inout Sony2FujiProcessor.Buffer?,
@@ -707,7 +713,7 @@ final class ViewportRenderEngine {
         viewportPreview: Bool,
         cancelled: () -> Bool
     ) throws -> (afterCG: CGImage, beforeCG: CGImage?, nativeSize: CGSize) {
-        let neutral = makeNeutralSettings(from: referenceSettings)
+        let neutral = makeNeutralSettings(from: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening)
         let reuseAsBefore = hasReference && canReuseAfterAsBefore(
             settings: settings,
             neutral: neutral,
@@ -786,7 +792,7 @@ final class ViewportRenderEngine {
         }
         let expectedSourceRevision = vm.sourceRevision
         let settings = vm.currentPreviewSettings
-        let referenceSettings = vm.committedPreviewSettings ?? settings
+        let referenceSettings = vm.committedPreviewSettings ?? settings, baselineCaptureSharpening = vm.baselineCaptureSharpening(for: referenceSettings.processing)
         let lutURL = vm.lutURL(for: settings)
         let draftBuffer = vm.draftBuffer
         var cachedFullRaster = self.fullRasterROIBuffer
@@ -823,7 +829,7 @@ final class ViewportRenderEngine {
                 guard let self, let vm else { return true }
                 return !self.isLatestDetailToken(token) || !vm.isLatestRenderID(expectedFrameID)
             }
-            let neutral = self.makeNeutralSettings(from: referenceSettings)
+            let neutral = self.makeNeutralSettings(from: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening)
             let reuseNeutralAsBefore = hasReference && self.canReuseAfterAsBefore(
                 settings: settings,
                 neutral: neutral,
@@ -1004,7 +1010,7 @@ final class ViewportRenderEngine {
                         expectedSourceRevision: expectedSourceRevision,
                         expectedFrameID: expectedFrameID,
                         settings: settings,
-                        referenceSettings: referenceSettings,
+                        referenceSettings: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening,
                         lutURL: lutURL,
                         draftBuffer: draftBuffer,
                         cachedFullRaster: &cachedFullRaster,
@@ -1164,7 +1170,7 @@ final class ViewportRenderEngine {
                                     sourceKind: sourceKind,
                                     expectedSourceRevision: expectedSourceRevision,
                                     settings: neutral,
-                                    referenceSettings: referenceSettings,
+                                    referenceSettings: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening,
                                     lutURL: nil,
                                     draftBuffer: draftBuffer,
                                     cachedFullRaster: &cachedFullRaster,
@@ -1254,7 +1260,7 @@ final class ViewportRenderEngine {
                             sourceKind: sourceKind,
                             expectedSourceRevision: expectedSourceRevision,
                             settings: settings,
-                            referenceSettings: referenceSettings,
+                            referenceSettings: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening,
                             lutURL: lutURL,
                             draftBuffer: draftBuffer,
                             cachedFullRaster: &cachedFullRaster,
@@ -1386,7 +1392,7 @@ final class ViewportRenderEngine {
         detailDebounceWorkItem?.cancel()
         let expectedSourceRevision = vm.sourceRevision
         let settings = vm.currentPreviewSettings
-        let referenceSettings = vm.committedPreviewSettings ?? settings
+        let referenceSettings = vm.committedPreviewSettings ?? settings, baselineCaptureSharpening = vm.baselineCaptureSharpening(for: referenceSettings.processing), hdrBaselineCaptureSharpening = vm.baselineCaptureSharpening(for: settings.processing)
         let lutURL = settings.isHDREditing ? nil : vm.lutURL(for: settings)
         let draftBuffer = vm.draftBuffer
         var cachedFullRaster = self.fullRasterROIBuffer
@@ -1431,7 +1437,7 @@ final class ViewportRenderEngine {
                                     baseContentHeadroom: baseHeadroom
                                 ),
                                 processing: settings.processing,
-                                rawDetail: settings.rawDetail,
+                                rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: cancelled
                             )
@@ -1444,7 +1450,7 @@ final class ViewportRenderEngine {
                         var beforeHDR: HDRPresentation? = nil
                         if hasReference, !cancelled() {
                             let neutralHDR = hdr.neutralGeometrySettings
-                            if hdr.previewSettings() == neutralHDR {
+                            if hdr.previewSettings() == neutralHDR && settings.captureSharpening == hdrBaselineCaptureSharpening {
                                 beforeHDR = afterHDR
                             } else if let refOut = try? sourceFile.withReadAccess({ url in
                                 try self.processor.processHDRROI(
@@ -1459,7 +1465,7 @@ final class ViewportRenderEngine {
                                         baseContentHeadroom: refHeadroom
                                     ),
                                     processing: settings.processing,
-                                    rawDetail: settings.rawDetail,
+                                    rawDetail: hdrBaselineCaptureSharpening.enabled, captureSharpening: hdrBaselineCaptureSharpening,
                                     proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                     cancelled: cancelled
                                 )
@@ -1499,7 +1505,7 @@ final class ViewportRenderEngine {
                             expectedSourceRevision: expectedSourceRevision,
                             expectedFrameID: expectedFrameID,
                             settings: settings,
-                            referenceSettings: referenceSettings,
+                            referenceSettings: referenceSettings, baselineCaptureSharpening: baselineCaptureSharpening,
                             lutURL: lutURL,
                             draftBuffer: draftBuffer,
                             cachedFullRaster: &cachedFullRaster,

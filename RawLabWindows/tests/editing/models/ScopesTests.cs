@@ -378,6 +378,80 @@ public sealed class ScopesTests
     [Fact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "inspection-suite")]
+    public void ScopesCoordinatorRunsSourceProviderOffUiThreadAndCachesByKey() =>
+        WpfTestHost.Run(() =>
+        {
+            var uiThreadId = Environment.CurrentManagedThreadId;
+            var providerCalls = 0;
+            var providerThreadId = uiThreadId;
+            var bmp = BitmapSource.Create(8, 8, 96, 96, PixelFormats.Pbgra32, null, Enumerable.Repeat((byte)140, 8 * 8 * 4).ToArray(), 8 * 4);
+            bmp.Freeze();
+
+            var coordinator = new ScopesCoordinator((_, w, h, _, _, opts) => new ScopesSnapshot
+            {
+                SampledWidth = (uint)w,
+                SampledHeight = (uint)h,
+                SampledPixels = (ulong)(w * h),
+                Anchors = opts.Anchors.Select((a, idx) => new ScopeProbeLocus
+                {
+                    Id = $"anchor-{idx}",
+                    NormX = a.NormX,
+                    NormY = a.NormY,
+                    R = 0.5f,
+                    G = 0.5f,
+                    B = 0.5f,
+                    Luma = 0.5f,
+                    Cb = 0f,
+                    Cr = 0f,
+                    WaveformX = (float)a.NormX,
+                    WaveformY = 0.5f,
+                    ParadeX = (float)a.NormX,
+                    ParadeR = 0.5f,
+                    ParadeG = 0.5f,
+                    ParadeB = 0.5f,
+                    VectorscopeX = 0.5f,
+                    VectorscopeY = 0.5f,
+                    ToneCurvePoints = [new(0.5f, 0.5f), new(0.5f, 0.5f), new(0.5f, 0.5f), new(0.5f, 0.5f)],
+                }).ToArray(),
+            });
+
+            var frameKey = new object();
+            var delivered = new List<int>();
+            coordinator.Schedule(
+                frameKey,
+                () =>
+                {
+                    Interlocked.Increment(ref providerCalls);
+                    Volatile.Write(ref providerThreadId, Environment.CurrentManagedThreadId);
+                    return bmp;
+                },
+                new ScopesComputeOptions { IncludeLumaWaveform = false, IncludeRgbParade = false, IncludeVectorscope = false, Anchors = [ScopeProbeQuery.FromInspection(0.2, 0.2)] },
+                res => delivered.Add(res.Snapshot.Anchors.Count),
+                callbackDispatcher: Dispatcher.CurrentDispatcher);
+
+            WpfTestHost.PumpUntil(() => delivered.Count >= 1);
+            Assert.Equal(1, Volatile.Read(ref providerCalls));
+            Assert.NotEqual(uiThreadId, Volatile.Read(ref providerThreadId));
+
+            coordinator.Schedule(
+                frameKey,
+                () =>
+                {
+                    Interlocked.Increment(ref providerCalls);
+                    return bmp;
+                },
+                new ScopesComputeOptions { IncludeLumaWaveform = false, IncludeRgbParade = false, IncludeVectorscope = false, Anchors = [ScopeProbeQuery.FromInspection(0.2, 0.2), ScopeProbeQuery.FromInspection(0.4, 0.4)] },
+                res => delivered.Add(res.Snapshot.Anchors.Count),
+                callbackDispatcher: Dispatcher.CurrentDispatcher);
+
+            WpfTestHost.PumpUntil(() => delivered.Count >= 2);
+            Assert.Equal(1, Volatile.Read(ref providerCalls));
+            Assert.Equal([1, 2], delivered);
+        });
+
+    [Fact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "inspection-suite")]
     public void ToneCurveCanvasRendersScopeLociAndClearsSafely() =>
         WpfTestHost.Run(() =>
         {

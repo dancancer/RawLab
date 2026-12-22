@@ -90,6 +90,8 @@ struct OwnedPairRecord {
     mutable std::mutex sdrMutex;
     mutable ImageData materializedSdr;
     mutable float materializedSdrHeadroom = 0.0f;
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 struct ProRAWStreamExportResult {
@@ -185,6 +187,7 @@ struct RoiCameraRawCacheEntry {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     bool legacySonyCrop = true;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     uint32_t whiteBalance = 0;
     uint32_t exposureReference = 0;
     float temperature = 0.0f;
@@ -206,6 +209,7 @@ struct RoiCameraRawCacheEntry {
     uint64_t decodeRevision = 0;
     bool isProxy = false;
     bool usedCameraProfile = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 struct RoiFileCacheEntry {
@@ -230,6 +234,8 @@ struct RoiRenderOutput {
     ExportSourceMetadata meta;
     HDRRoiSourceBounds bounds;
     bool isProxy = false;
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 RoiRenderOutput renderPairROI(HDRImagePair& source, const std::string& lookPath,

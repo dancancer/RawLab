@@ -295,7 +295,7 @@ void prepareSourceAndUniforms(GlesPhotoContext& context, PhotoRenderSetup& setup
     glUniform4fv(context.uniform("hslLightness[0]"), 2, params.hsl.lightness.data());
 
     if (setup.useGpuBasicField && !setup.hasPreLook) {
-        context.computeBasicToneFieldGpu(params, 1, setup.upw, setup.uph, setup.toSrgb, setup.revision,
+        context.computeBasicToneFieldGpu(params, 1, setup.upw, setup.uph, setup.toSrgb, setup.sourceFingerprint,
                                          setup.gpuFieldW, setup.gpuFieldH);
         glUseProgram(context.program);
         context.setAuxFromGpuBasicField(params, setup.useDcp, setup.gpuFieldW, setup.gpuFieldH);
@@ -352,7 +352,11 @@ PhotoRenderSetup buildPhotoRenderSetup(
         ph,
         params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : pw,
         params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : ph,
-        params.hasCustomToSrgb ? params.customToSrgb : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB),
+        params.hasCustomToSrgb
+            ? params.customToSrgb
+            : (inputSpace == ColorSpace::sRGB
+                ? ColorConverter::Matrix3x3{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}}
+                : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB)),
         std::exp2(params.exposureEV) * params.brightness,
         analogActive,
         suppressBaseLook,
@@ -386,6 +390,26 @@ PhotoRenderSetup buildPhotoRenderSetup(
         params,
         nullptr,
     };
+}
+
+uint64_t computeSourceFingerprint(
+    uint64_t revision, const GpuSourceSpan& input, size_t inputCount,
+    bool buildBasicFieldOnGpu, bool dehazeActive, bool clarityActive) noexcept {
+    uint64_t fp = revision;
+    if (fp == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
+        fp = 14695981039346656037ull;
+        fp = fnvHashVal(fp, input.width);
+        fp = fnvHashVal(fp, input.height);
+        const size_t step = inputCount <= 65536u ? 1u : std::max<size_t>(1u, inputCount / 4096u);
+        for (size_t i = 0; i < inputCount; i += step) {
+            fp = fnvHashVal(fp, input.pixels[i]);
+        }
+        if (inputCount > 0) {
+            fp = fnvHashVal(fp, input.pixels[inputCount - 1u]);
+        }
+        if (fp == 0) fp = 1u;
+    }
+    return fp;
 }
 
 }
@@ -598,6 +622,9 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         }
         setup.useGpuBasicField = setup.fullResident && params.computeBasicToneFieldOnGpu &&
             params.basicV3 && params.basicTone.active();
+        setup.sourceFingerprint = computeSourceFingerprint(
+            setup.revision, setup.input, setup.input.pixelCount,
+            setup.useGpuBasicField, setup.dehazeActive, setup.clarityActive);
         prepareSourceAndUniforms(context, setup);
 
         context.lastResident = false;
@@ -622,7 +649,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         if (impl_) impl_->clearStickyErrors();
         throw;
     } catch (const GpuUnavailableError& error) {
-        __android_log_print(ANDROID_LOG_WARN, "RawLabGPU", "%s; falling back when Auto is selected", error.what());
+        glesLogWarn("%s; falling back when Auto is selected", error.what());
         initUnavailable_ = true;
         lastInitError_ = error.what();
         retry_.failed(glesRetryNow());
@@ -630,12 +657,12 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::NoAdapter, error.what()};
         return false;
     } catch (const GpuCapabilityLimitError& error) {
-        __android_log_print(ANDROID_LOG_WARN, "RawLabGPU", "%s; falling back when Auto is selected", error.what());
+        glesLogWarn("%s; falling back when Auto is selected", error.what());
         if (impl_) impl_->clearStickyErrors();
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
         return false;
     } catch (const std::exception& error) {
-        __android_log_print(ANDROID_LOG_WARN, "RawLabGPU", "%s; falling back when Auto is selected", error.what());
+        glesLogWarn("%s; falling back when Auto is selected", error.what());
         if (initializing || glesLostDevice(error)) {
             initUnavailable_ = false;
             lastInitError_ = error.what();

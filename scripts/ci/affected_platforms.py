@@ -21,14 +21,13 @@ if _CI_DIR not in sys.path:
 from high_risk_paths import D3D11_SHADER_DIRECTORIES  # noqa: E402
 
 
-PLATFORMS = ("macos", "windows", "android", "ios")
+PLATFORMS = ("macos", "windows", "android", "ios", "linux")
 CHECK_GROUPS = ("contracts", "models", "build", "native", "full")
 DOC_PREFIXES = (
     "docs/",
     ".impeccable/",
     "experiments/",
     "tools/camera-transfer/",
-    "tools/mcp/",
     ".github/ISSUE_TEMPLATE/",
 )
 DOC_FILES = {
@@ -40,6 +39,7 @@ DOC_FILES = {
     ".dsh-kanban.json",
     ".github/PULL_REQUEST_TEMPLATE.md",
     "pyproject.toml",
+    "tools/mcp/README.md",
 }
 DOC_NAMES = {"AGENTS.md", "CLAUDE.md"}
 PACKAGED_DOCS = {"docs/reference/licensing.md", "lutools/third_party/nikon_he/README.md"}
@@ -47,8 +47,10 @@ IOS_PACKAGED_DOCS = {"lutools/platform/ios/ThirdPartyNotices.md"}
 SHARED_MAC_PREFIXES = ("RawLabMac/Resources/",)
 MAC_AND_IOS_FILES = {"RawLabMac/tests/DCPTestFixtures.swift", "RawLabMac/tests/ax-gate.sh", "Package.swift"}
 APPLE_SHARED_PREFIXES = ("tests/RawLabKitTests/",)
+# tools/mcp's own tests run in the contracts job; only the Linux job drives them with a real CLI.
 CLIENT_DIRECTORIES = {"RawLab/": "ios", "RawLabMac/": "macos",
-                      "RawLabWindows/": "windows", "RawLabAndroid/": "android"}
+                      "RawLabWindows/": "windows", "RawLabAndroid/": "android",
+                      "RawLabLinux/": "linux", "tools/mcp/": "linux"}
 CLIENT_FILES = {"global.json": "windows"}
 SHARED_PREFIXES = ("lutools/", "Shared/", "scripts/", "tests/", ".github/workflows/")
 SHARED_FILES = {".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION", "LICENSE-RAWLAB-ANALOG-EXCEPTION", ".github/actionlint.yaml"}
@@ -64,6 +66,10 @@ CORE_INPUT_FILES = {
 }
 CORE_INPUT_PREFIXES = ("Shared/BundledLooks/",)
 CORE_EXCLUDED_PREFIXES = ("lutools/platform/ios/",)
+# Besides lutools code, what verify-headless.sh (CTest, CPU vs GLES compare) and the CLI-driven tools/mcp tests read.
+LINUX_INPUT_FILES = {"Shared/assets-manifest.json", "Shared/ai-models/catalog.json", "scripts/assets/prepare.py",
+                     "scripts/ci/test_abi_layout.py", "scripts/ci/prepare-rust.sh"}
+LINUX_INPUT_PREFIXES = ("RawLabLinux/", "tools/mcp/", "Shared/BundledLooks/", "Shared/fixtures/", "Shared/specs/")
 D3D11_BUILD_INPUT_PREFIXES = (
     "RawLabWindows/tests/native/d3d11/",
     "lutools/src/base/",
@@ -87,17 +93,21 @@ SELECT_JOB = "Select affected platforms"
 EDIT_JOB = "Reuse the CI result of this head"
 RESULT_JOB = "CI result"
 IOS_HOSTED_RUNNER = "xcode-27"
+LINUX_HOSTED_RUNNER = "ubuntu-24.04"
 LOCAL_RUNNERS_VARIABLE = "RAWLAB_LOCAL_RUNNERS"
-LOCAL_POOLS = ("apple", "windows")
+LOCAL_POOLS = ("apple", "windows", "linux")
 LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
 LOCAL_ROUTED_JOBS = {
-    ("automatic", "models"): frozenset({"macos", "ios", "windows"}),
-    ("automatic", "full"): frozenset({"macos"}),
+    ("automatic", "models"): frozenset({"macos", "ios", "windows", "linux"}),
+    ("automatic", "full"): frozenset({"macos", "linux"}),
+    **{("manual", checks): frozenset({"linux"}) for checks in ("models", "build", "native", "full")},
 }
 LOCAL_ROUTABLE_GROUPS = frozenset(LOCAL_ROUTED_JOBS)
-LOCAL_GROUP_SWITCHES = {("automatic", "full"): "full"}
-LOCAL_POOL_JOBS = {"apple": frozenset({"macos", "ios"}), "windows": frozenset({"windows"})}
+LOCAL_GROUP_SWITCHES = {("automatic", "full"): {"apple": "apple-full"}}
+LOCAL_POOL_JOBS = {"apple": frozenset({"macos", "ios"}), "windows": frozenset({"windows"}),
+                   "linux": frozenset({"linux"})}
+RUNNER_OUTPUTS = {"windows": ("Windows", "windows"), "ios": ("iOS", "apple"), "linux": ("Linux", "linux")}
 LOCAL_MACOS_JOBS = "6"
 TREE_ARTIFACT_PREFIX = "ci-tested-tree-"
 TREE_RECORD_FILE = "tested-tree.json"
@@ -120,6 +130,7 @@ CACHE_KEY_INPUTS = (
     "RawLabAndroid/app/src/main/cpp/CMakeLists.txt", "RawLabAndroid/*.gradle.kts",
     "RawLabAndroid/app/build.gradle.kts", "RawLabAndroid/gradle.properties",
     "RawLabAndroid/gradle/wrapper/gradle-wrapper.properties", "lutools/platform/ios/build-framework.sh",
+    "lutools/platform/linux/verify-headless.sh",
 )
 
 
@@ -169,6 +180,15 @@ def is_core_path(path):
         return not (path.startswith(CORE_EXCLUDED_PREFIXES) or _is_lutools_doc(path)
                     or path.rsplit("/", 1)[-1] in DOC_NAMES)
     return path in CORE_INPUT_FILES or path.startswith(CORE_INPUT_PREFIXES)
+
+
+def is_linux_input(path):
+    """Whether a changed path can change the result of the Linux headless core job."""
+    if "linux" not in platforms_for(path):
+        return False
+    if path.startswith("lutools/"):
+        return is_core_path(path)
+    return path in LINUX_INPUT_FILES or path.startswith(LINUX_INPUT_PREFIXES)
 
 
 def is_d3d11_build_input(path):
@@ -255,9 +275,13 @@ def wants_core_ctest(config, platforms, draft, paths):
 
 
 def affected(paths):
+    """The platforms a diff selects. Linux has no fast model suite: every Linux run builds the core cold and runs all
+    of CTest, so a diff selects it only when a Linux input changed. Manual runs and release gates select it as usual."""
     selected = set()
     for path in paths:
         selected |= platforms_for(path)
+    if not any(is_linux_input(path) for path in paths):
+        selected.discard("linux")
     return selected
 
 
@@ -771,6 +795,11 @@ def windows_runner(event_name, cold, checks="full"):
     return "windows-2022"
 
 
+def hosted_runners(event_name="", cold=False, checks="full"):
+    """The hosted label of every RUNNER_OUTPUTS job, before local routing."""
+    return {"windows": windows_runner(event_name, cold, checks), "ios": IOS_HOSTED_RUNNER, "linux": LINUX_HOSTED_RUNNER}
+
+
 def local_label(pool, run_id):
     return f"rawlab-{pool}-{run_id}"
 
@@ -787,18 +816,18 @@ def requested_local_words(value):
 def local_routing_pools(event_name, event, config, draft, repository, run_id, variable):
     """Return the pools this run may use; an empty set keeps today's hosted routing exactly.
 
-    Every condition must hold: the variable lists the pool (and, for a group in
-    LOCAL_GROUP_SWITCHES, the pool's word for that group), the event is trusted (a push or a
-    non-draft pull request whose head is this repository, a manual or scheduled run), the run's
-    group is in LOCAL_ROUTABLE_GROUPS and moves a job the pool serves, and the run id makes a valid
-    label. The JIT dispatcher re-checks trust from GitHub's server-side run metadata; this choice
-    only keeps forks off local labels.
+    Every condition must hold: the variable lists the pool (and the pool's word for the group in
+    LOCAL_GROUP_SWITCHES, where it has one), the event is trusted (a push or a non-draft pull
+    request whose head is this repository, a manual or scheduled run), the run's group is in
+    LOCAL_ROUTABLE_GROUPS and moves a job the pool serves, and the run id makes a valid label. The
+    JIT dispatcher re-checks trust from GitHub's server-side run metadata; this choice only keeps
+    forks off local labels.
     """
     words = requested_local_words(variable)
     group = (config.get("mode"), config.get("checks"))
     pools = {pool for pool in words & set(LOCAL_POOLS)
              if LOCAL_POOL_JOBS[pool] & LOCAL_ROUTED_JOBS.get(group, frozenset())
-             and (group not in LOCAL_GROUP_SWITCHES or f"{pool}-{LOCAL_GROUP_SWITCHES[group]}" in words)}
+             and LOCAL_GROUP_SWITCHES.get(group, {}).get(pool, pool) in words}
     if not pools or event_name not in LOCAL_TRUSTED_EVENTS or draft:
         return set()
     if not may_route_locally(*group):
@@ -814,21 +843,22 @@ def local_routing_pools(event_name, event, config, draft, repository, run_id, va
     if event_name == "push":
         if ((event.get("repository") or {}).get("full_name") or "").casefold() != own:
             return set()
+    if event_name == "workflow_dispatch":
+        repo = (event.get("repository") or {}).get("full_name") or ""
+        if repo and repo.casefold() != own:
+            return set()
     return pools
 
 
-def route_locally(pools, run_id, rows, windows, ios, jobs):
+def route_locally(pools, run_id, rows, runners, jobs):
     """Swap hosted labels for this run's local labels in `jobs`; Intel macOS rows always stay hosted."""
-    if "apple" in pools:
+    if "apple" in pools and "macos" in jobs:
         label = local_label("apple", run_id)
-        if "macos" in jobs:
-            rows = [{**row, "runner": label, "jobs": LOCAL_MACOS_JOBS} if row.get("arch") == "arm64" else row
-                    for row in rows]
-        if "ios" in jobs:
-            ios = label
-    if "windows" in pools and "windows" in jobs:
-        windows = local_label("windows", run_id)
-    return rows, windows, ios
+        rows = [{**row, "runner": label, "jobs": LOCAL_MACOS_JOBS} if row.get("arch") == "arm64" else row
+                for row in rows]
+    runners = {job: local_label(RUNNER_OUTPUTS[job][1], run_id) if RUNNER_OUTPUTS[job][1] in pools and job in jobs
+               else runner for job, runner in runners.items()}
+    return rows, runners
 
 
 def hosted_row(row):
@@ -843,13 +873,13 @@ def hosted_row(row):
 def _verify_local_routes(outputs, mode, checks, run_id):
     try:
         rows = json.loads(outputs.get("macos_matrix") or "[]")
-        windows = json.loads(outputs.get("windows_runner") or json.dumps(windows_runner("", False)))
-        ios = json.loads(outputs.get("ios_runner") or json.dumps(IOS_HOSTED_RUNNER))
+        runners = {job: json.loads(outputs.get(f"{job}_runner") or json.dumps(hosted))
+                   for job, hosted in hosted_runners().items()}
     except ValueError:
         return ["Unreadable runner routing outputs"]
     routes = [("macOS " + str(row.get("arch")), "macos", row.get("runner"), "apple", row.get("arch") == "arm64")
               for row in rows]
-    routes += [("Windows", "windows", windows, "windows", True), ("iOS", "ios", ios, "apple", True)]
+    routes += [(name, job, runners[job], pool, True) for job, (name, pool) in RUNNER_OUTPUTS.items()]
     errors = []
     for name, job, runner, pool, allowed in routes:
         if not isinstance(runner, str) or not runner.startswith("rawlab-"):
@@ -871,13 +901,11 @@ def write_selection(platforms, cold, draft, reason, event_name, config, extra=()
              "contracts": config["contracts"], "models": checks in ("models", "full"),
              "build": checks in ("build", "native", "full"), "native": checks in ("native", "full"),
              "core_ctest": core_ctest, "d3d11_build": d3d11_build, "d3d11_shader": d3d11_shader}
-    rows, windows, ios = macos_matrix(checks, core_ctest), windows_runner(event_name, cold, checks), IOS_HOSTED_RUNNER
+    rows, runners = macos_matrix(checks, core_ctest), hosted_runners(event_name, cold, checks)
     if local_pools:
-        rows, windows, ios = route_locally(local_pools, run_id, rows, windows, ios,
-                                           LOCAL_ROUTED_JOBS[(config["mode"], checks)])
+        rows, runners = route_locally(local_pools, run_id, rows, runners, LOCAL_ROUTED_JOBS[(config["mode"], checks)])
     lines = [f"{name}={'true' if value else 'false'}" for name, value in flags.items()]
-    lines.append("windows_runner=" + json.dumps(windows))
-    lines.append("ios_runner=" + json.dumps(ios))
+    lines += [f"{job}_runner=" + json.dumps(runner) for job, runner in runners.items()]
     lines += ["mode=" + config["mode"], "scope=" + config["platform"], "checks=" + checks,
               "macos_matrix=" + json.dumps(rows)]
     lines += [f"{name}={value}" for name, value in extra]
@@ -944,7 +972,7 @@ def main():
     if args.mode == "classify":
         paths = args.paths or [line.strip() for line in sys.stdin if line.strip()]
         for path in paths:
-            print(f"{','.join(sorted(platforms_for(path))) or '-'}\t{path}")
+            print(f"{','.join(sorted(affected([path]))) or '-'}\t{path}")
         print(f"selected: {','.join(p for p in PLATFORMS if p in affected(paths)) or 'none'}")
         return 0
     if args.mode == "verify":

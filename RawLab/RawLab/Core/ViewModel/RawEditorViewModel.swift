@@ -7,7 +7,7 @@ import Observation
 import UIKit
 
 @Observable
-final class RawEditorViewModel {
+final class RawEditorViewModel: EditorResetSourceCapabilities {
     @Observable
     final class CanvasState {
         var storedPreviewImage: UIImage?
@@ -16,6 +16,7 @@ final class RawEditorViewModel {
         var basePreviewSurface: IOSurfaceFrame?
         var sharpenMaskPreviewActive = false
         var sharpenMaskOverlay: UIImage?
+        var captureSharpeningMaskPreviewActive = false; var captureSharpeningMaskPreviewImage: UIImage?
         var localMaskOverlayImage: UIImage?
         var detailOverlay: PhotoDetailOverlay?
         var detailTiles: [PhotoDetailOverlay] = []
@@ -46,6 +47,7 @@ final class RawEditorViewModel {
         var recentLooks = RecentLooks()
         var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
         var rawSourceSupportsDetail: Bool = false
+        var captureSharpeningReport: CaptureSharpeningReport?; var openedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
         var lensInfo: LensInfo?
         var masterRecipePreviews: [String: UIImage] = [:]
     }
@@ -187,6 +189,7 @@ final class RawEditorViewModel {
     @ObservationIgnored var localMaskOverlayWorkItem: DispatchWorkItem?
     private let sharpenMaskQueue = DispatchQueue(label: "com.rawlab.sharpen-mask", qos: .userInitiated)
     @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
+    @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
     @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
     @ObservationIgnored private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
     @ObservationIgnored private var cachedMaskSourceData: Data?
@@ -340,6 +343,7 @@ final class RawEditorViewModel {
     @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
+    @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
 
     struct ComparisonReferenceKey: Equatable {
         let sourceRevision: UUID
@@ -347,7 +351,7 @@ final class RawEditorViewModel {
         let identity: PhotoIdentity?
         let kind: ImageSourceKind?
         let processing: ProcessingIdentity
-        let rawDetail: Bool
+        let captureSharpening: CaptureSharpeningSettings; var rawDetail: Bool { captureSharpening.enabled }
         let x3fMode: X3fMode
         let inputProfile: CameraInputProfileSettings?
         let geometry: GeometrySettings
@@ -461,50 +465,31 @@ final class RawEditorViewModel {
         let basePreviewLens: LensCorrectionSettings
         let comparisonReferenceKey: ComparisonReferenceKey?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
-        let rawSourceSupportsDetail: Bool
+        let rawSourceSupportsDetail: Bool; let captureSharpeningReport: CaptureSharpeningReport?
         let lensInfo: LensInfo?
         let sourceOrientation: CGImagePropertyOrientation?
 
         init(
-            key: PreviewCacheKey,
-            previewImage: UIImage?,
-            previewSurface: IOSurfaceFrame? = nil,
-            basePreviewImage: UIImage?,
-            basePreviewSurface: IOSurfaceFrame? = nil,
-            histogram: Sony2FujiProcessor.RGBHistogram?,
-            histogramInput: Sony2FujiProcessor.Buffer?,
-            baseHistogram: Sony2FujiProcessor.RGBHistogram?,
-            nativeImageSize: CGSize?,
-            hdrPresentation: HDRPresentation?,
-            hdrReference: HDRPresentation?,
-            basePreviewGeometry: GeometrySettings,
-            basePreviewProcessing: ProcessingIdentity,
-            basePreviewLens: LensCorrectionSettings,
-            comparisonReferenceKey: ComparisonReferenceKey?,
-            rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?,
-            rawSourceSupportsDetail: Bool = false,
-            lensInfo: LensInfo?,
-            sourceOrientation: CGImagePropertyOrientation?
+            key: PreviewCacheKey, previewImage: UIImage?, previewSurface: IOSurfaceFrame? = nil,
+            basePreviewImage: UIImage?, basePreviewSurface: IOSurfaceFrame? = nil,
+            histogram: Sony2FujiProcessor.RGBHistogram?, histogramInput: Sony2FujiProcessor.Buffer?,
+            baseHistogram: Sony2FujiProcessor.RGBHistogram?, nativeImageSize: CGSize?,
+            hdrPresentation: HDRPresentation?, hdrReference: HDRPresentation?,
+            basePreviewGeometry: GeometrySettings, basePreviewProcessing: ProcessingIdentity,
+            basePreviewLens: LensCorrectionSettings, comparisonReferenceKey: ComparisonReferenceKey?,
+            rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?, rawSourceSupportsDetail: Bool = false,
+            captureSharpeningReport: CaptureSharpeningReport? = nil,
+            lensInfo: LensInfo?, sourceOrientation: CGImagePropertyOrientation?
         ) {
-            self.key = key
-            self.previewImage = previewImage
-            self.previewSurface = previewSurface
-            self.basePreviewImage = basePreviewImage
-            self.basePreviewSurface = basePreviewSurface
-            self.histogram = histogram
-            self.histogramInput = histogramInput
-            self.baseHistogram = baseHistogram
-            self.nativeImageSize = nativeImageSize
-            self.hdrPresentation = hdrPresentation
-            self.hdrReference = hdrReference
-            self.basePreviewGeometry = basePreviewGeometry
-            self.basePreviewProcessing = basePreviewProcessing
-            self.basePreviewLens = basePreviewLens
-            self.comparisonReferenceKey = comparisonReferenceKey
-            self.rawWhiteBalance = rawWhiteBalance
-            self.rawSourceSupportsDetail = rawSourceSupportsDetail
-            self.lensInfo = lensInfo
-            self.sourceOrientation = sourceOrientation
+            self.key = key; self.previewImage = previewImage; self.previewSurface = previewSurface
+            self.basePreviewImage = basePreviewImage; self.basePreviewSurface = basePreviewSurface
+            self.histogram = histogram; self.histogramInput = histogramInput; self.baseHistogram = baseHistogram
+            self.nativeImageSize = nativeImageSize; self.hdrPresentation = hdrPresentation; self.hdrReference = hdrReference
+            self.basePreviewGeometry = basePreviewGeometry; self.basePreviewProcessing = basePreviewProcessing
+            self.basePreviewLens = basePreviewLens; self.comparisonReferenceKey = comparisonReferenceKey
+            self.rawWhiteBalance = rawWhiteBalance; self.rawSourceSupportsDetail = rawSourceSupportsDetail
+            self.captureSharpeningReport = captureSharpeningReport
+            self.lensInfo = lensInfo; self.sourceOrientation = sourceOrientation
         }
 
         var estimatedMemoryBytes: Int {
@@ -550,7 +535,7 @@ final class RawEditorViewModel {
             sourceNativeSize = nil
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
-            clearSharpenMaskPreviewCache()
+            clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
             clearLocalMaskOverlayCache()
             clearMasterRecipePreviews()
             clearReferenceView(evictCache: true)
@@ -674,6 +659,8 @@ final class RawEditorViewModel {
         set { viewportEngine.fullRasterROIBuffer = newValue }
     }
     var latestRenderID = UUID()
+    @ObservationIgnored var latestRenderQuality: PreviewQuality = .final
+    @ObservationIgnored var latestRenderSourceRevision: UUID?
     var activeImportRevision: UUID?
     let resultDelivery: (@escaping () -> Void) -> Void
     let exportQueue: DispatchQueue
@@ -767,7 +754,7 @@ final class RawEditorViewModel {
             )
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
-            self.clearSharpenMaskPreviewCache()
+            self.clearSharpenMaskPreviewCache(); self.clearCaptureSharpeningMaskPreviewCache()
             self.clearLocalMaskOverlayCache()
             self.clearMasterRecipePreviews()
             self.clearReferenceView(evictCache: true)
@@ -782,7 +769,7 @@ final class RawEditorViewModel {
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
         }
-        clearSharpenMaskPreviewCache()
+        clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
         clearLocalMaskOverlayCache()
         clearMasterRecipePreviews()
     }

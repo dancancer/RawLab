@@ -54,11 +54,13 @@ extension RawEditorViewModel {
             sourceIsHDR:identifier==sourceIdentity?.key && sourceIsHDR,
             sourceSupportsCameraHDR: identifier == sourceIdentity?.key && sourceSupportsCameraHDR,
             sourceIsBayerHDR: identifier == sourceIdentity?.key && sourceSupportsCameraHDR && !sourceIsProRAW,
+            sourceIsX3f: identifier == sourceIdentity?.key && sourceIsX3f,
             availableLookIDs: lookSnapshot.availableLookIDs,
             builtinLookIDs: lookSnapshot.builtinLookIDs,
             cameraTemperature: whiteBalance?.isCalibrated == true ? whiteBalance?.temperature : nil,
             cameraTint: whiteBalance?.isCalibrated == true ? whiteBalance?.tint : nil,
-            analogAvailable: adjustmentAnalogAvailable)
+            analogAvailable: adjustmentAnalogAvailable,
+            defaultCaptureSharpening: defaultCaptureSharpening)
     }
 
     func missingLookTransferIdentifier(for settings: RawSettings) -> String {
@@ -104,6 +106,7 @@ extension RawEditorViewModel {
         let activeSourceIsHDR = sourceIsHDR
         let activeSupportsCameraHDR = sourceSupportsCameraHDR
         let activeIsBayerHDR = sourceSupportsCameraHDR && !sourceIsProRAW
+        let openCaptureSharpeningDefaults = CaptureSharpeningDefaults.load()
         let validateCurrent: (String) -> Bool = { [weak self] key in
             let check = {
                 guard let self else { return false }
@@ -139,8 +142,17 @@ extension RawEditorViewModel {
                         validation = { try photo.validateSource?(); try original() }
                         try validation?()
                         isX3fTarget = photo.isX3f
-                        defaults = try self.editPersistence?.readState(for: photo.identity, isX3f: isX3fTarget).state?.settings ??
-                            file.withReadAccess { try processor.defaultSettings(for: $0, isRaw: photo.isRaw) }
+                        context.sourceIsX3f = isX3fTarget
+                        let storedTargetState = try self.editPersistence?.readState(for: photo.identity, isX3f: isX3fTarget).state
+                        defaults = try storedTargetState?.settings ??
+                            file.withReadAccess { try processor.defaultSettings(for: $0, isRaw: photo.isRaw, captureSharpeningDefaults: openCaptureSharpeningDefaults) }
+                        context.defaultCaptureSharpening = Self.openedCaptureSharpeningDefault(
+                            isRaw: photo.isRaw,
+                            isX3f: isX3fTarget,
+                            hasSavedEdit: storedTargetState != nil,
+                            settings: defaults,
+                            defaults: openCaptureSharpeningDefaults
+                        )
                         if photo.isRaw {
                             let saved = defaults
                             let rawHDR = try file.withReadAccess {
@@ -156,7 +168,7 @@ extension RawEditorViewModel {
                                         guard let hdr = candidate.hdr else { throw HDRNativeError.invalidSettings }
                                         _ = try file.withReadAccess {
                                             try processor.processHDR(url: $0, settings: hdr, previewLongEdge: 128,
-                                                processing: candidate.processing, rawDetail: candidate.rawDetail)
+                                                processing: candidate.processing, rawDetail: candidate.rawDetail, captureSharpening: candidate.captureSharpening)
                                         }
                                     }
                                 }

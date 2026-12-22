@@ -154,6 +154,7 @@ struct Sony2FujiProcessor {
         let rawWhiteBalance: RawWhiteBalance?
         var lensInfo: LensInfo? = nil
         var supportsRawDetail: Bool = false
+        var captureSharpeningReport: CaptureSharpeningReport? = nil
     }
 
     struct SurfacePreviewOutput {
@@ -164,8 +165,21 @@ struct Sony2FujiProcessor {
         var lensInfo: LensInfo? = nil
         let orientation: CGImagePropertyOrientation?
         var supportsRawDetail: Bool = false
+        var captureSharpeningReport: CaptureSharpeningReport? = nil
     }
 
+
+    static func rawCacheDiffersFromNeutral(settings: RawSettings, neutral: RawSettings) -> Bool {
+        if settings.isHDREditing { return false }
+        let recipeTintOffset = settings.masterRecipeID != nil &&
+            (settings.tint * settings.lutStrength) != 0
+        return settings.whiteBalanceMode != .camera ||
+            recipeTintOffset ||
+            settings.exposureMode != neutral.exposureMode ||
+            settings.rawNoiseReduction != neutral.rawNoiseReduction ||
+            settings.captureSharpening != neutral.captureSharpening ||
+            settings.activeAIDenoise
+    }
 
     func processRaw(
         url: URL,
@@ -177,6 +191,8 @@ struct Sony2FujiProcessor {
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         exportColorSpace: ExportColorSpace = .sRGB,
+        includeLensInfo: Bool = true,
+        preferBinaryParams: Bool = true,
         cancelled: () -> Bool = { false }
     ) throws -> ProcessResult {
         guard ExportSize.isValid(exportLongEdge) else {
@@ -205,7 +221,7 @@ struct Sony2FujiProcessor {
                     let isExport = (previewLongEdge == nil || exportLongEdge != nil)
                     let effectiveSharpening: OutputSharpening = isExport ? outputSharpening : .off
                     let effectiveColorSpace: ExportColorSpace = isExport ? exportColorSpace : .sRGB
-                    let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                    let useBinary = isInteractivePreview && preferBinaryParams && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
                     if !useBinary { paramChannel.invalidate() }
                     let editStateJSON = useBinary
                         ? ""
@@ -269,7 +285,8 @@ struct Sony2FujiProcessor {
                     }
                     let rawWhiteBalance = readRawWhiteBalance(from: session)
                     let supportsRawDetail = readRawSourceSupportsDetail(from: session)
-                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: normalX3f ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail)
+                    let captureSharpeningReport = readCaptureSharpeningReport(from: session)
+                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail, captureSharpeningReport: captureSharpeningReport)
                 }
             }
         }
@@ -284,8 +301,10 @@ struct Sony2FujiProcessor {
         viewportPreview: Bool = false,
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        cancelled: () -> Bool = { false }
     ) throws -> Buffer {
+        if cancelled() { throw CancellationError() }
         if buffer.isProxy && (exportLongEdge != nil || (previewLongEdge.map({ $0 <= 0 }) ?? true)) {
             throw HDRNativeError(status:SONY2FUJI_STATUS_INVALID_ARGUMENT,
                 reason:UInt32(SONY2FUJI_HDR_REASON_PREVIEW_SOURCE),field:UInt32(SONY2FUJI_HDR_FIELD_SOURCE))
@@ -296,6 +315,8 @@ struct Sony2FujiProcessor {
         let inputType = semanticInputType(for: buffer)
         let isInteractivePreview = interactive && previewLongEdge != nil && exportLongEdge == nil
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let isExport = (previewLongEdge == nil || exportLongEdge != nil)
@@ -338,6 +359,9 @@ struct Sony2FujiProcessor {
                 paramChannel: isInteractivePreview ? paramChannel : nil,
                 binarySnapshot: binarySnapshot
             )
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                throw CancellationError()
+            }
             guard status == SONY2FUJI_STATUS_OK else {
                 throw processingFailure(status, session: session)
             }
@@ -365,6 +389,7 @@ struct Sony2FujiProcessor {
                 output.lensInfo = try readLens(session, url: metadata.sourceURL, metadata: metadata.overriding(settings.lensSettings))
             }
             return output
+            }
         }
     }
 }

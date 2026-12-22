@@ -157,7 +157,8 @@ public partial class MainWindow
             documentController.Settings.IsHDREditing,
             PreviewAdjustmentPayload,
             AdjustmentSummaryLookName,
-            CurrentTransferContext().SupportsHDRCameraDevelopment);
+            CurrentTransferContext().SupportsHDRCameraDevelopment,
+            CanTransferCaptureSharpening());
         if (scope.ShowDialog() != true || payload == null) return;
         try
         {

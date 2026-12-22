@@ -102,6 +102,10 @@ void hdrSessionDidDecodeRaw(const SessionLease& session) {
     if (auto* raw = session.raw()) raw->pipeline.didDecodeRaw();
 }
 
+void hdrSessionSetCaptureSharpeningReport(const SessionLease& session, const sony2fuji::RAWCaptureSharpeningReport* report) {
+    if (auto* raw = session.raw()) raw->pipeline.setHdrCaptureSharpeningReport(report);
+}
+
 namespace sony2fuji {
 void workerSessionRetainCachesAcrossExactRender(sony2fuji_session* handle, bool enabled) {
     SessionLease lease;

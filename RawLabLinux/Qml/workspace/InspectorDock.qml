@@ -1,0 +1,310 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import RawLabLinux
+
+Rectangle {
+    id: root
+    objectName: "inspectorDock"
+
+    required property var controller
+    property string activeGroup: "light"
+    readonly property bool processingPopupOpen: processingPopup.opened
+
+    signal popupClosed()
+
+    function openProcessingPopup() {
+        processingPopup.open()
+    }
+
+    color: "#272729"
+    clip: true
+
+    readonly property var groups: [
+        { id: "looks", labelKey: "外观", modified: root.controller.looksGroupModified },
+        { id: "light", labelKey: "光线", modified: root.controller.lightGroupModified },
+        { id: "color", labelKey: "颜色", modified: root.controller.colorGroupModified }
+    ]
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // Inspector header
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 34
+            Layout.leftMargin: 10
+            Layout.rightMargin: 6
+            spacing: 4
+
+            Text {
+                Layout.fillWidth: true
+                text: root.controller.trKey("调整栏")
+                color: "#eeeef2"
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            ToolbarIconButton {
+                objectName: "resetAdjustmentsButton"
+                implicitWidth: 28
+                implicitHeight: 28
+                iconKind: "Reset"
+                iconSize: 16
+                enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments
+                tooltipText: root.controller.trKey("重置调整")
+                onClicked: root.controller.resetAdjustments()
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: "#444449"
+        }
+
+        // Collapsible 68 px 256-bin RGB Histogram (lutools sony2fuji_analyze_image)
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.topMargin: 6
+            Layout.bottomMargin: 6
+            spacing: 4
+
+            Button {
+                objectName: "histogramToggleButton"
+                Layout.fillWidth: true
+                implicitHeight: 20
+                padding: 0
+                focusPolicy: Qt.NoFocus
+                onClicked: root.controller.setHistogramCollapsed(!root.controller.histogramCollapsed)
+
+                contentItem: RowLayout {
+                    spacing: 5
+                    EditorIcon {
+                        Layout.preferredWidth: 13
+                        Layout.preferredHeight: 13
+                        kind: "Histogram"
+                        color: "#b1b1bc"
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.controller.trKey("RGB 直方图")
+                        color: "#b1b1bc"
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    EditorIcon {
+                        Layout.preferredWidth: 11
+                        Layout.preferredHeight: 11
+                        kind: "ChevronDown"
+                        rotation: root.controller.histogramCollapsed ? -90 : 0
+                        color: "#b1b1bc"
+                    }
+                }
+                background: Rectangle { color: "transparent" }
+            }
+
+            HistogramItem {
+                id: histogramItem
+                objectName: "rgbHistogramItem"
+                visible: !root.controller.histogramCollapsed
+                Layout.fillWidth: true
+                Layout.preferredHeight: 68
+                Component.onCompleted: root.controller.attachHistogram(histogramItem)
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: "#444449"
+        }
+
+        // Live SDR group tabs (Looks / Light / Color)
+        Flow {
+            Layout.fillWidth: true
+            Layout.margins: 8
+            spacing: 4
+
+            Repeater {
+                model: root.groups
+
+                delegate: Button {
+                    id: groupBtn
+                    objectName: "inspectorTab_" + modelData.id
+                    required property var modelData
+                    readonly property bool isActive: root.activeGroup === modelData.id
+
+                    implicitHeight: 27
+                    leftPadding: 8
+                    rightPadding: 8
+                    hoverEnabled: true
+                    focusPolicy: Qt.NoFocus
+                    onClicked: root.activeGroup = modelData.id
+
+                    contentItem: Row {
+                        spacing: 4
+                        anchors.centerIn: parent
+
+                        Text {
+                            text: root.controller.trKey(modelData.labelKey)
+                            color: groupBtn.isActive ? "#f2ce48" : "#eeeef2"
+                            font.pixelSize: 12
+                            font.weight: groupBtn.isActive ? Font.DemiBold : Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        Rectangle {
+                            visible: modelData.modified
+                            width: 4
+                            height: 4
+                            radius: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: "#f2ce48"
+                        }
+                    }
+
+                    background: Rectangle {
+                        radius: 4
+                        color: groupBtn.isActive
+                               ? "#21f2ce48"
+                               : (groupBtn.hovered ? "#41454d" : "transparent")
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: "#444449"
+        }
+
+        // Scrollable adjustment tools
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            ColumnLayout {
+                width: Math.max(0, root.width - 20)
+                x: 10
+                y: 10
+                spacing: 12
+
+                LooksPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "looks"
+                    controller: root.controller
+                }
+
+                LightPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "light"
+                    controller: root.controller
+                }
+
+                ColorPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "color"
+                    controller: root.controller
+                }
+
+                Item {
+                    Layout.preferredHeight: 8
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: "#444449"
+        }
+
+        // Bottom active look + processing settings footer
+        Rectangle {
+            id: footerBar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 46
+            color: "#252528"
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 8
+                spacing: 8
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+
+                    Text {
+                        text: root.controller.trKey("当前外观")
+                        color: "#b1b1bc"
+                        font.pixelSize: 10
+                    }
+
+                    Text {
+                        objectName: "activeLookFooterLabel"
+                        Layout.fillWidth: true
+                        text: root.controller.activeLookTitle
+                        color: root.controller.lookKind !== "neutral" ? "#f2ce48" : "#eeeef2"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Button {
+                    id: processingBtn
+                    objectName: "processingSettingsButton"
+                    implicitHeight: 28
+                    leftPadding: 8
+                    rightPadding: 8
+                    hoverEnabled: true
+                    focusPolicy: Qt.NoFocus
+                    onClicked: processingPopup.opened ? processingPopup.close() : processingPopup.open()
+
+                    contentItem: RowLayout {
+                        spacing: 4
+                        EditorIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            kind: "Processing"
+                            color: processingPopup.opened ? "#f2ce48" : "#b1b1bc"
+                        }
+                        Text {
+                            text: root.controller.processingSummaryText
+                            color: processingPopup.opened ? "#f2ce48" : "#eeeef2"
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    background: Rectangle {
+                        radius: 4
+                        color: processingPopup.opened ? "#21f2ce48" : (parent.hovered ? "#3a3c43" : "#212124")
+                        border.width: 1
+                        border.color: processingPopup.opened ? "#f2ce48" : "#444449"
+                    }
+                }
+            }
+        }
+    }
+
+    ProcessingPopup {
+        id: processingPopup
+        controller: root.controller
+        width: Math.max(256, root.width - 16)
+        x: root.width - width - 8
+        y: Math.max(8, footerBar.y - implicitHeight - 6)
+        onClosed: root.popupClosed()
+    }
+}

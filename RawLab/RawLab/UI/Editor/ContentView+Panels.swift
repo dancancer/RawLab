@@ -454,10 +454,12 @@ extension ContentView {
                 photo.mask { Path(layout.cropBounds) }.clipped()
             }
         } else {
-            let maskOverlay = geometrySelected ? nil : viewModel.sharpenMaskOverlay
+            let refComparing = isReferenceComparisonActive
+            let maskOverlay = (!geometrySelected && !coordinator.photoViewing.holdingBefore && !refComparing)
+                ? (viewModel.captureSharpeningMaskPreviewImage ?? viewModel.sharpenMaskOverlay)
+                : nil
             let resolvedPreviewSurface = (maskOverlay == nil && viewModel.hdrPresentation == nil) ? (viewModel.previewSurface ?? viewModel.basePreviewSurface) : nil
             let resolvedPreviewImage = maskOverlay ?? (resolvedPreviewSurface == nil ? (image ?? viewModel.previewImage ?? viewModel.basePreviewImage) : nil)
-            let refComparing = isReferenceComparisonActive
             let resolvedBaseSurface = refComparing ? nil : (viewModel.hdrReference == nil ? viewModel.basePreviewSurface : nil)
             let resolvedBaseImage = refComparing
                 ? (viewModel.referenceHDRPresentation == nil ? viewModel.referencePreviewImage : nil)
@@ -502,7 +504,8 @@ extension ContentView {
                               if coordinator.inspection.liveOutputPoint != mapped {
                                   coordinator.inspection.liveOutputPoint = mapped
                               }
-                          } : nil)
+                          } : nil,
+                          onActualZoomChange: { scale, fit in coordinator.updateCanvasZoom(scale: scale, fitScale: fit) })
                 .overlay(alignment: .topLeading) {
                     if refComparing, let refError = viewModel.referenceError {
                         Text(refError)
@@ -741,7 +744,7 @@ extension ContentView {
                 }
             } else { valuePanel }
         }.disabled(settings.isHDREditing && !viewModel.quickPresetsVisible && !supportsHDR(currentEditorTool))
-            .environment(\.compactAdjustmentRows, [AdjustmentKind.temperature, .tint, .hsl, .vignette, .grain, .noiseReduction].contains(selectedAdjustment ?? .strength) || coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom)
+            .environment(\.compactAdjustmentRows, [AdjustmentKind.temperature, .tint, .hsl, .vignette, .grain, .noiseReduction].contains(selectedAdjustment ?? .strength) || coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom || coordinator.selectedColorScienceTool == .captureSharpening)
             .environment(\.adjustmentFine, adjustmentFine)
             .environment(\.adjustmentInputContext, parameterInputContext)
             .padding(.vertical, 4)
@@ -801,18 +804,13 @@ extension ContentView {
                         .disabled(!coordinator.canChangeProcessingVersion)
                         .accessibilityIdentifier("processing.version")
                     }
-                    if coordinator.showsRawDetailToggle {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Toggle(L10n.text("RAW 细节优化"), isOn: Binding(
-                                get: { settings.rawDetail },
-                                set: { coordinator.setRawDetail($0) }
-                            ))
-                            .disabled(!coordinator.canToggleRawDetail)
-                            .accessibilityIdentifier("processing.rawDetail")
-                            Text(L10n.text(settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("processing.rawDetail.caption")
+                    if coordinator.showsCaptureSharpeningToolEntry {
+                        let cs = settings.captureSharpening
+                        let csSummary = settings.processing != .v4 ? L10n.text("需处理 v4") : (settings.activeAIDenoise ? L10n.text("AI 降噪开启时不生效。") : (!cs.enabled ? L10n.text("停用") : (cs.radiusMode == .auto ? L10n.text("自动") : String(format: "%.2f px", locale: L10n.locale, cs.radius))))
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) { Text(L10n.text("捕获锐化")); Text(csSummary).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("processing.captureSharpening.status") }
+                            Spacer()
+                            Button(L10n.text("在细节中调整")) { coordinator.jumpToCaptureSharpeningTool() }.disabled(editorBusy || isEditorDraftActive).accessibilityIdentifier("processing.captureSharpening.jump")
                         }
                     }
                     if coordinator.showsCameraInputProfileControls {
@@ -1008,6 +1006,7 @@ extension ContentView {
             let isEV = tool == .hdrPeakLimit || tool == .hdrSDRExposure
             let number = value == 0 ? "0" : String(format: isEV ? "%+.1f" : "%+.0f", locale: L10n.locale, value)
             return "\(number) \(isEV ? "EV" : "%")"
+        case .captureSharpening: return settings.captureSharpening.enabled ? (settings.captureSharpening.radiusMode == .auto ? L10n.text("自动") : String(format: "%.2f px", locale: L10n.locale, settings.captureSharpening.radius)) : L10n.text("停用")
         default: return resetModified(.tool(tool)) ? L10n.text("已调整") : ""
         }
     }
@@ -1056,6 +1055,7 @@ extension EditorToolSelection {
         case .cameraCalibration: return "cameraCalibration"
         case .halation: return "halation"
         case .bloom: return "bloom"
+        case .captureSharpening: return "captureSharpening"
         case .hdrPeakLimit: return "hdrPeakLimit"
         case .hdrSDRExposure: return "hdrSDRExposure"
         case .hdrSDRContrast: return "hdrSDRContrast"
@@ -1075,6 +1075,7 @@ extension EditorToolSelection {
         case .cameraCalibration: return L10n.text("相机校准")
         case .halation: return L10n.text("光晕")
         case .bloom: return L10n.text("柔光")
+        case .captureSharpening: return L10n.text("捕获锐化")
         case .hdrPeakLimit: return L10n.text("HDR 亮度上限")
         case .hdrSDRExposure: return L10n.text("SDR 底图曝光")
         case .hdrSDRContrast: return L10n.text("SDR 底图对比度")
@@ -1094,6 +1095,7 @@ extension EditorToolSelection {
         case .cameraCalibration: return "camera.aperture"
         case .halation: return "sun.haze"
         case .bloom: return "rays"
+        case .captureSharpening: return "scope"
         case .hdrPeakLimit: return "sun.max"
         case .hdrSDRExposure: return "plusminus.circle"
         case .hdrSDRContrast: return "circle.lefthalf.filled"

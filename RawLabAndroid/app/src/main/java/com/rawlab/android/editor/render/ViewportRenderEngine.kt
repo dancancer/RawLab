@@ -77,7 +77,18 @@ internal class ViewportRenderEngine(
                 } else if (!session.disposed && revision >= progressivePreviewFloor && preview != null &&
                     latestRender?.let(preview.request::canFinishPreviewBefore) == true
                 ) {
-                    session.mutable.value = session.mutable.value.copy(preview = preview.pair, exact = false)
+                    val current = session.mutable.value
+                    val prior = current.preview?.takeIf { current.photo?.identity == preview.request.photo.identity }
+                    val incoming = preview.pair
+                    val lens = if (prior != null && incoming.lens == null) prior.lens else incoming.lens
+                    val report = if (prior != null &&
+                        current.edits.effectiveCaptureSharpening == preview.request.edits.effectiveCaptureSharpening &&
+                        (incoming.captureSharpeningReport == null ||
+                            (incoming.captureSharpeningReport.requested && !incoming.captureSharpeningReport.applied))
+                    ) prior.captureSharpeningReport else incoming.captureSharpeningReport
+                    val pair = if (lens === incoming.lens && report === incoming.captureSharpeningReport) incoming
+                    else incoming.copy(lens = lens, captureSharpeningReport = report)
+                    session.mutable.value = current.copy(preview = pair, exact = false)
                 } else {
                     result.fold({ onLateExportCompleted(it) }, { error ->
                         if (!session.disposed && !isExportCancellation(error)) {
@@ -489,6 +500,7 @@ internal class ViewportRenderEngine(
                     baseNeutralHeadroom = baseNeutralHeadroom,
                     includeNeutral = detailNeedsBefore,
                     tileKey = tileSpec?.key,
+                    baselineCaptureSharpening = current.baselineCaptureSharpening,
                 ),
             )
         }

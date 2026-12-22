@@ -11,7 +11,6 @@
 #include <new>
 #include <string>
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include <android/log.h>
 #include "backends/gpu/gles/gles_recovery.h"
 #elif defined(SONY2FUJI_ENABLE_D3D11)
 #include <windows.h>
@@ -81,7 +80,7 @@ bool runWithDevice(FilterDevice& device, Operation operation) {
 #if defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
 void logFilterError(const char* message) {
 #if defined(SONY2FUJI_ENABLE_GLES)
-    __android_log_print(ANDROID_LOG_WARN, "RawLabGPU", "%s", message);
+    glesLogWarn("%s", message);
 #else
     OutputDebugStringA(message);
 #endif
@@ -314,6 +313,26 @@ bool gpuFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptio
         return computeFilmOptics(active, image, options, precomputedField, roiMap, unbounded);
     });
 }
+bool gpuCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
+                          CaptureSharpeningGpuResult* result) {
+    lastGpuFilterOutcome() = {};
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
+#if defined(SONY2FUJI_ENABLE_METAL)
+    const bool ok = tryRunMetalCaptureSharpening(device, request, result);
+#else
+    const bool ok = runWithDevice(device, [&](FilterDevice& active) {
+        return computeCaptureSharpening(active, request, result);
+    });
+#endif
+    if (!ok && result && result->errorCode == ErrorCode::Success) {
+        const auto& outcome = lastGpuFilterOutcome();
+        result->errorCode = errorCodeFromGpuFilterFailure(outcome.failure, outcome.fault);
+    }
+    return ok;
+}
 
 bool gpuWaveletFilter(const float* input, int width, int height, const WaveletFilterSettings& settings, float* output) {
     lastGpuFilterOutcome() = {};
@@ -344,6 +363,28 @@ bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
     return compute([&](FilterDevice& device) {
         return computeFilmOptics(device, image, options, precomputedField, roiMap, unbounded);
     });
+}
+bool gpuCaptureSharpening(const CaptureSharpeningGpuRequest& request,
+                          CaptureSharpeningGpuResult* result,
+                          void* context) {
+    (void)context;
+    lastGpuFilterOutcome() = {};
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
+#if defined(SONY2FUJI_ENABLE_METAL)
+    const bool ok = metalCaptureSharpening(request, result);
+#else
+    const bool ok = compute([&](FilterDevice& device) {
+        return computeCaptureSharpening(device, request, result);
+    });
+#endif
+    if (!ok && result && result->errorCode == ErrorCode::Success) {
+        const auto& outcome = lastGpuFilterOutcome();
+        result->errorCode = errorCodeFromGpuFilterFailure(outcome.failure, outcome.fault);
+    }
+    return ok;
 }
 void releaseIdleStandaloneFilterBuffers() noexcept {
 #if defined(SONY2FUJI_ENABLE_METAL)

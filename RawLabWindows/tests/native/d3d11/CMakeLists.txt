@@ -42,6 +42,7 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/backends/gpu/common/dxgi_adapter_policy.cpp"
     "${core}/src/domain/gpu_plan/gpu_execution_plan.cpp" "${core}/src/domain/gpu_plan/photo_gpu_stages.cpp"
     "${core}/src/backends/gpu/common/denoise.cpp" "${core}/src/backends/gpu/common/compute_denoise.cpp"
+    "${core}/src/backends/gpu/common/capture_sharpening_gpu.cpp"
     "${core}/src/pipeline/sdr/chroma_denoise.cpp" "${core}/src/domain/color/color_converter.cpp"
     "${core}/src/domain/color/lut_parser.cpp" "${core}/src/domain/color/lut_compatibility.cpp" "${core}/src/domain/color/photo_color.cpp"
     "${core}/src/domain/effects/photo_effects.cpp" "${core}/src/domain/tone/photo_tone_controls.cpp"

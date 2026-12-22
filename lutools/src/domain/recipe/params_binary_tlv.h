@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/edit_recipe_params.h"
 
 #include <cstddef>
@@ -63,6 +64,11 @@ enum class Tag : uint16_t {
     InputProfileCameraModel = 0x0012,
     InputProfileDngIndex = 0x0013,
     InputProfileFlags = 0x0014,
+    CaptureSharpeningFlags = 0x0015,
+    CaptureSharpeningRadius = 0x0016,
+    CaptureSharpeningThreshold = 0x0017,
+    CaptureSharpeningIterations = 0x0018,
+    CaptureSharpeningCornerBoost = 0x0019,
 
     LookPath = 0x0100,
     LookStrength = 0x0101,
@@ -229,6 +235,11 @@ enum class Tag : uint16_t {
     HdrCamDevUseAi = 0x080D,
     HdrCamDevProcessingVersion = 0x080E,
     HdrCamDevRawDetail = 0x080F,
+    HdrCamDevCaptureSharpeningFlags = 0x0810,
+    HdrCamDevCaptureSharpeningRadius = 0x0811,
+    HdrCamDevCaptureSharpeningThreshold = 0x0812,
+    HdrCamDevCaptureSharpeningIterations = 0x0813,
+    HdrCamDevCaptureSharpeningCornerBoost = 0x0814,
 
 
     LocalMasks = 0x0A00,
@@ -281,4 +292,34 @@ bool decodeEditStateBinaryFrame(
     std::string* error = nullptr
 );
 
+}
+
+namespace sony2fuji {
+inline void appendCaptureSharpeningTlv(
+    tlv::FrameBuilder& fb,
+    bool rawDetail,
+    const CaptureSharpeningConfig& cfg,
+    bool hdrCamDev
+) {
+    const CaptureSharpeningConfig effective = resolveEffectiveCaptureSharpening(rawDetail, cfg);
+    if (effective.isLegacyV4Default()) return;
+    if (effective.isLegacyV4SimpleOff()) {
+        fb.addU32(hdrCamDev ? tlv::Tag::HdrCamDevRawDetail : tlv::Tag::RawDetail, 0u);
+        return;
+    }
+    const auto normZero = [](float v) noexcept { return v == 0.0f ? 0.0f : v; };
+    if (hdrCamDev) {
+        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningRadius, normZero(effective.radius));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningThreshold, normZero(effective.threshold));
+        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningCornerBoost, normZero(effective.cornerBoost));
+    } else {
+        fb.addU32(tlv::Tag::CaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
+        fb.addF32(tlv::Tag::CaptureSharpeningRadius, normZero(effective.radius));
+        fb.addF32(tlv::Tag::CaptureSharpeningThreshold, normZero(effective.threshold));
+        fb.addU32(tlv::Tag::CaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
+        fb.addF32(tlv::Tag::CaptureSharpeningCornerBoost, normZero(effective.cornerBoost));
+    }
+}
 }

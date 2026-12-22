@@ -1114,21 +1114,23 @@ PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* original
         ? sony2fuji::hdr::decodeSDRHEIFBytes(preloadedBytes->data(), preloadedBytes->size())
         : sony2fuji::hdr::decodeSDRHEIFFile(originalPath);
     if (preloadedBytes) std::vector<uint8_t>().swap(*preloadedBytes);
-    if (!decoded.width || !decoded.height ||
-        decoded.width > UINT32_MAX / 4u ||
+    const bool sixteenBit = decoded.bitsPerComponent == 16;
+    const size_t pixelBytes = sixteenBit ? 8u : 4u;
+    if (!decoded.width || !decoded.height || decoded.width > UINT32_MAX / pixelBytes ||
         static_cast<uint64_t>(decoded.width) > kMaxDisplayPixels / decoded.height)
         fail(sony2fuji::RenderStatus::Unsupported);
-    const auto stride = static_cast<size_t>(decoded.width) * 4u;
+    const auto stride = static_cast<size_t>(decoded.width) * pixelBytes;
     const auto total = stride * static_cast<size_t>(decoded.height);
     if (total / stride != decoded.height || decoded.pixels.size() != total ||
         total > std::numeric_limits<UINT>::max())
         fail(sony2fuji::RenderStatus::Unsupported);
     ComPtr<IWICBitmap> bitmap;
     checkHr(factory->CreateBitmapFromMemory(decoded.width, decoded.height,
-        GUID_WICPixelFormat32bppRGBA, static_cast<UINT>(stride), static_cast<UINT>(total),
-        decoded.pixels.data(), &bitmap));
+        sixteenBit ? GUID_WICPixelFormat64bppRGBA : GUID_WICPixelFormat32bppRGBA,
+        static_cast<UINT>(stride), static_cast<UINT>(total), decoded.pixels.data(), &bitmap));
     PreparedImage result;
     std::vector<uint8_t>().swap(decoded.pixels);
+    result.sixteenBit = sixteenBit;
     result.orientedWidth = decoded.width;
     result.orientedHeight = decoded.height;
     result.sourceOrientedWidth = decoded.width;

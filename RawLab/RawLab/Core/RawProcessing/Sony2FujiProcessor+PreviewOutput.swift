@@ -62,6 +62,7 @@ extension Sony2FujiProcessor {
         interactive: Bool,
         viewportPreview: Bool = true,
         includeHistogram: Bool,
+        includeLensInfo: Bool = true,
         cancelled: () -> Bool = { false }
     ) throws -> SurfacePreviewOutput? {
         guard surfaceCapsSupported() else { return nil }
@@ -156,7 +157,8 @@ extension Sony2FujiProcessor {
                 let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
                 let rawWhiteBalance = readRawWhiteBalance(from: session)
                 let supportsRawDetail = readRawSourceSupportsDetail(from: session)
-                let lensInfo = normalX3f ? nil : try readLens(session, url: url)
+                let captureSharpeningReport = readCaptureSharpeningReport(from: session)
+                let lensInfo = (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url)
                 return SurfacePreviewOutput(
                     surface: surfaceFrame,
                     histogram: histogram,
@@ -164,7 +166,8 @@ extension Sony2FujiProcessor {
                     rawWhiteBalance: rawWhiteBalance,
                     lensInfo: lensInfo,
                     orientation: .up,
-                    supportsRawDetail: supportsRawDetail
+                    supportsRawDetail: supportsRawDetail,
+                    captureSharpeningReport: captureSharpeningReport
                 )
             }
         }
@@ -327,8 +330,10 @@ extension Sony2FujiProcessor {
         lutURL: URL?,
         interactive: Bool,
         viewportPreview: Bool = true,
-        includeHistogram: Bool
+        includeHistogram: Bool,
+        cancelled: () -> Bool = { false }
     ) throws -> SurfacePreviewOutput? {
+        if cancelled() { throw CancellationError() }
         guard surfaceCapsSupported() else { return nil }
         let inputType = semanticInputType(for: buffer)
         let edgeVal = max(1, Int(previewLongEdge.rounded()))
@@ -346,6 +351,8 @@ extension Sony2FujiProcessor {
             return nil
         }
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
@@ -406,6 +413,9 @@ extension Sony2FujiProcessor {
                     return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, nil, nil)
                 }
             }
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                throw CancellationError()
+            }
             if status == SONY2FUJI_STATUS_UNSUPPORTED {
                 surfaceSizes.invalidate(dimKey: dimKey)
                 paramChannel.invalidate()
@@ -433,6 +443,7 @@ extension Sony2FujiProcessor {
                 lensInfo: lensInfo,
                 orientation: .up
             )
+            }
         }
     }
 
@@ -581,7 +592,8 @@ extension Sony2FujiProcessor {
             if !isProxy,
                let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil),
                let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
-               (props[kCGImagePropertyDepth] as? NSNumber)?.intValue == 16 {
+               let depth = (props[kCGImagePropertyDepth] as? NSNumber)?.intValue,
+               depth > 8 {
                 hasFullBitDepth = false
             }
             var buffer = try takeBuffer(&native, semantic: .display)

@@ -1,4 +1,6 @@
 #include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "codecs/raw/capture_sharpening.h"
 #include "native_gpu_test_support.h"
 #include "domain/effects/wavelet_denoise.h"
 #include "domain/effects/chroma_denoise.h"
@@ -189,6 +191,46 @@ static void denoiserTests() {
     assert(pixels(small) == original);
 }
 
+static void captureSharpeningGpuTests() {
+    const int width = 256, height = 192;
+    std::vector<uint16_t> src(size_t(width) * height * 4u, 0u);
+    std::mt19937 rng(2025);
+    std::normal_distribution<double> n(0.0, 0.003);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const double v = 0.18 + 0.14 * std::sin(x * 0.33 + y * 0.09) * std::cos(y * 0.27) +
+                             ((x / 11 + y / 13) % 3 == 0 ? 0.18 : 0.0) + n(rng);
+            const double rgb[3] = {v * 1.05, v, v * 0.85};
+            for (int c = 0; c < 3; ++c) {
+                src[(size_t(y) * width + x) * 4u + c] =
+                    static_cast<uint16_t>(std::clamp(std::lround(rgb[c] * 65535.0), 0L, 65535L));
+            }
+        }
+    }
+    constexpr float kScale = 1.0f / 65535.0f;
+    const float camToRgb[3][4] = {{kScale, 0, 0, 0}, {0, kScale, 0, 0}, {0, 0, kScale, 0}};
+    for (float boost : {0.0f, 0.30f}) {
+        auto cpuBuf = src, gpuBuf = src;
+        CaptureSharpeningParams params;
+        params.sigma = 0.85f;
+        params.iterations = 3;
+        params.cornerBoost = boost;
+        CaptureSharpeningStats cpuStats{}, gpuStats{};
+        assert(applyCaptureSharpening(reinterpret_cast<uint16_t (*)[4]>(cpuBuf.data()), width, height, 3,
+                                      camToRgb, nullptr, params, &cpuStats) == ErrorCode::Success);
+        assert(applyCaptureSharpening(reinterpret_cast<uint16_t (*)[4]>(gpuBuf.data()), width, height, 3,
+                                      camToRgb, nullptr, params, &gpuStats, nullptr,
+                                      &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success);
+        assert(gpuStats.applied);
+        int maxDiff16 = 0;
+        for (size_t i = 0; i < cpuBuf.size(); ++i) {
+            maxDiff16 = std::max(maxDiff16, std::abs(int(cpuBuf[i]) - int(gpuBuf[i])));
+        }
+        std::cout << "PASS GPU capture sharpening (boost=" << boost << ") maxDiff16=" << maxDiff16 << std::endl;
+        assert(maxDiff16 <= 4);
+    }
+}
+
 int main() {
 #ifdef SONY2FUJI_ENABLE_D3D11
     if (!rawlabtest::nativeGpuAvailable()) {
@@ -199,6 +241,7 @@ int main() {
     waveletTests();
     guidedTests();
     denoiserTests();
+    captureSharpeningGpuTests();
 #if defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     ImageData source(513, 257);
     for (size_t i = 0; i < source.pixels.size(); ++i) {

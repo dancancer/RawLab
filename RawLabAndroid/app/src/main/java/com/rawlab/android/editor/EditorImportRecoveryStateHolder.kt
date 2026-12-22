@@ -186,6 +186,9 @@ internal class EditorImportRecoveryStateHolder(
             saveState = EditSaveState.RESTORED,
             error = strings.text(R.string.look_degraded_neutral_preview),
             processingMigration = runCatching { editStore.processingMigration(value.photo.identity) }.getOrNull(),
+            baselineCaptureSharpening = com.rawlab.android.editor.render.resolveOpenBaselineCaptureSharpening(
+                value.photo, value.importedRecord?.settings, mutable.value.defaultCaptureSharpening,
+            ),
         )
         session.actions.includeIndependentRecipeLook(value.edits)
         if (value.persistOnImport) session.actions.persist(value.photo, value.edits, false) { saved ->

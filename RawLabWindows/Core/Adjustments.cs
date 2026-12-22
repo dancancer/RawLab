@@ -158,7 +158,7 @@ internal readonly record struct PreparedRecipeSettings(Adjustments Settings, Res
         Settings.Request(path, lut, edge, output, longEdge, WhiteBalance);
 }
 
-public sealed class Adjustments
+public sealed partial class Adjustments
 {
     internal const int CurrentProRAWDecodeVersion = 2;
     private double[] values = [1,0,6500,0,1,0,0,0,1,0];
@@ -172,13 +172,15 @@ public sealed class Adjustments
             var next = value ?? ProcessingIdentity.Current;
             if (next.Version != 4)
             {
-                RawDetail = true;
+                captureSharpening = CaptureSharpeningSettings.Default;
                 InputProfile = null;
             }
             processing = next;
         }
     }
-    public bool RawDetail { get; set; } = true;
+    private CaptureSharpeningSettings captureSharpening = CaptureSharpeningSettings.Default;
+    public CaptureSharpeningSettings CaptureSharpening { get => captureSharpening; set => SetCaptureSharpeningCore(value); }
+    public bool RawDetail { get => captureSharpening.Enabled; set => captureSharpening = captureSharpening with { Enabled = value }; }
     public CameraInputProfileSettings? InputProfile { get; set; }
     public X3fMode X3fMode { get; set; } = X3fMode.Normal;
     public HDRSettings? HDR { get; set; }
@@ -386,6 +388,7 @@ public sealed class Adjustments
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
         Processing = ProcessingIdentity.Require(Processing),
         RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        CaptureSharpening = CaptureSharpeningForSnapshot(),
         InputProfile = Processing.Version == 4 && InputProfile is { IsValid: true } ip ? ip : null,
         X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
@@ -509,7 +512,7 @@ public sealed class Adjustments
             snapshot.InputProfile.Validate();
         var result = new Adjustments {
             Processing = processing,
-            RawDetail = processing.Version == 4 ? (snapshot.RawDetail ?? true) : true,
+            CaptureSharpening = ResolveSnapshotCaptureSharpening(processing, snapshot),
             InputProfile = processing.Version == 4 ? snapshot.InputProfile : null,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,

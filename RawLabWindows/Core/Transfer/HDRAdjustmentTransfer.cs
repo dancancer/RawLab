@@ -13,8 +13,10 @@ internal static class HDRAdjustmentTransfer
         var settings = edit.Settings.HDR;
         if (settings is not { Mode: HDRMode.Hdr } || !settings.IsValid)
             throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload, "hdr.settings");
-        if (scope.IncludeMasks || scope.IncludeHeal)
-            throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, scope.IncludeMasks ? "local_masks" : "spot_heal");
+        if (scope.IncludeMasks || scope.IncludeHeal || scope.IncludeCaptureSharpening)
+            throw new AdjustmentTransferException(
+                AdjustmentFailure.Incompatible,
+                scope.IncludeMasks ? "local_masks" : (scope.IncludeHeal ? "spot_heal" : "capture_sharpening"));
         var values = Values(settings);
         var neutral = Values(new HDRSettings());
         var allowed = AdjustmentFields.HDRTransferFields(context.SupportsHDRCameraDevelopment);
@@ -86,9 +88,18 @@ internal static class HDRAdjustmentTransfer
     {
         if (target.Settings.HDR is not { } current)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.target");
+        var canApplyCaptureSharpening = cameraRaw && !PhotoInput.IsX3f(target.Identity.Path) && target.Settings.Processing.Version == 4;
+        if (payload.CaptureSharpening != null && !canApplyCaptureSharpening && payload.Values.Count == 0)
+            throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "capture_sharpening");
         var hdr = PrepareSettings(payload, current, cameraRaw, hdrLooksDirectory);
-        return target with { Settings = target.Settings with { HDR = hdr,
-            HDRCameraAIEnabled = target.Settings.HDRCameraAIEnabled && hdr.CameraSettings.AllowsAI } };
+        var updatedSettings = target.Settings with
+        {
+            HDR = hdr,
+            HDRCameraAIEnabled = target.Settings.HDRCameraAIEnabled && hdr.CameraSettings.AllowsAI
+        };
+        if (payload.CaptureSharpening is { } cs && canApplyCaptureSharpening)
+            updatedSettings = updatedSettings with { RawDetail = cs.Enabled ? null : false, CaptureSharpening = cs.RequiresSchemaV27 ? cs : null };
+        return target with { Settings = updatedSettings };
     }
 
     internal static AdjustmentPayload CaptureBatchPayload(
@@ -122,7 +133,7 @@ internal static class HDRAdjustmentTransfer
     internal static AdjustmentPayload ConvertToLegacyPayload(AdjustmentPayload payload)
     {
         Native.DcpBlob outBlob = default, errBlob = default;
-        var st = Native.sony2fuji_transfer_hdr_legacy_payload_json(payload.ToJson(), ref outBlob, ref errBlob);
+        var st = Native.sony2fuji_transfer_hdr_legacy_payload_json(payload.ToNativeTransferJson(), ref outBlob, ref errBlob);
         var legacyJson = Native.ConsumeBlobUtf8(ref outBlob);
         if (st != 0)
         {
@@ -140,7 +151,7 @@ internal static class HDRAdjustmentTransfer
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, payload.LocalMasks != null ? "local_masks" : "spot_heal");
         if (current.Mode != HDRMode.Hdr || !current.IsValid)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.target");
-        if (Native.IsNativeLibraryAvailable())
+        if (Native.IsNativeLibraryAvailable() && payload.HasNativeValidatableFields)
         {
             var targetDoc = new Dictionary<string, object?>
             {
@@ -151,7 +162,7 @@ internal static class HDRAdjustmentTransfer
                 ["values"] = Values(current).ToDictionary(p => p.Key.ID(), p => p.Value)
             };
             Native.DcpBlob outBlob = default, errBlob = default;
-            var st = Native.sony2fuji_transfer_hdr_prepare_json(payload.ToJson(), JsonSerializer.Serialize(targetDoc), cameraRaw ? 1 : 0, ref outBlob, ref errBlob);
+            var st = Native.sony2fuji_transfer_hdr_prepare_json(payload.ToNativeTransferJson(), JsonSerializer.Serialize(targetDoc), cameraRaw ? 1 : 0, ref outBlob, ref errBlob);
             _ = Native.ConsumeBlobUtf8(ref outBlob);
             if (st != 0)
             {

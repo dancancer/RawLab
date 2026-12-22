@@ -16,6 +16,8 @@ from mcp import Client, StdioServerParameters
 
 CLI = os.environ.get("RAWLAB_MCP_CLI")
 ROOT = Path(__file__).resolve().parents[3]
+_IS_DESKTOP_GUI_SYNC = sys.platform in ("darwin", "win32") or sys.platform.startswith("linux")
+_IS_POSIX_GUI_SYNC = sys.platform == "darwin" or sys.platform.startswith("linux")
 
 
 @unittest.skipUnless(CLI, "Set RAWLAB_MCP_CLI to run real CLI compatibility checks")
@@ -114,7 +116,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in range(1, 26)
+                    if version in range(1, 28)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
@@ -139,26 +141,25 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(raw_info["focus_point"]["oriented_source_size"], {"width": 24, "height": 32})
                 self.assertIsNone(raw_info["focus_point"]["point"])
                 self.assertIsNone(raw_info["focus_point"]["box"])
-                if sys.platform in ("darwin", "win32"):
-                    raster_png = root / "raster.png"
-                    ihdr = struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0)
-                    raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * 4 for _ in range(3))
-                    def png_chunk(kind: bytes, data: bytes) -> bytes:
-                        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-                    raster_png.write_bytes(
-                        b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(raw_rows)) + png_chunk(b"IEND", b"")
-                    )
-                    raster_info = await call("image_info", image_path=str(raster_png))
-                    self.assertEqual(raster_info, direct("--info", raster_png))
-                    self.assertEqual(raster_info["focus_point"], {
-                        "available": False,
-                        "status": "not_raw",
-                        "source": "none",
-                        "focus_mode": "unknown",
-                        "oriented_source_size": {"width": 4, "height": 3},
-                        "point": None,
-                        "box": None,
-                    })
+                raster_png = root / "raster.png"
+                ihdr = struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0)
+                raw_rows = b"".join(b"\x00" + b"\x80\x80\x80" * 4 for _ in range(3))
+                def png_chunk(kind: bytes, data: bytes) -> bytes:
+                    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                raster_png.write_bytes(
+                    b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(raw_rows)) + png_chunk(b"IEND", b"")
+                )
+                raster_info = await call("image_info", image_path=str(raster_png))
+                self.assertEqual(raster_info, direct("--info", raster_png))
+                self.assertEqual(raster_info["focus_point"], {
+                    "available": False,
+                    "status": "not_raw",
+                    "source": "none",
+                    "focus_mode": "unknown",
+                    "oriented_source_size": {"width": 4, "height": 3},
+                    "point": None,
+                    "box": None,
+                })
                 self.assertEqual(await call("validate_recipe", recipe_path=str(recipe)),
                                  direct("--recipe", recipe, "--print-recipe"))
                 preview = root / "mcp-preview.png"
@@ -627,7 +628,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "adjustments": {"exposure": 0.65, "processing_version": 2},
                     "film_id": "builtin:classic_chrome",
                 })
-                if sys.platform not in ("darwin", "win32"):
+                if not _IS_DESKTOP_GUI_SYNC:
                     self.assertTrue(sync_first.is_error)
                     self.assertEqual(sync_first.structured_content["error"]["code"], "unsupported")
                     self.assertEqual(sync_first.structured_content["error"]["status"], 4)
@@ -641,7 +642,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
 
                 sibling_slice = '{"customSibling":123.000,"identity":{"size":11}}'
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     edits_doc["records"][photo_key]["state"]["settings"]["customUntouched"] = "keep-me"
                     edits_doc["processingMigrations"] = {
                         photo_key: {"status": "kept"},
@@ -679,7 +680,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 final_edits_raw = edits_path.read_text(encoding="utf-8")
                 self.assertIn(sibling_slice, final_edits_raw)
                 final_edits = json.loads(final_edits_raw)
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     self.assertEqual(final_edits["records"][photo_key]["state"]["settings"]["customUntouched"], "keep-me")
                     self.assertEqual(final_edits["records"][photo_key]["state"]["settings"]["exposure"], 1.1)
                     self.assertNotIn(photo_key, final_edits.get("processingMigrations", {}))
@@ -710,7 +711,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(preset_res["action"], "created")
                 self.assertTrue((data_dir / "Presets" / "presets.json").is_file())
 
-                if sys.platform in ("darwin", "win32"):
+                if _IS_DESKTOP_GUI_SYNC:
                     edit_res = gui_sync.sync_photo_edit(
                         data_dir=data_dir,
                         photo_canonical=photo,
@@ -854,25 +855,24 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
 
             async with Client(params) as client:
-                if sys.platform in ("darwin", "win32"):
-                    diag_portrait = await client.call_tool("diagnose_image", {
-                        "image_path": str(portrait_png),
-                        "samples": ["0.25,0.5,face_cheek", "0.75,0.5,face_forehead"],
-                    })
-                    self.assertFalse(diag_portrait.is_error, str(diag_portrait))
-                    p_res = diag_portrait.structured_content["result"]
-                    self.assertTrue(p_res["portrait_diagnostics"]["blotchy_variance_detected"])
-                    self.assertIn("color.point_color", " ".join(p_res["portrait_diagnostics"]["recommendations"]))
-                    self.assertIn("color.point_color", " ".join(p_res["auto_diagnostics"]))
-                    self.assertEqual(p_res["v014_guidance"]["detail_and_texture"]["recommended_masking_min"], 50.0)
+                diag_portrait = await client.call_tool("diagnose_image", {
+                    "image_path": str(portrait_png),
+                    "samples": ["0.25,0.5,face_cheek", "0.75,0.5,face_forehead"],
+                })
+                self.assertFalse(diag_portrait.is_error, str(diag_portrait))
+                p_res = diag_portrait.structured_content["result"]
+                self.assertTrue(p_res["portrait_diagnostics"]["blotchy_variance_detected"])
+                self.assertIn("color.point_color", " ".join(p_res["portrait_diagnostics"]["recommendations"]))
+                self.assertIn("color.point_color", " ".join(p_res["auto_diagnostics"]))
+                self.assertEqual(p_res["v014_guidance"]["detail_and_texture"]["recommended_masking_min"], 50.0)
 
-                    diag_mono = await client.call_tool("diagnose_image", {
-                        "image_path": str(mono_png),
-                    })
-                    self.assertFalse(diag_mono.is_error, str(diag_mono))
-                    m_res = diag_mono.structured_content["result"]
-                    self.assertTrue(m_res["v014_guidance"]["film_and_color"]["monochrome_candidate"])
-                    self.assertIn("color.bw.enabled=true", " ".join(m_res["auto_diagnostics"]))
+                diag_mono = await client.call_tool("diagnose_image", {
+                    "image_path": str(mono_png),
+                })
+                self.assertFalse(diag_mono.is_error, str(diag_mono))
+                m_res = diag_mono.structured_content["result"]
+                self.assertTrue(m_res["v014_guidance"]["film_and_color"]["monochrome_candidate"])
+                self.assertIn("color.bw.enabled=true", " ".join(m_res["auto_diagnostics"]))
 
                 saved = await client.call_tool("save_preset", {
                     "name": "All 29 V20 Fields",
@@ -912,7 +912,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "adjustments": all_29_adjustments,
                     "film_id": "builtin:classic_chrome",
                 })
-                if sys.platform not in ("darwin", "win32"):
+                if not _IS_DESKTOP_GUI_SYNC:
                     self.assertTrue(synced.is_error)
                     self.assertEqual(synced.structured_content["error"]["status"], 4)
                     return
@@ -922,7 +922,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 edits_path = data_dir / "Edits" / "edits.json"
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
                 sibling_slice = '{"customSibling":42,"identity":{"size":7}}'
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     st = edits_doc["records"][photo_key]["state"]["settings"]
                     self.assertEqual(st["atmosphere"]["texture"], 32.5)
                     self.assertEqual(st["cameraCalibration"]["shadowTint"], -12.0)
@@ -983,7 +983,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 after_raw = edits_path.read_text(encoding="utf-8")
                 self.assertIn(sibling_slice, after_raw)
                 after_doc = json.loads(after_raw)
-                if sys.platform == "darwin":
+                if _IS_POSIX_GUI_SYNC:
                     st2 = after_doc["records"][photo_key]["state"]["settings"]
                     for erased in ("atmosphere", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"):
                         self.assertNotIn(erased, st2, f"Expected {erased} erased after reset")
@@ -1173,12 +1173,12 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     "photo_path": str(source),
                     "adjustments": {"local_masks": local_masks, "spot_heal": spot_heal},
                 })
-                if sys.platform in ("darwin", "win32"):
+                if _IS_DESKTOP_GUI_SYNC:
                     self.assertFalse(sync_res.is_error, str(sync_res))
                     photo_key = sync_res.structured_content["result"]["photo_path"]
                     edits_path = data_dir / "Edits" / "edits.json"
                     edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
-                    if sys.platform == "darwin":
+                    if _IS_POSIX_GUI_SYNC:
                         st = edits_doc["records"][photo_key]["state"]["settings"]
                         self.assertEqual(st["schemaVersion"], 22)
                         self.assertEqual(len(st["localMasks"]["layers"]), 1)
@@ -1195,7 +1195,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     })
                     self.assertFalse(reset_res.is_error, str(reset_res))
                     after_doc = json.loads(edits_path.read_text(encoding="utf-8"))
-                    if sys.platform == "darwin":
+                    if _IS_POSIX_GUI_SYNC:
                         st2 = after_doc["records"][photo_key]["state"]["settings"]
                         self.assertNotIn("localMasks", st2)
                         self.assertNotIn("spotHeal", st2)

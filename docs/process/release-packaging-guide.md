@@ -125,6 +125,19 @@
      ctest --test-dir "$RAWLAB_BUILD_DIR" -L large_photo --output-on-failure
      ```
      样张为 raw.pixls.us #3900 Phase One IQ4 150MP IIQ（CC0，SHA-256 前缀 `c8c94e41b394`，主工作区共享缓存位于 `.cache/shared/raw-gate-2026-12/`）。`large_photo_hdr` 与 `large_photo_ai` **均须显示 `Passed`**（显示 `Skipped` 不算通过；Ultra HDR JPEG 在配额不足机型上允许返回 status 5 / reason 10 且不留文件）。
+   - **真实 RAW 回归（`external_raw`，发布前必过）**：托管 CI 没有真实样张，这组测试只在本机运行。在同一构建目录追加样张配置（路径为主工作区共享缓存；`lutools/examples/DSC06251.ARW` 是指向 `.cache/shared/raw/` 的本地软链接，`sony_highlights` 固定读取它，在工作树中运行时需同样建好）：
+     ```bash
+     S="$MAIN/.cache/shared"   # MAIN 为主工作区
+     cmake -S lutools -B "$RAWLAB_BUILD_DIR" \
+       -DSONY2FUJI_TEST_RAW="$MAIN/lutools/examples/DSC06251.ARW" \
+       -DSONY2FUJI_TEST_LENS_WAVELET_RAW="$MAIN/lutools/examples/DSC06251.ARW" \
+       -DSONY2FUJI_TEST_SONY_ASPECT_RAW="$S/raw/071398b87e4e9886df7ffcc935f71a0162565c1c4c2db4ba9aa9ea1a9802cfe8.arw" \
+       -DSONY2FUJI_TEST_NON_BAYER_RAW="$S/raw/e7fad1162b013d9e73ce659ef0aefd7c02563164028e2707f4a72ae5516a3a53.raf" \
+       -DSONY2FUJI_TEST_FORMAT_DIRECTORY="$S/raw-reference" \
+       -DSONY2FUJI_TEST_RAW_GATE_DIRECTORY="$S/raw-gate-2026-12"
+     ctest --test-dir "$RAWLAB_BUILD_DIR" -L external_raw -E '^(raw_gate_|large_photo_)' --output-on-failure
+     ```
+     `raw_gate_*` 由 4.3.1 的 `raw_gate.py` 覆盖（它同时读取两个样张目录），`large_photo_*` 由上一步大图门禁覆盖，这里都排除。其余测试须全部 `Passed`，只有 `sony_arw6_photo` 例外并写入 `BUILD-PROVENANCE.json`：它需要 ARW6 压缩（Compression `32766`）的 ILCE-7M5 照片 `DSC06333.ARW`，共享缓存中没有，未配置时显示 `Skipped`，记为未覆盖。
    - **真实启动与二机验签**：启动 `arm64` 正式包确认初始无内置模型、界面触发一次下载并在 Core ML GPU 跑通 AI 降噪；`x86_64` 确认常规启动与更新。传输到 `Mac-mini.lan` 执行 `codesign --verify --deep --strict --all-architectures` 及 `DYLD_PRINT_LIBRARIES=1 "<app>/Contents/MacOS/RawLabMac" --smoke missing.raw /tmp/dyld-smoke`（切勿传 `--help`）。
 
 ### 4.2 Windows（`x64`）与 `windows-stable.json`
@@ -161,10 +174,11 @@
 5. **8 GB 显存模拟门禁（`DESKTOP-216`，必做）**：
    经端口 `2222` 加 `-NonInteractive` 运行 [gate-windows-vram.ps1](../../scripts/release/gate-windows-vram.ps1)（利用 `SONY2FUJI_SIMULATED_VRAM_BYTES=8589934592` 按 8 GB 卡预算运行，每 50 ms 采样 `\GPU Process Memory\Dedicated Usage`，默认上限 `7.0 GiB`；三次调用共约 30 分钟）：
    - **第 1 次（全流程，默认 `-Flows`）**：Panasonic DC-G9M2（100 MP, id 7000）、Fujifilm GFX100S（id 4495）、Hasselblad X2D 100C（id 6565）、Sony ILCE-7RM5（61 MP, id 6235）、Pentax K-1（36 MP, id 2471），并加 `-BaselineRaw` 指向 G9M2 跑无开关参考行；
-   - **第 2 次（`-Flows photo`）**：Phase One IQ4 150MP（id 3900）（以及已通过解码修复待补峰值的 Panasonic DC-S1RM2 177 MP 按同样方式只跑 `photo`；>128 MP 的 HDR/AI 由第 6 步大图门禁覆盖）；
+   - **第 2 次（`-Flows photo`）**：Phase One IQ4 150MP（id 3900）与 Panasonic DC-S1RM2（177 MP, id 7724），只跑 `photo`（v0.18.0 两者均走 `T2` 分带，峰值 0.17 GiB；>128 MP 的 HDR/AI 由第 6 步大图门禁覆盖）；
    - **第 3 次（`-Flows "mask;heal;mask-auto;heal-auto"`）**：Sony ILCE-7RM5、Panasonic DC-G9M2、Pentax K-1（对照）。
    - **门禁判断**：Force 行（`photo`、`hdr`、`ai-fast`、`ai-quality`、`mask`、`heal`）须成功且真实走 D3D11/DirectML 无回退、stderr 有开关生效行、专用显存峰值 `> 0` 且 `<= 7.0 GiB`、退出码 `0`；Auto 行（`photo-auto`、`mask-auto`、`heal-auto`）须退出码 `0` 且与参考行像素一致（平均绝对差 `<= 0.5/255`、差值 `> 4` 像素 `<= 0.1%`）。将 `GATE:` / `PASS:` 行与 `results.json` 归档写入 `BUILD-PROVENANCE.json`。
-   - *已知问题 #928 备注*：部分常驻优化（`lutools/src/domain/gpu_plan/stage_footprint.h` 与 `lutools/src/domain/gpu_plan/gpu_execution_plan.cpp`）落地前，G9M2（100 MP）含空间调整的 `mask` 在 8 GB 模拟预算下需 ~6.7 GiB 仍会在 Force 模式下触发回退原因 14 并标注 `[known issue #928]`（不豁免退出码，待后续分带优化完成后删除本注记）。
+   - 本门禁只按 8 GB 卡的预算限制 RawLab 自己的显存规划，不能复现真实 8 GB 显卡上的驱动换页和显存耗尽；实体 8 GB 卡的验证跟踪见 #1038。
+   - **实卡模式（`-Physical`，可选，不替代本步）**：在专用显存不超过 `-MaxPhysicalVramBytes`（默认 8 GiB）的实体卡上用同样三次调用（去掉 `-BaselineRaw`）加 `-Physical`。脚本不设模拟开关并要求 stderr 没有开关生效行；门禁宿主的 `adapters` 子命令按 RawLab 的选卡顺序列出显卡，所选显卡超过上限即拒绝；默认显存上限取该卡的 DXGI 本地预算减去运行前桌面在该卡上的专用占用，向下取整到 0.25 GiB；Auto 行改与同一编辑的 GPU Off（CPU）输出比对，阈值不变。
 6. **Windows >128 MP 大图门禁与真机下载冒烟**：
    在物理 GPU Windows 主机运行：
    ```bash

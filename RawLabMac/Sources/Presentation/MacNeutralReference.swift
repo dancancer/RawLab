@@ -13,6 +13,15 @@ struct MacReferenceSource: Equatable {
     let raster: Bool
     let hdrFingerprint: Data?
 
+    init(url: URL, modified: Date?, size: UInt64?, fileNumber: UInt64, raster: Bool, hdrFingerprint: Data? = nil) {
+        self.url = url
+        self.modified = modified
+        self.size = size
+        self.fileNumber = fileNumber
+        self.raster = raster
+        self.hdrFingerprint = hdrFingerprint
+    }
+
     init(_ url: URL, raster: Bool, hdrFingerprint: Data? = nil) {
         self.url = url.standardizedFileURL
         let attributes = try? FileManager.default.attributesOfItem(atPath: self.url.path)
@@ -27,7 +36,7 @@ struct MacReferenceSource: Equatable {
 struct MacNeutralReferenceKey: Equatable {
     let source: MacReferenceSource
     let processing: ProcessingIdentity
-    let rawDetail: Bool
+    let captureSharpening: CaptureSharpeningSettings
     let inputProfile: CameraInputProfileSettings?
     let x3fMode: X3fMode
     let geometry: GeometrySettings
@@ -39,7 +48,7 @@ struct MacNeutralReferenceKey: Equatable {
     let proRAWDecodeVersion: Int?
 
     init(source: MacReferenceSource, settings: Adjustments, edge: Int?) {
-        self.source = source; processing = settings.processing; rawDetail = settings.rawDetail
+        self.source = source; processing = settings.processing; captureSharpening = settings.captureSharpening
         inputProfile = settings.inputProfile
         x3fMode = settings.x3fMode
         geometry = settings.geometrySettings; lens = settings.lensSettings; self.edge = edge
@@ -48,7 +57,7 @@ struct MacNeutralReferenceKey: Equatable {
         proRAWDecodeVersion = settings.proRAWDecodeVersion
     }
     func canServe(_ requested: MacNeutralReferenceKey, fullResolution: Bool) -> Bool {
-        source == requested.source && processing == requested.processing && rawDetail == requested.rawDetail &&
+        source == requested.source && processing == requested.processing && captureSharpening == requested.captureSharpening &&
             inputProfile == requested.inputProfile &&
             x3fMode == requested.x3fMode &&
             geometry == requested.geometry && lens == requested.lens &&

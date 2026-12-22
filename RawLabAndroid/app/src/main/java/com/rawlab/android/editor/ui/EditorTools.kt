@@ -59,7 +59,8 @@ internal val editorToolTitles = listOf(R.string.film, R.string.strength, R.strin
     R.string.master_recipes, R.string.info_lens, R.string.geometry, R.string.black_point, R.string.white_point, R.string.vibrance, R.string.color_grading, R.string.clarity, R.string.dehaze,
     R.string.hdr_peak_limit, R.string.hdr_sdr_exposure, R.string.hdr_sdr_contrast, R.string.hdr_sdr_saturation, R.string.texture,
     R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration,
-    R.string.local_masks, R.string.spot_heal, R.string.halation_amount, R.string.bloom_amount)
+    R.string.local_masks, R.string.spot_heal, R.string.halation_amount, R.string.bloom_amount,
+    R.string.capture_sharpening)
 
 internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined.PhotoFilter, AppIcons.Outlined.Tune,
     AppIcons.Outlined.Exposure, AppIcons.Outlined.WbSunny, AppIcons.Outlined.DarkMode, AppIcons.Outlined.Contrast,
@@ -68,7 +69,8 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
     AppIcons.Outlined.ColorLens, AppIcons.Outlined.Layers, AppIcons.Outlined.CenterFocusStrong, AppIcons.Outlined.CropRotate, AppIcons.Filled.Circle, AppIcons.Outlined.RadioButtonUnchecked, AppIcons.Filled.WaterDrop, AppIcons.Outlined.Palette, AppIcons.Outlined.Tonality, AppIcons.Outlined.Cloud,
     AppIcons.Outlined.BrightnessHigh, AppIcons.Outlined.BrightnessMedium, AppIcons.Outlined.Brightness6, AppIcons.Outlined.Opacity, AppIcons.Outlined.GridView,
     AppIcons.Outlined.Colorize, AppIcons.Outlined.FilterList, AppIcons.Outlined.FilterBAndW, AppIcons.Outlined.PhotoCamera,
-    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing, AppIcons.Outlined.Halation, AppIcons.Outlined.Bloom)
+    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing, AppIcons.Outlined.Halation, AppIcons.Outlined.Bloom,
+    AppIcons.Outlined.AutoFixHigh)
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature
@@ -83,7 +85,7 @@ internal fun mobileEditorTools(group: EditorAdjustmentGroup): List<Int> = when (
     EditorAdjustmentGroup.LOOKS -> listOf(0, 15)
     EditorAdjustmentGroup.LIGHT -> listOf(2, 5, 3, 4, 19, 18, 6)
     EditorAdjustmentGroup.COLOR -> listOf(8, 20, 7, 14, 29, 30, 31, 21, 32)
-    EditorAdjustmentGroup.DETAIL -> listOf(10, 11)
+    EditorAdjustmentGroup.DETAIL -> listOf(37, 11, 10)
     else -> EditorAdjustmentRules.tools(group)
 }
 

@@ -2,6 +2,7 @@ package com.rawlab.android.editor.render
 
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRMode
@@ -15,6 +16,7 @@ internal data class HDRReferenceKey<Stamp : Any>(
     val decodeVersion: Int?,
     val cameraProcessingVersion: Int,
     val cameraRawDetail: Boolean = true,
+    val cameraCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = cameraRawDetail),
 )
 
 internal data class HDRRenderPlan<Stamp : Any>(
@@ -33,11 +35,13 @@ internal fun <Stamp : Any> buildHDRRenderPlan(
     edge: Int,
     cameraProcessingVersion: Int,
     cameraRawDetail: Boolean = true,
+    cameraCaptureSharpening: CaptureSharpeningSettings? = null,
 ): HDRRenderPlan<Stamp> {
     val resultSettings = (edits.hdr ?: HDRSettings(mode = HDRMode.SDR)).copy(geometry = geometry)
     val neutralSettings = resultSettings.neutralGeometrySettings
+    val effectiveCs = (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros()
     val referenceKey = stamp?.let {
-        HDRReferenceKey(it, photo, neutralSettings, edge, edits.proRAWDecodeVersion, cameraProcessingVersion, cameraRawDetail)
+        HDRReferenceKey(it, photo, neutralSettings, edge, edits.proRAWDecodeVersion, cameraProcessingVersion, effectiveCs.enabled, effectiveCs)
     }
     return HDRRenderPlan(
         resultSettings = resultSettings,

@@ -742,8 +742,13 @@ void testLensWaveletViewportDng(const std::filesystem::path& directory, const st
     };
     exportFiles(history.get(), "history");
     after = sony2fuji::waveletCacheDiagnostics(history.get());
-    checkPass(after.filterRuns == before.filterRuns && after.outputHits == before.outputHits + 3,
-          "JPEG/PNG/DNG use native exact cache, never viewport pixels");
+    // 超过单图预算的原生降噪结果按设计不进缓存，导出只复用分析模型。
+    const bool exactCached = static_cast<size_t>(nativeWidth) * nativeHeight * sizeof(sony2fuji::RGB) <=
+        sony2fuji::WaveletRenderCache::defaultPreviewBudget;
+    checkPass(exactCached ? after.filterRuns == before.filterRuns && after.outputHits == before.outputHits + 3
+                          : after.filterRuns == before.filterRuns + 3 && after.outputHits == before.outputHits &&
+                                after.analysisHits == before.analysisHits + 3,
+          "JPEG/PNG/DNG reuse the native exact cache within budget, otherwise only its analysis");
     history.reset();
     auto fresh = makeSession();
     checkPass(render(fresh.get()) == exact && baseline(fresh.get()) == finalBaseline,
@@ -778,6 +783,10 @@ void testLensWaveletViewportDng(const std::filesystem::path& directory, const st
         TIFFGetField(tif, TIFFTAG_BITSPERSAMPLE, &bits) && bits == 16 && dngWidth == nativeWidth && dngHeight == nativeHeight &&
         TIFFGetField(tif, TIFFTAG_SAMPLESPERPIXEL, &samples) && samples == 3 &&
         TIFFGetField(tif, TIFFTAG_SAMPLEFORMAT, &sampleFormat) && sampleFormat == SAMPLEFORMAT_UINT;
+    auto encodeSrgb = [](uint16_t sample) {
+        const double linear = sample / 65535.0;
+        return 255 * (linear <= .0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - .055);
+    };
     double dngError = 0;
     if (validDng) {
         std::vector<uint16_t> row(static_cast<size_t>(dngWidth) * 3);
@@ -785,9 +794,11 @@ void testLensWaveletViewportDng(const std::filesystem::path& directory, const st
             validDng = TIFFReadScanline(tif, row.data(), y, 0) >= 0;
             if (!validDng) break;
             for (size_t x = 0; x < row.size(); ++x) {
-                const double linear = row[x] / 65535.0;
-                const double encoded = linear <= .0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - .055;
-                dngError = std::max(dngError, std::abs(encoded * 255 - exact[static_cast<size_t>(y) * row.size() + x]));
+                const double encoded = encodeSrgb(row[x]);
+                // RGB8 自带抖动（误差 < 0.998），线性 16 位的暗部一级折合 RGB8 可达 0.05，扣掉其半级量化误差。
+                const double halfStep = row[x] == 65535 ? 0 : (encodeSrgb(static_cast<uint16_t>(row[x] + 1)) - encoded) / 2;
+                dngError = std::max(dngError,
+                    std::abs(encoded - exact[static_cast<size_t>(y) * row.size() + x]) - halfStep);
             }
         }
     }

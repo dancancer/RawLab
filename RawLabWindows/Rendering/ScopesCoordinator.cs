@@ -23,7 +23,7 @@ internal sealed class ScopesCoordinator
         ScopesComputeOptions options);
 
     private sealed record CachedPixelBuffer(
-        BitmapSource ImageKey,
+        object CacheKey,
         byte[] Pixels,
         int Width,
         int Height,
@@ -32,7 +32,8 @@ internal sealed class ScopesCoordinator
     private sealed record Job(
         long Generation,
         long CacheEpoch,
-        BitmapSource SourceImage,
+        object CacheKey,
+        Func<BitmapSource?> SourceProvider,
         ScopesComputeOptions Options,
         Dispatcher? CallbackDispatcher,
         Action<ScopesComputationResult> OnReady,
@@ -81,22 +82,40 @@ internal sealed class ScopesCoordinator
         Dispatcher? callbackDispatcher = null)
     {
         ArgumentNullException.ThrowIfNull(sourceImage);
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(onReady);
-
         if (!sourceImage.IsFrozen && sourceImage.CanFreeze)
         {
             sourceImage.Freeze();
         }
+        return Schedule(
+            sourceImage,
+            () => sourceImage,
+            options,
+            onReady,
+            onError,
+            callbackDispatcher ?? sourceImage.Dispatcher);
+    }
 
-        var dispatcher = callbackDispatcher ?? sourceImage.Dispatcher ?? Dispatcher.CurrentDispatcher;
+    internal long Schedule(
+        object cacheKey,
+        Func<BitmapSource?> sourceProvider,
+        ScopesComputeOptions options,
+        Action<ScopesComputationResult> onReady,
+        Action<Exception>? onError = null,
+        Dispatcher? callbackDispatcher = null)
+    {
+        ArgumentNullException.ThrowIfNull(cacheKey);
+        ArgumentNullException.ThrowIfNull(sourceProvider);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(onReady);
+
+        var dispatcher = callbackDispatcher ?? Dispatcher.CurrentDispatcher;
         long nextGen;
         var shouldLaunch = false;
         lock (sync)
         {
             generation++;
             nextGen = generation;
-            pendingJob = new Job(nextGen, cacheEpoch, sourceImage, options, dispatcher, onReady, onError);
+            pendingJob = new Job(nextGen, cacheEpoch, cacheKey, sourceProvider, options, dispatcher, onReady, onError);
             if (!isRunning)
             {
                 isRunning = true;
@@ -152,7 +171,7 @@ internal sealed class ScopesCoordinator
 
             try
             {
-                var buffer = GetOrExtractBuffer(job.SourceImage, job.CacheEpoch);
+                var buffer = GetOrExtractBuffer(job.CacheKey, job.SourceProvider, job.CacheEpoch);
                 if (buffer == null || IsStale(job.Generation, job.CacheEpoch))
                 {
                     continue;
@@ -202,7 +221,7 @@ internal sealed class ScopesCoordinator
         }
     }
 
-    private CachedPixelBuffer? GetOrExtractBuffer(BitmapSource sourceImage, long expectedEpoch)
+    private CachedPixelBuffer? GetOrExtractBuffer(object cacheKey, Func<BitmapSource?> sourceProvider, long expectedEpoch)
     {
         lock (sync)
         {
@@ -212,7 +231,7 @@ internal sealed class ScopesCoordinator
             }
             for (var i = 0; i < cachedBuffers.Count; i++)
             {
-                if (ReferenceEquals(cachedBuffers[i].ImageKey, sourceImage))
+                if (ReferenceEquals(cachedBuffers[i].CacheKey, cacheKey))
                 {
                     var hit = cachedBuffers[i];
                     if (i != cachedBuffers.Count - 1)
@@ -225,12 +244,21 @@ internal sealed class ScopesCoordinator
             }
         }
 
+        var sourceImage = sourceProvider();
+        if (sourceImage == null)
+        {
+            return null;
+        }
+        if (!sourceImage.IsFrozen && sourceImage.CanFreeze)
+        {
+            sourceImage.Freeze();
+        }
         var (bgra8, width, height, stride) = RenderEngine.ExtractBGRA8Preview(sourceImage);
         if (width <= 0 || height <= 0 || bgra8.Length == 0)
         {
             return null;
         }
-        var extracted = new CachedPixelBuffer(sourceImage, bgra8, width, height, stride);
+        var extracted = new CachedPixelBuffer(cacheKey, bgra8, width, height, stride);
 
         lock (sync)
         {
@@ -240,7 +268,7 @@ internal sealed class ScopesCoordinator
             }
             for (var i = 0; i < cachedBuffers.Count; i++)
             {
-                if (ReferenceEquals(cachedBuffers[i].ImageKey, sourceImage))
+                if (ReferenceEquals(cachedBuffers[i].CacheKey, cacheKey))
                 {
                     return cachedBuffers[i];
                 }

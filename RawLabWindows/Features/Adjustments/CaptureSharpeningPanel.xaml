@@ -1,0 +1,64 @@
+<UserControl x:Class="RawLab.Windows.CaptureSharpeningPanel"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:RawLab.Windows"
+ MaxWidth="720"
+ AutomationProperties.AutomationId="captureSharpening.card">
+ <UserControl.Resources>
+  <BooleanToVisibilityConverter x:Key="CaptureSharpeningBoolToVis"/>
+ </UserControl.Resources>
+ <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="6" Padding="8,7,8,8">
+  <StackPanel>
+   <DockPanel LastChildFill="True">
+    <Button x:Name="ResetButton" DockPanel.Dock="Right" Click="ResetClicked" Style="{StaticResource ToolButton}" Padding="5,2" Margin="4,0,0,0" ToolTip="{DynamicResource '重置捕获锐化'}" AutomationProperties.Name="{DynamicResource '重置捕获锐化'}" AutomationProperties.AutomationId="captureSharpening.reset">
+     <local:EditorIcon Kind="Reset" Width="14" Height="14"/>
+    </Button>
+    <Border x:Name="StageBadge" DockPanel.Dock="Right" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center" AutomationProperties.AutomationId="captureSharpening.badge">
+     <TextBlock Text="{DynamicResource 'RAW 前端'}" FontSize="{DynamicResource EditorCaptionSize}" Foreground="{DynamicResource Muted}"/>
+    </Border>
+    <CheckBox x:Name="EnabledBox" VerticalAlignment="Center" Checked="EnabledChanged" Unchecked="EnabledChanged" AutomationProperties.Name="{DynamicResource '捕获锐化'}" AutomationProperties.AutomationId="captureSharpening.enabled">
+     <TextBlock Text="{DynamicResource '捕获锐化'}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    </CheckBox>
+   </DockPanel>
+   <TextBlock x:Name="SubtitleText" Text="{DynamicResource '在去马赛克后恢复镜头与传感器损失的光学细节。'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+
+   <Border x:Name="SwitchToV4Banner" Visibility="Collapsed" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="4" Padding="7,6" Margin="0,7,0,0" AutomationProperties.AutomationId="captureSharpening.v4Banner">
+    <StackPanel>
+     <TextBlock Text="{DynamicResource '捕获锐化需要处理 v4 显影管线。'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap"/>
+     <Button x:Name="SwitchToV4Button" Content="{DynamicResource '切换到处理 v4'}" Click="SwitchToV4Clicked" Style="{StaticResource QuietButton}" Padding="8,3" Margin="0,6,0,0" HorizontalAlignment="Left" AutomationProperties.Name="{DynamicResource '切换到处理 v4'}" AutomationProperties.AutomationId="captureSharpening.switchToV4"/>
+    </StackPanel>
+   </Border>
+
+   <Border x:Name="AiDenoiseBanner" Visibility="Collapsed" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="4" Padding="7,6" Margin="0,7,0,0" AutomationProperties.AutomationId="captureSharpening.aiBanner">
+    <TextBlock Text="{DynamicResource 'AI 降噪开启时捕获锐化不生效，当前参数已保留。'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap"/>
+   </Border>
+
+   <Border x:Name="ZoomHintBanner" Visibility="Collapsed" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="4" Padding="7,5" Margin="0,7,0,0" AutomationProperties.AutomationId="captureSharpening.zoomBanner">
+    <DockPanel>
+     <Button x:Name="Zoom100Button" DockPanel.Dock="Right" Content="{DynamicResource '放大至 1:1'}" Click="Zoom100Clicked" Style="{StaticResource QuietButton}" Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource '放大至 1:1'}" AutomationProperties.AutomationId="captureSharpening.zoom100"/>
+     <TextBlock Text="{DynamicResource '建议放大至 1:1（100%）观察微反差与噪点保护效果。'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </DockPanel>
+   </Border>
+
+   <StackPanel x:Name="ControlsPanel" Margin="0,6,0,0">
+    <CheckBox x:Name="RadiusAutoCheck" Content="{DynamicResource '自动半径'}" Checked="RadiusAutoChanged" Unchecked="RadiusAutoChanged" Margin="0,2,0,2" AutomationProperties.Name="{DynamicResource '自动半径'}" AutomationProperties.AutomationId="captureSharpening.radiusAuto"/>
+    <local:ParameterRow x:Name="RadiusRow" AutomationProperties.AutomationId="captureSharpening.radius"/>
+    <TextBlock x:Name="AutoEstimateCaption" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap" Margin="0,1,0,6" Visibility="Collapsed" AutomationProperties.AutomationId="captureSharpening.autoCaption"/>
+
+    <CheckBox x:Name="ThresholdAutoCheck" Content="{DynamicResource '自动噪点保护'}" Checked="ThresholdAutoChanged" Unchecked="ThresholdAutoChanged" Margin="0,2,0,2" AutomationProperties.Name="{DynamicResource '自动噪点保护'}" AutomationProperties.AutomationId="captureSharpening.thresholdAuto"/>
+    <local:ParameterRow x:Name="ThresholdRow" AutomationProperties.AutomationId="captureSharpening.threshold"/>
+
+    <Button x:Name="MaskPreviewButton" Content="{DynamicResource '锐化蒙版预览'}" Click="MaskPreviewClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" Margin="0,4,0,2" AutomationProperties.Name="{DynamicResource '锐化蒙版预览'}" AutomationProperties.AutomationId="captureSharpening.maskPreview"/>
+    <TextBlock x:Name="MaskLegendText" Text="{DynamicResource '白色：锐化区域 · 黑色：噪点保护 · 红色：高光裁剪保护'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,2,0,4"/>
+
+    <Expander x:Name="FineExpander" Header="{DynamicResource '精细调整'}" IsExpanded="False" Margin="0,4,0,0" AutomationProperties.AutomationId="captureSharpening.fineAdjustments">
+     <StackPanel Visibility="{Binding IsExpanded, ElementName=FineExpander, Converter={StaticResource CaptureSharpeningBoolToVis}}" Margin="0,4,0,0">
+      <local:ParameterRow x:Name="IterationsRow" AutomationProperties.AutomationId="captureSharpening.iterations"/>
+      <CheckBox x:Name="AntiRingingCheck" Content="{DynamicResource '抗振铃保护'}" Checked="AntiRingingChanged" Unchecked="AntiRingingChanged" Margin="0,4,0,4" AutomationProperties.Name="{DynamicResource '抗振铃保护'}" AutomationProperties.AutomationId="captureSharpening.antiRinging"/>
+      <local:ParameterRow x:Name="CornerBoostRow" AutomationProperties.AutomationId="captureSharpening.cornerBoost"/>
+     </StackPanel>
+    </Expander>
+   </StackPanel>
+  </StackPanel>
+ </Border>
+</UserControl>

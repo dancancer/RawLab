@@ -429,6 +429,7 @@ public partial class MainWindow
         if (!SaveEdits()) return false;
         var nextPath = ordered[nextIndex];
         var thumb = workspaceController.BrowsedFolder?.Photos.FirstOrDefault(p => StringComparer.OrdinalIgnoreCase.Equals(p.Path, nextPath))?.Thumbnail;
+        previewController.UpdateBrowsingFolderOrder(ordered);
         OpenFile(nextPath, thumb);
         return true;
     }
@@ -851,6 +852,7 @@ public partial class MainWindow
         CancelParameterInputs();
         CancelViewingInput();
         ClearSharpenMaskPreview();
+        ClearCaptureSharpeningMaskPreview();
         if (!ResolveTransformDraft() || !SaveEdits()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
         documentController.Closing = true;

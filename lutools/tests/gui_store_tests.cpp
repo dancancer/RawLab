@@ -1,4 +1,5 @@
 #include "sony2fuji/gui_store.h"
+#include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 #include "nlohmann/json.hpp"
 
@@ -1262,6 +1263,60 @@ void testProcessingV4AndRawDetailSync() {
     r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
 
+    // Capture Sharpening v2 (macOS & Windows GUI store round-trip, validation, merge, downgrade)
+    const Json customCs = {
+        {"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15},
+        {"threshold_mode", "manual"}, {"threshold", 32.0},
+        {"iterations", 5}, {"anti_ringing", false}, {"corner_boost", 0.25},
+    };
+    r = sync({{"processing_version", 3}, {"capture_sharpening", customCs}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"capture_sharpening", customCs}}, true);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}, {"capture_sharpening", customCs}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"capture_sharpening", {{"radius", 9.0}}}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    r = sync({{"processing_version", 4}, {"capture_sharpening", customCs}});
+    assert(r.ok);
+    st = settings();
+    assert(!st.contains("rawDetail") && st.contains("captureSharpening"));
+    assert(st.at("captureSharpening").at("radiusMode") == "manual");
+    assert(st.at("captureSharpening").at("iterations") == 5);
+    assert(st.at("captureSharpening").at("antiRinging") == false);
+
+    r = sync({{"exposure", 0.4}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    assert(settings().at("captureSharpening").at("radiusMode") == "manual");
+
+    r = sync({{"raw_detail", "off"}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    assert(settings().at("captureSharpening").at("enabled") == false);
+    assert(settings().at("captureSharpening").at("radiusMode") == "manual");
+
+    r = sync({{"capture_sharpening", nullptr}});
+    assert(r.ok && !settings().contains("captureSharpening") && !settings().contains("rawDetail"));
+
+    r = sync({{"capture_sharpening", {{"enabled", false}}}});
+    assert(r.ok && !settings().contains("captureSharpening") && settings().at("rawDetail") == false);
+
+    r = sync({{"capture_sharpening", customCs}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    r = sync({{"processing_version", 3}});
+    assert(r.ok && !settings().contains("captureSharpening") && !settings().contains("rawDetail"));
+
+    r = winSync({{"processing_version", 4}, {"capture_sharpening", customCs}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(!wst.contains("RawDetail") && wst.contains("CaptureSharpening"));
+    assert(wst.at("CaptureSharpening").at("RadiusMode") == "manual");
+    assert(wst.at("CaptureSharpening").at("Iterations") == 5);
+    r = winSync({{"exposure", 0.25}});
+    assert(r.ok && winSettings().contains("CaptureSharpening"));
+    r = winSync({{"processing_version", 3}});
+    assert(r.ok && !winSettings().contains("CaptureSharpening") && !winSettings().contains("RawDetail"));
+
     {
         const auto macStaleDir = guard.dir / "mac-stale-v3";
         const auto winStaleDir = guard.dir / "win-stale-v3";
@@ -1611,6 +1666,161 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
     assert(!rBad.ok && rBad.status == GuiStoreStatus::InvalidArgument);
 }
 
+void testLinuxDesktopPresetAndPhotoEditSync() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    assert(currentHostPlatform() == GuiStorePlatform::Linux);
+#endif
+    TempDirGuard guard("rawlab-gui-store-linux");
+    const auto dataDir = guard.dir / "data";
+    const auto photo = guard.dir / "IMG_LINUX_0001.ARW";
+    const auto sibling = guard.dir / "IMG_LINUX_0002.ARW";
+    writeRaw(photo, "LINUXRAWDATA");
+    writeRaw(sibling, "SIBLINGDATA");
+
+    GuiStoreOptions linuxOpts;
+    linuxOpts.targetPlatform = GuiStorePlatform::Linux;
+#if defined(_WIN32)
+    linuxOpts.readIdentity = [](const std::string& path, GuiStorePlatform platform) {
+        assert(platform == GuiStorePlatform::Linux);
+        GuiStoreFileIdentity id;
+        id.path = path;
+        id.size = 12;
+        id.macModified = 750000123.5;
+        id.macFileNumber = 777001;
+        return id;
+    };
+#endif
+
+    const Json presetReq = {
+        {"data_dir", pathToUtf8(dataDir)},
+        {"name", "Linux Portra"},
+        {"is_raw", true},
+        {"processing_version", 3},
+        {"values", {
+            {"light.exposure", 0.4},
+            {"looks.reference", {{"kind", "builtin"}, {"id", "classic_chrome"}}},
+            {"looks.strength", 0.75},
+        }},
+    };
+    const auto presetRes = savePresetFromRequestJson(presetReq.dump(), linuxOpts);
+    assert(presetRes.ok);
+    const Json presetOut = Json::parse(presetRes.resultJson);
+    assert(presetOut.at("action") == "created");
+    assert(std::filesystem::is_regular_file(dataDir / "Presets" / "presets.json"));
+    assert(std::filesystem::is_regular_file(dataDir / "Presets" / "presets.db"));
+
+    const std::string photoPathStr = pathToUtf8(photo);
+    const std::string siblingPathStr = pathToUtf8(sibling);
+
+    const Json createEditReq = {
+        {"data_dir", pathToUtf8(dataDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"film_id", "builtin:classic_chrome"},
+        {"adjustments", {{"exposure", 0.55}, {"processing_version", 2}}},
+    };
+    const auto sync1 = syncPhotoEditFromRequestJson(createEditReq.dump(), linuxOpts);
+    assert(sync1.ok);
+    const Json j1 = Json::parse(sync1.resultJson);
+    assert(j1.at("action") == "created");
+    assert(j1.at("filmID") == "builtin:classic_chrome");
+    assert(j1.at("source_kind") == "agent_mcp");
+    assert(j1.at("auto_snapshot_id").is_string() && !j1.at("auto_snapshot_id").get<std::string>().empty());
+
+    const auto editsJsonPath = dataDir / "Edits" / "edits.json";
+    assert(std::filesystem::is_regular_file(editsJsonPath));
+    assert(std::filesystem::is_regular_file(dataDir / "Edits" / "edits.db"));
+    assert(std::filesystem::is_regular_file(dataDir / "Edits" / ".edits.notify"));
+
+    const std::string photoKey = j1.at("photo_path").get<std::string>();
+    Json doc1 = Json::parse(readRaw(editsJsonPath));
+    assert(doc1.contains("records"));
+    assert(doc1.at("records").contains(photoKey));
+    assert(doc1.at("records").at(photoKey).at("identity").at("size") == 12);
+    assert(doc1.at("records").at(photoKey).at("identity").at("fileNumber").get<uint64_t>() > 0);
+    assert(doc1.at("records").at(photoKey).at("state").at("settings").at("exposure") == 0.55);
+
+    const std::string siblingSlice =
+        std::string(R"({"identity":{"fileNumber":42,"modified":1,"path":)") +
+        Json(siblingPathStr).dump() + R"(,"size":11},"state":{"filmID":"builtin:velvia","settings":{"exposure":0.2}}})";
+    doc1["records"][photoKey]["state"]["settings"]["customLinuxUntouched"] = "preserve-me";
+    const std::string seededRaw =
+        "{\"records\":{" +
+        Json(photoKey).dump() + ":" + doc1.at("records").at(photoKey).dump() + "," +
+        Json(siblingPathStr).dump() + ":" + siblingSlice +
+        "},\"version\":1}";
+    writeRaw(editsJsonPath, seededRaw);
+
+    const Json updateEditReq = {
+        {"data_dir", pathToUtf8(dataDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 1.05}, {"processing_version", 3}}},
+    };
+    const auto sync2 = syncPhotoEditFromRequestJson(updateEditReq.dump(), linuxOpts);
+    assert(sync2.ok);
+    const Json j2 = Json::parse(sync2.resultJson);
+    assert(j2.at("action") == "updated");
+
+    const std::string afterRaw = readRaw(editsJsonPath);
+    assert(afterRaw.find(siblingSlice) != std::string::npos);
+    const Json doc2 = Json::parse(afterRaw);
+    const Json& st2 = doc2.at("records").at(photoKey).at("state").at("settings");
+    assert(st2.at("exposure") == 1.05);
+    assert(st2.at("customLinuxUntouched") == "preserve-me");
+}
+
+void testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore() {
+    TempDirGuard guard("rawlab-gui-store-v27-cs");
+    const auto dataDir = guard.dir / "data";
+    std::filesystem::create_directories(dataDir);
+    const std::string photoPath = "C:\\Photos\\V27_Auto.ARW";
+    const Json winPayload = {
+        {"Look", "builtin:provia"},
+        {"Settings", {
+            {"SchemaVersion", 27},
+            {"Processing", {{"version", 4}}},
+            {"CaptureSharpening", {
+                {"enabled", true},
+                {"radius_mode", "auto"},
+                {"radius", 0.80},
+                {"threshold_mode", "auto"},
+                {"threshold", 50.0},
+                {"iterations", 5},
+                {"anti_ringing", true},
+                {"corner_boost", 0.15},
+            }},
+        }},
+    };
+    auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(
+        dataDir, sony2fuji::store::StorePlatform::Windows);
+    const Json winEditRecord = {
+        {"Identity", {{"Path", photoPath}, {"Size", 1024}, {"ModifiedTicks", 638500000000000000LL}}},
+        {"Look", "builtin:provia"},
+        {"Settings", winPayload.at("Settings")},
+    };
+    db->upsertEdit(photoPath, winEditRecord.dump());
+
+    const Json createReq = {
+        {"photo_key", photoPath},
+        {"rendition", "sdr"},
+        {"name", "Auto CS v27"},
+        {"schema_version", 27},
+        {"payload", winPayload},
+    };
+    const std::string createdJson = db->createEditSnapshotJson(createReq.dump());
+    const Json created = Json::parse(createdJson);
+    assert(created.at("schema_version") == 27);
+    assert(created.at("payload").at("settings").at("captureSharpening").at("radiusMode") == "auto");
+    assert(created.at("payload").at("settings").at("captureSharpening").at("iterations") == 5);
+
+    const std::string listJson = db->listEditSnapshotsJson(photoPath, "sdr");
+    const Json listed = Json::parse(listJson);
+    assert(listed.at("snapshots").size() == 1);
+    assert(listed.at("snapshots").at(0).at("schema_version") == 27);
+    assert(!listed.contains("unusable") || listed.at("unusable").empty());
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1625,6 +1835,8 @@ int main() {
     testProcessingV4AndRawDetailSync();
     testWp4InputProfileV4Hygiene();
     testAgentProvenanceAndPreApplyAutoSnapshot();
+    testLinuxDesktopPresetAndPhotoEditSync();
+    testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

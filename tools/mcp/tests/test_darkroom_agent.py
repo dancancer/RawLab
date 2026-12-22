@@ -676,6 +676,40 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("POSITIVE +deg rotates CLOCKWISE", prompt)
         self.assertIn("geometry.crop.{x,y,width,height}", prompt)
 
+    def test_ui_spec_for_platform_fallback_and_empty_dict_handling(self) -> None:
+        from rawlab_mcp.darkroom_agent import _ui_bounds, _ui_spec_for_platform
+
+        mac_only_desc = {
+            "protocol": {"min": -5.0, "max": 5.0},
+            "ui": {"macos": {"exposed": True, "min": -2.0, "max": 2.0, "default": 0.5}},
+        }
+        self.assertEqual(_ui_spec_for_platform(mac_only_desc, platform="windows"), {})
+        self.assertEqual(_ui_bounds(mac_only_desc, platform="windows"), (-5.0, 5.0))
+        self.assertEqual(_ui_spec_for_platform(mac_only_desc, platform="linux"), mac_only_desc["ui"]["macos"])
+        self.assertEqual(_ui_bounds(mac_only_desc, platform="linux"), (-2.0, 2.0))
+
+        explicit_empty_desc = {
+            "protocol": {"min": -5.0, "max": 5.0},
+            "ui": {
+                "macos": {"exposed": True, "min": -2.0, "max": 2.0},
+                "windows": {},
+                "linux": {},
+            },
+        }
+        self.assertEqual(_ui_spec_for_platform(explicit_empty_desc, platform="windows"), {})
+        self.assertEqual(_ui_spec_for_platform(explicit_empty_desc, platform="linux"), {})
+        self.assertEqual(_ui_bounds(explicit_empty_desc, platform="linux"), (-5.0, 5.0))
+
+        linux_hidden_desc = {
+            "protocol": {"min": 0.0, "max": 100.0},
+            "ui": {
+                "macos": {"exposed": True, "min": 0.0, "max": 50.0},
+                "linux": {"exposed": False, "min": 0.0, "max": 25.0},
+            },
+        }
+        self.assertFalse(_ui_spec_for_platform(linux_hidden_desc, platform="linux")["exposed"])
+        self.assertEqual(_ui_bounds(linux_hidden_desc, platform="linux"), (0.0, 25.0))
+
 
 if __name__ == "__main__":
     unittest.main()

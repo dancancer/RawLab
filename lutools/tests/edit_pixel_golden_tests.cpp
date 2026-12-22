@@ -390,9 +390,9 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
             continue;
         }
         if (!hasBackend(entry.at("backends"), "cpu")) continue;
-        ++executedCases;
 
         const auto recipe = parseAndResolveRecipe(entry, fixtureDir);
+        ++executedCases;
         const std::string lensDb = entry.contains("lens_database")
             ? (fixtureDir / std::filesystem::u8path(entry.at("lens_database").get<std::string>())).lexically_normal().u8string()
             : std::string();

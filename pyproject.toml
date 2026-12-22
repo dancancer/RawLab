@@ -10,6 +10,7 @@ testpaths = [
     "lutools/tests",
     "RawLabAndroid/tests",
     "RawLabMac/tests",
+    "RawLabLinux/tests",
     "RawLabWindows/tests",
 ]
 python_files = ["test_*.py", "*_test.py"]

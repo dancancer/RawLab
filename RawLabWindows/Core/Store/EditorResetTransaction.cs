@@ -2,7 +2,7 @@ namespace RawLab.Windows;
 
 public sealed record EditorTransformContext(TransformTool Tool, GeometrySettings Geometry, LensSettings Lens);
 public sealed record EditorResetContext(string? Lut, long TransformGeneration, EditorTransformContext? Draft = null,
-    bool InvalidGeometryInput = false);
+    bool InvalidGeometryInput = false, CaptureSharpeningSettings? BaselineCaptureSharpening = null);
 
 public sealed class EditorEditSource
 {
@@ -57,7 +57,7 @@ public sealed class EditorResetTransaction
         if(geometry && context.Draft==null)
             return new(source,context,new(EditorResetStatus.Blocked,Reason:"Geometry reset requires an active draft."),scope);
         var projected=context.Draft is {} draft ? committed with{Settings=committed.Settings.Copy() with{Geometry=draft.Geometry,Lens=draft.Lens}} : committed;
-        return new(source,context,EditorAdjustmentRules.PrepareReset(scope,projected),scope);
+        return new(source,context,EditorAdjustmentRules.PrepareReset(scope,projected,baselineCaptureSharpening:context.BaselineCaptureSharpening),scope);
     }
 
     public bool Matches(string file, long openRevision, long editRevision, SavedEdit current, EditorResetContext context) =>

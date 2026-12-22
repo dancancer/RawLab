@@ -101,7 +101,7 @@ struct EditorView: View {
                     }
                 }
                 Divider()
-                statusBar
+                ObservationBoundary { statusBar }
             }
             .onChange(of: width, initial: true) { old, new in
                 workspaceLayout.windowResized(from: old, to: new)
@@ -151,7 +151,7 @@ struct EditorView: View {
                 canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
                 .disabled(model.exporting || model.isAgentTakeoverLocked)
         } else {
-            photoPane
+            ObservationBoundary { photoPane }
         }
     }
 
@@ -216,7 +216,7 @@ struct EditorView: View {
         }
         .onChange(of: model.busy) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
-        .onChange(of: model.settings.geometrySettings) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
+        .onChange(of: model.committedGeometry) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
         .task(id: model.sourceRevision) {
             await loadPhotoInformation()
         }
@@ -236,6 +236,11 @@ struct EditorView: View {
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
         }
+        .modifier(CaptureSharpeningEditorObserver(
+            model: model,
+            actualPixelZoomRatio: viewport.pixelMode ? viewport.magnification : (actualToFitRatio.isFinite && actualToFitRatio > 0 ? viewport.magnification / actualToFitRatio : 0),
+            showsProcessingSettings: $showsProcessingSettings, workspaceLayout: $workspaceLayout, zoomToActualPixels: { actualPixels() }
+        ))
         .toolbar {
             if #available(macOS 26.0, *) {
                 editorToolbar.sharedBackgroundVisibility(.hidden)
@@ -266,7 +271,7 @@ struct EditorView: View {
         }
         .background(MacViewingKeyboard(
             canHold: canHoldBefore,
-            canSpacePan: showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
+            canSpacePan: showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram && !showsSnapshots,
             onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onSpaceHoldChanged: { held, cancelled in
                 if held {
@@ -277,14 +282,14 @@ struct EditorView: View {
                     let didDrag = spaceDidDrag
                     spacePanHeld = false
                     spaceDidDrag = false
-                    if !cancelled && !didDrag && showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
+                    if !cancelled && !didDrag && showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil {
                         toggleActualPixels(at: model.inspection.liveOutputPoint)
                     }
                 }
             },
             onInformation: { if showsPhotoWorkspace { infoMode = infoMode.next } },
             onToggleGray50: {
-                if showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
+                if showsPhotoWorkspace && model.hasResult && model.geometryDraft == nil {
                     model.inspection.toggleNeutralGray50()
                 }
             },
@@ -297,7 +302,7 @@ struct EditorView: View {
                       !showsProcessingSettings,
                       !showsHistogram,
                       !showsSnapshots,
-                      model.result != nil,
+                      model.hasResult,
                       model.geometryDraft == nil,
                       showsPhotoWorkspace else { return false }
                 zoom(1.25)
@@ -361,7 +366,7 @@ struct EditorView: View {
         presentedEditor
         .onAppear(perform: openCommandLineSample)
         .alert(L10n.text("操作失败"), isPresented: Binding(
-            get: { model.result != nil && model.error != nil && model.lookImportReport == nil },
+            get: { model.hasResult && model.error != nil && model.lookImportReport == nil },
             set: { if !$0 { model.error = nil } }
         )) { Button(L10n.text("关闭"), role: .cancel) { model.error = nil } }
         message: { Text(model.error ?? "") }
@@ -429,7 +434,7 @@ struct EditorView: View {
                 .accessibilityLabel(L10n.text("暗房助手"))
                 .accessibilityIdentifier("agent.assistant.toggle")
                 .disabled(model.file == nil || model.geometryDraft != nil || model.isExternalTakeoverActive)
-                resetMenu
+                ObservationBoundary { resetMenu }
                     .disabled(model.isAgentTakeoverLocked)
                 Button(action: toggleInspector) { Image(systemName: "sidebar.right") }
                     .buttonStyle(.borderless).help(L10n.text("收起调整栏"))
@@ -445,7 +450,7 @@ struct EditorView: View {
                     VStack(spacing: 0) {
                         ScrollView(.vertical, showsIndicators: true) {
                             VStack(spacing: 0) {
-                                histogram
+                                ObservationBoundary { histogram }
                                 Divider()
                                 WorkspaceScopesSection(model: model)
                                 Divider()
@@ -468,7 +473,7 @@ struct EditorView: View {
                     }
                 }
             } else {
-                histogram
+                ObservationBoundary { histogram }
                 if model.geometryDraft == nil {
                     Divider()
                     WorkspaceScopesSection(model: model)
@@ -482,25 +487,27 @@ struct EditorView: View {
             }
             if model.geometryDraft == nil {
                 Divider()
-                HStack(spacing: 8) {
-                    Button(action: model.revealLooksGroup) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.text("当前外观")).foregroundStyle(.secondary)
-                            Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
-                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
-                        .help(activeLookName)
-                        .accessibilityIdentifier("inspector.activeLook")
-                    Button { showsProcessingSettings.toggle() } label: {
-                        Label(L10n.text("照片处理设置"), systemImage: "slider.horizontal.3")
-                            .labelStyle(.iconOnly)
-                    }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
-                        .accessibilityIdentifier("processing.settings")
-                        .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
-                        .popover(isPresented: $showsProcessingSettings) { processingSettings }
-                }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
+                ObservationBoundary {
+                    HStack(spacing: 8) {
+                        Button(action: model.revealLooksGroup) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.text("当前外观")).foregroundStyle(.secondary)
+                                Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                            }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .help(activeLookName)
+                            .accessibilityIdentifier("inspector.activeLook")
+                        Button { showsProcessingSettings.toggle() } label: {
+                            Label(L10n.text("照片处理设置"), systemImage: "slider.horizontal.3")
+                                .labelStyle(.iconOnly)
+                        }.help(L10n.text("照片处理设置")).accessibilityLabel(L10n.text("照片处理设置"))
+                            .accessibilityIdentifier("processing.settings")
+                            .disabled(model.exporting || model.importing || model.isAgentTakeoverLocked)
+                            .popover(isPresented: $showsProcessingSettings) { processingSettings }
+                    }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 7)
+                }
             }
         }.background(Color(nsColor: .windowBackgroundColor))
             .accessibilityElement(children: .contain)
@@ -558,14 +565,7 @@ struct EditorView: View {
             Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
         }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
             .disabled(model.geometryDraft != nil)
-        if model.showsRawDetailToggle {
-            Toggle(L10n.text("RAW 细节优化"), isOn: Binding(get: { model.settings.rawDetail }, set: model.setRawDetail))
-                .disabled(!model.canToggleRawDetail)
-                .accessibilityIdentifier("processing.rawDetail")
-            Text(L10n.text(model.settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("processing.rawDetail.caption")
-        }
+        if model.showsCaptureSharpeningControls { CaptureSharpeningProcessingStatusRow(model: model) }
     }
 
     private var cameraInputProfileSelectionLabel: String {
@@ -762,17 +762,17 @@ struct EditorView: View {
             canToggleLibrary: workspaceLayout.mode != .preview,
             showInspector: showInspector,
             canToggleInspector: model.file != nil && workspaceLayout.mode == .editing,
-            canOpenHistogram: model.result != nil && showsPhotoWorkspace,
-            canZoom: model.result != nil && model.geometryDraft == nil && showsPhotoWorkspace,
+            canOpenHistogram: model.hasResult && showsPhotoWorkspace,
+            canZoom: model.hasResult && model.geometryDraft == nil && showsPhotoWorkspace,
             margins: viewing.margins,
-            canCompare: model.result != nil && model.canComparePreview && showsPhotoWorkspace,
+            canCompare: model.hasResult && model.canComparePreview && showsPhotoWorkspace,
             compareEnabled: viewing.enabled,
             compareMode: viewing.preferredMode,
-            canToggleClipping: model.result != nil && model.geometryDraft == nil && showsPhotoWorkspace,
+            canToggleClipping: model.hasResult && model.geometryDraft == nil && showsPhotoWorkspace,
             clipping: clipping,
             canShowInfo: model.file != nil && showsPhotoWorkspace,
             infoActive: infoMode != .hidden,
-            canInspect: model.result != nil && model.geometryDraft == nil && showsPhotoWorkspace
+            canInspect: model.hasResult && model.geometryDraft == nil && showsPhotoWorkspace
         )
     }
 
@@ -833,17 +833,6 @@ struct EditorView: View {
             model.cancelAdjustmentInteraction()
         }
         model.saveEdits()
-    }
-
-    private func loadPhotoInformation() async {
-        photoInformation = nil
-        guard let file = model.file else { return }
-        let info: PhotoInformation? = await Task.detached(priority: .utility) {
-            PhotoInformation.read(file)
-        }.value
-        if !Task.isCancelled && model.file == file {
-            photoInformation = info
-        }
     }
 
     private func geometryEditingChanged(_ editing: Bool) {

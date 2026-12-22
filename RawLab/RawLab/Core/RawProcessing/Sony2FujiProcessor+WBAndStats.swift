@@ -59,7 +59,7 @@ extension Sony2FujiProcessor {
             return try withRawSession(reuse: false) { session in
                 try hdrSources.autoExposure(url, settings: hdr, proRAWDecodeVersion: settings.proRAWDecodeVersion,
                     session: session, lensDatabase: lensDatabaseURL, processing: settings.processing.core,
-                    rawDetail: settings.rawDetail)
+                    rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening)
             }
         }
         let inputType: sony2fuji_input_type

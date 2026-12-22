@@ -3,6 +3,17 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.18.2]
+
+### Added
+
+- **Capture Sharpening v2 (`#1056`)**: Replaced legacy fixed Bayer `raw_detail` deconvolution with configurable **Capture Sharpening v2** (`mode`, `radius`, `iterations`, `contrast_threshold`, `corner_boost`, `auto_corner_boost`, `mask_preview`) across `lutools` (Highway SIMD + Metal/D3D11/GLES 3.1 compute), `edit-json-v27`, `RFB1` TLV, C ABI, `sony2fuji` CLI, `rawlab_mcp`, and all four clients with per-device Settings defaults, 6-language localization, sensor clip-mask protection, and post-demosaic cache decoupling (`PostDemosaicCaptureCache`).
+- **10-Bit SDR HIF/HEIF Decoding (`#1057`)**: Added native 10-bit SDR HIF/HEIF decoding with explicit rejection of HDR PQ/HLG `nclx` and ICC `cicp` profiles on the SDR path.
+
+### Changed
+
+- **Parameter Responsiveness, Faster RAW Open & Warm Adjacent Prefetch (`#1057`)**: Added two-stage progressive cold RAW open with neutral-reference deduplication, cooperative cancellation preserving warm `rawProcessor` / post-demosaic caches, Bayer fast-AHD viewport drag acceleration isolated from exact/final caches, and warm adjacent-photo standby LRU session prefetching on macOS and Windows with thread-safe DXGI surface pooling/readback leases and memory-pressure reclamation.
+
 ## [0.18.1]
 
 ### Fixed

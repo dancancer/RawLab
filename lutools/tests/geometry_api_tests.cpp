@@ -426,7 +426,7 @@ void geometrySizeTests() {
     render(session.value, request, "size recovery after invalid request");
     geometrySize(session.value, dimensions.first, dimensions.second, "successful render restores dimensions");
     setGpu(session.value, SONY2FUJI_GPU_FORCE);
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     if (rawlabtest::nativeGpuAvailable()) {
         render(session.value, request, "native active geometry Force succeeds");
         geometrySize(session.value, dimensions.first, dimensions.second, "native Force render preserves dimensions");
@@ -445,10 +445,6 @@ void geometrySizeTests() {
             SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected when native GPU unavailable");
         geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
     }
-#elif defined(SONY2FUJI_ENABLE_GLES)
-    checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
-        SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected after successful render");
-    geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
 #else
     checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
         SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected after successful render");

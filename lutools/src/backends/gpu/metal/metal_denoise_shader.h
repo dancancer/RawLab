@@ -187,4 +187,191 @@ kernel void guideReconstruct(constant GuidedParams& p [[buffer(0)]], device cons
     output[i] = packed_float2(a[0] * g.x + a[1] * g.y + a[2] * g.z + a[3],
                               a[4] * g.x + a[5] * g.y + a[6] * g.z + a[7]);
 }
+
+struct CaptureSharpenParams {
+    uint width, rows, outOffset, outRows;
+    uint firstRow, radius, mode, startRow;
+    float sigma, lumaW0, lumaW1, lumaW2;
+    float noiseA, noiseB, detailNoiseResponse, maskLow;
+    float maskHigh, rangeTolerance, cx, cy;
+    float invRmax, pad1;
+    float weights[16];
+};
+
+inline float csSmoothstep(float edge0, float edge1, float x) {
+    const float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline float csRadialWeight(constant CaptureSharpenParams& p, int x, int bandY) {
+    const float dx = float(x) - p.cx;
+    const float dy = float(bandY + int(p.firstRow)) - p.cy;
+    const float normR = sqrt(dx * dx + dy * dy) * p.invRmax;
+    return csSmoothstep(0.25f, 1.0f, normR);
+}
+
+kernel void csLoadLuma(constant CaptureSharpenParams& p [[buffer(0)]],
+                       device const ushort4* rgb [[buffer(1)]],
+                       device float* luma [[buffer(2)]],
+                       uint i [[thread_position_in_grid]]) {
+    const uint activeRows = p.rows - p.startRow;
+    if (i >= p.width * activeRows) return;
+    const uint idx = p.startRow * p.width + i;
+    const ushort4 px = rgb[idx];
+    luma[idx] = max(0.0f, p.lumaW0 * float(px.x) + p.lumaW1 * float(px.y) + p.lumaW2 * float(px.z));
+}
+
+kernel void csBlurH(constant CaptureSharpenParams& p [[buffer(0)]],
+                    device const float* src [[buffer(1)]],
+                    device float* dst [[buffer(2)]],
+                    uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    const int x = int(i % p.width);
+    const int lastX = int(p.width) - 1;
+    const uint rowBase = (i / p.width) * p.width;
+    const int rad = int(p.radius);
+    float acc = src[rowBase + uint(x)] * p.weights[0];
+    for (int d = 1; d <= rad; ++d) {
+        acc += (src[rowBase + uint(max(x - d, 0))] + src[rowBase + uint(min(x + d, lastX))]) * p.weights[d];
+    }
+    dst[i] = acc;
+}
+
+kernel void csBlurV(constant CaptureSharpenParams& p [[buffer(0)]],
+                    device const float* src [[buffer(1)]],
+                    device const float* aux [[buffer(2)]],
+                    device float* dst [[buffer(3)]],
+                    uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    const int x = int(i % p.width);
+    const int y = int(i / p.width);
+    const int lastY = int(p.rows) - 1;
+    const int rad = int(p.radius);
+    float val = src[uint(y) * p.width + uint(x)] * p.weights[0];
+    for (int d = 1; d <= rad; ++d) {
+        val += (src[uint(max(y - d, 0)) * p.width + uint(x)] + src[uint(min(y + d, lastY)) * p.width + uint(x)]) * p.weights[d];
+    }
+    if (p.mode == 1u) {
+        val = aux[i] / max(val, 1e-6f);
+    } else if (p.mode == 2u) {
+        val = aux[i] * val;
+    } else if (p.mode == 3u) {
+        const float rw = csRadialWeight(p, x, y);
+        val = (1.0f - rw) * aux[i] + rw * val;
+    } else if (p.mode == 4u) {
+        val = aux[i] + val;
+    } else if (p.mode == 5u) {
+        val = max(aux[i], val);
+    }
+    dst[i] = val;
+}
+
+kernel void csMaskGrad(constant CaptureSharpenParams& p [[buffer(0)]],
+                       device const float* smooth [[buffer(1)]],
+                       device const float* luma [[buffer(2)]],
+                       device float* rawMask [[buffer(3)]],
+                       uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    const int x = int(i % p.width);
+    const int y = int(i / p.width);
+    const int xl = max(x - 1, 0), xr = min(x + 1, int(p.width) - 1);
+    const int ru = max(y - 1, 0), rd = min(y + 1, int(p.rows) - 1);
+    const float uL = smooth[uint(ru) * p.width + uint(xl)], uC = smooth[uint(ru) * p.width + uint(x)], uR = smooth[uint(ru) * p.width + uint(xr)];
+    const float mL = smooth[uint(y) * p.width + uint(xl)], mR = smooth[uint(y) * p.width + uint(xr)];
+    const float dL = smooth[uint(rd) * p.width + uint(xl)], dC = smooth[uint(rd) * p.width + uint(x)], dR = smooth[uint(rd) * p.width + uint(xr)];
+    const float gx = ((uR - uL) + 2.0f * (mR - mL) + (dR - dL)) * 0.125f;
+    const float gy = ((dL - uL) + 2.0f * (dC - uC) + (dR - uR)) * 0.125f;
+    const float sig = sqrt(max(p.noiseA * luma[i] + p.noiseB, 1e-12f));
+    rawMask[i] = csSmoothstep(p.maskLow, p.maskHigh, sqrt(gx * gx + gy * gy) / (p.detailNoiseResponse * sig));
+}
+
+kernel void csMaskApplyGuard(constant CaptureSharpenParams& p [[buffer(0)]],
+                             device const float* maskIn [[buffer(1)]],
+                             device const float* guardH [[buffer(2)]],
+                             device float* maskOut [[buffer(3)]],
+                             uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    const float h = guardH[i];
+    maskOut[i] = h >= 1.0f ? 0.0f : maskIn[i] * (1.0f - h);
+}
+
+kernel void csDualRatioSplit(constant CaptureSharpenParams& p [[buffer(0)]],
+                             device const float* luma [[buffer(1)]],
+                             device const float* ku [[buffer(2)]],
+                             device float* v0 [[buffer(3)]],
+                             device float* v1 [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    const int x = int(i % p.width);
+    const int y = int(i / p.width);
+    const float v = luma[i] / max(ku[i], 1e-6f);
+    const float rw = csRadialWeight(p, x, y);
+    v0[i] = (1.0f - rw) * v;
+    v1[i] = rw * v;
+}
+
+kernel void csMul(constant CaptureSharpenParams& p [[buffer(0)]],
+                  device const float* a [[buffer(1)]],
+                  device const float* b [[buffer(2)]],
+                  device float* dst [[buffer(3)]],
+                  uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.rows) return;
+    dst[i] = a[i] * b[i];
+}
+
+kernel void csApplyGain(constant CaptureSharpenParams& p [[buffer(0)]],
+                        device const float* luma [[buffer(1)]],
+                        device const float* est [[buffer(2)]],
+                        device const float* mask [[buffer(3)]],
+                        device ushort4* rgb [[buffer(4)]],
+                        device atomic_uint* errFlag [[buffer(5)]],
+                        uint i [[thread_position_in_grid]]) {
+    if (i >= p.width * p.outRows) return;
+    const int x = int(i % p.width);
+    const int by = int(i / p.width);
+    const int r = int(p.outOffset) + by;
+    const uint idx = uint(r) * p.width + uint(x);
+    const float lv = luma[idx];
+    const float m = mask[idx];
+    const float u = est[idx];
+    if (!isfinite(lv) || !isfinite(m) || !isfinite(u)) {
+        atomic_store_explicit(errFlag, 1u, memory_order_relaxed);
+        return;
+    }
+    if (m <= 0.0f || lv <= 1e-6f) return;
+    float sh = lv + m * (u - lv);
+    if (p.rangeTolerance >= 0.0f) {
+        const int xl = max(x - 1, 0), xr = min(x + 1, int(p.width) - 1);
+        const int ru = max(r - 1, 0), rd = min(r + 1, int(p.rows) - 1);
+        const float u0 = luma[uint(ru) * p.width + uint(xl)], u1 = luma[uint(ru) * p.width + uint(x)], u2 = luma[uint(ru) * p.width + uint(xr)];
+        const float m0 = luma[uint(r) * p.width + uint(xl)], m2 = luma[uint(r) * p.width + uint(xr)];
+        const float d0 = luma[uint(rd) * p.width + uint(xl)], d1 = luma[uint(rd) * p.width + uint(x)], d2 = luma[uint(rd) * p.width + uint(xr)];
+        const float lo = min(min(min(u0, u1), min(u2, m0)), min(min(lv, m2), min(d0, min(d1, d2))));
+        const float hi = max(max(max(u0, u1), max(u2, m0)), max(max(lv, m2), max(d0, max(d1, d2))));
+        sh = clamp(sh, lo * (1.0f - p.rangeTolerance), hi * (1.0f + p.rangeTolerance));
+    }
+    const float gain = sh / lv;
+    if (!isfinite(gain)) {
+        atomic_store_explicit(errFlag, 1u, memory_order_relaxed);
+        return;
+    }
+    ushort4 px = rgb[idx];
+    px.x = ushort(clamp(floor(float(px.x) * gain + 0.5f), 0.0f, 65535.0f));
+    px.y = ushort(clamp(floor(float(px.y) * gain + 0.5f), 0.0f, 65535.0f));
+    px.z = ushort(clamp(floor(float(px.z) * gain + 0.5f), 0.0f, 65535.0f));
+    rgb[idx] = px;
+}
+
+kernel void csSumMaskRows(constant CaptureSharpenParams& p [[buffer(0)]],
+                          device const float* mask [[buffer(1)]],
+                          device float* rowSums [[buffer(2)]],
+                          uint by [[thread_position_in_grid]]) {
+    if (by >= p.outRows) return;
+    const uint rowBase = (p.outOffset + by) * p.width;
+    float sum = 0.0f;
+    for (uint x = 0u; x < p.width; ++x) {
+        sum += mask[rowBase + x];
+    }
+    rowSums[by] = sum;
+}
 )metal";

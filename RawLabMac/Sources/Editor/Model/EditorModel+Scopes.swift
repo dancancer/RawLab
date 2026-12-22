@@ -161,20 +161,18 @@ extension EditorModel {
     }
 
     func refreshScopesIfNeeded(force: Bool = false) {
-        guard geometryDraft == nil,
-              let image = scopesActiveImage else {
-            scopesCoordinator.cancelAll(purgeCaches: false)
-            scopesSnapshot = nil
-            scopesTraceImages = nil
-            return
-        }
-
         let needFull = scopesPanelExpanded
         let needCurveOnly = shouldComputeToneCurveLociOnly
-        guard force || needFull || needCurveOnly else {
+        guard geometryDraft == nil, force || needFull || needCurveOnly else {
             scopesCoordinator.cancelAll(purgeCaches: false)
-            scopesSnapshot = nil
-            scopesTraceImages = nil
+            if scopesSnapshot != nil { scopesSnapshot = nil }
+            if scopesTraceImages != nil { scopesTraceImages = nil }
+            return
+        }
+        guard let image = scopesActiveImage else {
+            scopesCoordinator.cancelAll(purgeCaches: false)
+            if scopesSnapshot != nil { scopesSnapshot = nil }
+            if scopesTraceImages != nil { scopesTraceImages = nil }
             return
         }
 

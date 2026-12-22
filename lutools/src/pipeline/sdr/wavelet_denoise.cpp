@@ -589,7 +589,7 @@ bool validWaveletDenoiseOptions(const WaveletDenoiseOptions& options) {
 }
 ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& options, WaveletDenoiseDiagnostics* diagnostics,
     GpuMode gpuMode, WaveletDenoiseAnalysisCache* analysis, const std::string& sourceKey,
-    const ImageData* immutableSource, ColorSpace sourceSpace, const ImageData* noiseSource) {
+    const ImageData* immutableSource, ColorSpace sourceSpace, WaveletNoiseSourceView noiseSource) {
     if (diagnostics) *diagnostics = {};
     auto finish = [&](WaveletDenoiseOutcome outcome, ErrorCode code) {
         if (diagnostics) diagnostics->outcome=outcome;
@@ -639,8 +639,8 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             std::vector<Sample> sourceSamples;
             const auto* noiseSamples=&state->samples;
             if (noiseSource && usesC5Denoise(options.processingVersion)) {
-                cv::Mat source(noiseSource->height,noiseSource->width,CV_32FC3,
-                    const_cast<RGB*>(noiseSource->pixels.data()));
+                cv::Mat source(noiseSource.height,noiseSource.width,CV_32FC3,
+                    const_cast<RGB*>(noiseSource.pixels));
                 state->estimate={};
                 sourceSamples=flatSamples(source,state->estimate,options.processingVersion,sourceSpace);
                 noiseSamples=&sourceSamples;

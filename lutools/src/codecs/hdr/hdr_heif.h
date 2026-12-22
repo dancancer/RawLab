@@ -12,6 +12,7 @@ std::vector<uint8_t> heifExif(const void* data,size_t size);
 struct DecodedSDRImage {
     uint32_t width = 0;
     uint32_t height = 0;
+    uint8_t bitsPerComponent = 8;
     std::vector<uint8_t> pixels;
 };
 

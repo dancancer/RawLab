@@ -7,9 +7,13 @@ extension EditorModel {
     static var analogAvailabilityOverride: Bool?
 
     var adjustmentContext: MacEditorAdjustmentContext {
-        MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-            defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
-            analogAvailable: adjustmentAnalogAvailable)
+        let isRaster = RenderEngine.isRasterInput(file)
+        return MacEditorAdjustmentContext(isRaw: !isRaster,
+            defaultExposureMode: isRaster ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
+            analogAvailable: adjustmentAnalogAvailable,
+            defaultCaptureSharpening: openBaselineCaptureSharpening,
+            isX3f: RenderEngine.isX3fInput(file),
+            isCameraRawHDR: sourceIsBayerHDR)
     }
 
     func isAdjustmentModified(_ scope: EditorResetScope) -> Bool {
@@ -37,10 +41,25 @@ extension EditorModel {
 
     func isRecordModified(_ record: MacPhotoEditRecord) -> Bool {
         guard let state = record.state else { return false }
-        let raw = !RenderEngine.isRasterInput(URL(fileURLWithPath: record.identity.path))
+        let recordURL = URL(fileURLWithPath: record.identity.path)
+        let raw = !RenderEngine.isRasterInput(recordURL)
+        let x3f = RenderEngine.isX3fInput(recordURL)
+        let isCurrentFile = file?.resolvingSymlinksInPath().standardizedFileURL.path == record.identity.path
+        let baselineCS = isCurrentFile
+            ? openBaselineCaptureSharpening
+            : Self.resolveOpenBaselineCaptureSharpening(
+                url: recordURL,
+                restored: state,
+                candidate: state.settings,
+                configuredDefault: configuredCaptureSharpeningDefault
+            )
+        let cameraRawHDR = isCurrentFile ? sourceIsBayerHDR : (raw && !x3f && state.settings.proRAWDecodeVersion == nil)
         let context = MacEditorAdjustmentContext(isRaw: raw,
             defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
-            analogAvailable: adjustmentAnalogAvailable)
+            analogAvailable: adjustmentAnalogAvailable,
+            defaultCaptureSharpening: baselineCS,
+            isX3f: x3f,
+            isCameraRawHDR: cameraRawHDR)
         return MacEditorAdjustmentRules.isModified(scope: .all, snapshot: state, context: context)
     }
 
@@ -56,6 +75,8 @@ extension EditorModel {
             cancelPointColorEyedropper()
         case .colorGrading:
             cancelAdjustmentInteraction()
+        case .captureSharpening:
+            setCaptureSharpeningMaskPreview(false)
         case .sharpening:
             setSharpenMaskPreview(false)
         default:
@@ -78,6 +99,9 @@ extension EditorModel {
         }
         if sharpenMaskPreviewActive && !isAdjustmentToolExpanded(.sharpening) {
             setSharpenMaskPreview(false)
+        }
+        if captureSharpeningMaskPreviewActive && !isAdjustmentToolExpanded(.captureSharpening) {
+            setCaptureSharpeningMaskPreview(false)
         }
     }
 
@@ -157,6 +181,9 @@ extension EditorModel {
         else if settings.isHDREditing && group != .looks { cancelQuickPreset() }
         var target = adjustmentNavigation
         target.selectGroup(group)
+        if group == .detail && target.expandedGroup == .detail && target.tool == .captureSharpening && !showsCaptureSharpeningCard {
+            target.tool = .denoise
+        }
         navigateAdjustment(to: target)
     }
 
@@ -219,6 +246,11 @@ extension EditorModel {
             cancelInactiveCanvasProbes()
         } else {
             let closed = expansion.toggleGroup(group, navigation: &nav, isHDREditing: settings.isHDREditing)
+            if group == .detail && expansion.expandedGroups.contains(.detail) && !showsCaptureSharpeningCard && expansion.expandedTools.contains(.captureSharpening) {
+                expansion.expandedTools.remove(.captureSharpening)
+                expansion.expandedTools.insert(.denoise)
+                if nav.tool == .captureSharpening { nav.tool = .denoise }
+            }
             inspectorExpansion = expansion
             adjustmentNavigation = nav
             for tool in closed { cancelProbe(for: tool) }
@@ -339,6 +371,9 @@ extension EditorModel {
         cancelWBProbe(); wbEyedropperEnabled = false
         cancelPointColorEyedropper()
         cancelMaskRangeEyedropper()
+        if target.expandedGroup == nil || target.tool != .captureSharpening {
+            setCaptureSharpeningMaskPreview(false)
+        }
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         ParameterValueField.cancelPendingInputs()
         guard resetReturnTool == nil, resetConfirmation == nil else {

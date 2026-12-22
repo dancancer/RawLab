@@ -108,6 +108,10 @@
       "formats": [],
       "source": "AI 降噪开启时不生效。"
     },
+    "AI 降噪开启时捕获锐化不生效，当前参数已保留。": {
+      "formats": [],
+      "source": "AI 降噪开启时捕获锐化不生效，当前参数已保留。"
+    },
     "AI 降噪强度": {
       "formats": [],
       "source": "AI 降噪强度"
@@ -459,6 +463,10 @@
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
+    },
+    "RAW 前端": {
+      "formats": [],
+      "source": "RAW 前端"
     },
     "RAW 显影失败。": {
       "formats": [],
@@ -883,6 +891,10 @@
       "formats": [],
       "source": "仅允许本地离线回环地址"
     },
+    "仅在首次打开尚未编辑的 RAW 照片时应用，不会修改已保存的调整记录。": {
+      "formats": [],
+      "source": "仅在首次打开尚未编辑的 RAW 照片时应用，不会修改已保存的调整记录。"
+    },
     "仅大类互斥（细项可多开）": {
       "formats": [],
       "source": "仅大类互斥（细项可多开）"
@@ -1261,6 +1273,10 @@
       "formats": [],
       "source": "兼容导入 · 未验证"
     },
+    "兼容模式：固定 0.80 px（处理 v4 默认）": {
+      "formats": [],
+      "source": "兼容模式：固定 0.80 px（处理 v4 默认）"
+    },
     "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
       "formats": [
         "{0}",
@@ -1343,6 +1359,10 @@
       "formats": [],
       "source": "切换到 S 曲线将移除当前控制点，可撤销此操作。"
     },
+    "切换到处理 v4": {
+      "formats": [],
+      "source": "切换到处理 v4"
+    },
     "切换叠加显示 (O)": {
       "formats": [],
       "source": "切换叠加显示 (O)"
@@ -1354,6 +1374,10 @@
     "切换示波器分析调整前或调整后画面": {
       "formats": [],
       "source": "切换示波器分析调整前或调整后画面"
+    },
+    "初始半径模式": {
+      "formats": [],
+      "source": "初始半径模式"
     },
     "删除": {
       "formats": [],
@@ -1380,6 +1404,10 @@
     "前往下载": {
       "formats": [],
       "source": "前往下载"
+    },
+    "前往细节": {
+      "formats": [],
+      "source": "前往细节"
     },
     "加入选片集合": {
       "formats": [],
@@ -1675,6 +1703,10 @@
       "formats": [],
       "source": "品红滤色"
     },
+    "噪点保护": {
+      "formats": [],
+      "source": "噪点保护"
+    },
     "四面体": {
       "formats": [],
       "source": "四面体"
@@ -1682,6 +1714,14 @@
     "回到迁移前": {
       "formats": [],
       "source": "回到迁移前"
+    },
+    "固定半径": {
+      "formats": [],
+      "source": "固定半径"
+    },
+    "固定数值": {
+      "formats": [],
+      "source": "固定数值"
     },
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": {
       "formats": [],
@@ -1700,6 +1740,14 @@
     "圆度": {
       "formats": [],
       "source": "圆度"
+    },
+    "在“细节”分组顶部可调节半径、噪点保护与蒙版预览。": {
+      "formats": [],
+      "source": "在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"
+    },
+    "在去马赛克后恢复镜头与传感器损失的光学细节。": {
+      "formats": [],
+      "source": "在去马赛克后恢复镜头与传感器损失的光学细节。"
     },
     "在参考视图中对比": {
       "formats": [],
@@ -2603,6 +2651,10 @@
       "formats": [],
       "source": "应用预设"
     },
+    "建议放大至 1:1（100%）观察微反差与噪点保护效果。": {
+      "formats": [],
+      "source": "建议放大至 1:1（100%）观察微反差与噪点保护效果。"
+    },
     "开启": {
       "formats": [],
       "source": "开启"
@@ -2933,6 +2985,10 @@
       "formats": [],
       "source": "找不到已导入的相机输入配置文件，请重新导入。"
     },
+    "抗振铃保护": {
+      "formats": [],
+      "source": "抗振铃保护"
+    },
     "拆分点": {
       "formats": [],
       "source": "拆分点"
@@ -2983,6 +3039,42 @@
     "按每张照片": {
       "formats": [],
       "source": "按每张照片"
+    },
+    "捕获锐化": {
+      "formats": [],
+      "source": "捕获锐化"
+    },
+    "捕获锐化需要处理 v4 显影管线。": {
+      "formats": [],
+      "source": "捕获锐化需要处理 v4 显影管线。"
+    },
+    "捕获锐化（新 RAW 默认）": {
+      "formats": [],
+      "source": "捕获锐化（新 RAW 默认）"
+    },
+    "捕获锐化：AI 降噪开启时跳过": {
+      "formats": [],
+      "source": "捕获锐化：AI 降噪开启时跳过"
+    },
+    "捕获锐化：{0} px": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "捕获锐化：{0} px"
+    },
+    "捕获锐化：关": {
+      "formats": [],
+      "source": "捕获锐化：关"
+    },
+    "捕获锐化：自动": {
+      "formats": [],
+      "source": "捕获锐化：自动"
+    },
+    "捕获锐化：自动（{0} px）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "捕获锐化：自动（{0} px）"
     },
     "损坏的快照": {
       "formats": [],
@@ -3119,6 +3211,10 @@
     "放大": {
       "formats": [],
       "source": "放大"
+    },
+    "放大至 1:1": {
+      "formats": [],
+      "source": "放大至 1:1"
     },
     "放弃修改": {
       "formats": [],
@@ -4674,6 +4770,10 @@
       "formats": [],
       "source": "白色"
     },
+    "白色：锐化区域 · 黑色：噪点保护 · 红色：高光裁剪保护": {
+      "formats": [],
+      "source": "白色：锐化区域 · 黑色：噪点保护 · 红色：高光裁剪保护"
+    },
     "目标缺少所选外观，请先导入外观。": {
       "formats": [],
       "source": "目标缺少所选外观，请先导入外观。"
@@ -5182,9 +5282,61 @@
       "formats": [],
       "source": "自动下载并在退出时安装"
     },
+    "自动估计：{0} px": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "自动估计：{0} px"
+    },
+    "自动估计：{0} px（EXIF + 图像）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "自动估计：{0} px（EXIF + 图像）"
+    },
+    "自动估计：{0} px（EXIF f/{1} + 图像）": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "自动估计：{0} px（EXIF f/{1} + 图像）"
+    },
+    "自动估计：{0} px（EXIF f/{1}）": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "自动估计：{0} px（EXIF f/{1}）"
+    },
+    "自动估计：{0} px（EXIF 衍射）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "自动估计：{0} px（EXIF 衍射）"
+    },
+    "自动估计：{0} px（图像测量）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "自动估计：{0} px（图像测量）"
+    },
+    "自动估计：{0} px（默认基准）": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "自动估计：{0} px（默认基准）"
+    },
     "自动匹配": {
       "formats": [],
       "source": "自动匹配"
+    },
+    "自动半径": {
+      "formats": [],
+      "source": "自动半径"
+    },
+    "自动噪点保护": {
+      "formats": [],
+      "source": "自动噪点保护"
     },
     "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。": {
       "formats": [],
@@ -5197,6 +5349,10 @@
     "自动检查更新": {
       "formats": [],
       "source": "自动检查更新"
+    },
+    "自动模式：显影完成后显示估计半径": {
+      "formats": [],
+      "source": "自动模式：显影完成后显示估计半径"
     },
     "自动添加序号": {
       "formats": [],
@@ -5806,6 +5962,10 @@
       "formats": [],
       "source": "边界比例仅供观察，不能据此判定配置或风格错误。"
     },
+    "边缘半径补偿": {
+      "formats": [],
+      "source": "边缘半径补偿"
+    },
     "边缘蒙版预览": {
       "formats": [],
       "source": "边缘蒙版预览"
@@ -5841,6 +6001,10 @@
     "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。": {
       "formats": [],
       "source": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
+    },
+    "迭代次数": {
+      "formats": [],
+      "source": "迭代次数"
     },
     "退出": {
       "formats": [],
@@ -6168,6 +6332,10 @@
       ],
       "source": "重置当前颜色（{0}）"
     },
+    "重置捕获锐化": {
+      "formats": [],
+      "source": "重置捕获锐化"
+    },
     "重置暗角中点": {
       "formats": [],
       "source": "重置暗角中点"
@@ -6277,6 +6445,10 @@
     "锐化蒙版": {
       "formats": [],
       "source": "锐化蒙版"
+    },
+    "锐化蒙版预览": {
+      "formats": [],
+      "source": "锐化蒙版预览"
     },
     "错误详情": {
       "formats": [],
@@ -6703,6 +6875,10 @@
       "formats": [],
       "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
     },
+    "默认启用捕获锐化": {
+      "formats": [],
+      "source": "默认启用捕获锐化"
+    },
     "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
       "formats": [],
       "source": "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。"
@@ -6822,6 +6998,14 @@
       "fr": "Le débruitage IA utilisera : {0}",
       "ja": "AIノイズ低減で使用：{0}",
       "zh-Hans": "AI 降噪将使用：{0}"
+    },
+    "AI 降噪开启时捕获锐化不生效，当前参数已保留。": {
+      "de": "Aufnahmeschärfung ist bei aktivem KI-Entrauschen inaktiv; Ihre Einstellungen bleiben erhalten.",
+      "en": "Capture Sharpening is inactive while AI denoise is on; your settings are preserved.",
+      "es": "El enfoque de captura está inactivo mientras la reducción de ruido con IA está activada; se conservan los ajustes.",
+      "fr": "La netteté de capture est inactive lorsque le débruitage IA est activé ; vos réglages sont conservés.",
+      "ja": "AI ノイズ除去がオンの間はキャプチャシャープニングは適用されません（現在の設定は保持されます）。",
+      "zh-Hans": "AI 降噪开启时捕获锐化不生效，当前参数已保留。"
     },
     "AI 降噪显卡": {
       "de": "GPU für KI-Entrauschung",
@@ -7119,6 +7303,14 @@
       "ja": "インタラクティブプレビュー",
       "zh-Hans": "交互预览"
     },
+    "仅在首次打开尚未编辑的 RAW 照片时应用，不会修改已保存的调整记录。": {
+      "de": "Wird nur beim erstmaligen Öffnen unbearbeiteter RAW-Fotos angewendet; gespeicherte Bearbeitungen bleiben unverändert.",
+      "en": "Applied only when opening unedited RAW photos for the first time; saved edits are never modified.",
+      "es": "Se aplica solo al abrir por primera vez fotos RAW sin editar; no modifica los ajustes guardados.",
+      "fr": "Appliqué uniquement à la première ouverture des photos RAW non modifiées ; les réglages enregistrés restent inchangés.",
+      "ja": "未編集の RAW 写真を初めて開くときにのみ適用されます。保存済みの編集記録は変更されません。",
+      "zh-Hans": "仅在首次打开尚未编辑的 RAW 照片时应用，不会修改已保存的调整记录。"
+    },
     "从列表移除根目录": {
       "de": "Stammordner aus der Liste entfernen",
       "en": "Remove root folder from list",
@@ -7175,6 +7367,14 @@
       "ja": "RawLabについて / 更新を確認",
       "zh-Hans": "关于 RawLab / 检查更新"
     },
+    "兼容模式：固定 0.80 px（处理 v4 默认）": {
+      "de": "Kompatibilitätsmodus: fest 0,80 px (Standard für Verarbeitung v4)",
+      "en": "Compatibility mode: fixed 0.80 px (Processing v4 default)",
+      "es": "Modo compatibilidad: fijo 0,80 px (predeterminado de Procesamiento v4)",
+      "fr": "Mode compatibilité : fixe 0,80 px (par défaut Traitement v4)",
+      "ja": "互換モード：固定 0.80 px（処理 v4 デフォルト）",
+      "zh-Hans": "兼容模式：固定 0.80 px（处理 v4 默认）"
+    },
     "内存不足，请关闭其他大型应用或使用适合窗口预览。": {
       "de": "Nicht genügend Arbeitsspeicher; schließen Sie andere große Anwendungen oder verwenden Sie die Fensteranpassungs-Vorschau.",
       "en": "Insufficient memory; close other large applications or use fit-to-window preview.",
@@ -7207,6 +7407,14 @@
       "ja": "ジオメトリ：左 {0}% · 上 {1}% · 幅 {2}% · 高さ {3}% · 回転 {4}° · 傾き補正 {5}°",
       "zh-Hans": "几何：左边 {0}% · 顶边 {1}% · 宽度 {2}% · 高度 {3}% · 旋转 {4}° · 拉直 {5}°"
     },
+    "切换到处理 v4": {
+      "de": "Zu v4 wechseln",
+      "en": "Switch to v4",
+      "es": "Cambiar a v4",
+      "fr": "Passer en v4",
+      "ja": "処理 v4 に切り替え",
+      "zh-Hans": "切换到处理 v4"
+    },
     "切换叠加显示 (O)": {
       "de": "Überlagerung umschalten (O)",
       "en": "Toggle Overlay (O)",
@@ -7215,6 +7423,14 @@
       "ja": "オーバーレイ切替 (O)",
       "zh-Hans": "切换叠加显示 (O)"
     },
+    "初始半径模式": {
+      "de": "Anfangsradius-Modus",
+      "en": "Initial Radius Mode",
+      "es": "Modo de radio inicial",
+      "fr": "Mode de rayon initial",
+      "ja": "初期半径モード",
+      "zh-Hans": "初始半径模式"
+    },
     "前往下载": {
       "de": "Zum Download",
       "en": "Go to download",
@@ -7222,6 +7438,14 @@
       "fr": "Accéder au téléchargement",
       "ja": "ダウンロードへ",
       "zh-Hans": "前往下载"
+    },
+    "前往细节": {
+      "de": "Zu Detail",
+      "en": "Go to Detail",
+      "es": "Ir a Detalle",
+      "fr": "Aller à Détail",
+      "ja": "詳細へ移動",
+      "zh-Hans": "前往细节"
     },
     "原始文件已被替换。是否放弃未保存的调整并重新打开照片？": {
       "de": "Die Originaldatei wurde ersetzt. Nicht gespeicherte Anpassungen verwerfen und das Foto erneut öffnen?",
@@ -7247,6 +7471,14 @@
       "ja": "ルートフォルダーを右クリックして削除できます。ファイルは削除されません",
       "zh-Hans": "右键根目录可移除；不会删除文件"
     },
+    "固定数值": {
+      "de": "Fester Wert",
+      "en": "Fixed Value",
+      "es": "Valor fijo",
+      "fr": "Valeur fixe",
+      "ja": "固定値",
+      "zh-Hans": "固定数值"
+    },
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": {
       "de": "Bildabmessungen, Textur oder Puffer überschreiten Direct3D-11-Grenzwerte",
       "en": "Image dimensions, texture, or buffer exceed Direct3D 11 limits",
@@ -7270,6 +7502,22 @@
       "fr": "Nom du calque",
       "ja": "レイヤー名",
       "zh-Hans": "图层名称"
+    },
+    "在“细节”分组顶部可调节半径、噪点保护与蒙版预览。": {
+      "de": "Radius, Rauschschutz und Maskenvorschau lassen sich oben in der Gruppe „Detail“ anpassen.",
+      "en": "Adjust radius, noise protection, and mask preview at the top of the Detail group.",
+      "es": "Ajuste el radio, la protección de ruido y la vista previa de máscara en la parte superior del grupo Detalle.",
+      "fr": "Ajustez le rayon, la protection du bruit et l'aperçu du masque en haut du groupe Détail.",
+      "ja": "「詳細」グループの先頭で半径、ノイズ保護、マスクプレビューを調整できます。",
+      "zh-Hans": "在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"
+    },
+    "在去马赛克后恢复镜头与传感器损失的光学细节。": {
+      "de": "Stellt optische Details direkt nach dem Demosaicing wieder her, die durch Objektiv und Sensor verloren gingen.",
+      "en": "Recovers optical detail lost to lens diffraction and sensor sampling right after demosaicing.",
+      "es": "Recupera el detalle óptico perdido por la lente y el sensor justo tras el demosaicing.",
+      "fr": "Restaure les détails optiques perdus par l'objectif et le capteur juste après le dématriçage.",
+      "ja": "デモザイク直後にレンズやセンサーで失われた光学的ディテールを復元します。",
+      "zh-Hans": "在去马赛克后恢复镜头与传感器损失的光学细节。"
     },
     "在资源管理器中打开": {
       "de": "Im Datei-Explorer öffnen",
@@ -7551,6 +7799,14 @@
       "ja": "調整を適用",
       "zh-Hans": "应用调整"
     },
+    "建议放大至 1:1（100%）观察微反差与噪点保护效果。": {
+      "de": "Für eine genaue Beurteilung von Mikrokontrast und Rauschschutz auf 1:1 (100 %) zoomen.",
+      "en": "Zoom to 1:1 (100%) to inspect micro-contrast and noise protection accurately.",
+      "es": "Acerque al 1:1 (100 %) para evaluar con precisión el microcontraste y la protección de ruido.",
+      "fr": "Zoomez à 1:1 (100 %) pour évaluer précisément le micro-contraste et la protection du bruit.",
+      "ja": "微細なコントラストとノイズ保護を正確に確認するには 1:1（100%）表示をおすすめします。",
+      "zh-Hans": "建议放大至 1:1（100%）观察微反差与噪点保护效果。"
+    },
     "当前 DCP 外观（.rlook）需要 CPU 显影": {
       "de": "DCP-Look (.rlook) erfordert CPU-Verarbeitung",
       "en": "DCP look (.rlook) requires CPU processing",
@@ -7647,6 +7903,14 @@
       "ja": "写真を開く（Ctrl+O）",
       "zh-Hans": "打开照片（Ctrl+O）"
     },
+    "抗振铃保护": {
+      "de": "Anti-Ringing",
+      "en": "Anti-Ringing",
+      "es": "Protección anti-ringing",
+      "fr": "Anti-artefacts",
+      "ja": "アンチリンギング保護",
+      "zh-Hans": "抗振铃保护"
+    },
     "拍摄时白平衡": {
       "de": "Weißabgleich wie aufgenommen",
       "en": "As-shot white balance",
@@ -7679,6 +7943,62 @@
       "ja": "ドラッグしてファイルツリーの幅を調整",
       "zh-Hans": "拖动调整文件树宽度"
     },
+    "捕获锐化需要处理 v4 显影管线。": {
+      "de": "Aufnahmeschärfung erfordert die Verarbeitungsversion v4.",
+      "en": "Capture Sharpening requires the Processing v4 pipeline.",
+      "es": "El enfoque de captura requiere la canalización de Procesamiento v4.",
+      "fr": "La netteté de capture nécessite le moteur de traitement v4.",
+      "ja": "キャプチャシャープニングには処理 v4 パイプラインが必要です。",
+      "zh-Hans": "捕获锐化需要处理 v4 显影管线。"
+    },
+    "捕获锐化（新 RAW 默认）": {
+      "de": "Aufnahmeschärfung (Standard für neue RAWs)",
+      "en": "Capture Sharpening (New RAW Default)",
+      "es": "Enfoque de captura (predeterminado para nuevos RAW)",
+      "fr": "Netteté de capture (nouveaux RAW par défaut)",
+      "ja": "キャプチャシャープニング（新規 RAW デフォルト）",
+      "zh-Hans": "捕获锐化（新 RAW 默认）"
+    },
+    "捕获锐化：AI 降噪开启时跳过": {
+      "de": "Aufnahmeschärfung: bei aktivem KI-Entrauschen übersprungen",
+      "en": "Capture Sharpening: skipped while AI denoise is on",
+      "es": "Enfoque de captura: omitido con reducción de ruido con IA",
+      "fr": "Netteté de capture : ignorée avec le débruitage IA",
+      "ja": "キャプチャシャープニング：AI ノイズ除去オンのためスキップ",
+      "zh-Hans": "捕获锐化：AI 降噪开启时跳过"
+    },
+    "捕获锐化：{0} px": {
+      "de": "Aufnahmeschärfung: {0} px",
+      "en": "Capture Sharpening: {0} px",
+      "es": "Enfoque de captura: {0} px",
+      "fr": "Netteté de capture : {0} px",
+      "ja": "キャプチャシャープニング：{0} px",
+      "zh-Hans": "捕获锐化：{0} px"
+    },
+    "捕获锐化：关": {
+      "de": "Aufnahmeschärfung: Aus",
+      "en": "Capture Sharpening: Off",
+      "es": "Enfoque de captura: Desactivado",
+      "fr": "Netteté de capture : Désactivée",
+      "ja": "キャプチャシャープニング：オフ",
+      "zh-Hans": "捕获锐化：关"
+    },
+    "捕获锐化：自动": {
+      "de": "Aufnahmeschärfung: Automatisch",
+      "en": "Capture Sharpening: Auto",
+      "es": "Enfoque de captura: Automático",
+      "fr": "Netteté de capture : Auto",
+      "ja": "キャプチャシャープニング：自動",
+      "zh-Hans": "捕获锐化：自动"
+    },
+    "捕获锐化：自动（{0} px）": {
+      "de": "Aufnahmeschärfung: Automatisch ({0} px)",
+      "en": "Capture Sharpening: Auto ({0} px)",
+      "es": "Enfoque de captura: Automático ({0} px)",
+      "fr": "Netteté de capture : Auto ({0} px)",
+      "ja": "キャプチャシャープニング：自動（{0} px）",
+      "zh-Hans": "捕获锐化：自动（{0} px）"
+    },
     "推理步骤 #{0}": {
       "de": "Denkschritt #{0}",
       "en": "Reasoning Step #{0}",
@@ -7702,6 +8022,14 @@
       "fr": "Masquer les dossiers",
       "ja": "フォルダを非表示",
       "zh-Hans": "收起文件树"
+    },
+    "放大至 1:1": {
+      "de": "Auf 1:1 zoomen",
+      "en": "Zoom to 1:1",
+      "es": "Zoom a 1:1",
+      "fr": "Zoom 1:1",
+      "ja": "1:1 に拡大",
+      "zh-Hans": "放大至 1:1"
     },
     "文件(_F)": {
       "de": "Datei (_F)",
@@ -8215,6 +8543,14 @@
       "ja": "写真プレビュー",
       "zh-Hans": "照片预览"
     },
+    "白色：锐化区域 · 黑色：噪点保护 · 红色：高光裁剪保护": {
+      "de": "Weiß: geschärft · Schwarz: rauschgeschützt · Rot: Lichter-Clipping geschützt",
+      "en": "White: sharpened · Black: noise protected · Red: highlight clip protected",
+      "es": "Blanco: enfocado · Negro: ruido protegido · Rojo: altas luces protegidas",
+      "fr": "Blanc : accentué · Noir : bruit protégé · Rouge : hautes lumières protégées",
+      "ja": "白：シャープ適用 · 黒：ノイズ保護 · 赤：ハイライト白飛び保護",
+      "zh-Hans": "白色：锐化区域 · 黑色：噪点保护 · 红色：高光裁剪保护"
+    },
     "目标缺少所选外观，请先导入外观。": {
       "de": "Der gewählte Look ist für dieses Ziel nicht verfügbar. Importieren Sie ihn zuerst.",
       "en": "The selected look is unavailable for this target. Import the look first.",
@@ -8350,6 +8686,78 @@
       "fr": "Looks de film|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|Looks RLOOK RawLab|*.rlook|Looks DCP|*.dcp",
       "ja": "フィルムルック|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK ルック|*.rlook|DCP ルック|*.dcp",
       "zh-Hans": "胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp"
+    },
+    "自动估计：{0} px": {
+      "de": "Automatische Schätzung: {0} px",
+      "en": "Auto estimate: {0} px",
+      "es": "Estimación automática: {0} px",
+      "fr": "Estimation auto : {0} px",
+      "ja": "自動推定：{0} px",
+      "zh-Hans": "自动估计：{0} px"
+    },
+    "自动估计：{0} px（EXIF + 图像）": {
+      "de": "Automatische Schätzung: {0} px (EXIF + Bild)",
+      "en": "Auto estimate: {0} px (EXIF + Image)",
+      "es": "Estimación automática: {0} px (EXIF + Imagen)",
+      "fr": "Estimation auto : {0} px (EXIF + Image)",
+      "ja": "自動推定：{0} px（EXIF + 画像）",
+      "zh-Hans": "自动估计：{0} px（EXIF + 图像）"
+    },
+    "自动估计：{0} px（EXIF f/{1} + 图像）": {
+      "de": "Automatische Schätzung: {0} px (EXIF f/{1} + Bild)",
+      "en": "Auto estimate: {0} px (EXIF f/{1} + Image)",
+      "es": "Estimación automática: {0} px (EXIF f/{1} + Imagen)",
+      "fr": "Estimation auto : {0} px (EXIF f/{1} + Image)",
+      "ja": "自動推定：{0} px（EXIF f/{1} + 画像）",
+      "zh-Hans": "自动估计：{0} px（EXIF f/{1} + 图像）"
+    },
+    "自动估计：{0} px（EXIF f/{1}）": {
+      "de": "Automatische Schätzung: {0} px (EXIF f/{1})",
+      "en": "Auto estimate: {0} px (EXIF f/{1})",
+      "es": "Estimación automática: {0} px (EXIF f/{1})",
+      "fr": "Estimation auto : {0} px (EXIF f/{1})",
+      "ja": "自動推定：{0} px（EXIF f/{1}）",
+      "zh-Hans": "自动估计：{0} px（EXIF f/{1}）"
+    },
+    "自动估计：{0} px（EXIF 衍射）": {
+      "de": "Automatische Schätzung: {0} px (EXIF-Beugung)",
+      "en": "Auto estimate: {0} px (EXIF diffraction)",
+      "es": "Estimación automática: {0} px (difracción EXIF)",
+      "fr": "Estimation auto : {0} px (diffraction EXIF)",
+      "ja": "自動推定：{0} px（EXIF 回折）",
+      "zh-Hans": "自动估计：{0} px（EXIF 衍射）"
+    },
+    "自动估计：{0} px（图像测量）": {
+      "de": "Automatische Schätzung: {0} px (Bildanalyse)",
+      "en": "Auto estimate: {0} px (Image analysis)",
+      "es": "Estimación automática: {0} px (análisis de imagen)",
+      "fr": "Estimation auto : {0} px (analyse d'image)",
+      "ja": "自動推定：{0} px（画像解析）",
+      "zh-Hans": "自动估计：{0} px（图像测量）"
+    },
+    "自动估计：{0} px（默认基准）": {
+      "de": "Automatische Schätzung: {0} px (Standardbasis)",
+      "en": "Auto estimate: {0} px (Default baseline)",
+      "es": "Estimación automática: {0} px (base predeterminada)",
+      "fr": "Estimation auto : {0} px (référence par défaut)",
+      "ja": "自動推定：{0} px（デフォルト基準）",
+      "zh-Hans": "自动估计：{0} px（默认基准）"
+    },
+    "自动噪点保护": {
+      "de": "Automatischer Rauschschutz",
+      "en": "Auto Noise Protection",
+      "es": "Protección de ruido automática",
+      "fr": "Protection du bruit auto",
+      "ja": "自動ノイズ保護",
+      "zh-Hans": "自动噪点保护"
+    },
+    "自动模式：显影完成后显示估计半径": {
+      "de": "Automatikmodus: geschätzter Radius erscheint nach der Entwicklung",
+      "en": "Auto mode: estimated radius appears after development",
+      "es": "Modo automático: el radio estimado aparece tras el revelado",
+      "fr": "Mode auto : le rayon estimé s'affiche après le développement",
+      "ja": "自動モード：現像完了後に推定半径が表示されます",
+      "zh-Hans": "自动模式：显影完成后显示估计半径"
     },
     "自动（优先独显）": {
       "de": "Automatisch (dedizierte GPU bevorzugen)",
@@ -8566,6 +8974,14 @@
       "fr": "Décrivez votre objectif et lancez l’assistant. Il analyse l’aperçu et les scopes pour proposer des étapes bornées.",
       "ja": "仕上がりイメージを入力して実行すると、プレビュー画像とスコープ指標から段階的な調整を提案します。",
       "zh-Hans": "输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。"
+    },
+    "边缘半径补偿": {
+      "de": "Eckenradius-Verstärkung",
+      "en": "Corner Radius Boost",
+      "es": "Refuerzo de esquinas",
+      "fr": "Renforcement des coins",
+      "ja": "周辺半径補正",
+      "zh-Hans": "边缘半径补偿"
     },
     "运行助手": {
       "de": "Assistent starten",
@@ -8902,6 +9318,14 @@
       "fr": "La géométrie et les réglages optiques sont exclus par défaut. Choisissez Personnalisé pour sélectionner chaque réglage.",
       "ja": "標準ではジオメトリとレンズ設定を含みません。カスタムで項目を個別に選択できます。",
       "zh-Hans": "默认不包含几何与镜头。自定义可逐项选择。"
+    },
+    "默认启用捕获锐化": {
+      "de": "Aufnahmeschärfung standardmäßig aktivieren",
+      "en": "Enable Capture Sharpening by default",
+      "es": "Activar el enfoque de captura de forma predeterminada",
+      "fr": "Activer la netteté de capture par défaut",
+      "ja": "デフォルトでキャプチャシャープニングを有効にする",
+      "zh-Hans": "默认启用捕获锐化"
     },
     "默认开启，仅监听当前用户 ACL 命名管道（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
       "de": "Standardmäßig aktiv; nutzt ausschließlich eine Named Pipe mit Benutzer-ACL (kein TCP). Erste Übernahme erfordert Bestätigung und kann jederzeit gestoppt werden.",

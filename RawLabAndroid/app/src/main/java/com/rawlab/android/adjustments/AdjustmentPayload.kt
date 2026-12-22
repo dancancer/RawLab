@@ -3,6 +3,8 @@ package com.rawlab.android.adjustments
 import org.json.JSONObject
 import org.json.JSONArray
 import com.rawlab.android.settings.BwMixerWeights
+import com.rawlab.android.settings.CaptureSharpeningJson
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRLookSettings
@@ -58,6 +60,7 @@ data class AdjustmentPayload private constructor(
     val scopeVersion: Int,
     val localMasks: LocalMaskStackSettings? = null,
     val spotHeal: SpotHealSettings? = null,
+    val captureSharpening: CaptureSharpeningSettings? = null,
 ) {
     @JvmOverloads
     constructor(
@@ -65,6 +68,7 @@ data class AdjustmentPayload private constructor(
         values: Map<AdjustmentField, AdjustmentValue>,
         localMasks: LocalMaskStackSettings? = null,
         spotHeal: SpotHealSettings? = null,
+        captureSharpening: CaptureSharpeningSettings? = null,
     ) : this(
         source,
         values.mapValues { it.value.frozen() },
@@ -72,6 +76,7 @@ data class AdjustmentPayload private constructor(
         if (source.isHDR) 2 else 1,
         localMasks?.canonicalZeros(),
         spotHeal?.canonicalZeros(),
+        captureSharpening?.canonicalZeros(),
     )
     val fields get() = values.keys
     operator fun get(field: AdjustmentField) = values[field]
@@ -81,7 +86,9 @@ data class AdjustmentPayload private constructor(
 
     fun validate() {
         validateLocally()
-        DomainTransferNative.validatePayloadJson(encode())
+        if (values.isNotEmpty() || localMasks != null || spotHeal != null) {
+            DomainTransferNative.validatePayloadJson(encodeWithoutCaptureSharpening())
+        }
     }
 
     private fun validateLocally() {
@@ -99,7 +106,12 @@ data class AdjustmentPayload private constructor(
         } else {
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
-        if (values.isEmpty() && localMasks == null && spotHeal == null) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        captureSharpening?.let {
+            valid(!source.isHDR && source.isRaw && source.processingVersion == 4 && it.isValid(), "capture_sharpening")
+        }
+        if (values.isEmpty() && localMasks == null && spotHeal == null && captureSharpening == null) {
+            throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        }
         valid(source.identifier.isNotEmpty() && source.processingVersion in 1..4, "source")
         source.recipe?.let {
             valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
@@ -127,7 +139,11 @@ data class AdjustmentPayload private constructor(
         if (mode == "temperature") valid(temperature != AdjustmentValue.Null && tint != AdjustmentValue.Null, "white_balance values conflict with mode")
     }
 
-    fun encode(): String = JSONObject().apply {
+    internal fun encodeWithoutCaptureSharpening(): String = encodeJsonObject(includeCaptureSharpening = false).toString()
+
+    fun encode(): String = encodeJsonObject(includeCaptureSharpening = true).toString()
+
+    private fun encodeJsonObject(includeCaptureSharpening: Boolean): JSONObject = JSONObject().apply {
         val sourceJSON = JSONObject().put("identifier", source.identifier).put("is_raw", source.isRaw)
             .put("processing_version", source.processingVersion)
         source.recipe?.let { sourceJSON.put("recipe", JSONObject().put("id", it.id).put("strength", it.strength).put("settings_version", it.settingsVersion)) }
@@ -138,7 +154,10 @@ data class AdjustmentPayload private constructor(
             })
         localMasks?.let { put("local_masks", LocalMaskSpotHealJson.encodeLocalMasksJson(it)) }
         spotHeal?.let { put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(it)) }
-    }.toString()
+        if (includeCaptureSharpening) {
+            captureSharpening?.let { put("capture_sharpening", CaptureSharpeningJson.encodeWireJson(it)) }
+        }
+    }
 
     companion object {
         private val skipNativeValidation: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
@@ -160,12 +179,28 @@ data class AdjustmentPayload private constructor(
         private fun bool(value: Any?): Boolean { valid(value is Boolean, "boolean"); return value as Boolean }
         private fun objectValue(value: Any?): JSONObject { valid(value is JSONObject, "object"); return value as JSONObject }
         fun decode(json: String): AdjustmentPayload = try {
-            val integerKeys = setOf("payload_version", "scope_version", "processing_version", "settings_version")
+            val integerKeys = setOf("payload_version", "scope_version", "processing_version", "settings_version", "iterations")
             validateStrictJSON(json, integerKeys)
-            val normalizedJson = DomainTransferNative.validatePayloadJson(json)
-            validateStrictJSON(normalizedJson, integerKeys)
-            val root = JSONObject(normalizedJson)
-            rejectUnknown(root, setOf("payload_version", "scope_version", "source", "values", "local_masks", "spot_heal"))
+            val rawRoot = JSONObject(json)
+            rejectUnknown(rawRoot, setOf("payload_version", "scope_version", "source", "values", "local_masks", "spot_heal", "capture_sharpening"))
+            val decodedCaptureSharpening = rawRoot.opt("capture_sharpening")?.takeUnless { it == JSONObject.NULL }?.let {
+                CaptureSharpeningJson.decodeWireJson(objectValue(it))
+            }
+            val rawValues = rawRoot.optJSONObject("values")
+            val hasNativeContent = (rawValues != null && rawValues.length() > 0) ||
+                (rawRoot.has("local_masks") && !rawRoot.isNull("local_masks")) ||
+                (rawRoot.has("spot_heal") && !rawRoot.isNull("spot_heal"))
+            val root = if (hasNativeContent || decodedCaptureSharpening == null) {
+                val strippedJson = if (rawRoot.has("capture_sharpening")) {
+                    JSONObject(json).apply { remove("capture_sharpening") }.toString()
+                } else json
+                val normalizedJson = DomainTransferNative.validatePayloadJson(strippedJson)
+                validateStrictJSON(normalizedJson, integerKeys)
+                JSONObject(normalizedJson)
+            } else {
+                rawRoot
+            }
+            rejectUnknown(root, setOf("payload_version", "scope_version", "source", "values", "local_masks", "spot_heal", "capture_sharpening"))
             val decodedMasks = root.opt("local_masks")?.takeUnless { it == JSONObject.NULL }?.let {
                 LocalMaskSpotHealJson.decodeLocalMasksJson(objectValue(it))
             }
@@ -187,7 +222,7 @@ data class AdjustmentPayload private constructor(
                     source.opt("hdr_processing_version")?.takeUnless { it == JSONObject.NULL }?.let(::integer)), keys(values).associate { id ->
                     val field = AdjustmentField.fromID(id) ?: throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, id)
                     field to decodeValue(values.get(id))
-                }, integer(root.get("payload_version")), integer(root.get("scope_version")), decodedMasks, decodedHeal)
+                }, integer(root.get("payload_version")), integer(root.get("scope_version")), decodedMasks, decodedHeal, decodedCaptureSharpening)
             } finally {
                 skipNativeValidation.set(false)
             }

@@ -5,7 +5,7 @@ using System.Text;
 
 namespace RawLab.Windows;
 
-internal static class ParamsBinaryTlv
+internal static partial class ParamsBinaryTlv
 {
     internal const ushort WireVersion = 1;
     internal const int FrameHeaderBytes = 16;
@@ -69,7 +69,11 @@ internal static class ParamsBinaryTlv
         InputProfileCameraModel = 0x0012,
         InputProfileDngIndex = 0x0013,
         InputProfileFlags = 0x0014,
-
+        CaptureSharpeningFlags = 0x0015,
+        CaptureSharpeningRadius = 0x0016,
+        CaptureSharpeningThreshold = 0x0017,
+        CaptureSharpeningIterations = 0x0018,
+        CaptureSharpeningCornerBoost = 0x0019,
         LookPath = 0x0100,
         LookStrength = 0x0101,
         MasterRecipeActive = 0x0102,
@@ -78,7 +82,6 @@ internal static class ParamsBinaryTlv
         MasterRecipeTempKelvin = 0x0105,
         MasterRecipeTint = 0x0106,
         MasterRecipeWbPolicy = 0x0107,
-
         ExposureEv = 0x0200,
         ExposureMode = 0x0201,
         Brightness = 0x0202,
@@ -95,7 +98,6 @@ internal static class ParamsBinaryTlv
         ToneBlackPoint = 0x020D,
         ToneWhitePoint = 0x020E,
         ColorVibrance = 0x020F,
-
         WbMode = 0x0300,
         WbTempKelvin = 0x0301,
         WbTint = 0x0302,
@@ -106,7 +108,6 @@ internal static class ParamsBinaryTlv
         GradingGlobal = 0x0307,
         GradingBlending = 0x0308,
         GradingBalance = 0x0309,
-
         HslHueRed = 0x0310,
         HslHueOrange = 0x0311,
         HslHueYellow = 0x0312,
@@ -115,7 +116,6 @@ internal static class ParamsBinaryTlv
         HslHueBlue = 0x0315,
         HslHuePurple = 0x0316,
         HslHueMagenta = 0x0317,
-
         HslSatRed = 0x0318,
         HslSatOrange = 0x0319,
         HslSatYellow = 0x031A,
@@ -124,7 +124,6 @@ internal static class ParamsBinaryTlv
         HslSatBlue = 0x031D,
         HslSatPurple = 0x031E,
         HslSatMagenta = 0x031F,
-
         HslLumRed = 0x0320,
         HslLumOrange = 0x0321,
         HslLumYellow = 0x0322,
@@ -133,9 +132,7 @@ internal static class ParamsBinaryTlv
         HslLumBlue = 0x0325,
         HslLumPurple = 0x0326,
         HslLumMagenta = 0x0327,
-
         HslAll = 0x0328,
-
         CalShadowTint = 0x0330,
         CalRedHue = 0x0331,
         CalRedSat = 0x0332,
@@ -235,7 +232,11 @@ internal static class ParamsBinaryTlv
         HdrCamDevUseAi = 0x080D,
         HdrCamDevProcessingVersion = 0x080E,
         HdrCamDevRawDetail = 0x080F,
-
+        HdrCamDevCaptureSharpeningFlags = 0x0810,
+        HdrCamDevCaptureSharpeningRadius = 0x0811,
+        HdrCamDevCaptureSharpeningThreshold = 0x0812,
+        HdrCamDevCaptureSharpeningIterations = 0x0813,
+        HdrCamDevCaptureSharpeningCornerBoost = 0x0814,
         LocalMasks = 0x0A00,
         SpotHeal = 0x0A01
     }
@@ -253,7 +254,7 @@ internal static class ParamsBinaryTlv
                tag == Tag.RawDetail ||
                tag == Tag.TiffCompression ||
                tag == Tag.ExportColorSpace ||
-               (raw >= 0x000E && raw <= 0x0014) ||
+               (raw >= 0x000E && raw <= 0x0019) ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
                (raw >= 0x0102 && raw <= 0x0107) ||
@@ -276,7 +277,7 @@ internal static class ParamsBinaryTlv
     internal static bool IsCamDevFieldTag(Tag tag)
     {
         var raw = (ushort)tag;
-        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevRawDetail;
+        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevCaptureSharpeningCornerBoost;
     }
 
     internal sealed class FrameBuilder
@@ -740,7 +741,7 @@ internal static class ParamsBinaryTlv
         }
     }
 
-    internal sealed record SdrSnapshot(
+    internal sealed partial record SdrSnapshot(
         uint SchemaVersion,
         uint ProcessingVersion,
         uint RawDetail,
@@ -853,7 +854,7 @@ internal static class ParamsBinaryTlv
         string? InputProfileName = null,
         string? InputProfileCameraModel = null,
         uint InputProfileDngIndex = 0u,
-        uint InputProfileFlags = 3u)
+        uint InputProfileFlags = 3u, CaptureSharpeningSettings? CaptureSharpening = null)
     {
         public static SdrSnapshot FromSdr(
             Adjustments settings,
@@ -895,7 +896,7 @@ internal static class ParamsBinaryTlv
                 !bwMixer.IsDefault || !sharpenV2.IsDefault || !filmOptics.IsDefault ||
                 atmosphere.Texture != 0 || effects.GrainToneCurve != RawLab.Windows.GrainToneCurve.Legacy ||
                 effects.GrainFormatPreset != RawLab.Windows.GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
-            var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
+            var csEff = ResolveSdrCaptureSharpening(settings, isRaster, processingVersion);
             var activeInputProfile = includeInputProfile &&
                 !isRaster &&
                 processingVersion == 4 &&
@@ -911,7 +912,7 @@ internal static class ParamsBinaryTlv
             var hasV24OutputOptions = effectiveOutputFormat == ExportFormat.Tiff ||
                 effectiveTiffCompression != RawLab.Windows.TiffCompression.Deflate ||
                 effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
-            uint schemaVersion = hasInputProfile ? 25u : hasV24OutputOptions ? 24u : rawDetailOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            uint schemaVersion = csEff.RequiresSchemaV27 ? 27u : hasInputProfile ? 25u : hasV24OutputOptions ? 24u : csEff.IsLegacyV4SimpleOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u
@@ -985,7 +986,7 @@ internal static class ParamsBinaryTlv
             return new SdrSnapshot(
                 SchemaVersion: schemaVersion,
                 ProcessingVersion: processingVersion,
-                RawDetail: rawDetailOff ? 0u : 1u,
+                RawDetail: csEff.Enabled ? 1u : 0u,
                 X3fMode: isRaster || hasInputProfile ? 0u : (uint)settings.X3fMode,
                 RasterInput: isRaster,
                 LookPath: lookNorm,
@@ -1095,15 +1096,11 @@ internal static class ParamsBinaryTlv
                 InputProfileName: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.ProfileName) ? null : activeInputProfile.ProfileName,
                 InputProfileCameraModel: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.UniqueCameraModel) ? null : activeInputProfile.UniqueCameraModel,
                 InputProfileDngIndex: activeInputProfile is { IsDngEmbedded: true, DngProfileIndex: { } dngIdx } ? checked((uint)dngIdx) : 0u,
-                InputProfileFlags: activeInputProfile?.FlagBitmask ?? 3u);
+                InputProfileFlags: activeInputProfile?.FlagBitmask ?? 3u, CaptureSharpening: csEff);
         }
 
-        public bool CanPatchFrom(SdrSnapshot previous)
-        {
-            if (previous.AiDenoiseBlend.HasValue && !AiDenoiseBlend.HasValue)
-                return false;
-            return true;
-        }
+        public bool CanPatchFrom(SdrSnapshot previous) =>
+            !(previous.AiDenoiseBlend.HasValue && !AiDenoiseBlend.HasValue) && CanPatchCaptureSharpeningFrom(previous);
 
         private static void AppendNullableUtf8(FrameBuilder fb, Tag tag, string? value)
         {
@@ -1175,7 +1172,7 @@ internal static class ParamsBinaryTlv
             var fb = new FrameBuilder(FrameOp.FullSnapshot, FrameMode.Sdr);
             fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
-            if (RawDetail == 0u) fb.AddU32(Tag.RawDetail, RawDetail);
+            AppendFullCaptureSharpening(fb);
             AppendFullInputProfile(fb);
             fb.AddU32(Tag.X3fMode, X3fMode);
             fb.AddBool(Tag.RasterInput, RasterInput);
@@ -1302,7 +1299,7 @@ internal static class ParamsBinaryTlv
             var fb = new FrameBuilder(FrameOp.IncrementalPatch, FrameMode.Sdr);
             if (SchemaVersion != prev.SchemaVersion) fb.AddU32(Tag.SchemaVersion, SchemaVersion);
             if (ProcessingVersion != prev.ProcessingVersion) fb.AddU32(Tag.ProcessingVersion, ProcessingVersion);
-            if (RawDetail != prev.RawDetail) fb.AddU32(Tag.RawDetail, RawDetail);
+            AppendCaptureSharpeningPatch(fb, prev);
             AppendInputProfilePatch(fb, prev);
             if (X3fMode != prev.X3fMode) fb.AddU32(Tag.X3fMode, X3fMode);
             if (RasterInput != prev.RasterInput) fb.AddBool(Tag.RasterInput, RasterInput);

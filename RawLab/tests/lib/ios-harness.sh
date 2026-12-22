@@ -123,6 +123,7 @@ rawlab_ios_processor_export_sources() {
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+WBAndStats.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Errors/ProcessorError.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Helpers.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+CaptureSharpening.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Lens.swift"
     )
     case "$mode" in
@@ -218,7 +219,7 @@ rawlab_ios_compile_sony_ptpip() {
             return 2
             ;;
     esac
-    for source in pipeline/tether/sony_ptpip ffi/sony_ptpip_c pipeline/tether/sony_ptpip_session ffi/sony_ptpip_session_c domain/store/edit_store_android_props domain/store/edit_store_sqlite_raii domain/store/edit_store_legacy_canon domain/store/edit_store_strict_json domain/store/edit_store_sqlite domain/store/edit_store_sqlite_migrate domain/store/edit_store_sqlite_snapshots domain/store/edit_store_sqlite_presets domain/store/edit_store_sqlite_edits domain/store/edit_store_gui_bridge base/atomic_output_transaction platform/file_lock domain/color/dcp_compiler ffi/dcp_compiler_c; do
+    for source in pipeline/tether/sony_ptpip ffi/sony_ptpip_c pipeline/tether/sony_ptpip_session ffi/sony_ptpip_session_c domain/recipe/capture_sharpening_recipe domain/store/gui_store_capture_sharpening domain/store/edit_store_android_props domain/store/edit_store_sqlite_raii domain/store/edit_store_legacy_canon domain/store/edit_store_strict_json domain/store/edit_store_sqlite domain/store/edit_store_sqlite_migrate domain/store/edit_store_sqlite_snapshots domain/store/edit_store_sqlite_presets domain/store/edit_store_sqlite_edits domain/store/edit_store_gui_bridge base/atomic_output_transaction platform/file_lock domain/color/dcp_compiler ffi/dcp_compiler_c; do
         "${compiler_cmd[@]}" -std=c++17 -O2 \
             -isysroot "$sdk" -target "$target" \
             -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

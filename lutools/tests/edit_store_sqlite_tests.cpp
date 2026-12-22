@@ -989,7 +989,7 @@ void testMultiProcessOpenCloseWalShmRace(const std::filesystem::path& exeDir) {
     }
 
     const auto cliBin = exeDir / "sony2fuji";
-    if (std::filesystem::exists(cliBin)) {
+    if (std::filesystem::exists(cliBin) && sony2fuji::gui_store::currentHostPlatform().has_value()) {
         TempDirGuard guard("rawlab-sqlite-cli-mp");
         const auto dataDir = guard.dir / "data";
         const std::string dataDirStr = pathToUtf8(dataDir);

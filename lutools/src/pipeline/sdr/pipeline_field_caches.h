@@ -182,6 +182,11 @@ private:
     RenderStatus preflightAndResolveSource();
     RenderStatus loadLookAndAdmitGpu();
     RenderStatus prepareWorkingPixelsAndFieldCaches();
+    bool computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const;
+    bool computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const;
+    bool probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const;
+    bool canUseColdInteractiveHalfSizeRaw() const;
+    bool canUseViewportHalfSizeRaw() const;
     void ensureCpuBasicToneField();
     std::optional<RenderStatus> dispatchGpuOrCpuStages();
     RenderStatus finalizeAndWriteOutput(
@@ -241,8 +246,7 @@ private:
     int basicFieldSourceWidth_ = 0;
     int basicFieldSourceHeight_ = 0;
     ImageData viewportNoiseSource_;
-    ImageData waveletRawNoiseCopy_;
-    const ImageData* waveletNoiseSource_ = nullptr;
+    WaveletNoiseSourceView waveletNoiseSource_{};
 };
 
 }

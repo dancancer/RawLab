@@ -1,0 +1,200 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import RawLabLinux
+
+Rectangle {
+    id: root
+    objectName: "statusBarRow"
+
+    required property var controller
+
+    implicitHeight: 40
+    color: "#303033"
+
+    function gpuModeToIndex(mode) {
+        if (mode === 0) return 1
+        if (mode === 2) return 2
+        return 0
+    }
+
+    function indexToGpuMode(idx) {
+        if (idx === 1) return 0
+        if (idx === 2) return 2
+        return 1
+    }
+
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 1
+        color: "#444449"
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        spacing: 14
+
+        Row {
+            spacing: 6
+            Layout.alignment: Qt.AlignVCenter
+
+            Rectangle {
+                visible: root.controller.busy
+                width: 6
+                height: 6
+                radius: 3
+                anchors.verticalCenter: parent.verticalCenter
+                color: "#f2ce48"
+            }
+
+            Text {
+                text: root.controller.busy
+                      ? root.controller.trKey("正在显影…")
+                      : root.controller.trKey("就绪")
+                color: root.controller.busy ? "#f2ce48" : "#eeeef2"
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+
+        Text {
+            text: (root.controller.imageWidth > 0 && root.controller.imageHeight > 0)
+                  ? (root.controller.imageWidth + " × " + root.controller.imageHeight)
+                  : "—"
+            color: "#b1b1bc"
+            font.family: "monospace"
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
+            text: !root.controller.hasPhoto
+                  ? "—"
+                  : (root.controller.fitMode
+                     ? root.controller.trKey("适合窗口")
+                     : (Math.round(root.controller.zoomScale * 100) + "%"))
+            color: "#b1b1bc"
+            font.family: "monospace"
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Item {
+            Layout.fillWidth: true
+        }
+
+        Text {
+            objectName: "persistenceStatusLabel"
+            visible: text.length > 0
+            text: root.controller.exportStatusMessage.length > 0
+                  ? root.controller.exportStatusMessage
+                  : root.controller.saveStatusText
+            color: root.controller.exporting ? "#f2ce48" : "#b1b1bc"
+            font.pixelSize: 11
+            elide: Text.ElideRight
+            Layout.maximumWidth: 260
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
+            objectName: "backendReadout"
+            text: root.controller.backendName
+            color: "#b1b1bc"
+            font.family: "monospace"
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        ComboBox {
+            id: gpuCombo
+            objectName: "gpuModeCombo"
+            Layout.preferredWidth: 142
+            Layout.preferredHeight: 26
+            focusPolicy: Qt.NoFocus
+            model: [
+                root.controller.trKey("GPU 自动"),
+                root.controller.trKey("仅 CPU"),
+                root.controller.trKey("强制 GPU")
+            ]
+            Component.onCompleted: currentIndex = root.gpuModeToIndex(root.controller.gpuMode)
+            onActivated: function(index) {
+                root.controller.setGpuMode(root.indexToGpuMode(index))
+            }
+
+            Connections {
+                target: root.controller
+                function onGpuModeChanged() {
+                    const targetIdx = root.gpuModeToIndex(root.controller.gpuMode)
+                    if (gpuCombo.currentIndex !== targetIdx) {
+                        gpuCombo.currentIndex = targetIdx
+                    }
+                }
+            }
+
+            contentItem: Text {
+                leftPadding: 8
+                rightPadding: 22
+                text: gpuCombo.displayText
+                color: "#eeeef2"
+                font.pixelSize: 11
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+
+            indicator: EditorIcon {
+                x: gpuCombo.width - width - 6
+                y: (gpuCombo.height - height) / 2
+                width: 12
+                height: 12
+                kind: "ChevronDown"
+                color: "#b1b1bc"
+            }
+
+            background: Rectangle {
+                radius: 4
+                color: gpuCombo.hovered ? "#2a2b30" : "#212124"
+                border.width: 1
+                border.color: gpuCombo.popup.visible ? "#f2ce48" : "#444449"
+            }
+
+            delegate: ItemDelegate {
+                width: Math.max(0, gpuCombo.width - 8)
+                height: 28
+                highlighted: gpuCombo.highlightedIndex === index
+                contentItem: Text {
+                    text: modelData
+                    color: highlighted ? "#f2ce48" : "#eeeef2"
+                    font.pixelSize: 11
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
+                background: Rectangle {
+                    color: highlighted ? "#41454d" : "transparent"
+                }
+            }
+
+            popup: Popup {
+                y: -height - 4
+                width: gpuCombo.width
+                padding: 4
+                contentItem: ListView {
+                    clip: true
+                    implicitHeight: contentHeight
+                    model: gpuCombo.popup.visible ? gpuCombo.delegateModel : null
+                    currentIndex: gpuCombo.highlightedIndex
+                }
+                background: Rectangle {
+                    radius: 5
+                    color: "#292c32"
+                    border.width: 1
+                    border.color: "#444449"
+                }
+            }
+        }
+    }
+}

@@ -47,7 +47,14 @@ internal object StructuredSettingsCodec {
                 .put("perspectiveVertical", perspectiveVertical) })
             .put("processing", JSONObject().put("family", s.processing.family).put("version", s.processing.version)
                 .put("quality", s.processing.quality))
-        if (s.processing.version == 4 && !s.rawDetail) value.put("rawDetail", false)
+        if (s.processing.version == 4) {
+            val cs = s.effectiveCaptureSharpening
+            if (cs.isLegacyV4SimpleOff()) {
+                value.put("rawDetail", false)
+            } else if (!cs.isLegacyV4Default()) {
+                value.put("captureSharpening", CaptureSharpeningJson.encodeStoreJson(cs))
+            }
+        }
         if (s.processing.version == 4 && s.inputProfile != null && s.inputProfile.isValid) {
             value.put("inputProfile", inputProfileJSON(s.inputProfile))
         }
@@ -98,12 +105,12 @@ internal object StructuredSettingsCodec {
             else -> throw IllegalArgumentException("Unsupported settings encoding")
         }
         val json = encoded.removePrefix("v$version:")
-        val root = parseStrictJSONObject(json, setOf("version", "masterRecipeSettingsVersion", "exposureMode", "displayChromaDenoise", "quarterTurns", "proRAWDecodeVersion", "dngProfileIndex"))
+        val root = parseStrictJSONObject(json, setOf("version", "masterRecipeSettingsVersion", "exposureMode", "displayChromaDenoise", "quarterTurns", "proRAWDecodeVersion", "dngProfileIndex", "iterations"))
             .keysExactly("format", "version", "settings")
         require(root.string("format") == format && root.integer("version") == version) { "Unsupported settings format" }
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
-                "rawDetail", "inputProfile",
+                "rawDetail", "captureSharpening", "inputProfile",
                 "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
                 "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
@@ -123,8 +130,20 @@ internal object StructuredSettingsCodec {
             "flipHorizontal", "flipVertical", "straightenDegrees", "perspectiveHorizontal", "perspectiveVertical")
         val processing = s.getJSONObject("processing").keysExactly("family", "version", "quality")
         val decodedProcessing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality"))
-        val decodedRawDetail = if (s.has("rawDetail")) s.boolean("rawDetail") else true
-        val effectiveRawDetail = if (decodedProcessing.version == 4) decodedRawDetail else true
+        val hasRawDetail = s.has("rawDetail")
+        val decodedRawDetail = if (hasRawDetail) s.boolean("rawDetail") else true
+        val decodedCaptureSharpening = if (s.has("captureSharpening")) {
+            require(!s.isNull("captureSharpening")) { "captureSharpening must be a JSON object" }
+            val rawCs = s.get("captureSharpening")
+            require(rawCs is JSONObject) { "captureSharpening must be a JSON object" }
+            val cs = CaptureSharpeningJson.decodeStoreJson(rawCs)
+            if (hasRawDetail) require(decodedRawDetail == cs.enabled) { "Conflicting rawDetail and captureSharpening" }
+            cs
+        } else {
+            CaptureSharpeningSettings(enabled = decodedRawDetail)
+        }
+        val effectiveCaptureSharpening = if (decodedProcessing.version == 4) decodedCaptureSharpening else CaptureSharpeningSettings()
+        val effectiveRawDetail = effectiveCaptureSharpening.enabled
         val decodedInputProfile = if (s.has("inputProfile") && !s.isNull("inputProfile")) {
             decodeInputProfile(s.getJSONObject("inputProfile"))
         } else null
@@ -183,7 +202,8 @@ internal object StructuredSettingsCodec {
             opticalDiffusionJson = optionalAnalogObjectJson(s, "opticalDiffusion"),
             filmEmulsionJson = optionalAnalogObjectJson(s, "filmEmulsion"),
             localMasks = if (s.has("localMasks")) LocalMaskSpotHealJson.decodeLocalMasksJson(s.getJSONObject("localMasks")) else LocalMaskStackSettings(),
-            spotHeal = if (s.has("spotHeal")) LocalMaskSpotHealJson.decodeSpotHealJson(s.getJSONObject("spotHeal")) else SpotHealSettings())
+            spotHeal = if (s.has("spotHeal")) LocalMaskSpotHealJson.decodeSpotHealJson(s.getJSONObject("spotHeal")) else SpotHealSettings(),
+            captureSharpening = effectiveCaptureSharpening)
     }
 
     private fun optionalAnalogObjectJson(s: JSONObject, key: String): String? {

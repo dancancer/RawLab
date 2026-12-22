@@ -77,6 +77,7 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeRenderMaskOverlayCommitted(
     jint inputHeight,
     jint inputPixelFormat,
     jint edge,
+    jboolean interactive,
     jint layerIndex,
     jstring layerId,
     jfloat opacity,
@@ -106,7 +107,7 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeRenderMaskOverlayCommitted(
             0,
             edge,
             0,
-            false,
+            interactive != JNI_FALSE,
             edge > 0,
             nullptr,
             true

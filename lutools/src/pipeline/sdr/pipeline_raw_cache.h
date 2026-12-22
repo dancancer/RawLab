@@ -54,6 +54,10 @@ struct PipelineRawCache {
     RawCfaKind rawCfaKind = RawCfaKind::Unknown;
     bool rawCaptureSharpeningSupported = false;
     bool rawDualDemosaicSupported = false;
+    RAWCaptureSharpeningReport lastCaptureSharpeningReport{};
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport hdrCaptureSharpeningReport{};
+    bool hasHdrCaptureSharpeningReport = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
     float rawFocal35mm = 0.0f;
@@ -88,11 +92,30 @@ struct PipelineRawCache {
         focusLensTransform.reset();
     }
 
+    void resetProcessorOnly() noexcept {
+        rawProcessor.reset();
+        processorKey.clear();
+    }
+
     void resetProcessorAndWbValidity() noexcept {
         rawProcessor.reset();
         processorKey.clear();
         rawCacheWbValid = false;
         rawCacheAnchoredPreview = false;
+    }
+
+    bool computeCachedTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const {
+        if (rawDisplayReferred) return false;
+        if (rawProcessor && rawProcessor->computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers)) {
+            return true;
+        }
+        if (!hasCachedRawWb) return false;
+        float mul[4]{};
+        if (!cachedRawWb.multipliers(temperature, tint, mul)) return false;
+        multipliers[0] = mul[0];
+        multipliers[1] = mul[1];
+        multipliers[2] = mul[2];
+        return true;
     }
 
     void resetDecodedRawCache() noexcept {
@@ -105,7 +128,22 @@ struct PipelineRawCache {
         rawCfaKind = RawCfaKind::Unknown;
         rawCaptureSharpeningSupported = false;
         rawDualDemosaicSupported = false;
+        lastCaptureSharpeningReport = {};
+        hasCaptureSharpeningReport = false;
+        hdrCaptureSharpeningReport = {};
+        hasHdrCaptureSharpeningReport = false;
     }
 };
+
+struct CanonicalInputProfile;
+struct CameraInputProfile;
+
+namespace detail {
+RenderStatus resolvePipelineInputProfile(
+    const CanonicalInputProfile& spec,
+    const std::string& rawPath,
+    std::shared_ptr<const CameraInputProfile>& outProfile,
+    std::string& outError);
+}
 
 }

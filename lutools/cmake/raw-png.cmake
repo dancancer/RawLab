@@ -9,7 +9,7 @@ FetchContent_GetProperties(rawlab_spng)
 if(NOT rawlab_spng_POPULATED AND NOT FETCHCONTENT_SOURCE_DIR_RAWLAB_SPNG
         AND NOT FETCHCONTENT_FULLY_DISCONNECTED)
     include("${CMAKE_CURRENT_LIST_DIR}/download-archive.cmake")
-    set(spng_archive "${FETCHCONTENT_BASE_DIR}/rawlab_spng-cache/libspng-0.7.4.tar.gz")
+    rawlab_archive_path(rawlab_spng libspng-0.7.4.tar.gz spng_archive)
     rawlab_download_archive("${spng_url}" "${spng_sha256}" "${spng_archive}")
     set(spng_url "${spng_archive}")
 endif()

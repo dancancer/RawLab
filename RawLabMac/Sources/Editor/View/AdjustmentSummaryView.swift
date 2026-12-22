@@ -35,6 +35,14 @@ struct AdjustmentSummaryView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(identifier + ".spotHeal")
             }
+            if summary.includesCaptureSharpening, let csText = summary.captureSharpeningText {
+                HStack(spacing: 6) {
+                    Text(L10n.text("捕获锐化")).fontWeight(.medium)
+                    Text(csText).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(identifier + ".captureSharpening")
+            }
             if showsGroups {
             ForEach(summary.groups) { group in
                 DisclosureGroup {

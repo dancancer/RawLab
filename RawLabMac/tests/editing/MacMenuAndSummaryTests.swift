@@ -174,9 +174,12 @@ struct MacMenuAndSummaryTests {
             SpotHealItem(id: "s1", radius: 0.02, target: .init(x: 0.4, y: 0.4))
         ])
         check(!AdjustmentTransferScope.all().includeMasks && !AdjustmentTransferScope.all().includeHeal &&
+              !AdjustmentTransferScope.all().includeCaptureSharpening &&
               !AdjustmentTransferScope.modified().includeMasks && !AdjustmentTransferScope.modified().includeHeal &&
-              !AdjustmentTransferScope.custom([.exposure]).includeMasks && !AdjustmentTransferScope.custom([.exposure]).includeHeal,
-              "AdjustmentTransferScope defaults keep includeMasks and includeHeal unchecked across all/modified/custom")
+              !AdjustmentTransferScope.modified().includeCaptureSharpening &&
+              !AdjustmentTransferScope.custom([.exposure]).includeMasks && !AdjustmentTransferScope.custom([.exposure]).includeHeal &&
+              !AdjustmentTransferScope.custom([.exposure]).includeCaptureSharpening,
+              "AdjustmentTransferScope defaults keep includeMasks, includeHeal, and includeCaptureSharpening unchecked")
         let transferSnapshot = PhotoEditState(settings: localSource, filmID: "")
         let transferContext = AdjustmentTransferContext(identifier: "a.png", isRaw: false).withMacCapabilities()
         let defaultPayload = try! AdjustmentTransfer.capture(
@@ -228,17 +231,42 @@ struct MacMenuAndSummaryTests {
         var fields = AdjustmentTransferField.common
         var incM = false
         var incH = false
+        var incCS = true
+        var rawSource = Adjustments()
+        rawSource.captureSharpening = CaptureSharpeningSettings(enabled: true, radiusMode: .manual, radius: 1.05)
+        let rawTransferContext = AdjustmentTransferContext(identifier: "a.ARW", isRaw: true).withMacCapabilities()
+        let csPayload = try! AdjustmentTransfer.capture(
+            scope: .custom([.exposure], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: rawSource, filmID: ""),
+            context: rawTransferContext
+        )
+        let csSummary = AdjustmentTransferSummary(payload: csPayload)
+        check(csSummary.includesCaptureSharpening && csSummary.captureSharpeningText != nil && csSummary.count == 2,
+              "Explicit includeCaptureSharpening captures Capture Sharpening into payload and summary")
+
         _ = AdjustmentScopeEditor(
             scope: Binding(get: { scopeStr }, set: { scopeStr = $0 }),
             fields: Binding(get: { fields }, set: { fields = $0 }),
-            preview: .success(explicitPayload),
+            preview: .success(csPayload),
             lookName: { _, _ in nil },
             errorMessage: { $0.localizedDescription },
             includeMasks: Binding(get: { incM }, set: { incM = $0 }),
             includeHeal: Binding(get: { incH }, set: { incH = $0 }),
-            allowsLocalEdits: true
+            allowsLocalEdits: true,
+            includeCaptureSharpening: Binding(get: { incCS }, set: { incCS = $0 }),
+            allowsCaptureSharpening: true
         ).body
-        _ = AdjustmentSummaryView(payload: explicitPayload, lookName: { _, _ in nil }).body
+        _ = AdjustmentSummaryView(payload: csPayload, lookName: { _, _ in nil }).body
+        _ = CaptureSharpeningControls(model: model, resetVersion: 0).body
+        _ = CaptureSharpeningProcessingStatusRow(model: model).body
+        _ = MacCaptureSharpeningSettingsCard().body
+        let exifReport = CaptureSharpeningReport(autoSource: .exifAndImage, estimatedAutoSigma: 1.12, aperture: 11.0)
+        let exifCaption = CaptureSharpeningControls.autoRadiusCaption(report: exifReport)
+        let imgCaption = CaptureSharpeningControls.autoRadiusCaption(report: CaptureSharpeningReport(autoSource: .imageOnly, estimatedAutoSigma: 0.74))
+        let fallbackCaption = CaptureSharpeningControls.autoRadiusCaption(report: nil)
+        check(exifCaption.contains("1.12 px") && exifCaption.contains("f/11") &&
+              imgCaption.contains("0.74 px") && fallbackCaption.contains("0.80 px"),
+              "CaptureSharpeningControls.autoRadiusCaption formats EXIF, image-only, and fallback reports")
         _ = LocalMaskInspector(model: model, resetVersion: 0).body
         _ = SpotHealInspector(model: model, resetVersion: 0).body
 

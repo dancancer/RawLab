@@ -72,7 +72,7 @@ internal object CanonicalStateCodec {
         "toneCurveConfig", "curve", "colorGrading", "atmosphere", "cameraCalibration",
         "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
         "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal",
-        "hdr", "proRAWDecodeVersion", "sdrSnapshot", "rawDetail", "inputProfile",
+        "hdr", "proRAWDecodeVersion", "sdrSnapshot", "rawDetail", "captureSharpening", "inputProfile",
     )
 
     private val allowedTier1ExtensionKeys: Map<String, Set<String>> = mapOf(
@@ -180,6 +180,7 @@ internal object CanonicalStateCodec {
         if (v3Settings.has("sdrSnapshot")) canonicalSettings.put("sdrSnapshot", v3Settings.get("sdrSnapshot"))
         if (v3Settings.has("proRAWDecodeVersion")) canonicalSettings.put("proRAWDecodeVersion", v3Settings.get("proRAWDecodeVersion"))
         if (v3Settings.has("rawDetail")) canonicalSettings.put("rawDetail", v3Settings.getBoolean("rawDetail"))
+        if (v3Settings.has("captureSharpening")) canonicalSettings.put("captureSharpening", v3Settings.getJSONObject("captureSharpening"))
         if (v3Settings.has("inputProfile")) canonicalSettings.put("inputProfile", v3Settings.getJSONObject("inputProfile"))
 
         val stateObj = JSONObject()

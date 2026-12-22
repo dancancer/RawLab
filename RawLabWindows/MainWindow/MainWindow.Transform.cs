@@ -52,7 +52,7 @@ public partial class MainWindow
         SetStatus: SetStatus,
         GetSaveNoticeTooltip: () => SaveState.ToolTip as string,
         CancelViewingInput: CancelViewingInput,
-        ClearSharpenMaskPreview: () => ClearSharpenMaskPreview(),
+        ClearSharpenMaskPreview: () => { ClearSharpenMaskPreview(); ClearCaptureSharpeningMaskPreview(); },
         EndHoldingBefore: EndHoldingBefore,
         RefreshInspection: RefreshInspection,
         ResetHslPointer: () => ResultCanvas.ResetHslPointer(),

@@ -36,6 +36,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.rawlab.android.about.AboutDialog
 import com.rawlab.android.about.SettingsDialog
@@ -152,18 +157,10 @@ private fun RawLabApp(
     camera: CameraImportViewModel,
     diagnostics: com.rawlab.android.diagnostics.DiagnosticViewModel,
 ) {
-    val state by model.state.collectAsStateWithLifecycle()
-    val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
-    val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
-    val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
-    val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
-    val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
+    val hasDraft by remember(model) { model.state.mapState { it.draft != null } }.collectAsStateWithLifecycle()
+    val photoIdentity by remember(model) { model.state.mapState { it.photo?.identity } }.collectAsStateWithLifecycle()
+    val exportOptionsVisible by remember(model) { model.state.mapState { it.exportOptionsVisible } }.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
-    val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
-    val wbProbe by model.wbProbe.collectAsStateWithLifecycle()
-    val pointColorEyedropper by model.pointColorEyedropperEnabled.collectAsStateWithLifecycle()
-    val selectedPointColorSwatch by model.selectedPointColorSwatch.collectAsStateWithLifecycle()
-    val selectedSelectiveColorBand by model.selectedSelectiveColorBand.collectAsStateWithLifecycle()
     val updateState by updates.state.collectAsStateWithLifecycle()
     val usageState by usage.state.collectAsStateWithLifecycle()
     var about by rememberSaveable { mutableStateOf(false) }
@@ -184,10 +181,6 @@ private fun RawLabApp(
     val cameraState by camera.state.collectAsStateWithLifecycle()
     val tetherState by camera.tether.state.collectAsStateWithLifecycle()
     val transferState by model.adjustmentTransfer.collectAsStateWithLifecycle()
-    val snapshotLibrary by model.snapshotLibrary.collectAsStateWithLifecycle()
-    val referenceView by model.referenceView.collectAsStateWithLifecycle()
-    val referenceAlbumCandidates by model.referenceAlbumCandidates.collectAsStateWithLifecycle()
-    val focusPointState by model.focusPointState.collectAsStateWithLifecycle()
     var album by rememberSaveable { mutableStateOf(false) }
     var albumFromCamera by rememberSaveable { mutableStateOf(false) }
     var albumPhotoFocus by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -254,11 +247,7 @@ private fun RawLabApp(
         } else model.importPhoto(uri) { accepted -> if (accepted) album = false }
         fileFromCameraAlbum = false
     }
-    val openReferenceExternal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            model.selectReferenceExternalUri(uri)
-        }
-    }
+    val openReferenceExternal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::selectReferenceExternalUri) }
     val openLook = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.importLooks(uris)
     }
@@ -268,7 +257,7 @@ private fun RawLabApp(
     val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, format, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
-            exportColorSpace = if (!state.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
+            exportColorSpace = if (!model.state.value.edits.isHDREditing && format.supportsExportColorSpace) exportColorSpace else ExportColorSpace.SRGB,
             jpegQuality = exportJpegQuality,
             includeLocation = exportIncludeLocation,
             includeSerialNumbers = exportIncludeSerialNumbers)
@@ -276,7 +265,7 @@ private fun RawLabApp(
     val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) {
         if (it == null) model.returnToExportOptions()
         else model.export(it, ExportFormat.PNG, pendingExportLongEdgeText.toIntOrNull(), outputSharpening,
-            exportColorSpace = if (!state.edits.isHDREditing) exportColorSpace else ExportColorSpace.SRGB,
+            exportColorSpace = if (!model.state.value.edits.isHDREditing) exportColorSpace else ExportColorSpace.SRGB,
             includeLocation = exportIncludeLocation,
             includeSerialNumbers = exportIncludeSerialNumbers)
     }
@@ -334,10 +323,26 @@ private fun RawLabApp(
         pendingBatch.firstOrNull()?.let { job ->
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(AppStrings.text(R.string.message_unfinished_batch_export), Modifier.weight(1f))
-                TextButton(onClick = { model.resumeBatch(job) }, enabled = state.draft == null) { Text(AppStrings.text(R.string.message_view_task)) }
+                TextButton(onClick = { model.resumeBatch(job) }, enabled = !hasDraft) { Text(AppStrings.text(R.string.message_view_task)) }
             }
         }
         Box(Modifier.weight(1f)) {
+        val state by model.state.collectAsStateWithLifecycle()
+        val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
+        val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
+        val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
+        val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
+        val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
+        val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
+        val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
+        val wbProbe by model.wbProbe.collectAsStateWithLifecycle()
+        val pointColorEyedropper by model.pointColorEyedropperEnabled.collectAsStateWithLifecycle()
+        val selectedPointColorSwatch by model.selectedPointColorSwatch.collectAsStateWithLifecycle()
+        val selectedSelectiveColorBand by model.selectedSelectiveColorBand.collectAsStateWithLifecycle()
+        val snapshotLibrary by model.snapshotLibrary.collectAsStateWithLifecycle()
+        val referenceView by model.referenceView.collectAsStateWithLifecycle()
+        val referenceAlbumCandidates by model.referenceAlbumCandidates.collectAsStateWithLifecycle()
+        val focusPointState by model.focusPointState.collectAsStateWithLifecycle()
         EditorScreen(state, onAlbum = { model.setEditorActive(false); albumFromCamera = false; albumPhotoFocus = emptyList(); album = true }, onFile = { openFile.launch(arrayOf("*/*")) },
             cameraOriginalsInspect = camera::inspectOriginals,
             cameraOriginalsPending = camera::pendingOriginalsCleanup,
@@ -353,9 +358,10 @@ private fun RawLabApp(
                     completed(accepted)
                 }
             },
-            sharpenMaskOverlay = sharpenMaskOverlay,
+            sharpenMaskOverlay = sharpenMaskOverlay, captureSharpeningMaskActive = captureSharpeningMaskActive,
             onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
+            onCaptureSharpeningMaskPreviewChange = model::setCaptureSharpeningMaskPreview,
             localMaskOverlay = localMaskOverlay,
             maskColorEyedropperEnabled = maskColorEyedropper,
             onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
@@ -485,16 +491,13 @@ private fun RawLabApp(
     if (presetLibrary) AdjustmentPresetSheet(model, savingPreset,
         onClose = { presetLibrary = false; savingPreset = false; presetLibraryRevision++ },
         onRequest = { action -> presetLibrary = false; savingPreset = false; presetLibraryRevision++; presetAction = action })
-    LaunchedEffect(state.photo?.identity) {
-        NativeProcessor.clearJpegSizeEstimateCache()
-    }
-    LaunchedEffect(state.exportOptionsVisible) {
-        if (!state.exportOptionsVisible) NativeProcessor.clearJpegSizeEstimateCache()
-    }
-    if (state.exportOptionsVisible) ModalBottomSheet(
+    LaunchedEffect(photoIdentity) { NativeProcessor.clearJpegSizeEstimateCache() }
+    LaunchedEffect(exportOptionsVisible) { if (!exportOptionsVisible) NativeProcessor.clearJpegSizeEstimateCache() }
+    if (exportOptionsVisible) ModalBottomSheet(
         onDismissRequest = { model.cancelExport() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
+        val state by model.state.collectAsStateWithLifecycle()
         EditorSheetSystemBars()
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).imePadding().padding(horizontal = 24.dp)) {
             Text(stringResource(R.string.export), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 16.dp))
@@ -653,6 +656,7 @@ private fun RawLabApp(
         )
     }
     if (settingsOpen) {
+        val state by model.state.collectAsStateWithLifecycle()
         val diagnosticState by diagnostics.state.collectAsStateWithLifecycle()
         val editorPreferences = remember(context) {
             context.getSharedPreferences("editor", android.content.Context.MODE_PRIVATE)
@@ -724,3 +728,12 @@ internal fun adjustmentHistorySheetFor(userRequested: Boolean, results: List<Adj
     if (userRequested || results.any { it.status == AdjustmentStatus.BLOCKED || it.status == AdjustmentStatus.CONFLICT ||
         (it.status == AdjustmentStatus.FAILED && (it.error as? AdjustmentTransferException)?.reason != AdjustmentFailure.DRAFT)
     }) AdjustmentSheet.HISTORY else null
+
+private fun <T, R> StateFlow<T>.mapState(transform: (T) -> R): StateFlow<R> = object : StateFlow<R> {
+    override val replayCache: List<R> get() = listOf(value)
+    override val value: R get() = transform(this@mapState.value)
+    override suspend fun collect(collector: FlowCollector<R>): Nothing {
+        this@mapState.map(transform).distinctUntilChanged().collect(collector)
+        awaitCancellation()
+    }
+}

@@ -62,7 +62,7 @@ public partial class MainWindow
         if (documentController.File == null) return;
         var calibration = documentController.Settings.AsShot;
         var previousLook = previous?.Edit?.Look;
-        var restored = saved.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(documentController.File);
+        var restored = saved.Edit?.Settings.Restore() ?? documentController.PrepareOpenBaselineDefaultSettings(documentController.File);
         if (calibration != null) restored.ResolveWhiteBalance(calibration);
         var restoredLook = saved.Edit is { } edit ? ResolveLook(edit) : null;
         documentController.Settings = restored;

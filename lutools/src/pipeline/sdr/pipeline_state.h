@@ -38,6 +38,7 @@ struct PipelineEditState {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     CanonicalInputProfile inputProfile{};
     WaveletDenoiseOptions waveletDenoise{false, 40, 46, 50, ProcessingVersion::Legacy};
     PhotoEffectsOptions photoEffects{};

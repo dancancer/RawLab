@@ -17,6 +17,16 @@ public partial class MainWindow
     internal DesktopUpdateController DesktopUpdates => workspaceController.DesktopUpdates;
     internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => workspaceController.AiPreferenceStore; set => workspaceController.AiPreferenceStore = value; }
     internal InspectorPreferenceStore InspectorPreferenceStoreInstance { get => workspaceController.InspectorPreferenceStore; set => workspaceController.InspectorPreferenceStore = value; }
+    internal CaptureSharpeningDefaults CaptureSharpeningDefaultsForTests
+    {
+        get => documentController.CaptureSharpeningDefaults;
+        set
+        {
+            documentController.CaptureSharpeningDefaults = value;
+            previewController.InvalidateWarmSessionsAndPrefetch();
+        }
+    }
+    internal CaptureSharpeningPreferenceStore CaptureSharpeningPreferenceStoreInstance { get => documentController.CaptureSharpeningPreferenceStore; set => documentController.CaptureSharpeningPreferenceStore = value; }
     internal InspectorExpansionMode InspectorExpansionMode => inspectorController.ExpansionMode;
     internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests =>
         Enum.GetValues<EditorAdjustmentGroup>().Where(inspectorController.IsGroupExpanded).ToHashSet();
@@ -135,6 +145,9 @@ public partial class MainWindow
             documentController.Settings);
     internal Task WaitForReferenceWorkerIdleForTestsAsync() => previewController.WaitForReferenceWorkerIdleAsync();
     internal bool HasReferenceEngineForTests => previewController.HasReferenceEngineForTests;
+    internal Task WaitForCaptureSharpeningMaskWorkerIdleForTestsAsync() => previewController.WaitForCaptureSharpeningMaskWorkerIdleAsync();
+    internal bool HasCaptureSharpeningMaskEngineForTests => previewController.HasCaptureSharpeningMaskEngineForTests;
+    internal CaptureSharpeningSettings OpenBaselineCaptureSharpeningForTests => documentController.OpenBaselineCaptureSharpening;
 
     internal void SetPendingAllResetForTests(string? targetFile, long targetOpenRevision, EditorAdjustmentTool tool, EditorAdjustmentGroup? group) =>
         inspectorController.PendingAllReset = targetFile == null ? null : new PendingAllReset(targetFile, targetOpenRevision, tool, group);

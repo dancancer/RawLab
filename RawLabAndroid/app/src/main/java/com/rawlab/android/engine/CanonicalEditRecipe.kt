@@ -5,6 +5,8 @@ import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.settings.CameraInputProfileSource
+import com.rawlab.android.settings.CaptureSharpeningJson
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
@@ -415,7 +417,7 @@ private fun EditSettings.encodeSdrCore(
         edits.put("input_profile", ipObj)
     }
 
-    val rawDetailOff = !isRaster && processing.version == 4 && !rawDetail
+    val csDecision = applySdrCaptureSharpeningEdits(isRaster, edits)
     val activeV22 = !localMasks.isDefault || !spotHeal.isDefault
     val activeV14 = !effectiveCalibration.isDefault || !pointColor.isDefault || !effectiveSelectiveColor.isDefault ||
         !bwMixer.isDefault || effectiveTexture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
@@ -425,14 +427,14 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (activeV26) 26 else if (sendsInputProfile) 25 else if (hasV24OutputOptions) 24 else if (rawDetailOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (csDecision.requiresV27) 27 else if (activeV26) 26 else if (sendsInputProfile) 25 else if (hasV24OutputOptions) 24 else if (csDecision.simpleOff) 23 else if (activeV22) 22 else if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)
             .put("quality", processing.quality))
         .put("input", JSONObject().put("type", if (isRaster) "raster" else "raw"))
         .put("edits", edits)
-    if (rawDetailOff) {
+    if (csDecision.simpleOff) {
         root.put("raw_detail", "off")
     }
     if (outputSharpening != OutputSharpening.OFF || hasV24OutputOptions) {
@@ -463,13 +465,28 @@ private fun EditSettings.encodeSdrCore(
     return root.toString()
 }
 
+private data class SdrCaptureSharpeningDecision(val requiresV27: Boolean, val simpleOff: Boolean)
+
+private fun EditSettings.applySdrCaptureSharpeningEdits(
+    isRaster: Boolean,
+    edits: JSONObject,
+): SdrCaptureSharpeningDecision {
+    if (isRaster || processing.version != 4) return SdrCaptureSharpeningDecision(false, false)
+    val cs = effectiveCaptureSharpening.canonicalZeros()
+    if (cs.isLegacyV4Default()) return SdrCaptureSharpeningDecision(false, false)
+    if (cs.isLegacyV4SimpleOff()) return SdrCaptureSharpeningDecision(false, true)
+    edits.put("capture_sharpening", CaptureSharpeningJson.encodeWireJson(cs))
+    return SdrCaptureSharpeningDecision(true, false)
+}
+
 internal fun HDRCameraDevelopmentSettings.toCameraDevelopmentJson(
     processingVersion: Int,
     profileDirectory: File? = null,
     useAi: Boolean = false,
     rawDetail: Boolean = true,
+    captureSharpening: CaptureSharpeningSettings? = null,
 ): String = JSONObject()
-    .put("camera_development", toCameraDevelopmentObject(processingVersion, profileDirectory, useAi, rawDetail))
+    .put("camera_development", toCameraDevelopmentObject(processingVersion, profileDirectory, useAi, rawDetail, captureSharpening))
     .toString()
 
 internal fun HDRSettings.toHdrSessionStateJson(
@@ -480,6 +497,7 @@ internal fun HDRSettings.toHdrSessionStateJson(
     cameraProcessingVersion: Int? = null,
     useCameraAi: Boolean = false,
     cameraRawDetail: Boolean = true,
+    cameraCaptureSharpening: CaptureSharpeningSettings? = null,
 ): String {
     val effectiveVersion = maxOf(processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
     val schemaVersion = when (effectiveVersion) {
@@ -578,7 +596,7 @@ internal fun HDRSettings.toHdrSessionStateJson(
     }
     if (camera != null) {
         root.put("camera_development",
-            camera.toCameraDevelopmentObject(cameraProcessingVersion ?: 3, profileDirectory, useCameraAi, cameraRawDetail))
+            camera.toCameraDevelopmentObject(cameraProcessingVersion ?: 3, profileDirectory, useCameraAi, cameraRawDetail, cameraCaptureSharpening))
     }
     return root.toString()
 }
@@ -588,6 +606,7 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
     profileDirectory: File?,
     useAi: Boolean,
     rawDetail: Boolean = true,
+    captureSharpening: CaptureSharpeningSettings? = null,
 ): JSONObject {
     val effectiveVersion = processingVersion.coerceIn(1, 4)
     val obj = JSONObject()
@@ -603,8 +622,13 @@ private fun HDRCameraDevelopmentSettings.toCameraDevelopmentObject(
         .put("lens_auto_crop", lensAutoCrop)
         .put("use_ai", useAi)
         .put("processing_version", effectiveVersion)
-    if (effectiveVersion == 4 && !rawDetail) {
-        obj.put("raw_detail", "off")
+    if (effectiveVersion == 4) {
+        val cs = (captureSharpening ?: CaptureSharpeningSettings(enabled = rawDetail)).canonicalZeros()
+        if (cs.isLegacyV4SimpleOff()) {
+            obj.put("raw_detail", "off")
+        } else if (!cs.isLegacyV4Default()) {
+            obj.put("capture_sharpening", CaptureSharpeningJson.encodeWireJson(cs))
+        }
     }
     lensProfile?.let { obj.put("lens_profile_id", it) }
     cameraProfile?.let { profile ->

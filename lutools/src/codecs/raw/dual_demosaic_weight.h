@@ -60,7 +60,13 @@ struct BlendStats {
 using BandHook = std::function<void(int band, int bands)>;
 using WeightRowSink = std::function<void(int y, const float* weights)>;
 
-void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& params, int bandRows,
+using QuadPixel = uint16_t[4];
+
+void blend(const CameraView& vng, QuadPixel* image, const NoiseParams& params, int bandRows,
            const BandHook& beforeBand = {}, BlendStats* stats = nullptr, const WeightRowSink& sink = {});
+
+void blendIntoVng(QuadPixel* vngInOut, const QuadPixel* aahd, const CameraView& vngMeta,
+                  const NoiseParams& params, int bandRows, const BandHook& beforeBand = {},
+                  BlendStats* stats = nullptr, const WeightRowSink& sink = {});
 
 }

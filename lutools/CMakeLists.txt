@@ -2,11 +2,18 @@ cmake_minimum_required(VERSION 3.15)
 project(Sony2FujiLUT VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-ffp-contract=off)
+endif()
 
 option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
 option(SONY2FUJI_ENABLE_GPU "Enable GPU acceleration" ON)
+option(SONY2FUJI_REQUIRE_GLES "Fail configure when Linux EGL or GLES 3.1 development files are missing" OFF)
+if(BUILD_SHARED_LIB AND UNIX AND NOT APPLE)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 include(CTest)
 include(cmake/ThirdPartyDeps.cmake)
 include(cmake/rawlab_add_test.cmake)
@@ -96,6 +103,8 @@ set(CORE_SOURCES
     src/backends/cpu_hwy/photo_color_hwy.cpp
     src/codecs/raw/raw_processor.cpp
     src/codecs/raw/raw_processor_decode.cpp
+    src/codecs/raw/raw_processor_capture_cache.cpp
+    src/codecs/raw/raw_processor_capture_mask.cpp
     src/codecs/raw/raw_processor_roi.cpp
     src/codecs/raw/raw_processor_metadata.cpp
     src/codecs/raw/file_path.cpp
@@ -112,6 +121,7 @@ set(CORE_SOURCES
     src/base/luma_noise_model.cpp
     src/domain/effects/noise_model.cpp
     src/codecs/raw/capture_sharpening.cpp
+    src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
@@ -153,6 +163,7 @@ set(CORE_SOURCES
     src/base/pinned_source_file.cpp
     src/base/atomic_output_transaction.cpp
     src/domain/recipe/render_params.cpp
+    src/domain/recipe/capture_sharpening_recipe.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
@@ -168,6 +179,7 @@ set(CORE_SOURCES
     src/domain/store/edit_store_sqlite_edits.cpp
     src/domain/store/edit_store_gui_bridge.cpp
     src/domain/store/gui_store.cpp
+    src/domain/store/gui_store_capture_sharpening.cpp
     src/domain/store/gui_store_validation.cpp
     src/domain/store/gui_store_macos.cpp
     src/domain/store/gui_store_windows.cpp
@@ -190,6 +202,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
     src/pipeline/sdr/pipeline_raw.cpp
+    src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
@@ -237,6 +250,7 @@ set(CORE_SOURCES
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp
     src/backends/gpu/common/compute_denoise.cpp
+    src/backends/gpu/common/capture_sharpening_gpu.cpp
     src/backends/gpu/common/eaw_gpu.cpp
     src/backends/gpu/common/eaw_gpu_dispatch.cpp
     src/backends/gpu/common/hdr_gpu.cpp
@@ -250,8 +264,12 @@ elseif(MSVC)
 endif()
 if(WIN32)
     list(APPEND CORE_SOURCES src/codecs/raster/display_image_windows.cpp)
-else()
+elseif(APPLE)
     list(APPEND CORE_SOURCES src/codecs/raster/display_image.cpp)
+else()
+    list(APPEND CORE_SOURCES
+        src/codecs/raster/display_image_portable.cpp
+        src/codecs/raster/display_image_portable_codecs.cpp)
 endif()
 if(APPLE)
     list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm)
@@ -341,6 +359,7 @@ if(SONY2FUJI_ENABLE_GPU)
             src/backends/gpu/metal/metal_photo_surface.mm
             src/backends/gpu/metal/metal_stats.mm
             src/backends/gpu/metal/metal_denoise.mm
+            src/backends/gpu/metal/metal_capture_sharpening.mm
             src/backends/gpu/metal/metal_eaw.mm
             src/backends/gpu/metal/metal_sharpen.mm
             src/backends/gpu/metal/metal_hdr.mm
@@ -355,23 +374,37 @@ if(SONY2FUJI_ENABLE_GPU)
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
         set_source_files_properties(${SONY2FUJI_METAL_ARC_SOURCES} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
+    set(SONY2FUJI_GLES_SOURCES
+        src/backends/gpu/gles/gles_lut.cpp
+        src/backends/gpu/gles/gles_photo.cpp
+        src/backends/gpu/gles/gles_photo_context.cpp
+        src/backends/gpu/gles/gles_photo_passes.cpp
+        src/backends/gpu/gles/gles_photo_spatial.cpp
+        src/backends/gpu/gles/gles_photo_prelook.cpp
+        src/backends/gpu/gles/gles_photo_surface.cpp
+        src/backends/gpu/gles/gles_photo_resident.cpp
+        src/backends/gpu/gles/gles_photo_dispatch.cpp
+        src/backends/gpu/gles/gles_denoise.cpp
+        src/backends/gpu/gles/gles_hdr.cpp
+        src/backends/gpu/gles/gles_hdr_context.cpp
+        src/backends/gpu/gles/gles_hdr_passes.cpp
+        src/backends/gpu/gles/gles_hdr_surface.cpp)
     if(ANDROID)
-        list(APPEND CORE_SOURCES
-            src/backends/gpu/gles/gles_lut.cpp
-            src/backends/gpu/gles/gles_photo.cpp
-            src/backends/gpu/gles/gles_photo_context.cpp
-            src/backends/gpu/gles/gles_photo_passes.cpp
-            src/backends/gpu/gles/gles_photo_spatial.cpp
-            src/backends/gpu/gles/gles_photo_prelook.cpp
-            src/backends/gpu/gles/gles_photo_surface.cpp
-            src/backends/gpu/gles/gles_photo_resident.cpp
-            src/backends/gpu/gles/gles_photo_dispatch.cpp
-            src/backends/gpu/gles/gles_denoise.cpp
-            src/backends/gpu/gles/gles_hdr.cpp
-            src/backends/gpu/gles/gles_hdr_context.cpp
-            src/backends/gpu/gles/gles_hdr_passes.cpp
-            src/backends/gpu/gles/gles_hdr_surface.cpp)
+        list(APPEND CORE_SOURCES ${SONY2FUJI_GLES_SOURCES})
+        set(SONY2FUJI_ENABLE_GLES ON)
         add_compile_definitions(SONY2FUJI_ENABLE_GLES)
+    elseif(UNIX AND NOT APPLE)
+        find_path(RAWLAB_EGL_INCLUDE_DIR EGL/egl.h)
+        find_path(RAWLAB_GLES31_INCLUDE_DIR GLES3/gl31.h)
+        find_library(RAWLAB_EGL_LIBRARY NAMES EGL)
+        find_library(RAWLAB_GLES_LIBRARY NAMES GLESv2 GLESv3)
+        if(RAWLAB_EGL_INCLUDE_DIR AND RAWLAB_GLES31_INCLUDE_DIR AND RAWLAB_EGL_LIBRARY AND RAWLAB_GLES_LIBRARY)
+            list(APPEND CORE_SOURCES ${SONY2FUJI_GLES_SOURCES})
+            set(SONY2FUJI_ENABLE_GLES ON)
+            add_compile_definitions(SONY2FUJI_ENABLE_GLES)
+        elseif(SONY2FUJI_REQUIRE_GLES)
+            message(FATAL_ERROR "EGL and OpenGL ES 3.1 development files are required when SONY2FUJI_REQUIRE_GLES=ON")
+        endif()
     endif()
 endif()
 
@@ -407,6 +440,11 @@ if(SONY2FUJI_ENABLE_GPU AND WIN32)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES d3d11 dxgi d3dcompiler)
 endif()
 if(SONY2FUJI_ENABLE_LENSFUN)
+    if(TARGET ${LENSFUN_LIBRARY})
+        target_include_directories(sony2fuji_core_objects PRIVATE $<TARGET_PROPERTY:${LENSFUN_LIBRARY},INTERFACE_INCLUDE_DIRECTORIES>)
+    elseif(LENSFUN_INCLUDE_DIRS)
+        target_include_directories(sony2fuji_core_objects PRIVATE ${LENSFUN_INCLUDE_DIRS})
+    endif()
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ${LENSFUN_LIBRARY})
 endif()
 if(SONY2FUJI_ENABLE_DNGSDK)
@@ -436,6 +474,9 @@ if(SONY2FUJI_ENABLE_GPU AND APPLE)
 endif()
 if(SONY2FUJI_ENABLE_GPU AND ANDROID)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES EGL GLESv3 log)
+elseif(SONY2FUJI_ENABLE_GPU AND SONY2FUJI_ENABLE_GLES AND UNIX AND NOT APPLE)
+    target_include_directories(sony2fuji_core_objects PRIVATE "${RAWLAB_EGL_INCLUDE_DIR}" "${RAWLAB_GLES31_INCLUDE_DIR}")
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "${RAWLAB_EGL_LIBRARY}" "${RAWLAB_GLES_LIBRARY}")
 endif()
 
 find_package(Threads REQUIRED)

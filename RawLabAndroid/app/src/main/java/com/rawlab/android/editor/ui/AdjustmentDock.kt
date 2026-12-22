@@ -140,6 +140,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    captureSharpening: CaptureSharpeningUiActions = CaptureSharpeningUiActions(),
     onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     maskColorEyedropperEnabled: Boolean = false,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
@@ -207,7 +208,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             val columns = com.rawlab.android.editor.controls.editorGridColumns(fontScale)
             val group = (EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS)
                 .let { if (EditorAdjustmentRules.isGroupAvailable(it, edits.isHDREditing)) it else EditorAdjustmentGroup.LIGHT }
-            val gridItems = mobileEditorTools(group) + if (group == EditorAdjustmentGroup.LOOKS) listOf(-2) else emptyList()
+            val gridItems = detailGridTools(state, group) + if (group == EditorAdjustmentGroup.LOOKS) listOf(-2) else emptyList()
             val gridHeight by animateDpAsState(
                 com.rawlab.android.editor.controls.editorAdaptiveGridHeight(gridItems.size, fontScale).dp,
                 tween(160),
@@ -535,6 +536,15 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 { value, dragging -> editParameter(edits.withEditingDehaze(value), dragging) }, { editParameter(edits.withEditingDehaze(0f), false) })
             28 -> NumericControl(R.string.texture, edits.texture, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(texture = value), dragging) }, { editParameter(edits.copy(texture = 0f), false) })
+            37 -> CaptureSharpeningControls(
+                state = state,
+                edits = edits,
+                enabled = parameterEnabled,
+                actions = captureSharpening,
+                onEdit = editParameter,
+                onSwitchToV4 = { onEdit(edits.selectProcessingVersion(4), false) },
+                onReset = { resetParameter(EditorResetScope.Tool(37)) },
+            )
             10 -> if (edits.isHDREditing) {
                 NumericControl(R.string.sharpening, edits.editingSharpening * 100, 0f..200f, "%", parameterEnabled,
                     { value, dragging -> editParameter(edits.withEditingSharpening(value / 100), dragging) }, { editParameter(edits.withEditingSharpening(0f), false) })
@@ -675,25 +685,9 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         }
                     }
                 }
-                if (EditorAdjustmentRules.showsRawDetailToggle(inputKind, x3fInput, edits, sourceSupportsRawDetail, isCameraRawHDR)) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(stringResource(R.string.raw_detail_optimization), Modifier.weight(1f))
-                        Switch(
-                            checked = edits.rawDetail,
-                            onCheckedChange = { onEdit(edits.copy(rawDetail = it), false) },
-                            enabled = controlsAllowed,
-                            modifier = Modifier.testTag("processing.rawDetail"),
-                        )
-                    }
-                    Text(
-                        stringResource(R.string.raw_detail_optimization_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("processing.rawDetail.caption"),
-                    )
+                CaptureSharpeningProcessingSummary(state, edits, controlsAllowed) {
+                    onDismissProcessingContext()
+                    selectTool(37)
                 }
                 inputProfileProcessingContent()
                 if (x3fInput) {

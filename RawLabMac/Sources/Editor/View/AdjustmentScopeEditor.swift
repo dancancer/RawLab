@@ -13,6 +13,8 @@ struct AdjustmentScopeEditor: View {
     var includeMasks: Binding<Bool>? = nil
     var includeHeal: Binding<Bool>? = nil
     var allowsLocalEdits = true
+    var includeCaptureSharpening: Binding<Bool>? = nil
+    var allowsCaptureSharpening = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -42,7 +44,15 @@ struct AdjustmentScopeEditor: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            if scope != "custom", let includeCaptureSharpening, allowsCaptureSharpening {
+                                Toggle(L10n.text("捕获锐化"), isOn: includeCaptureSharpening)
+                                    .accessibilityIdentifier(identifier + ".captureSharpening")
+                            }
                         }
+                        Divider()
+                    } else if scope != "custom", let includeCaptureSharpening, allowsCaptureSharpening {
+                        Toggle(L10n.text("捕获锐化"), isOn: includeCaptureSharpening)
+                            .accessibilityIdentifier(identifier + ".captureSharpening")
                         Divider()
                     }
                     AdjustmentScopeSummaryView(preview: preview, modified: scope == "modified", lookName: lookName,
@@ -53,13 +63,17 @@ struct AdjustmentScopeEditor: View {
                             fields.removeAll()
                             includeMasks?.wrappedValue = false
                             includeHeal?.wrappedValue = false
+                            includeCaptureSharpening?.wrappedValue = false
                         }
-                        .disabled(fields.isEmpty && !(includeMasks?.wrappedValue ?? false) && !(includeHeal?.wrappedValue ?? false))
+                        .disabled(fields.isEmpty && !(includeMasks?.wrappedValue ?? false) && !(includeHeal?.wrappedValue ?? false) && !(includeCaptureSharpening?.wrappedValue ?? false))
                         .accessibilityIdentifier(identifier + ".clear")
                         ForEach(["looks", "light", "color", "effects", "detail", "geometry"].filter { group in allowed.contains { $0.group==group } }, id: \.self) { group in
                             DisclosureGroup {
                                 let members = AdjustmentTransferField.allCases.filter { $0.group == group && allowed.contains($0) }
-                                Toggle(L10n.text("选择此组"), isOn: groupBinding(members)).fontWeight(.medium)
+                                Toggle(L10n.text("选择此组"), isOn: groupBinding(members, includeCaptureSharpening: group == "detail" && allowsCaptureSharpening ? includeCaptureSharpening : nil)).fontWeight(.medium)
+                                if group == "detail", let includeCaptureSharpening, allowsCaptureSharpening {
+                                    captureSharpeningToggle(includeCaptureSharpening)
+                                }
                                 ForEach(members.filter { $0.hslLocation == nil }, id: \.rawValue) { fieldToggle($0) }
                                 if members.contains(where:{ $0.hslLocation != nil }) {
                                     ForEach(HSLAxis.allCases) { axis in
@@ -72,7 +86,9 @@ struct AdjustmentScopeEditor: View {
                                 }
                             } label: {
                                 let members = AdjustmentTransferField.allCases.filter { $0.group == group && allowed.contains($0) }
-                                Text(AdjustmentTransferField.groupTitle(group) + " · \(members.filter { fields.contains($0) }.count)/\(members.count)")
+                                let extraTotal = (group == "detail" && includeCaptureSharpening != nil && allowsCaptureSharpening) ? 1 : 0
+                                let extraSelected = (extraTotal == 1 && includeCaptureSharpening?.wrappedValue == true) ? 1 : 0
+                                Text(AdjustmentTransferField.groupTitle(group) + " · \(members.filter { fields.contains($0) }.count + extraSelected)/\(members.count + extraTotal)")
                                     .fontWeight(.medium)
                             }
                         }
@@ -83,8 +99,31 @@ struct AdjustmentScopeEditor: View {
     }
     private var compactEmpty: Bool { scope != "custom" && (try? preview.get()) == nil }
 
-    private func groupBinding(_ members: [AdjustmentTransferField]) -> Binding<Bool> {
-        Binding(get: { Set(members).isSubset(of: fields) }, set: { if $0 { fields.formUnion(members) } else { fields.subtract(members) } })
+    private func groupBinding(_ members: [AdjustmentTransferField], includeCaptureSharpening: Binding<Bool>? = nil) -> Binding<Bool> {
+        Binding(
+            get: { Set(members).isSubset(of: fields) && (includeCaptureSharpening?.wrappedValue ?? true) },
+            set: { selected in
+                if selected { fields.formUnion(members) } else { fields.subtract(members) }
+                includeCaptureSharpening?.wrappedValue = selected
+            }
+        )
+    }
+
+    private func captureSharpeningToggle(_ binding: Binding<Bool>) -> some View {
+        Toggle(isOn: binding) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text("捕获锐化"))
+                if let payload = try? preview.get(),
+                   let valueText = AdjustmentTransferSummary(payload: payload).captureSharpeningText {
+                    Text(valueText)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(identifier + ".summary.value.captureSharpening")
+                }
+            }
+        }
+        .padding(.leading, 12)
+        .accessibilityIdentifier(identifier + ".captureSharpening")
     }
     private func fieldToggle(_ field: AdjustmentTransferField) -> some View {
         Toggle(isOn: Binding(get: { fields.contains(field) }, set: {

@@ -155,7 +155,10 @@ extension EditorCoordinator {
             defaultExposureMode: RawSettings.default.exposureMode,
             cameraTemperature: wb?.isCalibrated == true ? wb?.temperature : nil,
             cameraTint: wb?.isCalibrated == true ? wb?.tint : nil,
-            analogAvailable: backend?.adjustmentAnalogAvailable ?? true
+            analogAvailable: backend?.adjustmentAnalogAvailable ?? true,
+            defaultCaptureSharpening: backend?.defaultCaptureSharpening ?? .v4LegacyDefault,
+            isX3f: backend?.isX3fSource == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
         )
     }
 
@@ -183,7 +186,8 @@ extension EditorCoordinator {
                 selectedGroup = .light
                 backend?.hasAdjustmentDraft = false
             }
-            if selectedColorScienceTool != nil {
+            if selectedColorScienceTool != nil &&
+                !(selectedColorScienceTool == .captureSharpening && backend?.isCameraRawHDR == true && backend?.rawSourceSupportsDetail == true) {
                 selectedColorScienceTool = nil
                 selectedAdjustment = .exposure
                 selectedGroup = .light
@@ -224,7 +228,7 @@ extension EditorCoordinator {
         showingBefore = false
         backend?.queueSettingsSave(newSettings)
         if isAdjustingSlider {
-            backend?.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0.08,
+            backend?.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
                                                       includeHistogram: false, quality: .interactive)
         } else {
             _ = backend?.saveCurrentSettings(newSettings)
@@ -237,7 +241,7 @@ extension EditorCoordinator {
         showingBefore = false
         backend.committedPreviewSettings = draftPreviewSettings
         if isAdjustingSlider {
-            backend.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0.08,
+            backend.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
                                                      includeHistogram: false, quality: .interactive)
         } else {
             backend.updateCoordinatorPreview(settings: draftPreviewSettings, includeHistogram: true, quality: .final)

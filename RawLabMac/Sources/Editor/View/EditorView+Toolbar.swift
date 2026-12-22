@@ -3,7 +3,24 @@ import RawLabNative
 import SwiftUI
 import AppKit
 
+struct ObservationBoundary<Content: View>: View {
+    let content: () -> Content
+    init(@ViewBuilder _ content: @escaping () -> Content) { self.content = content }
+    var body: some View { content() }
+}
+
 extension EditorView {
+    func loadPhotoInformation() async {
+        photoInformation = nil
+        guard let file = model.file else { return }
+        let info: PhotoInformation? = await Task.detached(priority: .utility) {
+            PhotoInformation.read(file)
+        }.value
+        if !Task.isCancelled && model.file == file {
+            photoInformation = info
+        }
+    }
+
     func openCommandLineSample() {
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--sample"), args.indices.contains(index + 1) {
@@ -43,9 +60,9 @@ extension EditorView {
                     .disabled(model.isAgentTakeoverLocked)
                 Divider()
                 Button(L10n.text("直方图")) { openHistogram() }
-                    .disabled(model.result == nil || !showsPhotoWorkspace)
+                    .disabled(!model.hasResult || !showsPhotoWorkspace)
                 Toggle(L10n.text("显示裁切提示"), isOn: $clipping)
-                    .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
+                    .disabled(!model.hasResult || model.geometryDraft != nil || !showsPhotoWorkspace)
                 Button(L10n.text(model.batchSelection.current == nil ? "批量编辑…" : "返回选片集合"), action: openCollection)
                     .accessibilityIdentifier("collection.open")
                     .disabled(model.isAgentTakeoverLocked)
@@ -142,7 +159,7 @@ extension EditorView {
                 .help(L10n.text("观察层"))
                 .accessibilityLabel(L10n.text("观察层"))
                 .accessibilityIdentifier("inspection.menu")
-                .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
+                .disabled(!model.hasResult || model.geometryDraft != nil || !showsPhotoWorkspace)
             Button { model.inspection.toggleNeutralGray50() } label: {
                 Image(systemName: "square.lefthalf.filled")
                     .activeTint(model.inspection.overlay == .neutralGray50)
@@ -150,7 +167,7 @@ extension EditorView {
                 .help(L10n.text("50% 中性灰"))
                 .accessibilityLabel(L10n.text("50% 中性灰"))
                 .accessibilityIdentifier("inspection.gray50")
-                .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
+                .disabled(!model.hasResult || model.geometryDraft != nil || !showsPhotoWorkspace)
             Menu {
                 Button(L10n.text("并排")) { viewing.select(.sideBySide) }
                 Button(L10n.text("分割线")) { viewing.select(.wipe) }
@@ -212,7 +229,7 @@ extension EditorView {
             }
                 .help(L10n.text("对比与参考视图")).accessibilityLabel(L10n.text("对比"))
                 .accessibilityValue(viewing.enabled ? L10n.text("已开启") : L10n.text("已关闭"))
-                .accessibilityIdentifier("compare.toggle").disabled(model.result == nil || !model.canComparePreview || !showsPhotoWorkspace)
+                .accessibilityIdentifier("compare.toggle").disabled(!model.hasResult || !model.canComparePreview || !showsPhotoWorkspace)
             Button { infoMode = infoMode.next } label: { Image(systemName: "info.circle").activeTint(infoMode != .hidden) }
                 .help(L10n.text("照片信息")).accessibilityLabel(L10n.text("照片信息")).accessibilityValue(infoMode.title)
                 .accessibilityIdentifier("photo.information")
@@ -225,7 +242,7 @@ extension EditorView {
                 Button(L10n.text("缩小")) { zoom(1 / 1.25) }
             } label: { Image(systemName: "magnifyingglass") }
                 .help(L10n.text("缩放与显示")).accessibilityLabel(L10n.text("缩放与显示"))
-                .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
+                .disabled(!model.hasResult || model.geometryDraft != nil || !showsPhotoWorkspace)
             Button(action: toggleInspector) { Image(systemName: "sidebar.right").activeTint(showInspector) }
                 .help(showInspector ? L10n.text("收起调整栏") : L10n.text("展开调整栏"))
                 .accessibilityLabel(L10n.text("调整栏")).accessibilityValue(showInspector ? L10n.text("已展开") : L10n.text("已收起"))
@@ -240,7 +257,7 @@ extension EditorView {
                 .accessibilityIdentifier("toolbar.agent.assistant")
                 .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace || model.isExternalTakeoverActive)
             Menu {
-                ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in
+                ForEach(ExportFormat.available(isHDR: model.isHDREditing)) { format in
                     Button(format.title + "…") { model.export(format: format) }
                         .disabled(!model.canExport)
                 }
@@ -275,7 +292,7 @@ extension EditorView {
         }.buttonStyle(.plain).help(title)
             .accessibilityLabel(title).accessibilityIdentifier("workspace.mode.\(mode.rawValue)")
             .accessibilityAddTraits(active ? .isSelected : [])
-            .disabled(model.exporting || model.importing || (mode == .preview && model.result == nil))
+            .disabled(model.exporting || model.importing || (mode == .preview && !model.hasResult))
     }
 
     func switchWorkspace(to mode: MacWorkspaceMode) {
@@ -301,6 +318,7 @@ extension EditorView {
 
     func openWorkspacePhoto(_ url: URL) {
         guard !model.isAgentTakeoverLocked else { return }
+        model.updateBrowsingFolderPhotos(browser.folder?.photos)
         model.open(url)
         if model.file?.standardizedFileURL == url.standardizedFileURL, !model.geometryDraftDeparturePending {
             workspaceLayout.photoOpened()

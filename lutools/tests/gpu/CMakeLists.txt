@@ -196,6 +196,7 @@ if(NOT IOS AND NOT ANDROID)
             src/backends/gpu/gles/gles_photo_resident.cpp
             src/backends/gpu/gles/gles_photo_dispatch.cpp
             src/backends/gpu/gles/gles_denoise.cpp src/backends/gpu/common/compute_denoise.cpp
+            src/backends/gpu/common/capture_sharpening_gpu.cpp
             src/backends/gpu/common/denoise.cpp src/backends/gpu/common/eaw_gpu.cpp src/backends/gpu/common/eaw_gpu_dispatch.cpp src/backends/gpu/gles/gles_lut.cpp src/backends/gpu/common/lut_gpu.cpp
             src/pipeline/sdr/chroma_denoise.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
             src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp
@@ -227,16 +228,49 @@ if(NOT IOS AND NOT ANDROID)
             COMPILE_OPTIONS ${gles_photo_opts}
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
-        rawlab_add_test(
-            NAME gpu_gles_hdr
-            TARGET gles_hdr_gpu_tests
-            SOURCES tests/gles_hdr_gpu_tests.cpp
+        # sony2fuji_core 里的 gpu_memory_budget.cpp 在 Linux 上按宿主 /proc/meminfo 定预算；
+        # GLES 关闭时若链接它，测试结果会随宿主内存变化。所以非 Apple 的 Unix 一律自带桩版源文件。
+        if(SONY2FUJI_ENABLE_GLES OR (UNIX AND NOT APPLE))
+            set(gles_hdr_vm_sources
                 src/backends/gpu/gles/gles_hdr.cpp
                 src/backends/gpu/gles/gles_hdr_context.cpp
                 src/backends/gpu/gles/gles_hdr_passes.cpp
                 src/backends/gpu/gles/gles_hdr_surface.cpp
+                src/backends/gpu/common/hdr_gpu.cpp
+                src/backends/gpu/common/hdr_gpu_plan.cpp
+                src/pipeline/hdr/hdr_rendering.cpp
+                src/pipeline/hdr/hdr_detail.cpp
+                src/pipeline/hdr/hdr_display.cpp
+                src/domain/hdr/hdr_look.cpp
+                src/backends/cpu_hwy/hdr_hwy.cpp
+                src/backends/cpu_hwy/lut_hwy.cpp
+                src/backends/cpu_hwy/simd_hwy.cpp
+                src/domain/color/lut_parser.cpp
+                src/domain/color/lut_applicator.cpp
+                src/domain/color/color_converter.cpp
+                src/domain/color/photo_color.cpp
+                src/domain/color/photo_color_grading.cpp
+                src/domain/tone/photo_tone_curve.cpp
+                src/domain/effects/photo_effects.cpp
+                src/domain/geometry/photo_geometry.cpp
+                src/base/gpu_memory_budget.cpp
+                src/base/hdr_sdr_bridge.cpp
+                src/base/pinned_source_file.cpp)
+            set(gles_hdr_vm_libs rawlab_cpu_executor ${gles_stub_libs})
+        else()
+            set(gles_hdr_vm_sources
+                src/backends/gpu/gles/gles_hdr.cpp
+                src/backends/gpu/gles/gles_hdr_context.cpp
+                src/backends/gpu/gles/gles_hdr_passes.cpp
+                src/backends/gpu/gles/gles_hdr_surface.cpp)
+            set(gles_hdr_vm_libs sony2fuji_core ${gles_stub_libs})
+        endif()
+        rawlab_add_test(
+            NAME gpu_gles_hdr
+            TARGET gles_hdr_gpu_tests
+            SOURCES tests/gles_hdr_gpu_tests.cpp ${gles_hdr_vm_sources}
             INCLUDES tests/gles_stub src third_party
-            LIBRARIES sony2fuji_core ${gles_stub_libs}
+            LIBRARIES ${gles_hdr_vm_libs}
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
                 SONY2FUJI_HDR_LOOK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hdr-look-linear.cube"
             COMPILE_OPTIONS ${gles_photo_opts}

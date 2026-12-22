@@ -39,6 +39,7 @@ PROCESSOR_SOURCES=("$PROCESSOR_ROOT/Sony2FujiProcessor.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+WBAndStats.swift"
                    "$PROCESSOR_ROOT/Errors/ProcessorError.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+Helpers.swift"
+                   "$PROCESSOR_ROOT/Sony2FujiProcessor+CaptureSharpening.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+Lens.swift")
 DEFINES=()
 rawlab_ios_make_temp_dir TEMP rawlab-preview-performance

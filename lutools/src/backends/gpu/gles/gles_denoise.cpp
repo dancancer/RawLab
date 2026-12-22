@@ -83,7 +83,7 @@ class Device final : public FilterDevice {
     EGLSurface surface = EGL_NO_SURFACE;
     bool ownsContext = true;
     bool ownsSurface = true;
-    GLuint program = 0, constants = 0;
+    GLuint program = 0, captureProgram = 0, constants = 0;
     FilterBufferPtr dummy;
     FilterBufferPool pool;
     size_t blockLimit = 0;
@@ -111,6 +111,10 @@ public:
                     glDeleteProgram(program);
                     program = 0;
                 }
+                if (captureProgram) {
+                    glDeleteProgram(captureProgram);
+                    captureProgram = 0;
+                }
             } catch (...) { }
             if (ownsContext) {
                 eglDestroyContext(display, context);
@@ -127,13 +131,31 @@ public:
     }
     void initialize(EGLDisplay nativeDisplay = EGL_NO_DISPLAY, EGLContext nativeContext = EGL_NO_CONTEXT,
                     EGLSurface nativeSurface = EGL_NO_SURFACE) {
-        if (nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT && nativeSurface != EGL_NO_SURFACE) {
+        const bool reuseCaller =
+            nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT &&
+            (nativeSurface != EGL_NO_SURFACE
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+             || sony2fuji::glesHasExtensionToken(eglQueryString(nativeDisplay, EGL_EXTENSIONS), "EGL_KHR_surfaceless_context")
+#endif
+            );
+        if (reuseCaller) {
             display = nativeDisplay;
             context = nativeContext;
             surface = nativeSurface;
             ownsContext = false;
             ownsSurface = false;
         } else {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
+            if (display == EGL_NO_DISPLAY) {
+                throw GpuUnavailableError("EGL filter display unavailable");
+            }
+            EGLConfig config{};
+            if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface)) {
+                throw GpuUnavailableError("EGL filter config unavailable");
+            }
+            ownsSurface = (surface != EGL_NO_SURFACE);
+#else
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
             if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
                 throw GpuUnavailableError("EGL filter display unavailable");
@@ -146,6 +168,7 @@ public:
             const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
             surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
             ownsSurface = true;
+#endif
             const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
             const auto previousApi = eglQueryAPI();
             if (eglBindAPI(EGL_OPENGL_ES_API)) {
@@ -181,7 +204,11 @@ public:
         checked();
     }
     std::unique_ptr<FilterContext> activate() override {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+        if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) throw std::runtime_error("GLES filter initialization failed");
+#else
         if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) throw std::runtime_error("GLES filter initialization failed");
+#endif
         return std::make_unique<Binding>(
             display, surface, context,
             [](void* ctx) { static_cast<FilterBufferPool*>(ctx)->trimIdleToBudget(); },
@@ -204,7 +231,21 @@ public:
     }
     void dispatch(FilterParams params, FilterBuffer& source, FilterBuffer* other,
                   FilterBuffer& output, FilterBuffer* second = nullptr) override {
-        glUseProgram(program);
+        GLuint activeProgram = program;
+        if (params.stage >= static_cast<uint32_t>(FilterStage::CaptureGaussH)) {
+            if (!captureProgram) {
+                const std::string csSource = std::string(prefix) + captureSharpeningShaderBody() +
+                    "\nvoid main() { captureSharpeningPixel(baseIndex + gl_GlobalInvocationID.x); }\n";
+                std::string shaderError;
+                captureProgram = gles_detail::compileAndLinkComputeProgramCached("capture_sharpening", csSource.c_str(), nullptr, &shaderError);
+                if (!captureProgram) {
+                    throw std::runtime_error(shaderError.empty() ? "GLES capture sharpening shader compile/link failed"
+                        : std::string("GLES capture sharpening shader: ") + shaderError);
+                }
+            }
+            activeProgram = captureProgram;
+        }
+        glUseProgram(activeProgram);
         FilterBuffer* buffers[] = {&source, other ? other : dummy.get(), &output, second ? second : dummy.get()};
         for (GLuint i = 0; i < 4; ++i)
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, static_cast<Buffer&>(buffers[i]->underlying()).name);
@@ -363,13 +404,31 @@ public:
 
     void initialize(EGLDisplay nativeDisplay = EGL_NO_DISPLAY, EGLContext nativeContext = EGL_NO_CONTEXT,
                     EGLSurface nativeSurface = EGL_NO_SURFACE) {
-        if (nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT && nativeSurface != EGL_NO_SURFACE) {
+        const bool reuseCaller =
+            nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT &&
+            (nativeSurface != EGL_NO_SURFACE
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+             || sony2fuji::glesHasExtensionToken(eglQueryString(nativeDisplay, EGL_EXTENSIONS), "EGL_KHR_surfaceless_context")
+#endif
+            );
+        if (reuseCaller) {
             display = nativeDisplay;
             context = nativeContext;
             surface = nativeSurface;
             ownsContext = false;
             ownsSurface = false;
         } else {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : sony2fuji::openGlesOffscreenDisplay();
+            if (display == EGL_NO_DISPLAY) {
+                throw GpuUnavailableError("EGL C5 EAW display unavailable");
+            }
+            EGLConfig config{};
+            if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface)) {
+                throw GpuUnavailableError("EGL C5 EAW config unavailable");
+            }
+            ownsSurface = (surface != EGL_NO_SURFACE);
+#else
             display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
             if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
                 throw GpuUnavailableError("EGL C5 EAW display unavailable");
@@ -383,6 +442,7 @@ public:
             const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
             surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
             ownsSurface = true;
+#endif
             const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
             const auto previousApi = eglQueryAPI();
             if (eglBindAPI(EGL_OPENGL_ES_API)) {
@@ -438,9 +498,15 @@ public:
     }
 
     std::unique_ptr<FilterContext> activate() override {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+        if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+            throw std::runtime_error("GLES C5 EAW initialization failed");
+        }
+#else
         if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) {
             throw std::runtime_error("GLES C5 EAW initialization failed");
         }
+#endif
         return std::make_unique<Binding>(
             display, surface, context,
             [](void* ctx) { static_cast<FilterBufferPool*>(ctx)->trimIdleToBudget(); },

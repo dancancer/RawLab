@@ -6,6 +6,19 @@ import AppKit
 extension EditorView {
     var photoPane: some View {
         workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                GeometryReader { area in
+                    Color.clear.onChange(of: area.size, initial: true) { _, size in
+                        guard model.result == nil, model.file == nil, size.width > 0, size.height > 0 else { return }
+                        let initialEdge = viewport.previewLongEdge(
+                            canvas: size, displayScale: displayScale,
+                            source: CGSize(width: 6000, height: 4000),
+                            margin: viewing.margins ? 12 : 0
+                        )
+                        model.updatePreviewLongEdge(initialEdge)
+                    }
+                }
+            }
             .background(Color(nsColor: NSColor(white: 0.12, alpha: 1)))
             .overlay(alignment: .topLeading) {
                 if infoMode != .hidden, let photoInformation {
@@ -298,7 +311,7 @@ extension EditorView {
     var anyTargetActive: Bool {
         model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive || model.maskRangeEyedropperActive
     }
-    var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.result != nil && model.neutral != nil && model.canComparePreview && !viewing.enabled }
+    var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.hasResult && model.hasNeutral && model.canComparePreview && !viewing.enabled }
 
     private var hslTargetInput: HSLTargetCanvasInput {
         let source = model.sourceRevision, axis = model.hslTargetAxis, hdr = model.settings.isHDREditing
@@ -484,7 +497,7 @@ extension EditorView {
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     onInspectionAnchorTap: { index, optionClick in model.handleInspectionAnchorCanvasTap(index: index, optionClick: optionClick) },
-                    sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
+                    sharpenMaskOverlay: (model.geometryDraft == nil && isResultFrame && !viewing.holdingBefore) ? (model.captureSharpeningMaskPreviewImage ?? model.sharpenMaskOverlay) : nil,
                     detailTiles: showsResultDetailTiles ? model.detailTiles : [],
                     onDetailRequest: showsResultDetailTiles ? { model.updateDetailRequest($0) } : nil,
                     maskOverlayImage: model.localEditMode == .localMasks && !localEditOverlayActive && model.result?.storageIdentity === frame.storageIdentity && model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,

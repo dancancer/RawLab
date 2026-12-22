@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"Cache geleert."</string>
     <string name="settings_cache_reassurance">"Das Leeren des Caches löscht niemals Originalfotos, Bearbeitungen, Vorgaben oder importierte Looks."</string>
     <string name="settings_camera_transfer_cache">"Kameraübertragungs-Cache"</string>
+    <string name="settings_capture_sharpening_default_enabled">"Standardmäßig aktivieren"</string>
+    <string name="settings_capture_sharpening_description">"Anfängliche RAW-Frontend-Schärfung beim Öffnen unbearbeiteter RAW-Fotos. Gespeicherte Bearbeitungen bleiben unverändert."</string>
+    <string name="settings_capture_sharpening_fixed_radius">"Fester Radius"</string>
+    <string name="settings_capture_sharpening_initial_radius">"Anfangsradius"</string>
+    <string name="settings_capture_sharpening_mode_auto">"Automatisch"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"Fester Wert"</string>
+    <string name="settings_capture_sharpening_section">"Aufnahmeschärfung (Neue RAW-Fotos)"</string>
     <string name="settings_clear_cache">"Cache leeren"</string>
     <string name="settings_clear_local_copies">"Lokale Kopien löschen"</string>
     <string name="settings_edited_thumbnail_cache">"Cache für bearbeitete Miniaturen"</string>

@@ -610,6 +610,9 @@ struct ViewingRenderTests {
         }
 
         try runIOSNativeFocusPointTests(out: out)
+        let rawFixture = (CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty)
+            ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
+        try runProgressiveRawOpenTests(raw: rawFixture, out: out)
     }
 
     private struct SynthIFDEntry {
@@ -814,5 +817,112 @@ struct ViewingRenderTests {
         check(vmProj?.visible == true && abs((vmProj?.normX ?? 0) - (rotProj?.normX ?? 0)) < 1e-6,
               "RawEditorViewModel.projectFocusPoint matches FocusPointNative projection")
         print("PASS: iOS native FocusPointNative extraction, MF rejection, and geometry projection parity")
+    }
+
+    @MainActor
+    static func runProgressiveRawOpenTests(raw: URL?, out: URL) throws {
+        var cropped = RawSettings.default
+        cropped.geometrySettings.cropWidth = 0.8
+        var hdrSettings = RawSettings.default
+        hdrSettings.hdr = HDRSettings()
+        check(RawEditorViewModel.shouldUseProgressiveRawOpen(sourceKind: .raw, isX3f: false, settings: .default),
+              "identity SDR Bayer RAW enables progressive two-stage open")
+        check(!RawEditorViewModel.shouldUseProgressiveRawOpen(sourceKind: .raster, isX3f: false, settings: .default),
+              "raster skips progressive RAW open")
+        check(!RawEditorViewModel.shouldUseProgressiveRawOpen(sourceKind: .raw, isX3f: true, settings: .default),
+              "X3F skips progressive Bayer open")
+        check(!RawEditorViewModel.shouldUseProgressiveRawOpen(sourceKind: .raw, isX3f: false, settings: cropped),
+              "cropped RAW skips progressive Stage 1")
+        check(!RawEditorViewModel.shouldUseProgressiveRawOpen(sourceKind: .raw, isX3f: false, settings: hdrSettings),
+              "HDR editing skips SDR progressive Stage 1")
+
+        let neutral = RawEditorViewModel.neutralComparisonSettings(for: .default)
+        check(!Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: .default, neutral: neutral),
+              "default camera-WB RAW shares neutral rawCache")
+        let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        var freshAuto = RawSettings.default
+        freshAuto.captureSharpening = autoDefault
+        let autoNeutral = RawEditorViewModel.neutralComparisonSettings(for: freshAuto, baseline: autoDefault)
+        check(autoNeutral == freshAuto && !Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: freshAuto, neutral: autoNeutral),
+              "Auto Capture Sharpening baseline matches newly opened RAW and shares neutral rawCache")
+        var editedCS = freshAuto
+        editedCS.captureSharpening.radiusMode = .manual
+        editedCS.captureSharpening.radius = 1.30
+        check(editedCS != autoNeutral && Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: editedCS, neutral: autoNeutral),
+              "edited Capture Sharpening differs from baseline neutral rawCache")
+        var customWB = RawSettings.default
+        customWB.whiteBalanceMode = .custom
+        customWB.temperature = 6800
+        check(Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: customWB, neutral: neutral),
+              "custom WB RAW differs from neutral rawCache")
+        var sensorExp = RawSettings.default
+        sensorExp.exposureMode = .sensor
+        check(Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: sensorExp, neutral: neutral),
+              "non-default exposure mode differs from neutral rawCache")
+        var aiRaw = RawSettings.default
+        aiRaw.aiDenoiseEnabled = true
+        check(Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: aiRaw, neutral: neutral),
+              "AI denoise differs from neutral rawCache")
+        check(!Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: hdrSettings, neutral: neutral),
+              "HDR mode does not flag SDR rawCache mismatch")
+
+        guard let raw else {
+            print("PASS: iOS progressive RAW open policy checks (no RAW fixture passed)")
+            return
+        }
+        let storeDir = out.appendingPathComponent("progressive-raw-edits-\(UUID().uuidString)")
+        let store = try EditPersistence(directory: storeDir)
+        let editedID = PhotoIdentity(resourceIdentifier: "progressive-edited-\(UUID().uuidString)")
+        var edited = RawSettings.default
+        edited.exposure = 0.45
+        edited.contrast = 1.15
+        edited.whiteBalanceMode = .custom
+        edited.temperature = 6800
+        edited.tint = 8
+        try store.save(editedID, state: PhotoEditState(settings: edited))
+
+        let model = RawEditorViewModel(editPersistence: store)
+        var stage1Captured = false
+        var stage1HadPreview = false
+        var stage1WasRenderingStage2 = false
+        var stage1SkippedLens = false
+        var stage1SkippedNeutral = false
+        model.importImage(from: .raw(raw), identity: editedID, onImported: {
+            stage1Captured = true
+            stage1HadPreview = model.hasImage && !model.isBusy && model.previewImage != nil
+            stage1WasRenderingStage2 = model.previewRendering
+            stage1SkippedLens = model.lensInfo == nil
+            stage1SkippedNeutral = model.basePreviewImage == nil
+        })
+        let stage1Deadline = Date().addingTimeInterval(25)
+        while !stage1Captured && Date() < stage1Deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(stage1Captured && stage1HadPreview,
+              "progressive RAW open delivers Stage 1 preview immediately without blocking UI")
+        check(stage1WasRenderingStage2 && stage1SkippedLens && stage1SkippedNeutral,
+              "Stage 1 skips lens/neutral work and immediately queues silent Stage 2 upgrade")
+        let stage2Deadline = Date().addingTimeInterval(35)
+        while model.previewRendering && Date() < stage2Deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(!model.previewFailed && model.previewImage != nil && model.basePreviewImage != nil &&
+              model.comparisonReferenceKey != nil && model.histogram != nil && model.baseHistogram != nil &&
+              model.lensInfo != nil,
+              "Stage 2 silently upgrades edited RAW with exact pixels, neutral comparison, histograms, and lens info")
+
+        let defaultID = PhotoIdentity(resourceIdentifier: "progressive-default-\(UUID().uuidString)")
+        let defaultModel = RawEditorViewModel(editPersistence: store)
+        var defaultImported = false
+        defaultModel.importImage(from: .raw(raw), identity: defaultID, onImported: { defaultImported = true })
+        let defDeadline = Date().addingTimeInterval(35)
+        while (!defaultImported || defaultModel.previewRendering) && Date() < defDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check(!defaultModel.previewFailed && defaultModel.previewImage != nil && defaultModel.basePreviewImage != nil &&
+              defaultModel.comparisonReferenceKey != nil && defaultModel.histogram != nil &&
+              defaultModel.baseHistogram != nil && defaultModel.lensInfo != nil,
+              "unedited RAW progressive open reuses exact frame for neutral comparison without dropping histograms or lens info")
+        print("PASS: iOS progressive two-stage RAW open (edited + unedited) verified on real RAW")
     }
 }

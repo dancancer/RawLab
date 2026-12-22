@@ -12,12 +12,19 @@ final class EditorModel {
     final class CanvasState {
         var neutral: RenderedImage?
         var result: RenderedImage?
+        var hasResult = false
+        var hasNeutral = false
         var openingPreview: CGImage?
         var detailTiles: [PhotoDetailOverlay] = []
         var detailLoading = false
         var detailScale: CGFloat = 1
         var sharpenMaskOverlay: CGImage?
         var sharpenMaskPreviewActive = false
+        var captureSharpeningReport: CaptureSharpeningReport?
+        var captureSharpeningMaskPreviewActive = false
+        var captureSharpeningMaskPreviewImage: CGImage?
+        var captureSharpeningZoomTo100RequestToken: UInt64 = 0
+        var viewportActualZoomRatio: CGFloat = 1
         var maskOverlayImage: CGImage?
         var clippingOverlayEnabled = false
         var fullResolution = false
@@ -35,6 +42,11 @@ final class EditorModel {
     @Observable
     final class SettingsState {
         var settings = Adjustments()
+        var isHDREditing = false
+        var hasMissingHDRResource = false
+        var committedGeometry = GeometrySettings()
+        var masterRecipeID: String? = nil
+        var recipeSettingsVersion = Adjustments().recipeSettingsVersion
         var films = Film.bundled()
         var lookBrowser = LookBrowserState()
         var recentLooks = RecentLooks()
@@ -106,6 +118,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var dismissProcessingSettingsToken: UInt64 = 0
     }
 
     @Observable
@@ -198,6 +211,18 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard {
+        didSet {
+            if captureSharpeningDefaultsStore !== oldValue {
+                observeCaptureSharpeningDefaultsStore()
+            }
+        }
+    }
+    @ObservationIgnored var captureSharpeningDefaultsObserver: NSObjectProtocol?
+    @ObservationIgnored var lastObservedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored let captureSharpeningMaskEpochLock = NSLock()
+    @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
 
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
@@ -236,6 +261,24 @@ final class EditorModel {
         let previewScope: MacExactPreviewCache.Scope?
         let includeClipping: Bool
         let tileRenderID: UUID
+        var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+        var sourceIsProRAW: Bool = false
+
+        var effectiveNeutralSettings: Adjustments {
+            var neutral = settings.neutralSettings
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
+
+        var effectiveNeutralGeometrySettings: Adjustments {
+            var neutral = settings.neutralGeometrySettings
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
     }
 
     enum CanvasProbeKind {
@@ -244,7 +287,7 @@ final class EditorModel {
 
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
 
-    enum Status {
+    enum Status: Equatable {
         case none, applied(Int), interactive(Int, Int), preview(Int, Int, original: Bool), exported(String)
     }
 
@@ -309,7 +352,11 @@ final class EditorModel {
     }
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false
-    @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
+    @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) } {
+        didSet { cachedReferenceSource = nil }
+    }
+    @ObservationIgnored var cachedReferenceSource: MacReferenceSource?
+    @ObservationIgnored var cachedFolderReferenceCandidates: (folderPath: String, modified: Date?, photos: [URL])?
     @ObservationIgnored var probeCameraRAWSource: (URL, sony2fuji_processing_version) throws -> HDRSourceInfo? = {
         try HDRSourceInfo.probeRAW($0, processing: $1)
     }
@@ -360,6 +407,17 @@ final class EditorModel {
         }
     }
     @ObservationIgnored var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored var warmSessionCache = MacWarmPhotoSessionCache()
+    @ObservationIgnored var activeManagedEngineSource: MacReferenceSource?
+    @ObservationIgnored var activeManagedLastFrame: MacWarmPhotoSession.CachedFrame?
+    @ObservationIgnored var browsingFolderPhotos: [URL] = []
+    @ObservationIgnored var browsingDirection: Int = 1
+    @ObservationIgnored var lastOpenedStandardizedURL: URL?
+    @ObservationIgnored var prefetchDebounceWork: DispatchWorkItem?
+    @ObservationIgnored var prefetchEnabled = true
+    @ObservationIgnored let prefetchControlLock = NSLock()
+    @ObservationIgnored var prefetchCancelEpoch: UInt64 = 0
+    @ObservationIgnored var inFlightPrefetchSource: MacReferenceSource?
     @ObservationIgnored private let engineConfigLock = NSLock()
     @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
     var desiredEngineGPUMode: sony2fuji_gpu_mode {
@@ -467,6 +525,7 @@ final class EditorModel {
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
+        RenderEngine.warmDefaultLensDatabase()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
@@ -518,9 +577,14 @@ final class EditorModel {
         }
         timer.resume()
         debounceTimer = timer
+        observeCaptureSharpeningDefaultsStore()
         startExternalStoreWatcher()
         let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressureSource.setEventHandler { [weak self] in self?.reclaimPreviewCaches() }
+        pressureSource.setEventHandler { [weak self] in
+            guard let self else { return }
+            let isCritical = self.memoryPressureSource?.data.contains(.critical) == true
+            self.reclaimPreviewCaches(releaseEngine: isCritical)
+        }
         pressureSource.resume()
         memoryPressureSource = pressureSource
         aiModelManager.refresh()
@@ -543,7 +607,11 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
+        if let observer = captureSharpeningDefaultsObserver {
+            NotificationCenter.default.removeObserver(observer)
+            captureSharpeningDefaultsObserver = nil
+        }
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil

@@ -31,27 +31,42 @@ public struct AdjustmentTransferSource: Codable, Equatable {
 
 public struct AdjustmentTransferPayload: Codable, Equatable {
     public let payloadVersion: Int; public let scopeVersion: Int; public let source: AdjustmentTransferSource; public let values: [String: AdjustmentTransferValue]
-    public let localMasks: LocalMaskStackSettings?; public let spotHeal: SpotHealSettings?
+    public let localMasks: LocalMaskStackSettings?; public let spotHeal: SpotHealSettings?; public let captureSharpening: CaptureSharpeningSettings?
     public var fields: Set<AdjustmentTransferField> { Set(values.keys.compactMap(AdjustmentTransferField.init(rawValue:))) }
     public subscript(_ field: AdjustmentTransferField) -> AdjustmentTransferValue? { values[field.rawValue] }
     enum CodingKeys: String, CodingKey {
         case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values
-        case localMasks = "local_masks", spotHeal = "spot_heal"
+        case localMasks = "local_masks", spotHeal = "spot_heal", captureSharpening = "capture_sharpening"
     }
 
     public init(source: AdjustmentTransferSource, values: [String: AdjustmentTransferValue],
-                localMasks: LocalMaskStackSettings? = nil, spotHeal: SpotHealSettings? = nil) throws {
+                localMasks: LocalMaskStackSettings? = nil, spotHeal: SpotHealSettings? = nil,
+                captureSharpening: CaptureSharpeningSettings? = nil) throws {
         payloadVersion = source.isHDR ? 2 : 1; scopeVersion = payloadVersion; self.source = source; self.values = values
-        self.localMasks = localMasks; self.spotHeal = spotHeal; try validate()
+        self.localMasks = localMasks; self.spotHeal = spotHeal; self.captureSharpening = captureSharpening; try validate()
     }
     public init(from decoder: Decoder) throws {
-        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values", "local_masks", "spot_heal"])
+        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values", "local_masks", "spot_heal", "capture_sharpening"])
         let c = try decoder.container(keyedBy: CodingKeys.self)
         payloadVersion = try c.decode(Int.self, forKey: .payloadVersion); scopeVersion = try c.decode(Int.self, forKey: .scopeVersion)
         source = try c.decode(AdjustmentTransferSource.self, forKey: .source); values = try c.decode([String: AdjustmentTransferValue].self, forKey: .values)
         localMasks = try c.decodeIfPresent(LocalMaskStackSettings.self, forKey: .localMasks)
         spotHeal = try c.decodeIfPresent(SpotHealSettings.self, forKey: .spotHeal)
+        captureSharpening = c.contains(.captureSharpening)
+            ? try c.decode(TransferCaptureSharpeningWire.self, forKey: .captureSharpening).settings
+            : nil
         try validate()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(payloadVersion, forKey: .payloadVersion)
+        try c.encode(scopeVersion, forKey: .scopeVersion)
+        try c.encode(source, forKey: .source)
+        try c.encode(values, forKey: .values)
+        try c.encodeIfPresent(localMasks, forKey: .localMasks)
+        try c.encodeIfPresent(spotHeal, forKey: .spotHeal)
+        try c.encodeIfPresent(captureSharpening.map(TransferCaptureSharpeningWire.init), forKey: .captureSharpening)
     }
 
     private struct CoreValidationEnvelope: Encodable {
@@ -68,7 +83,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         guard (payloadVersion == 1 && scopeVersion == 1 && !source.isHDR) ||
             (payloadVersion == 2 && scopeVersion == 2 && source.isHDR) else { throw AdjustmentTransferError.unsupportedVersion }
         if source.isHDR {
-            guard localMasks == nil, spotHeal == nil else {
+            guard localMasks == nil, spotHeal == nil, captureSharpening == nil else {
                 throw AdjustmentTransferError.invalidPayload("hdr context")
             }
             guard let version = source.hdrProcessingVersion, (1...10).contains(version) else {
@@ -81,12 +96,17 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         } else if fields.contains(where: \.isHDROnly) {
             throw AdjustmentTransferError.invalidPayload("hdr context")
         }
-        guard !values.isEmpty || localMasks != nil || spotHeal != nil else { throw AdjustmentTransferError.emptyScope }
+        guard !values.isEmpty || localMasks != nil || spotHeal != nil || captureSharpening != nil else { throw AdjustmentTransferError.emptyScope }
         if let localMasks {
             guard localMasks.isValid else { throw AdjustmentTransferError.invalidPayload("local_masks") }
         }
         if let spotHeal {
             guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
+        }
+        if let captureSharpening {
+            guard source.isRaw, source.processingVersion == 4, captureSharpening.isValid else {
+                throw AdjustmentTransferError.invalidPayload("capture_sharpening")
+            }
         }
         guard !source.identifier.isEmpty, (1...4).contains(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
@@ -118,7 +138,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let jsonData: Data
-            if localMasks == nil && spotHeal == nil {
+            if localMasks == nil && spotHeal == nil && captureSharpening == nil {
                 jsonData = try encoder.encode(self)
             } else {
                 jsonData = try encoder.encode(CoreValidationEnvelope(
@@ -228,9 +248,68 @@ private struct TransferCodingKey: CodingKey {
     }
 }
 
+private struct TransferCaptureSharpeningWire: Codable {
+    let settings: CaptureSharpeningSettings
+    private static let allowedKeys: Set<String> = [
+        "enabled", "radius_mode", "radius", "threshold_mode",
+        "threshold", "iterations", "anti_ringing", "corner_boost"
+    ]
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case radiusMode = "radius_mode"
+        case radius
+        case thresholdMode = "threshold_mode"
+        case threshold
+        case iterations
+        case antiRinging = "anti_ringing"
+        case cornerBoost = "corner_boost"
+    }
+
+    init(_ settings: CaptureSharpeningSettings) {
+        self.settings = settings
+    }
+
+    init(from decoder: Decoder) throws {
+        try TransferCodingKey.rejectUnknown(decoder, allowed: Self.allowedKeys)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let enabled = c.contains(.enabled) ? try c.decode(Bool.self, forKey: .enabled) : true
+        let radiusMode = c.contains(.radiusMode) ? try c.decode(CaptureSharpeningRadiusMode.self, forKey: .radiusMode) : .v4Legacy
+        let radius = c.contains(.radius) ? try c.decode(Double.self, forKey: .radius) : CaptureSharpeningSettings.defaultRadius
+        let thresholdMode = c.contains(.thresholdMode) ? try c.decode(CaptureSharpeningThresholdMode.self, forKey: .thresholdMode) : .auto
+        let threshold = c.contains(.threshold) ? try c.decode(Double.self, forKey: .threshold) : CaptureSharpeningSettings.defaultThreshold
+        let iterations = c.contains(.iterations) ? try c.decode(Int.self, forKey: .iterations) : CaptureSharpeningSettings.defaultIterations
+        let antiRinging = c.contains(.antiRinging) ? try c.decode(Bool.self, forKey: .antiRinging) : true
+        let cornerBoost = c.contains(.cornerBoost) ? try c.decode(Double.self, forKey: .cornerBoost) : CaptureSharpeningSettings.defaultCornerBoost
+        let parsed = CaptureSharpeningSettings(
+            enabled: enabled,
+            radiusMode: radiusMode,
+            radius: radius,
+            thresholdMode: thresholdMode,
+            threshold: threshold,
+            iterations: iterations,
+            antiRinging: antiRinging,
+            cornerBoost: cornerBoost
+        )
+        guard parsed.isValid else { throw AdjustmentTransferError.invalidPayload("capture_sharpening") }
+        self.settings = parsed
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(settings.enabled, forKey: .enabled)
+        try c.encode(settings.radiusMode, forKey: .radiusMode)
+        try c.encode(settings.radius == 0 ? 0 : settings.radius, forKey: .radius)
+        try c.encode(settings.thresholdMode, forKey: .thresholdMode)
+        try c.encode(settings.threshold == 0 ? 0 : settings.threshold, forKey: .threshold)
+        try c.encode(settings.iterations, forKey: .iterations)
+        try c.encode(settings.antiRinging, forKey: .antiRinging)
+        try c.encode(settings.cornerBoost == 0 ? 0 : settings.cornerBoost, forKey: .cornerBoost)
+    }
+}
+
 public struct AdjustmentTransferContext {
     public var identifier: String, isRaw: Bool
-    public var sourceIsHDR = false, sourceSupportsCameraHDR = false, sourceIsBayerHDR = false
+    public var sourceIsHDR = false, sourceSupportsCameraHDR = false, sourceIsBayerHDR = false, sourceIsX3f = false
     public var availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:]
     public var cameraTemperature: Double? = nil, cameraTint: Double? = nil, defaultExposureMode = ExposureMode.preview, hasUncommittedDraft = false
     public var validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil, validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil
@@ -239,16 +318,20 @@ public struct AdjustmentTransferContext {
     public var neutralFilmID: String?
     /// 是否注册了 Analog 引擎。为 false 时复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。
     public var analogAvailable = true
+    public var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
 
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
+                sourceIsX3f: Bool = false,
                 availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:], cameraTemperature: Double? = nil, cameraTint: Double? = nil,
                 defaultExposureMode: ExposureMode = .preview, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
-                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true) {
+                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true,
+                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault) {
         self.analogAvailable = analogAvailable
+        self.defaultCaptureSharpening = defaultCaptureSharpening
         self.identifier = identifier; self.isRaw = isRaw; self.sourceIsHDR = sourceIsHDR; self.sourceSupportsCameraHDR = sourceSupportsCameraHDR
-        self.sourceIsBayerHDR = sourceIsBayerHDR; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
+        self.sourceIsBayerHDR = sourceIsBayerHDR; self.sourceIsX3f = sourceIsX3f; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint; self.defaultExposureMode = defaultExposureMode
         self.hasUncommittedDraft = hasUncommittedDraft; self.validateLensRequest = validateLensRequest; self.validateHDRCameraRequest = validateHDRCameraRequest
         self.transferNotices = transferNotices; self.storesLookOnSettings = storesLookOnSettings; self.supportsAIDenoise = supportsAIDenoise

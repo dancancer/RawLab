@@ -175,7 +175,7 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null, bool? AnalogAvailable = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
 {
     internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
@@ -189,6 +189,7 @@ public static class AdjustmentTransfer
         var saved = AdjustmentTransferValues.Values(committed, context);
         if (!snapshot.Identity.SameFile(committed.Identity) || snapshot.Settings.Processing != committed.Settings.Processing ||
             snapshot.Settings.EffectiveRawDetail != committed.Settings.EffectiveRawDetail ||
+            snapshot.Settings.EffectiveCaptureSharpening != committed.Settings.EffectiveCaptureSharpening ||
             snapshot.Settings.EffectiveInputProfile != committed.Settings.EffectiveInputProfile ||
             snapshot.Settings.HDR != committed.Settings.HDR || snapshot.Settings.AIDenoiseEnabled != committed.Settings.AIDenoiseEnabled ||
             snapshot.Settings.AIDenoiseMode != committed.Settings.AIDenoiseMode ||
@@ -235,8 +236,16 @@ public static class AdjustmentTransfer
             if (scope.Kind != "modified" || !srcHeal.IsDefault)
                 capturedHeal = srcHeal;
         }
+        CaptureSharpeningSettings? capturedCaptureSharpening = null;
+        if (scope.IncludeCaptureSharpening && context.IsRaw && !PhotoInput.IsX3f(edit.Identity.Path) && edit.Settings.Processing.Version == 4)
+        {
+            var srcCs = edit.Settings.EffectiveCaptureSharpening;
+            srcCs.Validate();
+            if (scope.Kind != "modified" || !EditorAdjustmentRules.IsCaptureSharpeningBaseline(srcCs, context.BaselineCaptureSharpening))
+                capturedCaptureSharpening = srcCs;
+        }
         var values=AdjustmentTransferValues.Values(edit,context);
-        if (Native.IsNativeLibraryAvailable())
+        if (Native.IsNativeLibraryAvailable() && (scope.Kind != "custom" || (scope.Fields?.Count ?? 0) > 0 || scope.IncludeMasks || scope.IncludeHeal))
         {
             if (scope.Kind is not ("all" or "modified" or "custom"))
                 throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload, "scope");
@@ -264,10 +273,18 @@ public static class AdjustmentTransfer
             if (st != 0)
             {
                 var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
-                throw NativeDomainHelpers.MapTransferException(reason, message);
+                var mapped = NativeDomainHelpers.MapTransferException(reason, message);
+                if (mapped.Failure == AdjustmentFailure.EmptyScope && capturedCaptureSharpening != null)
+                {
+                    return new AdjustmentPayload(
+                        new AdjustmentSource(context.Identifier, context.IsRaw, edit.Settings.Processing.Version, recipe),
+                        new Dictionary<AdjustmentField, JsonElement>(),
+                        captureSharpening: capturedCaptureSharpening);
+                }
+                throw mapped;
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
-            return AdjustmentPayload.Parse(payloadJson);
+            return AdjustmentPayload.Parse(payloadJson).WithCaptureSharpening(capturedCaptureSharpening);
         }
         var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2};
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
@@ -280,7 +297,8 @@ public static class AdjustmentTransfer
         return new(new(context.Identifier,context.IsRaw,edit.Settings.Processing.Version,Recipe(edit.Settings)),
             values.Where(p=>fields.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),
             localMasks: capturedMasks,
-            spotHeal: capturedHeal);
+            spotHeal: capturedHeal,
+            captureSharpening: capturedCaptureSharpening);
     }
     public static SavedEdit Prepare(AdjustmentPayload payload,SavedEdit target,AdjustmentTransferContext context)
     {
@@ -307,7 +325,7 @@ public static class AdjustmentTransfer
             }
             return candidate;
         }
-        if (Native.IsNativeLibraryAvailable())
+        if (Native.IsNativeLibraryAvailable() && p.HasNativeValidatableFields)
             return PrepareCheckedNative(p, target, context);
         return PrepareCheckedLocal(p, target, context);
     }
@@ -355,7 +373,7 @@ public static class AdjustmentTransfer
             ["spot_heal"] = storedTarget.Settings.SpotHeal?.NormalizedOrNull()
         };
         Native.DcpBlob outBlob = default, errBlob = default;
-        var st = Native.sony2fuji_transfer_prepare_json(p.ToJson(), JsonSerializer.Serialize(targetDoc), ref outBlob, ref errBlob);
+        var st = Native.sony2fuji_transfer_prepare_json(p.ToNativeTransferJson(), JsonSerializer.Serialize(targetDoc), ref outBlob, ref errBlob);
         var resJson = Native.ConsumeBlobUtf8(ref outBlob);
         if (st != 0)
         {
@@ -380,7 +398,9 @@ public static class AdjustmentTransfer
             }
         }
 
-        if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged")
+        if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged" &&
+            (p.CaptureSharpening == null || !context.IsRaw || PhotoInput.IsX3f(storedTarget.Identity.Path) || storedTarget.Settings.Processing.Version != 4 ||
+             p.CaptureSharpening == storedTarget.Settings.EffectiveCaptureSharpening))
             return storedTarget;
 
         return ApplyNativeStateToSdrTarget(p, storedTarget, context);
@@ -451,14 +471,17 @@ public static class AdjustmentTransfer
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
         if (p.LocalMasks != null) s = s with { LocalMasks = p.LocalMasks.NormalizedOrNull() };
         if (p.SpotHeal != null) s = s with { SpotHeal = p.SpotHeal.NormalizedOrNull() };
+        if (p.CaptureSharpening is { } cs && context.IsRaw && !PhotoInput.IsX3f(target.Identity.Path) && s.Processing.Version == 4)
+            s = s with { RawDetail = cs.Enabled ? null : false, CaptureSharpening = cs.RequiresSchemaV27 ? cs : null };
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var result=new SavedEdit(target.Identity,s,look);
         var actual=AdjustmentTransferValues.Values(result,context);
         var masksUnchanged = Equals(s.LocalMasks, target.Settings.LocalMasks);
         var healUnchanged = Equals(s.SpotHeal, target.Settings.SpotHeal);
+        var csUnchanged = s.EffectiveCaptureSharpening == target.Settings.EffectiveCaptureSharpening;
         return original.All(pair=>Same(pair.Value,actual[pair.Key])) &&
             s.MasterRecipeSettingsVersion==target.Settings.MasterRecipeSettingsVersion &&
-            masksUnchanged && healUnchanged ? storedTarget : result;
+            masksUnchanged && healUnchanged && csUnchanged ? storedTarget : result;
     }
 
     private static void ValidateHDRContext(SavedEdit edit, AdjustmentTransferContext context, string field)

@@ -30,6 +30,7 @@ import com.rawlab.android.adjustments.AdjustmentTransferException
 import com.rawlab.android.editor.EditorViewModel
 import com.rawlab.android.editor.adjustmentErrorMessage
 import com.rawlab.android.editor.adjustmentTransferFields
+import com.rawlab.android.editor.canTransferCaptureSharpening
 import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.XmpImport
 import com.rawlab.android.looks.XmpImportError
@@ -153,7 +154,7 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                         stringResource(R.string.preset_save),
                         "preset-save",
                         validName && canCreatePresetFromEditor(editor.controlsEnabled, editor.lookDegraded),
-                        allowed = editor.adjustmentTransferFields,
+                        allowed = editor.adjustmentTransferFields, allowsCaptureSharpening = editor.canTransferCaptureSharpening,
                         previewCapture = model::previewAdjustmentPayload, lookName = model::adjustmentSummaryLookName) { scope ->
                         val savedName = name
                         val generation = ++captureGeneration

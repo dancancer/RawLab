@@ -685,11 +685,11 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 rawIsLinear = true;
                 rawToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
                 if (local.wbMode != RenderWhiteBalanceMode::Camera && local.wbMode != RenderWhiteBalanceMode::Auto &&
-                    rawCache_->rawProcessor) {
+                    (rawCache_->rawProcessor || rawCache_->hasCachedRawWb)) {
                     float targetMul[3]{};
                     bool hasTarget = false;
                     if (local.wbMode == RenderWhiteBalanceMode::Temperature) {
-                        hasTarget = rawCache_->rawProcessor->computeTemperatureWhiteBalanceMultipliers(
+                        hasTarget = rawCache_->computeCachedTemperatureWhiteBalanceMultipliers(
                             local.temperature, local.tint, targetMul);
                     } else if (local.wbMode == RenderWhiteBalanceMode::Custom &&
                                std::isfinite(local.wbMul[0]) && local.wbMul[0] > 0.0f &&

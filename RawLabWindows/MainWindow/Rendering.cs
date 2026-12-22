@@ -120,7 +120,8 @@ public partial class MainWindow
         },
         AcceptWbProbeResult: AcceptWbProbe,
         MarkEdited: MarkEdited,
-        PrepareAdjustmentCommand: PrepareAdjustmentCommand);
+        PrepareAdjustmentCommand: PrepareAdjustmentCommand,
+        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening);
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
@@ -193,6 +194,8 @@ public partial class MainWindow
             _ = LoadPhotoInfo(path, documentController.PhotoInfoRevision);
             RefreshControls();
             RefreshCameraInputProfileStatusAsync();
+            previewController.ResolvePrefetchState ??= ResolvePrefetchStateForPath;
+            previewController.NotifyPhotoOpened(path, workspaceController.FolderPhotoOrder);
             Schedule(initialPreview: true);
             BeginProcessingMigration(path);
             QueueThumbnailRefresh();
@@ -316,34 +319,30 @@ public partial class MainWindow
         Schedule();
     }
 
-    private void RawDetailClicked(object sender, RoutedEventArgs e)
+    private (Adjustments Settings, string? Lut)? ResolvePrefetchStateForPath(string path, OriginalIdentity identity)
     {
-        if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
-            canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
-            documentController.File == null) return;
-        var isRaw = PhotoInput.IsRaw(documentController.File);
-        var isX3f = PhotoInput.IsX3f(documentController.File);
-        var isCameraRawHDR = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
-        var sourceSupportsRawDetail = documentController.Settings.IsHDREditing
-            ? (previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false, SupportsRawDetail: true })
-            : (previewController.Result?.SupportsRawDetail ?? false);
-        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false, sourceSupportsRawDetail, isCameraRawHDR))
+        try
         {
-            RefreshControls();
-            return;
+            var record = documentController.EditStore?.ReadState(identity);
+            if (record?.Edit is { } saved)
+            {
+                if (PhotoInput.IsX3f(path) && saved.Settings.X3fMode == X3fMode.Normal)
+                    return null;
+                return (saved.Settings.Restore(), documentController.ResolveLook(saved, inspectorController.LookLibrary));
+            }
+            return (PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults), null);
         }
-        var next = RawDetailCheck.IsChecked == true;
-        if (documentController.Settings.RawDetail == next) return;
-        documentController.Settings.RawDetail = next;
-        MarkEdited();
-        RefreshControls();
-        Schedule();
+        catch
+        {
+            return null;
+        }
     }
 
     private void GpuModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (documentController.Ready && !documentController.Syncing && !documentController.Exporting)
         {
+            previewController.InvalidateWarmSessionsAndPrefetch();
             RefreshAIControls();
             Schedule();
         }

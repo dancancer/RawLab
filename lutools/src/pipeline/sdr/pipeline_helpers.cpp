@@ -3,6 +3,7 @@
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/sony2fuji.h"
+#include "codecs/raster/image_header_probe.h"
 #include "domain/color/lut_compatibility.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/tone/photo_tone_curve.h"
@@ -171,6 +172,9 @@ void Pipeline::releaseCaches() noexcept {
     if (rawCache_) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         rawCache_->resetFocusLensCache();
+        if (rawCache_->rawProcessor) {
+            rawCache_->rawProcessor->releaseCaptureSharpeningCache();
+        }
     }
     if (runtime_) {
         runtime_->releaseGpuSourceCaches();
@@ -310,6 +314,168 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
             runtime_->releaseGpuWorkspaces();
         }
     }
+}
+
+bool PipelineRenderEngine::computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const {
+    if (nativeW <= 0 || nativeH <= 0) return false;
+    const auto& state = *pipeline_.state_;
+    const auto geomOut = geometryOutputSize(nativeW, nativeH, state.geometry);
+    if (geomOut.first <= 0 || geomOut.second <= 0) return false;
+    RenderParams sizeReq = local_;
+    if ((features_.neighborhood() || features_.geometry) && sizeReq.intent == RenderIntent::Preview &&
+        sizeReq.previewLongEdge > 0) {
+        sizeReq.previewLongEdge = std::min(sizeReq.previewLongEdge,
+            static_cast<uint32_t>(std::max(geomOut.first, geomOut.second)));
+    }
+    uint32_t outW = 0, outH = 0;
+    if (computeTargetSize(sizeReq, static_cast<uint32_t>(geomOut.first),
+            static_cast<uint32_t>(geomOut.second), &outW, &outH) != RenderStatus::Ok) {
+        return false;
+    }
+    if (features_.geometry) {
+        const auto src = geometryViewportSourceSize(nativeW, nativeH, state.geometry, outW, outH);
+        reqW = src.first;
+        reqH = src.second;
+    } else {
+        reqW = static_cast<int>(outW);
+        reqH = static_cast<int>(outH);
+    }
+    return reqW > 0 && reqH > 0;
+}
+
+bool PipelineRenderEngine::computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const {
+    const auto& rawCache = *pipeline_.rawCache_;
+    float targetMul[3]{};
+    bool hasTarget = false;
+    if (local_.wbMode == RenderWhiteBalanceMode::Camera) {
+        std::copy_n(rawCache.rawCacheAsShotWbMul.data(), 3, targetMul);
+        hasTarget = true;
+    } else if (local_.wbMode == RenderWhiteBalanceMode::Temperature) {
+        hasTarget = rawCache.computeCachedTemperatureWhiteBalanceMultipliers(local_.temperature, local_.tint, targetMul);
+    } else if (local_.wbMode == RenderWhiteBalanceMode::Custom &&
+               std::isfinite(local_.wbMul[0]) && local_.wbMul[0] > 0.0f &&
+               std::isfinite(local_.wbMul[1]) && local_.wbMul[1] > 0.0f &&
+               std::isfinite(local_.wbMul[2]) && local_.wbMul[2] > 0.0f) {
+        targetMul[0] = local_.wbMul[0] / local_.wbMul[1];
+        targetMul[1] = 1.0f;
+        targetMul[2] = local_.wbMul[2] / local_.wbMul[1];
+        hasTarget = true;
+    }
+    if (!hasTarget) return false;
+    float ratio[3]{};
+    for (int c = 0; c < 3; ++c) {
+        ratio[c] = targetMul[c] / rawCache.rawCacheAppliedWbMul[c];
+        if (!std::isfinite(ratio[c]) || ratio[c] <= 0.0f) return false;
+    }
+    hasMatrix = false;
+    if (std::abs(ratio[0] - 1.0f) > 1e-6f || std::abs(ratio[2] - 1.0f) > 1e-6f) {
+        ColorConverter::Matrix3x3 M;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                M[r][c] = rawCache.rawCacheCamToSrgb[r][c];
+        const auto M_inv = ColorConverter::invertMatrix(M);
+        const ColorConverter::Matrix3x3 D{{{ratio[0], 0.0f, 0.0f}, {0.0f, ratio[1], 0.0f}, {0.0f, 0.0f, ratio[2]}}};
+        const auto W = ColorConverter::multiplyMatrices(M, ColorConverter::multiplyMatrices(D, M_inv));
+        const auto mat = features_.wavelet
+            ? W
+            : ColorConverter::multiplyMatrices(W, ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB));
+        for (const auto& row : mat)
+            for (float v : row)
+                if (!std::isfinite(v)) return false;
+        hasMatrix = true;
+        outMatrix = mat;
+    }
+    return true;
+}
+
+bool PipelineRenderEngine::probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const {
+    const auto& state = *pipeline_.state_;
+    auto& rawCache = *pipeline_.rawCache_;
+    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state.processingVersion);
+    const std::string probeKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state.x3fMode));
+    if (rawCache.probedHeaderKey != probeKey) {
+        uint32_t probedW = 0, probedH = 0;
+        const auto probeRes = probeInputHeaderSize(
+            local_.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
+        if (probeRes != ProbeSizeResult::OpenFailed) {
+            rawCache.probedHeaderKey = probeKey;
+            rawCache.probedHeaderResult = probeRes;
+            rawCache.probedHeaderWidth = probedW;
+            rawCache.probedHeaderHeight = probedH;
+        }
+    }
+    if (rawCache.probedHeaderKey == probeKey && rawCache.probedHeaderResult == ProbeSizeResult::Probed &&
+        rawCache.probedHeaderWidth > 0 && rawCache.probedHeaderHeight > 0) {
+        knownW = static_cast<int>(rawCache.probedHeaderWidth);
+        knownH = static_cast<int>(rawCache.probedHeaderHeight);
+        return true;
+    }
+    return false;
+}
+
+bool PipelineRenderEngine::canUseColdInteractiveHalfSizeRaw() const {
+    const auto& state = *pipeline_.state_;
+    const auto& rawCache = *pipeline_.rawCache_;
+    const auto& viewport = *pipeline_.viewportCache_;
+    if (!viewport.interactivePreview || !viewportPreview_ || !previewToBuffer_ ||
+        roiActive_ || preHsl_ || migrationFrame_ ||
+        local_.intent != RenderIntent::Preview ||
+        (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
+        normalX3f_ || useAI_ || features_.geometry ||
+        state.rawNoiseReduction != 0 || chromaMode_ != 0) {
+        return false;
+    }
+    std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
+    if (!pipeline_.buildRawCacheWbKeys(local_, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) {
+        return false;
+    }
+    if (rawCache.rawProcessor && rawCache.processorKey == fileKey &&
+        rawCache.rawProcessor->hasWarmCaptureSharpeningCache()) {
+        return false;
+    }
+    if (!rawCache.rawCache.empty() &&
+        (rawCache.rawCacheWbBaseKey == wbBaseKey || rawCache.processorKey == fileKey)) {
+        return false;
+    }
+    int knownW = 0, knownH = 0;
+    if (!probeKnownRawNativeSize(baseSourceKey, knownW, knownH)) {
+        return false;
+    }
+    int reqW = 0, reqH = 0;
+    return computeRequiredViewportSourceSize(knownW, knownH, reqW, reqH) &&
+        reqW <= knownW / 2 && reqH <= knownH / 2;
+}
+
+bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
+    const auto& state = *pipeline_.state_;
+    const auto& rawCache = *pipeline_.rawCache_;
+    if (!viewportPreview_ || !previewToBuffer_ || roiActive_ || preHsl_ || migrationFrame_ ||
+        local_.intent != RenderIntent::Preview ||
+        (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
+        normalX3f_ || useAI_ || state.rawNoiseReduction != 0 || chromaMode_ != 0 ||
+        state.processingVersion != ProcessingVersion::FrontEndV4 ||
+        (state.rawExposureMode == RawExposureMode::Preview && local_.wbMode == RenderWhiteBalanceMode::Camera)) {
+        return false;
+    }
+    if (local_.wbMode == RenderWhiteBalanceMode::Camera && rawCache.rawCache.empty()) {
+        return false;
+    }
+    std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
+    const bool keysOk = pipeline_.buildRawCacheWbKeys(local_, baseSourceKey, fileKey, wbBaseKey, previewExposureKey);
+    int knownW = 0, knownH = 0;
+    if (keysOk && !rawCache.rawCache.empty() && rawCache.rawCacheWbBaseKey == wbBaseKey &&
+        rawCache.rawNativeSize.first > 0 && rawCache.rawNativeSize.second > 0) {
+        knownW = rawCache.rawNativeSize.first;
+        knownH = rawCache.rawNativeSize.second;
+    } else if (keysOk) {
+        probeKnownRawNativeSize(baseSourceKey, knownW, knownH);
+    }
+    if (knownW <= 0 || knownH <= 0) {
+        return false;
+    }
+    int reqW = 0, reqH = 0;
+    return computeRequiredViewportSourceSize(knownW, knownH, reqW, reqH) &&
+        std::max(reqW, reqH) < std::max(knownW, knownH);
 }
 
 }

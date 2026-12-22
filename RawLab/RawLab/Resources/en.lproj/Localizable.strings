@@ -45,6 +45,8 @@
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG Created, but the Task Record Was Not Updated. Verify the Saved File First.";
 "Display P3" = "Display P3";
 "E-6 彩色反转片" = "E-6 Color Reversal";
+"EXIF 衍射 + 图像估计" = "EXIF Diffraction + Image Estimate";
+"EXIF 衍射估计" = "EXIF Diffraction Estimate";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.";
 "Failed to load the selected photo." = "Failed to Load the Selected Photo.";
 "Fit %@" = "Fit %@";
@@ -86,6 +88,7 @@
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "The LUT’s color specifications are invalid or conflicting. It was not imported. Check the source.";
 "No image loaded." = "No Image Loaded.";
 "ProPhoto RGB" = "ProPhoto RGB";
+"RAW 前端" = "RAW Front-End";
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
@@ -167,6 +170,7 @@
 "仅 RAW 照片支持镜头校正。" = "Lens correction is available only for RAW photos.";
 "仅作用于明度" = "Luminosity Only";
 "仅在暗角强度为负值时可用。" = "Available only when vignette intensity is negative.";
+"仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。" = "Applies only to newly opened unedited RAW files; existing edits are unchanged.";
 "仅已修改" = "Modified only";
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Only standard vignette style (Style 1) is supported; this style setting was skipped.";
 "仅显示在本机用 RawLab 打开过的照片。" = "Photos opened with RawLab on this device.";
@@ -285,7 +289,9 @@
 "切换" = "Switch";
 "切换到 S 曲线将移除当前控制点，可撤销此操作。" = "Switching to the S-curve removes the current control points. You can undo this change.";
 "切换曲线模式" = "Switch curve mode";
+"切换至 v4" = "Switch to v4";
 "初代 ZV-E10 可使用机身“智能手机连接”中的连接画面；无需把蓝牙配对作为必经步骤。" = "The original ZV-E10 can use the Connection screen under Smartphone Connection on the camera. Bluetooth pairing is not required.";
+"初始半径" = "Initial Radius";
 "删除" = "Delete";
 "删除控制点" = "Delete point";
 "删除标记" = "Delete Spot";
@@ -361,19 +367,23 @@
 "同步调整" = "Sync adjustments";
 "向右旋转 90°" = "Rotate right 90°";
 "向左旋转 90°" = "Rotate left 90°";
+"启用捕获锐化" = "Enable Capture Sharpening";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
 "品红滤色" = "Magenta Filter";
+"噪声保护" = "Noise Protection";
 "四分之一灵敏度" = "Quarter Sensitivity";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
+"图像锐度估计" = "Image Sharpness Estimate";
 "圆度" = "Roundness";
 "在参考视图中对比" = "Compare in Reference View";
 "在照片上取色并上下拖动" = "Sample the photo and drag up or down";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Select single shooting on the camera and keep originals on its memory card. Live-view images and thumbnails do not confirm that originals were saved.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Open Smartphone Connection on the camera and check its Wi-Fi name and password. You can also connect in system Wi-Fi settings, then return to continue.";
 "在系统 Wi-Fi 设置连接" = "Connect in System Wi-Fi Settings";
+"在细节中调整" = "Adjust in Detail";
 "在连接页查找并选择相机，按手机和相机提示完成配对，再允许系统加入相机 Wi-Fi。蓝牙配对成功不等于照片连接已经建立。" = "Find and select the camera, follow the pairing prompts on both devices, then allow the system to join the camera’s Wi-Fi. Bluetooth pairing alone does not establish photo transfer.";
 "场景" = "Scene";
 "场景线性" = "Scene linear";
@@ -574,6 +584,7 @@
 "应用草稿" = "Apply Draft";
 "应用草稿并继续" = "Apply draft and continue";
 "应用预设" = "Apply Preset";
+"建议在 100% 缩放下查看捕获锐化细节。" = "View at 100% zoom to inspect Capture Sharpening detail.";
 "开启" = "On";
 "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Stacks with RawLab's display curve for a look closer to Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "When enabled, Aliyun processes feature usage counts and stores data in mainland China. The SDK may collect device identifiers, device and system information, network/IP, region, and session data.";
@@ -667,11 +678,15 @@
 "拖动照片调整曲线；退出目标模式后可平移。" = "Drag the photo to adjust the curve. Exit target mode to pan.";
 "拖动照片调整颜色；退出目标模式后可平移。" = "Drag the photo to adjust color. Exit target mode to pan.";
 "拖动边角裁切，拖动画面内移动选区。" = "Drag a corner to crop; drag inside the selection to move it.";
+"指定数值" = "Fixed Value";
 "指定长边" = "Specify long edge";
 "按已确认条件比较缩小后的 sRGB 像素；差异越小表示越接近此参考，效果仍未验证。" = "Compares downscaled sRGB pixels under the confirmed conditions; a smaller difference means closer to this reference, but the appearance remains unverified.";
 "按每张照片" = "Per Photo";
 "按每张调整导出" = "Export with each photo’s adjustments";
 "按每张调整导出…" = "Export with each photo’s adjustments…";
+"捕获锐化" = "Capture Sharpening";
+"捕获锐化需要处理 v4。" = "Capture Sharpening requires Processing v4.";
+"捕获锐化（新建 RAW）" = "Capture Sharpening (New RAW)";
 "损坏的外观" = "Damaged look";
 "损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
@@ -727,6 +742,7 @@
 "无效的光学效果参数" = "Invalid film optics values";
 "无效的几何参数" = "Invalid geometry parameters";
 "无效的局部蒙版参数" = "Invalid local mask parameters";
+"无效的捕获锐化参数" = "Invalid capture sharpening values";
 "无效的暗角或颗粒参数" = "Invalid vignette or grain settings";
 "无效的曝光基准" = "Invalid exposure reference";
 "无效的曲线参数" = "Invalid curve values";
@@ -1065,6 +1081,7 @@
 "白炽灯" = "Incandescent";
 "白色" = "Whites";
 "白色色阶" = "Whites";
+"白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护" = "White: sharpened · Black: noise-protected · Red: highlight clip guard";
 "目标所需的外观不可用，请先导入外观。" = "The required look is unavailable. Import it first.";
 "目标无法保留未选参数，请调整复制范围。" = "The target cannot preserve unselected settings. Change the copy scope.";
 "目标照片" = "Target Photos";
@@ -1178,6 +1195,7 @@
 "编辑控制点" = "Edit point";
 "编辑状态" = "Edit status";
 "缩放与显示" = "Zoom and display";
+"缩放至 1:1" = "Zoom to 1:1";
 "缺少完整色温信息，无法建立自定义白平衡。" = "Incomplete white balance metadata; custom Kelvin white balance could not be established.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "As-shot white balance data is missing, so the recipe's appearance cannot be preserved.";
 "缺少有效相机校准，保留拍摄时白平衡" = "No Valid Camera Calibration; Preserving As-Shot White Balance";
@@ -1196,7 +1214,10 @@
 "胶片模拟" = "Film simulation";
 "自动" = "Auto";
 "自动 HDR" = "Automatic HDR";
+"自动估计：%@" = "Auto estimate: %@";
 "自动匹配" = "Auto Match";
+"自动半径" = "Auto Radius";
+"自动噪声保护" = "Auto Noise Protection";
 "自动源" = "Auto Source";
 "自动白平衡直扫" = "Auto WB Direct Scan";
 "自动蒙版" = "Auto Mask";
@@ -1263,6 +1284,7 @@
 "覆盖预设？" = "Overwrite Preset?";
 "观察层" = "Inspection Overlay";
 "视频范围（10 位 64–940）" = "Video range (10-bit 64–940)";
+"角部半径增强" = "Corner Radius Boost";
 "计算与参考的差异" = "Calculate difference from reference";
 "记录详细诊断日志" = "Record Detailed Diagnostic Logs";
 "设置" = "Settings";
@@ -1365,6 +1387,7 @@
 "连接相机以导入" = "Connect to import";
 "连接相机以拍摄" = "Connect to shoot";
 "连接遇到问题" = "Trouble connecting";
+"迭代次数" = "Iterations";
 "退出参考视图" = "Exit Reference View";
 "退出目标调整" = "Exit target adjustment";
 "退出纯预览" = "Exit immersive preview";
@@ -1429,6 +1452,7 @@
 "重置当前颜色" = "Reset Current Color";
 "重置当前颜色（%@）" = "Reset current color (%@)";
 "重置所有调整并返回中性" = "Reset All Adjustments and Return to Neutral";
+"重置捕获锐化" = "Reset Capture Sharpening";
 "重置本工具" = "Reset This Tool";
 "重置污点修复？" = "Reset Spot Heal?";
 "重置调整" = "Reset Adjustments";
@@ -1444,6 +1468,7 @@
 "锐化半径" = "Sharpen Radius";
 "锐化细节" = "Sharpen Detail";
 "锐化蒙版" = "Sharpen Masking";
+"锐化蒙版预览" = "Sharpening Mask Preview";
 "锐度强度" = "Acutance Amount";
 "镜像" = "Mirror";
 "镜头" = "Lens";
@@ -1461,6 +1486,7 @@
 "闪光灯" = "Flash";
 "问题简述（选填，勿填个人隐私）" = "Brief issue note (optional, omit personal info)";
 "阈值" = "Threshold";
+"防振铃" = "Anti-Ringing";
 "阴天" = "Cloudy";
 "阴影" = "Shadows";
 "阴影色调" = "Shadow Tint";
@@ -1474,6 +1500,7 @@
 "隐私设置" = "Privacy settings";
 "隐藏密码" = "Hide password";
 "隐藏照片信息" = "Hide Photo Information";
+"需处理 v4" = "Requires Processing v4";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "Camera permission is required to scan the camera QR code. Allow camera access or connect to Wi-Fi manually below.";
 "霓虹都市 · 冷青粉紫" = "Neon city · cool cyan and pink-purple";
 "青" = "Cyan";
@@ -1546,6 +1573,8 @@
 "默认" = "Default";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Default: %@; range: %@ to %@; increment: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Off by default. Turn this on when troubleshooting to reproduce an issue, then save the diagnostic package to your device or upload it.";
+"默认基准" = "Default Baseline";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Offline by default. Future natural-language grading suggestions and BYOK API keys will be configured here without uploading original photos.";
+"默认开启捕获锐化" = "Enable Capture Sharpening by Default";
 "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "Location (GPS) and body/lens serial numbers & owner info are stripped by default for privacy.";
 "默认降噪设置" = "Default denoise settings";

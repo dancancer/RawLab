@@ -136,8 +136,12 @@ EGLDisplay sharedDisplay() {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     if (display == EGL_NO_DISPLAY) {
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+        display = sony2fuji::openGlesOffscreenDisplay();
+#else
         auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if (candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr)) display = candidate;
+#endif
     }
     return display;
 }
@@ -314,20 +318,28 @@ GlesPhotoContext::~GlesPhotoContext() {
 void GlesPhotoContext::initialize() {
     display = sharedDisplay();
     if (display == EGL_NO_DISPLAY) throw GpuUnavailableError("EGL display unavailable");
+    EGLConfig config{};
+#if defined(RAWLAB_GLES_OFFSCREEN_EGL)
+    if (!sony2fuji::createGlesOffscreenSurface(display, false, config, surface))
+        throw GpuUnavailableError("EGL compute config unavailable");
+    const bool surfaceOk = true;
+#else
     const EGLint configAttributes[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
-    EGLConfig config{}; EGLint count = 0;
+    EGLint count = 0;
     if (!eglChooseConfig(display, configAttributes, &config, 1, &count) || count == 0)
         throw GpuUnavailableError("EGL compute config unavailable");
     const EGLint surfaceAttributes[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
     surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
+    const bool surfaceOk = (surface != EGL_NO_SURFACE);
+#endif
     const EGLint contextAttributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
     const auto previousApi = eglQueryAPI();
     if (eglBindAPI(EGL_OPENGL_ES_API)) {
         context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttributes);
     }
     if (previousApi != EGL_NONE) eglBindAPI(previousApi);
-    if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) throw std::runtime_error("EGL context creation failed");
+    if (!surfaceOk || context == EGL_NO_CONTEXT) throw std::runtime_error("EGL context creation failed");
     Binding binding(display, surface, context);
     if (!binding.bound) throw std::runtime_error("EGL binding failed");
     GLint major = 0, minor = 0, invocations = 0, groupSize = 0, groups = 0;
@@ -369,7 +381,7 @@ void GlesPhotoContext::initialize() {
     glBindBuffer(GL_UNIFORM_BUFFER, spatialUbo);
     glBufferData(GL_UNIFORM_BUFFER, sizeof(SpatialGpuParams), nullptr, GL_DYNAMIC_DRAW);
     checkGL();
-    __android_log_print(ANDROID_LOG_INFO, "RawLabGPU", "%s; %s; SSBO=%lld; groups=%d; texture3D=%d",
+    glesLogInfo("%s; %s; SSBO=%lld; groups=%d; texture3D=%d",
         glGetString(GL_RENDERER), glGetString(GL_VERSION), static_cast<long long>(block), groups, textureLimit);
 }
 

@@ -40,14 +40,29 @@ public struct AdjustmentTransferSummary {
     public var fieldCount: Int { visibleFields.count }
 
     public var count: Int {
-        fieldCount + (payload.localMasks != nil ? 1 : 0) + (payload.spotHeal != nil ? 1 : 0)
+        fieldCount + (payload.localMasks != nil ? 1 : 0) + (payload.spotHeal != nil ? 1 : 0) + (payload.captureSharpening != nil ? 1 : 0)
     }
 
     public var includesGeometry: Bool { visibleFields.contains { $0.group == "geometry" } }
     public var includesLocalMasks: Bool { payload.localMasks != nil }
     public var includesSpotHeal: Bool { payload.spotHeal != nil }
+    public var includesCaptureSharpening: Bool { payload.captureSharpening != nil }
     public var localMaskLayerCount: Int? { payload.localMasks?.layers.count }
     public var spotHealItemCount: Int? { payload.spotHeal?.items.count }
+
+    public var captureSharpeningText: String? {
+        guard let cs = payload.captureSharpening else { return nil }
+        if !cs.enabled { return text("停用") }
+        let radiusText = cs.radiusMode == .auto ? text("自动") : number(cs.radius, minimumFractionDigits: 2) + " px"
+        var parts = [radiusText]
+        if cs.thresholdMode == .manual {
+            parts.append(text("阈值") + " " + number(cs.threshold))
+        }
+        if cs.hasFineAdjustmentsModified {
+            parts.append("\(cs.iterations)×")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     public var localMasksText: String? {
         guard let masks = payload.localMasks else { return nil }

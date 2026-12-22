@@ -28,6 +28,7 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetAutomationId(photoMarginsCheck, "settings.photoMargins");
         photoMarginsCheck.IsChecked = currentPhotoMargins;
         generalPanel.Children.Add(photoMarginsCheck);
+        BuildCaptureSharpeningGeneralSection(generalPanel);
     }
 
     private void BuildPerformanceCategory()
@@ -459,6 +460,7 @@ public sealed partial class SettingsWindow
 
     private void ApplyAndAcceptSettings()
     {
+        if (!CommitCaptureSharpeningInput()) return;
         try
         {
             if (language.SelectedValue is string code && code != Loc.Preference)

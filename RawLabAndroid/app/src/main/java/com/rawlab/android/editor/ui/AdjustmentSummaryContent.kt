@@ -56,6 +56,18 @@ internal fun AdjustmentSummaryContent(payload: AdjustmentPayload, lookName: (Str
                         Modifier.testTag("$tag-value-spot_heal"), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            payload.captureSharpening?.let { cs ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("$tag-group-capture_sharpening")) {
+                    Text(stringResource(R.string.capture_sharpening), style = MaterialTheme.typography.labelLarge)
+                    val valueDesc = if (!cs.enabled) stringResource(R.string.disabled)
+                    else when (cs.radiusMode) {
+                        com.rawlab.android.settings.CaptureSharpeningRadiusMode.AUTO -> stringResource(R.string.capture_sharpening_auto)
+                        com.rawlab.android.settings.CaptureSharpeningRadiusMode.MANUAL -> String.format(java.util.Locale.US, "%.2f px", cs.radius)
+                        com.rawlab.android.settings.CaptureSharpeningRadiusMode.V4_LEGACY -> stringResource(R.string.message_on)
+                    }
+                    Text(valueDesc, Modifier.testTag("$tag-value-capture_sharpening"), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
     }
 }

@@ -31,6 +31,7 @@
 "AI 降噪失败：%@" = "Error en la reducción de ruido con IA: %@";
 "AI 降噪已取消。" = "Reducción de ruido con IA cancelada.";
 "AI 降噪开启时不生效。" = "No tiene efecto mientras la reducción de ruido con IA está activada.";
+"AI 降噪开启时已自动停用捕获锐化" = "El enfoque de captura se desactiva automáticamente mientras la reducción de ruido con IA está activada";
 "AI 降噪强度" = "Intensidad de reducción de ruido IA";
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "La reducción de ruido con IA aún no se puede copiar. Elige Personalizado para copiar otros ajustes.";
 "AI 降噪模型管理" = "Paquete de modelos de reducción de ruido IA";
@@ -68,6 +69,10 @@
 "Display P3" = "Display P3";
 "E-6 反转" = "Diapositiva E-6";
 "E-6 彩色反转片" = "Diapositiva color E-6";
+"EXIF f/%@ 衍射" = "Difracción EXIF f/%@";
+"EXIF f/%@ 衍射 + 画面锐度" = "Difracción EXIF f/%@ + nitidez de imagen";
+"EXIF 衍射" = "Difracción EXIF";
+"EXIF 衍射 + 画面锐度" = "Difracción EXIF + nitidez de imagen";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Los parámetros de deslizadores adjuntos (crs:Parameters) del Enhanced Profile no se integran en la LUT independiente.";
 "Fuji" = "Fuji";
 "GPU 自动" = "GPU automático";
@@ -111,6 +116,7 @@
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac requiere una app de la misma arquitectura y con la misma identidad de firma. Windows requiere una instalación Setup x64 por usuario. Si usas una versión ZIP antigua, instala primero una versión compatible con actualizaciones desde la página oficial.";
 "PNG · 16-bit…" = "PNG · 16 bits…";
 "ProPhoto RGB" = "ProPhoto RGB";
+"RAW 前端" = "Preproceso RAW";
 "RAW 照片" = "Foto RAW";
 "RAW 细节优化" = "Mejora de detalle RAW";
 "RAW 降噪" = "Reducción de ruido RAW";
@@ -205,6 +211,7 @@
 "仅在暗角强度为负值时可用。" = "Disponible solo cuando la intensidad de la viñeta es negativa.";
 "仅大类互斥（细项可多开）" = "Solo categorías exclusivas (subelementos múltiples)";
 "仅已修改" = "Solo modificados";
+"仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。" = "Solo afecta a fotos nuevas sin editar; los ajustes guardados y preajustes no cambian.";
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Solo se admite el estilo de viñeta estándar (Style 1); este ajuste se ha omitido.";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Solo para fotos reveladas con el estilo base adecuado. No se aplica directamente a RAW.";
 "仅用于本次导出，保留各照片原有调整" = "Solo para esta exportación; se conservan los ajustes existentes de cada foto";
@@ -335,6 +342,8 @@
 "切换到 S 曲线将移除当前控制点，可撤销此操作。" = "Al cambiar a la curva S se eliminan los puntos actuales. Puedes deshacer este cambio.";
 "切换曲线模式" = "Cambiar el modo de curva";
 "切换示波器分析调整前或调整后画面" = "Cambiar los scopes entre la imagen Antes y Después";
+"切换至处理 v4" = "Cambiar a Procesamiento v4";
+"初始半径" = "Radio inicial";
 "删除" = "Eliminar";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "Esto liberará unos %@ MB de espacio en disco. Puedes volver a descargarlos cuando los necesites.";
 "删除图层" = "Eliminar capa";
@@ -373,6 +382,7 @@
 "去紫边" = "Halos púrpura";
 "去绿边" = "Halos verdes";
 "去边" = "Eliminar halos";
+"去马赛克后线性反卷积，补偿镜头与衍射模糊" = "Deconvolución lineal tras el demosaicing para compensar el desenfoque de lente y difracción";
 "参数值格式无效或超出支持范围，已忽略。" = "Valor no válido o fuera de rango; omitido.";
 "参数或输出路径无效。" = "Parámetros o ruta de salida no válidos.";
 "参数曲线" = "Curva paramétrica";
@@ -410,15 +420,18 @@
 "同步历史…" = "Historial de sincronización…";
 "同步所选照片" = "Sincronizar fotos seleccionadas";
 "同步调整范围" = "Ajustes que sincronizar";
+"后段" = "Posterior";
 "向右旋转 90°" = "Girar 90° a la derecha";
 "向右滚动%@" = "Desplazar %@ a la derecha";
 "向左旋转 90°" = "Girar 90° a la izquierda";
 "向左滚动%@" = "Desplazar %@ a la izquierda";
+"启用" = "Activar";
 "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。" = "Bloquea toda petición de red saliente excepto 127.0.0.1, localhost y ::1.";
 "启用黑白" = "Activar B/N";
 "吸管取样" = "Muestra cuentagotas";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Los ajustes preestablecidos de balance de blancos con nombre no se pueden convertir directamente a Kelvin/Matiz y se han omitido.";
 "品红滤色" = "Filtro magenta";
+"噪点保护" = "Protección contra ruido";
 "四面体" = "Tetraédrica";
 "回到迁移前" = "Restaurar ajustes originales";
 "圆度" = "Redondez";
@@ -428,6 +441,7 @@
 "在照片上拖动起点、终点或中点调整渐变。" = "Arrastra los puntos inicial, final o medio sobre la foto para ajustar el degradado.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Haz clic en hasta 4 puntos de referencia en el lienzo (piel, cielo) para guiar el color.";
 "在目录树中定位" = "Mostrar en el árbol de carpetas";
+"在细节中调整" = "Ajustar en Detalle";
 "在编辑器中打开照片，然后选择“%@”。" = "Abre una foto en el editor y elige «%@».";
 "场景" = "Escena";
 "场景线性" = "Lineal de escena";
@@ -440,6 +454,7 @@
 "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致" = "El revelado base, el balance de blancos, la exposición y la intensidad de la LUT coinciden con las condiciones de vista previa anteriores";
 "基础曝光偏移" = "Compensación de exposición base";
 "基础表（HueSatMap）" = "Tabla base (HueSatMap)";
+"基线" = "Base";
 "处理 v1（旧版）" = "Procesamiento v1 (anterior)";
 "处理 v2" = "Procesamiento v2";
 "处理 v3" = "Procesamiento v3";
@@ -653,6 +668,7 @@
 "应用输入" = "Aplicar entrada";
 "应用预设" = "Aplicar ajuste preestablecido";
 "建议参数" = "Parámetros propuestos";
+"建议在 1:1 视图下评估细节" = "Evalúe el detalle en vista 1:1";
 "开启" = "Activado";
 "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Se combina con la curva de visualización de RawLab para un aspecto más cercano a Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "Al activarse, Aliyun procesa los recuentos de uso de funciones y almacena los datos en China continental. El SDK puede recopilar identificadores del dispositivo, información del dispositivo y del sistema, red/IP, región y datos de sesión.";
@@ -736,12 +752,16 @@
 "拖动照片调整曲线；退出目标模式后可平移。" = "Arrastra la foto para ajustar la curva. Sal del modo dirigido para desplazarla.";
 "拖动照片调整颜色；退出目标模式后可平移。" = "Arrastra la foto para ajustar el color. Sal del modo dirigido para desplazarla.";
 "拖动边角裁切，拖动画面内移动选区。" = "Arrastre una esquina para recortar; arrastre dentro de la selección para moverla.";
+"指定数值" = "Valor fijo";
 "指定长边" = "Especificar borde largo";
 "按各自调整导出" = "Exportar con ajustes individuales";
 "按各自调整导出…" = "Exportar con ajustes individuales…";
 "按实际生效值应用，已包含配方强度。" = "Se aplican los valores efectivos, incluida la intensidad de la receta.";
 "按已确认条件比较缩小后的 sRGB 像素；差异越小表示越接近此参考，效果仍未验证。" = "Compara píxeles sRGB reducidos con las condiciones confirmadas; una diferencia menor indica mayor proximidad a esta referencia, pero el aspecto sigue sin verificarse.";
 "按每张照片" = "Por foto";
+"捕获锐化" = "Enfoque de captura";
+"捕获锐化需使用处理 v4" = "El enfoque de captura requiere Procesamiento v4";
+"捕获锐化（新建 RAW）" = "Enfoque de captura (Nuevo RAW)";
 "损坏的外观" = "Look dañado";
 "损坏的快照" = "Instantánea dañada";
 "损坏的预设" = "Preajuste dañado";
@@ -815,6 +835,7 @@
 "无效的光学效果参数" = "Valores de óptica de película no válidos";
 "无效的几何参数" = "Parámetros de geometría no válidos";
 "无效的局部蒙版参数" = "Parámetros de máscara local no válidos";
+"无效的捕获锐化参数" = "Valores de enfoque de captura no válidos";
 "无效的暗角或颗粒参数" = "Parámetro de viñeteado o grano no válido";
 "无效的曝光基准" = "Punto de referencia de exposición no válido";
 "无效的曲线参数" = "Valores de curva no válidos";
@@ -891,6 +912,7 @@
 "明暗" = "Tono";
 "显示 %@" = "Mostrando %@";
 "显示/隐藏洋红蒙版叠加 (O)" = "Mostrar u ocultar superposición magenta de máscara (O)";
+"显示作用蒙版" = "Mostrar máscara de efecto";
 "显示图像" = "Imagen de pantalla";
 "显示对焦点" = "Mostrar punto de enfoque";
 "显示成片" = "Mostrar la foto exportada";
@@ -1185,12 +1207,14 @@
 "画笔模式" = "Modo de pincel";
 "画面差异较大，已保留旧版本。" = "El aspecto difiere demasiado. Se mantiene la versión anterior.";
 "画面比例" = "Relación de aspecto";
+"画面锐度估算" = "Estimación de nitidez de imagen";
 "畸变" = "Distorsión";
 "畸变未应用" = "Corrección de distorsión no aplicada";
 "畸变标定" = "Calibración de distorsión";
 "畸变标定不可用" = "Calibración de distorsión no disponible";
 "畸变校正" = "Corrección de distorsión";
 "畸变矫正" = "Corrección de distorsión";
+"白=锐化区 · 黑=噪点保护 · 红=高光保护" = "Blanco = Enfocado · Negro = Protección ruido · Rojo = Protección altas luces";
 "白场" = "Punto blanco";
 "白平衡" = "Balance de blancos";
 "白平衡吸管" = "Cuentagotas de balance de blancos";
@@ -1305,6 +1329,7 @@
 "缩小" = "Alejar";
 "缩放" = "Ampliar";
 "缩放与显示" = "Zoom y visualización";
+"缩放至 1:1" = "Ampliar a 1:1";
 "缺少完整色温信息，无法建立自定义白平衡。" = "Metadatos de balance de blancos incompletos; no se pudo establecer el balance en Kelvin.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "Faltan los datos del balance de blancos de la toma, por lo que no se puede conservar el aspecto de la receta.";
 "羽化" = "Desvanecimiento";
@@ -1318,6 +1343,7 @@
 "胶片模拟" = "Simulación de película";
 "自动" = "Automático";
 "自动 HDR" = "HDR automático";
+"自动 · %@" = "Automático · %@";
 "自动下载并在退出时安装" = "Descargar automáticamente e instalar al salir";
 "自动匹配" = "Automático";
 "自动匹配原厂印片" = "Papel original automático";
@@ -1485,12 +1511,14 @@
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Las proporciones de borde son solo informativas; no permiten concluir que la configuración o el aspecto sean incorrectos.";
 "边缘蒙版预览" = "Vista previa de máscara de borde";
 "边缘边界" = "Tratamiento de bordes";
+"边角半径补偿" = "Refuerzo de radio en esquinas";
 "过饱和" = "Saturación";
 "过饱和熔断热力图" = "Mapa térmico de sobresaturación";
 "近似基础 · 未验证" = "Base aproximada · Sin verificar";
 "返回调整后" = "Volver a después";
 "返回选片集合" = "Volver a la colección de fotos";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Estos cambios aún no se han aplicado. Aplícalos y sal, descártalos o sigue editando.";
+"迭代次数" = "Iteraciones";
 "退出参考视图" = "Salir de la vista de referencia";
 "退出白平衡吸管" = "Salir del cuentagotas de BB";
 "退出目标调整" = "Salir del ajuste dirigido";
@@ -1596,6 +1624,7 @@
 "长边 %@ px" = "Borde largo %@ px";
 "问题简述（选填，勿填个人隐私）" = "Breve descripción del problema (opcional, sin datos personales)";
 "阈值" = "Umbral";
+"防振铃限制" = "Límite antianillado";
 "阴影" = "Sombras";
 "阴影拆分" = "División de sombras";
 "阴影色调" = "Matiz de sombras";
@@ -1687,6 +1716,7 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valor predeterminado: %@; rango: de %@ a %@; incremento: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Desactivado por defecto. Actívalo para reproducir un problema y luego guarda el paquete en tu dispositivo o súbelo.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.";
+"默认开启捕获锐化" = "Activar enfoque de captura por defecto";
 "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。" = "Activado por defecto; solo escucha en socket Unix local 0600 (nunca TCP). Requiere confirmación inicial.";
 "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "La ubicación (GPS), los números de serie de cámara/objetivo y el propietario se eliminan por defecto por privacidad.";
 "默认降噪设置" = "Ajustes de reducción de ruido predeterminados";

@@ -167,6 +167,10 @@
       "formats": [],
       "source": "AI 降噪开启时不生效。"
     },
+    "AI 降噪开启时已自动停用捕获锐化": {
+      "formats": [],
+      "source": "AI 降噪开启时已自动停用捕获锐化"
+    },
     "AI 降噪强度": {
       "formats": [],
       "source": "AI 降噪强度"
@@ -316,6 +320,26 @@
     "E-6 彩色反转片": {
       "formats": [],
       "source": "E-6 彩色反转片"
+    },
+    "EXIF f/%@ 衍射": {
+      "formats": [
+        "%@"
+      ],
+      "source": "EXIF f/{0} 衍射"
+    },
+    "EXIF f/%@ 衍射 + 画面锐度": {
+      "formats": [
+        "%@"
+      ],
+      "source": "EXIF f/{0} 衍射 + 画面锐度"
+    },
+    "EXIF 衍射": {
+      "formats": [],
+      "source": "EXIF 衍射"
+    },
+    "EXIF 衍射 + 画面锐度": {
+      "formats": [],
+      "source": "EXIF 衍射 + 画面锐度"
     },
     "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。": {
       "formats": [],
@@ -494,6 +518,10 @@
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
+    },
+    "RAW 前端": {
+      "formats": [],
+      "source": "RAW 前端"
     },
     "RAW 照片": {
       "formats": [],
@@ -885,6 +913,10 @@
     "仅已修改": {
       "formats": [],
       "source": "仅已修改"
+    },
+    "仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。": {
+      "formats": [],
+      "source": "仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。"
     },
     "仅支持标准暗角样式（Style 1），已忽略此样式设置。": {
       "formats": [],
@@ -1417,6 +1449,14 @@
       "formats": [],
       "source": "切换示波器分析调整前或调整后画面"
     },
+    "切换至处理 v4": {
+      "formats": [],
+      "source": "切换至处理 v4"
+    },
+    "初始半径": {
+      "formats": [],
+      "source": "初始半径"
+    },
     "删除": {
       "formats": [],
       "source": "删除"
@@ -1572,6 +1612,10 @@
     "去边": {
       "formats": [],
       "source": "去边"
+    },
+    "去马赛克后线性反卷积，补偿镜头与衍射模糊": {
+      "formats": [],
+      "source": "去马赛克后线性反卷积，补偿镜头与衍射模糊"
     },
     "参数值格式无效或超出支持范围，已忽略。": {
       "formats": [],
@@ -1731,6 +1775,10 @@
       "formats": [],
       "source": "同步调整范围"
     },
+    "后段": {
+      "formats": [],
+      "source": "后段"
+    },
     "向右旋转 90°": {
       "formats": [],
       "source": "向右旋转 90°"
@@ -1751,6 +1799,10 @@
       ],
       "source": "向左滚动{0}"
     },
+    "启用": {
+      "formats": [],
+      "source": "启用"
+    },
     "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。": {
       "formats": [],
       "source": "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。"
@@ -1770,6 +1822,10 @@
     "品红滤色": {
       "formats": [],
       "source": "品红滤色"
+    },
+    "噪点保护": {
+      "formats": [],
+      "source": "噪点保护"
     },
     "四面体": {
       "formats": [],
@@ -1806,6 +1862,10 @@
     "在目录树中定位": {
       "formats": [],
       "source": "在目录树中定位"
+    },
+    "在细节中调整": {
+      "formats": [],
+      "source": "在细节中调整"
     },
     "在编辑器中打开照片，然后选择“%@”。": {
       "formats": [
@@ -1856,6 +1916,10 @@
     "基础表（HueSatMap）": {
       "formats": [],
       "source": "基础表（HueSatMap）"
+    },
+    "基线": {
+      "formats": [],
+      "source": "基线"
     },
     "处理 v1（旧版）": {
       "formats": [],
@@ -2771,6 +2835,10 @@
       "formats": [],
       "source": "建议参数"
     },
+    "建议在 1:1 视图下评估细节": {
+      "formats": [],
+      "source": "建议在 1:1 视图下评估细节"
+    },
     "开启": {
       "formats": [],
       "source": "开启"
@@ -3116,6 +3184,10 @@
       "formats": [],
       "source": "拖动边角裁切，拖动画面内移动选区。"
     },
+    "指定数值": {
+      "formats": [],
+      "source": "指定数值"
+    },
     "指定长边": {
       "formats": [],
       "source": "指定长边"
@@ -3139,6 +3211,18 @@
     "按每张照片": {
       "formats": [],
       "source": "按每张照片"
+    },
+    "捕获锐化": {
+      "formats": [],
+      "source": "捕获锐化"
+    },
+    "捕获锐化需使用处理 v4": {
+      "formats": [],
+      "source": "捕获锐化需使用处理 v4"
+    },
+    "捕获锐化（新建 RAW）": {
+      "formats": [],
+      "source": "捕获锐化（新建 RAW）"
     },
     "损坏的外观": {
       "formats": [],
@@ -3441,6 +3525,10 @@
     "无效的局部蒙版参数": {
       "formats": [],
       "source": "无效的局部蒙版参数"
+    },
+    "无效的捕获锐化参数": {
+      "formats": [],
+      "source": "无效的捕获锐化参数"
     },
     "无效的暗角或颗粒参数": {
       "formats": [],
@@ -3763,6 +3851,10 @@
     "显示/隐藏洋红蒙版叠加 (O)": {
       "formats": [],
       "source": "显示/隐藏洋红蒙版叠加 (O)"
+    },
+    "显示作用蒙版": {
+      "formats": [],
+      "source": "显示作用蒙版"
     },
     "显示图像": {
       "formats": [],
@@ -4964,6 +5056,10 @@
       "formats": [],
       "source": "画面比例"
     },
+    "画面锐度估算": {
+      "formats": [],
+      "source": "画面锐度估算"
+    },
     "畸变": {
       "formats": [],
       "source": "畸变"
@@ -4987,6 +5083,10 @@
     "畸变矫正": {
       "formats": [],
       "source": "畸变矫正"
+    },
+    "白=锐化区 · 黑=噪点保护 · 红=高光保护": {
+      "formats": [],
+      "source": "白=锐化区 · 黑=噪点保护 · 红=高光保护"
     },
     "白场": {
       "formats": [],
@@ -5469,6 +5569,10 @@
       "formats": [],
       "source": "缩放与显示"
     },
+    "缩放至 1:1": {
+      "formats": [],
+      "source": "缩放至 1:1"
+    },
     "缺少完整色温信息，无法建立自定义白平衡。": {
       "formats": [],
       "source": "缺少完整色温信息，无法建立自定义白平衡。"
@@ -5520,6 +5624,12 @@
     "自动 HDR": {
       "formats": [],
       "source": "自动 HDR"
+    },
+    "自动 · %@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "自动 · {0}"
     },
     "自动下载并在退出时安装": {
       "formats": [],
@@ -6199,6 +6309,10 @@
       "formats": [],
       "source": "边缘边界"
     },
+    "边角半径补偿": {
+      "formats": [],
+      "source": "边角半径补偿"
+    },
     "过饱和": {
       "formats": [],
       "source": "过饱和"
@@ -6222,6 +6336,10 @@
     "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。": {
       "formats": [],
       "source": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
+    },
+    "迭代次数": {
+      "formats": [],
+      "source": "迭代次数"
     },
     "退出参考视图": {
       "formats": [],
@@ -6664,6 +6782,10 @@
       "formats": [],
       "source": "阈值"
     },
+    "防振铃限制": {
+      "formats": [],
+      "source": "防振铃限制"
+    },
     "阴影": {
       "formats": [],
       "source": "阴影"
@@ -7043,6 +7165,10 @@
       "formats": [],
       "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
     },
+    "默认开启捕获锐化": {
+      "formats": [],
+      "source": "默认开启捕获锐化"
+    },
     "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。": {
       "formats": [],
       "source": "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。"
@@ -7073,6 +7199,14 @@
       "fr": "Le débruitage IA est actif. Les réglages habituels sont conservés. Modifier la balance des blancs nécessite un nouveau traitement.",
       "ja": "AI ノイズ除去が有効です。通常の設定は保持されます。ホワイトバランスを変更すると再処理が必要です。",
       "zh-Hans": "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。"
+    },
+    "AI 降噪开启时已自动停用捕获锐化": {
+      "de": "Aufnahmeschärfung wird bei aktivem KI-Entrauschen automatisch deaktiviert",
+      "en": "Capture sharpening is automatically disabled while AI denoise is on",
+      "es": "El enfoque de captura se desactiva automáticamente mientras la reducción de ruido con IA está activada",
+      "fr": "La netteté de capture est automatiquement désactivée lorsque le débruitage IA est activé",
+      "ja": "AI ノイズ除去がオンの間、キャプチャシャープニングは自動的に無効になります",
+      "zh-Hans": "AI 降噪开启时已自动停用捕获锐化"
     },
     "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。": {
       "de": "KI-Entrauschen kann noch nicht kopiert werden. Wähle Benutzerdefiniert, um andere Anpassungen zu kopieren.",
@@ -7113,6 +7247,38 @@
       "fr": "Inversible E-6",
       "ja": "E-6 リバーサル",
       "zh-Hans": "E-6 反转"
+    },
+    "EXIF f/{0} 衍射": {
+      "de": "EXIF f/{0} Beugung",
+      "en": "EXIF f/{0} diffraction",
+      "es": "Difracción EXIF f/{0}",
+      "fr": "EXIF f/{0} diffraction",
+      "ja": "EXIF f/{0} 回折",
+      "zh-Hans": "EXIF f/{0} 衍射"
+    },
+    "EXIF f/{0} 衍射 + 画面锐度": {
+      "de": "EXIF f/{0} Beugung + Bildschärfe",
+      "en": "EXIF f/{0} diffraction + image sharpness",
+      "es": "Difracción EXIF f/{0} + nitidez de imagen",
+      "fr": "EXIF f/{0} diffraction + netteté de l'image",
+      "ja": "EXIF f/{0} 回折 + 画像シャープネス",
+      "zh-Hans": "EXIF f/{0} 衍射 + 画面锐度"
+    },
+    "EXIF 衍射": {
+      "de": "EXIF-Beugung",
+      "en": "EXIF diffraction",
+      "es": "Difracción EXIF",
+      "fr": "Diffraction EXIF",
+      "ja": "EXIF 回折",
+      "zh-Hans": "EXIF 衍射"
+    },
+    "EXIF 衍射 + 画面锐度": {
+      "de": "EXIF-Beugung + Bildschärfe",
+      "en": "EXIF diffraction + image sharpness",
+      "es": "Difracción EXIF + nitidez de imagen",
+      "fr": "Diffraction EXIF + netteté de l'image",
+      "ja": "EXIF 回折 + 画像シャープネス",
+      "zh-Hans": "EXIF 衍射 + 画面锐度"
     },
     "HDR Agent 配方仅支持 HDR JPEG 输出。": {
       "de": "HDR-Agent-Rezepte unterstützen nur HDR-JPEG als Ausgabe.",
@@ -7290,6 +7456,14 @@
       "ja": "このフォルダ内の写真のみが対象です。サブフォルダは含みません。",
       "zh-Hans": "仅包含此目录中的照片，不包含子目录。"
     },
+    "仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。": {
+      "de": "Gilt nur für neue, unbearbeitete Fotos; gespeicherte Bearbeitungen und Presets bleiben unverändert.",
+      "en": "Only affects new unedited photos; saved edits and presets are unchanged.",
+      "es": "Solo afecta a fotos nuevas sin editar; los ajustes guardados y preajustes no cambian.",
+      "fr": "S'applique uniquement aux nouvelles photos non retouchées ; les réglages enregistrés et les préréglages restent inchangés.",
+      "ja": "未編集の新しい写真にのみ適用されます。保存済みの編集内容やプリセットには影響しません。",
+      "zh-Hans": "仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。"
+    },
     "从侧栏移除此目录": {
       "de": "Ordner aus der Seitenleiste entfernen",
       "en": "Remove Folder from Sidebar",
@@ -7466,6 +7640,14 @@
       "ja": "分析中…",
       "zh-Hans": "分析中…"
     },
+    "切换至处理 v4": {
+      "de": "Zu Verarbeitung v4 wechseln",
+      "en": "Switch to Processing v4",
+      "es": "Cambiar a Procesamiento v4",
+      "fr": "Passer au traitement v4",
+      "ja": "処理 v4 に切り替え",
+      "zh-Hans": "切换至处理 v4"
+    },
     "删除图层": {
       "de": "Ebene löschen",
       "en": "Delete Layer",
@@ -7514,6 +7696,14 @@
       "ja": "クリア仕上げ",
       "zh-Hans": "去灰通透"
     },
+    "去马赛克后线性反卷积，补偿镜头与衍射模糊": {
+      "de": "Lineare Dekonvolution nach dem Demosaicing gegen Objektiv- und Beugungsunschärfe",
+      "en": "Post-demosaic linear deconvolution to recover lens and diffraction blur",
+      "es": "Deconvolución lineal tras el demosaicing para compensar el desenfoque de lente y difracción",
+      "fr": "Déconvolution linéaire après dématriçage pour compenser le flou optique et de diffraction",
+      "ja": "デモザイク後の線形デコンボリューションでレンズと回折のぼけを補正",
+      "zh-Hans": "去马赛克后线性反卷积，补偿镜头与衍射模糊"
+    },
     "反转组件": {
       "de": "Komponente invertieren",
       "en": "Invert Component",
@@ -7561,6 +7751,22 @@
       "fr": "Réglages à synchroniser",
       "ja": "同期する調整",
       "zh-Hans": "同步调整范围"
+    },
+    "后段": {
+      "de": "Nachstufe",
+      "en": "Post-Look",
+      "es": "Posterior",
+      "fr": "Post-rendu",
+      "ja": "後段",
+      "zh-Hans": "后段"
+    },
+    "启用": {
+      "de": "Aktivieren",
+      "en": "Enable",
+      "es": "Activar",
+      "fr": "Activer",
+      "ja": "有効",
+      "zh-Hans": "启用"
     },
     "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。": {
       "de": "Blockiert alle ausgehenden Netzwerkanfragen außer 127.0.0.1, localhost und ::1.",
@@ -7625,6 +7831,14 @@
       "fr": "Décalage d'exposition de base",
       "ja": "基本露出オフセット",
       "zh-Hans": "基础曝光偏移"
+    },
+    "基线": {
+      "de": "Basiswert",
+      "en": "Baseline",
+      "es": "Base",
+      "fr": "Référence",
+      "ja": "ベースライン",
+      "zh-Hans": "基线"
     },
     "处理结果为空": {
       "de": "Das Verarbeitungsergebnis ist leer",
@@ -7930,6 +8144,14 @@
       "ja": "提案パラメータ",
       "zh-Hans": "建议参数"
     },
+    "建议在 1:1 视图下评估细节": {
+      "de": "Details bei 1:1-Ansicht prüfen",
+      "en": "Inspect detail at 1:1 zoom",
+      "es": "Evalúe el detalle en vista 1:1",
+      "fr": "Évaluez les détails en vue 1:1",
+      "ja": "1:1 表示での詳細確認を推奨",
+      "zh-Hans": "建议在 1:1 视图下评估细节"
+    },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
       "en": "Selected Lens Unavailable",
@@ -8001,6 +8223,14 @@
       "fr": "Application des valeurs effectives, intensité de la recette comprise.",
       "ja": "レシピの強度を含む実効値で適用します。",
       "zh-Hans": "按实际生效值应用，已包含配方强度。"
+    },
+    "捕获锐化需使用处理 v4": {
+      "de": "Aufnahmeschärfung erfordert Verarbeitung v4",
+      "en": "Capture sharpening requires Processing v4",
+      "es": "El enfoque de captura requiere Procesamiento v4",
+      "fr": "La netteté de capture nécessite le traitement v4",
+      "ja": "キャプチャシャープニングには処理 v4 が必要です",
+      "zh-Hans": "捕获锐化需使用处理 v4"
     },
     "接口地址": {
       "de": "Endpunkt-URL",
@@ -8185,6 +8415,14 @@
       "fr": "Afficher/Masquer l’incrustation magenta du masque (O)",
       "ja": "マゼンタマスクオーバーレイを表示/非表示 (O)",
       "zh-Hans": "显示/隐藏洋红蒙版叠加 (O)"
+    },
+    "显示作用蒙版": {
+      "de": "Wirkungsmaske anzeigen",
+      "en": "Show Effect Mask",
+      "es": "Mostrar máscara de efecto",
+      "fr": "Afficher le masque d'effet",
+      "ja": "効果マスクを表示",
+      "zh-Hans": "显示作用蒙版"
     },
     "显示裁剪三分网格": {
       "de": "Drittelraster für den Zuschnitt anzeigen",
@@ -8594,6 +8832,14 @@
       "ja": "調整を提案",
       "zh-Hans": "生成建议"
     },
+    "画面锐度估算": {
+      "de": "Bildschärfe-Schätzung",
+      "en": "Image sharpness estimate",
+      "es": "Estimación de nitidez de imagen",
+      "fr": "Estimation de netteté d'image",
+      "ja": "画像シャープネス推定",
+      "zh-Hans": "画面锐度估算"
+    },
     "畸变未应用": {
       "de": "Verzeichnungskorrektur nicht angewendet",
       "en": "Distortion Correction Not Applied",
@@ -8609,6 +8855,14 @@
       "fr": "Étalonnage de la distorsion",
       "ja": "歪曲収差の校正データ",
       "zh-Hans": "畸变标定"
+    },
+    "白=锐化区 · 黑=噪点保护 · 红=高光保护": {
+      "de": "Weiß = Geschärft · Schwarz = Rauschschutz · Rot = Lichterschutz",
+      "en": "White = Sharpened · Black = Noise-protected · Red = Highlight-protected",
+      "es": "Blanco = Enfocado · Negro = Protección ruido · Rojo = Protección altas luces",
+      "fr": "Blanc = Netteté · Noir = Protection bruit · Rouge = Protection hautes lumières",
+      "ja": "白=シャープ適用 · 黒=ノイズ保護 · 赤=ハイライト保護",
+      "zh-Hans": "白=锐化区 · 黑=噪点保护 · 红=高光保护"
     },
     "目标已启用 AI 降噪。请先关闭 AI，或取消选择普通降噪字段。": {
       "de": "KI-Entrauschen ist für das Zielfoto aktiviert. Deaktiviere es zuerst oder wähle die normalen Entrauschungsfelder ab.",
@@ -8689,6 +8943,14 @@
       "fr": "S’applique aux simulations de film, aux looks importés et aux recettes maîtres",
       "ja": "フィルムシミュレーション、読み込んだルック、マスターレシピに適用",
       "zh-Hans": "胶片、导入外观和大师配方共用"
+    },
+    "自动 · {0}": {
+      "de": "Automatisch · {0}",
+      "en": "Auto · {0}",
+      "es": "Automático · {0}",
+      "fr": "Auto · {0}",
+      "ja": "自動 · {0}",
+      "zh-Hans": "自动 · {0}"
     },
     "自动匹配原厂印片": {
       "de": "Automatisches Originalpapier",
@@ -9001,6 +9263,14 @@
       "fr": "Réinitialiser la courbe",
       "ja": "カーブをリセット",
       "zh-Hans": "重置曲线"
+    },
+    "防振铃限制": {
+      "de": "Anti-Ringing-Begrenzung",
+      "en": "Anti-Ringing Limit",
+      "es": "Límite antianillado",
+      "fr": "Limitation anti-artefacts",
+      "ja": "アンチリンギング制限",
+      "zh-Hans": "防振铃限制"
     },
     "降噪已停用，参数会保留。": {
       "de": "Rauschreduzierung ist deaktiviert. Die Einstellungen bleiben erhalten.",

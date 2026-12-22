@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tempfile
 import unittest
 
 
@@ -18,7 +19,9 @@ PRODUCTION_EXTS = {
     ".cpp",
     ".cxx",
     ".h",
+    ".hh",
     ".hpp",
+    ".hxx",
     ".mm",
     ".m",
     ".swift",
@@ -26,6 +29,9 @@ PRODUCTION_EXTS = {
     ".java",
     ".cs",
     ".py",
+    ".qml",
+    ".js",
+    ".mjs",
 }
 BUILD_EXTS = {".cmake", ".csproj", ".pbxproj"}
 EXCLUDED_SEGMENTS = {
@@ -75,9 +81,26 @@ MATH_ROOTS = (
     "RawLab/",
     "RawLabAndroid/",
     "RawLabWindows/",
+    "RawLabLinux/",
     "tools/",
 )
 MATH_EXTS = {".swift", ".kt", ".java", ".cs", ".py"}
+# Linux 壳的界面层就是 C++ 与 QML/JS，所以对它额外扫描这些后缀；其他客户端的原生 C++ 桥不在此列。
+MATH_EXTS_BY_ROOT = {
+    "RawLabLinux/": {
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".qml",
+        ".js",
+        ".mjs",
+    }
+}
 
 _C_COMMENTS_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
 _PY_COMMENTS_RE = re.compile(r"#[^\n]*")
@@ -148,6 +171,13 @@ def is_production_build_file(rel_path: str) -> bool:
     if norm.startswith("scripts/ci/"):
         return False
     return p.suffix.lower() in BUILD_EXTS or p.name == "CMakeLists.txt" or norm.endswith(".gradle.kts")
+
+
+def is_math_source(rel_path: str) -> bool:
+    ext = PurePosixPath(rel_path).suffix.lower()
+    if ext in MATH_EXTS:
+        return rel_path.startswith(MATH_ROOTS)
+    return any(rel_path.startswith(root) and ext in exts for root, exts in MATH_EXTS_BY_ROOT.items())
 
 
 def iter_repo_files(root: Path = ROOT) -> list[str]:
@@ -290,7 +320,7 @@ def scan_boundaries(root: Path = ROOT, ratchet_path: Path = RATCHET_PATH) -> lis
         if not is_prod and not is_build:
             continue
 
-        is_math = is_prod and rel_path.startswith(MATH_ROOTS) and PurePosixPath(rel_path).suffix.lower() in MATH_EXTS
+        is_math = is_prod and is_math_source(rel_path)
         raw_bytes = (root / rel_path).read_bytes()
         has_exp = b"experiments/" in raw_bytes
         if not has_exp and not is_math:
@@ -365,6 +395,47 @@ class ArchitectureBoundariesTests(unittest.TestCase):
             "}\n"
         )
         self.assertEqual(count_pixel_double_loops_in_text("Shared/Test.swift", sibling_swift), 0)
+
+    def test_linux_shell_cpp_and_qml_are_scanned_for_math(self) -> None:
+        loop_cpp = (
+            "void fill(float* out, int width, int height) {\n"
+            "    for (int y = 0; y < height; ++y) {\n"
+            "        for (int x = 0; x < width; ++x) {\n"
+            "            out[y * width + x] = 0.0f;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        files = {
+            "RawLabLinux/Bridge/Fill.cpp": loop_cpp,
+            "RawLabLinux/Bridge/Matrix.h": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.hpp": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.hh": "constexpr float kXyz[] = {0.4124f, 0.3576f, 0.1805f};\n",
+            "RawLabLinux/Bridge/Extra.cc": loop_cpp,
+            "RawLabLinux/Qml/Luma.qml": "property real luma: 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b\n",
+            "RawLabLinux/Qml/Helper.js": "function luma(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }\n",
+            "RawLabLinux/tests/FillTests.cpp": loop_cpp,
+            "RawLabWindows/native/Fill.cpp": loop_cpp,
+        }
+        with tempfile.TemporaryDirectory(prefix="rawlab-rrot2-") as tmp:
+            root = Path(tmp)
+            for rel_path, text in files.items():
+                (root / rel_path).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel_path).write_text(text, encoding="utf-8")
+            ratchet = root / "ratchet.json"
+            ratchet.write_text("{}\n", encoding="utf-8")
+            self.assertEqual(
+                scan_boundaries(root, ratchet),
+                [
+                    "legacy_pixel_loops: new unbaselined occurrence in RawLabLinux/Bridge/Extra.cc (1)",
+                    "legacy_pixel_loops: new unbaselined occurrence in RawLabLinux/Bridge/Fill.cpp (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Extra.hh (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Extra.hpp (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Bridge/Matrix.h (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Qml/Helper.js (1)",
+                    "legacy_color_matrices: new unbaselined occurrence in RawLabLinux/Qml/Luma.qml (1)",
+                ],
+            )
 
 
 if __name__ == "__main__":

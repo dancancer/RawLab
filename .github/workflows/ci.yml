@@ -11,7 +11,7 @@ on:
       platform:
         description: 'Platform to verify'
         type: choice
-        options: [all, macos, windows, android, ios]
+        options: [all, macos, windows, android, ios, linux]
         default: all
       checks:
         description: 'Verification group (UI checks run locally)'
@@ -50,10 +50,12 @@ jobs:
       windows: ${{ steps.select.outputs.windows }}
       android: ${{ steps.select.outputs.android }}
       ios: ${{ steps.select.outputs.ios }}
+      linux: ${{ steps.select.outputs.linux }}
       cold: ${{ steps.select.outputs.cold }}
       draft: ${{ steps.select.outputs.draft }}
       windows_runner: ${{ steps.select.outputs.windows_runner }}
       ios_runner: ${{ steps.select.outputs.ios_runner }}
+      linux_runner: ${{ steps.select.outputs.linux_runner }}
       mode: ${{ steps.select.outputs.mode }}
       scope: ${{ steps.select.outputs.scope }}
       checks: ${{ steps.select.outputs.checks }}
@@ -77,9 +79,6 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # Comma list of local runner pools (apple, windows); unset keeps every job hosted. The selector
-          # routes only trusted automatic models runs, and with `apple-full` also the arm64 macOS rows of
-          # a trusted release/hotfix full gate (docs/process/ci.md).
           RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
 
@@ -160,6 +159,7 @@ jobs:
           python scripts/localization/generate.py --check
           python scripts/version/generate.py --check
           python scripts/specs/generate.py --check
+          python scripts/specs/generate_agent_policy.py --check
           python scripts/catalog/generate.py --check
           python -m pip install uv==0.9.5
           uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -v
@@ -1482,6 +1482,200 @@ jobs:
             build/ci/*.xml
           retention-days: 7
 
+  linux:
+    # Headless Linux core on EGL GLES 3.1 (Mesa llvmpipe): verify-headless.sh compiles every dependency
+    # in the CMake tree (native_cache.py has no Linux platform), runs CTest and the CLI CPU vs GLES
+    # compare, then tools/mcp drives the CLI it built. With no fast model suite, automatic runs select
+    # the job only when a Linux input changed (affected_platforms.affected).
+    # In a container job github.workspace and runner.temp name host paths, so paths here come from the
+    # shell or from env an earlier step exported.
+    name: Linux core (x86_64, headless)
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ${{ fromJSON(needs.changes.outputs.linux_runner) }}
+    # The runner reads an empty container image as no container (PipelineTemplateConverter.ConvertToJobContainer).
+    container: ${{ fromJSON(needs.changes.outputs.linux_runner) == 'ubuntu-24.04' && 'ubuntu:24.04' || '' }}
+    timeout-minutes: 120
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      # git comes before the checkout so the workspace keeps .git for tools/mcp's git check-attr test.
+      - name: Install the headless core toolchain
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang cmake curl git glslang-tools \
+            libclang-dev libegl-dev libgbm-dev libgl1-mesa-dri libgles2-mesa-dev \
+            libglib2.0-dev libjpeg-turbo8-dev liblcms2-dev liblensfun-dev \
+            libsqlite3-dev nasm ninja-build pkg-config python3 python3-venv \
+            unzip xz-utils zlib1g-dev
+          curl --fail --location --silent --show-error --retry 3 https://astral.sh/uv/0.9.5/install.sh \
+            | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' || needs.changes.outputs.cold == 'true' }}
+      - name: Clean untracked workspace files outside the warm build tree
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.cold != 'true'
+        shell: bash
+        run: git clean -ffdx -e /build/linux-headless/
+      - name: Configure the Linux runner
+        shell: bash
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            local_cache="${RAWLAB_LOCAL_CACHE:-}"
+            while [[ "$local_cache" == */ && "$local_cache" != "/" ]]; do
+              local_cache="${local_cache%/}"
+            done
+            if [[ "$local_cache" != /* || "$local_cache" == "/" || ! -d "$local_cache" || -L "$local_cache" ]]; then
+              echo "::error::Local Linux runners need RAWLAB_LOCAL_CACHE, an existing absolute non-symlink folder per slot (docs/process/ci.md)."
+              exit 1
+            fi
+            if [[ ! "${RAWLAB_CI_JOBS:-}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Local Linux runners set RAWLAB_CI_JOBS, the build parallelism of one slot, in the runner .env."
+              exit 1
+            fi
+            bash scripts/ci/require-tools.sh cc c++ clang cmake ninja pkg-config nasm glslangValidator git curl \
+              python3 rustup uv uvx
+            toolchain="$(sed -n 's/^rustup toolchain install \([0-9][0-9.]*\) .*/\1/p' scripts/ci/prepare-rust.sh)"
+            target="$(uname -m)-unknown-linux-gnu"
+            installed_targets="$(rustup +"$toolchain" target list --installed 2>/dev/null || true)"
+            installed_components="$(rustup +"$toolchain" component list --installed 2>/dev/null || true)"
+            if [[ -z "$toolchain" ]] \
+                || ! grep -qx "$target" <<< "$installed_targets" \
+                || ! grep -q '^rust-docs-' <<< "$installed_components"; then
+              echo "::error::Missing on this local runner: Rust $toolchain with $target and rust-docs (docs/process/ci.md)."
+              exit 1
+            fi
+            if [[ -d build/linux-headless/core/x3f-rust && "$(cat build/linux-headless/.rust-toolchain 2>/dev/null || true)" != "$toolchain" ]]; then
+              rm -rf build/linux-headless/core/x3f-rust
+            fi
+            mkdir -p build/linux-headless
+            printf '%s\n' "$toolchain" > build/linux-headless/.rust-toolchain
+            # A GPU passed through to the VM would otherwise win EGL vendor selection; the GLES checks run on Mesa llvmpipe.
+            egl=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+            if [[ ! -f "$egl" ]]; then
+              echo "::error::Missing on this local runner: $egl (Mesa's EGL vendor)."
+              exit 1
+            fi
+            mkdir -p "$local_cache/cargo" "$local_cache/source-archives" "$local_cache/assets" "$local_cache/uv" "$local_cache/qt"
+            {
+              printf 'JOBS=%s\n' "$RAWLAB_CI_JOBS"
+              printf 'CMAKE_BUILD_PARALLEL_LEVEL=%s\n' "$RAWLAB_CI_JOBS"
+              printf 'RUSTUP_TOOLCHAIN=%s\n' "$toolchain"
+              printf 'CARGO_HOME=%s\n' "$local_cache/cargo"
+              printf 'RAWLAB_SOURCE_ARCHIVE_CACHE=%s\n' "$local_cache/source-archives"
+              printf 'RAWLAB_HDR_SOURCE_CACHE=%s\n' "$local_cache"
+              printf 'RAWLAB_ASSET_CACHE=%s\n' "$local_cache/assets"
+              printf 'RAWLAB_QT_ROOT=%s\n' "$local_cache/qt"
+              printf 'UV_CACHE_DIR=%s\n' "$local_cache/uv"
+              printf 'UV_PYTHON_DOWNLOADS=never\n'
+              printf '__EGL_VENDOR_LIBRARY_FILENAMES=%s\n' "$egl"
+            } >> "$GITHUB_ENV"
+          elif [[ "$CI_RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            # The runner user owns the mounted workspace; root's git (asset cache, check-attr) must trust it.
+            git config --global --add safe.directory "$PWD"
+            {
+              printf 'JOBS=%s\n' "$(nproc)"
+              printf 'CMAKE_BUILD_PARALLEL_LEVEL=%s\n' "$(nproc)"
+              printf 'RAWLAB_SOURCE_ARCHIVE_CACHE=%s\n' "$PWD/.cache/ci/rawlab-deps"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::error::Unknown runner environment: $CI_RUNNER_ENVIRONMENT"
+            exit 1
+          fi
+      - name: Prepare X3F Rust renderer toolchain
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: bash scripts/ci/prepare-rust.sh "$(uname -m)-unknown-linux-gnu"
+      - name: Restore externalized asset cache
+        id: assets-cache
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-assets-v1-${{ runner.os }}-all-${{ hashFiles('Shared/assets-manifest.json') }}
+          path: .cache/shared/assets
+      # CARGO_HOME is the in-container path prepare-rust.sh exported.
+      - name: Restore Cargo registry and git cache
+        id: cargo-cache
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          restore-keys: |
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-
+          path: |
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
+      - name: Restore dependency source archives
+        id: source-archives-cache
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-source-archives-v1-linux-${{ hashFiles('lutools/platform/linux/verify-headless.sh', 'lutools/cmake/**') }}
+          restore-keys: |
+            rawlab-source-archives-v1-linux-
+          path: .cache/ci/rawlab-deps
+      - name: Build the core, run every CTest and the CPU vs GLES compare
+        shell: bash
+        run: |
+          mkdir -p build/ci "$RAWLAB_SOURCE_ARCHIVE_CACHE"
+          exec > >(tee build/ci/linux.log) 2>&1
+          git rev-parse HEAD
+          nproc
+          build_dir="$PWD/build/linux-headless"
+          echo "RAWLAB_LINUX_BUILD_DIR=$build_dir" >> "$GITHUB_ENV"
+          RAWLAB_LINUX_BUILD_DIR="$build_dir" bash lutools/platform/linux/verify-headless.sh
+      - name: Drive tools/mcp with the Linux CLI
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          exec > >(tee build/ci/linux-mcp.log) 2>&1
+          RAWLAB_MCP_CLI="$RAWLAB_LINUX_BUILD_DIR/core/bin/sony2fuji" \
+            uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -v
+      - name: Build RawLabLinux and smoke-launch it headless
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          exec > >(tee build/ci/linux-app.log) 2>&1
+          bash RawLabLinux/scripts/ci-build-smoke.sh
+      - name: Save externalized asset cache
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-assets-v1-${{ runner.os }}-all-${{ hashFiles('Shared/assets-manifest.json') }}
+          path: .cache/shared/assets
+      - name: Save Cargo registry and git cache
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          path: |
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
+      - name: Save dependency source archives
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.source-archives-cache.outcome == 'success' && steps.source-archives-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: rawlab-source-archives-v1-linux-${{ hashFiles('lutools/platform/linux/verify-headless.sh', 'lutools/cmake/**') }}
+          path: .cache/ci/rawlab-deps
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: linux-results
+          path: build/ci/*.log
+          retention-days: 7
+
   ios:
     name: iOS ${{ needs.changes.outputs.checks }}
     needs: changes
@@ -1791,7 +1985,7 @@ jobs:
 
   result:
     name: ${{ github.event_name == 'workflow_dispatch' && format('Manual verification ({0}, {1})', inputs.platform, inputs.checks) || 'CI result' }}
-    needs: [changes, contracts, macos, windows, windows-batch-selection, android, ios]
+    needs: [changes, contracts, macos, windows, windows-batch-selection, android, ios, linux]
     # Drafts defer platform checks, so their result stays skipped instead of reporting a pass.
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04

@@ -624,8 +624,7 @@ public sealed partial class EditStore
                     if (sEl.TryGetProperty("filmOptics", out var fo)) winSettings["FilmOptics"] = fo.Clone();
                     if (sEl.TryGetProperty("opticalDiffusion", out var od)) winSettings["OpticalDiffusion"] = od.Clone();
                     if (sEl.TryGetProperty("filmEmulsion", out var fe)) winSettings["FilmEmulsion"] = fe.Clone();
-                    if (sEl.TryGetProperty("localMasks", out var lm) || sEl.TryGetProperty("local_masks", out lm)) winSettings["LocalMasks"] = lm.Clone();
-                    if (sEl.TryGetProperty("spotHeal", out var sh) || sEl.TryGetProperty("spot_heal", out sh)) winSettings["SpotHeal"] = sh.Clone();
+                    CopyExtraNativeSettings(sEl, winSettings);
                     if (sEl.TryGetProperty("hdr", out var hd)) winSettings["HDR"] = hd.Clone();
                 }
             }
@@ -637,6 +636,17 @@ public sealed partial class EditStore
                 winSettings.TryAdd(prop.Name, prop.Value.Clone());
         }
         return JsonSerializer.SerializeToElement(new { Identity = winId, Settings = winSettings, Look = look });
+    }
+
+    private static void CopyExtraNativeSettings(JsonElement sEl, Dictionary<string, object?> winSettings)
+    {
+        if (sEl.TryGetProperty("localMasks", out var lm) || sEl.TryGetProperty("local_masks", out lm))
+            winSettings["LocalMasks"] = lm.Clone();
+        if (sEl.TryGetProperty("spotHeal", out var sh) || sEl.TryGetProperty("spot_heal", out sh))
+            winSettings["SpotHeal"] = sh.Clone();
+        if ((sEl.TryGetProperty("captureSharpening", out var cs) || sEl.TryGetProperty("capture_sharpening", out cs)) &&
+            cs.ValueKind == JsonValueKind.Object)
+            winSettings["CaptureSharpening"] = CaptureSharpeningSettings.FromStoredJson(cs);
     }
 
     private PhotoEditState SaveStateNative(
@@ -708,7 +718,7 @@ public sealed partial class EditStore
         }
     }
 
-    private static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
+    internal static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
     {
         if (provenance == null)
             return JsonSerializer.Serialize(edit);

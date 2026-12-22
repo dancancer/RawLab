@@ -1,0 +1,105 @@
+cmake_minimum_required(VERSION 3.21)
+project(RawLabLinux LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 6.8 LTS 后经 CMAKE_PREFIX_PATH 传入。
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Test)
+qt_standard_project_setup(REQUIRES 6.8)
+
+# 宿主只能走冻结 C ABI：头文件目录只暴露 ffi/，库取自已构建好的 lutools Linux 目录，不在这里重编核心。
+set(RAWLAB_LUTOOLS_BUILD_DIR "" CACHE PATH "lutools Linux build directory that holds libsony2fuji.so")
+set(RAWLAB_SONY2FUJI_LIBRARY "${RAWLAB_LUTOOLS_BUILD_DIR}/libsony2fuji.so")
+if(NOT EXISTS "${RAWLAB_SONY2FUJI_LIBRARY}")
+    message(FATAL_ERROR "${RAWLAB_SONY2FUJI_LIBRARY} not found; build lutools first "
+                        "(lutools/platform/linux/verify-headless.sh) or set RAWLAB_LUTOOLS_BUILD_DIR")
+endif()
+add_library(rawlab_sony2fuji SHARED IMPORTED)
+set_target_properties(rawlab_sony2fuji PROPERTIES
+    IMPORTED_LOCATION "${RAWLAB_SONY2FUJI_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../lutools/include/sony2fuji/ffi"
+)
+
+qt_add_library(rawlab_linux_core STATIC
+    Bridge/Rfb1Encoder.h
+    Bridge/Rfb1Encoder.cpp
+    Bridge/CatalogModels.h
+    Bridge/CatalogModels.cpp
+    Bridge/CanonicalRecipeBuilder.cpp
+    Bridge/EditStoreBridge.h
+    Bridge/EditStoreBridge.cpp
+    Bridge/DevelopWorker.h
+    Bridge/DevelopWorker.cpp
+    Bridge/DevelopController.h
+    Bridge/DevelopController.cpp
+    Bridge/DevelopController+PersistenceExport.cpp
+    Viewport/HistogramItem.h
+    Viewport/HistogramItem.cpp
+    Viewport/RawViewportItem.h
+    Viewport/RawViewportItem.cpp
+)
+qt_add_qml_module(rawlab_linux_core
+    URI RawLabLinux
+    VERSION 1.0
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/RawLabLinux"
+    QML_FILES
+        Qml/Main.qml
+        Qml/controls/EditorIcon.qml
+        Qml/controls/ToolbarIconButton.qml
+        Qml/controls/WorkspaceModeButton.qml
+        Qml/controls/ParameterRow.qml
+        Qml/workspace/MenuBarRow.qml
+        Qml/workspace/ToolbarRow.qml
+        Qml/workspace/LibraryDock.qml
+        Qml/workspace/SelectionContactSheet.qml
+        Qml/workspace/LooksPanel.qml
+        Qml/workspace/AnalogPanel.qml
+        Qml/workspace/LightPanel.qml
+        Qml/workspace/ColorPanel.qml
+        Qml/workspace/ProcessingPopup.qml
+        Qml/workspace/ExportDialog.qml
+        Qml/workspace/InspectorDock.qml
+        Qml/workspace/StatusBarRow.qml
+        Qml/workspace/WelcomeView.qml
+)
+target_include_directories(rawlab_linux_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
+)
+target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
+target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji)
+
+qt_add_executable(rawlab App/main.cpp)
+target_compile_options(rawlab PRIVATE -Wall -Wextra)
+target_link_libraries(rawlab PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2)
+
+enable_testing()
+qt_add_executable(develop_viewport_tests tests/develop_viewport_tests.cpp)
+target_compile_options(develop_viewport_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(develop_viewport_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(develop_viewport_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME develop_viewport_tests COMMAND develop_viewport_tests)
+
+qt_add_executable(workbench_shell_tests tests/workbench_shell_tests.cpp)
+target_compile_options(workbench_shell_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(workbench_shell_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(workbench_shell_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME workbench_shell_tests COMMAND workbench_shell_tests)
+
+qt_add_executable(darkroom_export_tests tests/darkroom_export_tests.cpp)
+target_compile_options(darkroom_export_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(darkroom_export_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(darkroom_export_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME darkroom_export_tests COMMAND darkroom_export_tests)

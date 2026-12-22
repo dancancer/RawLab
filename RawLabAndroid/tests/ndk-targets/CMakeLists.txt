@@ -73,6 +73,7 @@ add_library(rawlab_gpu_test_objects OBJECT
     "${REPO}/lutools/src/backends/gpu/gles/gles_photo_dispatch.cpp"
     "${REPO}/lutools/src/backends/gpu/gles/gles_denoise.cpp"
     "${REPO}/lutools/src/backends/gpu/common/compute_denoise.cpp"
+    "${REPO}/lutools/src/backends/gpu/common/capture_sharpening_gpu.cpp"
     "${REPO}/lutools/src/backends/gpu/common/denoise.cpp"
 )
 target_include_directories(rawlab_gpu_test_objects PRIVATE

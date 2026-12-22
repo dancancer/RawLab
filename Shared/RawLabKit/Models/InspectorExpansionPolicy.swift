@@ -61,7 +61,8 @@ public extension EditorAdjustmentTool {
 
     var isAvailableInHDREditing: Bool {
         self == .geometry || self == .whiteBalance || self == .hsl || self == .colorGrading ||
-            self == .vignette || self == .grain || hdrRenditionKeyPath != nil || parameter?.hdrKeyPath != nil
+            self == .vignette || self == .grain || self == .captureSharpening ||
+            hdrRenditionKeyPath != nil || parameter?.hdrKeyPath != nil
     }
 
     var isInlineSingleParameter: Bool {

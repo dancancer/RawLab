@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"Cache cleared."</string>
     <string name="settings_cache_reassurance">"Clearing cache never deletes original photos, edits, presets, or imported looks."</string>
     <string name="settings_camera_transfer_cache">"Camera Transfer Cache"</string>
+    <string name="settings_capture_sharpening_default_enabled">"Enable by default"</string>
+    <string name="settings_capture_sharpening_description">"Initial RAW front-end sharpening applied when opening unedited RAW photos. Saved edits are not changed."</string>
+    <string name="settings_capture_sharpening_fixed_radius">"Fixed Radius"</string>
+    <string name="settings_capture_sharpening_initial_radius">"Initial Radius"</string>
+    <string name="settings_capture_sharpening_mode_auto">"Auto"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"Fixed Value"</string>
+    <string name="settings_capture_sharpening_section">"Capture Sharpening (New RAW)"</string>
     <string name="settings_clear_cache">"Clear Cache"</string>
     <string name="settings_clear_local_copies">"Clear Local Copies"</string>
     <string name="settings_edited_thumbnail_cache">"Edited Thumbnail Cache"</string>

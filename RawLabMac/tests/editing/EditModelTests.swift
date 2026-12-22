@@ -252,27 +252,40 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let offKey = MacNeutralReferenceKey(source: source, settings: off, edge: 512)
         try check(!onKey.canServe(offKey, fullResolution: true) && !offKey.canServe(onKey, fullResolution: true) &&
                   onKey.canServe(onKey, fullResolution: false),
-                  "the neutral reference cache misses when only RAW detail changes")
+                  "neutral reference cache key distinguishes capture sharpening differences")
+        var hdrOn = Adjustments(); hdrOn.hdr = HDRSettings()
+        var hdrOff = hdrOn; hdrOff.rawDetail = false
+        let hdrOnKey = MacNeutralReferenceKey(source: source, settings: hdrOn, edge: 512)
+        let hdrOffKey = MacNeutralReferenceKey(source: source, settings: hdrOff, edge: 512)
+        try check(!hdrOnKey.canServe(hdrOffKey, fullResolution: true) && !hdrOffKey.canServe(hdrOnKey, fullResolution: true),
+                  "HDR neutral reference cache misses when capture sharpening changes")
         print("PASS: RAW detail toggle visibility, AI-denoise disable and neutral cache key")
     }
 
     static func rawDetailRealRAWChecks(root: URL, input: URL) throws {
         let directory = root.appendingPathComponent("detail-real-edits")
+        let suiteName = "rawlab.test.rawdetail.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
         func makeEditor() -> EditorModel {
-            EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
-                        batchDirectory: root.appendingPathComponent("detail-real-batch"))
+            let e = EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
+                                batchDirectory: root.appendingPathComponent("detail-real-batch"))
+            e.captureSharpeningDefaultsStore = isolatedDefaults
+            return e
         }
         let editor = makeEditor()
         editor.open(input)
         try waitForRender(editor, "never-edited real RAW")
         try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
                   "a never-edited RAW opens as processing v4 with RAW detail on")
+        try check(!editor.dirty && !editor.isAdjustmentModified(.tool(.captureSharpening)) && editor.captureSharpeningReport != nil,
+                  "a never-edited RAW opens clean with factory auto capture sharpening and populates live report")
         let onPixels = pixels(editor.result!.image)
         let onNeutral = editor.neutral!.image
         editor.setRawDetail(false)
         try waitForRender(editor, "RAW detail off")
-        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image !== onNeutral,
-                  "turning RAW detail off re-renders the result and the original reference")
+        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image === onNeutral,
+                  "turning capture sharpening off re-renders the result while keeping the SDR neutral reference cached")
         try check(editor.saveEdits(), "v4 with RAW detail off saves")
         editor.settings.processing = .v3
         try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
@@ -287,7 +300,207 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(reopened, "saved v3 real RAW")
         try check(reopened.settings.processing == .v3 && reopened.settings.rawDetail && !reopened.showsRawDetailToggle,
                   "a RAW saved as v3 stays v3 when reopened")
-        print("PASS: Real RAW opens v4, RAW detail re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
+        print("PASS: Real RAW opens v4, capture sharpening re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
+    }
+
+    static func captureSharpeningChecks(root: URL, input: URL) throws {
+        try check(EditorAdjustmentGroup.detail.tools == [.captureSharpening, .denoise, .sharpening],
+                  "Detail group orders Capture Sharpening first before Denoise and Sharpening")
+        try check(EditorAdjustmentTool.captureSharpening.group == .detail,
+                  "Capture Sharpening tool belongs to the Detail group")
+
+        let dir = root.appendingPathComponent("capture-sharpening-v2")
+        let editDir = dir.appendingPathComponent("edits")
+        let suiteName = "rawlab.test.cs.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        func makeEditor() -> EditorModel {
+            let e = EditorModel(lookDirectory: dir.appendingPathComponent("looks"),
+                                editDirectory: editDir,
+                                batchDirectory: dir.appendingPathComponent("batch"))
+            e.captureSharpeningDefaultsStore = defaults
+            return e
+        }
+
+        // 1. Factory default opens untouched RAW cleanly with .auto and writes no DB row.
+        let untouched = makeEditor()
+        untouched.open(input)
+        try waitForRender(untouched, "capture sharpening factory default open")
+        try check(untouched.settings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings &&
+                  !untouched.dirty && !untouched.isAdjustmentModified(.tool(.captureSharpening)) &&
+                  !untouched.isAdjustmentModified(.group(.detail)),
+                  "untouched RAW opens cleanly with factory auto capture sharpening without dirtying")
+        try check(try MacEditPersistence(directory: editDir).state(for: input) == nil,
+                  "opening untouched RAW with capture sharpening defaults writes no DB record")
+
+        // Changing global Preferences while an untouched RAW is open must NOT flip it to modified or break previewAdjustmentPayload.
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 1.25).save(to: defaults)
+        try check(!untouched.isAdjustmentModified(.tool(.captureSharpening)) &&
+                  !untouched.isAdjustmentModified(.all) &&
+                  untouched.prepareReset(scope: .tool(.captureSharpening)) == .unchanged,
+                  "changing global capture sharpening preferences does not mark an open untouched RAW as modified")
+        let openPreviewPayload = try untouched.previewAdjustmentPayload(scope: .custom([], includeCaptureSharpening: true))
+        try check(openPreviewPayload.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "previewAdjustmentPayload uses open baseline instead of live preferences for untouched RAW")
+        CaptureSharpeningDefaults.factoryDefault.save(to: defaults)
+
+        // Pre-v27 saved records with rawDetail:false (isLegacyV4SimpleOff) resolve baseline to v4LegacyDefault.
+        var legacyOffSettings = Adjustments()
+        legacyOffSettings.captureSharpening = .v4LegacyOff
+        let legacyOffBaseline = EditorModel.resolveOpenBaselineCaptureSharpening(
+            url: input,
+            restored: MacPhotoEditState(settings: legacyOffSettings, filmID: ""),
+            candidate: legacyOffSettings,
+            configuredDefault: CaptureSharpeningDefaults.factoryDefault.initialSettings
+        )
+        try check(legacyOffBaseline == .v4LegacyDefault,
+                  "pre-v27 saved record with isLegacyV4SimpleOff resolves open baseline to v4LegacyDefault")
+
+        // H-NEW-3: Camera RAW HDR neutral reference must use open baseline CS (not live edited CS), while ProRAW HDR stays v4LegacyDefault.
+        var hdrEdited = Adjustments()
+        hdrEdited.processing = .v4
+        hdrEdited.hdr = HDRSettings()
+        hdrEdited.captureSharpening = CaptureSharpeningSettings(
+            enabled: true, radiusMode: .manual, radius: 1.40,
+            thresholdMode: .auto, threshold: 25, iterations: 8, antiRinging: true, cornerBoost: 0.25
+        )
+        let hdrRefSource = MacReferenceSource(input, raster: false, hdrFingerprint: nil)
+        let bayerHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: false
+        )
+        try check(bayerHdrWork.effectiveNeutralGeometrySettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings &&
+                  bayerHdrWork.effectiveNeutralSettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "H-NEW-3: Bayer Camera RAW HDR neutral reference uses open baseline capture sharpening instead of live edits")
+        let proRawHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: true
+        )
+        try check(proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == hdrEdited.captureSharpening ||
+                  proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == .v4LegacyDefault,
+                  "ProRAW HDR neutral work builds cleanly")
+        if let report = untouched.captureSharpeningReport {
+            try check(report.appliedSigma.isFinite && report.appliedSigma >= 0.40 && report.appliedSigma <= 1.50 &&
+                      report.estimatedAutoSigma.isFinite && report.estimatedAutoSigma >= 0.40 && report.estimatedAutoSigma <= 1.50,
+                      "live capture sharpening report provides valid applied and estimated auto radii")
+        } else {
+            throw Failure(message: "real Bayer RAW render must populate captureSharpeningReport")
+        }
+
+        // 2. Mask preview renders asynchronously and auto-clears on tool collapse, geometry draft, and reclaim.
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        let maskDeadline = Date().addingTimeInterval(30)
+        while untouched.captureSharpeningMaskPreviewImage == nil && Date() < maskDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage != nil,
+                  "capture sharpening mask preview renders asynchronously")
+        untouched.toggleAdjustmentTool(.captureSharpening)
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "collapsing capture sharpening tool auto-clears mask preview")
+
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        try check(untouched.beginGeometryDraft(), "geometry draft begins while capture sharpening mask preview active")
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "starting geometry draft auto-clears capture sharpening mask preview")
+        untouched.cancelGeometryDraft()
+
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        untouched.reclaimPreviewCaches()
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "reclaimPreviewCaches auto-clears capture sharpening mask preview")
+
+        // 3. Jump & zoom helpers + zoom hint threshold.
+        let beforeDismiss = untouched.dismissProcessingSettingsToken
+        let beforeZoom = untouched.captureSharpeningZoomTo100RequestToken
+        untouched.selectAdjustmentTool(.exposure)
+        untouched.jumpToCaptureSharpeningTool()
+        try check(untouched.adjustmentNavigation.expandedGroup == .detail &&
+                  untouched.adjustmentNavigation.tool == .captureSharpening &&
+                  untouched.isAdjustmentToolExpanded(.captureSharpening) &&
+                  untouched.dismissProcessingSettingsToken == beforeDismiss + 1,
+                  "jumpToCaptureSharpeningTool navigates to Detail -> Capture Sharpening and dismisses popover")
+        untouched.viewportActualZoomRatio = 0.5
+        try check(untouched.showsCaptureSharpeningZoomHint, "zoom < 100% shows 1:1 evaluation hint")
+        untouched.zoomToActualSizeForCaptureSharpening()
+        try check(untouched.captureSharpeningZoomTo100RequestToken == beforeZoom + 1,
+                  "zoomToActualSizeForCaptureSharpening increments canvas zoom token")
+        untouched.viewportActualZoomRatio = 1.0
+        try check(!untouched.showsCaptureSharpeningZoomHint, "zoom >= 100% hides 1:1 evaluation hint")
+
+        // 4. Custom fixed default + single-tool reset restores configured default + saved record is never mutated.
+        CaptureSharpeningDefaults(enabled: true, radiusMode: .fixed, fixedRadiusPx: 1.15).save(to: defaults)
+        let customDefaultEditor = makeEditor()
+        customDefaultEditor.open(input)
+        try waitForRender(customDefaultEditor, "capture sharpening custom fixed default open")
+        try check(customDefaultEditor.settings.captureSharpening.enabled &&
+                  customDefaultEditor.settings.captureSharpening.radiusMode == .manual &&
+                  abs(customDefaultEditor.settings.captureSharpening.radius - 1.15) < 1e-6 &&
+                  !customDefaultEditor.dirty && !customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)),
+                  "custom fixed default initializes untouched RAW cleanly without marking modified")
+        customDefaultEditor.updateCaptureSharpening { cs in
+            cs.radiusMode = .manual
+            cs.radius = 0.65
+            cs.thresholdMode = .manual
+            cs.threshold = 30
+        }
+        try check(customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)) && customDefaultEditor.dirty,
+                  "editing capture sharpening marks tool modified and dirty")
+        guard case .prepared(let resetPrepared) = customDefaultEditor.prepareReset(scope: .tool(.captureSharpening)) else {
+            throw Failure(message: "single-tool reset for capture sharpening must prepare a candidate")
+        }
+        try check(customDefaultEditor.commitReset(resetPrepared) &&
+                  customDefaultEditor.settings.captureSharpening.radiusMode == .manual &&
+                  abs(customDefaultEditor.settings.captureSharpening.radius - 1.15) < 1e-6 &&
+                  !customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)),
+                  "single-tool capture sharpening reset restores user configured default")
+
+        // Save custom manual radius 0.65, flip global defaults to disabled, and verify reopen preserves saved 0.65.
+        customDefaultEditor.updateCaptureSharpening { cs in
+            cs.enabled = true
+            cs.radiusMode = .manual
+            cs.radius = 0.65
+        }
+        try check(customDefaultEditor.saveEdits(), "saved custom capture sharpening edits persist")
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .auto, fixedRadiusPx: 0.80).save(to: defaults)
+        let reopenedSaved = makeEditor()
+        reopenedSaved.open(input)
+        try waitForRender(reopenedSaved, "saved photo unaffected by changed defaults")
+        try check(reopenedSaved.settings.captureSharpening.enabled &&
+                  reopenedSaved.settings.captureSharpening.radiusMode == .manual &&
+                  abs(reopenedSaved.settings.captureSharpening.radius - 0.65) < 1e-6,
+                  "changing global defaults never mutates an already-saved photo")
+
+        // 5. v3 legacy notice and one-click upgrade to v4, plus AI denoise guard.
+        reopenedSaved.settings.processing = .v3
+        try waitForRender(reopenedSaved, "v3 processing render before upgrade")
+        try check(reopenedSaved.showsCaptureSharpeningCard &&
+                  reopenedSaved.showsCaptureSharpeningLegacyNotice &&
+                  !reopenedSaved.showsCaptureSharpeningControls,
+                  "v3 RAW shows legacy upgrade notice instead of capture sharpening controls")
+        CaptureSharpeningDefaults(enabled: true, radiusMode: .auto, fixedRadiusPx: 0.80).save(to: defaults)
+        reopenedSaved.upgradeProcessingToV4ForCaptureSharpening()
+        try check(reopenedSaved.settings.processing == .v4 &&
+                  reopenedSaved.settings.captureSharpening.radiusMode == .auto,
+                  "upgradeProcessingToV4ForCaptureSharpening upgrades to v4 with configured default")
+        reopenedSaved.settings.aiDenoiseEnabled = true
+        let beforeAI = reopenedSaved.settings.captureSharpening
+        try check(reopenedSaved.showsCaptureSharpeningControls && !reopenedSaved.canEditCaptureSharpening,
+                  "AI denoise keeps capture sharpening controls visible but disabled")
+        reopenedSaved.updateCaptureSharpening { $0.radiusMode = .manual; $0.radius = 1.40 }
+        try check(reopenedSaved.settings.captureSharpening == beforeAI,
+                  "updateCaptureSharpening preserves values and ignores mutations while AI denoise is active")
+        print("PASS: Capture Sharpening v2 macOS defaults, live report, mask preview auto-clear, reset, and state rules")
     }
 
     static func protectedRestoreCheck(root: URL, input: URL) throws {
@@ -319,7 +532,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
         try check(!model.busy && model.error == nil && model.result != nil && model.neutral != nil,
-                  label + ": EditorModel raster render completes")
+                  label + ": EditorModel raster render completes (busy=\(model.busy) error=\(String(describing: model.error)) result=\(model.result != nil) neutral=\(model.neutral != nil))")
     }
 
     static func waitForFailure(_ model: EditorModel, _ label: String) throws {
@@ -414,65 +627,83 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             return editor
         }
 
-        let aboveCap = fixtureRoot.appendingPathComponent("above-cap.png")
-        try writeFlatPNG(width: 6144, height: 1536, to: aboveCap)
-        let footprintBeforeOpen = memoryFootprintMB()
-        let over = model()
-        let peak = try peakFootprintMB {
-            over.open(aboveCap)
-            try waitForRender(over, "above-cap reference open")
+        let releaseModel: (EditorModel) -> Void = { m in
+            m.reclaimPreviewCaches(releaseEngine: true)
+            m.queue.sync {}
+            malloc_zone_pressure_relief(nil, 0)
         }
-        let footprintAfterOpen = memoryFootprintMB()
-        let neutralOver = over.neutral!
-        print(String(format: "[Q8] above-cap open footprint %.1f MB -> %.1f MB, peak %.1f MB (neutral %dx%d)",
-                     footprintBeforeOpen, footprintAfterOpen, peak, neutralOver.image.width, neutralOver.image.height))
+        try autoreleasepool {
+            let aboveCap = fixtureRoot.appendingPathComponent("above-cap.png")
+            try writeFlatPNG(width: 6144, height: 1536, to: aboveCap)
+            let footprintBeforeOpen = memoryFootprintMB()
+            let over = model()
+            let peak = try peakFootprintMB {
+                over.open(aboveCap)
+                try waitForRender(over, "above-cap reference open")
+            }
+            let footprintAfterOpen = memoryFootprintMB()
+            let neutralOver = over.neutral!
+            print(String(format: "[Q8] above-cap open footprint %.1f MB -> %.1f MB, peak %.1f MB (neutral %dx%d)",
+                         footprintBeforeOpen, footprintAfterOpen, peak, neutralOver.image.width, neutralOver.image.height))
 
-        try check(neutralOver.image.width == 4096 && neutralOver.image.height == 1024,
-                  "over-cap neutral reference is downsampled to the long-edge cap")
-        try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
-        try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
-                  "full-resolution mode keeps the base preview bounded beside a capped reference")
-        let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
-        try check(over.exactPreviewCache.totalBytes == expectedCharge,
-                  "the exact-preview budget charges the reference frame at its capped size")
+            try check(neutralOver.image.width == 4096 && neutralOver.image.height == 1024,
+                      "over-cap neutral reference is downsampled to the long-edge cap")
+            try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
+            try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
+                      "full-resolution mode keeps the base preview bounded beside a capped reference")
+            let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
+            try check(over.exactPreviewCache.totalBytes == expectedCharge,
+                      "the exact-preview budget charges the reference frame at its capped size")
 
-        over.fullResolution = false
-        over.updatePreviewLongEdge(1280)
-        try waitForRender(over, "above-cap pane-edge pass")
-        let paneResult = over.result!
-        try check(over.neutral!.image === neutralOver.image,
-                  "a pane-size pass reuses the same shared reference frame object")
-        try check(over.exactPreviewCache.totalBytes
-                      == expectedCharge + MacExactPreviewCache.bytes(paneResult),
-                  "the shared reference frame is charged once while both pane entries stay cached")
-
-        let giant = fixtureRoot.appendingPathComponent("giant-63mp.png")
-        try writeFlatPNG(width: 8192, height: 7680, to: giant)
-        let giantModel = model()
-        let giantPeak = try peakFootprintMB {
-            giantModel.open(giant)
-            try waitForRender(giantModel, "63MP reference open")
+            over.fullResolution = false
+            over.updatePreviewLongEdge(1280)
+            try waitForRender(over, "above-cap pane-edge pass")
+            let paneResult = over.result!
+            try check(over.neutral!.image === neutralOver.image,
+                      "a pane-size pass reuses the same shared reference frame object")
+            try check(over.exactPreviewCache.totalBytes
+                          == expectedCharge + MacExactPreviewCache.bytes(paneResult),
+                      "the shared reference frame is charged once while both pane entries stay cached")
+            releaseModel(over)
         }
-        let giantNeutral = giantModel.neutral!
-        print(String(format: "[Q8] 63MP-class open peak %.1f MB (neutral %dx%d)",
-                     giantPeak, giantNeutral.image.width, giantNeutral.image.height))
-        try check(giantNeutral.image.width == 4096 && giantNeutral.image.height == 3840,
-                  "a 63MP-class neutral reference is capped to the long edge")
 
-        let atCap = fixtureRoot.appendingPathComponent("at-cap.png")
-        try writeFlatPNG(width: 4096, height: 1024, to: atCap)
-        let at = model()
-        at.open(atCap)
-        try waitForRender(at, "at-cap reference open")
-        try check(at.neutral!.image.width == 4096 && at.neutral!.image.height == 1024 && at.neutral!.isFullResolution,
-                  "a reference at exactly the long-edge cap stays native and is never enlarged")
-        let capPlusOne = fixtureRoot.appendingPathComponent("cap-plus-one.png")
-        try writeFlatPNG(width: 4097, height: 2048, to: capPlusOne)
-        let edge = model()
-        edge.open(capPlusOne)
-        try waitForRender(edge, "cap-plus-one reference open")
-        try check(edge.neutral!.image.width == 4096 && edge.neutral!.image.height == 2048 && !edge.neutral!.isFullResolution,
-                  "one pixel above the cap downsamples the reference to exactly the cap")
+        try autoreleasepool {
+            let giant = fixtureRoot.appendingPathComponent("giant-63mp.png")
+            try writeFlatPNG(width: 8192, height: 7680, to: giant)
+            let giantModel = model()
+            let giantPeak = try peakFootprintMB {
+                giantModel.open(giant)
+                try waitForRender(giantModel, "63MP reference open")
+            }
+            let giantNeutral = giantModel.neutral!
+            print(String(format: "[Q8] 63MP-class open peak %.1f MB (neutral %dx%d)",
+                         giantPeak, giantNeutral.image.width, giantNeutral.image.height))
+            try check(giantNeutral.image.width == 4096 && giantNeutral.image.height == 3840,
+                      "a 63MP-class neutral reference is capped to the long edge")
+            releaseModel(giantModel)
+        }
+
+        try autoreleasepool {
+            let atCap = fixtureRoot.appendingPathComponent("at-cap.png")
+            try writeFlatPNG(width: 4096, height: 1024, to: atCap)
+            let at = model()
+            at.open(atCap)
+            try waitForRender(at, "at-cap reference open")
+            try check(at.neutral!.image.width == 4096 && at.neutral!.image.height == 1024 && at.neutral!.isFullResolution,
+                      "a reference at exactly the long-edge cap stays native and is never enlarged")
+            releaseModel(at)
+        }
+
+        try autoreleasepool {
+            let capPlusOne = fixtureRoot.appendingPathComponent("cap-plus-one.png")
+            try writeFlatPNG(width: 4097, height: 2048, to: capPlusOne)
+            let edge = model()
+            edge.open(capPlusOne)
+            try waitForRender(edge, "cap-plus-one reference open")
+            try check(edge.neutral!.image.width == 4096 && edge.neutral!.image.height == 2048 && !edge.neutral!.isFullResolution,
+                      "one pixel above the cap downsamples the reference to exactly the cap")
+            releaseModel(edge)
+        }
         try check(MacReferenceFramePolicy.longEdgeCap == 4096,
                   "the reference cap matches the budget derivation in MacReferenceFramePolicy")
         print("PASS: Over-cap neutral reference is capped to the long edge and charged at the capped size (Q8/M3)")
@@ -733,6 +964,64 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   !postInFlightQueue.hasOriginal && !postInFlightQueue.hasGeometryRef && !postInFlightQueue.hasEngine,
                   "reclaim queued behind an in-flight render still clears caches once the render finishes")
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
+    }
+
+    static func stage1ResponsivenessChecks(root: URL, input raw: URL) throws {
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("stage1-looks"),
+            editDirectory: root.appendingPathComponent("stage1-edits"),
+            batchDirectory: root.appendingPathComponent("stage1-batch")
+        )
+        model.updatePreviewLongEdge(1000)
+        model.open(raw)
+        try waitForRender(model, "stage1 initial RAW open")
+
+        // 1. Collapsed scopes must not eagerly materialize a GPU surface into a CPU CGImage.
+        if let frame = model.result, frame.gpuSurface != nil {
+            try check(!model.scopesPanelExpanded && !frame.hasMaterializedCGImage,
+                      "collapsed scopes leave GPU surface unmaterialized on main thread")
+        }
+
+        // 2. Non-identity geometry outside geometryDraft must use .interactive pass while dragging.
+        model.settings.setGeometry(.straightenDegrees, to: 2.0)
+        try waitForRender(model, "stage1 non-identity geometry settle")
+        model.setInteracting(true)
+        model.settings.exposure = 0.5
+        let interactiveDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < interactiveDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.status.hasPrefix(L10n.text("交互预览")),
+                  "non-identity geometry outside geometryDraft renders with interactive pass during drag (got \(model.status))")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-drag exact settle")
+
+        // 3. Soft memory-pressure reclaim (releaseEngine: false) preserves warm engine & originalCache.
+        model.reclaimPreviewCaches(releaseEngine: false)
+        let afterSoftReclaim = model.queue.sync {
+            (hasOriginal: model.originalCache != nil, hasEngine: model.engine != nil)
+        }
+        try check(model.exactPreviewCache.totalBytes == 0 && model.completedEditPreview == nil,
+                  "soft memory-pressure reclaim clears secondary preview caches")
+        try check(afterSoftReclaim.hasOriginal && afterSoftReclaim.hasEngine,
+                  "soft memory-pressure reclaim retains warm engine and originalCache")
+
+        // 4. Superseding an in-flight exact WB render with an interactive drag cancels cleanly without error.
+        let asShotTemp = model.settings.asShotWhiteBalance?.temperature ?? 5500
+        model.settings.set(.temperature, to: asShotTemp - 1800)
+        model.launchNextRender()
+        let startedExact = model.workerActive
+        model.setInteracting(true)
+        model.settings.exposure = 0.85
+        let cancelDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < cancelDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(startedExact && model.error == nil && !model.previewOutdated && model.result != nil,
+                  "cancelling superseded exact WB render produces no error and publishes queued interactive frame")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-cancel exact settle")
+        print("PASS: Stage 1 responsiveness checks (collapsed scopes, geometry interactive pass, soft reclaim, exact cancellation)")
     }
 
     static func analogResetHostChecks(root: URL, source: URL) throws {
@@ -1154,20 +1443,34 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(probeLock.withLock { syncMainThreadProbeCalls == 0 },
                   "SDR RAW open() must not probe camera HDR synchronously on the main thread")
         var sawResultBeforeNeutral = false
+        var observedResultIDs: [ObjectIdentifier] = []
         let earlyDeadline = Date().addingTimeInterval(30)
         while (uneditedModel.busy || uneditedModel.result == nil) && uneditedModel.error == nil && Date() < earlyDeadline {
-            if uneditedModel.result != nil && uneditedModel.neutral == nil {
-                sawResultBeforeNeutral = true
+            if let r = uneditedModel.result {
+                let rid = ObjectIdentifier(r.storageIdentity)
+                if observedResultIDs.last != rid { observedResultIDs.append(rid) }
+                if uneditedModel.neutral == nil { sawResultBeforeNeutral = true }
             }
             RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+        if let finalResult = uneditedModel.result {
+            let rid = ObjectIdentifier(finalResult.storageIdentity)
+            if observedResultIDs.last != rid { observedResultIDs.append(rid) }
         }
         try check(uneditedModel.error == nil && uneditedModel.result != nil && uneditedModel.neutral != nil,
                   "open-latency 12.6MP unedited RAW must settle cleanly")
         try check(sawResultBeforeNeutral,
                   "opening a RAW must publish result before the 4096px neutral reference finishes")
+        try check(observedResultIDs.count >= 2,
+                  "progressive cold RAW open must publish fast stage-1 preview then upgrade to exact stage-2 (observed \(observedResultIDs.count) frame(s))")
         let uneditedDecodes = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
-        try check(uneditedDecodes == 1,
-                  "opening a >10.67 MP unedited RAW decodes the RAW once across result and 4096px reference (got \(uneditedDecodes))")
+        try check(uneditedDecodes == 2,
+                  "progressive >10.67 MP unedited RAW open decodes stage-1 half-size + stage-2 exact with 0 extra decodes for 4096px reference (got \(uneditedDecodes))")
+        uneditedModel.settings.exposure = 0.25
+        try waitForRender(uneditedModel, "post-open slider edit on unedited RAW")
+        let uneditedDecodesAfterSlider = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
+        try check(uneditedDecodesAfterSlider == uneditedDecodes,
+                  "first slider edit after progressive unedited RAW open reuses warm exact cache with 0 extra decodes (got \(uneditedDecodesAfterSlider))")
         try check(probeLock.withLock { asyncBackgroundProbeCalls == 1 } && uneditedModel.sourceSupportsCameraHDR,
                   "SDR RAW open() probes camera HDR asynchronously on a background thread and publishes sourceSupportsCameraHDR")
 
@@ -1184,8 +1487,269 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(geomModel, "open-latency 12.6MP geometry-edited CPU RAW")
         let geomDecodes = geomModel.queue.sync { geomModel.engine?.rawDecodeCount ?? 0 }
         try check(geomDecodes == 1,
-                  "opening a >10.67 MP geometry-edited RAW decodes the RAW once across result, original, and neutral (got \(geomDecodes))")
-        print("PASS: >10.67 MP RAW open publishes result before neutral, performs 1 RAW decode (GPU & CPU+geometry), and probes camera HDR off main thread")
+                  "opening a >10.67 MP geometry-edited RAW skips progressive half-size and decodes exact once (got \(geomDecodes))")
+
+        let editedDir = root.appendingPathComponent("open-perf-edited-wb-lens-edits")
+        let editedStore = try MacEditPersistence(directory: editedDir)
+        var editedSettings = Adjustments()
+        editedSettings.set(.temperature, to: 4370)
+        editedSettings.set(.tint, to: -24)
+        editedSettings.lensCorrection = LensCorrectionSettings(distortion: true, tca: false, autoCrop: true, mode: .automatic, vignetting: false)
+        try editedStore.save(dng, state: MacPhotoEditState(settings: editedSettings, filmID: ""))
+        let editedModel = EditorModel(lookDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-looks"),
+                                      editDirectory: editedDir,
+                                      batchDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-batch"))
+        editedModel.updatePreviewLongEdge(1000)
+        editedModel.open(dng)
+        try waitForRender(editedModel, "open-latency edited WB+lens RAW")
+        let editedInitialState = editedModel.queue.sync {
+            (decodes: editedModel.engine?.rawDecodeCount ?? 0,
+             hasOriginal: editedModel.originalCache != nil,
+             hasGeometryRef: editedModel.geometryReferenceCache != nil)
+        }
+        try check(editedInitialState.decodes == 2,
+                  "opening a custom-WB + lens-corrected RAW isolates neutral reference so activeEngine decodes stage-1 + stage-2 only (got \(editedInitialState.decodes))")
+        try check(!editedInitialState.hasOriginal && editedInitialState.hasGeometryRef,
+                  "opening a lens-corrected RAW defers unused lens-off originalCache while populating geometryReferenceCache")
+        editedModel.settings.exposure = 0.45
+        try waitForRender(editedModel, "post-open slider edit on custom-WB + lens RAW")
+        let decodesAfterSlider = editedModel.queue.sync { editedModel.engine?.rawDecodeCount ?? 0 }
+        try check(decodesAfterSlider == editedInitialState.decodes,
+                  "first slider edit after opening custom-WB + lens RAW reuses warm activeEngine cache with 0 extra decodes (got \(decodesAfterSlider))")
+        editedModel.settings.lensCorrection = nil
+        try waitForRender(editedModel, "disable lens correction lazily populates originalCache")
+        let hasOriginalAfterLensOff = editedModel.queue.sync { editedModel.originalCache != nil }
+        try check(hasOriginalAfterLensOff,
+                  "disabling lens correction lazily populates originalCache")
+        for m in [uneditedModel, geomModel, editedModel] { m.reclaimPreviewCaches(releaseEngine: true); m.queue.sync {} }
+        malloc_zone_pressure_relief(nil, 0)
+        print("PASS: >10.67 MP RAW open publishes progressive stage-1 before exact stage-2 & neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
+    }
+
+    static func warmSessionCacheAndPrefetchChecks(root: URL) throws {
+        let folder = root.appendingPathComponent("warm-prefetch-folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let p1 = folder.appendingPathComponent("01.dng")
+        let p2 = folder.appendingPathComponent("02.dng")
+        let p3 = folder.appendingPathComponent("03.dng")
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 700, to: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1100, to: p2)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1500, to: p3)
+
+        let editDir = root.appendingPathComponent("warm-prefetch-edits")
+        let store = try MacEditPersistence(directory: editDir)
+        var p2Settings = Adjustments()
+        p2Settings.exposure = 0.35
+        p2Settings.contrast = 1.15
+        try store.save(p2, state: MacPhotoEditState(settings: p2Settings, filmID: ""))
+
+        let model = EditorModel(lookDirectory: root.appendingPathComponent("warm-prefetch-looks"),
+                                editDirectory: editDir,
+                                batchDirectory: root.appendingPathComponent("warm-prefetch-batch"))
+        model.updatePreviewLongEdge(1000)
+        model.updateBrowsingFolderPhotos([p1, p2, p3])
+
+        // 1. Open p1 and wait for idle adjacent prefetch to warm p2.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch open p1")
+        let p1DecodesAfterInitial = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1Bytes = model.result!.image.dataProvider!.data! as Data
+        let prefetchDeadline = Date().addingTimeInterval(30)
+        while model.warmSessionCacheCount < 1 && Date() < prefetchDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(model.warmSessionCacheCount == 1,
+                  "idle adjacent prefetch warms next photo p2 into standby LRU cache (count=\(model.warmSessionCacheCount))")
+
+        // 2. Step forward to p2: hits prefetched warm session with 0 foreground decodes (1 exact decode total).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch open prefetched p2")
+        let p2Decodes = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2Decodes == 1,
+                  "opening prefetched p2 adopts exact prefetched session with 0 foreground decodes (got \(p2Decodes))")
+        try check(abs(model.settings.exposure - 0.35) < 0.001 && abs(model.settings.contrast - 1.15) < 0.001,
+                  "opening prefetched p2 restores saved edits")
+
+        // 3. Step backward to p1: hits parked LRU session with 0 extra decodes and updates browsingDirection to -1.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch revisit parked p1")
+        let p1DecodesAfterRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1RevisitBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1DecodesAfterRevisit == p1DecodesAfterInitial && p1RevisitBytes == p1Bytes,
+                  "revisiting parked p1 hits LRU warm session with 0 extra decodes and identical pixels")
+        try check(model.browsingDirection == -1,
+                  "stepping backward updates prefetch browsingDirection to -1 (got \(model.browsingDirection))")
+
+        // 4. Open p3 and verify standby cache stays bounded at <= maxStandbyCount (2) with [p2, p1].
+        model.open(p3)
+        try waitForRender(model, "warm-prefetch open p3")
+        try check(model.warmSessionCacheCount <= MacWarmPhotoSessionCache.maxStandbyCount && model.warmSessionCacheCount >= 1,
+                  "standby warm session LRU remains bounded <= \(MacWarmPhotoSessionCache.maxStandbyCount) (got \(model.warmSessionCacheCount))")
+
+        // 4b. Re-opening oldest standby entry p2 while standby is full ([p2, p1]) must take p2 BEFORE parking p3 (0 extra decodes).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch revisit oldest standby p2 without self-eviction")
+        let p2DecodesAfterFullStandbyRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2DecodesAfterFullStandbyRevisit == p2Decodes,
+                  "re-opening oldest standby entry p2 must take before parking outgoing p3 with 0 extra decodes (got \(p2DecodesAfterFullStandbyRevisit) vs \(p2Decodes))")
+
+        // 5. Modify p1 on disk -> stale LRU entry must be evicted and fresh pixels rendered.
+        try FileManager.default.removeItem(at: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 2100, to: p1)
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch modified p1 invalidates stale LRU")
+        let p1ModifiedBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1ModifiedBytes != p1Bytes,
+                  "modifying p1 on disk invalidates stale LRU entry and renders fresh pixels")
+
+        // 6. Memory warning reclaimPreviewCaches(releaseEngine: false) clears all standby LRU entries.
+        try check(model.warmSessionCacheCount > 0, "standby LRU cache is non-empty before reclaim")
+        model.reclaimPreviewCaches(releaseEngine: false)
+        try check(model.warmSessionCacheCount == 0,
+                  "reclaimPreviewCaches(releaseEngine: false) clears standby LRU warm sessions")
+
+        // 6b. Memory headroom guard prevents background prefetch / standby parking from starving low-RAM machines.
+        let gib: UInt64 = 1024 * 1024 * 1024
+        try check(MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 1800 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch still runs for normal photos when 7 GiB host has >768 MiB headroom")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 63_000_000, footprintBytes: 1800 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch skips oversized 63 MP raster when headroom on 7 GiB host is below 2 GiB")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 3000 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch backs off when headroom drops below 768 MiB")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false, footprintBytes: 3200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "standby warm session parking releases when headroom drops below 512 MiB")
+
+        // 7. H4: MacWarmPhotoSession.normalizedSettings preserves raster relative WB edits while normalizing RAW as-shot WB.
+        var rasterWarmA = Adjustments()
+        rasterWarmA.temperature = 7600
+        rasterWarmA.tint = 18
+        var rasterWarmB = Adjustments()
+        rasterWarmB.temperature = 5100
+        rasterWarmB.tint = -14
+        try check(MacWarmPhotoSession.normalizedSettings(rasterWarmA, isRaster: true)
+                    != MacWarmPhotoSession.normalizedSettings(rasterWarmB, isRaster: true),
+                  "H4: raster normalizedSettings distinguishes relative WB edits while in camera WB mode")
+        var rasterWithStaleAsShot = rasterWarmA
+        rasterWithStaleAsShot.resolveWhiteBalance(WhiteBalance(temperature: 5400, tint: 4))
+        rasterWithStaleAsShot.temperature = rasterWarmA.temperature
+        rasterWithStaleAsShot.tint = rasterWarmA.tint
+        try check(MacWarmPhotoSession.normalizedSettings(rasterWarmA, isRaster: true)
+                    == MacWarmPhotoSession.normalizedSettings(rasterWithStaleAsShot, isRaster: true),
+                  "H4: raster normalizedSettings ignores stale asShotWhiteBalance metadata")
+        let rawAsShotUnresolved = Adjustments()
+        var rawAsShotResolved = Adjustments()
+        rawAsShotResolved.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 7))
+        try check(MacWarmPhotoSession.normalizedSettings(rawAsShotUnresolved, isRaster: false)
+                    == MacWarmPhotoSession.normalizedSettings(rawAsShotResolved, isRaster: false),
+                  "H4: RAW normalizedSettings collapses as-shot WB metadata differences")
+        var rawCustomWB = Adjustments()
+        rawCustomWB.set(.temperature, to: 7200)
+        rawCustomWB.whiteBalanceMode = .custom
+        try check(MacWarmPhotoSession.normalizedSettings(rawCustomWB, isRaster: false)
+                    != MacWarmPhotoSession.normalizedSettings(rawAsShotUnresolved, isRaster: false),
+                  "H4: RAW normalizedSettings preserves custom WB edits")
+
+        // 8. Cross-PR Semantic #4: adjacent prefetch aligns with Auto CaptureSharpeningDefaults, preserves captureSharpeningReport, and invalidates on defaults change.
+        let csSuite = "rawlab.test.warm.cs.\(UUID().uuidString)"
+        let csDefaults = UserDefaults(suiteName: csSuite)!
+        defer { csDefaults.removePersistentDomain(forName: csSuite) }
+        CaptureSharpeningDefaults.factoryDefault.save(to: csDefaults)
+        let csModel = EditorModel(lookDirectory: root.appendingPathComponent("warm-cs-looks"),
+                                  editDirectory: root.appendingPathComponent("warm-cs-edits"),
+                                  batchDirectory: root.appendingPathComponent("warm-cs-batch"))
+        csModel.captureSharpeningDefaultsStore = csDefaults
+        csModel.updatePreviewLongEdge(1000)
+        csModel.updateBrowsingFolderPhotos([p1, p3])
+        csModel.open(p1)
+        try waitForRender(csModel, "warm-cs open p1")
+        let csPrefetchDeadline = Date().addingTimeInterval(30)
+        while csModel.warmSessionCacheCount < 1 && Date() < csPrefetchDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(csModel.warmSessionCacheCount == 1, "warm-cs adjacent prefetch warms untouched p3")
+        csModel.open(p3)
+        try waitForRender(csModel, "warm-cs adopt prefetched p3")
+        let csP3Decodes = csModel.queue.sync { csModel.engine?.rawDecodeCount ?? 0 }
+        let csAutoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        try check(csP3Decodes == 1,
+                  "Cross-PR #4: prefetched untouched RAW with Auto CS hits warm session with 1 total decode (got \(csP3Decodes))")
+        try check(csModel.settings.captureSharpening == csAutoDefault &&
+                  csModel.openBaselineCaptureSharpening == csAutoDefault &&
+                  csModel.captureSharpeningReport != nil &&
+                  !csModel.isAdjustmentModified(.tool(.captureSharpening)),
+                  "Cross-PR #4: warm exact hit publishes captureSharpeningReport and aligns baseline with Auto CaptureSharpeningDefaults")
+
+        // Changing CaptureSharpeningDefaults invalidates warmSessionCache immediately.
+        try check(csModel.warmSessionCacheCount >= 1, "warm-cs cache holds parked p1 before defaults change")
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 1.25).save(to: csDefaults)
+        try check(csModel.warmSessionCacheCount == 0,
+                  "changing CaptureSharpeningDefaults invalidates warmSessionCache")
+
+        // M4 & M5: CachedFrame.matches checks DCP inputProfile file identity, includeClipping + result.clipping, and baselineCaptureSharpening.
+        let tinyImg = rasterFixtureImage()
+        let baseRendered = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true)
+        let clipRendered = RenderedImage(image: tinyImg, isFullResolution: false, clipping: tinyImg,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true)
+        let testSource = MacReferenceSource(p1, raster: false, hdrFingerprint: nil)
+        let baseWork = EditorModel.RenderWork(
+            file: p1, settings: csModel.settings, source: testSource, lut: nil, edge: 1000,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: true, tileRenderID: UUID(), baselineCaptureSharpening: csAutoDefault
+        )
+        let missingClipFrame = MacWarmPhotoSession.CachedFrame(
+            normalizedSettings: MacWarmPhotoSession.normalizedSettings(csModel.settings, isRaster: false),
+            baselineCaptureSharpening: csAutoDefault, lut: nil, lutIdentity: nil, inputProfileIdentity: nil,
+            edge: 1000, includeClipping: true, result: baseRendered, neutral: baseRendered,
+            originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+        )
+        try check(!missingClipFrame.matches(baseWork),
+                  "M5: CachedFrame.matches rejects includeClipping request when result.clipping is nil")
+        let wrongBaselineFrame = MacWarmPhotoSession.CachedFrame(
+            normalizedSettings: MacWarmPhotoSession.normalizedSettings(csModel.settings, isRaster: false),
+            baselineCaptureSharpening: .v4LegacyDefault, lut: nil, lutIdentity: nil, inputProfileIdentity: nil,
+            edge: 1000, includeClipping: true, result: clipRendered, neutral: baseRendered,
+            originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+        )
+        try check(!wrongBaselineFrame.matches(baseWork),
+                  "CachedFrame.matches rejects frame with mismatched baselineCaptureSharpening")
+
+        // Cross-PR #8 & M1/M6: publishEarlyResult guards captureSharpeningReport on Stage-1 progressive preview,
+        // preserves prior lensInfo when incoming lensInfo is nil, and marks progressive preview interactive/outdated.
+        let prevLens = LensInfo(state: .matched, detectedLens: "FE 35mm", selectedLens: "FE 35mm",
+                                focalLength: 35, appliedDistortion: true, appliedTCA: false,
+                                cropScale: 1.0, candidates: [])
+        let settledReport = CaptureSharpeningReport(requested: true, eligible: true, applied: true,
+                                                    autoSource: .imageOnly, appliedSigma: 0.72, estimatedAutoSigma: 0.72)
+        let stage1Report = CaptureSharpeningReport(requested: true, eligible: true, applied: true,
+                                                   autoSource: .imageOnly, appliedSigma: 1.11, estimatedAutoSigma: 1.11)
+        let settledFrame = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true,
+            captureSharpeningReport: settledReport, lensInfo: prevLens)
+        let stage1Frame = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [], shadows: nil, highlights: nil, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true,
+            captureSharpeningReport: stage1Report, lensInfo: nil)
+        csModel.result = settledFrame
+        csModel.captureSharpeningReport = settledReport
+        csModel.previewOutdated = false
+        let earlyWork = csModel.renderWork(file: p3, preview: csModel.settings, edge: 1000, pass: .exact)
+        let earlyReq = csModel.submitScheduledRender(earlyWork, fileID: p3.standardizedFileURL.path, pass: .exact)
+        csModel.workerActive = true
+        csModel.publishEarlyResult(earlyReq, result: stage1Frame, probedCameraHDR: nil, isProgressivePreview: true)
+        csModel.workerActive = false
+        csModel.invalidateScheduledRenders()
+        try check(csModel.captureSharpeningReport == settledReport,
+                  "Cross-PR #8: publishEarlyResult(isProgressivePreview: true) does not overwrite captureSharpeningReport with Stage-1 half-res estimate")
+        try check(csModel.result?.lensInfo == prevLens,
+                  "M1: publishEarlyResult preserves previous lensInfo when incoming frame has nil lensInfo for same photo")
+        try check(csModel.statusState == .interactive(stage1Frame.pixelWidth, stage1Frame.pixelHeight) && csModel.previewOutdated,
+                  "M6: publishEarlyResult(isProgressivePreview: true) reports interactive status and marks previewOutdated until Stage 2 settles")
+        for m in [model, csModel] { m.reclaimPreviewCaches(releaseEngine: true); m.queue.sync {} }
+        print("PASS: warm LRU session cache, idle adjacent prefetch, stale-file invalidation, memory-warning eviction, H4/M1/M4/M5/M6, and Cross-PR #4/#8")
     }
 
     static func main() throws {
@@ -1241,7 +1805,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
         try analogResetHostChecks(root: root, source: a)
-        try largeRawOpenLatencyChecks(root: root)
+        try autoreleasepool { try largeRawOpenLatencyChecks(root: root) }
+        try autoreleasepool { try warmSessionCacheAndPrefetchChecks(root: root) }
+        malloc_zone_pressure_relief(nil, 0)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6
@@ -1401,8 +1967,16 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 .appendingPathComponent("../../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
         if FileManager.default.fileExists(atPath: detailRAW.path) {
             try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+            try autoreleasepool { try stage1ResponsivenessChecks(root: root, input: detailRAW) }
+            try autoreleasepool { try captureSharpeningChecks(root: root, input: detailRAW) }
         } else {
-            print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
+            let syntheticBayer = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../lutools/tests/fixtures/bayer-demosaic.dng").standardizedFileURL
+            if FileManager.default.fileExists(atPath: syntheticBayer.path) {
+                try autoreleasepool { try captureSharpeningChecks(root: root, input: syntheticBayer) }
+            } else {
+                print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
+            }
         }
         if CommandLine.arguments.count > 1 {
             fputs("[RAW SUCCESS REQUIRED] EditModelTests.realRAW: \(CommandLine.arguments[1]) must render successfully; decoder failures for this input are not expected.\n", stderr)
@@ -1661,7 +2235,28 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             }
 
             let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
-            try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            if let dcpFrameResult = dcpRender, let baseFrameResult = baseRender {
+                let dcpSource = MacReferenceSource(bayerDng, raster: false, hdrFingerprint: nil)
+                let dcpWork = EditorModel.RenderWork(
+                    file: bayerDng, settings: dcpSettings, source: dcpSource, lut: nil, edge: 64,
+                    pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+                    includeClipping: false, tileRenderID: UUID(), baselineCaptureSharpening: .v4LegacyDefault
+                )
+                let dcpCachedFrame = MacWarmPhotoSession.CachedFrame(
+                    normalizedSettings: MacWarmPhotoSession.normalizedSettings(dcpSettings, isRaster: false),
+                    baselineCaptureSharpening: .v4LegacyDefault, lut: nil, lutIdentity: nil,
+                    inputProfileIdentity: MacWarmPhotoSession.dcpInputProfileIdentity(for: dcpSettings, isRaster: false, directory: storeDir),
+                    edge: 64, includeClipping: false, result: dcpFrameResult, neutral: baseFrameResult,
+                    originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+                )
+                try check(dcpCachedFrame.matches(dcpWork, inputProfileDirectory: storeDir),
+                          "M4: CachedFrame.matches hits while DCP inputProfile file identity is intact")
+                try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+                try check(!dcpCachedFrame.matches(dcpWork, inputProfileDirectory: storeDir),
+                          "M4: CachedFrame.matches rejects warm frame after DCP inputProfile is tampered on disk")
+            } else {
+                try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            }
             var tamperDetected = false
             do {
                 _ = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)

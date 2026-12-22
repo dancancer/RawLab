@@ -30,6 +30,8 @@ import com.rawlab.android.looks.DcpFailureReason
 import com.rawlab.android.looks.InvalidLookException
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
+import com.rawlab.android.settings.CaptureSharpeningReport
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.settings.ProcessingIdentity
 import com.rawlab.android.settings.PhotoIdentity
@@ -74,22 +76,81 @@ data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature:
     val neutralHistogram: RgbHistogram? = null, val resultHistogram: RgbHistogram? = null,
     val hdr: HDRPreview? = null, val renderedGeometry: GeometrySettings = GeometrySettings(),
     val nativeWidth: Int = result.width, val nativeHeight: Int = result.height,
-    val supportsRawDetail: Boolean = false)
+    val supportsRawDetail: Boolean = false,
+    val captureSharpeningReport: CaptureSharpeningReport? = null)
 
 internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntArray =
     NativeHDRBridge.geometrySize(nativeWidth, nativeHeight, geometry.uncropped())
 
 internal data class ComparisonPreviewKey(val inputPath: String, val geometry: GeometrySettings,
-    val lens: LensSettings, val edge: Int, val interactive: Boolean,
+    val lens: LensSettings,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
-    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
+
+internal data class MaskOverlayRenderKey(
+    val sourceRevision: Long,
+    val inputPath: String,
+    val inputKind: PhotoInputKind,
+    val edge: Int,
+    val layerId: String?,
+    val layerIndex: Int,
+    val activeLayerShape: com.rawlab.android.settings.LocalMaskLayer?,
+    val geometry: GeometrySettings,
+    val lens: LensSettings,
+    val processing: ProcessingIdentity,
+    val captureSharpening: CaptureSharpeningSettings,
+    val x3fMode: X3fMode,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings?,
+    val customWb: Boolean,
+    val temperature: Float,
+    val tint: Float,
+    val exposure: Float,
+    val exposureMode: Int,
+) {
+    companion object {
+        fun from(
+            sourceRevision: Long,
+            inputPath: String,
+            inputKind: PhotoInputKind,
+            edits: EditSettings,
+            edge: Int,
+            layerId: String?,
+            layerIndex: Int,
+        ): MaskOverlayRenderKey {
+            val active = edits.localMasks.layers.getOrNull(layerIndex)
+                ?.copy(adjustments = com.rawlab.android.settings.LocalMaskAdjustments())
+            return MaskOverlayRenderKey(
+                sourceRevision = sourceRevision,
+                inputPath = inputPath,
+                inputKind = inputKind,
+                edge = edge,
+                layerId = layerId,
+                layerIndex = layerIndex,
+                activeLayerShape = active,
+                geometry = edits.geometry,
+                lens = edits.lens,
+                processing = edits.processing,
+                captureSharpening = edits.effectiveCaptureSharpening.canonicalZeros(),
+                x3fMode = edits.x3fMode,
+                inputProfile = edits.inputProfile,
+                customWb = edits.customWb,
+                temperature = edits.temperature,
+                tint = edits.tint,
+                exposure = edits.exposure,
+                exposureMode = edits.exposureMode,
+            )
+        }
+    }
+}
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
     val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
     val rawDetail: Boolean = true,
-    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
 
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
@@ -119,11 +180,15 @@ internal sealed interface Work {
         val gpuMode: Int, val importing: Boolean = false, val restored: Boolean = false,
         val edge: Int = 1600, val draft: Boolean = false, val importedRecord: PhotoEditState? = null,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false,
-        val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true) : Work
+        val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true,
+        val refineOnAccept: Boolean = false,
+        val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,
-        val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null) : Work
+        val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null,
+        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
@@ -157,6 +222,26 @@ internal sealed interface WorkResult {
     data class CameraHDRPreflight(val request: Work.CameraHDRPreflight) : WorkResult
     data object Export : WorkResult
     data class AutoExposure(val request: Work.AutoExposure, val exposure: Float) : WorkResult
+}
+
+internal fun resolveOpenBaselineCaptureSharpening(
+    photo: ImportedPhoto,
+    savedSettings: EditSettings?,
+    defaultCaptureSharpening: CaptureSharpeningSettings,
+): CaptureSharpeningSettings {
+    if (photo.inputKind != PhotoInputKind.RAW || photo.isX3f || photo.hdrSource?.isProRAW == true) {
+        return CaptureSharpeningSettings()
+    }
+    if (savedSettings != null) {
+        if (savedSettings.processing.version != 4) {
+            return CaptureSharpeningSettings()
+        }
+        val savedCs = savedSettings.effectiveCaptureSharpening
+        if (savedCs.isLegacyV4Default() || savedCs.isLegacyV4SimpleOff()) {
+            return CaptureSharpeningSettings()
+        }
+    }
+    return defaultCaptureSharpening.canonicalZeros()
 }
 
 internal fun Work.canFinishPreviewBefore(next: Work): Boolean =

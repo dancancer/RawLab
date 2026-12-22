@@ -136,13 +136,16 @@ final class RenderEngine {
         sony2fuji_session_destroy(oldSession)
     }
 
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, jpegQuality: Int = ExportJPEGQuality.defaultQuality, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, jpegQuality: Int = ExportJPEGQuality.defaultQuality, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true, shouldCancel: (() -> Bool)? = nil) throws -> RenderedImage? {
+        if shouldCancel?() == true { throw RenderError.cancelled }
         if settings.isHDREditing {
-            return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
-                                 format: exportFormat, outputSharpening: outputSharpening,
-                                 jpegQuality: jpegQuality,
-                                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                                 interactive: interactive)
+            return try withCancellationCallback(shouldCancel) {
+                try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
+                              format: exportFormat, outputSharpening: outputSharpening,
+                              jpegQuality: jpegQuality,
+                              includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                              interactive: interactive)
+            }
         }
         if let exportFormat, exportFormat.requiresHDR {
             throw RenderError.failed(exportFormat.hdrRequiredMessage)
@@ -219,23 +222,23 @@ final class RenderEngine {
                 (includeClipping ? UInt32(SONY2FUJI_STATS_CLIPPING.rawValue) : 0)
             defer { sony2fuji_release_buffer(&nativeStats.clipping_mask) }
 
-            let surfaceStatus = try withInput(url, options: &surfaceOptions) { inputOptions in
-                if let binarySnapshot, let session {
-                    let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
-                        sony2fuji_apply_params_binary(session, ptr, count)
+            let surfaceStatus = try withCancellationCallback(shouldCancel) {
+                try withInput(url, options: &surfaceOptions) { inputOptions in
+                    if let binarySnapshot, let session {
+                        let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                            sony2fuji_apply_params_binary(session, ptr, count)
+                        }
+                        guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                        return includeStatistics
+                            ? sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, &nativeStats, nil)
+                            : sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, nil, nil)
                     }
-                    guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
-                    if includeStatistics {
-                        return sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, &nativeStats, nil)
+                    paramChannel.invalidate()
+                    return plan.editStateJSON.withCString { json in
+                        includeStatistics
+                            ? sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, &nativeStats, nil)
+                            : sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, nil, nil)
                     }
-                    return sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, nil, nil)
-                }
-                paramChannel.invalidate()
-                return plan.editStateJSON.withCString { json in
-                    if includeStatistics {
-                        return sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, &nativeStats, nil)
-                    }
-                    return sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, nil, nil)
                 }
             }
             if surfaceStatus == SONY2FUJI_STATUS_OK {
@@ -285,11 +288,10 @@ final class RenderEngine {
                         baselineEV: Double(baseline),
                         metadataEV: Double(metadata),
                         asShotWhiteBalance: cameraWhiteBalance,
-                        supportsRawNoiseReduction: noiseReductionSupported == 1,
-                        supportsRawDetail: rawDetailSupported,
-                        lensInfo: raster ? nil : lensInfo(for: url),
-                        nativeWidth: Int(nativeWidth),
-                        nativeHeight: Int(nativeHeight)
+                        supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
+                        captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
+                        lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
+                        nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight)
                     )
                 }
             } else if surfaceStatus == SONY2FUJI_STATUS_UNSUPPORTED {
@@ -300,19 +302,22 @@ final class RenderEngine {
             }
         }
 
-        let status = try withInput(url, options: &options) { inputOptions in
-            (destinationURL?.path ?? "").withCString { destination in
-                inputOptions.output_path = destinationURL == nil ? nil : destination
-                if let binarySnapshot, let session {
-                    let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
-                        sony2fuji_apply_params_binary(session, ptr, count)
+        let status = try withCancellationCallback(shouldCancel) {
+            if shouldCancel?() == true { throw RenderError.cancelled }
+            return try withInput(url, options: &options) { inputOptions in
+                (destinationURL?.path ?? "").withCString { destination in
+                    inputOptions.output_path = destinationURL == nil ? nil : destination
+                    if let binarySnapshot, let session {
+                        let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                            sony2fuji_apply_params_binary(session, ptr, count)
+                        }
+                        guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                        return sony2fuji_session_render_committed(session, &inputOptions, &buffer, nil)
                     }
-                    guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
-                    return sony2fuji_session_render_committed(session, &inputOptions, &buffer, nil)
-                }
-                paramChannel.invalidate()
-                return plan.editStateJSON.withCString { json in
-                    sony2fuji_session_render(session, &inputOptions, json, &buffer, nil)
+                    paramChannel.invalidate()
+                    return plan.editStateJSON.withCString { json in
+                        sony2fuji_session_render(session, &inputOptions, json, &buffer, nil)
+                    }
                 }
             }
         }
@@ -393,7 +398,8 @@ final class RenderEngine {
             shadows: statistics?.shadows, highlights: statistics?.highlights,
             baselineEV: Double(baseline), metadataEV: Double(metadata), asShotWhiteBalance: cameraWhiteBalance,
             supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
-            lensInfo: raster ? nil : lensInfo(for: url),
+            captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
+            lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
     }
 
