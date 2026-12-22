@@ -384,7 +384,7 @@ NoiseParams estimateNoiseParams(const CameraView& vng) {
 }
 
 
-void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& params, int bandRows,
+void blend(const CameraView& vng, QuadPixel* image, const NoiseParams& params, int bandRows,
            const BandHook& beforeBand, BlendStats* stats, const WeightRowSink& sink) {
     const int width = vng.width, height = vng.height;
     BlendStats local;
@@ -446,12 +446,12 @@ void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& param
     if (stats) *stats = local;
 }
 
-void blendIntoVng(uint16_t (*vngInOut)[4], const uint16_t (*aahd)[4], const CameraView& vngMeta,
+void blendIntoVng(QuadPixel* vngInOut, const QuadPixel* aahd, const CameraView& vngMeta,
                   const NoiseParams& params, int bandRows, const BandHook& beforeBand,
                   BlendStats* stats, const WeightRowSink& sink) {
     const int width = vngMeta.width, height = vngMeta.height;
     BlendStats local;
-    bandRows = std::max(1, bandRows);
+    bandRows = std::max(kReach, bandRows);
     local.bands = height > 0 ? (height + bandRows - 1) / bandRows : 0;
     std::vector<double> rowSums(size_t(std::max(height, 0)), 0);
     std::vector<uint32_t> rowAahd(rowSums.size(), 0), rowVng(rowSums.size(), 0);

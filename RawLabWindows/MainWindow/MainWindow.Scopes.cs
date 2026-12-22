@@ -342,6 +342,19 @@ public partial class MainWindow
             {
                 try
                 {
+                    if (frame.DisplayResource is DxgiDisplayResource dxgi)
+                    {
+                        if (!dxgi.TryRetainDisplay())
+                            return null;
+                        try
+                        {
+                            return frame.Image;
+                        }
+                        finally
+                        {
+                            dxgi.ReleaseDisplay();
+                        }
+                    }
                     return frame.Image;
                 }
                 catch

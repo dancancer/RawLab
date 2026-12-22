@@ -280,7 +280,27 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
     if (!nativePixels || nativePixels>kMaxSourcePixels)
         invalid("HEIF exceeds source pixel budget");
     admitMemory(nativePixels*(highBit ? 48u : 32u));
+    heif_color_profile_nclx* nclxCheck = nullptr;
+    if (heif_image_handle_get_nclx_color_profile(primary, &nclxCheck).code == heif_error_Ok && nclxCheck) {
+        const auto transfer = nclxCheck->transfer_characteristics;
+        heif_nclx_color_profile_free(nclxCheck);
+        if (transfer == heif_transfer_characteristic_ITU_R_BT_2100_0_PQ ||
+            transfer == heif_transfer_characteristic_ITU_R_BT_2100_0_HLG) {
+            unsupported(kHdrReasonUnsupportedColor, "HDR HEIF transfer requires HDR import");
+        }
+    }
     auto profile=heifRGBProfile(primary,true);
+    if (!profile.empty()) {
+        if (auto* checkProfile = cmsOpenProfileFromMem(profile.data(), uint32_t(profile.size()))) {
+            uint8_t cicp[12]{};
+            const cmsUInt32Number cicpSize = cmsReadRawTag(
+                checkProfile, static_cast<cmsTagSignature>(0x63696370u), cicp, sizeof(cicp));
+            cmsCloseProfile(checkProfile);
+            if (cicpSize >= 12 && (cicp[9] == 16u || cicp[9] == 18u)) {
+                unsupported(kHdrReasonUnsupportedColor, "HDR HEIF ICC CICP transfer requires HDR import");
+            }
+        }
+    }
     auto decoded=decode(primary,false,0,highBit ? heif_chroma_interleaved_RRGGBB_LE : heif_chroma_interleaved_RGB,true);
     const int decodedWidth=heif_image_get_width(decoded.get(),heif_channel_interleaved);
     const int decodedHeight=heif_image_get_height(decoded.get(),heif_channel_interleaved);

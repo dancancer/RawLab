@@ -137,8 +137,8 @@ public sealed class WarmSessionAndPrefetchTests
         // Raster white balance keeps CameraWhiteBalance == true while mutating Temperature/Tint.
         var jpgPath = Path.GetFullPath("sample.JPG");
         var jpgId = Identity(jpgPath);
-        var jpgDefault = PhotoInput.PrepareDefaultSettings(jpgPath);
-        var jpgWarm = PhotoInput.PrepareDefaultSettings(jpgPath);
+        var jpgDefault = PhotoInput.PrepareInputSettings(jpgPath, new Adjustments());
+        var jpgWarm = PhotoInput.PrepareInputSettings(jpgPath, new Adjustments());
         jpgWarm.SetRasterWhiteBalance(Parameter.Temperature, 7400);
         var jpgKeyDefault = KeyFor(jpgPath, jpgId, jpgDefault);
         var jpgKeyWarm = KeyFor(jpgPath, jpgId, jpgWarm);
@@ -183,7 +183,7 @@ public sealed class WarmSessionAndPrefetchTests
         var aiDenoise = new Adjustments { AIDenoiseEnabled = true };
         Assert.True(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", aiDenoise, NeutralReference.Settings("photo.ARW", aiDenoise)));
 
-        var rasterCustom = PhotoInput.PrepareDefaultSettings("photo.JPG");
+        var rasterCustom = PhotoInput.PrepareInputSettings("photo.JPG", new Adjustments());
         rasterCustom.SetRasterWhiteBalance(Parameter.Temperature, 7600);
         Assert.False(RenderEngine.RawCacheDiffersFromNeutral("photo.JPG", rasterCustom, NeutralReference.Settings("photo.JPG", rasterCustom)));
     }

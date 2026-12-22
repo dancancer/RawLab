@@ -31,7 +31,7 @@ internal object RawOpenPolicy {
         effectiveLut: File?,
         effectiveInputProfile: CameraInputProfileSettings?,
     ): Boolean {
-        if (effectiveLut != null || edits.isHDREditing || !edits.geometry.isIdentity || edits.lens.enabled) {
+        if (effectiveLut != null || edits.isHDREditing || !edits.geometry.isIdentity || edits.lens.enabled || edits.lens.hasDefringe) {
             return false
         }
         val neutral = neutralSettingsFor(edits, effectiveInputProfile)

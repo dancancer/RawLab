@@ -290,10 +290,15 @@ internal sealed class DxgiDisplayResource : IDisposable
     private readonly IDisposable? surface;
     private readonly Func<IntPtr>? openD3D9Surface;
     private readonly Func<bool>? canUseD3DImage;
-    private readonly Lazy<BitmapSource> fallbackImage;
+    private readonly Func<BitmapSource> fallbackFactory;
     private readonly Action<IDisposable>? recycleSurface;
     private readonly object gate = new();
 
+    private BitmapSource? materializedFallback;
+    private int activeReadbacks;
+    private bool surfaceDisposePending;
+    private bool surfaceDisposeAllowRecycle = true;
+    private bool surfaceReleased;
     private D3DImage? d3dImage;
     private bool d3dInitAttempted;
     private bool forceFallback;
@@ -331,13 +336,19 @@ internal sealed class DxgiDisplayResource : IDisposable
         this.openD3D9Surface = openD3D9Surface;
         this.canUseD3DImage = canUseD3DImage;
         this.recycleSurface = recycleSurface;
-        fallbackImage = new Lazy<BitmapSource>(fallbackFactory, LazyThreadSafetyMode.ExecutionAndPublication);
+        this.fallbackFactory = fallbackFactory;
     }
 
     public int PixelWidth { get; }
     public int PixelHeight { get; }
     public bool IsDisposed => Volatile.Read(ref disposedFlag) != 0;
-    public bool FallbackMaterialized => fallbackImage.IsValueCreated;
+    public bool FallbackMaterialized
+    {
+        get
+        {
+            lock (gate) return materializedFallback != null;
+        }
+    }
     public bool UsingD3DImage
     {
         get
@@ -345,7 +356,46 @@ internal sealed class DxgiDisplayResource : IDisposable
             lock (gate) return d3dImage != null && !forceFallback && Volatile.Read(ref disposedFlag) == 0;
         }
     }
-    public BitmapSource FallbackImage => fallbackImage.Value;
+    public BitmapSource FallbackImage =>
+        TryGetFallbackImage() ?? throw new ObjectDisposedException(nameof(DxgiDisplayResource));
+
+    public BitmapSource? TryGetFallbackImage()
+    {
+        lock (gate)
+        {
+            if (materializedFallback != null) return materializedFallback;
+            if (disposedFlag != 0 || surfaceReleased || surfaceDisposePending) return null;
+            activeReadbacks++;
+        }
+
+        BitmapSource? created = null;
+        try
+        {
+            created = fallbackFactory();
+        }
+        finally
+        {
+            bool releaseNow = false;
+            bool allowRecycleNow = false;
+            lock (gate)
+            {
+                if (created != null && materializedFallback == null)
+                    materializedFallback = created;
+                activeReadbacks--;
+                if (activeReadbacks == 0 && surfaceDisposePending && !surfaceReleased)
+                {
+                    surfaceDisposePending = false;
+                    surfaceReleased = true;
+                    releaseNow = true;
+                    allowRecycleNow = surfaceDisposeAllowRecycle;
+                }
+            }
+            if (releaseNow)
+                ReleaseOrRecycleSurfaceCore(allowRecycleNow);
+        }
+
+        lock (gate) return materializedFallback;
+    }
 
     public event EventHandler? DisplayFallbackRequested;
 
@@ -359,14 +409,17 @@ internal sealed class DxgiDisplayResource : IDisposable
         return FallbackImage;
     }
 
-    public void RetainDisplay()
+    public bool TryRetainDisplay()
     {
         lock (gate)
         {
-            if (disposedFlag != 0) return;
+            if (disposedFlag != 0 || surfaceReleased || surfaceDisposePending) return false;
             displayRefCount++;
+            return true;
         }
     }
+
+    public void RetainDisplay() => _ = TryRetainDisplay();
 
     public void ReleaseDisplay()
     {
@@ -558,6 +611,27 @@ internal sealed class DxgiDisplayResource : IDisposable
     }
 
     private void ReleaseOrRecycleSurface(bool allowRecycle)
+    {
+        bool releaseNow = false;
+        lock (gate)
+        {
+            if (surfaceReleased) return;
+            if (activeReadbacks > 0)
+            {
+                surfaceDisposeAllowRecycle = surfaceDisposePending
+                    ? (surfaceDisposeAllowRecycle && allowRecycle)
+                    : allowRecycle;
+                surfaceDisposePending = true;
+                return;
+            }
+            surfaceReleased = true;
+            releaseNow = true;
+        }
+        if (releaseNow)
+            ReleaseOrRecycleSurfaceCore(allowRecycle);
+    }
+
+    private void ReleaseOrRecycleSurfaceCore(bool allowRecycle)
     {
         if (surface == null) return;
         if (allowRecycle && recycleSurface != null)

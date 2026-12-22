@@ -105,15 +105,16 @@ internal sealed class WarmPhotoSessionLru<TEngine, TFrame> : IDisposable where T
         return entry;
     }
 
-    internal void Park(WarmSessionEntry<TEngine, TFrame> entry)
+    internal TEngine? Park(WarmSessionEntry<TEngine, TFrame> entry, out List<TEngine>? evicted)
     {
+        evicted = null;
         var existingIndex = FindIndex(entry.CanonicalPath);
         if (existingIndex >= 0)
         {
             var existing = entries[existingIndex];
             entries.RemoveAt(existingIndex);
             if (!ReferenceEquals(existing.Engine, entry.Engine))
-                existing.Engine.Dispose();
+                (evicted ??= new List<TEngine>()).Add(existing.Engine);
         }
         entries.Add(entry);
         while (entries.Count > maxStandby)
@@ -121,7 +122,18 @@ internal sealed class WarmPhotoSessionLru<TEngine, TFrame> : IDisposable where T
             var oldest = entries[0];
             entries.RemoveAt(0);
             if (!ReferenceEquals(oldest.Engine, entry.Engine))
-                oldest.Engine.Dispose();
+                (evicted ??= new List<TEngine>()).Add(oldest.Engine);
+        }
+        return null;
+    }
+
+    internal void Park(WarmSessionEntry<TEngine, TFrame> entry)
+    {
+        Park(entry, out var evicted);
+        if (evicted != null)
+        {
+            foreach (var engineToDispose in evicted)
+                engineToDispose.Dispose();
         }
     }
 
@@ -133,12 +145,17 @@ internal sealed class WarmPhotoSessionLru<TEngine, TFrame> : IDisposable where T
         return entries[index].ExactKey.EngineMatches(currentSource, gpuMode, aiModelDirectory);
     }
 
-    internal void Clear()
+    internal WarmSessionEntry<TEngine, TFrame>[] DetachAll()
     {
-        if (entries.Count == 0) return;
+        if (entries.Count == 0) return [];
         var snapshot = entries.ToArray();
         entries.Clear();
-        foreach (var entry in snapshot)
+        return snapshot;
+    }
+
+    internal void Clear()
+    {
+        foreach (var entry in DetachAll())
             entry.Engine.Dispose();
     }
 
@@ -175,9 +192,11 @@ internal sealed partial class PreviewRenderCoordinator
     internal const int AdjacentPrefetchDebounceMs = 250;
 
     private readonly object nativeRenderGate = new();
+    private readonly object warmSessionGate = new();
     private readonly object prefetchGate = new();
     private readonly WarmPhotoSessionLru<RenderEngine, PreviewFrame> warmSessions = new(MaxStandbyWarmSessions);
     private ActiveWarmSession? activeWarmSession;
+    private long warmSessionEpoch;
     private IReadOnlyList<string> browsingFolderOrder = [];
     private int browsingDirection = 1;
     private string? lastOpenedCanonicalPath;
@@ -191,7 +210,7 @@ internal sealed partial class PreviewRenderCoordinator
     {
         get
         {
-            lock (nativeRenderGate) return warmSessions.Count;
+            lock (warmSessionGate) return warmSessions.Count;
         }
     }
 
@@ -280,11 +299,15 @@ internal sealed partial class PreviewRenderCoordinator
     internal void InvalidateWarmSessionsAndPrefetch()
     {
         CancelAdjacentPrefetch();
-        lock (nativeRenderGate)
+        WarmSessionEntry<RenderEngine, PreviewFrame>[] detached;
+        lock (warmSessionGate)
         {
+            Volatile.Write(ref warmSessionEpoch, warmSessionEpoch + 1);
             activeWarmSession = null;
-            warmSessions.Clear();
+            detached = warmSessions.DetachAll();
         }
+        foreach (var entry in detached)
+            entry.Engine.Dispose();
     }
 
     private PreviewRenderExecutionResult ExecutePreviewRenderWork(
@@ -314,6 +337,9 @@ internal sealed partial class PreviewRenderCoordinator
                 ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare)
                 : null;
 
+            long renderEpoch;
+            lock (warmSessionGate) renderEpoch = warmSessionEpoch;
+
             if (TryAdoptWarmSessionLocked(canonicalPath, beforeRenderSource, requestedKey, w.GpuMode, modelDirectory, w.Compare, out var instantFrame, out var adoptedWarmEngine))
             {
                 return new(instantFrame!.Neutral, instantFrame.Result, initialWorkerLookAvailable, UsedWarmExactHit: true, WasProgressiveStage1: false, instantFrame.InputProfileDegraded);
@@ -329,10 +355,16 @@ internal sealed partial class PreviewRenderCoordinator
             var renderInteractive = promotedWarmExact ? false : (progressiveStage1 || w.Interactive);
 
             var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, aiDeviceID);
-            if (beforeRenderSource != null)
-                activeWarmSession = new(canonicalPath, beforeRenderSource, null, null);
-            else
-                activeWarmSession = null;
+            lock (warmSessionGate)
+            {
+                if (warmSessionEpoch == renderEpoch)
+                {
+                    if (beforeRenderSource != null)
+                        activeWarmSession = new(canonicalPath, beforeRenderSource, null, null);
+                    else
+                        activeWarmSession = null;
+                }
+            }
 
             var workerLookAvailable = initialWorkerLookAvailable;
             var usedLut = effectiveLut;
@@ -355,7 +387,7 @@ internal sealed partial class PreviewRenderCoordinator
             }
 
             RecordActiveWarmSessionLocked(
-                canonicalPath, beforeRenderSource, w, usedLut, workerLookAvailable, effectiveDegraded,
+                renderEpoch, canonicalPath, beforeRenderSource, w, usedLut, workerLookAvailable, effectiveDegraded,
                 renderInteractive, progressiveStage1, modelDirectory, aiDeviceID, frame);
 
             return new(frame.Neutral, frame.Result, workerLookAvailable, UsedWarmExactHit: promotedWarmExact, WasProgressiveStage1: progressiveStage1, frame.InputProfileDegraded);
@@ -376,38 +408,55 @@ internal sealed partial class PreviewRenderCoordinator
         adoptedWarmEngine = false;
         if (beforeRenderSource == null) return false;
 
-        var isSamePhoto = activeWarmSession != null &&
-            StringComparer.OrdinalIgnoreCase.Equals(activeWarmSession.CanonicalPath, canonicalPath);
-        if (isSamePhoto)
-            return false;
-
-        // Take-before-park: pop target standby entry first so revisiting the oldest warm entry
-        // cannot self-evict when the outgoing active session is parked.
-        var taken = warmSessions.Take(canonicalPath, beforeRenderSource, gpuMode, modelDirectory);
-        if (engine != null)
+        WarmSessionEntry<RenderEngine, PreviewFrame>? taken;
+        List<RenderEngine>? evictedToDispose = null;
+        RenderEngine? oldEngineToDispose = null;
+        lock (warmSessionGate)
         {
-            if (activeWarmSession is { ExactKey: { } prevKey, ExactFrame: { } prevFrame })
+            var isSamePhoto = activeWarmSession != null &&
+                StringComparer.OrdinalIgnoreCase.Equals(activeWarmSession.CanonicalPath, canonicalPath);
+            if (isSamePhoto)
+                return false;
+
+            // Take-before-park: pop target standby entry first so revisiting the oldest warm entry
+            // cannot self-evict when the outgoing active session is parked.
+            taken = warmSessions.Take(canonicalPath, beforeRenderSource, gpuMode, modelDirectory);
+            if (engine != null)
             {
-                warmSessions.Park(new(activeWarmSession.CanonicalPath, activeWarmSession.Source, engine, prevKey, prevFrame));
-                engine = null;
-                activeWarmSession = null;
+                if (activeWarmSession is { ExactKey: { } prevKey, ExactFrame: { } prevFrame })
+                {
+                    warmSessions.Park(new(activeWarmSession.CanonicalPath, activeWarmSession.Source, engine, prevKey, prevFrame), out evictedToDispose);
+                    engine = null;
+                    activeWarmSession = null;
+                }
+                else if (taken != null)
+                {
+                    oldEngineToDispose = engine;
+                    engine = null;
+                    activeWarmSession = null;
+                }
+                else
+                {
+                    activeWarmSession = null;
+                }
             }
-            else if (taken != null)
+
+            if (taken != null)
             {
-                engine.Dispose();
-                engine = null;
-                activeWarmSession = null;
+                engine = taken.Engine;
+                activeWarmSession = new(taken.CanonicalPath, taken.Source, taken.ExactKey, taken.ExactFrame);
             }
-            else
-            {
-                activeWarmSession = null;
-            }
+        }
+
+        oldEngineToDispose?.Dispose();
+        if (evictedToDispose != null)
+        {
+            foreach (var evicted in evictedToDispose)
+                evicted.Dispose();
         }
 
         if (taken == null) return false;
 
-        engine = taken.Engine;
-        activeWarmSession = new(taken.CanonicalPath, taken.Source, taken.ExactKey, taken.ExactFrame);
         adoptedWarmEngine = true;
         if (requestedKey != null && taken.ExactKey.MatchesExact(requestedKey, requireCompare: compare))
         {
@@ -420,6 +469,7 @@ internal sealed partial class PreviewRenderCoordinator
     }
 
     private void RecordActiveWarmSessionLocked(
+        long renderEpoch,
         string canonicalPath,
         OriginalIdentity? beforeRenderSource,
         RenderWork w,
@@ -434,7 +484,11 @@ internal sealed partial class PreviewRenderCoordinator
     {
         if (beforeRenderSource == null)
         {
-            activeWarmSession = null;
+            lock (warmSessionGate)
+            {
+                if (warmSessionEpoch == renderEpoch)
+                    activeWarmSession = null;
+            }
             return;
         }
         var postSource = ViewSourceState.TryReadIdentity(w.File);
@@ -451,14 +505,22 @@ internal sealed partial class PreviewRenderCoordinator
             (!w.Compare || frame.Neutral.Histogram.Length == 768);
         if (!exactCompleted)
         {
-            activeWarmSession = new(canonicalPath, postSource ?? beforeRenderSource, null, null);
+            lock (warmSessionGate)
+            {
+                if (warmSessionEpoch == renderEpoch)
+                    activeWarmSession = new(canonicalPath, postSource ?? beforeRenderSource, null, null);
+            }
             return;
         }
         var lutIdentity = usedLut == null ? null : ViewSourceState.TryReadIdentity(usedLut);
         var exactKey = WarmPhotoSessionKey.Create(
             w.File, postSource!, w.Settings, usedLut, lutIdentity,
             w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare);
-        activeWarmSession = new(canonicalPath, postSource!, exactKey, frame);
+        lock (warmSessionGate)
+        {
+            if (warmSessionEpoch == renderEpoch)
+                activeWarmSession = new(canonicalPath, postSource!, exactKey, frame);
+        }
     }
 
     private void MaybeScheduleAdjacentPrefetch(
@@ -543,7 +605,8 @@ internal sealed partial class PreviewRenderCoordinator
                 LookAvailabilityTracker.ProbeExists(false, candidateLut);
             if (!lookAvailable) return;
 
-            lock (nativeRenderGate)
+            long startEpoch;
+            lock (warmSessionGate)
             {
                 if (token.IsCancellationRequested || disposed || host.IsClosing()) return;
                 if (activeWarmSession != null &&
@@ -551,39 +614,60 @@ internal sealed partial class PreviewRenderCoordinator
                     return;
                 if (warmSessions.ContainsFresh(canonicalCandidate, candidateSource, gpuMode, modelDirectory))
                     return;
+                startEpoch = warmSessionEpoch;
+            }
 
-                var prefetchEngine = CreateRenderEngine(appPaths, modelDirectory, aiDiagnostics, gpuMode: gpuMode, aiDeviceID: aiDeviceID);
-                var parked = false;
-                try
+            // Render on an isolated prefetch RenderEngine without holding nativeRenderGate so
+            // foreground photo navigation, slider drags, and UI-thread invalidation are never blocked.
+            var prefetchEngine = CreateRenderEngine(appPaths, modelDirectory, aiDiagnostics, gpuMode: gpuMode, aiDeviceID: aiDeviceID);
+            var parked = false;
+            List<RenderEngine>? evictedToDispose = null;
+            try
+            {
+                var frame = prefetchEngine.RenderPreview(
+                    candidatePath,
+                    candidateSettings,
+                    candidateLut,
+                    edge,
+                    interactive: false,
+                    compare: false,
+                    clipping: false,
+                    renderStarted: null,
+                    shouldCancel: () => token.IsCancellationRequested || disposed || host.IsClosing() ||
+                        Volatile.Read(ref warmSessionEpoch) != startEpoch,
+                    progressiveStage1: false);
+                var afterSource = ViewSourceState.TryReadIdentity(candidatePath);
+                if (!token.IsCancellationRequested && !disposed && !host.IsClosing() &&
+                    !frame.InputProfileDegraded &&
+                    frame.Result.Histogram.Length == 768 &&
+                    afterSource != null && afterSource.SameFile(candidateSource))
                 {
-                    var frame = prefetchEngine.RenderPreview(
-                        candidatePath,
-                        candidateSettings,
-                        candidateLut,
-                        edge,
-                        interactive: false,
-                        compare: false,
-                        clipping: false,
-                        renderStarted: null,
-                        shouldCancel: () => token.IsCancellationRequested || disposed || host.IsClosing(),
-                        progressiveStage1: false);
-                    var afterSource = ViewSourceState.TryReadIdentity(candidatePath);
-                    if (!token.IsCancellationRequested && !disposed &&
-                        !frame.InputProfileDegraded &&
-                        frame.Result.Histogram.Length == 768 &&
-                        afterSource != null && afterSource.SameFile(candidateSource))
+                    var lutIdentity = candidateLut == null ? null : ViewSourceState.TryReadIdentity(candidateLut);
+                    var exactKey = WarmPhotoSessionKey.Create(
+                        candidatePath, afterSource, candidateSettings, candidateLut, lutIdentity,
+                        edge, gpuMode, modelDirectory, aiDeviceID, includesCompare: false);
+                    lock (warmSessionGate)
                     {
-                        var lutIdentity = candidateLut == null ? null : ViewSourceState.TryReadIdentity(candidateLut);
-                        var exactKey = WarmPhotoSessionKey.Create(
-                            candidatePath, afterSource, candidateSettings, candidateLut, lutIdentity,
-                            edge, gpuMode, modelDirectory, aiDeviceID, includesCompare: false);
-                        warmSessions.Park(new(canonicalCandidate, afterSource, prefetchEngine, exactKey, frame));
-                        parked = true;
+                        var alreadyActive = activeWarmSession != null &&
+                            StringComparer.OrdinalIgnoreCase.Equals(activeWarmSession.CanonicalPath, canonicalCandidate);
+                        if (!token.IsCancellationRequested && !disposed && !host.IsClosing() &&
+                            warmSessionEpoch == startEpoch &&
+                            !alreadyActive &&
+                            !warmSessions.ContainsFresh(canonicalCandidate, afterSource, gpuMode, modelDirectory))
+                        {
+                            warmSessions.Park(new(canonicalCandidate, afterSource, prefetchEngine, exactKey, frame), out evictedToDispose);
+                            parked = true;
+                        }
                     }
                 }
-                finally
+            }
+            finally
+            {
+                if (!parked) prefetchEngine.Dispose();
+                if (evictedToDispose != null)
                 {
-                    if (!parked) prefetchEngine.Dispose();
+                    foreach (var evicted in evictedToDispose)
+                        evicted.Dispose();
                 }
             }
         }
