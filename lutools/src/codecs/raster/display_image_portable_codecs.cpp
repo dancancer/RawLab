@@ -40,6 +40,7 @@ struct JpegMetadata {
     bool primaryGainMap = false;
     bool hasIccMarker = false;
     std::vector<uint8_t> iccProfile;
+    std::vector<uint8_t> exifFallbackIcc;
 };
 
 struct IccSegmentCollector {
@@ -161,11 +162,15 @@ RenderStatus scanJpegHeaders(const char* path, JpegMetadata& meta) {
             if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "Exif\0\0", 6)) {
                 uint32_t ori = 1;
                 bool spec = false;
-                const auto st = parseExifOrientation(payload.data() + 6, payload.size() - 6, ori, spec);
+                std::vector<uint8_t> fallbackIcc;
+                const auto st = parseExifMetadata(payload.data() + 6, payload.size() - 6, ori, spec, fallbackIcc);
                 if (st != RenderStatus::Ok) return st;
                 if (spec && !meta.orientationSpecified) {
                     meta.orientation = ori;
                     meta.orientationSpecified = true;
+                }
+                if (!fallbackIcc.empty() && meta.exifFallbackIcc.empty()) {
+                    meta.exifFallbackIcc = std::move(fallbackIcc);
                 }
             }
             if (marker == 0xe1 &&
@@ -475,6 +480,9 @@ RenderStatus decodeJpegPortable(const char* path, bool isPreview, uint32_t previ
     if (meta.hasIccMarker) {
         st = validateIccProfileStatus(meta.iccProfile.data(), meta.iccProfile.size());
         if (st != RenderStatus::Ok) return st;
+    } else if (!meta.exifFallbackIcc.empty()) {
+        st = validateIccProfileStatus(meta.exifFallbackIcc.data(), meta.exifFallbackIcc.size());
+        if (st != RenderStatus::Ok) return st;
     }
 
     OwnedPixelBuffer raw;
@@ -484,7 +492,8 @@ RenderStatus decodeJpegPortable(const char* path, bool isPreview, uint32_t previ
     const bool swapAxes = meta.orientation >= 5;
     const uint32_t sourceOrientedW = swapAxes ? meta.height : meta.width;
     const uint32_t sourceOrientedH = swapAxes ? meta.width : meta.height;
-    return finishRgba8Output(std::move(raw), meta.orientation, meta.iccProfile,
+    const auto& effectiveIcc = meta.hasIccMarker ? meta.iccProfile : meta.exifFallbackIcc;
+    return finishRgba8Output(std::move(raw), meta.orientation, effectiveIcc,
                              isPreview, previewEdge, sourceOrientedW, sourceOrientedH, out);
 }
 

@@ -722,12 +722,154 @@ void testLargeDesktopTiffLimits(const std::filesystem::path& dir) {
 #endif
 }
 
+Bytes buildDcfAdobeExifTiff(bool includeColorimetricTags, uint16_t colorSpace, bool includeR03) {
+    Bytes t{'I', 'I', 42, 0, 8, 0, 0, 0};
+    auto put16 = [](Bytes& dst, uint16_t v) {
+        dst.push_back(static_cast<uint8_t>(v & 0xff));
+        dst.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+    };
+    auto put32 = [](Bytes& dst, uint32_t v) {
+        for (int i = 0; i < 4; ++i) dst.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xff));
+    };
+    auto putEntry = [&](Bytes& dst, uint16_t tag, uint16_t type, uint32_t count, uint32_t val) {
+        put16(dst, tag);
+        put16(dst, type);
+        put32(dst, count);
+        put32(dst, val);
+    };
+
+    const uint16_t n0 = static_cast<uint16_t>(2 + (includeColorimetricTags ? 2 : 0));
+    const uint32_t ifd0End = 8u + 2u + uint32_t(n0) * 12u + 4u;
+    Bytes extra0;
+    uint32_t wpOff = 0, primOff = 0;
+    if (includeColorimetricTags) {
+        wpOff = ifd0End;
+        for (uint32_t v : {313u, 1000u, 329u, 1000u}) put32(extra0, v);
+        primOff = ifd0End + static_cast<uint32_t>(extra0.size());
+        for (uint32_t v : {64u, 100u, 33u, 100u, 21u, 100u, 71u, 100u, 15u, 100u, 6u, 100u}) put32(extra0, v);
+    }
+    const uint32_t exifOff = ifd0End + static_cast<uint32_t>(extra0.size());
+
+    put16(t, n0);
+    putEntry(t, 0x0112, 3, 1, 1);
+    if (includeColorimetricTags) {
+        putEntry(t, 0x013e, 5, 2, wpOff);
+        putEntry(t, 0x013f, 5, 6, primOff);
+    }
+    putEntry(t, 0x8769, 4, 1, exifOff);
+    put32(t, 0);
+    t.insert(t.end(), extra0.begin(), extra0.end());
+
+    const uint16_t ne = static_cast<uint16_t>(1 + (includeR03 ? 1 : 0) + (includeColorimetricTags ? 1 : 0));
+    const uint32_t exifEnd = exifOff + 2u + uint32_t(ne) * 12u + 4u;
+    Bytes extraE;
+    uint32_t gammaOff = 0;
+    if (includeColorimetricTags) {
+        gammaOff = exifEnd;
+        put32(extraE, 22u);
+        put32(extraE, 10u);
+    }
+    const uint32_t interopOff = exifEnd + static_cast<uint32_t>(extraE.size());
+
+    put16(t, ne);
+    putEntry(t, 0xa001, 3, 1, colorSpace);
+    if (includeR03) putEntry(t, 0xa005, 4, 1, interopOff);
+    if (includeColorimetricTags) putEntry(t, 0xa500, 5, 1, gammaOff);
+    put32(t, 0);
+    t.insert(t.end(), extraE.begin(), extraE.end());
+
+    if (includeR03) {
+        put16(t, 1);
+        const uint32_t r03 = uint32_t('R') | (uint32_t('0') << 8) | (uint32_t('3') << 16);
+        putEntry(t, 0x0001, 2, 4, r03);
+        put32(t, 0);
+    }
+    return t;
+}
+
+Bytes spliceExifApp1(const Bytes& jpeg, const Bytes& tiffPayload) {
+    RAWLAB_REQUIRE(jpeg.size() >= 4 && jpeg[0] == 0xff && jpeg[1] == 0xd8, "valid JPEG SOI");
+    size_t bodyStart = 2;
+    if (jpeg.size() >= 6 && jpeg[2] == 0xff && jpeg[3] == 0xe0) {
+        const uint16_t app0Len = static_cast<uint16_t>((uint16_t(jpeg[4]) << 8) | jpeg[5]);
+        if (4u + app0Len <= jpeg.size()) bodyStart = 4u + app0Len;
+    }
+    const uint16_t segLen = static_cast<uint16_t>(2u + 6u + tiffPayload.size());
+    Bytes out{0xff, 0xd8, 0xff, 0xe1, static_cast<uint8_t>(segLen >> 8), static_cast<uint8_t>(segLen & 0xff),
+              'E', 'x', 'i', 'f', 0, 0};
+    out.insert(out.end(), tiffPayload.begin(), tiffPayload.end());
+    out.insert(out.end(), jpeg.begin() + static_cast<std::ptrdiff_t>(bodyStart), jpeg.end());
+    return out;
+}
+
+void testExifColorimetricAndDcfR03AdobeRgb(const std::filesystem::path& dir) {
+#if !defined(_WIN32)
+    std::vector<uint8_t> rgb(8u * 8u * 3u);
+    for (size_t i = 0; i < 64; ++i) {
+        rgb[i * 3 + 0] = 150;
+        rgb[i * 3 + 1] = 200;
+        rgb[i * 3 + 2] = 100;
+    }
+    const Bytes plainJpeg = encodeJpegBytes(8, 8, rgb, 100, JCS_RGB, 3);
+
+    // 1. CIPA DC-008 camera Adobe RGB JPEG (WhitePoint + PrimaryChromaticities + Gamma + R03, no ICC APP2)
+    const auto dcfFullPath = dir / "dcf-adobe-full.jpg";
+    writeFile(dcfFullPath, spliceExifApp1(plainJpeg, buildDcfAdobeExifTiff(true, 65535, true)));
+    {
+        sony2fuji::OwnedPixelBuffer buf;
+        const auto st = sony2fuji::loadDisplayImage(dcfFullPath.string().c_str(), buf);
+        const auto* px = static_cast<const uint8_t*>(buf.data);
+        checkPass(st == sony2fuji::RenderStatus::Ok && px != nullptr &&
+                      std::abs(int(px[0]) - 123) <= 3 &&
+                      std::abs(int(px[1]) - 201) <= 3 &&
+                      std::abs(int(px[2]) - 92) <= 3 &&
+                      px[3] == 255,
+                  "Camera Exif colorimetric + DCF R03 JPEG without APP2 ICC converts Adobe RGB to sRGB");
+    }
+
+    // 2. Embedded sRGB ICC APP2 takes precedence over Exif Adobe RGB tags
+    const Bytes srgbIcc = sony2fuji::iccProfileBytes(sony2fuji::ExportColorSpace::sRGB);
+    const Bytes iccJpeg = encodeJpegBytes(8, 8, rgb, 100, JCS_RGB, 3, &srgbIcc);
+    const auto iccWinsPath = dir / "dcf-adobe-overridden-by-srgb-icc.jpg";
+    writeFile(iccWinsPath, spliceExifApp1(iccJpeg, buildDcfAdobeExifTiff(true, 65535, true)));
+    {
+        sony2fuji::OwnedPixelBuffer buf;
+        const auto st = sony2fuji::loadDisplayImage(iccWinsPath.string().c_str(), buf);
+        const auto* px = static_cast<const uint8_t*>(buf.data);
+        checkPass(st == sony2fuji::RenderStatus::Ok && px != nullptr &&
+                      std::abs(int(px[0]) - 150) <= 3 &&
+                      std::abs(int(px[1]) - 200) <= 3 &&
+                      std::abs(int(px[2]) - 100) <= 3,
+                  "Embedded APP2 sRGB ICC profile overrides Exif Adobe RGB fallback tags");
+    }
+
+#if !defined(__APPLE__)
+    // 3. DCF R03-only Exif JPEG (ColorSpace=65535 + InteropIndex=R03 without WhitePoint/PrimaryChromaticities)
+    const auto r03OnlyPath = dir / "dcf-r03-only.jpg";
+    writeFile(r03OnlyPath, spliceExifApp1(plainJpeg, buildDcfAdobeExifTiff(false, 65535, true)));
+    {
+        sony2fuji::OwnedPixelBuffer buf;
+        const auto st = sony2fuji::loadDisplayImage(r03OnlyPath.string().c_str(), buf);
+        const auto* px = static_cast<const uint8_t*>(buf.data);
+        checkPass(st == sony2fuji::RenderStatus::Ok && px != nullptr &&
+                      std::abs(int(px[0]) - 123) <= 3 &&
+                      std::abs(int(px[1]) - 201) <= 3 &&
+                      std::abs(int(px[2]) - 92) <= 3,
+                  "Portable decoder honors DCF R03 Adobe RGB tag even without WhitePoint/PrimaryChromaticities");
+    }
+#endif
+#else
+    (void)dir;
+#endif
+}
+
 }
 
 int main() {
     TempDir dir("rawlab-display-portable");
     testOrientations(dir.path);
     testIccAndCicpColorConversion(dir.path);
+    testExifColorimetricAndDcfR03AdobeRgb(dir.path);
     testRejectionsAndSpecialContainers(dir.path);
     testPreviewDownscaleAndDecodeCount(dir.path);
     testLargeDesktopTiffLimits(dir.path);

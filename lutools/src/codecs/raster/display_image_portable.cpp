@@ -1,6 +1,7 @@
 #include "codecs/raster/display_image.h"
 #include "codecs/raster/display_image_portable_internal.h"
 #include "codecs/raster/file_detect.h"
+#include "codecs/raster/icc_profiles.h"
 #include "codecs/raster/raster_icc_color.h"
 #include "codecs/raster/tiff_ifd.h"
 #include "codecs/raster/tiff_raster_decoder.h"
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -130,6 +132,87 @@ RenderStatus loadDisplayPortableImpl(const char* path,
     return RenderStatus::Ok;
 }
 
+struct CmsProfileDeleter {
+    void operator()(cmsHPROFILE p) const noexcept {
+        if (p) cmsCloseProfile(p);
+    }
+};
+using UniqueCmsProfile = std::unique_ptr<void, CmsProfileDeleter>;
+
+std::vector<uint8_t> serializeCmsProfile(cmsHPROFILE rawProfile) {
+    UniqueCmsProfile profile(rawProfile);
+    if (!profile) return {};
+    cmsUInt32Number size = 0;
+    if (cmsSaveProfileToMem(profile.get(), nullptr, &size) == 0 || size == 0) return {};
+    std::vector<uint8_t> bytes(size);
+    if (cmsSaveProfileToMem(profile.get(), bytes.data(), &size) == 0) return {};
+    bytes.resize(size);
+    return bytes;
+}
+
+bool readExifRational(const tiff::Reader& reader, size_t offset, double& outValue) noexcept {
+    uint64_t num = 0, den = 0;
+    if (!reader.integer(offset, 4, num) || !reader.integer(offset + 4, 4, den) || den == 0) {
+        return false;
+    }
+    outValue = static_cast<double>(num) / static_cast<double>(den);
+    return std::isfinite(outValue);
+}
+
+bool validChromaticity(double x, double y) noexcept {
+    return std::isfinite(x) && std::isfinite(y) &&
+           x >= 0.001 && x <= 0.9 && y >= 0.001 && y <= 0.9 && (x + y) < 0.999;
+}
+
+std::vector<uint8_t> buildExifColorProfile(bool hasWp, const std::array<double, 2>& wp,
+                                           bool hasPrim, const std::array<double, 6>& prim,
+                                           bool hasGamma, double gamma,
+                                           bool hasColorSpace, uint32_t colorSpace,
+                                           bool hasInteropR03) {
+    if (hasWp && hasPrim && hasGamma) {
+        const auto near = [](double a, double b, double tol) { return std::abs(a - b) <= tol; };
+        const bool isAdobeRgb =
+            near(wp[0], 0.313, 0.005) && near(wp[1], 0.329, 0.005) &&
+            near(prim[0], 0.64, 0.005) && near(prim[1], 0.33, 0.005) &&
+            near(prim[2], 0.21, 0.005) && near(prim[3], 0.71, 0.005) &&
+            near(prim[4], 0.15, 0.005) && near(prim[5], 0.06, 0.005) &&
+            near(gamma, 2.2, 0.05);
+        if (isAdobeRgb) {
+            return sony2fuji::iccProfileBytes(sony2fuji::ExportColorSpace::AdobeRGB);
+        }
+        if (validChromaticity(wp[0], wp[1]) &&
+            validChromaticity(prim[0], prim[1]) &&
+            validChromaticity(prim[2], prim[3]) &&
+            validChromaticity(prim[4], prim[5]) &&
+            gamma >= 0.5 && gamma <= 4.0) {
+            const double twiceArea = std::abs(
+                (prim[2] - prim[0]) * (prim[5] - prim[1]) -
+                (prim[3] - prim[1]) * (prim[4] - prim[0]));
+            if (twiceArea > 1e-3) {
+                const cmsCIExyY white{wp[0], wp[1], 1.0};
+                const cmsCIExyYTRIPLE rgb{
+                    {prim[0], prim[1], 1.0},
+                    {prim[2], prim[3], 1.0},
+                    {prim[4], prim[5], 1.0},
+                };
+                cmsToneCurve* trc = cmsBuildGamma(nullptr, gamma);
+                if (trc) {
+                    cmsToneCurve* curves[3] = {trc, trc, trc};
+                    cmsHPROFILE profile = cmsCreateRGBProfile(&white, &rgb, curves);
+                    cmsFreeToneCurve(trc);
+                    return serializeCmsProfile(profile);
+                }
+            }
+        }
+    }
+    if ((!hasColorSpace || colorSpace == 65535u || colorSpace == 2u) &&
+        (!hasColorSpace || colorSpace != 1u) &&
+        (hasInteropR03 || colorSpace == 2u)) {
+        return sony2fuji::iccProfileBytes(sony2fuji::ExportColorSpace::AdobeRGB);
+    }
+    return {};
+}
+
 }
 
 void incrementDisplayImageDecodeCount() noexcept {
@@ -197,42 +280,143 @@ bool hasGainMapXmpMarker(const uint8_t* data, size_t size) noexcept {
     return false;
 }
 
-RenderStatus parseExifOrientation(const uint8_t* data, size_t size,
-                                  uint32_t& outOrientation, bool& outSpecified) noexcept {
+RenderStatus parseExifMetadata(const uint8_t* data, size_t size,
+                               uint32_t& outOrientation, bool& outOrientationSpecified,
+                               std::vector<uint8_t>& outFallbackIcc) noexcept {
     outOrientation = 1;
-    outSpecified = false;
+    outOrientationSpecified = false;
+    outFallbackIcc.clear();
     tiff::Reader reader(data, size);
     uint32_t ifdOffset = 0;
     tiff::Directory dir{};
     if (!reader.header(ifdOffset) || !reader.directory(ifdOffset, dir)) {
         return RenderStatus::Unsupported;
     }
-    bool foundOrientation = false;
+
     bool invalidOrientation = false;
+    bool hasWp = false, hasPrim = false, hasExifIfd = false;
+    std::array<double, 2> wp{};
+    std::array<double, 6> prim{};
+    uint64_t exifIfdOffset = 0;
+
     if (!reader.entries(dir, [&](const tiff::Entry& entry) {
-        if (entry.tag != 274) return true;
-        foundOrientation = true;
-        if (entry.count != 1 || (entry.type != 3 && entry.type != 4)) {
-            invalidOrientation = true;
-            return false;
+        if (entry.tag == 274) {
+            if (entry.count != 1 || (entry.type != 3 && entry.type != 4)) {
+                invalidOrientation = true;
+                return false;
+            }
+            tiff::Payload payload{};
+            uint64_t value = 0;
+            if (!reader.payload(entry, payload) ||
+                !reader.integer(payload.offset, payload.width, value) ||
+                value > 8) {
+                invalidOrientation = true;
+                return false;
+            }
+            if (value != 0 && !outOrientationSpecified) {
+                outOrientation = static_cast<uint32_t>(value);
+                outOrientationSpecified = true;
+            }
+        } else if (entry.tag == 318 && entry.type == tiff::FieldType::kRational && entry.count == 2) {
+            tiff::Payload payload{};
+            if (reader.payload(entry, payload) &&
+                readExifRational(reader, payload.offset, wp[0]) &&
+                readExifRational(reader, payload.offset + 8, wp[1])) {
+                hasWp = true;
+            }
+        } else if (entry.tag == 319 && entry.type == tiff::FieldType::kRational && entry.count == 6) {
+            tiff::Payload payload{};
+            if (reader.payload(entry, payload)) {
+                bool allOk = true;
+                for (size_t i = 0; i < 6; ++i) {
+                    allOk = allOk && readExifRational(reader, payload.offset + i * 8, prim[i]);
+                }
+                hasPrim = allOk;
+            }
+        } else if (entry.tag == 34665 && entry.count == 1 &&
+                   (entry.type == tiff::FieldType::kLong || entry.type == tiff::FieldType::kIfd)) {
+            tiff::Payload payload{};
+            if (reader.payload(entry, payload) &&
+                reader.integer(payload.offset, payload.width, exifIfdOffset)) {
+                hasExifIfd = true;
+            }
         }
-        tiff::Payload payload{};
-        uint64_t value = 0;
-        if (!reader.payload(entry, payload) ||
-            !reader.integer(payload.offset, payload.width, value) ||
-            value > 8) {
-            invalidOrientation = true;
-            return false;
-        }
-        if (value != 0) {
-            outOrientation = static_cast<uint32_t>(value);
-            outSpecified = true;
-        }
-        return false;
+        return true;
     })) {
-        if (invalidOrientation || !foundOrientation) return RenderStatus::Unsupported;
+        if (invalidOrientation) return RenderStatus::Unsupported;
+        return RenderStatus::Unsupported;
+    }
+
+    bool hasColorSpace = false, hasGamma = false, hasInteropR03 = false;
+    uint32_t colorSpace = 0;
+    double gamma = 0.0;
+    if (hasExifIfd) {
+        tiff::Traversal traversal(8, 4);
+        tiff::Directory exifDir{};
+        if (traversal.open(reader, ifdOffset, 0, dir) &&
+            traversal.open(reader, exifIfdOffset, 1, exifDir)) {
+            bool hasInteropIfd = false;
+            uint64_t interopOffset = 0;
+            reader.entries(exifDir, [&](const tiff::Entry& entry) {
+                if (entry.tag == 40961 && entry.count == 1 &&
+                    (entry.type == tiff::FieldType::kShort || entry.type == tiff::FieldType::kLong)) {
+                    tiff::Payload payload{};
+                    uint64_t v = 0;
+                    if (reader.payload(entry, payload) && reader.integer(payload.offset, payload.width, v)) {
+                        colorSpace = static_cast<uint32_t>(v);
+                        hasColorSpace = true;
+                    }
+                } else if (entry.tag == 42240 && entry.type == tiff::FieldType::kRational && entry.count == 1) {
+                    tiff::Payload payload{};
+                    if (reader.payload(entry, payload) && readExifRational(reader, payload.offset, gamma)) {
+                        hasGamma = true;
+                    }
+                } else if (entry.tag == 40965 && entry.count == 1 &&
+                           (entry.type == tiff::FieldType::kLong || entry.type == tiff::FieldType::kIfd)) {
+                    tiff::Payload payload{};
+                    if (reader.payload(entry, payload) &&
+                        reader.integer(payload.offset, payload.width, interopOffset)) {
+                        hasInteropIfd = true;
+                    }
+                }
+                return true;
+            });
+            tiff::Directory interopDir{};
+            if (hasInteropIfd && traversal.open(reader, interopOffset, 2, interopDir)) {
+                reader.entries(interopDir, [&](const tiff::Entry& entry) {
+                    if (entry.tag == 1 && entry.count >= 3 && entry.count <= 8 &&
+                        (entry.type == tiff::FieldType::kAscii || entry.type == tiff::FieldType::kUndefined)) {
+                        tiff::Payload payload{};
+                        char tagBytes[8]{};
+                        if (reader.payload(entry, payload) && payload.size <= sizeof(tagBytes) &&
+                            reader.read(payload.offset, tagBytes, payload.size)) {
+                            if (tagBytes[0] == 'R' && tagBytes[1] == '0' && tagBytes[2] == '3' &&
+                                (payload.size == 3 || tagBytes[3] == '\0')) {
+                                hasInteropR03 = true;
+                            }
+                        }
+                    }
+                    return true;
+                });
+            }
+        }
+    }
+
+    try {
+        outFallbackIcc = buildExifColorProfile(
+            hasWp, wp, hasPrim, prim, hasGamma, gamma, hasColorSpace, colorSpace, hasInteropR03);
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        outFallbackIcc.clear();
     }
     return RenderStatus::Ok;
+}
+
+RenderStatus parseExifOrientation(const uint8_t* data, size_t size,
+                                  uint32_t& outOrientation, bool& outSpecified) noexcept {
+    std::vector<uint8_t> ignoredIcc;
+    return parseExifMetadata(data, size, outOrientation, outSpecified, ignoredIcc);
 }
 
 RenderStatus validateIccProfileStatus(const uint8_t* iccData, size_t iccSize) noexcept {
@@ -303,15 +487,7 @@ std::vector<uint8_t> buildCicpIccProfile(CicpColorSpace space) {
             cmsFreeToneCurve(trc);
         }
     }
-    if (!profile) return {};
-    cmsUInt32Number size = 0;
-    bool ok = cmsSaveProfileToMem(profile, nullptr, &size) != 0 && size > 0;
-    std::vector<uint8_t> bytes(ok ? size : 0);
-    if (ok) ok = cmsSaveProfileToMem(profile, bytes.data(), &size) != 0;
-    cmsCloseProfile(profile);
-    if (!ok) return {};
-    bytes.resize(size);
-    return bytes;
+    return serializeCmsProfile(profile);
 }
 
 RenderStatus allocatePixelBuffer(uint32_t width, uint32_t height, PixelBufferFormat format,
@@ -394,7 +570,8 @@ RenderStatus downsampleRgba8(const OwnedPixelBuffer& src, uint32_t dstWidth, uin
 RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previewEdge,
                                 PortableDecodeResult& out) {
     try {
-        const auto info = rawlab::inspectTiff(path, kMaxDisplayPixels, kMaxDisplayPixels);
+        constexpr uint64_t kMaxTiff16Budget = kMobileRasterHost ? rawlab::kMaxTiff16Pixels : kMaxDisplayPixels;
+        const auto info = rawlab::inspectTiff(path, kMaxDisplayPixels, kMaxTiff16Budget);
         if (!info.iccProfile.empty()) {
             const auto st = validateIccProfileStatus(info.iccProfile.data(), info.iccProfile.size());
             if (st != RenderStatus::Ok) return st;
@@ -411,7 +588,7 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
             incrementDisplayImageDecodeCount();
             rawlab::decodeTiffThumbnail8(path, info, static_cast<int>(dstW), static_cast<int>(dstH),
                                          static_cast<uint8_t*>(buf.data), buf.strideBytes,
-                                         kMaxDisplayPixels, kMaxDisplayPixels);
+                                         kMaxDisplayPixels, kMaxTiff16Budget);
             if (!info.iccProfile.empty()) {
                 const auto iccSt = convertRgba8ToSrgbStatus(
                     static_cast<uint8_t*>(buf.data), dstW, dstH, buf.strideBytes,
@@ -426,7 +603,7 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
 
         if (info.bitDepth == 16) {
             incrementDisplayImageDecodeCount();
-            auto pixels = rawlab::decodeTiff16(path, info, kMaxDisplayPixels, kMaxDisplayPixels);
+            auto pixels = rawlab::decodeTiff16(path, info, kMaxDisplayPixels, kMaxTiff16Budget);
             const size_t pixelCount = static_cast<size_t>(orientedW) * orientedH;
             if (!info.iccProfile.empty()) {
                 const auto iccSt = convertRgba16ToSrgbStatus(
@@ -450,7 +627,7 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
         if (st != RenderStatus::Ok) return st;
         incrementDisplayImageDecodeCount();
         rawlab::decodeTiff8(path, info, static_cast<uint8_t*>(buf.data), buf.strideBytes,
-                            kMaxDisplayPixels, kMaxDisplayPixels);
+                            kMaxDisplayPixels, kMaxTiff16Budget);
         if (!info.iccProfile.empty()) {
             const auto iccSt = convertRgba8ToSrgbStatus(
                 static_cast<uint8_t*>(buf.data), orientedW, orientedH, buf.strideBytes,

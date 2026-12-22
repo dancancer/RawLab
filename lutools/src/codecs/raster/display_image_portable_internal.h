@@ -43,6 +43,8 @@ bool containsInsensitive(const uint8_t* data, size_t size, const char* needle) n
 bool hasGainMapXmpMarker(const uint8_t* data, size_t size) noexcept;
 
 RenderStatus parseExifOrientation(const uint8_t* data, size_t size, uint32_t& outOrientation, bool& outSpecified) noexcept;
+RenderStatus parseExifMetadata(const uint8_t* data, size_t size, uint32_t& outOrientation,
+                               bool& outOrientationSpecified, std::vector<uint8_t>& outFallbackIcc) noexcept;
 RenderStatus validateIccProfileStatus(const uint8_t* iccData, size_t iccSize) noexcept;
 RenderStatus convertRgba8ToSrgbStatus(uint8_t* pixels, uint32_t width, uint32_t height,
                                       size_t strideBytes, const uint8_t* iccData, size_t iccSize) noexcept;
