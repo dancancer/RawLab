@@ -27,5 +27,6 @@ qt_add_qml_module(rawlab
     URI RawLabLinux
     QML_FILES Qml/Main.qml
 )
+target_include_directories(rawlab PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
 target_link_libraries(rawlab PRIVATE Qt6::Gui Qt6::Quick rawlab_sony2fuji)
