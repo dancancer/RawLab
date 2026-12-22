@@ -22,6 +22,12 @@ static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Resident) == SONY2FU
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::PartialResident) == SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT);
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Banded) == SONY2FUJI_GPU_TIER_BANDED);
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Unsupported) == SONY2FUJI_GPU_TIER_CPU);
+static_assert(sizeof(sony2fuji_capture_sharpening_report_v1) == 72u);
+static_assert(static_cast<int>(sony2fuji::CaptureSharpeningAutoSource::None) == SONY2FUJI_CAPTURE_SHARPENING_AUTO_NONE);
+static_assert(static_cast<int>(sony2fuji::CaptureSharpeningAutoSource::ExifDiffractionAndImage) == SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_AND_IMAGE);
+static_assert(static_cast<int>(sony2fuji::CaptureSharpeningAutoSource::ExifDiffractionOnly) == SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_ONLY);
+static_assert(static_cast<int>(sony2fuji::CaptureSharpeningAutoSource::ImageOnly) == SONY2FUJI_CAPTURE_SHARPENING_AUTO_IMAGE_ONLY);
+static_assert(static_cast<int>(sony2fuji::CaptureSharpeningAutoSource::FallbackBaseline) == SONY2FUJI_CAPTURE_SHARPENING_AUTO_FALLBACK);
 
 int32_t sony2fuji_hdr_camera_ai_available(void) {
     return sony2fuji::Pipeline::hdrCameraAiAvailable() ? 1 : 0;
@@ -489,4 +495,69 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
 
 uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind) {
     return sony2fuji::CpuExecutor::recommendedConcurrency(stage_kind);
+}
+
+sony2fuji_status sony2fuji_session_get_capture_sharpening_report(
+    const sony2fuji_session* handle,
+    sony2fuji_capture_sharpening_report_v1* out_report
+) {
+    if (!out_report ||
+        out_report->version != SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION ||
+        out_report->struct_size < sizeof(*out_report)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    const uint32_t size = out_report->struct_size;
+    std::memset(out_report, 0, size);
+    out_report->version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    out_report->struct_size = size;
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    sony2fuji::RAWCaptureSharpeningReport report{};
+    const auto status = lease.constRaw()->pipeline.getCaptureSharpeningReport(report);
+    if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
+    out_report->requested = report.requested ? 1u : 0u;
+    out_report->eligible = report.eligible ? 1u : 0u;
+    out_report->applied = report.applied ? 1u : 0u;
+    out_report->auto_source = static_cast<sony2fuji_capture_sharpening_auto_source>(report.autoSource);
+    out_report->noise_tiles = static_cast<int32_t>(report.noiseTiles);
+    out_report->iterations = static_cast<int32_t>(report.iterations);
+    out_report->clipped_pixels = static_cast<uint64_t>(report.clippedPixels);
+    out_report->applied_sigma = report.appliedSigma;
+    out_report->estimated_auto_sigma = report.estimatedAutoSigma;
+    out_report->diffraction_sigma = report.diffractionSigma;
+    out_report->image_sigma = report.imageSigma;
+    out_report->pixel_pitch_um = report.pixelPitchUm;
+    out_report->aperture = report.aperture;
+    out_report->corner_boost = report.cornerBoost;
+    out_report->mean_mask = static_cast<float>(report.meanMask);
+    return SONY2FUJI_STATUS_OK;
+}
+
+sony2fuji_status sony2fuji_session_render_capture_sharpening_mask_preview(
+    sony2fuji_session* handle,
+    const char* input_path,
+    float norm_x0,
+    float norm_y0,
+    float norm_x1,
+    float norm_y1,
+    uint32_t max_output_long_edge,
+    sony2fuji_buffer* out_rgba8
+) {
+    if (out_rgba8) *out_rgba8 = sony2fuji_buffer{};
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease) || !input_path || !*input_path || !out_rgba8) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        sony2fuji::OwnedPixelBuffer owned;
+        const auto status = lease.raw()->pipeline.renderCaptureSharpeningMaskPreview(
+            input_path, norm_x0, norm_y0, norm_x1, norm_y1, max_output_long_edge, owned);
+        if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
+        *out_rgba8 = toFfiBuffer(owned);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
 }

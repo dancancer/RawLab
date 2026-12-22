@@ -601,6 +601,18 @@ const std::string& RAWProcessor::getLastError() const { return pImpl_->getLastEr
 ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output) {
     return pImpl_->readBayerSource(options, output);
 }
+ErrorCode RAWProcessor::renderCaptureSharpeningMaskPreview(
+    const RAWProcessOptions& options,
+    int orientedRoiX0,
+    int orientedRoiY0,
+    int orientedRoiX1,
+    int orientedRoiY1,
+    std::vector<uint8_t>& outOrientedRgba8,
+    int& outWidth,
+    int& outHeight) {
+    return pImpl_->renderCaptureSharpeningMaskPreview(
+        options, orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1, outOrientedRgba8, outWidth, outHeight);
+}
 bool RAWProcessor::getBayerMetadata(RAWBayerSource& output) const { return pImpl_->getBayerMetadata(output); }
 ErrorCode RAWProcessor::readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
     return pImpl_->readCfaSource(options, output);

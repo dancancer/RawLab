@@ -56,7 +56,11 @@ private enum RFB1Tag: UInt16 {
     case inputProfileCameraModel = 0x0012
     case inputProfileDngIndex = 0x0013
     case inputProfileFlags = 0x0014
-
+    case captureSharpeningFlags = 0x0015
+    case captureSharpeningRadius = 0x0016
+    case captureSharpeningThreshold = 0x0017
+    case captureSharpeningIterations = 0x0018
+    case captureSharpeningCornerBoost = 0x0019
     case lookPath = 0x0100
     case lookStrength = 0x0101
     case masterRecipeActive = 0x0102
@@ -65,7 +69,6 @@ private enum RFB1Tag: UInt16 {
     case masterRecipeTempKelvin = 0x0105
     case masterRecipeTint = 0x0106
     case masterRecipeWbPolicy = 0x0107
-
     case exposureEv = 0x0200
     case exposureMode = 0x0201
     case brightness = 0x0202
@@ -82,7 +85,6 @@ private enum RFB1Tag: UInt16 {
     case toneBlackPoint = 0x020D
     case toneWhitePoint = 0x020E
     case colorVibrance = 0x020F
-
     case wbMode = 0x0300
     case wbTempKelvin = 0x0301
     case wbTint = 0x0302
@@ -93,9 +95,7 @@ private enum RFB1Tag: UInt16 {
     case gradingGlobal = 0x0307
     case gradingBlending = 0x0308
     case gradingBalance = 0x0309
-
     case hslAll = 0x0328
-
     case calShadowTint = 0x0330
     case calRedHue = 0x0331
     case calRedSat = 0x0332
@@ -103,12 +103,10 @@ private enum RFB1Tag: UInt16 {
     case calGreenSat = 0x0334
     case calBlueHue = 0x0335
     case calBlueSat = 0x0336
-
     case pointColor = 0x0338
     case selectiveColor = 0x0339
     case bwEnabled = 0x033A
     case bwMixer = 0x033B
-
     case vignetteAmount = 0x0400
     case vignetteMidpoint = 0x0401
     case vignetteRoundness = 0x0402
@@ -119,11 +117,9 @@ private enum RFB1Tag: UInt16 {
     case grainRoughness = 0x0407
     case grainToneCurve = 0x0408
     case grainFormatPreset = 0x0409
-
     case atmosphereClarity = 0x040A
     case atmosphereDehaze = 0x040B
     case atmosphereTexture = 0x040C
-
     case halationAmount = 0x0410
     case halationThreshold = 0x0411
     case halationRadius = 0x0412
@@ -131,7 +127,6 @@ private enum RFB1Tag: UInt16 {
     case bloomAmount = 0x0414
     case bloomThreshold = 0x0415
     case bloomRadius = 0x0416
-
     case sharpening = 0x0500
     case sharpenV2Luminance = 0x0501
     case sharpenV2Radius = 0x0502
@@ -142,7 +137,6 @@ private enum RFB1Tag: UInt16 {
     case waveletDenoise = 0x0507
     case aiDenoiseBlend = 0x0508
     case aiDenoiseMode = 0x0509
-
     case cropX = 0x0600
     case cropY = 0x0601
     case cropWidth = 0x0602
@@ -196,7 +190,11 @@ private enum RFB1Tag: UInt16 {
     case hdrCamDevUseAi = 0x080D
     case hdrCamDevProcessingVersion = 0x080E
     case hdrCamDevRawDetail = 0x080F
-
+    case hdrCamDevCaptureSharpeningFlags = 0x0810
+    case hdrCamDevCaptureSharpeningRadius = 0x0811
+    case hdrCamDevCaptureSharpeningThreshold = 0x0812
+    case hdrCamDevCaptureSharpeningIterations = 0x0813
+    case hdrCamDevCaptureSharpeningCornerBoost = 0x0814
     case localMasks = 0x0A00
     case spotHeal = 0x0A01
 }

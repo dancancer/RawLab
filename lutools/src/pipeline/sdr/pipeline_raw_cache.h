@@ -54,6 +54,8 @@ struct PipelineRawCache {
     RawCfaKind rawCfaKind = RawCfaKind::Unknown;
     bool rawCaptureSharpeningSupported = false;
     bool rawDualDemosaicSupported = false;
+    RAWCaptureSharpeningReport lastCaptureSharpeningReport{};
+    bool hasCaptureSharpeningReport = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
     float rawFocal35mm = 0.0f;
@@ -105,6 +107,8 @@ struct PipelineRawCache {
         rawCfaKind = RawCfaKind::Unknown;
         rawCaptureSharpeningSupported = false;
         rawDualDemosaicSupported = false;
+        lastCaptureSharpeningReport = {};
+        hasCaptureSharpeningReport = false;
     }
 };
 

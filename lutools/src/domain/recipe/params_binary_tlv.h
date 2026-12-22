@@ -63,6 +63,11 @@ enum class Tag : uint16_t {
     InputProfileCameraModel = 0x0012,
     InputProfileDngIndex = 0x0013,
     InputProfileFlags = 0x0014,
+    CaptureSharpeningFlags = 0x0015,
+    CaptureSharpeningRadius = 0x0016,
+    CaptureSharpeningThreshold = 0x0017,
+    CaptureSharpeningIterations = 0x0018,
+    CaptureSharpeningCornerBoost = 0x0019,
 
     LookPath = 0x0100,
     LookStrength = 0x0101,
@@ -229,6 +234,11 @@ enum class Tag : uint16_t {
     HdrCamDevUseAi = 0x080D,
     HdrCamDevProcessingVersion = 0x080E,
     HdrCamDevRawDetail = 0x080F,
+    HdrCamDevCaptureSharpeningFlags = 0x0810,
+    HdrCamDevCaptureSharpeningRadius = 0x0811,
+    HdrCamDevCaptureSharpeningThreshold = 0x0812,
+    HdrCamDevCaptureSharpeningIterations = 0x0813,
+    HdrCamDevCaptureSharpeningCornerBoost = 0x0814,
 
 
     LocalMasks = 0x0A00,

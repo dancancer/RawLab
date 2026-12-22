@@ -1,4 +1,5 @@
 #include "pipeline/hdr/hdr_pipeline.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "sony2fuji/pixel_limits.h"
 
 #include "domain/hdr/hdr_look.h"
@@ -610,8 +611,10 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         fail(kHdrReasonCameraAi, kHdrFieldCameraDevelopment, "FBDD and HDR AI cannot be combined");
     }
     const bool v4FrontEnd = spec.processingVersion == ProcessingVersion::FrontEndV4;
+    const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(spec.rawDetail, spec.captureSharpening);
     raw.bayerDemosaic = v4FrontEnd ? BayerDemosaicMethod::DualAAHDVNG : BayerDemosaicMethod::Legacy;
-    raw.captureSharpening = v4FrontEnd && spec.rawDetail && !spec.useAi;
+    raw.captureSharpening = v4FrontEnd && effCs.enabled && !spec.useAi;
+    raw.captureSharpeningConfig = effCs;
     raw.halfSize = useHalfSizePreview && raw.rawNoiseReduction == 0 && !spec.useAi;
 
     const auto filePath = std::filesystem::u8path(file);
@@ -851,6 +854,7 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
     const std::string profilePath = devSpec.hasCameraProfile && devSpec.cameraProfilePath ? devSpec.cameraProfilePath : "";
     const std::string profileSha = devSpec.hasCameraProfile && devSpec.cameraProfileSha256 ? devSpec.cameraProfileSha256 : "";
 
+    const CaptureSharpeningConfig effDevCs = resolveEffectiveCaptureSharpening(devSpec.rawDetail, devSpec.captureSharpening);
     auto& entry = cache.cameraRaw;
     const bool cacheMatches = !entry.hdr.pixels.empty() &&
         entry.file == file &&
@@ -859,7 +863,8 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         entry.hasDevelopment == devSpec.hasDevelopment &&
         entry.processingVersion == devSpec.processingVersion &&
         entry.legacySonyCrop == devSpec.legacySonyCrop &&
-        entry.rawDetail == devSpec.rawDetail &&
+        entry.rawDetail == effDevCs.enabled &&
+        entry.captureSharpening == effDevCs &&
         entry.whiteBalance == devSpec.whiteBalance &&
         entry.exposureReference == devSpec.exposureReference &&
         entry.temperature == devSpec.temperature &&
@@ -903,7 +908,8 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         entry.hasDevelopment = devSpec.hasDevelopment;
         entry.processingVersion = devSpec.processingVersion;
         entry.legacySonyCrop = devSpec.legacySonyCrop;
-        entry.rawDetail = devSpec.rawDetail;
+        entry.rawDetail = effDevCs.enabled;
+        entry.captureSharpening = effDevCs;
         entry.whiteBalance = devSpec.whiteBalance;
         entry.exposureReference = devSpec.exposureReference;
         entry.temperature = devSpec.temperature;

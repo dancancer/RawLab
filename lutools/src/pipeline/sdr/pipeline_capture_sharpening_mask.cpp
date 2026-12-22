@@ -1,0 +1,237 @@
+#include "pipeline/sdr/pipeline.h"
+
+#include "codecs/raster/file_detect.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_raw_cache.h"
+#include "pipeline/sdr/pipeline_state.h"
+#include "platform/sdr_memory_admission.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace sony2fuji {
+namespace {
+
+struct MaskPreviewContext {
+    ProcessingVersion pv = ProcessingVersion::Legacy;
+    X3fMode x3fMode = X3fMode::Legacy;
+    CaptureSharpeningConfig csConfig{};
+    GeometryOptions geometry{};
+    int32_t rawNoiseReduction = 0;
+    RenderWhiteBalanceMode wbMode = RenderWhiteBalanceMode::Camera;
+    float temperature = 6500.0f;
+    float tint = 0.0f;
+    bool supported = true;
+};
+
+RenderStatus mapMaskPreviewError(ErrorCode code) noexcept {
+    return code == ErrorCode::Unsupported ? RenderStatus::Unsupported : mapErrorCode(code);
+}
+
+MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bool aiEnabled) {
+    MaskPreviewContext ctx;
+    if (state.hasCommittedEditState && state.committedEditState.isHdr) {
+        const auto& hdr = state.committedEditState.hdr;
+        if (hdr.inputType == "hdr_raster") {
+            ctx.supported = false;
+            return ctx;
+        }
+        ctx.pv = (hdr.hasCameraDevelopment && hdr.cameraDevelopment.hasProcessingVersion)
+            ? hdr.cameraDevelopment.processingVersion
+            : state.processingVersion;
+        ctx.csConfig = hdr.hasCameraDevelopment
+            ? resolveEffectiveCaptureSharpening(hdr.cameraDevelopment.rawDetail, hdr.cameraDevelopment.captureSharpening)
+            : CaptureSharpeningConfig{};
+        ctx.geometry = state.committedEditState.geometry;
+        ctx.rawNoiseReduction = hdr.hasCameraDevelopment ? static_cast<int32_t>(hdr.cameraDevelopment.fbddLevel) : 0;
+        if (hdr.hasCameraDevelopment && hdr.cameraDevelopment.whiteBalance == CameraDevelopmentWbMode::Temperature) {
+            ctx.wbMode = RenderWhiteBalanceMode::Temperature;
+            ctx.temperature = hdr.cameraDevelopment.temperature;
+            ctx.tint = hdr.cameraDevelopment.tint;
+        }
+        return ctx;
+    }
+    if (state.hasCommittedEditState && state.committedEditState.rasterInput) {
+        ctx.supported = false;
+        return ctx;
+    }
+    ctx.pv = state.processingVersion;
+    ctx.x3fMode = state.x3fMode;
+    ctx.csConfig = resolveEffectiveCaptureSharpening(state.rawDetail, state.captureSharpening);
+    ctx.geometry = state.geometry;
+    ctx.rawNoiseReduction = aiEnabled ? 0 : state.rawNoiseReduction;
+    if (state.hasCommittedEditState) {
+        ctx.wbMode = state.committedEditState.whiteBalanceMode;
+        ctx.temperature = state.committedEditState.temperatureKelvin;
+        ctx.tint = state.committedEditState.tint;
+    }
+    return ctx;
+}
+
+RenderStatus packMaskPreviewOutput(
+    const std::vector<uint8_t>& orientedRgba,
+    int orientedW,
+    int orientedH,
+    const RoiSubRect& orientedSubRect,
+    int nativeW,
+    int nativeH,
+    const GeometryOptions& geometry,
+    const OutputRoiPlan& plan,
+    OwnedPixelBuffer& outRgba8
+) {
+    const uint32_t outW = static_cast<uint32_t>(plan.outputWidth);
+    const uint32_t outH = static_cast<uint32_t>(plan.outputHeight);
+    OwnedPixelBuffer owned;
+    owned.width = outW;
+    owned.height = outH;
+    owned.strideBytes = outW * 4u;
+    owned.format = PixelBufferFormat::RGBA8;
+    owned.sizeBytes = static_cast<size_t>(outH) * static_cast<size_t>(owned.strideBytes);
+    owned.data = std::malloc(owned.sizeBytes);
+    if (!owned.data) return RenderStatus::OutOfMemory;
+
+    const bool directCopy = !geometry.active() &&
+        orientedW == plan.outputWidth && orientedH == plan.outputHeight &&
+        orientedSubRect.x0 == plan.ox0 && orientedSubRect.y0 == plan.oy0;
+    if (directCopy) {
+        std::memcpy(owned.data, orientedRgba.data(), owned.sizeBytes);
+    } else {
+        ImageData srcImg(orientedW, orientedH);
+        const size_t srcPixels = static_cast<size_t>(orientedW) * static_cast<size_t>(orientedH);
+        for (size_t i = 0; i < srcPixels; ++i) {
+            srcImg.pixels[i] = RGB(
+                static_cast<float>(orientedRgba[i * 4u + 0u]) / 255.0f,
+                static_cast<float>(orientedRgba[i * 4u + 1u]) / 255.0f,
+                static_cast<float>(orientedRgba[i * 4u + 2u]) / 255.0f);
+        }
+        const ImageData warped = applyGeometryROI(srcImg, orientedSubRect, nativeW, nativeH, geometry, plan);
+        if (warped.width != plan.outputWidth || warped.height != plan.outputHeight) {
+            return RenderStatus::ProcessingError;
+        }
+        auto* dst = static_cast<uint8_t*>(owned.data);
+        const size_t dstPixels = static_cast<size_t>(outW) * static_cast<size_t>(outH);
+        for (size_t i = 0; i < dstPixels; ++i) {
+            const RGB& p = warped.pixels[i];
+            dst[i * 4u + 0u] = static_cast<uint8_t>(std::clamp(std::lround(p.r * 255.0f), 0L, 255L));
+            dst[i * 4u + 1u] = static_cast<uint8_t>(std::clamp(std::lround(p.g * 255.0f), 0L, 255L));
+            dst[i * 4u + 2u] = static_cast<uint8_t>(std::clamp(std::lround(p.b * 255.0f), 0L, 255L));
+            dst[i * 4u + 3u] = 255u;
+        }
+    }
+    outRgba8 = std::move(owned);
+    return RenderStatus::Ok;
+}
+
+} // namespace
+
+RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
+    const char* inputPath,
+    float normX0,
+    float normY0,
+    float normX1,
+    float normY1,
+    uint32_t maxOutputLongEdge,
+    OwnedPixelBuffer& outRgba8) {
+    outRgba8 = {};
+    if (!inputPath || !*inputPath) return RenderStatus::InvalidArgument;
+    if (!std::isfinite(normX0) || !std::isfinite(normY0) ||
+        !std::isfinite(normX1) || !std::isfinite(normY1) ||
+        normX0 < 0.0f || normY0 < 0.0f || normX1 > 1.0f || normY1 > 1.0f ||
+        normX0 >= normX1 || normY0 >= normY1 || maxOutputLongEdge > 16384u) {
+        return RenderStatus::InvalidArgument;
+    }
+
+    MaskPreviewContext ctx;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        ctx = snapshotMaskPreviewContext(*state_, aiEnabled());
+    }
+    if (!ctx.supported || !usesCaptureSharpening(ctx.pv) || isNormalX3f(inputPath, ctx.x3fMode)) {
+        return RenderStatus::Unsupported;
+    }
+
+    const FileDetection detected = detectFileKind(inputPath);
+    if (detected.status == SONY2FUJI_STATUS_IO_ERROR) return RenderStatus::IoError;
+    if (detected.kind == SONY2FUJI_FILE_KIND_RASTER) return RenderStatus::Unsupported;
+
+    try {
+        ProcessingCancellationScope cancelScope(fieldCaches_ ? fieldCaches_->cancellation : ProcessingCancellation{});
+        checkProcessingCancellation();
+
+        const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(ctx.pv);
+        std::string baseSourceKey;
+        if (!buildRawSourceIdentityKey(inputPath, legacySonyCrop, baseSourceKey)) return RenderStatus::IoError;
+
+        std::unique_ptr<RAWProcessor> localProcessor;
+        RAWProcessor* processor = nullptr;
+        if (!aiEnabled() && rawCache_ && rawCache_->rawProcessor && rawCache_->processorKey == baseSourceKey) {
+            processor = rawCache_->rawProcessor.get();
+        } else {
+            localProcessor = std::make_unique<RAWProcessor>(legacySonyCrop);
+            const ErrorCode loaded = localProcessor->loadFile(inputPath, ctx.x3fMode);
+            if (loaded != ErrorCode::Success) {
+                return loaded == ErrorCode::InvalidFormat ? RenderStatus::Unsupported : mapMaskPreviewError(loaded);
+            }
+            processor = localProcessor.get();
+        }
+        if (!processor->supportsCaptureSharpeningSource()) return RenderStatus::Unsupported;
+
+        const auto [nativeW, nativeH] = processor->getNativeOutputSize();
+        if (nativeW <= 0 || nativeH <= 0) return RenderStatus::ProcessingError;
+        const auto [geomW, geomH] = geometryOutputSize(nativeW, nativeH, ctx.geometry);
+        if (geomW <= 0 || geomH <= 0) return RenderStatus::InvalidArgument;
+
+        const OutputRoiPlan plan = computeOutputRoiPlan(
+            geomW, geomH, normX0, normY0, normX1, normY1, maxOutputLongEdge);
+        if (!plan.valid() || exceedsOutputPixelCap(static_cast<uint32_t>(plan.outputWidth),
+                                                   static_cast<uint32_t>(plan.outputHeight))) {
+            return RenderStatus::InvalidArgument;
+        }
+        const RoiSubRect orientedSubRect = computeGeometrySourceBounds(
+            nativeW, nativeH, ctx.geometry, plan.ox0, plan.oy0, plan.ox1, plan.oy1, ctx.geometry.active() ? 1 : 0);
+        if (orientedSubRect.empty()) return RenderStatus::InvalidArgument;
+
+        RAWProcessOptions rawOpts;
+        rawOpts.processingVersion = static_cast<int>(ctx.pv);
+        rawOpts.legacySonyCrop = legacySonyCrop;
+        rawOpts.bayerDemosaic = bayerDemosaicFor(ctx.pv);
+        rawOpts.useCameraWhiteBalance = (ctx.wbMode != RenderWhiteBalanceMode::Temperature &&
+                                         ctx.wbMode != RenderWhiteBalanceMode::Auto);
+        rawOpts.useAutoWhiteBalance = (ctx.wbMode == RenderWhiteBalanceMode::Auto);
+        rawOpts.useTemperatureWhiteBalance = (ctx.wbMode == RenderWhiteBalanceMode::Temperature);
+        rawOpts.temperature = ctx.temperature;
+        rawOpts.tint = ctx.tint;
+        rawOpts.rawNoiseReduction = processor->supportsNoiseReduction() ? ctx.rawNoiseReduction : 0;
+        rawOpts.x3fMode = ctx.x3fMode;
+        rawOpts.captureSharpening = true;
+        rawOpts.captureSharpeningConfig = ctx.csConfig;
+
+        std::vector<uint8_t> orientedRgba;
+        int orientedW = 0, orientedH = 0;
+        const ErrorCode maskErr = processor->renderCaptureSharpeningMaskPreview(
+            rawOpts, orientedSubRect.x0, orientedSubRect.y0, orientedSubRect.x1, orientedSubRect.y1,
+            orientedRgba, orientedW, orientedH);
+        if (maskErr != ErrorCode::Success) return mapMaskPreviewError(maskErr);
+
+        return packMaskPreviewOutput(
+            orientedRgba, orientedW, orientedH, orientedSubRect, nativeW, nativeH, ctx.geometry, plan, outRgba8);
+    } catch (const ProcessingCancelled&) {
+        return RenderStatus::Cancelled;
+    } catch (const hdr::Error& err) {
+        return err.status;
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+} // namespace sony2fuji

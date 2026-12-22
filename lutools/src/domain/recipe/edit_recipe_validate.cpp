@@ -1,4 +1,5 @@
 #include "domain/recipe/edit_recipe_internal.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,15 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
     if (x3fMode != X3fMode::Legacy && x3fMode != X3fMode::Normal) {
         return false;
     }
-    if (!rawDetail && (!usesCaptureSharpening(processingVersion) || rasterInput)) {
+    if (hasCaptureSharpeningConflict(rawDetail, captureSharpening)) {
+        return false;
+    }
+    const CaptureSharpeningConfig effectiveCs =
+        resolveEffectiveCaptureSharpening(rawDetail, captureSharpening);
+    if (!effectiveCs.isValid()) {
+        return false;
+    }
+    if (!effectiveCs.isLegacyV4Default() && (!usesCaptureSharpening(processingVersion) || rasterInput)) {
         return false;
     }
     if (inputProfile.active()) {
@@ -229,8 +238,16 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
         if (dev.hasProcessingVersion && !validProcessingVersion(dev.processingVersion)) {
             return fail("Invalid HDR camera_development processing_version");
         }
-        if (!dev.rawDetail && (!dev.hasProcessingVersion || !usesCaptureSharpening(dev.processingVersion))) {
-            return fail("HDR camera_development raw_detail off requires processing_version 4");
+        if (hasCaptureSharpeningConflict(dev.rawDetail, dev.captureSharpening)) {
+            return fail("HDR camera_development raw_detail conflicts with capture_sharpening.enabled");
+        }
+        const CaptureSharpeningConfig effectiveDevCs =
+            resolveEffectiveCaptureSharpening(dev.rawDetail, dev.captureSharpening);
+        if (!effectiveDevCs.isValid()) {
+            return fail("Invalid HDR camera_development capture_sharpening");
+        }
+        if (!effectiveDevCs.isLegacyV4Default() && (!dev.hasProcessingVersion || !usesCaptureSharpening(dev.processingVersion))) {
+            return fail("HDR camera_development capture_sharpening/raw_detail requires processing_version 4");
         }
     }
     try {

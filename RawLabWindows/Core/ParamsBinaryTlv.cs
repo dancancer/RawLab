@@ -69,7 +69,11 @@ internal static class ParamsBinaryTlv
         InputProfileCameraModel = 0x0012,
         InputProfileDngIndex = 0x0013,
         InputProfileFlags = 0x0014,
-
+        CaptureSharpeningFlags = 0x0015,
+        CaptureSharpeningRadius = 0x0016,
+        CaptureSharpeningThreshold = 0x0017,
+        CaptureSharpeningIterations = 0x0018,
+        CaptureSharpeningCornerBoost = 0x0019,
         LookPath = 0x0100,
         LookStrength = 0x0101,
         MasterRecipeActive = 0x0102,
@@ -78,7 +82,6 @@ internal static class ParamsBinaryTlv
         MasterRecipeTempKelvin = 0x0105,
         MasterRecipeTint = 0x0106,
         MasterRecipeWbPolicy = 0x0107,
-
         ExposureEv = 0x0200,
         ExposureMode = 0x0201,
         Brightness = 0x0202,
@@ -95,7 +98,6 @@ internal static class ParamsBinaryTlv
         ToneBlackPoint = 0x020D,
         ToneWhitePoint = 0x020E,
         ColorVibrance = 0x020F,
-
         WbMode = 0x0300,
         WbTempKelvin = 0x0301,
         WbTint = 0x0302,
@@ -106,7 +108,6 @@ internal static class ParamsBinaryTlv
         GradingGlobal = 0x0307,
         GradingBlending = 0x0308,
         GradingBalance = 0x0309,
-
         HslHueRed = 0x0310,
         HslHueOrange = 0x0311,
         HslHueYellow = 0x0312,
@@ -115,7 +116,6 @@ internal static class ParamsBinaryTlv
         HslHueBlue = 0x0315,
         HslHuePurple = 0x0316,
         HslHueMagenta = 0x0317,
-
         HslSatRed = 0x0318,
         HslSatOrange = 0x0319,
         HslSatYellow = 0x031A,
@@ -124,7 +124,6 @@ internal static class ParamsBinaryTlv
         HslSatBlue = 0x031D,
         HslSatPurple = 0x031E,
         HslSatMagenta = 0x031F,
-
         HslLumRed = 0x0320,
         HslLumOrange = 0x0321,
         HslLumYellow = 0x0322,
@@ -133,9 +132,7 @@ internal static class ParamsBinaryTlv
         HslLumBlue = 0x0325,
         HslLumPurple = 0x0326,
         HslLumMagenta = 0x0327,
-
         HslAll = 0x0328,
-
         CalShadowTint = 0x0330,
         CalRedHue = 0x0331,
         CalRedSat = 0x0332,
@@ -235,7 +232,11 @@ internal static class ParamsBinaryTlv
         HdrCamDevUseAi = 0x080D,
         HdrCamDevProcessingVersion = 0x080E,
         HdrCamDevRawDetail = 0x080F,
-
+        HdrCamDevCaptureSharpeningFlags = 0x0810,
+        HdrCamDevCaptureSharpeningRadius = 0x0811,
+        HdrCamDevCaptureSharpeningThreshold = 0x0812,
+        HdrCamDevCaptureSharpeningIterations = 0x0813,
+        HdrCamDevCaptureSharpeningCornerBoost = 0x0814,
         LocalMasks = 0x0A00,
         SpotHeal = 0x0A01
     }
@@ -253,7 +254,7 @@ internal static class ParamsBinaryTlv
                tag == Tag.RawDetail ||
                tag == Tag.TiffCompression ||
                tag == Tag.ExportColorSpace ||
-               (raw >= 0x000E && raw <= 0x0014) ||
+               (raw >= 0x000E && raw <= 0x0019) ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
                (raw >= 0x0102 && raw <= 0x0107) ||
@@ -276,7 +277,7 @@ internal static class ParamsBinaryTlv
     internal static bool IsCamDevFieldTag(Tag tag)
     {
         var raw = (ushort)tag;
-        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevRawDetail;
+        return raw >= (ushort)Tag.HdrCamDevWbMode && raw <= (ushort)Tag.HdrCamDevCaptureSharpeningCornerBoost;
     }
 
     internal sealed class FrameBuilder

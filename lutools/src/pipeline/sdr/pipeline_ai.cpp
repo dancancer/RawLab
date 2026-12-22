@@ -81,7 +81,8 @@ bool Pipeline::aiEnabled() const noexcept {
 }
 
 bool Pipeline::captureSharpeningActive() const noexcept {
-    return state_ && usesCaptureSharpening(state_->processingVersion) && state_->rawDetail && !aiEnabled();
+    return state_ && usesCaptureSharpening(state_->processingVersion) &&
+        state_->rawDetail && state_->captureSharpening.enabled && !aiEnabled();
 }
 
 RenderStatus Pipeline::recordAiError(RenderStatus status, const char* message) noexcept {

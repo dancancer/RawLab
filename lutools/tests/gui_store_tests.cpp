@@ -1262,6 +1262,60 @@ void testProcessingV4AndRawDetailSync() {
     r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
 
+    // Capture Sharpening v2 (macOS & Windows GUI store round-trip, validation, merge, downgrade)
+    const Json customCs = {
+        {"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15},
+        {"threshold_mode", "manual"}, {"threshold", 32.0},
+        {"iterations", 5}, {"anti_ringing", false}, {"corner_boost", 0.25},
+    };
+    r = sync({{"processing_version", 3}, {"capture_sharpening", customCs}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"capture_sharpening", customCs}}, true);
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"raw_detail", "off"}, {"capture_sharpening", customCs}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 4}, {"capture_sharpening", {{"radius", 9.0}}}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+
+    r = sync({{"processing_version", 4}, {"capture_sharpening", customCs}});
+    assert(r.ok);
+    st = settings();
+    assert(!st.contains("rawDetail") && st.contains("captureSharpening"));
+    assert(st.at("captureSharpening").at("radiusMode") == "manual");
+    assert(st.at("captureSharpening").at("iterations") == 5);
+    assert(st.at("captureSharpening").at("antiRinging") == false);
+
+    r = sync({{"exposure", 0.4}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    assert(settings().at("captureSharpening").at("radiusMode") == "manual");
+
+    r = sync({{"raw_detail", "off"}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    assert(settings().at("captureSharpening").at("enabled") == false);
+    assert(settings().at("captureSharpening").at("radiusMode") == "manual");
+
+    r = sync({{"capture_sharpening", nullptr}});
+    assert(r.ok && !settings().contains("captureSharpening") && !settings().contains("rawDetail"));
+
+    r = sync({{"capture_sharpening", {{"enabled", false}}}});
+    assert(r.ok && !settings().contains("captureSharpening") && settings().at("rawDetail") == false);
+
+    r = sync({{"capture_sharpening", customCs}});
+    assert(r.ok && settings().contains("captureSharpening"));
+    r = sync({{"processing_version", 3}});
+    assert(r.ok && !settings().contains("captureSharpening") && !settings().contains("rawDetail"));
+
+    r = winSync({{"processing_version", 4}, {"capture_sharpening", customCs}});
+    assert(r.ok);
+    wst = winSettings();
+    assert(!wst.contains("RawDetail") && wst.contains("CaptureSharpening"));
+    assert(wst.at("CaptureSharpening").at("RadiusMode") == "manual");
+    assert(wst.at("CaptureSharpening").at("Iterations") == 5);
+    r = winSync({{"exposure", 0.25}});
+    assert(r.ok && winSettings().contains("CaptureSharpening"));
+    r = winSync({{"processing_version", 3}});
+    assert(r.ok && !winSettings().contains("CaptureSharpening") && !winSettings().contains("RawDetail"));
+
     {
         const auto macStaleDir = guard.dir / "mac-stale-v3";
         const auto winStaleDir = guard.dir / "win-stale-v3";

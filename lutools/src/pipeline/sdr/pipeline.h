@@ -255,6 +255,15 @@ public:
 
     RenderStatus getRawNoiseReductionSupport(int32_t& supported) const;
     RenderStatus getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilities) const;
+    RenderStatus getCaptureSharpeningReport(RAWCaptureSharpeningReport& outReport) const;
+    RenderStatus renderCaptureSharpeningMaskPreview(
+        const char* inputPath,
+        float normX0,
+        float normY0,
+        float normX1,
+        float normY1,
+        uint32_t maxOutputLongEdge,
+        OwnedPixelBuffer& outRgba8);
     RenderStatus getRawExposure(float& baselineEv, float& metadataEv) const;
     RenderStatus getRawWhiteBalance(float& temperature, float& tint) const;
     RenderStatus getEffectiveRawWhiteBalance(float& temperature, float& tint) const;

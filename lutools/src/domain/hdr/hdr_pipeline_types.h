@@ -37,6 +37,7 @@ struct CameraRawDevelopmentSpec {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     bool legacySonyCrop = true;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     uint32_t whiteBalance = 0;
     uint32_t exposureReference = 0;
     float temperature = 0.0f;

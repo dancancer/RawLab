@@ -1,4 +1,5 @@
 #include "domain/recipe/edit_recipe_internal.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 
 #include "nlohmann/json.hpp"
 
@@ -855,7 +856,7 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             "lens_flags", "lens_distortion", "lens_tca", "lens_vignetting", "lens_auto_crop",
             "lens_profile", "lens_profile_id",
             "camera_profile", "camera_profile_path", "camera_profile_sha256",
-            "use_ai", "processing_version", "raw_detail"
+            "use_ai", "processing_version", "raw_detail", "capture_sharpening"
         });
     } else {
         fields(camera, path, {
@@ -940,11 +941,9 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         const auto lpKey = camera.contains("lens_profile_id") ? ".lens_profile_id" : ".lens_profile";
         if (!lpVal.is_null()) {
             config.lensProfileId = optionalText(lpVal, path + lpKey, sessionMode);
-            if (!config.lensProfileId.empty()) {
-                if ((!sessionMode && config.lensFlags() == 0) || !validProfileId(config.lensProfileId)) {
-                    throw std::invalid_argument(path + lpKey + " requires active lens correction and a valid id");
-                }
-            }
+        if (!config.lensProfileId.empty() && ((!sessionMode && config.lensFlags() == 0) || !validProfileId(config.lensProfileId))) {
+            throw std::invalid_argument(path + lpKey + " requires active lens correction and a valid id");
+        }
         }
     }
 
@@ -985,18 +984,19 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             config.processingVersion = static_cast<ProcessingVersion>(
                 integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
         }
-        if (camera.contains("raw_detail")) {
+        const bool hasRawDetail = camera.contains("raw_detail");
+        if (hasRawDetail) {
             const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
-            if (detail != "on" && detail != "off") {
-                throw std::invalid_argument(path + ".raw_detail must be on or off");
-            }
-            if (!config.hasProcessingVersion || !usesCaptureSharpening(config.processingVersion)) {
-                throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
-            }
+            if (detail != "on" && detail != "off") throw std::invalid_argument(path + ".raw_detail must be on or off");
             config.rawDetail = (detail == "on");
         }
+        config.captureSharpening.enabled = config.rawDetail;
+        if (camera.contains("capture_sharpening") && !camera.at("capture_sharpening").is_null()) {
+            const auto cs = parseCaptureSharpeningJson(camera.at("capture_sharpening"), path + ".capture_sharpening");
+            if (hasRawDetail && config.rawDetail != cs.enabled) throw std::invalid_argument(path + ".capture_sharpening.enabled conflicts with raw_detail");
+            config.captureSharpening = cs; config.rawDetail = cs.enabled;
+        }
     }
-
     hdr.hasCameraDevelopment = true;
 }
 
@@ -1295,14 +1295,6 @@ CanonicalEditState parseSdrState(
 
     if (!sessionMode && version == 7 && parsed.rasterInput)
         throw std::invalid_argument("schema_version 7 requires an X3F raw input");
-    if (root.contains("raw_detail")) {
-        const auto detail = text(root.at("raw_detail"), "raw_detail");
-        if (detail != "on" && detail != "off") throw std::invalid_argument("raw_detail must be on or off");
-        if (!usesCaptureSharpening(parsed.processingVersion))
-            throw std::invalid_argument("raw_detail requires processing version 4");
-        if (parsed.rasterInput) throw std::invalid_argument("raw_detail requires a raw input");
-        parsed.rawDetail = detail == "on";
-    }
     if ((version >= 17 || sessionMode) && parsed.rasterInput && root.contains("x3f_mode"))
         throw std::invalid_argument("x3f_mode requires a raw input");
 
@@ -1323,7 +1315,7 @@ CanonicalEditState parseSdrState(
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
                 "local_masks", "spot_heal", "ai_denoise_blend", "ai_denoise_mode", "master_recipe",
-                "optical_diffusion", "film_emulsion", "input_profile"
+                "optical_diffusion", "film_emulsion", "input_profile", "capture_sharpening"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -1331,6 +1323,8 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry"});
         } else if (version == 4) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "detail", "hsl", "effects", "denoise", "lens_correction"});
+        } else if (version >= 27) {
+            fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion", "input_profile", "capture_sharpening"});
         } else if (version >= 25) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal", "optical_diffusion", "film_emulsion", "input_profile"});
         } else if (version >= 22) {
@@ -1648,6 +1642,11 @@ CanonicalEditState parseSdrState(
             readMasterRecipeWb(edits.at("master_recipe"), "edits.master_recipe", parsed.masterRecipe);
         }
     }
+    parseSdrCaptureSharpeningJson(
+        root,
+        (root.contains("edits") && root.at("edits").is_object()) ? &root.at("edits") : nullptr,
+        version >= 27 || sessionMode,
+        parsed);
 
     if (sessionMode && root.contains("ai_denoise_blend")) {
         if (parsed.hasAiDenoiseBlend) {
@@ -1799,7 +1798,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 && version != 26 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

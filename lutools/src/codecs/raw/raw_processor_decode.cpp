@@ -89,6 +89,9 @@ private:
     std::vector<uint16_t> backup_;
 };
 
+}
+
+namespace detail {
 bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
     const auto& sizes = data.sizes;
     const uint16_t* raw = data.rawdata.raw_image;
@@ -493,7 +496,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     CaptureClipMask clipMask;
     const bool sharpen = sharpenSource && channels == 3 &&
         width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight &&
-        buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
+        detail::buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
     lastCaptureSharpening_.eligible = sharpen;
     const float scale = 1.0f / (65535.0f * green);
 

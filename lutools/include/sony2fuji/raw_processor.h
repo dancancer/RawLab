@@ -317,6 +317,15 @@ public:
      * @return 错误码
      */
     ErrorCode process(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode renderCaptureSharpeningMaskPreview(
+        const RAWProcessOptions& options,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight);
     // Estimates scene/preview-matched baseline EV via camera-WB demosaic without building a full ImageData.
     // Uses half-size Bayer demosaic only when options.halfSize is true and rawNoiseReduction == 0;
     // otherwise (including any FBDD level > 0) runs a full-size decode, so switching FBDD under custom WB

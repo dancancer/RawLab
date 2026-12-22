@@ -103,6 +103,7 @@ set(CORE_SOURCES
     src/backends/cpu_hwy/photo_color_hwy.cpp
     src/codecs/raw/raw_processor.cpp
     src/codecs/raw/raw_processor_decode.cpp
+    src/codecs/raw/raw_processor_capture_mask.cpp
     src/codecs/raw/raw_processor_roi.cpp
     src/codecs/raw/raw_processor_metadata.cpp
     src/codecs/raw/file_path.cpp
@@ -161,6 +162,7 @@ set(CORE_SOURCES
     src/base/pinned_source_file.cpp
     src/base/atomic_output_transaction.cpp
     src/domain/recipe/render_params.cpp
+    src/domain/recipe/capture_sharpening_recipe.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
@@ -176,6 +178,7 @@ set(CORE_SOURCES
     src/domain/store/edit_store_sqlite_edits.cpp
     src/domain/store/edit_store_gui_bridge.cpp
     src/domain/store/gui_store.cpp
+    src/domain/store/gui_store_capture_sharpening.cpp
     src/domain/store/gui_store_validation.cpp
     src/domain/store/gui_store_macos.cpp
     src/domain/store/gui_store_windows.cpp
@@ -198,6 +201,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
     src/pipeline/sdr/pipeline_raw.cpp
+    src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp

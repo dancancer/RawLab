@@ -148,6 +148,7 @@ private:
 
 namespace detail {
 DualDemosaicTrace* currentDualDemosaicTrace();
+bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask);
 }
 
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false);
@@ -180,6 +181,15 @@ public:
     ErrorCode unpackInspectedCameraHDR();
 
     ErrorCode process(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode renderCaptureSharpeningMaskPreview(
+        const RAWProcessOptions& options,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight);
     ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
     ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
     bool getBayerMetadata(RAWBayerSource& output) const;

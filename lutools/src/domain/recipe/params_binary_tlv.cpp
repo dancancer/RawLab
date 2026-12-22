@@ -1,4 +1,5 @@
 #include "domain/recipe/params_binary_tlv.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 
 #include <algorithm>
 #include <array>
@@ -136,7 +137,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
-           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u;
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -724,7 +725,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
-        if (!state.rawDetail) fb.addU32(Tag::RawDetail, 0u);
+        appendCaptureSharpeningTlv(fb, state.rawDetail, state.captureSharpening, false);
         fb.addBool(Tag::RasterInput, state.rasterInput);
     }
     fb.addUtf8(Tag::InputPath, state.inputPath);
@@ -953,9 +954,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
             } else {
                 fb.addNull(Tag::HdrCamDevProcessingVersion, ValueType::U32);
             }
-            if (!dev.rawDetail) {
-                fb.addU32(Tag::HdrCamDevRawDetail, 0u);
-            }
+            appendCaptureSharpeningTlv(fb, dev.rawDetail, dev.captureSharpening, true);
         }
     }
     return fb.build();
@@ -1011,53 +1010,34 @@ bool decodeEditStateBinaryFrame(
     }
 
     CanonicalEditState candidate = (op == FrameOp::IncrementalPatch && hasCommittedState)
-        ? committedState
-        : makeCanonicalDefaults(mode);
+        ? committedState : makeCanonicalDefaults(mode);
+    candidate.captureSharpening = resolveEffectiveCaptureSharpening(candidate.rawDetail, candidate.captureSharpening);
+    candidate.rawDetail = candidate.captureSharpening.enabled;
+    candidate.hdr.cameraDevelopment.captureSharpening = resolveEffectiveCaptureSharpening(
+        candidate.hdr.cameraDevelopment.rawDetail, candidate.hdr.cameraDevelopment.captureSharpening);
+    candidate.hdr.cameraDevelopment.rawDetail = candidate.hdr.cameraDevelopment.captureSharpening.enabled;
 
     std::bitset<0x0B00> seenTags;
-    bool sawSchemaVersion = false;
-    bool sawHdrProcessingVersion = false;
-    bool sawHdrInputType = false;
-    bool sawExposureMode = false;
-    bool sawHslIndividual = false;
-    bool sawHslAll = false;
-    bool sawCamDevFalse = false;
-    bool sawCamDevField = false;
-
+    bool sawSchemaVersion = false, sawHdrProcessingVersion = false, sawHdrInputType = false, sawExposureMode = false;
+    bool sawHslIndividual = false, sawHslAll = false, sawCamDevFalse = false, sawCamDevField = false;
+    bool sawRawDetail = false, sawCsFlags = false, sawHdrRawDetail = false, sawHdrCsFlags = false;
     size_t offset = kFrameHeaderBytes;
     for (uint32_t recIdx = 0; recIdx < recordCount; ++recIdx) {
-        if (byteSize - offset < kRecordHeaderBytes) {
-            return fail("Truncated RFB1 record header");
-        }
+        if (byteSize - offset < kRecordHeaderBytes) return fail("Truncated RFB1 record header");
         const uint16_t tag = readU16LE(bytes + offset);
         const uint8_t valueType = bytes[offset + 2];
         const uint8_t flags = bytes[offset + 3];
         const uint32_t valueLen = readU32LE(bytes + offset + 4);
         offset += kRecordHeaderBytes;
-
-        if ((flags & ~kFlagIsNull) != 0u) {
-            return fail("Reserved RFB1 record flags must be zero");
-        }
+        if ((flags & ~kFlagIsNull) != 0u) return fail("Reserved RFB1 record flags must be zero");
         const bool isNull = (flags & kFlagIsNull) != 0u;
-        if (isNull && valueLen != 0u) {
-            return fail("RFB1 IS_NULL record must have zero length");
-        }
-        if (valueType > static_cast<uint8_t>(ValueType::Blob)) {
-            return fail("Unknown RFB1 value_type");
-        }
-        if (static_cast<size_t>(valueLen) > byteSize - offset) {
-            return fail("Truncated RFB1 record payload");
-        }
-
+        if (isNull && valueLen != 0u) return fail("RFB1 IS_NULL record must have zero length");
+        if (valueType > static_cast<uint8_t>(ValueType::Blob)) return fail("Unknown RFB1 value_type");
+        if (static_cast<size_t>(valueLen) > byteSize - offset) return fail("Truncated RFB1 record payload");
         const uint8_t* payload = bytes + offset;
         offset += valueLen;
-
-        if (tag >= seenTags.size()) {
-            return fail("Unknown RFB1 tag");
-        }
-        if (seenTags.test(tag)) {
-            return fail("Duplicate RFB1 tag");
-        }
+        if (tag >= seenTags.size()) return fail("Unknown RFB1 tag");
+        if (seenTags.test(tag)) return fail("Duplicate RFB1 tag");
         seenTags.set(tag);
 
         const auto expectType = [&](ValueType expected, bool nullable) -> bool {
@@ -1111,7 +1091,7 @@ bool decodeEditStateBinaryFrame(
                 t == Tag::RawDetail ||
                 t == Tag::TiffCompression ||
                 t == Tag::ExportColorSpace ||
-                (tag >= 0x000Eu && tag <= 0x0014u) ||
+                (tag >= 0x000Eu && tag <= 0x0019u) ||
                 t == Tag::RasterInput ||
                 (tag >= 0x0102u && tag <= 0x0107u) ||
                 t == Tag::ExposureMode ||
@@ -1163,7 +1143,19 @@ bool decodeEditStateBinaryFrame(
         case Tag::RawDetail: {
             uint32_t v = 0;
             if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_RAW_DETAIL");
-            candidate.rawDetail = v == 1u;
+            const bool enabled = (v == 1u);
+            if (sawCsFlags && candidate.captureSharpening.enabled != enabled) return fail("TAG_RAW_DETAIL conflicts with capture_sharpening flags");
+            candidate.rawDetail = enabled;
+            candidate.captureSharpening.enabled = enabled;
+            sawRawDetail = true;
+            break;
+        }
+        case Tag::CaptureSharpeningFlags: case Tag::CaptureSharpeningRadius: case Tag::CaptureSharpeningThreshold:
+        case Tag::CaptureSharpeningIterations: case Tag::CaptureSharpeningCornerBoost: {
+            const char* csErr = nullptr;
+            if (!decodeCaptureSharpeningTlvTag(tag, valueType, isNull, payload, valueLen, false,
+                    sawRawDetail, sawCsFlags, candidate.rawDetail, candidate.captureSharpening, csErr))
+                return fail(csErr);
             break;
         }
         case Tag::InputPath: {
@@ -1528,34 +1520,27 @@ bool decodeEditStateBinaryFrame(
             candidate.hsl = h;
             break;
         }
-        case Tag::CalShadowTint: {
+        case Tag::CalShadowTint:
             if (!readF32Val(candidate.calibration.shadowTint, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_SHADOW_TINT");
             break;
-        }
-        case Tag::CalRedHue: {
+        case Tag::CalRedHue:
             if (!readF32Val(candidate.calibration.redHue, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_RED_HUE");
             break;
-        }
-        case Tag::CalRedSat: {
+        case Tag::CalRedSat:
             if (!readF32Val(candidate.calibration.redSaturation, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_RED_SAT");
             break;
-        }
-        case Tag::CalGreenHue: {
+        case Tag::CalGreenHue:
             if (!readF32Val(candidate.calibration.greenHue, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_GREEN_HUE");
             break;
-        }
-        case Tag::CalGreenSat: {
+        case Tag::CalGreenSat:
             if (!readF32Val(candidate.calibration.greenSaturation, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_GREEN_SAT");
             break;
-        }
-        case Tag::CalBlueHue: {
+        case Tag::CalBlueHue:
             if (!readF32Val(candidate.calibration.blueHue, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_BLUE_HUE");
             break;
-        }
-        case Tag::CalBlueSat: {
+        case Tag::CalBlueSat:
             if (!readF32Val(candidate.calibration.blueSaturation, -100.0f, 100.0f)) return fail("Invalid TAG_CAL_BLUE_SAT");
             break;
-        }
         case Tag::PointColor: {
             if (!expectType(ValueType::Blob, false) || valueLen < 4u) return fail("Invalid TAG_POINT_COLOR");
             const uint32_t count = readU32LE(payload);
@@ -1618,26 +1603,21 @@ bool decodeEditStateBinaryFrame(
             if (!candidate.bw.valid()) return fail("Out-of-range TAG_BW_MIXER");
             break;
         }
-        case Tag::VignetteAmount: {
+        case Tag::VignetteAmount:
             if (!readF32Val(candidate.effects.vignetteAmount, -100.0f, 100.0f)) return fail("Invalid TAG_VIGNETTE_AMOUNT");
             break;
-        }
-        case Tag::VignetteMidpoint: {
+        case Tag::VignetteMidpoint:
             if (!readF32Val(candidate.effects.vignetteMidpoint, 0.0f, 100.0f)) return fail("Invalid TAG_VIGNETTE_MIDPOINT");
             break;
-        }
-        case Tag::VignetteRoundness: {
+        case Tag::VignetteRoundness:
             if (!readF32Val(candidate.effects.vignetteRoundness, -100.0f, 100.0f)) return fail("Invalid TAG_VIGNETTE_ROUNDNESS");
             break;
-        }
-        case Tag::VignetteFeather: {
+        case Tag::VignetteFeather:
             if (!readF32Val(candidate.effects.vignetteFeather, 0.0f, 100.0f)) return fail("Invalid TAG_VIGNETTE_FEATHER");
             break;
-        }
-        case Tag::VignetteHighlights: {
+        case Tag::VignetteHighlights:
             if (!readF32Val(candidate.effects.vignetteHighlights, 0.0f, 100.0f)) return fail("Invalid TAG_VIGNETTE_HIGHLIGHTS");
             break;
-        }
         case Tag::GrainAmount: {
             if (!readF32Val(candidate.effects.grainAmount, 0.0f, 100.0f)) return fail("Invalid TAG_GRAIN_AMOUNT");
             break;
@@ -2106,8 +2086,26 @@ bool decodeEditStateBinaryFrame(
             sawCamDevField = true;
             uint32_t v = 0;
             if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_HDR_CAMDEV_RAW_DETAIL");
+            const bool enabled = (v == 1u);
+            if (sawHdrCsFlags && candidate.hdr.cameraDevelopment.captureSharpening.enabled != enabled)
+                return fail("TAG_HDR_CAMDEV_RAW_DETAIL conflicts with capture_sharpening flags");
             candidate.hdr.hasCameraDevelopment = true;
-            candidate.hdr.cameraDevelopment.rawDetail = (v == 1u);
+            candidate.hdr.cameraDevelopment.rawDetail = enabled;
+            candidate.hdr.cameraDevelopment.captureSharpening.enabled = enabled;
+            sawHdrRawDetail = true;
+            break;
+        }
+        case Tag::HdrCamDevCaptureSharpeningFlags: case Tag::HdrCamDevCaptureSharpeningRadius:
+        case Tag::HdrCamDevCaptureSharpeningThreshold: case Tag::HdrCamDevCaptureSharpeningIterations:
+        case Tag::HdrCamDevCaptureSharpeningCornerBoost: {
+            if (sawCamDevFalse) return fail("camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false");
+            sawCamDevField = true;
+            candidate.hdr.hasCameraDevelopment = true;
+            const char* csErr = nullptr;
+            if (!decodeCaptureSharpeningTlvTag(tag, valueType, isNull, payload, valueLen, true,
+                    sawHdrRawDetail, sawHdrCsFlags, candidate.hdr.cameraDevelopment.rawDetail,
+                    candidate.hdr.cameraDevelopment.captureSharpening, csErr))
+                return fail(csErr);
             break;
         }
         case Tag::LocalMasks: {

@@ -12,6 +12,7 @@
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
 #include "codecs/raw/x3f_processor.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "sony2fuji/camera_input_profile.h"
 
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -234,6 +235,15 @@ RenderStatus Pipeline::getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilit
     return RenderStatus::Ok;
 }
 
+RenderStatus Pipeline::getCaptureSharpeningReport(RAWCaptureSharpeningReport& outReport) const {
+    outReport = {};
+    if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
+    if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
+    if (rawCache_->rawKey.empty() || !rawCache_->hasCaptureSharpeningReport) return RenderStatus::InvalidArgument;
+    outReport = rawCache_->lastCaptureSharpeningReport;
+    return RenderStatus::Ok;
+}
+
 RenderStatus Pipeline::getRawExposure(float& baselineEv, float& metadataEv) const {
     if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
     baselineEv = rawCache_->baselineEv;
@@ -283,6 +293,7 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     options.lensCorrection = state_->lensCorrection;
     options.x3fMode = state_->x3fMode;
     options.captureSharpening = captureSharpeningActive();
+    options.captureSharpeningConfig = state_->captureSharpening;
     if (state_->inputProfile.active()) {
         options.inputProfileOptions.hueSatMap = state_->inputProfile.hueSatMap;
         options.inputProfileOptions.lookTable = state_->inputProfile.lookTable;
@@ -327,7 +338,8 @@ bool Pipeline::buildRawCacheWbKeys(
     outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey;
     const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
-        ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey + (captureSharpening ? ":detail-v1" : "");
+        ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
+        captureSharpeningCacheSuffix(captureSharpening, state_->captureSharpening);
     return true;
 }
 
@@ -551,6 +563,8 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->rawCfaKind = processor.getCfaKind();
         rawCache_->rawCaptureSharpeningSupported = processor.supportsCaptureSharpeningSource();
         rawCache_->rawDualDemosaicSupported = processor.supportsDualDemosaicSource();
+        rawCache_->lastCaptureSharpeningReport = processor.getCaptureSharpeningReport();
+        rawCache_->hasCaptureSharpeningReport = true;
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
         rawCache_->rawFocal35mm = processor.getFocalLength35mm();

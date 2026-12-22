@@ -406,6 +406,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/raw_demosaic_quality.h` | `lutools/src/codecs/raw/raw_demosaic_quality.h` | Layer 3 (`codecs`) | RAW demosaic quality enum |
 | `lutools/src/codecs/raw/raw_focal_length.h` | `lutools/src/codecs/raw/raw_focal_length.h` | Layer 3 (`codecs`) | RAW focal length metadata extractor |
 | `lutools/src/codecs/raw/raw_processor.cpp` | `lutools/src/codecs/raw/raw_processor.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK RAW decoder (post-demosaic hooks split in PR-6A) |
+| `lutools/src/codecs/raw/raw_processor_capture_mask.cpp` | `lutools/src/codecs/raw/raw_processor_capture_mask.cpp` | Layer 3 (`codecs`) | Capture sharpening mask preview helper |
 | `lutools/src/codecs/raw/raw_processor_decode.cpp` | `lutools/src/codecs/raw/raw_processor_decode.cpp` | Layer 3 (`codecs`) | M2a split: LibRaw/DNG decode & pixel conversion |
 | `lutools/src/codecs/raw/raw_processor_dual.h` | `lutools/src/codecs/raw/raw_processor_dual.h` | Layer 3 (`codecs`) | Dual-demosaic helper header |
 | `lutools/src/codecs/raw/raw_processor_internal.h` | `lutools/src/codecs/raw/raw_processor_internal.h` | Layer 3 (`codecs`) | M2a split: RAWProcessor::Impl internal declarations |
@@ -509,6 +510,8 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/analog_internal.h` | `lutools/src/domain/recipe/analog_internal.h` | Layer 4 (`domain`) | Analog film & optics domain recipe parameters |
 | `lutools/src/domain/recipe/bsh_diagnostics.cpp` | `lutools/src/domain/recipe/bsh_diagnostics.cpp` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
 | `lutools/src/domain/recipe/bsh_diagnostics.h` | `lutools/src/domain/recipe/bsh_diagnostics.h` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
+| `lutools/src/domain/recipe/capture_sharpening_recipe.cpp` | `lutools/src/domain/recipe/capture_sharpening_recipe.cpp` | Layer 4 (`domain`) | Capture Sharpening v2 recipe JSON, TLV, and cache key helpers |
+| `lutools/src/domain/recipe/capture_sharpening_recipe.h` | `lutools/src/domain/recipe/capture_sharpening_recipe.h` | Layer 4 (`domain`) | Capture Sharpening v2 recipe JSON, TLV, and cache key helpers |
 | `lutools/src/domain/recipe/edit_recipe_internal.h` | `lutools/src/domain/recipe/edit_recipe_internal.h` | Layer 4 (`domain`) | EditRecipe internal JSON helpers |
 | `lutools/src/domain/recipe/edit_recipe_json.cpp` | `lutools/src/domain/recipe/edit_recipe_json.cpp` | Layer 4 (`domain`) | EditRecipe JSON parser/serializer |
 | `lutools/src/domain/recipe/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
@@ -543,6 +546,8 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store.cpp` | `lutools/src/domain/store/gui_store.cpp` | Layer 4 (`domain`) | GUI edits/presets store core |
 | `lutools/src/domain/store/gui_store_internal.h` | `lutools/src/domain/store/gui_store_internal.h` | Layer 4 (`domain`) | GUI edits/presets store internal header |
 | `lutools/src/domain/store/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
+| `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
+| `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
@@ -617,6 +622,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/pipeline_lens.cpp` | `lutools/src/pipeline/sdr/pipeline_lens.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_probes.cpp` | `lutools/src/pipeline/sdr/pipeline_probes.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_query.cpp` | `lutools/src/pipeline/sdr/pipeline_query.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp` | `lutools/src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp` | Layer 6 (`pipeline`) | Capture sharpening mask preview orchestration |
 | `lutools/src/pipeline/sdr/pipeline_raw.cpp` | `lutools/src/pipeline/sdr/pipeline_raw.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_raw_cache.h` | `lutools/src/pipeline/sdr/pipeline_raw_cache.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_render.cpp` | `lutools/src/pipeline/sdr/pipeline_render.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |

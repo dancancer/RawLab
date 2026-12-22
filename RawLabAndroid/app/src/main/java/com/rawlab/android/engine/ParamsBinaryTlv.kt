@@ -72,7 +72,11 @@ internal object TlvTag {
     const val INPUT_PROFILE_CAMERA_MODEL = 0x0012
     const val INPUT_PROFILE_DNG_INDEX = 0x0013
     const val INPUT_PROFILE_FLAGS = 0x0014
-
+    const val CAPTURE_SHARPENING_FLAGS = 0x0015
+    const val CAPTURE_SHARPENING_RADIUS = 0x0016
+    const val CAPTURE_SHARPENING_THRESHOLD = 0x0017
+    const val CAPTURE_SHARPENING_ITERATIONS = 0x0018
+    const val CAPTURE_SHARPENING_CORNER_BOOST = 0x0019
     const val LOOK_PATH = 0x0100
     const val LOOK_STRENGTH = 0x0101
     const val MASTER_RECIPE_ACTIVE = 0x0102
@@ -81,7 +85,6 @@ internal object TlvTag {
     const val MASTER_RECIPE_TEMP_KELVIN = 0x0105
     const val MASTER_RECIPE_TINT = 0x0106
     const val MASTER_RECIPE_WB_POLICY = 0x0107
-
     const val EXPOSURE_EV = 0x0200
     const val EXPOSURE_MODE = 0x0201
     const val BRIGHTNESS = 0x0202
@@ -98,7 +101,6 @@ internal object TlvTag {
     const val TONE_BLACK_POINT = 0x020D
     const val TONE_WHITE_POINT = 0x020E
     const val COLOR_VIBRANCE = 0x020F
-
     const val WB_MODE = 0x0300
     const val WB_TEMP_KELVIN = 0x0301
     const val WB_TINT = 0x0302
@@ -109,12 +111,10 @@ internal object TlvTag {
     const val GRADING_GLOBAL = 0x0307
     const val GRADING_BLENDING = 0x0308
     const val GRADING_BALANCE = 0x0309
-
     const val HSL_HUE_RED = 0x0310
     const val HSL_SAT_RED = 0x0318
     const val HSL_LUM_RED = 0x0320
     const val HSL_ALL = 0x0328
-
     const val CAL_SHADOW_TINT = 0x0330
     const val CAL_RED_HUE = 0x0331
     const val CAL_RED_SAT = 0x0332
@@ -122,12 +122,10 @@ internal object TlvTag {
     const val CAL_GREEN_SAT = 0x0334
     const val CAL_BLUE_HUE = 0x0335
     const val CAL_BLUE_SAT = 0x0336
-
     const val POINT_COLOR = 0x0338
     const val SELECTIVE_COLOR = 0x0339
     const val BW_ENABLED = 0x033A
     const val BW_MIXER = 0x033B
-
     const val VIGNETTE_AMOUNT = 0x0400
     const val VIGNETTE_MIDPOINT = 0x0401
     const val VIGNETTE_ROUNDNESS = 0x0402
@@ -141,7 +139,6 @@ internal object TlvTag {
     const val ATMOSPHERE_CLARITY = 0x040A
     const val ATMOSPHERE_DEHAZE = 0x040B
     const val ATMOSPHERE_TEXTURE = 0x040C
-
     const val HALATION_AMOUNT = 0x0410
     const val HALATION_THRESHOLD = 0x0411
     const val HALATION_RADIUS = 0x0412
@@ -149,7 +146,6 @@ internal object TlvTag {
     const val BLOOM_AMOUNT = 0x0414
     const val BLOOM_THRESHOLD = 0x0415
     const val BLOOM_RADIUS = 0x0416
-
     const val SHARPENING = 0x0500
     const val SHARPEN_V2_LUMINANCE = 0x0501
     const val SHARPEN_V2_RADIUS = 0x0502
@@ -213,7 +209,11 @@ internal object TlvTag {
     const val HDR_CAMDEV_USE_AI = 0x080D
     const val HDR_CAMDEV_PROCESSING_VERSION = 0x080E
     const val HDR_CAMDEV_RAW_DETAIL = 0x080F
-
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_FLAGS = 0x0810
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_RADIUS = 0x0811
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_THRESHOLD = 0x0812
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_ITERATIONS = 0x0813
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_CORNER_BOOST = 0x0814
     const val LOCAL_MASKS = 0x0A00
     const val SPOT_HEAL = 0x0A01
 
@@ -222,7 +222,7 @@ internal object TlvTag {
             tag == RAW_DETAIL ||
             tag == TIFF_COMPRESSION ||
             tag == EXPORT_COLOR_SPACE ||
-            tag in 0x000E..0x0014 ||
+            tag in 0x000E..0x0019 ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
             tag in 0x0102..0x0107 ||

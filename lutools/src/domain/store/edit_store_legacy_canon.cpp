@@ -1,4 +1,5 @@
 #include "domain/store/edit_store_internal.h"
+#include "domain/store/gui_store_capture_sharpening.h"
 
 #include <array>
 #include <cctype>
@@ -76,6 +77,7 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
         }
     }
     if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
+    if (settings.contains("captureSharpening") && !isValidStoreCaptureSharpening(settings.at("captureSharpening"), false)) return false;
     if (settings.contains("inputProfile") && !settings.at("inputProfile").is_null() && !settings.at("inputProfile").is_object()) {
         return false;
     }
@@ -102,6 +104,9 @@ bool isSupportedWindowsSettings(const Json& settings) {
         }
     }
     if (settings.contains("RawDetail") && !settings.at("RawDetail").is_boolean()) {
+        return false;
+    }
+    if (settings.contains("CaptureSharpening") && !isValidStoreCaptureSharpening(settings.at("CaptureSharpening"), true)) {
         return false;
     }
     if (settings.contains("InputProfile") && !settings.at("InputProfile").is_null() && !settings.at("InputProfile").is_object()) {
@@ -233,12 +238,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
-    if (s.contains("rawDetail") && s.at("rawDetail").is_boolean()) {
-        int64_t pv = 0;
-        const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
-            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
-        if (s.at("rawDetail").get<bool>() || !v4) s.erase("rawDetail");
-    }
+    canonicalizeAppleCaptureSharpening(s);
     if (s.contains("inputProfile")) {
         int64_t pv = 0;
         const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
@@ -249,7 +249,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     }
 
     static const std::unordered_set<std::string> kKnownAppleSettings = {
-        "settingsVersion", "processing", "x3fMode", "rawDetail", "inputProfile", "exposureMode", "exposure",
+        "settingsVersion", "processing", "x3fMode", "rawDetail", "captureSharpening", "inputProfile", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "displayChromaDenoise",
@@ -338,15 +338,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         {"whiteBalanceMode", canonicalWbMode(inSettings.value("CameraWhiteBalance", Json(true)))},
     };
     if (inSettings.contains("Processing")) s["processing"] = inSettings.at("Processing");
-    if (inSettings.contains("RawDetail") && inSettings.at("RawDetail").is_boolean()) {
-        const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
-            inSettings.at("Processing").contains("version") &&
-            inSettings.at("Processing").at("version").is_number_integer() &&
-            inSettings.at("Processing").at("version").get<int>() == 4;
-        if (isV4 && !inSettings.at("RawDetail").get<bool>()) {
-            s["rawDetail"] = false;
-        }
-    }
+    canonicalizeWindowsCaptureSharpening(inSettings, s);
     if (inSettings.contains("InputProfile") && inSettings.at("InputProfile").is_object()) {
         const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
             inSettings.at("Processing").contains("version") &&
@@ -497,7 +489,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
         "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
-        "Processing", "RawDetail", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
+        "Processing", "RawDetail", "CaptureSharpening", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
         "OpticalDiffusion", "FilmEmulsion", "LocalMasks", "SpotHeal", "SchemaVersion",
@@ -624,14 +616,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("hdr")) s["hdr"] = sIn.at("hdr");
         if (sIn.contains("proRAWDecodeVersion")) s["proRAWDecodeVersion"] = sIn.at("proRAWDecodeVersion");
         if (sIn.contains("sdrSnapshot")) s["sdrSnapshot"] = sIn.at("sdrSnapshot");
-        if (sIn.contains("rawDetail")) {
-            if (!sIn.at("rawDetail").is_boolean()) {
-                throw StoreError(6, "output_io_error", "Invalid rawDetail in Android structured settings");
-            }
-            if (procVer == 4 && !sIn.at("rawDetail").get<bool>()) {
-                s["rawDetail"] = false;
-            }
-        }
+        canonicalizeAndroidCaptureSharpening(sIn, procVer, s);
         if (sIn.contains("inputProfile") && !sIn.at("inputProfile").is_null()) {
             if (!sIn.at("inputProfile").is_object()) {
                 throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
@@ -643,7 +628,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
 
         Json unknownSettings = Json::object();
         static const std::unordered_set<std::string> kKnownAndroid = {
-            "film", "strength", "x3fMode", "rawDetail", "inputProfile", "exposure", "exposureMode", "highlights", "shadows",
+            "film", "strength", "x3fMode", "rawDetail", "captureSharpening", "inputProfile", "exposure", "exposureMode", "highlights", "shadows",
             "contrast", "toneCurve", "saturation", "sharpening", "curve", "customWb", "temperature",
             "tint", "recipeID", "displayChromaDenoise", "masterRecipeSettingsVersion", "hsl",
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
@@ -962,7 +947,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
             winSettings["MasterRecipeSettingsVersion"] = inSettings.at("masterRecipeSettingsVersion");
         }
         if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
-        if (inSettings.contains("rawDetail")) winSettings["RawDetail"] = inSettings.at("rawDetail");
+        writeWindowsFallbackCaptureSharpening(inSettings, winSettings);
         if (inSettings.contains("inputProfile") && inSettings.at("inputProfile").is_object()) {
             winSettings["InputProfile"] = inSettings.at("inputProfile");
         }
