@@ -1155,9 +1155,11 @@ internal class EditorRenderer(
                     if (debuggable)
                         android.util.Log.i("RawLabImport", "missingLookValidationBackend=${validation.backend}")
                 }
-                perform(Work.Preview(photo, restored, false, work.gpuMode,
+                val progressive = RawOpenPolicy.shouldUseProgressiveRawOpen(photo, restored)
+                perform(Work.Preview(photo, restored, progressive, work.gpuMode,
                     importing = true, restored = record?.settings != null, importedRecord = record,
-                    persistOnImport = work.x3fModeOverride != null, ownsImportedInput = owned), generation)
+                    persistOnImport = work.x3fModeOverride != null, ownsImportedInput = owned,
+                    includeNeutral = !progressive, refineOnAccept = progressive), generation)
             }
             catch (error: Throwable) {
                 if (error is com.rawlab.android.settings.UnusableEditRecordException ||
@@ -1331,9 +1333,17 @@ internal class EditorRenderer(
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = work.edits.rawDetail, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
-            originalAspect = source.geometryWidth.toFloat() / source.geometryHeight
-            original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
+            val neutralSource = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = work.edits.rawDetail, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
+            originalAspect = neutralSource.geometryWidth.toFloat() / neutralSource.geometryHeight
+            val neutralBitmap = neutralSource.bitmap()
+            original = sourceKey to ReferenceFrame(neutralBitmap, neutralSource.histogram)
+            if (!work.interactive && edge == 1600 && RawOpenPolicy.matchesNeutralIdentitySdr(work.photo.inputKind, renderEdits, effectiveLut, effectiveInputProfile)) {
+                val dimensions = comparisonDimensions(neutralSource.geometryWidth, neutralSource.geometryHeight)
+                return PreviewPair(neutralBitmap, neutralBitmap, neutralSource.temperature, neutralSource.tint, neutralSource.lens,
+                    dimensions.first, dimensions.second, originalAspect, neutralSource.histogram, neutralSource.histogram,
+                    renderedGeometry = work.edits.geometry, nativeWidth = neutralSource.geometryWidth, nativeHeight = neutralSource.geometryHeight,
+                    supportsRawDetail = neutralSource.supportsRawDetail)
+            }
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
             val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens,

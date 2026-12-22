@@ -174,10 +174,13 @@ internal class EditorPreviewCoordinator(
         val processingMigration = if (request.importing) {
             runCatching { editStore.processingMigration(request.photo.identity) }.getOrNull()
         } else mutable.value.processingMigration
+        val preservedPair = if (request.interactive && !request.importing && value.pair.lens == null &&
+            mutable.value.photo?.identity == request.photo.identity
+        ) value.pair.copy(lens = mutable.value.preview?.lens) else value.pair
         mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
             photo = request.photo,
             edits = settings,
-            preview = value.pair,
+            preview = preservedPair,
             exact = !request.interactive,
             lookDegraded = value.lookDegraded,
             inputProfileMissing = value.inputProfileDegraded,
@@ -198,6 +201,29 @@ internal class EditorPreviewCoordinator(
         }
         if (request.importing && mutable.value.draft == null) session.actions.restoreEditorDraft()
         session.actions.startMigrationIfNeeded()
+        if (request.refineOnAccept && !session.disposed &&
+            mutable.value.photo?.identity == request.photo.identity &&
+            mutable.value.draft == null
+        ) {
+            val stage2Edge = if (!settings.denoise.enabled) {
+                session.actions.requestedPreviewLongEdge().takeIf { it in 1..1600 } ?: session.previewLongEdge
+            } else {
+                session.previewLongEdge
+            }
+            if (!settings.denoise.enabled) session.previewLongEdge = stage2Edge
+            mutable.value = mutable.value.copy(rendering = true, exact = false)
+            viewport.submitPreview(
+                Work.Preview(
+                    photo = request.photo,
+                    edits = settings,
+                    interactive = false,
+                    gpuMode = request.gpuMode,
+                    edge = stage2Edge,
+                    includeNeutral = true,
+                    refineOnAccept = false,
+                ),
+            )
+        }
         if (!request.interactive) {
             com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordBreadcrumb(
                 category = "preview",

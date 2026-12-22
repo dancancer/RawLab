@@ -448,7 +448,7 @@ class NativeProcessor(
             val nativeSize = NativeHDRBridge.geometrySize(info, settings.geometry)
             resolvedFrame.geometryWidth = nativeSize[0]; resolvedFrame.geometryHeight = nativeSize[1]
         }
-        resolvedFrame.lens = if (inputKind == PhotoInputKind.RAW || rasterHDRSource == null) readLens(input) else null
+        resolvedFrame.lens = if (!interactive && (inputKind == PhotoInputKind.RAW || rasterHDRSource == null)) readLens(input) else null
         resolvedFrame.supportsRawDetail = inputKind == PhotoInputKind.RAW && nativeRawSupportsDetail(handle)
         return resolvedFrame
     }
