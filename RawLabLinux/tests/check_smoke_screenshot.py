@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the RawLabLinux smoke screenshot: the first frame must be the empty dark canvas."""
+"""Check RawLabLinux smoke screenshots: empty dark canvas or rendered photo viewport."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def read_png_rgb(path: str) -> tuple[int, int, int, bytes]:
             break
     if not saw_ihdr or not saw_iend or width <= 0 or height <= 0 or not idat:
         raise ValueError(f"{path} is missing required PNG chunks or has empty dimensions")
-    # Qt 把窗口截图存成 8 位 RGB 或 RGBA、不交错；其他格式说明截图路径变了，直接报错而不是猜。
+    # Qt saves grabWindow() as non-interlaced 8-bit RGB or RGBA.
     if bit_depth != 8 or color_type not in (2, 6) or interlace != 0:
         raise ValueError(f"unexpected PNG layout: depth={bit_depth} color={color_type} interlace={interlace}")
     channels = 3 if color_type == 2 else 4
@@ -79,12 +79,81 @@ def read_png_rgb(path: str) -> tuple[int, int, int, bytes]:
     return width, height, channels, bytes(out)
 
 
+def check_photo_region(
+    width: int,
+    height: int,
+    channels: int,
+    pixels: bytes,
+    bg_rgb: bytes,
+    tol: int,
+) -> int:
+    # Crop inside the central photo canvas, avoiding the 44 px top toolbar and 28 px status bar.
+    top = min(height, max(56, int(height * 0.08)))
+    bottom = max(top + 1, height - max(40, int(height * 0.06)))
+    left = min(width, max(20, int(width * 0.02)))
+    right = max(left + 1, width - max(20, int(width * 0.02)))
+
+    total = 0
+    non_bg = 0
+    non_opaque = 0
+    distinct_samples: set[tuple[int, int, int]] = set()
+    min_rgb = [255, 255, 255]
+    max_rgb = [0, 0, 0]
+
+    stride = width * channels
+    diff_thresh = max(tol + 8, 10)
+    for y in range(top, bottom):
+        row_off = y * stride
+        for x in range(left, right):
+            idx = row_off + x * channels
+            r, g, b = pixels[idx], pixels[idx + 1], pixels[idx + 2]
+            total += 1
+            if channels == 4 and pixels[idx + 3] < 255 - tol:
+                non_opaque += 1
+            if (
+                abs(r - bg_rgb[0]) > diff_thresh
+                or abs(g - bg_rgb[1]) > diff_thresh
+                or abs(b - bg_rgb[2]) > diff_thresh
+            ):
+                non_bg += 1
+                if len(distinct_samples) < 256:
+                    distinct_samples.add((r >> 2, g >> 2, b >> 2))
+                min_rgb[0] = min(min_rgb[0], r)
+                min_rgb[1] = min(min_rgb[1], g)
+                min_rgb[2] = min(min_rgb[2], b)
+                max_rgb[0] = max(max_rgb[0], r)
+                max_rgb[1] = max(max_rgb[1], g)
+                max_rgb[2] = max(max_rgb[2], b)
+
+    ratio = non_bg / total if total else 0.0
+    print(
+        f"photo smoke screenshot {width}x{height} (canvas {right - left}x{bottom - top}): "
+        f"{ratio:.2%} photo pixels, {len(distinct_samples)} quantized tones, "
+        f"rgb min={tuple(min_rgb)} max={tuple(max_rgb)}, non_opaque={non_opaque}"
+    )
+    if non_opaque > 0:
+        print(f"expected opaque photo canvas, found {non_opaque} translucent pixels", file=sys.stderr)
+        return 1
+    if ratio < 0.05:
+        print(f"expected >= 5% non-background photo pixels, got {ratio:.2%}", file=sys.stderr)
+        return 1
+    if len(distinct_samples) < 4:
+        print(f"expected non-uniform photo content (>= 4 tones), got {len(distinct_samples)}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("png")
     parser.add_argument("--background", required=True, help="expected canvas colour as RRGGBB")
     parser.add_argument("--tolerance", type=int, default=2, help="per-channel tolerance in 8-bit steps")
     parser.add_argument("--min-coverage", type=float, default=0.99)
+    parser.add_argument(
+        "--expect-photo",
+        action="store_true",
+        help="verify the central viewport contains non-uniform opaque photo pixels distinct from --background",
+    )
     args = parser.parse_args()
 
     bg = args.background
@@ -93,6 +162,10 @@ def main() -> int:
     width, height, channels, pixels = read_png_rgb(args.png)
     expected = bytes.fromhex(bg)
     tol = args.tolerance
+
+    if args.expect_photo:
+        return check_photo_region(width, height, channels, pixels, expected, tol)
+
     matching = sum(
         1
         for i in range(0, len(pixels), channels)

@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 6.8 LTS 后经 CMAKE_PREFIX_PATH 传入。
-find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Test)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # 宿主只能走冻结 C ABI：头文件目录只暴露 ffi/，库取自已构建好的 lutools Linux 目录，不在这里重编核心。
@@ -22,11 +22,40 @@ set_target_properties(rawlab_sony2fuji PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../lutools/include/sony2fuji/ffi"
 )
 
-qt_add_executable(rawlab App/main.cpp)
-qt_add_qml_module(rawlab
+qt_add_library(rawlab_linux_core STATIC
+    Bridge/Rfb1Encoder.h
+    Bridge/Rfb1Encoder.cpp
+    Bridge/DevelopWorker.h
+    Bridge/DevelopWorker.cpp
+    Bridge/DevelopController.h
+    Bridge/DevelopController.cpp
+    Viewport/RawViewportItem.h
+    Viewport/RawViewportItem.cpp
+)
+qt_add_qml_module(rawlab_linux_core
     URI RawLabLinux
+    VERSION 1.0
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/RawLabLinux"
     QML_FILES Qml/Main.qml
 )
-target_include_directories(rawlab PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(rawlab_linux_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
+)
+target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
+target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji)
+
+qt_add_executable(rawlab App/main.cpp)
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
-target_link_libraries(rawlab PRIVATE Qt6::Gui Qt6::Quick rawlab_sony2fuji)
+target_link_libraries(rawlab PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2)
+
+enable_testing()
+qt_add_executable(develop_viewport_tests tests/develop_viewport_tests.cpp)
+target_compile_options(develop_viewport_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(develop_viewport_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(develop_viewport_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME develop_viewport_tests COMMAND develop_viewport_tests)

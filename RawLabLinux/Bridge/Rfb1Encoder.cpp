@@ -1,0 +1,307 @@
+#include "Rfb1Encoder.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace rawlab {
+namespace {
+
+inline void writeU16LE(std::vector<uint8_t>& dst, uint16_t v) {
+    dst.push_back(static_cast<uint8_t>(v & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+}
+
+inline void writeU32LE(std::vector<uint8_t>& dst, uint32_t v) {
+    dst.push_back(static_cast<uint8_t>(v & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    dst.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+}
+
+inline float normalizeZero(float v) noexcept {
+    return v == 0.0f ? 0.0f : v;
+}
+
+inline float clampWireUnit(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    return normalizeZero(std::clamp(v, -1.0f, 1.0f));
+}
+
+inline float toWireMultiplier(float delta) noexcept {
+    if (!std::isfinite(delta)) return 1.0f;
+    return normalizeZero(std::clamp(1.0f + delta, 0.0f, 2.0f));
+}
+
+inline float clampWireExposure(float ev) noexcept {
+    if (!std::isfinite(ev)) return 0.0f;
+    return normalizeZero(std::clamp(ev, -20.0f, 20.0f));
+}
+
+inline float clampWireTemp(float kelvin) noexcept {
+    if (!std::isfinite(kelvin)) return 6500.0f;
+    return normalizeZero(std::clamp(kelvin, 2000.0f, 50000.0f));
+}
+
+inline float clampWireTint(float tint) noexcept {
+    if (!std::isfinite(tint)) return 0.0f;
+    return normalizeZero(std::clamp(tint, -150.0f, 150.0f));
+}
+
+inline uint32_t wireExposureMode(const SdrDevelopParams& p) noexcept {
+    return p.rasterInput
+        ? static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)
+        : static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+}
+
+inline bool floatBitsEqual(float a, float b) noexcept {
+    uint32_t ua = 0u;
+    uint32_t ub = 0u;
+    const float na = normalizeZero(a);
+    const float nb = normalizeZero(b);
+    std::memcpy(&ua, &na, sizeof(ua));
+    std::memcpy(&ub, &nb, sizeof(ub));
+    return ua == ub;
+}
+
+SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
+    SdrDevelopParams out = raw;
+    out.exposureEv = clampWireExposure(raw.exposureEv);
+    out.contrast = clampWireUnit(raw.contrast);
+    out.highlights = clampWireUnit(raw.highlights);
+    out.shadows = clampWireUnit(raw.shadows);
+    out.blackPoint = clampWireUnit(raw.blackPoint);
+    out.whitePoint = clampWireUnit(raw.whitePoint);
+    out.vibrance = clampWireUnit(raw.vibrance);
+    out.saturation = clampWireUnit(raw.saturation);
+    out.wbTempKelvin = clampWireTemp(raw.wbTempKelvin);
+    out.wbTint = clampWireTint(raw.wbTint);
+    return out;
+}
+
+}  // namespace
+
+bool SdrDevelopParams::hasNeutralAdjustments() const noexcept {
+    const SdrDevelopParams n = normalizeParams(*this);
+    return n.exposureEv == 0.0f &&
+           n.contrast == 0.0f &&
+           n.highlights == 0.0f &&
+           n.shadows == 0.0f &&
+           n.blackPoint == 0.0f &&
+           n.whitePoint == 0.0f &&
+           n.vibrance == 0.0f &&
+           n.saturation == 0.0f &&
+           n.wbMode == 0u &&
+           n.wbTempKelvin == 6500.0f &&
+           n.wbTint == 0.0f;
+}
+
+bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept {
+    const SdrDevelopParams a = normalizeParams(*this);
+    const SdrDevelopParams b = normalizeParams(other);
+    return a.schemaVersion == b.schemaVersion &&
+           a.processingVersion == b.processingVersion &&
+           a.x3fMode == b.x3fMode &&
+           a.rasterInput == b.rasterInput &&
+           a.exportColorSpace == b.exportColorSpace &&
+           floatBitsEqual(a.exposureEv, b.exposureEv) &&
+           floatBitsEqual(a.contrast, b.contrast) &&
+           floatBitsEqual(a.highlights, b.highlights) &&
+           floatBitsEqual(a.shadows, b.shadows) &&
+           floatBitsEqual(a.blackPoint, b.blackPoint) &&
+           floatBitsEqual(a.whitePoint, b.whitePoint) &&
+           floatBitsEqual(a.vibrance, b.vibrance) &&
+           floatBitsEqual(a.saturation, b.saturation) &&
+           a.wbMode == b.wbMode &&
+           floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin) &&
+           floatBitsEqual(a.wbTint, b.wbTint);
+}
+
+Rfb1FrameBuilder::Rfb1FrameBuilder(Rfb1FrameOp op) noexcept : op_(op) {}
+
+void Rfb1FrameBuilder::addRawRecord(
+    uint16_t tag,
+    uint8_t valueType,
+    uint8_t flags,
+    const void* data,
+    uint32_t len
+) {
+    writeU16LE(payload_, tag);
+    payload_.push_back(valueType);
+    payload_.push_back(flags);
+    writeU32LE(payload_, len);
+    if (len > 0u && data != nullptr) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        payload_.insert(payload_.end(), bytes, bytes + len);
+    }
+    ++recordCount_;
+}
+
+void Rfb1FrameBuilder::addBool(Rfb1Tag tag, bool value) {
+    const uint8_t byte = value ? 1u : 0u;
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(Rfb1ValueType::Bool), 0u, &byte, 1u);
+}
+
+void Rfb1FrameBuilder::addU32(Rfb1Tag tag, uint32_t value) {
+    uint8_t buf[4] = {
+        static_cast<uint8_t>(value & 0xFFu),
+        static_cast<uint8_t>((value >> 8u) & 0xFFu),
+        static_cast<uint8_t>((value >> 16u) & 0xFFu),
+        static_cast<uint8_t>((value >> 24u) & 0xFFu)
+    };
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(Rfb1ValueType::U32), 0u, buf, 4u);
+}
+
+void Rfb1FrameBuilder::addI32(Rfb1Tag tag, int32_t value) {
+    uint32_t raw = 0u;
+    std::memcpy(&raw, &value, sizeof(raw));
+    uint8_t buf[4] = {
+        static_cast<uint8_t>(raw & 0xFFu),
+        static_cast<uint8_t>((raw >> 8u) & 0xFFu),
+        static_cast<uint8_t>((raw >> 16u) & 0xFFu),
+        static_cast<uint8_t>((raw >> 24u) & 0xFFu)
+    };
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(Rfb1ValueType::I32), 0u, buf, 4u);
+}
+
+void Rfb1FrameBuilder::addF32(Rfb1Tag tag, float value) {
+    const float clean = normalizeZero(value);
+    uint32_t raw = 0u;
+    std::memcpy(&raw, &clean, sizeof(raw));
+    uint8_t buf[4] = {
+        static_cast<uint8_t>(raw & 0xFFu),
+        static_cast<uint8_t>((raw >> 8u) & 0xFFu),
+        static_cast<uint8_t>((raw >> 16u) & 0xFFu),
+        static_cast<uint8_t>((raw >> 24u) & 0xFFu)
+    };
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(Rfb1ValueType::F32), 0u, buf, 4u);
+}
+
+void Rfb1FrameBuilder::addUtf8(Rfb1Tag tag, std::string_view value) {
+    addRawRecord(
+        static_cast<uint16_t>(tag),
+        static_cast<uint8_t>(Rfb1ValueType::Utf8),
+        0u,
+        value.data(),
+        static_cast<uint32_t>(value.size())
+    );
+}
+
+std::vector<uint8_t> Rfb1FrameBuilder::build() const {
+    std::vector<uint8_t> out;
+    out.reserve(kRfb1FrameHeaderBytes + payload_.size());
+    out.insert(out.end(), kRfb1Magic, kRfb1Magic + 4);
+    writeU16LE(out, kRfb1WireVersion);
+    writeU16LE(out, static_cast<uint16_t>(op_));  // SDR bit (0x0004) stays 0
+    writeU32LE(out, recordCount_);
+    writeU32LE(out, static_cast<uint32_t>(payload_.size()));
+    out.insert(out.end(), payload_.begin(), payload_.end());
+    return out;
+}
+
+std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
+    const SdrDevelopParams p = normalizeParams(params);
+    Rfb1FrameBuilder fb(Rfb1FrameOp::FullSnapshot);
+
+    fb.addU32(Rfb1Tag::SchemaVersion, p.schemaVersion);
+    fb.addU32(Rfb1Tag::ProcessingVersion, p.processingVersion);
+    fb.addU32(Rfb1Tag::X3fMode, p.x3fMode);
+    fb.addBool(Rfb1Tag::RasterInput, p.rasterInput);
+    fb.addU32(Rfb1Tag::ExportColorSpace, p.exportColorSpace);
+
+    fb.addU32(Rfb1Tag::ExposureMode, wireExposureMode(p));
+    fb.addF32(Rfb1Tag::Brightness, 1.0f);
+    fb.addF32(Rfb1Tag::ExposureEv, p.exposureEv);
+    fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(p.contrast));
+    fb.addF32(Rfb1Tag::Highlights, p.highlights);
+    fb.addF32(Rfb1Tag::Shadows, p.shadows);
+    fb.addF32(Rfb1Tag::ToneBlackPoint, p.blackPoint);
+    fb.addF32(Rfb1Tag::ToneWhitePoint, p.whitePoint);
+    fb.addF32(Rfb1Tag::ColorVibrance, p.vibrance);
+    fb.addF32(Rfb1Tag::Saturation, toWireMultiplier(p.saturation));
+
+    fb.addU32(Rfb1Tag::WbMode, p.wbMode);
+    fb.addF32(Rfb1Tag::WbTempKelvin, p.wbTempKelvin);
+    fb.addF32(Rfb1Tag::WbTint, p.wbTint);
+
+    return fb.build();
+}
+
+std::vector<uint8_t> encodeIncrementalPatch(
+    const SdrDevelopParams& prev,
+    const SdrDevelopParams& next,
+    uint32_t* outRecordCount
+) {
+    const SdrDevelopParams a = normalizeParams(prev);
+    const SdrDevelopParams b = normalizeParams(next);
+    Rfb1FrameBuilder fb(Rfb1FrameOp::IncrementalPatch);
+
+    if (a.schemaVersion != b.schemaVersion) fb.addU32(Rfb1Tag::SchemaVersion, b.schemaVersion);
+    if (a.processingVersion != b.processingVersion) fb.addU32(Rfb1Tag::ProcessingVersion, b.processingVersion);
+    if (a.x3fMode != b.x3fMode) fb.addU32(Rfb1Tag::X3fMode, b.x3fMode);
+    if (a.rasterInput != b.rasterInput) {
+        fb.addBool(Rfb1Tag::RasterInput, b.rasterInput);
+        fb.addU32(Rfb1Tag::ExposureMode, wireExposureMode(b));
+    }
+    if (a.exportColorSpace != b.exportColorSpace) fb.addU32(Rfb1Tag::ExportColorSpace, b.exportColorSpace);
+
+    if (!floatBitsEqual(a.exposureEv, b.exposureEv)) fb.addF32(Rfb1Tag::ExposureEv, b.exposureEv);
+    if (!floatBitsEqual(a.contrast, b.contrast)) fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(b.contrast));
+    if (!floatBitsEqual(a.highlights, b.highlights)) fb.addF32(Rfb1Tag::Highlights, b.highlights);
+    if (!floatBitsEqual(a.shadows, b.shadows)) fb.addF32(Rfb1Tag::Shadows, b.shadows);
+    if (!floatBitsEqual(a.blackPoint, b.blackPoint)) fb.addF32(Rfb1Tag::ToneBlackPoint, b.blackPoint);
+    if (!floatBitsEqual(a.whitePoint, b.whitePoint)) fb.addF32(Rfb1Tag::ToneWhitePoint, b.whitePoint);
+    if (!floatBitsEqual(a.vibrance, b.vibrance)) fb.addF32(Rfb1Tag::ColorVibrance, b.vibrance);
+    if (!floatBitsEqual(a.saturation, b.saturation)) fb.addF32(Rfb1Tag::Saturation, toWireMultiplier(b.saturation));
+
+    if (a.wbMode != b.wbMode) fb.addU32(Rfb1Tag::WbMode, b.wbMode);
+    if (!floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin)) fb.addF32(Rfb1Tag::WbTempKelvin, b.wbTempKelvin);
+    if (!floatBitsEqual(a.wbTint, b.wbTint)) fb.addF32(Rfb1Tag::WbTint, b.wbTint);
+
+    if (outRecordCount != nullptr) {
+        *outRecordCount = fb.recordCount();
+    }
+    if (fb.recordCount() == 0u) {
+        return {};
+    }
+    return fb.build();
+}
+
+sony2fuji_status SessionCommitTracker::commit(sony2fuji_session* session, const SdrDevelopParams& desired) {
+    if (session == nullptr) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    const SdrDevelopParams normalized = normalizeParams(desired);
+    if (!hasCommitted_) {
+        const std::vector<uint8_t> frame = encodeFullSnapshot(normalized);
+        const sony2fuji_status status = sony2fuji_apply_params_binary(session, frame.data(), frame.size());
+        if (status == SONY2FUJI_STATUS_OK) {
+            committed_ = normalized;
+            hasCommitted_ = true;
+            ++fullSnapshotCount_;
+        }
+        return status;
+    }
+
+    uint32_t recordCount = 0u;
+    const std::vector<uint8_t> patch = encodeIncrementalPatch(committed_, normalized, &recordCount);
+    if (recordCount == 0u) {
+        ++skippedCommitCount_;
+        return SONY2FUJI_STATUS_OK;
+    }
+
+    const sony2fuji_status status = sony2fuji_apply_params_binary(session, patch.data(), patch.size());
+    if (status == SONY2FUJI_STATUS_OK) {
+        committed_ = normalized;
+        ++incrementalPatchCount_;
+    } else {
+        invalidate();
+    }
+    return status;
+}
+
+void SessionCommitTracker::invalidate() noexcept {
+    hasCommitted_ = false;
+}
+
+}  // namespace rawlab

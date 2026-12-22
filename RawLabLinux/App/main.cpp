@@ -1,17 +1,26 @@
-#include <QCommandLineParser>
-#include <QGuiApplication>
-#include <QImage>
-#include <QQmlApplicationEngine>
-#include <QQuickWindow>
-
-#include <cstdio>
-
+#include "Bridge/DevelopController.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/AgentPolicy.g.h"
 #include "Generated/Catalog.g.h"
 #include "Generated/Strings.g.h"
 #include "Generated/Version.g.h"
+#include "Viewport/RawViewportItem.h"
 #include "sony2fuji_c.h"
+
+#include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QImage>
+#include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTimer>
+
+#include <cmath>
+#include <cstdio>
+
+Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
 static_assert(rawlab::generated::kAllFields.size() == 120);
 static_assert(rawlab::generated::kTransferFieldIds.size() == 117);
@@ -21,22 +30,142 @@ static_assert(rawlab::generated::kBuildNumber >= 1);
 static_assert(rawlab::generated::kNominalMaxPlanSteps >= 1);
 static_assert(rawlab::generated::translate("曝光", rawlab::generated::Locale::En) == "Exposure");
 
+namespace {
+
+bool parseDoubleOption(const QCommandLineParser& parser, const QCommandLineOption& opt, double& outValue) {
+    bool ok = false;
+    const double parsed = parser.value(opt).toDouble(&ok);
+    if (!ok || !std::isfinite(parsed)) {
+        return false;
+    }
+    outValue = parsed;
+    return true;
+}
+
+bool parseIntOption(const QCommandLineParser& parser, const QCommandLineOption& opt, int& outValue) {
+    bool ok = false;
+    const int parsed = parser.value(opt).toInt(&ok);
+    if (!ok || parsed < 0) {
+        return false;
+    }
+    outValue = parsed;
+    return true;
+}
+
+void wireEmptySmokeCapture(QQuickWindow* window, const QString& path) {
+    // Queue grabWindow after frameSwapped to avoid re-entering the render loop.
+    QObject::connect(
+        window, &QQuickWindow::frameSwapped, window,
+        [window, path] {
+            const QImage frame = window->grabWindow();
+            QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
+        },
+        static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection)
+    );
+}
+
+void wirePhotoSmokeCapture(
+    QQuickWindow* window,
+    rawlab::DevelopController* controller,
+    rawlab::RawViewportItem* viewport,
+    const QString& path
+) {
+    const quint64 targetPhotoEpoch = controller->currentPhotoEpoch();
+    const quint64 targetParamEpoch = controller->currentParamEpoch();
+    auto captured = std::make_shared<bool>(false);
+
+    QTimer::singleShot(60000, window, [captured] {
+        if (!*captured) {
+            std::fprintf(stderr, "Timed out waiting for settled photo frame in --smoke mode\n");
+            std::fflush(stderr);
+            QCoreApplication::exit(2);
+        }
+    });
+
+    QObject::connect(controller, &rawlab::DevelopController::loadFailed, window,
+                     [captured](const QString& message) {
+                         if (!*captured) {
+                             *captured = true;
+                             std::fprintf(stderr, "Photo load failed: %s\n", qPrintable(message));
+                             std::fflush(stderr);
+                             QCoreApplication::exit(1);
+                         }
+                     });
+
+    QObject::connect(
+        viewport, &rawlab::RawViewportItem::frameUploaded, window,
+        [window, path, targetPhotoEpoch, targetParamEpoch, captured](
+            quint64 photoEpoch, quint64 paramEpoch, bool interactive
+        ) {
+            if (*captured || interactive || photoEpoch != targetPhotoEpoch || paramEpoch < targetParamEpoch) {
+                return;
+            }
+            *captured = true;
+            QObject::connect(
+                window, &QQuickWindow::frameSwapped, window,
+                [window, path] {
+                    const QImage frame = window->grabWindow();
+                    QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
+                },
+                static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection)
+            );
+            window->update();
+        }
+    );
+}
+
+}  // namespace
+
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
     QGuiApplication::setApplicationVersion(
         QString::fromUtf8(rawlab::generated::kVersion.data(),
                           static_cast<qsizetype>(rawlab::generated::kVersion.size())));
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption smoke(QStringLiteral("smoke"),
-                                   QStringLiteral("Save the first rendered frame to <png> and exit."),
-                                   QStringLiteral("png"));
-    parser.addOption(smoke);
+    const QCommandLineOption smokeOpt(
+        QStringLiteral("smoke"),
+        QStringLiteral("Save the rendered frame to <png> and exit."),
+        QStringLiteral("png")
+    );
+    const QCommandLineOption openOpt(
+        QStringLiteral("open"),
+        QStringLiteral("Open <photo> on startup."),
+        QStringLiteral("photo")
+    );
+    const QCommandLineOption exposureOpt(
+        QStringLiteral("exposure-ev"),
+        QStringLiteral("Initial exposure adjustment in EV."),
+        QStringLiteral("ev")
+    );
+    const QCommandLineOption previewEdgeOpt(
+        QStringLiteral("preview-edge"),
+        QStringLiteral("Preview long edge in pixels (default 2048; 0 = native)."),
+        QStringLiteral("px")
+    );
+    parser.addOption(smokeOpt);
+    parser.addOption(openOpt);
+    parser.addOption(exposureOpt);
+    parser.addOption(previewEdgeOpt);
     parser.process(app);
 
-    // 版本号来自冻结头文件，再调一次库函数，确认运行时确实加载到了 libsony2fuji.so。
+    double initialExposure = 0.0;
+    const bool hasExposure = parser.isSet(exposureOpt);
+    if (hasExposure && !parseDoubleOption(parser, exposureOpt, initialExposure)) {
+        std::fprintf(stderr, "Invalid --exposure-ev value\n");
+        return 2;
+    }
+
+    int previewEdge = 2048;
+    const bool hasPreviewEdge = parser.isSet(previewEdgeOpt);
+    if (hasPreviewEdge && !parseIntOption(parser, previewEdgeOpt, previewEdge)) {
+        std::fprintf(stderr, "Invalid --preview-edge value\n");
+        return 2;
+    }
+
     std::printf("libsony2fuji request ABI v%u, status OK=\"%s\"\n", SONY2FUJI_REQUEST_VERSION,
                 sony2fuji_status_message(SONY2FUJI_STATUS_OK));
     std::fflush(stdout);
@@ -47,19 +176,39 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (parser.isSet(smoke)) {
-        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
-        if (window == nullptr) {
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    if (window == nullptr) {
+        return 1;
+    }
+
+    auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+    auto* viewport = window->property("viewport").value<rawlab::RawViewportItem*>();
+
+    if (controller != nullptr) {
+        if (hasPreviewEdge) {
+            controller->setPreviewLongEdge(previewEdge);
+        }
+        if (hasExposure) {
+            controller->setExposureEv(initialExposure, false);
+        }
+    }
+
+    const bool hasOpen = parser.isSet(openOpt);
+    if (hasOpen) {
+        if (controller == nullptr || viewport == nullptr) {
+            std::fprintf(stderr, "Failed to resolve DevelopController or RawViewportItem from Main.qml\n");
             return 1;
         }
-        // 只在冒烟退出前通过队列信号抓一帧存盘，避免 basic 渲染循环内重入；像素检查交给外部脚本。
-        QObject::connect(
-            window, &QQuickWindow::frameSwapped, window,
-            [window, path = parser.value(smoke)] {
-                const QImage frame = window->grabWindow();
-                QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
-            },
-            static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
+        controller->openFile(parser.value(openOpt));
     }
+
+    if (parser.isSet(smokeOpt)) {
+        if (hasOpen) {
+            wirePhotoSmokeCapture(window, controller, viewport, parser.value(smokeOpt));
+        } else {
+            wireEmptySmokeCapture(window, parser.value(smokeOpt));
+        }
+    }
+
     return QGuiApplication::exec();
 }

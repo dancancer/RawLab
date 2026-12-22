@@ -1,0 +1,452 @@
+#include "DevelopController.h"
+#include "Generated/AdjustmentFieldSpec.g.h"
+#include "Generated/Strings.g.h"
+
+#include <QFileInfo>
+#include <QLocale>
+#include <QMetaObject>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace rawlab {
+
+DevelopController::DevelopController(QObject* parent) : QObject(parent) {
+    settleTimer_.setSingleShot(true);
+    settleTimer_.setInterval(120);
+    connect(&settleTimer_, &QTimer::timeout, this, [this] {
+        if (hasPhoto_) {
+            scheduleRender(false);
+        }
+    });
+
+    worker_ = std::make_unique<DevelopWorker>(
+        [this](std::shared_ptr<const RenderedFrame> frame) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, frame = std::move(frame)] { handleWorkerFrame(frame); },
+                Qt::QueuedConnection
+            );
+        },
+        [this](uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, photoEpoch, paramEpoch, message] {
+                    handleWorkerError(photoEpoch, paramEpoch, message);
+                },
+                Qt::QueuedConnection
+            );
+        }
+    );
+}
+
+DevelopController::~DevelopController() {
+    settleTimer_.stop();
+    // Join worker thread before destroying controller members referenced by callbacks.
+    worker_.reset();
+}
+
+QString DevelopController::backendToString(int backend) {
+    switch (static_cast<sony2fuji_render_backend>(backend)) {
+        case SONY2FUJI_BACKEND_GLES:
+            return QStringLiteral("GLES");
+        case SONY2FUJI_BACKEND_METAL:
+            return QStringLiteral("Metal");
+        case SONY2FUJI_BACKEND_D3D11:
+            return QStringLiteral("D3D11");
+        case SONY2FUJI_BACKEND_CPU:
+        default:
+            return QStringLiteral("CPU");
+    }
+}
+
+void DevelopController::openFile(const QString& path) {
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+
+    settleTimer_.stop();
+    ++photoEpoch_;
+    latestEditedFrame_.reset();
+    neutralFrame_.reset();
+    neutralRequestEpoch_ = 0u;
+
+    if (comparingBefore_) {
+        comparingBefore_ = false;
+        emit comparingBeforeChanged();
+    }
+    if (viewport_) {
+        viewport_->clearFrame(photoEpoch_);
+    }
+
+    hasPhoto_ = true;
+    currentPath_ = trimmed;
+    fileName_ = QFileInfo(trimmed).fileName();
+    imageWidth_ = 0;
+    imageHeight_ = 0;
+    frameEpoch_ = 0u;
+    settledEpoch_ = 0u;
+    setErrorMessage({});
+
+    fitMode_ = true;
+    zoomScale_ = 1.0;
+    panX_ = 0.0;
+    panY_ = 0.0;
+    syncViewportTransform();
+
+    emit photoStateChanged();
+    emit frameInfoChanged();
+    emit viewChanged();
+
+    scheduleRender(false);
+}
+
+void DevelopController::openUrl(const QUrl& url) {
+    if (url.isLocalFile()) {
+        openFile(url.toLocalFile());
+    } else if (url.isValid()) {
+        openFile(url.toString());
+    }
+}
+
+void DevelopController::clearPhoto() {
+    settleTimer_.stop();
+    ++photoEpoch_;
+    latestEditedFrame_.reset();
+    neutralFrame_.reset();
+    neutralRequestEpoch_ = 0u;
+
+    if (comparingBefore_) {
+        comparingBefore_ = false;
+        emit comparingBeforeChanged();
+    }
+    if (viewport_) {
+        viewport_->clearFrame(photoEpoch_);
+    }
+
+    hasPhoto_ = false;
+    currentPath_.clear();
+    fileName_.clear();
+    imageWidth_ = 0;
+    imageHeight_ = 0;
+    frameEpoch_ = 0u;
+    settledEpoch_ = 0u;
+    setBusy(false);
+    setErrorMessage({});
+
+    if (worker_) {
+        worker_->enqueueClear(photoEpoch_);
+    }
+
+    emit photoStateChanged();
+    emit frameInfoChanged();
+}
+
+double DevelopController::exposureMinEv() const noexcept {
+    constexpr auto* field = rawlab::generated::findField("light.exposure");
+    static_assert(field != nullptr && field->model.min.has_value());
+    return *field->model.min;
+}
+
+double DevelopController::exposureMaxEv() const noexcept {
+    constexpr auto* field = rawlab::generated::findField("light.exposure");
+    static_assert(field != nullptr && field->model.max.has_value());
+    return *field->model.max;
+}
+
+QString DevelopController::trKey(const QString& key) const {
+    const std::string utf8Key = key.toUtf8().toStdString();
+    const std::string localeCode = QLocale::system().name().toStdString();
+    const auto locale = rawlab::generated::localeFromCode(localeCode);
+    const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
+    return QString::fromUtf8(translated.data(), static_cast<qsizetype>(translated.size()));
+}
+
+void DevelopController::setExposureEv(double value, bool interactive) {
+    const double clean = std::isfinite(value) ? value : 0.0;
+    const float clamped = static_cast<float>(std::clamp(clean, exposureMinEv(), exposureMaxEv()));
+    if (std::abs(clamped - params_.exposureEv) < 1e-6f && !interactive) {
+        return;
+    }
+    params_.exposureEv = clamped;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(interactive);
+    }
+}
+
+void DevelopController::setContrast(double value, bool interactive) {
+    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
+    if (std::abs(clamped - params_.contrast) < 1e-6f && !interactive) {
+        return;
+    }
+    params_.contrast = clamped;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(interactive);
+    }
+}
+
+void DevelopController::setHighlights(double value, bool interactive) {
+    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
+    if (std::abs(clamped - params_.highlights) < 1e-6f && !interactive) {
+        return;
+    }
+    params_.highlights = clamped;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(interactive);
+    }
+}
+
+void DevelopController::setShadows(double value, bool interactive) {
+    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
+    if (std::abs(clamped - params_.shadows) < 1e-6f && !interactive) {
+        return;
+    }
+    params_.shadows = clamped;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(interactive);
+    }
+}
+
+void DevelopController::setSaturation(double value, bool interactive) {
+    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
+    if (std::abs(clamped - params_.saturation) < 1e-6f && !interactive) {
+        return;
+    }
+    params_.saturation = clamped;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(interactive);
+    }
+}
+
+void DevelopController::resetAdjustments() {
+    SdrDevelopParams reset{};
+    if (reset == params_) {
+        return;
+    }
+    params_ = reset;
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(false);
+    }
+}
+
+void DevelopController::toggleFitActual() {
+    fitMode_ = !fitMode_;
+    if (fitMode_) {
+        zoomScale_ = 1.0;
+        panX_ = 0.0;
+        panY_ = 0.0;
+    } else {
+        zoomScale_ = 1.0;
+        panX_ = 0.0;
+        panY_ = 0.0;
+    }
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::setZoomScale(double scale) {
+    const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
+    fitMode_ = false;
+    zoomScale_ = clamped;
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::panBy(double dx, double dy) {
+    if (fitMode_) {
+        return;
+    }
+    panX_ += std::isfinite(dx) ? dx : 0.0;
+    panY_ += std::isfinite(dy) ? dy : 0.0;
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::setComparingBefore(bool comparing) {
+    if (!hasPhoto_) {
+        comparing = false;
+    }
+    if (comparing == comparingBefore_) {
+        return;
+    }
+    comparingBefore_ = comparing;
+    emit comparingBeforeChanged();
+
+    if (!viewport_) {
+        return;
+    }
+    if (comparingBefore_) {
+        if (neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_) {
+            viewport_->submitFrame(neutralFrame_, true);
+        } else {
+            scheduleNeutralCompareRender();
+        }
+    } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+        viewport_->submitFrame(latestEditedFrame_, true);
+    }
+}
+
+void DevelopController::setCanvasMargin(double margin) {
+    const double clamped = std::clamp(std::isfinite(margin) ? margin : 0.0, 0.0, 128.0);
+    if (std::abs(clamped - canvasMargin_) < 1e-6) {
+        return;
+    }
+    canvasMargin_ = clamped;
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::setPreviewLongEdge(int edge) {
+    const int clamped = std::max(0, edge);
+    if (clamped == previewLongEdge_) {
+        return;
+    }
+    previewLongEdge_ = clamped;
+    emit previewLongEdgeChanged();
+    if (hasPhoto_) {
+        scheduleRender(false);
+    }
+}
+
+void DevelopController::attachViewport(RawViewportItem* viewport) {
+    viewport_ = viewport;
+    syncViewportTransform();
+    if (viewport_ && hasPhoto_) {
+        const auto& active = (comparingBefore_ && neutralFrame_) ? neutralFrame_ : latestEditedFrame_;
+        if (active && active->photoEpoch == photoEpoch_) {
+            viewport_->submitFrame(active, true);
+        }
+    }
+}
+
+void DevelopController::scheduleRender(bool interactive) {
+    if (!hasPhoto_ || !worker_) {
+        return;
+    }
+    ++paramEpoch_;
+    setBusy(true);
+    setErrorMessage({});
+
+    DevelopJob job{};
+    job.type = DevelopJob::Type::Render;
+    job.photoEpoch = photoEpoch_;
+    job.paramEpoch = paramEpoch_;
+    job.photoPath = currentPath_.toStdString();
+    job.params = params_;
+    job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
+    job.interactive = interactive && (previewLongEdge_ > 0);
+    worker_->enqueueRender(std::move(job));
+
+    if (interactive) {
+        settleTimer_.start();
+    } else {
+        settleTimer_.stop();
+    }
+}
+
+void DevelopController::scheduleNeutralCompareRender() {
+    if (!hasPhoto_ || !worker_) {
+        return;
+    }
+    ++paramEpoch_;
+    neutralRequestEpoch_ = paramEpoch_;
+    setBusy(true);
+
+    DevelopJob job{};
+    job.type = DevelopJob::Type::Render;
+    job.photoEpoch = photoEpoch_;
+    job.paramEpoch = paramEpoch_;
+    job.photoPath = currentPath_.toStdString();
+    job.params = SdrDevelopParams{};
+    job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
+    job.interactive = false;
+    worker_->enqueueRender(std::move(job));
+}
+
+void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame) {
+    if (!frame || frame->photoEpoch != photoEpoch_) {
+        return;
+    }
+    if (frame->paramEpoch < frameEpoch_) {
+        return;
+    }
+
+    const bool isNeutralFetch = (neutralRequestEpoch_ != 0u && frame->paramEpoch == neutralRequestEpoch_);
+    if (isNeutralFetch) {
+        neutralFrame_ = frame;
+        neutralRequestEpoch_ = 0u;
+    } else {
+        latestEditedFrame_ = frame;
+        if (!frame->interactive && params_.hasNeutralAdjustments() && frame->paramEpoch == paramEpoch_) {
+            neutralFrame_ = frame;
+        }
+    }
+
+    imageWidth_ = frame->image.width();
+    imageHeight_ = frame->image.height();
+    backendName_ = backendToString(frame->backend);
+    frameEpoch_ = frame->paramEpoch;
+    if (!frame->interactive && frame->paramEpoch == paramEpoch_) {
+        settledEpoch_ = frame->paramEpoch;
+        setBusy(false);
+    }
+
+    if (viewport_) {
+        if (comparingBefore_) {
+            if (neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_) {
+                viewport_->submitFrame(neutralFrame_, true);
+            }
+        } else if (!isNeutralFetch) {
+            viewport_->submitFrame(frame, false);
+        }
+    }
+
+    emit frameInfoChanged();
+    emit frameReady(frame->photoEpoch, frame->paramEpoch, frame->interactive);
+}
+
+void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
+    if (photoEpoch != photoEpoch_ || paramEpoch < frameEpoch_) {
+        return;
+    }
+    setBusy(false);
+    setErrorMessage(message);
+    emit loadFailed(message);
+}
+
+void DevelopController::setBusy(bool value) {
+    if (value == busy_) {
+        return;
+    }
+    busy_ = value;
+    emit busyChanged();
+}
+
+void DevelopController::setErrorMessage(const QString& message) {
+    if (message == errorMessage_) {
+        return;
+    }
+    errorMessage_ = message;
+    emit errorMessageChanged();
+}
+
+void DevelopController::syncViewportTransform() {
+    if (!viewport_) {
+        return;
+    }
+    viewport_->setFitMode(fitMode_);
+    viewport_->setZoomScale(zoomScale_);
+    viewport_->setPanX(panX_);
+    viewport_->setPanY(panY_);
+    viewport_->setCanvasMargin(canvasMargin_);
+}
+
+}  // namespace rawlab
