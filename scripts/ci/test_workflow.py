@@ -3458,8 +3458,17 @@ class WorkflowContractTests(unittest.TestCase):
     def test_ios_build_framework_bounds_slice_jobs_when_parallel_slices_enabled(self):
         script_text = (ROOT / "lutools/platform/ios/build-framework.sh").read_text(encoding="utf-8")
         self.assertIn('cmake --build "$core" --config Release --target sony2fuji -j "$SLICE_JOBS"', script_text)
-        snippet = "\n".join(line for line in script_text.splitlines()[7:22])
-        for jobs, parallel, expected in (("6", "1", "2"), ("9", "1", "3"), ("2", "1", "2"), ("6", "0", "6")):
+        start = script_text.index('JOBS="${JOBS:-6}"')
+        end = script_text.index('export DEVELOPER_DIR=', start)
+        snippet = script_text[start:end]
+        for jobs, parallel, expected in (
+            ("6", "1", "2"),
+            ("9", "1", "3"),
+            ("3", "1", "2"),
+            ("2", "1", "2"),
+            ("08", "1", "08"),
+            ("6", "0", "6"),
+        ):
             with self.subTest(jobs=jobs, parallel=parallel):
                 res = subprocess.run(
                     ["/bin/bash", "-euo", "pipefail", "-c", snippet + '\nprintf "%s" "$SLICE_JOBS"'],
@@ -3467,6 +3476,7 @@ class WorkflowContractTests(unittest.TestCase):
                     capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(res.stdout, expected)
+                self.assertEqual(res.stderr, "")
 
 
 if __name__ == "__main__":

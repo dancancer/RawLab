@@ -326,6 +326,7 @@ class AppleShellHygieneTests(unittest.TestCase):
                 if k not in ("RAWLAB_SWIFTPM_CACHE", "SDKROOT", "SIM_SDK", "MACOSX_DEPLOYMENT_TARGET")
             }
             base_env["PATH"] = f"{tools}:{base_env['PATH']}"
+            base_env["RAWLAB_ARCH"] = "arm64"
 
             for label, lib, fn, sdk_var in (
                 ("mac", COMPILE_LIB, "rawlab_mac_test_init", "SDKROOT"),

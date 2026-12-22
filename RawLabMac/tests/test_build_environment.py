@@ -1059,7 +1059,7 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     def test_macos_build_script_shares_swiftpm_cache_and_reuses_prebuilt_modules(self):
         build_text = (ROOT / "RawLabMac/build.sh").read_text(encoding="utf-8")
-        start = build_text.index('SWIFTPM_SCRATCH="$BUILD/swiftpm"')
+        start = build_text.index('_HAS_SWIFTPM_HELPER=0')
         end = build_text.index('SWIFTPM_INCLUDE_FLAGS=(-I "$SWIFTPM_BIN")')
         snippet = build_text[start:end]
         with tempfile.TemporaryDirectory() as directory:

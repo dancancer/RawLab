@@ -1305,7 +1305,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         return [("release", self.same_repo_pull(base="main", head="release/0.18.0")),
                 ("hotfix", self.same_repo_pull(head="hotfix/x"))]
 
-    def test_the_full_gate_moves_only_its_arm64_rows_and_only_with_its_own_switch(self):
+    def test_the_full_gate_moves_arm64_and_ios_only_with_its_own_switch(self):
         strip = lambda v: {k: x for k, x in v.items() if k not in ("macos_matrix", "windows_runner", "ios_runner")}
         for case, event in self.full_gates():
             hosted = self.outputs("pull_request", event)

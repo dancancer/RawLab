@@ -10,10 +10,12 @@ JOBS="${JOBS:-6}"
 SLICE_JOBS="$JOBS"
 if [ "${RAWLAB_IOS_PARALLEL_SLICES:-0}" = 1 ]; then
     case "$JOBS" in
-        ''|*[!0-9]*) ;;
-        *)
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9])
             if [ "$JOBS" -gt 2 ]; then
                 SLICE_JOBS="$(( (JOBS + 2) / 3 ))"
+                if [ "$SLICE_JOBS" -lt 2 ]; then
+                    SLICE_JOBS=2
+                fi
             fi
             ;;
     esac
