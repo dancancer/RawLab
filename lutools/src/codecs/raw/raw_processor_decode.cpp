@@ -485,6 +485,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         profileMatrix, cameraMatrix, resolvedInput);
     if (matrixStatus != ErrorCode::Success) return matrixStatus;
 
+    checkProcessingCancellation();
     LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
         options.lensCorrection, width, height, channels);
     lensReport_ = correction.report();
@@ -494,10 +495,12 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     const float gain = std::exp2(baselineExposureEV_ + options.exposure) * options.brightness;
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
 
+    checkProcessingCancellation();
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
         sharpen, width, height, channels, cameraMatrix, scale, clipMask);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
 
+    checkProcessingCancellation();
     return renderProcessedOutput(
         options, width, height, channels, cameraMatrix, scale, gain,
         correction, replacement, resolvedInput, output);

@@ -421,6 +421,86 @@ void verifyFrontEndV4CustomWbFullResOptionBAndCameraExact(const std::string& raw
     }
 }
 
+void verifyColdInteractiveHalfSizeProgressiveUpgrade(const std::string& rawPath) {
+    // 1. Cold FrontEndV4 Camera+Preview interactive open uses half-size (:interactive),
+    //    then exact preview upgrades to :exact (DualAAHDVNG), and Final reuses :exact with 0 extra decodes.
+    {
+        Pipeline pipe, coldFinalPipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        coldFinalPipe.setGpuConfig(GpuMode::Auto);
+        for (auto* p : {&pipe, &coldFinalPipe}) {
+            require(p->setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "progCam v4");
+            p->setRawExposureMode(RawExposureMode::Preview);
+            p->setViewportPreview(true);
+        }
+        auto rp = makeBaseParams(rawPath, 48u, false);
+        pipe.setInteractivePreview(true);
+        OwnedPixelBuffer stage1Buf;
+        require(pipe.process(rp, &stage1Buf) == RenderStatus::Ok, "progCam stage1");
+        require(pipe.rawDecodeCount() == 1, "progCam stage1 decodes half-size once");
+
+        pipe.setInteractivePreview(false);
+        OwnedPixelBuffer stage2Buf;
+        require(pipe.process(rp, &stage2Buf) == RenderStatus::Ok, "progCam stage2");
+        require(pipe.rawDecodeCount() == 2,
+            "progCam stage2 upgrades from cold half-size (:interactive) to exact (:exact)");
+
+        // Subsequent interactive preview on warm :exact cache must NOT downgrade or re-decode.
+        pipe.setInteractivePreview(true);
+        OwnedPixelBuffer warmInterBuf;
+        require(pipe.process(rp, &warmInterBuf) == RenderStatus::Ok, "progCam warm interactive");
+        require(pipe.rawDecodeCount() == 2,
+            "warm exact cache must not be downgraded by subsequent interactive preview");
+
+        auto finalRp = rp;
+        finalRp.intent = RenderIntent::Final;
+        finalRp.longEdge = 64u;
+        pipe.setInteractivePreview(false);
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalRp, &sessionFinal) == RenderStatus::Ok, "progCam Final");
+        require(pipe.rawDecodeCount() == 2, "progCam Final reuses stage2 exact cache with 0 extra decodes");
+        require(coldFinalPipe.process(finalRp, &coldFinal) == RenderStatus::Ok, "progCam cold Final");
+        require(maxByteDiff(sessionFinal, coldFinal) <= 1, "progCam Final matches cold Final");
+    }
+
+    // 2. Cold FrontEndV4 custom Temperature WB + Preview interactive open uses half-size (:interactive),
+    //    Stage 2 exact viewport upgrades to full-res Option B (:viewport-fast) without key collision,
+    //    and Final upgrades cleanly to :exact matching cold Final.
+    {
+        Pipeline pipe, coldFinalPipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        coldFinalPipe.setGpuConfig(GpuMode::Auto);
+        for (auto* p : {&pipe, &coldFinalPipe}) {
+            require(p->setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "progTemp v4");
+            p->setRawExposureMode(RawExposureMode::Preview);
+            p->setViewportPreview(true);
+        }
+        auto rp = makeBaseParams(rawPath, 48u, false);
+        rp.wbMode = RenderWhiteBalanceMode::Temperature;
+        rp.temperature = 4370.0f;
+        rp.tint = -24.0f;
+        pipe.setInteractivePreview(true);
+        OwnedPixelBuffer stage1Buf;
+        require(pipe.process(rp, &stage1Buf) == RenderStatus::Ok, "progTemp stage1");
+        require(pipe.rawDecodeCount() == 1, "progTemp stage1 decodes half-size once");
+
+        pipe.setInteractivePreview(false);
+        OwnedPixelBuffer stage2Buf;
+        require(pipe.process(rp, &stage2Buf) == RenderStatus::Ok, "progTemp stage2");
+        require(pipe.rawDecodeCount() == 2,
+            "progTemp stage2 upgrades from :interactive to :viewport-fast without key collision");
+
+        auto finalRp = rp;
+        finalRp.intent = RenderIntent::Final;
+        finalRp.longEdge = 64u;
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalRp, &sessionFinal) == RenderStatus::Ok, "progTemp Final");
+        require(pipe.rawDecodeCount() == 3, "progTemp Final upgrades from :viewport-fast to :exact");
+        require(coldFinalPipe.process(finalRp, &coldFinal) == RenderStatus::Ok, "progTemp cold Final");
+        require(maxByteDiff(sessionFinal, coldFinal) <= 1, "progTemp Final matches cold Final");
+    }
+}
+
 }
 
 int main() {
@@ -434,6 +514,7 @@ int main() {
         verifyWaveletAtmosphereGeometryWbShortcut(rawPath);
         verifyFrontEndV4FitToWindowOptionBAndFinalParity(rawPath);
         verifyFrontEndV4CustomWbFullResOptionBAndCameraExact(rawPath);
+        verifyColdInteractiveHalfSizeProgressiveUpgrade(rawPath);
         std::cout << "PASS: interactive+viewport WB transitions preserve GPU/CPU parity, cache invalidation, and settled exactness\n";
         return 0;
     } catch (const std::exception& error) {

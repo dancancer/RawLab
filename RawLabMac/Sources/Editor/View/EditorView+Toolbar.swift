@@ -318,6 +318,7 @@ extension EditorView {
 
     func openWorkspacePhoto(_ url: URL) {
         guard !model.isAgentTakeoverLocked else { return }
+        model.updateBrowsingFolderPhotos(browser.folder?.photos)
         model.open(url)
         if model.file?.standardizedFileURL == url.standardizedFileURL, !model.geometryDraftDeparturePending {
             workspaceLayout.photoOpened()

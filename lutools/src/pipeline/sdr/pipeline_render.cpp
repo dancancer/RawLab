@@ -384,12 +384,13 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             caches.lensReport = caches.rawLensReport;
             status = RenderStatus::Ok;
         } else {
-            const bool allowViewportHalf = canUseViewportHalfSizeRaw();
-            const bool forceFullRes = !allowViewportHalf &&
+            const bool coldInteractiveHalf = canUseColdInteractiveHalfSizeRaw();
+            const bool allowViewportHalf = !coldInteractiveHalf && canUseViewportHalfSizeRaw();
+            const bool forceFullRes = !coldInteractiveHalf && !allowViewportHalf &&
                 (geometryActive || atmosphereActive ||
                  (basicToneActive && !(viewport.interactivePreview && viewportPreview_)));
             status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true,
-                forceFullRes, allowViewportHalf);
+                forceFullRes, allowViewportHalf, coldInteractiveHalf);
             if (status == RenderStatus::Ok && viewportPreview_ &&
                 std::pair{image_.width, image_.height} != rawCache.rawNativeSize) {
                 int reqW = 0, reqH = 0;

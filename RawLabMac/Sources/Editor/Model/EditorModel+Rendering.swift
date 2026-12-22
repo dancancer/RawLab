@@ -6,7 +6,10 @@ import UniformTypeIdentifiers
 extension EditorModel {
     func setInteracting(_ value: Bool) {
         guard scheduler.interacting != value else { return }
-        if value { beginAdjustmentInteraction() }
+        if value {
+            cancelAdjacentPrefetch()
+            beginAdjustmentInteraction()
+        }
         scheduler.setInteracting(value)
         guard file != nil else { refreshBusy(); return }
         if geometryDraft != nil {
@@ -63,6 +66,7 @@ extension EditorModel {
     }
     func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
+        cancelAdjacentPrefetch(unlessMatching: immediate ? referenceSource(file) : nil)
         if !masterRecipePreviewPanelVisible,
            masterRecipePreviewCache.key != nil,
            masterRecipePreviewCache.key != currentMasterRecipePreviewKey {
@@ -167,19 +171,19 @@ extension EditorModel {
             }
             defer { if needsCameraHDRProbe { cameraHDRGroup.wait() } }
             do {
-                let sourceReplaced: Bool
-                if let previous = self.originalCache?.key.source ?? self.geometryReferenceCache?.key.source,
-                   previous.url == work.source.url, previous != work.source {
-                    sourceReplaced = true
-                } else {
-                    sourceReplaced = false
-                }
-                if sourceReplaced {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.clearReferenceView(evictCache: true)
+                let sourceReplaced = self.detectSourceReplaced(for: work.source)
+                let sessionOutcome = try self.parkOrAdoptWarmSession(for: work, sourceReplaced: sourceReplaced)
+                if let hit = sessionOutcome.instantHit {
+                    let resolvedHDR = self.resolveInstantHitCameraHDR(
+                        hit: hit, work: work, needsCameraHDRProbe: needsCameraHDRProbe,
+                        cameraHDRGroup: cameraHDRGroup, probedCameraHDR: { probedCameraHDR.info })
+                    DispatchQueue.main.async {
+                        self.finish(request, neutral: hit.neutral, result: hit.result, failure: nil,
+                                    originalSourceSize: hit.originalSourceSize, probedCameraHDR: resolvedHDR)
                     }
+                    return
                 }
-                let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
+                let activeEngine = sessionOutcome.engine
                 let shouldCancelRef: () -> Bool = { [weak self] in self?.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) ?? true }
                 let shouldCancelExact: (() -> Bool)? = work.pass == .exact ? shouldCancelRef : nil
                 if work.settings.isHDREditing {
@@ -213,6 +217,17 @@ extension EditorModel {
                 let origSize: CGSize?
                 let resolvedCameraHDR: HDRSourceInfo??
                 if (needOriginal || needInitialNeutral) && !work.editingGeometry {
+                    if try self.renderProgressiveColdOpenIfEligible(
+                        work: work, request: request, activeEngine: activeEngine,
+                        adoptedWarm: sessionOutcome.adoptedWarm, needInitialNeutral: needInitialNeutral,
+                        shouldCancelRef: shouldCancelRef, cameraHDRGroup: cameraHDRGroup,
+                        needsCameraHDRProbe: needsCameraHDRProbe, probedCameraHDR: { probedCameraHDR.info },
+                        isSuperseded: { self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) }
+                    ) {
+                        let earlyCameraHDR: HDRSourceInfo?? = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
+                        DispatchQueue.main.async { self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR) }
+                        return
+                    }
                     result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
@@ -278,6 +293,8 @@ extension EditorModel {
                     if needsCameraHDRProbe { cameraHDRGroup.wait() }
                     resolvedCameraHDR = needsCameraHDRProbe ? .some(probedCameraHDR.info) : nil
                 }
+                self.recordCompletedWarmSessionFrame(work: work, activeEngine: activeEngine, neutral: neutral,
+                                                     result: result, originalSourceSize: origSize, probedCameraHDR: resolvedCameraHDR)
                 DispatchQueue.main.async {
                     self.finish(request, neutral: neutral, result: result, failure: nil,
                                 originalSourceSize: origSize, probedCameraHDR: resolvedCameraHDR)
@@ -294,7 +311,7 @@ extension EditorModel {
         (error as? RenderError)?.isCancelled == true || (error as? HDRNativeError)?.status == SONY2FUJI_STATUS_CANCELLED
     }
 
-    private func publishEarlyResult(_ request: RenderRequest<RenderWork>, result: RenderedImage, probedCameraHDR: HDRSourceInfo??) {
+    func publishEarlyResult(_ request: RenderRequest<RenderWork>, result: RenderedImage, probedCameraHDR: HDRSourceInfo??, isProgressivePreview: Bool = false) {
         let sameFile = request.value.file.standardizedFileURL == file?.standardizedFileURL
         if let probedCameraHDR, sameFile {
             probedCameraRAWCache = (request.value.source, request.value.settings.processing.core, probedCameraHDR)
@@ -309,7 +326,7 @@ extension EditorModel {
         clearOpeningPreview()
         if !request.value.editingGeometry { pendingGeometryPresentation = nil }
         self.result = result
-        self.publishedResultTileRenderID = request.value.pass == .exact ? request.value.tileRenderID : nil
+        self.publishedResultTileRenderID = (!isProgressivePreview && request.value.pass == .exact) ? request.value.tileRenderID : nil
         if request.value.pass == .interactive { clearDetailTiles() }
         if request.value.settings.geometrySettings.isIdentity {
             self.sourceNativeSize = CGSize(
@@ -330,7 +347,7 @@ extension EditorModel {
         }
         statusState = request.value.pass == .interactive
             ? .interactive(result.pixelWidth, result.pixelHeight)
-            : .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
+            : .preview(result.pixelWidth, result.pixelHeight, original: !isProgressivePreview && result.isFullResolution)
     }
 
     private func finish(_ request: RenderRequest<RenderWork>, neutral: RenderedImage?, result: RenderedImage?, failure: Error?, originalSourceSize: CGSize? = nil, probedCameraHDR: HDRSourceInfo?? = nil) {
@@ -467,6 +484,9 @@ extension EditorModel {
         startProcessingMigrationIfNeeded()
         if !workerActive && masterRecipePreviewPanelVisible {
             pumpNextMasterRecipePreview()
+        }
+        if !workerActive && !scheduler.isBusy {
+            scheduleAdjacentPrefetchIfIdle()
         }
     }
 

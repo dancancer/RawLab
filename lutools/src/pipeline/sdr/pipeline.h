@@ -493,7 +493,8 @@ private:
         bool copyImage = true,
         bool applyAI = true,
         bool forceFullResolution = false,
-        bool allowViewportHalfSize = false
+        bool allowViewportHalfSize = false,
+        bool allowColdInteractiveHalf = false
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
 

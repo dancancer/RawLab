@@ -20,8 +20,10 @@ extension EditorModel {
         viewportTileEngine.setGPUMode(next.coreMode)
         exactPreviewCache.useScope(nil)
         clearDetailTiles(evictCache: true)
+        cancelAdjacentPrefetch()
         queue.async { [weak self] in
             guard let self else { return }
+            self.clearWarmSessionCache()
             self.originalCache = nil
             self.geometryReferenceCache = nil
             self.invalidateManagedEngine()
@@ -65,13 +67,19 @@ extension EditorModel {
         clearFocusPointCache()
         clearScopesCache()
         clearExportSizeEstimate()
+        cancelAdjacentPrefetch()
         queue.async { [weak self] in
-            if releaseEngine, let self {
-                self.originalCache = nil
-                self.geometryReferenceCache = nil
-                self.engine?.releaseSurfaceCaches()
-                self.engine = nil
-                self.managedEngineID = nil
+            if let self {
+                self.clearWarmSessionCache()
+                if releaseEngine {
+                    self.originalCache = nil
+                    self.geometryReferenceCache = nil
+                    self.activeManagedEngineSource = nil
+                    self.activeManagedLastFrame = nil
+                    self.engine?.releaseSurfaceCaches()
+                    self.engine = nil
+                    self.managedEngineID = nil
+                }
             }
             HDRSourceCache.shared.clear()
         }
@@ -217,6 +225,8 @@ extension EditorModel {
         if let existing = engine, managedEngineID == ObjectIdentifier(existing) {
             engine = nil
             managedEngineID = nil
+            activeManagedEngineSource = nil
+            activeManagedLastFrame = nil
         }
     }
 

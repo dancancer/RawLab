@@ -385,9 +385,62 @@ bool PipelineRenderEngine::computeWbShortcutMatrix(bool& hasMatrix, ColorConvert
     return true;
 }
 
-bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
+bool PipelineRenderEngine::probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const {
     const auto& state = *pipeline_.state_;
     auto& rawCache = *pipeline_.rawCache_;
+    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state.processingVersion);
+    const std::string probeKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state.x3fMode));
+    if (rawCache.probedHeaderKey != probeKey) {
+        uint32_t probedW = 0, probedH = 0;
+        const auto probeRes = probeInputHeaderSize(
+            local_.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
+        if (probeRes != ProbeSizeResult::OpenFailed) {
+            rawCache.probedHeaderKey = probeKey;
+            rawCache.probedHeaderResult = probeRes;
+            rawCache.probedHeaderWidth = probedW;
+            rawCache.probedHeaderHeight = probedH;
+        }
+    }
+    if (rawCache.probedHeaderKey == probeKey && rawCache.probedHeaderResult == ProbeSizeResult::Probed &&
+        rawCache.probedHeaderWidth > 0 && rawCache.probedHeaderHeight > 0) {
+        knownW = static_cast<int>(rawCache.probedHeaderWidth);
+        knownH = static_cast<int>(rawCache.probedHeaderHeight);
+        return true;
+    }
+    return false;
+}
+
+bool PipelineRenderEngine::canUseColdInteractiveHalfSizeRaw() const {
+    const auto& state = *pipeline_.state_;
+    const auto& rawCache = *pipeline_.rawCache_;
+    const auto& viewport = *pipeline_.viewportCache_;
+    if (!viewport.interactivePreview || !viewportPreview_ || !previewToBuffer_ ||
+        roiActive_ || preHsl_ || migrationFrame_ ||
+        local_.intent != RenderIntent::Preview ||
+        (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
+        normalX3f_ || useAI_ || features_.geometry ||
+        state.rawNoiseReduction != 0 || chromaMode_ != 0) {
+        return false;
+    }
+    std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
+    if (!pipeline_.buildRawCacheWbKeys(local_, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) {
+        return false;
+    }
+    if (!rawCache.rawCache.empty() && rawCache.rawCacheWbBaseKey == wbBaseKey) {
+        return false;
+    }
+    int knownW = 0, knownH = 0;
+    if (!probeKnownRawNativeSize(baseSourceKey, knownW, knownH)) {
+        return false;
+    }
+    int reqW = 0, reqH = 0;
+    return computeRequiredViewportSourceSize(knownW, knownH, reqW, reqH) &&
+        reqW <= knownW / 2 && reqH <= knownH / 2;
+}
+
+bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
+    const auto& state = *pipeline_.state_;
+    const auto& rawCache = *pipeline_.rawCache_;
     if (!viewportPreview_ || !previewToBuffer_ || roiActive_ || preHsl_ || migrationFrame_ ||
         local_.intent != RenderIntent::Preview ||
         (local_.previewLongEdge == 0 && local_.sizeMode == RenderSizeMode::Native) ||
@@ -407,24 +460,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
         knownW = rawCache.rawNativeSize.first;
         knownH = rawCache.rawNativeSize.second;
     } else if (keysOk) {
-        const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state.processingVersion);
-        const std::string probeKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state.x3fMode));
-        if (rawCache.probedHeaderKey != probeKey) {
-            uint32_t probedW = 0, probedH = 0;
-            const auto probeRes = probeInputHeaderSize(
-                local_.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
-            if (probeRes != ProbeSizeResult::OpenFailed) {
-                rawCache.probedHeaderKey = probeKey;
-                rawCache.probedHeaderResult = probeRes;
-                rawCache.probedHeaderWidth = probedW;
-                rawCache.probedHeaderHeight = probedH;
-            }
-        }
-        if (rawCache.probedHeaderKey == probeKey && rawCache.probedHeaderResult == ProbeSizeResult::Probed &&
-            rawCache.probedHeaderWidth > 0 && rawCache.probedHeaderHeight > 0) {
-            knownW = static_cast<int>(rawCache.probedHeaderWidth);
-            knownH = static_cast<int>(rawCache.probedHeaderHeight);
-        }
+        probeKnownRawNativeSize(baseSourceKey, knownW, knownH);
     }
     if (knownW <= 0 || knownH <= 0) {
         return false;

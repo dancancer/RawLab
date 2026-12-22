@@ -356,7 +356,8 @@ RenderStatus Pipeline::loadRawImage(
     bool copyImage,
     bool applyAI,
     bool forceFullResolution,
-    bool allowViewportHalfSize
+    bool allowViewportHalfSize,
+    bool allowColdInteractiveHalf
 ) {
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
@@ -400,9 +401,9 @@ RenderStatus Pipeline::loadRawImage(
     const bool allowHalfSize = !forceFullResolution && !normalX3f && !useAI &&
         (viewportCache_->interactivePreview || allowViewportHalfSize) &&
         state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 &&
-        (allowViewportHalfSize || !state_->photoEffects.active()) && params.intent == RenderIntent::Preview &&
+        (allowViewportHalfSize || allowColdInteractiveHalf || !state_->photoEffects.active()) && params.intent == RenderIntent::Preview &&
         (params.outputTarget == RenderOutputTarget::Buffer || params.outputTarget == RenderOutputTarget::GpuSurface) &&
-        !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera);
+        (allowColdInteractiveHalf || !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera));
     std::string key = wbBaseKey + ":" + std::to_string(static_cast<int>(params.wbMode));
     for (float multiplier : params.wbMul) key += ":" + std::to_string(multiplier);
     key += aiKey;
@@ -415,7 +416,7 @@ RenderStatus Pipeline::loadRawImage(
     const std::string exactKey = key + ":exact";
     const bool halfSize = allowHalfSize && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
-    key += halfSize ? ":interactive" : ":exact";
+    key += halfSize ? (allowViewportHalfSize ? ":viewport-fast" : ":interactive") : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
         // When re-decoding the same photo/config for a different WB or resolution, keep the
         // previous decoded cache intact until decode succeeds so cancelling an interrupted exact

@@ -1212,20 +1212,34 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(probeLock.withLock { syncMainThreadProbeCalls == 0 },
                   "SDR RAW open() must not probe camera HDR synchronously on the main thread")
         var sawResultBeforeNeutral = false
+        var observedResultIDs: [ObjectIdentifier] = []
         let earlyDeadline = Date().addingTimeInterval(30)
         while (uneditedModel.busy || uneditedModel.result == nil) && uneditedModel.error == nil && Date() < earlyDeadline {
-            if uneditedModel.result != nil && uneditedModel.neutral == nil {
-                sawResultBeforeNeutral = true
+            if let r = uneditedModel.result {
+                let rid = ObjectIdentifier(r.storageIdentity)
+                if observedResultIDs.last != rid { observedResultIDs.append(rid) }
+                if uneditedModel.neutral == nil { sawResultBeforeNeutral = true }
             }
             RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+        if let finalResult = uneditedModel.result {
+            let rid = ObjectIdentifier(finalResult.storageIdentity)
+            if observedResultIDs.last != rid { observedResultIDs.append(rid) }
         }
         try check(uneditedModel.error == nil && uneditedModel.result != nil && uneditedModel.neutral != nil,
                   "open-latency 12.6MP unedited RAW must settle cleanly")
         try check(sawResultBeforeNeutral,
                   "opening a RAW must publish result before the 4096px neutral reference finishes")
+        try check(observedResultIDs.count >= 2,
+                  "progressive cold RAW open must publish fast stage-1 preview then upgrade to exact stage-2 (observed \(observedResultIDs.count) frame(s))")
         let uneditedDecodes = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
-        try check(uneditedDecodes == 1,
-                  "opening a >10.67 MP unedited RAW decodes the RAW once across result and 4096px reference (got \(uneditedDecodes))")
+        try check(uneditedDecodes == 2,
+                  "progressive >10.67 MP unedited RAW open decodes stage-1 half-size + stage-2 exact with 0 extra decodes for 4096px reference (got \(uneditedDecodes))")
+        uneditedModel.settings.exposure = 0.25
+        try waitForRender(uneditedModel, "post-open slider edit on unedited RAW")
+        let uneditedDecodesAfterSlider = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
+        try check(uneditedDecodesAfterSlider == uneditedDecodes,
+                  "first slider edit after progressive unedited RAW open reuses warm exact cache with 0 extra decodes (got \(uneditedDecodesAfterSlider))")
         try check(probeLock.withLock { asyncBackgroundProbeCalls == 1 } && uneditedModel.sourceSupportsCameraHDR,
                   "SDR RAW open() probes camera HDR asynchronously on a background thread and publishes sourceSupportsCameraHDR")
 
@@ -1242,7 +1256,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(geomModel, "open-latency 12.6MP geometry-edited CPU RAW")
         let geomDecodes = geomModel.queue.sync { geomModel.engine?.rawDecodeCount ?? 0 }
         try check(geomDecodes == 1,
-                  "opening a >10.67 MP geometry-edited RAW decodes the RAW once across result, original, and neutral (got \(geomDecodes))")
+                  "opening a >10.67 MP geometry-edited RAW skips progressive half-size and decodes exact once (got \(geomDecodes))")
 
         let editedDir = root.appendingPathComponent("open-perf-edited-wb-lens-edits")
         let editedStore = try MacEditPersistence(directory: editedDir)
@@ -1262,21 +1276,105 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
              hasOriginal: editedModel.originalCache != nil,
              hasGeometryRef: editedModel.geometryReferenceCache != nil)
         }
-        try check(editedInitialState.decodes == 1,
-                  "opening a custom-WB + lens-corrected RAW isolates neutral reference so activeEngine decodes once (got \(editedInitialState.decodes))")
+        try check(editedInitialState.decodes == 2,
+                  "opening a custom-WB + lens-corrected RAW isolates neutral reference so activeEngine decodes stage-1 + stage-2 only (got \(editedInitialState.decodes))")
         try check(!editedInitialState.hasOriginal && editedInitialState.hasGeometryRef,
                   "opening a lens-corrected RAW defers unused lens-off originalCache while populating geometryReferenceCache")
         editedModel.settings.exposure = 0.45
         try waitForRender(editedModel, "post-open slider edit on custom-WB + lens RAW")
         let decodesAfterSlider = editedModel.queue.sync { editedModel.engine?.rawDecodeCount ?? 0 }
-        try check(decodesAfterSlider == 1,
+        try check(decodesAfterSlider == editedInitialState.decodes,
                   "first slider edit after opening custom-WB + lens RAW reuses warm activeEngine cache with 0 extra decodes (got \(decodesAfterSlider))")
         editedModel.settings.lensCorrection = nil
         try waitForRender(editedModel, "disable lens correction lazily populates originalCache")
         let hasOriginalAfterLensOff = editedModel.queue.sync { editedModel.originalCache != nil }
         try check(hasOriginalAfterLensOff,
                   "disabling lens correction lazily populates originalCache")
-        print("PASS: >10.67 MP RAW open publishes result before neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
+        print("PASS: >10.67 MP RAW open publishes progressive stage-1 before exact stage-2 & neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
+    }
+
+    static func warmSessionCacheAndPrefetchChecks(root: URL) throws {
+        let folder = root.appendingPathComponent("warm-prefetch-folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let p1 = folder.appendingPathComponent("01.dng")
+        let p2 = folder.appendingPathComponent("02.dng")
+        let p3 = folder.appendingPathComponent("03.dng")
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 700, to: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1100, to: p2)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1500, to: p3)
+
+        let editDir = root.appendingPathComponent("warm-prefetch-edits")
+        let store = try MacEditPersistence(directory: editDir)
+        var p2Settings = Adjustments()
+        p2Settings.exposure = 0.35
+        p2Settings.contrast = 1.15
+        try store.save(p2, state: MacPhotoEditState(settings: p2Settings, filmID: ""))
+
+        let model = EditorModel(lookDirectory: root.appendingPathComponent("warm-prefetch-looks"),
+                                editDirectory: editDir,
+                                batchDirectory: root.appendingPathComponent("warm-prefetch-batch"))
+        model.updatePreviewLongEdge(1000)
+        model.updateBrowsingFolderPhotos([p1, p2, p3])
+
+        // 1. Open p1 and wait for idle adjacent prefetch to warm p2.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch open p1")
+        let p1DecodesAfterInitial = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1Bytes = model.result!.image.dataProvider!.data! as Data
+        let prefetchDeadline = Date().addingTimeInterval(30)
+        while model.warmSessionCacheCount < 1 && Date() < prefetchDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(model.warmSessionCacheCount == 1,
+                  "idle adjacent prefetch warms next photo p2 into standby LRU cache (count=\(model.warmSessionCacheCount))")
+
+        // 2. Step forward to p2: hits prefetched warm session with 0 foreground decodes (1 exact decode total).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch open prefetched p2")
+        let p2Decodes = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2Decodes == 1,
+                  "opening prefetched p2 adopts exact prefetched session with 0 foreground decodes (got \(p2Decodes))")
+        try check(abs(model.settings.exposure - 0.35) < 0.001 && abs(model.settings.contrast - 1.15) < 0.001,
+                  "opening prefetched p2 restores saved edits")
+
+        // 3. Step backward to p1: hits parked LRU session with 0 extra decodes and updates browsingDirection to -1.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch revisit parked p1")
+        let p1DecodesAfterRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1RevisitBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1DecodesAfterRevisit == p1DecodesAfterInitial && p1RevisitBytes == p1Bytes,
+                  "revisiting parked p1 hits LRU warm session with 0 extra decodes and identical pixels")
+        try check(model.browsingDirection == -1,
+                  "stepping backward updates prefetch browsingDirection to -1 (got \(model.browsingDirection))")
+
+        // 4. Open p3 and verify standby cache stays bounded at <= maxStandbyCount (2) with [p2, p1].
+        model.open(p3)
+        try waitForRender(model, "warm-prefetch open p3")
+        try check(model.warmSessionCacheCount <= MacWarmPhotoSessionCache.maxStandbyCount && model.warmSessionCacheCount >= 1,
+                  "standby warm session LRU remains bounded <= \(MacWarmPhotoSessionCache.maxStandbyCount) (got \(model.warmSessionCacheCount))")
+
+        // 4b. Re-opening oldest standby entry p2 while standby is full ([p2, p1]) must take p2 BEFORE parking p3 (0 extra decodes).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch revisit oldest standby p2 without self-eviction")
+        let p2DecodesAfterFullStandbyRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2DecodesAfterFullStandbyRevisit == p2Decodes,
+                  "re-opening oldest standby entry p2 must take before parking outgoing p3 with 0 extra decodes (got \(p2DecodesAfterFullStandbyRevisit) vs \(p2Decodes))")
+
+        // 5. Modify p1 on disk -> stale LRU entry must be evicted and fresh pixels rendered.
+        try FileManager.default.removeItem(at: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 2100, to: p1)
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch modified p1 invalidates stale LRU")
+        let p1ModifiedBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1ModifiedBytes != p1Bytes,
+                  "modifying p1 on disk invalidates stale LRU entry and renders fresh pixels")
+
+        // 6. Memory warning reclaimPreviewCaches(releaseEngine: false) clears all standby LRU entries.
+        try check(model.warmSessionCacheCount > 0, "standby LRU cache is non-empty before reclaim")
+        model.reclaimPreviewCaches(releaseEngine: false)
+        try check(model.warmSessionCacheCount == 0,
+                  "reclaimPreviewCaches(releaseEngine: false) clears standby LRU warm sessions")
+        print("PASS: warm LRU session cache, idle adjacent prefetch, stale-file invalidation, and memory-warning eviction")
     }
 
     static func main() throws {
@@ -1333,6 +1431,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try resetTransactionChecks(root: root, source: a, otherSource: b)
         try analogResetHostChecks(root: root, source: a)
         try largeRawOpenLatencyChecks(root: root)
+        try warmSessionCacheAndPrefetchChecks(root: root)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6

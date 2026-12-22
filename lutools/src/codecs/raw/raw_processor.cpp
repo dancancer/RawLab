@@ -170,14 +170,18 @@ void RawLabLibRaw::dualInterpolate() {
         return;
     }
     std::unique_ptr<uint16_t[][4]> other(new uint16_t[pixels][4]);
+    reportProgress(0, 4);
     copyPixels(other.get(), imgdata.image, pixels);
+    reportProgress(1, 4);
     phase(detail::DualDemosaicTrace::Phase::Vng);
     vng_interpolate();
+    reportProgress(2, 4);
     view.pixels = imgdata.image;
     if (!run.haveParams) {
         if (!run.fullFrame) throw LIBRAW_EXCEPTION_DECODE_RAW;
         estimate();
     }
+    reportProgress(3, 4);
     phase(detail::DualDemosaicTrace::Phase::Aahd);
     {
         struct ImagePtrGuard {
@@ -188,6 +192,7 @@ void RawLabLibRaw::dualInterpolate() {
         imgdata.image = other.get();
         aahd_interpolate();
     }
+    reportProgress(4, 4);
     phase(detail::DualDemosaicTrace::Phase::Blend);
     dual_demosaic::WeightRowSink sink;
     if (trace && trace->keepPixels) {

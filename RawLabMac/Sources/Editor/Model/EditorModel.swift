@@ -371,6 +371,17 @@ final class EditorModel {
         }
     }
     @ObservationIgnored var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored var warmSessionCache = MacWarmPhotoSessionCache()
+    @ObservationIgnored var activeManagedEngineSource: MacReferenceSource?
+    @ObservationIgnored var activeManagedLastFrame: MacWarmPhotoSession.CachedFrame?
+    @ObservationIgnored var browsingFolderPhotos: [URL] = []
+    @ObservationIgnored var browsingDirection: Int = 1
+    @ObservationIgnored var lastOpenedStandardizedURL: URL?
+    @ObservationIgnored var prefetchDebounceWork: DispatchWorkItem?
+    @ObservationIgnored var prefetchEnabled = true
+    @ObservationIgnored let prefetchControlLock = NSLock()
+    @ObservationIgnored var prefetchCancelEpoch: UInt64 = 0
+    @ObservationIgnored var inFlightPrefetchSource: MacReferenceSource?
     @ObservationIgnored private let engineConfigLock = NSLock()
     @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
     var desiredEngineGPUMode: sony2fuji_gpu_mode {
@@ -559,7 +570,7 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil
