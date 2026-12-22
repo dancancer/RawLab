@@ -491,7 +491,9 @@ void testRejectionsAndSpecialContainers(const std::filesystem::path& dir) {
 
     const Bytes plainJpg = encodeJpegBytes(2, 1, rgb2x1, 95);
     const std::string xmpPayload = std::string("http://ns.adobe.com/xap/1.0/\0", 29) +
-        "<x:xmpmeta><rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/></x:xmpmeta>";
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+        "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/>"
+        "</rdf:RDF></x:xmpmeta>";
     const uint16_t segLen = static_cast<uint16_t>(xmpPayload.size() + 2);
     Bytes app1 = {0xff, 0xe1, static_cast<uint8_t>(segLen >> 8), static_cast<uint8_t>(segLen & 0xff)};
     app1.insert(app1.end(), xmpPayload.begin(), xmpPayload.end());

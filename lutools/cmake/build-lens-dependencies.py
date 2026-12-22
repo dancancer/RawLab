@@ -63,6 +63,20 @@ def patch_meson(archive, subprojects):
         package.extractall(subprojects)
 
 
+def prepare_glib_subprojects(glib, specs, archives):
+    subprojects = glib / "subprojects"
+    for name in ("pcre2", "libffi", "intl", "zlib"):
+        extract(archives[name], subprojects / specs[name]["directory"])
+    for name in ("pcre2_patch", "libffi_patch", "zlib_patch"):
+        patch_meson(archives[name], subprojects)
+    wrap = subprojects / "libffi.wrap"
+    if wrap.is_file():
+        wrap.write_text(
+            f"[wrap-file]\ndirectory = {specs['libffi']['directory']}\n\n[provide]\nlibffi = ffi_dep\n",
+            encoding="utf-8",
+        )
+
+
 def tool_wheel_key(name):
     if name == "meson":
         return "meson"
@@ -153,7 +167,7 @@ def glib_options(target):
         "-Dtests=false", "-Dinstalled_tests=false", "-Dintrospection=disabled",
         "-Ddocumentation=false", "-Dman-pages=disabled", "-Dsysprof=disabled",
         "-Dlibmount=disabled", "-Dselinux=disabled", "-Dxattr=false", "-Dnls=disabled",
-        "-Dglib_debug=disabled", "-Dlibelf=disabled", "-Dpcre2:jit=disabled",
+        "-Dglib_debug=disabled", "-Dlibelf=disabled", "-Dpcre2:jit=disabled", "-Dlibffi:tests=false",
     ]
     if target == "macos":
         options += [
@@ -253,10 +267,7 @@ def main():
             if text.count(original) != 1:
                 raise RuntimeError("Unexpected GLib function-probe configuration")
             configuration.write_text(text.replace(original, corrected))
-    for name in ("pcre2", "libffi", "intl", "zlib"):
-        extract(archives[name], glib / "subprojects" / specs[name]["directory"])
-    patch_meson(archives["pcre2_patch"], glib / "subprojects")
-    patch_meson(archives["zlib_patch"], glib / "subprojects")
+    prepare_glib_subprojects(glib, specs, archives)
     machine = glib_build.parent / "cross.ini"
     cross = cross_file(args)
     cross_changed = machine.exists() and machine.read_text() != cross
