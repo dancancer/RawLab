@@ -58,6 +58,7 @@ struct CameraRawDecodedPair {
     HDRImagePair pixels;
     uint32_t sourceHeadroomKind = kHdrHeadroomUnknown;
     bool usedCameraProfile = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 struct ExportSourceMetadata {

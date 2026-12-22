@@ -120,7 +120,8 @@ public partial class MainWindow
         },
         AcceptWbProbeResult: AcceptWbProbe,
         MarkEdited: MarkEdited,
-        PrepareAdjustmentCommand: PrepareAdjustmentCommand);
+        PrepareAdjustmentCommand: PrepareAdjustmentCommand,
+        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening);
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {

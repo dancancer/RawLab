@@ -257,6 +257,7 @@ public:
     RenderStatus getRawNoiseReductionSupport(int32_t& supported) const;
     RenderStatus getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilities) const;
     RenderStatus getCaptureSharpeningReport(RAWCaptureSharpeningReport& outReport) const;
+    void setHdrCaptureSharpeningReport(const RAWCaptureSharpeningReport* report) noexcept;
     RenderStatus renderCaptureSharpeningMaskPreview(
         const char* inputPath,
         float normX0,

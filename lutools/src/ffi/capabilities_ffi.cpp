@@ -503,15 +503,14 @@ sony2fuji_status sony2fuji_session_get_capture_sharpening_report(
 ) {
     if (!out_report ||
         out_report->version != SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION ||
-        out_report->struct_size < sizeof(*out_report)) {
+        out_report->struct_size != sizeof(*out_report)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
-    const uint32_t size = out_report->struct_size;
-    std::memset(out_report, 0, size);
-    out_report->version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
-    out_report->struct_size = size;
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    std::memset(out_report, 0, sizeof(*out_report));
+    out_report->version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    out_report->struct_size = sizeof(*out_report);
     sony2fuji::RAWCaptureSharpeningReport report{};
     const auto status = lease.constRaw()->pipeline.getCaptureSharpeningReport(report);
     if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);

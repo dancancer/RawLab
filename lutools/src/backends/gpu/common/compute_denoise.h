@@ -14,7 +14,7 @@ enum class FilterStage : uint32_t {
     GuideProducts, MeanRows, MeanColumns, GuideCoefficients, GuideReconstruct,
     PhotoEffects, Detail,
     FilmOpticsDownsample, FilmOpticsBlurH, FilmOpticsBlurV, FilmOpticsComposite,
-    CaptureGaussV, CaptureMaskAndOps, CaptureGainAndSum
+    CaptureGaussH, CaptureGaussV, CaptureMaskAndOps, CaptureGainAndSum
 };
 
 struct FilterParams {

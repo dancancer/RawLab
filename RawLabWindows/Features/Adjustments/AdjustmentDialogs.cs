@@ -32,9 +32,9 @@ internal sealed class AdjustmentScopeDialog : Window
     internal AdjustmentScope SelectedScope => editor.SelectedScope;
     internal AdjustmentScopeDialog(Window owner, string source, Func<AdjustmentScope, string?> copy, string title = "复制调整",
         string confirmTitle = "复制调整",bool hdr=false, Func<AdjustmentScope, AdjustmentPayload>? preview=null,
-        Func<string, string, string?>? lookName=null,bool cameraRaw=false)
+        Func<string, string, string?>? lookName=null,bool cameraRaw=false,bool supportsCaptureSharpening=false)
     {
-        editor=new("adjustment.copy",hdr,preview,lookName,cameraRaw);
+        editor=new("adjustment.copy",hdr,preview,lookName,cameraRaw,supportsCaptureSharpening:supportsCaptureSharpening);
         var root = AdjustmentDialogLayout.Configure(this, owner, title, "adjustment.copy");
         root.Children.Add(AdjustmentDialogLayout.Text(Path.GetFileName(source)));
         Grid.SetRow(editor, 1); root.Children.Add(editor);

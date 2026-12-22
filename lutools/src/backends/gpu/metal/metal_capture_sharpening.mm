@@ -4,6 +4,7 @@
 #include "base/simulated_vram.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -262,7 +263,7 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
                              int halo,
                              int bandStart,
                              int bandEnd,
-                             int bandIndex,
+                             int /*bandIndex*/,
                              MetalBandBuffers& bufs,
                              std::vector<float>& savedLuma,
                              int& savedFirst,
@@ -270,6 +271,7 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
                              std::vector<uint8_t>& dilatedScratch,
                              std::vector<float>& cpuGuard,
                              double& totalMaskSum,
+                             uint16_t (*stagedOutput)[4],
                              std::unique_ptr<ProcessingCancellationScope>& suppress) {
     const int width = request.width;
     const int height = request.height;
@@ -357,14 +359,17 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
         std::memcpy(savedLuma.data(), lumaSrc, savedLuma.size() * sizeof(float));
     }
 
-    if (bandIndex == 0) {
-        checkProcessingCancellation();
-        suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
-    }
+    checkProcessingCancellation();
     const auto* rgbOutSrc = static_cast<const uint16_t (*)[4]>(bufs.rgb.contents) +
         static_cast<size_t>(outOffset) * static_cast<size_t>(width);
-    uint16_t (*rgbOutDst)[4] = request.image + static_cast<size_t>(bandStart) * static_cast<size_t>(width);
-    std::memcpy(rgbOutDst, rgbOutSrc, static_cast<size_t>(outRows) * static_cast<size_t>(width) * 4u * sizeof(uint16_t));
+    if (stagedOutput) {
+        uint16_t (*rgbOutDst)[4] = stagedOutput + static_cast<size_t>(bandStart) * static_cast<size_t>(width);
+        std::memcpy(rgbOutDst, rgbOutSrc, static_cast<size_t>(outRows) * static_cast<size_t>(width) * 4u * sizeof(uint16_t));
+    } else {
+        suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+        uint16_t (*rgbOutDst)[4] = request.image + static_cast<size_t>(bandStart) * static_cast<size_t>(width);
+        std::memcpy(rgbOutDst, rgbOutSrc, static_cast<size_t>(outRows) * static_cast<size_t>(width) * 4u * sizeof(uint16_t));
+    }
     return true;
 }
 
@@ -471,6 +476,13 @@ bool runMetalCaptureSharpeningBands(
 
     std::vector<float> savedLuma, cpuGuard;
     std::vector<uint8_t> dilatedScratch;
+    const bool multiBand = bandRows < height;
+    std::vector<std::array<uint16_t, 4>> stagedRgb;
+    uint16_t (*stagedOutPtr)[4] = nullptr;
+    if (multiBand) {
+        stagedRgb.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+        stagedOutPtr = reinterpret_cast<uint16_t (*)[4]>(stagedRgb.data());
+    }
     int savedFirst = 0, savedRows = 0;
     double totalMaskSum = 0.0;
     int bands = 0;
@@ -482,11 +494,16 @@ bool runMetalCaptureSharpeningBands(
         if (!executeMetalCaptureBand(
                 pipes, request, baseParams, rowHasClip, useDualKernel, hasClip,
                 g1, gPsf, gCorner, halo, bandStart, bandEnd, bands,
-                bufs, savedLuma, savedFirst, savedRows, dilatedScratch, cpuGuard, totalMaskSum, suppress)) {
+                bufs, savedLuma, savedFirst, savedRows, dilatedScratch, cpuGuard, totalMaskSum,
+                stagedOutPtr, suppress)) {
             return false;
         }
     }
 
+    if (multiBand) {
+        suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+        std::memcpy(request.image, stagedOutPtr, stagedRgb.size() * 4u * sizeof(uint16_t));
+    }
     suppress.reset();
     if (result) {
         result->applied = true;

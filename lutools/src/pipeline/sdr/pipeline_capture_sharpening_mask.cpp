@@ -5,6 +5,7 @@
 #include "codecs/raster/file_detect.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "pipeline/hdr/hdr_pipeline.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
@@ -31,6 +32,10 @@ struct MaskPreviewContext {
     RenderWhiteBalanceMode wbMode = RenderWhiteBalanceMode::Camera;
     float temperature = 6500.0f;
     float tint = 0.0f;
+    CanonicalInputProfile inputProfile{};
+    bool hasHdrCameraProfile = false;
+    std::string hdrCameraProfilePath;
+    std::string hdrCameraProfileSha256;
     bool supported = true;
 };
 
@@ -42,7 +47,7 @@ MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bo
     MaskPreviewContext ctx;
     if (state.hasCommittedEditState && state.committedEditState.isHdr) {
         const auto& hdr = state.committedEditState.hdr;
-        if (hdr.inputType == "hdr_raster") {
+        if (hdr.inputType == "hdr_raster" || (hdr.hasCameraDevelopment && hdr.cameraDevelopment.useAi)) {
             ctx.supported = false;
             return ctx;
         }
@@ -59,6 +64,11 @@ MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bo
             ctx.temperature = hdr.cameraDevelopment.temperature;
             ctx.tint = hdr.cameraDevelopment.tint;
         }
+        if (hdr.hasCameraDevelopment && !hdr.cameraDevelopment.cameraProfilePath.empty()) {
+            ctx.hasHdrCameraProfile = true;
+            ctx.hdrCameraProfilePath = hdr.cameraDevelopment.cameraProfilePath;
+            ctx.hdrCameraProfileSha256 = hdr.cameraDevelopment.cameraProfileSha256;
+        }
         return ctx;
     }
     if (state.hasCommittedEditState && state.committedEditState.rasterInput) {
@@ -70,6 +80,7 @@ MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bo
     ctx.csConfig = resolveEffectiveCaptureSharpening(state.rawDetail, state.captureSharpening);
     ctx.geometry = state.geometry;
     ctx.rawNoiseReduction = aiEnabled ? 0 : state.rawNoiseReduction;
+    ctx.inputProfile = state.inputProfile;
     if (state.hasCommittedEditState) {
         ctx.wbMode = state.committedEditState.whiteBalanceMode;
         ctx.temperature = state.committedEditState.temperatureKelvin;
@@ -222,7 +233,7 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
             if (loaded != ErrorCode::Success) {
                 return loaded == ErrorCode::InvalidFormat ? RenderStatus::Unsupported : mapMaskPreviewError(loaded);
             }
-            if (!aiEnabled() && rawCache_ && !rawCache_->rawProcessor) {
+            if (!aiEnabled() && rawCache_) {
                 rawCache_->rawProcessor = std::move(localProcessor);
                 rawCache_->processorKey = baseSourceKey;
                 processor = rawCache_->rawProcessor.get();
@@ -247,6 +258,20 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
             nativeW, nativeH, ctx.geometry, plan.ox0, plan.oy0, plan.ox1, plan.oy1, ctx.geometry.active() ? 1 : 0);
         if (orientedSubRect.empty()) return RenderStatus::InvalidArgument;
 
+        std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
+        if (ctx.inputProfile.active()) {
+            std::string profileErr;
+            const RenderStatus profStatus = detail::resolvePipelineInputProfile(
+                ctx.inputProfile, inputPath, resolvedInputProfile, profileErr);
+            if (profStatus != RenderStatus::Ok) return profStatus;
+        }
+        std::optional<hdr::CameraProfileResource> resolvedHdrProfile;
+        if (ctx.hasHdrCameraProfile) {
+            resolvedHdrProfile = hdr::loadCameraProfileResource(
+                ctx.hdrCameraProfilePath.c_str(),
+                ctx.hdrCameraProfileSha256.size() == 64 ? std::string_view(ctx.hdrCameraProfileSha256) : std::string_view{});
+        }
+
         RAWProcessOptions rawOpts;
         rawOpts.processingVersion = static_cast<int>(ctx.pv);
         rawOpts.legacySonyCrop = legacySonyCrop;
@@ -259,6 +284,15 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
         rawOpts.tint = ctx.tint;
         rawOpts.rawNoiseReduction = processor->supportsNoiseReduction() ? ctx.rawNoiseReduction : 0;
         rawOpts.x3fMode = ctx.x3fMode;
+        if (resolvedInputProfile) {
+            rawOpts.inputProfile = resolvedInputProfile.get();
+            rawOpts.inputProfileOptions.hueSatMap = ctx.inputProfile.hueSatMap;
+            rawOpts.inputProfileOptions.lookTable = ctx.inputProfile.lookTable;
+            rawOpts.inputProfileOptions.toneCurve = ctx.inputProfile.toneCurve;
+        }
+        if (resolvedHdrProfile) {
+            rawOpts.hdrCameraProfile = &resolvedHdrProfile->profile;
+        }
         rawOpts.captureSharpening = true;
         rawOpts.captureSharpeningConfig = ctx.csConfig;
 

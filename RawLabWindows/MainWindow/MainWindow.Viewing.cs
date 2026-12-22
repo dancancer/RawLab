@@ -128,7 +128,8 @@ public partial class MainWindow
             documentController.File,
             documentController.OpenRevision,
             documentController.Settings,
-            documentController.Interacting);
+            documentController.Interacting,
+            documentController.OpenBaselineCaptureSharpening);
 
     private bool ViewInputBlocked =>
         IsInteractivePopupOrTextFocus(Keyboard.FocusedElement as DependencyObject) ||
@@ -356,6 +357,7 @@ public partial class MainWindow
 
     private void RefreshViewingFrames()
     {
+        SyncCaptureSharpeningMaskTarget();
         var overlayActive = canvasController.Inspection.Overlay != InspectionOverlayMode.None &&
             !(canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry);
         var displays = previewController.ResolveViewingFrameDisplays(

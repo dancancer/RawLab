@@ -59,6 +59,9 @@ data class EditorResetContext(
     val asShot: AsShotWhiteBalance? = null,
     val knownRecipeIds: Set<String> = emptySet(),
     val analogAvailable: Boolean = true,
+    val isX3f: Boolean = false,
+    val isProRAW: Boolean = false,
+    val isCameraRawHDR: Boolean = input == PhotoInputKind.RAW && !isX3f && !isProRAW,
 )
 
 sealed interface EditorResetResult {
@@ -203,12 +206,16 @@ object EditorAdjustmentRules {
             (scope == EditorResetScope.All && !snapshotCs.isLegacyV4SimpleOff())
         if (snapshot.isHDREditing) {
             val hdrBase = snapshot.hdrDefaults()
-            val cs = if (context.input == PhotoInputKind.RAW && snapshot.processing.version == 4 && resetCs) {
+            val eligibleHdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
+                context.isCameraRawHDR && snapshot.proRAWDecodeVersion == null && snapshot.processing.version == 4
+            val cs = if (eligibleHdrCs && resetCs) {
                 context.defaults.effectiveCaptureSharpening
             } else snapshotCs
             return hdrBase.withCaptureSharpening(cs)
         }
-        val defaultCs = if (context.input == PhotoInputKind.RAW && snapshot.processing.version == 4 && resetCs) {
+        val eligibleSdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
+            snapshot.processing.version == 4
+        val defaultCs = if (eligibleSdrCs && resetCs) {
             context.defaults.effectiveCaptureSharpening
         } else snapshotCs
         val defaults = context.defaults.effectiveFor(context.input).copy(

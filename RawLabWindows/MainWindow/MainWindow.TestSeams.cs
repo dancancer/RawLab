@@ -137,6 +137,9 @@ public partial class MainWindow
             documentController.Settings);
     internal Task WaitForReferenceWorkerIdleForTestsAsync() => previewController.WaitForReferenceWorkerIdleAsync();
     internal bool HasReferenceEngineForTests => previewController.HasReferenceEngineForTests;
+    internal Task WaitForCaptureSharpeningMaskWorkerIdleForTestsAsync() => previewController.WaitForCaptureSharpeningMaskWorkerIdleAsync();
+    internal bool HasCaptureSharpeningMaskEngineForTests => previewController.HasCaptureSharpeningMaskEngineForTests;
+    internal CaptureSharpeningSettings OpenBaselineCaptureSharpeningForTests => documentController.OpenBaselineCaptureSharpening;
 
     internal void SetPendingAllResetForTests(string? targetFile, long targetOpenRevision, EditorAdjustmentTool tool, EditorAdjustmentGroup? group) =>
         inspectorController.PendingAllReset = targetFile == null ? null : new PendingAllReset(targetFile, targetOpenRevision, tool, group);

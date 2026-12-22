@@ -23,7 +23,7 @@ public sealed partial class Adjustments
         if (snapshot.CaptureSharpening is { } cs)
         {
             cs.Validate();
-            if (snapshot.RawDetail is { } rd && rd != cs.Enabled)
+            if (snapshot.RawDetailStored is { } rd && rd != cs.Enabled)
                 throw new InvalidDataException("RawDetail conflicts with CaptureSharpening.Enabled.");
         }
         return processing.Version == 4

@@ -59,6 +59,9 @@ std::string sha256HexFromArray(const std::array<uint8_t, 32>& digest) {
     return hash::detail::formatDigest(digest.data(), digest.size());
 }
 
+} // namespace
+
+namespace detail {
 RenderStatus resolvePipelineInputProfile(
     const CanonicalInputProfile& spec,
     const std::string& rawPath,
@@ -181,6 +184,9 @@ RenderStatus resolvePipelineInputProfile(
     outError = "Unsupported camera input profile source";
     return RenderStatus::InvalidArgument;
 }
+} // namespace detail
+
+namespace {
 
 std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
     if (!spec.active()) return {};
@@ -281,11 +287,28 @@ RenderStatus Pipeline::getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilit
 
 RenderStatus Pipeline::getCaptureSharpeningReport(RAWCaptureSharpeningReport& outReport) const {
     outReport = {};
+    if (rawCache_->hasHdrCaptureSharpeningReport) {
+        outReport = rawCache_->hdrCaptureSharpeningReport;
+        return RenderStatus::Ok;
+    }
     if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
     if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
     if (rawCache_->rawKey.empty() || !rawCache_->hasCaptureSharpeningReport) return RenderStatus::InvalidArgument;
     outReport = rawCache_->lastCaptureSharpeningReport;
     return RenderStatus::Ok;
+}
+
+void Pipeline::setHdrCaptureSharpeningReport(const RAWCaptureSharpeningReport* report) noexcept {
+    if (!rawCache_) return;
+    if (report) {
+        rawCache_->hdrCaptureSharpeningReport = *report;
+        rawCache_->hasHdrCaptureSharpeningReport = true;
+    } else {
+        rawCache_->hdrCaptureSharpeningReport = {};
+        rawCache_->hasHdrCaptureSharpeningReport = false;
+        rawCache_->lastCaptureSharpeningReport = {};
+        rawCache_->hasCaptureSharpeningReport = false;
+    }
 }
 
 RenderStatus Pipeline::getRawExposure(float& baselineEv, float& metadataEv) const {
@@ -429,7 +452,7 @@ RenderStatus Pipeline::loadRawImage(
             return RenderStatus::Unsupported;
         }
         std::string profileErr;
-        const RenderStatus profStatus = resolvePipelineInputProfile(
+        const RenderStatus profStatus = detail::resolvePipelineInputProfile(
             state_->inputProfile, params.inputPath, resolvedInputProfile, profileErr);
         if (profStatus != RenderStatus::Ok) {
             fieldCaches_->x3fError = std::move(profileErr);
@@ -610,6 +633,7 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->rawDualDemosaicSupported = processor.supportsDualDemosaicSource();
         rawCache_->lastCaptureSharpeningReport = processor.getCaptureSharpeningReport();
         rawCache_->hasCaptureSharpeningReport = true;
+        rawCache_->hasHdrCaptureSharpeningReport = false;
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
         rawCache_->rawFocal35mm = processor.getFocalLength35mm();

@@ -24,12 +24,14 @@ internal sealed class AdjustmentSummary
         .Where(group => group.Fields.Count > 0).ToArray();
     private IReadOnlySet<F> VisibleFields => hideAnalog ? payload.Fields.Where(field => !AdjustmentFields.Analog.Contains(field)).ToHashSet() : payload.Fields;
     internal int FieldCount => VisibleFields.Count;
-    internal int Count => FieldCount + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
+    internal int Count => FieldCount + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0) + (payload.CaptureSharpening != null ? 1 : 0);
     internal bool IncludesGeometry => VisibleFields.Any(field => field.Group() == "geometry");
     internal bool IncludesMasks => payload.LocalMasks != null;
     internal bool IncludesHeal => payload.SpotHeal != null;
+    internal bool IncludesCaptureSharpening => payload.CaptureSharpening != null;
     internal string MasksText => Format("{0} 个图层", payload.LocalMasks?.Layers.Count ?? 0);
     internal string HealText => Format("{0} 处", payload.SpotHeal?.Items.Count ?? 0);
+    internal string? CaptureSharpeningText => FormatCaptureSharpeningText(payload.CaptureSharpening);
     internal string? RecipeNote => payload.Source.Recipe is { } recipe
         ? Format("以下为配方逻辑值；强度为 {0}。部分范围会按此强度换算。", NumberText(recipe.Strength * 100) + "%") : null;
 
@@ -177,6 +179,21 @@ internal sealed class AdjustmentSummary
             text("亮度降噪") + " " + NumberText(value.GetProperty("luma").GetDouble()) + " · " +
             text("色彩降噪") + " " + NumberText(value.GetProperty("chroma").GetDouble()) + " · " +
             text("粗色斑抑制") + " " + NumberText(value.GetProperty("coarse").GetDouble()) + " · " + preset;
+    }
+
+    private string? FormatCaptureSharpeningText(CaptureSharpeningSettings? settings)
+    {
+        if (settings == null) return null;
+        if (!settings.Enabled) return text("停用");
+        var radiusText = settings.RadiusMode == CaptureSharpeningRadiusMode.Auto
+            ? text("自动")
+            : NumberText(settings.Radius, minimum: 2) + " px";
+        var parts = new List<string> { radiusText };
+        if (settings.ThresholdMode == CaptureSharpeningThresholdMode.Manual)
+            parts.Add(text("阈值") + " " + NumberText(settings.Threshold));
+        if (settings.HasFineAdjustmentsModified)
+            parts.Add($"{settings.Iterations}×");
+        return string.Join(" · ", parts);
     }
 
     private string Percent(double value, bool signed) => NumberText(value * 100, signed: signed) + "%";

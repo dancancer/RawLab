@@ -61,6 +61,11 @@ internal interface EditorRenderGateway {
     ): Bitmap? = null
     fun setExportProgressListener(listener: ((Work.Export, Float) -> Unit)?) = Unit
     fun sessionHandle(): Long = 0L
+    fun renderCaptureSharpeningMaskPreview(
+        photo: ImportedPhoto,
+        edits: EditSettings,
+        maxOutputLongEdge: Int,
+    ): Bitmap? = null
     fun releaseDecodedRaster()
     fun close()
 }
@@ -78,6 +83,11 @@ internal class DefaultEditorRenderGateway(val renderer: EditorRenderer) : Editor
         renderer.onExportProgress = listener ?: { _, _ -> }
     }
     override fun sessionHandle(): Long = renderer.sessionHandle()
+    override fun renderCaptureSharpeningMaskPreview(
+        photo: ImportedPhoto,
+        edits: EditSettings,
+        maxOutputLongEdge: Int,
+    ): Bitmap? = renderer.renderCaptureSharpeningMaskPreview(photo, edits, maxOutputLongEdge)
     override fun releaseDecodedRaster() = renderer.releaseDecodedRaster()
     override fun close() = renderer.close()
 }

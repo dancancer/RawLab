@@ -1,8 +1,10 @@
 package com.rawlab.android.engine
 
 import android.graphics.Bitmap
+import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.CaptureSharpeningAutoSource
 import com.rawlab.android.settings.CaptureSharpeningReport
+import com.rawlab.android.settings.EditSettings
 import java.io.File
 
 data class NativeCaptureSharpeningReport(
@@ -73,4 +75,60 @@ internal object CaptureSharpeningNative {
             )
         }.getOrNull()
     }
+}
+
+internal fun NativeProcessor.renderCaptureSharpeningMaskPreview(
+    input: File,
+    lut: File?,
+    settings: EditSettings,
+    maxOutputLongEdge: Int,
+    hdrLookDirectory: File? = null,
+    hdrCameraProfileDirectory: File? = null,
+    normX0: Float = 0f,
+    normY0: Float = 0f,
+    normX1: Float = 1f,
+    normY1: Float = 1f,
+    reusableBitmap: Bitmap? = null,
+): Bitmap? = synchronized(this) {
+    val session = sessionHandle()
+    check(session != 0L) { "Processor is closed" }
+    if (settings.processing.version != 4) return@synchronized null
+    val cs = settings.effectiveCaptureSharpening.canonicalZeros()
+    if (!cs.enabled) return@synchronized null
+    if (settings.isHDREditing) {
+        val hdr = (settings.hdr ?: return@synchronized null).copy(geometry = settings.geometry)
+        applyHdrParams(
+            settings = hdr,
+            isCameraRaw = true,
+            isProRaw = false,
+            lookDirectory = hdrLookDirectory,
+            camera = hdr.cameraSettings,
+            profileDirectory = hdrCameraProfileDirectory,
+            cameraProcessingVersion = settings.processing.version,
+            useCameraAi = false,
+            cameraRawDetail = cs.enabled,
+            interactive = false,
+            cameraCaptureSharpening = cs,
+        )
+    } else {
+        awaitAnalogReadyIfNeeded()
+        val effective = settings.effectiveFor(PhotoInputKind.RAW)
+        applySdrParams(
+            settings = effective,
+            isRaster = false,
+            lutPath = lut?.path,
+            includeDenoise = true,
+            interactive = false,
+        )
+    }
+    CaptureSharpeningNative.renderMaskPreview(
+        sessionHandle = session,
+        inputFile = input,
+        normX0 = normX0,
+        normY0 = normY0,
+        normX1 = normX1,
+        normY1 = normY1,
+        maxOutputLongEdge = maxOutputLongEdge,
+        reusableBitmap = reusableBitmap,
+    )
 }

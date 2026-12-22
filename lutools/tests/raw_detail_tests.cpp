@@ -1110,6 +1110,102 @@ void interactivePreviewCaptureSharpeningNotSkipped(const std::string& rawPath) {
     requirePass(coldInteractive.demosaicCount() == dWarm, "warm-cache interactive preview toggle off incurs 0 re-demosaics");
     requirePass(interactiveLegacyOn != interactiveOff && interactiveCustom != interactiveOff,
                 "interactive preview displays real capture-sharpened pixels distinct from off");
+
+    // M1: oversized struct_size must be rejected without writing beyond sizeof(report).
+    struct GuardedReport {
+        sony2fuji_capture_sharpening_report_v1 r{};
+        uint64_t canary = 0xDEADBEEFCAFEBABEULL;
+    } guarded{};
+    guarded.r.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    guarded.r.struct_size = sizeof(sony2fuji_capture_sharpening_report_v1) + 8u;
+    requirePass(sony2fuji_session_get_capture_sharpening_report(coldInteractive.handle, &guarded.r) ==
+                SONY2FUJI_STATUS_INVALID_ARGUMENT,
+                "oversized report struct_size must be rejected");
+    requirePass(guarded.canary == 0xDEADBEEFCAFEBABEULL, "oversized report struct_size must not corrupt caller memory");
+}
+
+void hdrReportAndMaskPreviewInvariants(const std::string& rawPath, const std::string& rawPath2) {
+    Session session;
+    CanonicalEditState st{};
+    st.isHdr = true;
+    st.schemaVersion = 19;
+    st.hdr.processingVersion = 10;
+    st.hdr.inputType = "raw";
+    st.hdr.hasCameraDevelopment = true;
+    st.hdr.cameraDevelopment.hasProcessingVersion = true;
+    st.hdr.cameraDevelopment.processingVersion = ProcessingVersion::FrontEndV4;
+    st.hdr.cameraDevelopment.rawDetail = true;
+    st.hdr.cameraDevelopment.captureSharpening.enabled = true;
+    st.hdr.cameraDevelopment.captureSharpening.radiusMode = CaptureSharpeningRadiusMode::Auto;
+    st.hdr.cameraDevelopment.captureSharpening.radius = 0.80f;
+    st.hdr.cameraDevelopment.captureSharpening.thresholdMode = CaptureSharpeningThresholdMode::Auto;
+    st.hdr.cameraDevelopment.captureSharpening.threshold = 50.0f;
+    st.hdr.cameraDevelopment.captureSharpening.iterations = 4;
+    st.hdr.cameraDevelopment.captureSharpening.antiRinging = true;
+    st.hdr.cameraDevelopment.captureSharpening.cornerBoost = 0.15f;
+    const auto frame = tlv::encodeFullSnapshot(st);
+    requirePass(sony2fuji_apply_params_binary(session.handle, frame.data(), frame.size()) == SONY2FUJI_STATUS_OK, "hdr auto apply");
+    sony2fuji_hdr_decode_options_v1 decOpts{};
+    decOpts.version = SONY2FUJI_HDR_VERSION;
+    decOpts.struct_size = sizeof(decOpts);
+    decOpts.intent = SONY2FUJI_INTENT_FINAL;
+    sony2fuji_hdr_image_pair_v1 decodedPair{};
+    decodedPair.version = SONY2FUJI_HDR_VERSION;
+    decodedPair.struct_size = sizeof(decodedPair);
+    sony2fuji_hdr_diagnostic_v1 diag{};
+    diag.version = SONY2FUJI_HDR_VERSION;
+    diag.struct_size = sizeof(diag);
+    requirePass(sony2fuji_hdr_decode_camera_raw_committed(session.handle, rawPath.c_str(), &decOpts, &decodedPair, &diag) == SONY2FUJI_STATUS_OK,
+                "hdr decode camera raw committed");
+
+    sony2fuji_capture_sharpening_report_v1 hdrRep{};
+    hdrRep.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    hdrRep.struct_size = sizeof(hdrRep);
+    requirePass(sony2fuji_session_get_capture_sharpening_report(session.handle, &hdrRep) == SONY2FUJI_STATUS_OK &&
+                hdrRep.applied == 1u && hdrRep.iterations == 4 && hdrRep.estimated_auto_sigma > 0.0f,
+                "H8: Camera RAW HDR decode populates session capture sharpening report");
+
+    sony2fuji_hdr_render_options_v1 renOpts{};
+    renOpts.version = SONY2FUJI_HDR_VERSION;
+    renOpts.struct_size = sizeof(renOpts);
+    renOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+    renOpts.long_edge = 128;
+    sony2fuji_hdr_image_pair_v1 renderedPair{};
+    renderedPair.version = SONY2FUJI_HDR_VERSION;
+    renderedPair.struct_size = sizeof(renderedPair);
+    requirePass(sony2fuji_hdr_render_committed(session.handle, &decodedPair, &renOpts, &renderedPair, &diag) == SONY2FUJI_STATUS_OK,
+                "hdr render committed");
+    hdrRep = {};
+    hdrRep.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    hdrRep.struct_size = sizeof(hdrRep);
+    requirePass(sony2fuji_session_get_capture_sharpening_report(session.handle, &hdrRep) == SONY2FUJI_STATUS_OK &&
+                hdrRep.applied == 1u && hdrRep.iterations == 4 && hdrRep.estimated_auto_sigma > 0.0f,
+                "H8: Camera RAW HDR render preserves capture sharpening report on cached pair");
+    sony2fuji_hdr_release_pair(&renderedPair);
+    sony2fuji_hdr_release_pair(&decodedPair);
+
+    // H4: HDR mask preview photo-switch replaces cached processor instead of leaking Photo A and re-demosaicing Photo B.
+    sony2fuji_buffer maskBuf{};
+    requirePass(sony2fuji_session_render_capture_sharpening_mask_preview(
+        session.handle, rawPath.c_str(), 0.0f, 0.0f, 1.0f, 1.0f, 64u, &maskBuf) == SONY2FUJI_STATUS_OK, "hdr mask photo A");
+    sony2fuji_release_buffer(&maskBuf);
+    requirePass(sony2fuji_session_render_capture_sharpening_mask_preview(
+        session.handle, rawPath2.c_str(), 0.0f, 0.0f, 1.0f, 1.0f, 64u, &maskBuf) == SONY2FUJI_STATUS_OK, "hdr mask photo B #1");
+    sony2fuji_release_buffer(&maskBuf);
+    const uint64_t demosaicsAfterB1 = session.demosaicCount();
+    requirePass(sony2fuji_session_render_capture_sharpening_mask_preview(
+        session.handle, rawPath2.c_str(), 0.0f, 0.0f, 1.0f, 1.0f, 64u, &maskBuf) == SONY2FUJI_STATUS_OK, "hdr mask photo B #2");
+    sony2fuji_release_buffer(&maskBuf);
+    requirePass(session.demosaicCount() == demosaicsAfterB1,
+                "H4: HDR mask preview caches Photo B after switching from Photo A");
+
+    // H4: HDR AI denoise rejects capture sharpening mask preview with UNSUPPORTED.
+    st.hdr.cameraDevelopment.useAi = true;
+    const auto aiFrame = tlv::encodeFullSnapshot(st);
+    requirePass(sony2fuji_apply_params_binary(session.handle, aiFrame.data(), aiFrame.size()) == SONY2FUJI_STATUS_OK, "hdr ai apply");
+    requirePass(sony2fuji_session_render_capture_sharpening_mask_preview(
+        session.handle, rawPath2.c_str(), 0.0f, 0.0f, 1.0f, 1.0f, 64u, &maskBuf) == SONY2FUJI_STATUS_UNSUPPORTED,
+        "H4: HDR AI denoise must reject capture sharpening mask preview");
 }
 
 }
@@ -1145,6 +1241,7 @@ int main() {
         captureSharpeningSessionReportAndMaskPreview(path.u8string(), pngPath.u8string());
         postDemosaicCacheDecouplesCaptureSharpening(path.u8string(), path2.u8string());
         interactivePreviewCaptureSharpeningNotSkipped(path.u8string());
+        hdrReportAndMaskPreviewInvariants(path.u8string(), path2.u8string());
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

@@ -130,12 +130,12 @@ void runDualKernelDeconvolve(FilterDevice& device,
         p.sigma = sigma;
         p.radius = psfRadius;
         p.direction = 0u;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, current, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, current, nullptr, *scratch);
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, nullptr, *work);
 
         p.sigma = sigmaCorner;
         p.radius = psfCornerRadius;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, current, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, current, nullptr, *scratch);
         p.direction = 3u;
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, work.get(), *work2);
 
@@ -146,12 +146,12 @@ void runDualKernelDeconvolve(FilterDevice& device,
         p.sigma = sigma;
         p.radius = psfRadius;
         p.direction = 0u;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *work, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, *work, nullptr, *scratch);
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, nullptr, *work);
 
         p.sigma = sigmaCorner;
         p.radius = psfCornerRadius;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *work2, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, *work2, nullptr, *scratch);
         p.direction = 4u;
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, work.get(), *work2);
 
@@ -175,12 +175,12 @@ void runSingleKernelDeconvolve(FilterDevice& device,
     for (int it = 0; it < iterations; ++it) {
         FilterBuffer& current = (it == 0) ? *luma : *estimate;
         p.direction = 0u;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, current, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, current, nullptr, *scratch);
         p.direction = 1u;
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, luma.get(), *work);
 
         p.direction = 0u;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *work, nullptr, *scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, *work, nullptr, *scratch);
         p.direction = 2u;
         dispatchStage(device, p, FilterStage::CaptureGaussV, *scratch, &current, *work);
         estimate.swap(work);
@@ -254,7 +254,7 @@ bool runComputeCaptureBand(FilterDevice& device,
     p.sigma = 1.0f;
     p.radius = 3u;
     p.direction = 0u;
-    dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *bufs.luma, nullptr, *bufs.scratch);
+    dispatchStage(device, p, FilterStage::CaptureGaussH, *bufs.luma, nullptr, *bufs.scratch);
     dispatchStage(device, p, FilterStage::CaptureGaussV, *bufs.scratch, nullptr, *bufs.work);
 
     p.vignette[0] = request.noiseA;
@@ -268,7 +268,7 @@ bool runComputeCaptureBand(FilterDevice& device,
     p.sigma = 1.0f;
     p.radius = 3u;
     p.direction = 0u;
-    dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *bufs.scratch, nullptr, *bufs.work);
+    dispatchStage(device, p, FilterStage::CaptureGaussH, *bufs.scratch, nullptr, *bufs.work);
     dispatchStage(device, p, FilterStage::CaptureGaussV, *bufs.work, nullptr, *bufs.mask);
 
     if (cfg.hasClip && bandHasClippedRows(rowHasClip, cfg.height, first, last, request.clipGuardRadius)) {
@@ -278,7 +278,7 @@ bool runComputeCaptureBand(FilterDevice& device,
         p.sigma = 1.0f;
         p.radius = 3u;
         p.direction = 0u;
-        dispatchStage(device, p, FilterStage::FilmOpticsBlurH, *bufs.guard, nullptr, *bufs.scratch);
+        dispatchStage(device, p, FilterStage::CaptureGaussH, *bufs.guard, nullptr, *bufs.scratch);
         p.direction = 5u;
         dispatchStage(device, p, FilterStage::CaptureGaussV, *bufs.scratch, bufs.guard.get(), *bufs.work);
         p.direction = 1u;
@@ -528,6 +528,11 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
 
     std::vector<float> cpuLuma, savedLuma, cpuGuard, cpuGain, cpuRowSums;
     std::vector<uint8_t> dilatedScratch;
+    const bool multiBand = cfg.bandRows < cfg.height;
+    std::vector<float> stagedGains;
+    if (multiBand) {
+        stagedGains.resize(static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height));
+    }
     int savedFirst = 0, savedRows = 0;
     double totalMaskSum = 0.0;
     int bands = 0;
@@ -543,13 +548,20 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
                                    dilatedScratch, cpuGuard, cpuGain, cpuRowSums, totalMaskSum)) {
             return false;
         }
-        if (bands == 0) {
-            checkProcessingCancellation();
+        checkProcessingCancellation();
+        if (multiBand) {
+            float* dst = stagedGains.data() + static_cast<size_t>(bandStart) * static_cast<size_t>(cfg.width);
+            std::copy(cpuGain.begin(), cpuGain.end(), dst);
+        } else {
             suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+            applyGainBand(request.image, cfg.width, bandStart, bandEnd - bandStart, cpuGain.data());
         }
-        applyGainBand(request.image, cfg.width, bandStart, bandEnd - bandStart, cpuGain.data());
     }
 
+    if (multiBand) {
+        suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+        applyGainBand(request.image, cfg.width, 0, cfg.height, stagedGains.data());
+    }
     suppress.reset();
     if (result) {
         result->applied = true;

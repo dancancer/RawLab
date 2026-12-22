@@ -12,9 +12,24 @@ internal static class NeutralReference
         return camera == null ? null : new(LensDistortion:camera.LensDistortion,LensTca:camera.LensTca,LensVignetting:camera.LensVignetting,
             LensAutoCrop:camera.LensAutoCrop,LensProfile:camera.LensProfile);
     }
-    internal static Adjustments Settings(string path,Adjustments committed)
+    internal static CaptureSharpeningSettings ResolveNeutralCaptureSharpening(
+        string? path,
+        Adjustments committed,
+        CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = committed.CaptureSharpening, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
+        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || committed.Processing.Version != 4)
+            return CaptureSharpeningSettings.Default;
+        if (baselineCaptureSharpening is { } baseline)
+            return baseline;
+        return EditorAdjustmentRules.IsCaptureSharpeningBaseline(committed.CaptureSharpening)
+            ? committed.CaptureSharpening
+            : CaptureSharpeningSettings.AutoDefault;
+    }
+
+    internal static Adjustments Settings(string path,Adjustments committed,CaptureSharpeningSettings? baselineCaptureSharpening=null)
+    {
+        var neutralCs = ResolveNeutralCaptureSharpening(path, committed, baselineCaptureSharpening);
+        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = neutralCs, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {
             result.HDR = hdr.Reset() with { Mode = hdr.Mode,

@@ -125,11 +125,13 @@ internal sealed interface Work {
         val edge: Int = 1600, val draft: Boolean = false, val importedRecord: PhotoEditState? = null,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false,
         val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true,
-        val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
+        val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,
-        val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null) : Work
+        val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null,
+        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
@@ -163,6 +165,17 @@ internal sealed interface WorkResult {
     data class CameraHDRPreflight(val request: Work.CameraHDRPreflight) : WorkResult
     data object Export : WorkResult
     data class AutoExposure(val request: Work.AutoExposure, val exposure: Float) : WorkResult
+}
+
+internal fun resolveOpenBaselineCaptureSharpening(
+    photo: ImportedPhoto,
+    savedSettings: EditSettings?,
+    defaultCaptureSharpening: CaptureSharpeningSettings,
+): CaptureSharpeningSettings {
+    if (photo.inputKind != PhotoInputKind.RAW || photo.isX3f || photo.hdrSource?.isProRAW == true) {
+        return CaptureSharpeningSettings()
+    }
+    return (savedSettings?.effectiveCaptureSharpening ?: defaultCaptureSharpening).canonicalZeros()
 }
 
 internal fun Work.canFinishPreviewBefore(next: Work): Boolean =

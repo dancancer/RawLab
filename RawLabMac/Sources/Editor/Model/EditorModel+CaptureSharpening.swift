@@ -18,10 +18,26 @@ extension EditorModel {
               candidate.processing == .v4 else {
             return .v4LegacyDefault
         }
-        if let restored, restored.settings.captureSharpening.isLegacyV4Default {
+        if let restored,
+           restored.settings.captureSharpening.isLegacyV4Default ||
+           restored.settings.captureSharpening.isLegacyV4SimpleOff {
             return .v4LegacyDefault
         }
         return configuredDefault
+    }
+
+    func defaultSettingsForOpenPhoto(_ url: URL) throws -> Adjustments {
+        var defaults = try RenderEngine.defaultSettings(
+            for: url,
+            sourceIsHDR: sourceIsHDR,
+            defaults: captureSharpeningDefaultsStore
+        )
+        if !RenderEngine.isRasterInput(url),
+           !RenderEngine.isX3fInput(url),
+           defaults.processing == .v4 {
+            defaults.captureSharpening = openBaselineCaptureSharpening
+        }
+        return defaults
     }
 
     var captureSharpeningReport: CaptureSharpeningReport? {

@@ -196,6 +196,8 @@ internal class EditorAdjustmentTransferStateHolder(
                     sourceSupportsCameraHDR = photo.isCameraRawHDR,
                     sourceIsProRAW = photo.hdrSource?.isProRAW == true,
                     analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
+                    defaultCaptureSharpening = current.defaultCaptureSharpening,
+                    supportsCaptureSharpening = current.canTransferCaptureSharpening,
                 ),
             )
             clipboardSourceName = photo.name
@@ -228,6 +230,8 @@ internal class EditorAdjustmentTransferStateHolder(
             sourceSupportsCameraHDR = photo.isCameraRawHDR,
             sourceIsProRAW = photo.hdrSource?.isProRAW == true,
             analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
+            defaultCaptureSharpening = current.defaultCaptureSharpening,
+            supportsCaptureSharpening = current.canTransferCaptureSharpening,
         )
         session.commitAdjustments({
             adjustmentHistory.snapshot().validateCommitted(photo, current.edits)
@@ -258,6 +262,8 @@ internal class EditorAdjustmentTransferStateHolder(
                 sourceSupportsCameraHDR = photo.isCameraRawHDR,
                 sourceIsProRAW = photo.hdrSource?.isProRAW == true,
                 analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
+                defaultCaptureSharpening = current.defaultCaptureSharpening,
+                supportsCaptureSharpening = current.canTransferCaptureSharpening,
             ),
         )
     }

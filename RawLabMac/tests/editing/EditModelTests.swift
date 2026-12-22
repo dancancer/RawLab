@@ -333,6 +333,29 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   "untouched RAW opens cleanly with factory auto capture sharpening without dirtying")
         try check(try MacEditPersistence(directory: editDir).state(for: input) == nil,
                   "opening untouched RAW with capture sharpening defaults writes no DB record")
+
+        // Changing global Preferences while an untouched RAW is open must NOT flip it to modified or break previewAdjustmentPayload.
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 1.25).save(to: defaults)
+        try check(!untouched.isAdjustmentModified(.tool(.captureSharpening)) &&
+                  !untouched.isAdjustmentModified(.all) &&
+                  untouched.prepareReset(scope: .tool(.captureSharpening)) == .unchanged,
+                  "changing global capture sharpening preferences does not mark an open untouched RAW as modified")
+        let openPreviewPayload = try untouched.previewAdjustmentPayload(scope: .custom([], includeCaptureSharpening: true))
+        try check(openPreviewPayload.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "previewAdjustmentPayload uses open baseline instead of live preferences for untouched RAW")
+        CaptureSharpeningDefaults.factoryDefault.save(to: defaults)
+
+        // Pre-v27 saved records with rawDetail:false (isLegacyV4SimpleOff) resolve baseline to v4LegacyDefault.
+        var legacyOffSettings = Adjustments()
+        legacyOffSettings.captureSharpening = .v4LegacyOff
+        let legacyOffBaseline = EditorModel.resolveOpenBaselineCaptureSharpening(
+            url: input,
+            restored: MacPhotoEditState(settings: legacyOffSettings, filmID: ""),
+            candidate: legacyOffSettings,
+            configuredDefault: CaptureSharpeningDefaults.factoryDefault.initialSettings
+        )
+        try check(legacyOffBaseline == .v4LegacyDefault,
+                  "pre-v27 saved record with isLegacyV4SimpleOff resolves open baseline to v4LegacyDefault")
         if let report = untouched.captureSharpeningReport {
             try check(report.appliedSigma.isFinite && report.appliedSigma >= 0.40 && report.appliedSigma <= 1.50 &&
                       report.estimatedAutoSigma.isFinite && report.estimatedAutoSigma >= 0.40 && report.estimatedAutoSigma <= 1.50,

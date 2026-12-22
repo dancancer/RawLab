@@ -312,7 +312,7 @@ public sealed class ParamsBinaryTlvTests
         Assert.Throws<InvalidOperationException>(() => hdrOnlyFb.AddU32(ParamsBinaryTlv.Tag.CaptureSharpeningFlags, 1u));
         hdrOnlyFb.AddBool(ParamsBinaryTlv.Tag.HdrCamDevPresent, true);
         ParamsBinaryTlv.AppendHdrCamDevCaptureSharpening(hdrOnlyFb, rawDetail: true, v4Manual.CaptureSharpening);
-        var hdrCamFrame = hdrOnlyFb.Finish();
+        var hdrCamFrame = hdrOnlyFb.Build();
         Assert.Equal(v4Manual.CaptureSharpening.EncodeFlags(), ReadU32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningFlags));
         Assert.Equal(1.25f, ReadF32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningRadius));
         Assert.Equal(35.0f, ReadF32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningThreshold));

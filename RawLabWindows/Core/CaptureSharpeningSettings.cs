@@ -109,6 +109,11 @@ public sealed record CaptureSharpeningSettings(
 
     public bool RequiresSchemaV27 => !IsLegacyV4Default && !IsLegacyV4SimpleOff;
 
+    public bool HasFineAdjustmentsModified =>
+        Iterations != DefaultIterations ||
+        !AntiRinging ||
+        Math.Abs(CornerBoost) > 1e-6;
+
     public static CaptureSharpeningSettings ResolveEffective(bool rawDetail, CaptureSharpeningSettings? configured)
     {
         var current = configured ?? Default;
@@ -354,14 +359,14 @@ public sealed class CaptureSharpeningSettingsJsonConverter : JsonConverter<Captu
     public override void Write(Utf8JsonWriter writer, CaptureSharpeningSettings value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();
-        writer.WriteBoolean("enabled", value.Enabled);
-        writer.WriteString("radius_mode", value.RadiusModeWireValue());
-        writer.WriteNumber("radius", value.Radius == 0.0 ? 0.0 : value.Radius);
-        writer.WriteString("threshold_mode", value.ThresholdModeWireValue());
-        writer.WriteNumber("threshold", value.Threshold == 0.0 ? 0.0 : value.Threshold);
-        writer.WriteNumber("iterations", value.Iterations);
-        writer.WriteBoolean("anti_ringing", value.AntiRinging);
-        writer.WriteNumber("corner_boost", value.CornerBoost == 0.0 ? 0.0 : value.CornerBoost);
+        writer.WriteBoolean("Enabled", value.Enabled);
+        writer.WriteString("RadiusMode", value.RadiusModeWireValue());
+        writer.WriteNumber("Radius", value.Radius == 0.0 ? 0.0 : value.Radius);
+        writer.WriteString("ThresholdMode", value.ThresholdModeWireValue());
+        writer.WriteNumber("Threshold", value.Threshold == 0.0 ? 0.0 : value.Threshold);
+        writer.WriteNumber("Iterations", value.Iterations);
+        writer.WriteBoolean("AntiRinging", value.AntiRinging);
+        writer.WriteNumber("CornerBoost", value.CornerBoost == 0.0 ? 0.0 : value.CornerBoost);
         writer.WriteEndObject();
     }
 }

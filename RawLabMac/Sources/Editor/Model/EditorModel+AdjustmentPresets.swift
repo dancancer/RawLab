@@ -177,7 +177,7 @@ extension EditorModel {
             committedState = stored
         } else {
             committedState = try MacPhotoEditState(
-                settings: RenderEngine.defaultSettings(for: file, sourceIsHDR: sourceIsHDR, defaults: captureSharpeningDefaultsStore),
+                settings: defaultSettingsForOpenPhoto(file),
                 filmID: ""
             )
         }

@@ -718,7 +718,7 @@ public sealed partial class EditStore
         }
     }
 
-    private static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
+    internal static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
     {
         if (provenance == null)
             return JsonSerializer.Serialize(edit);

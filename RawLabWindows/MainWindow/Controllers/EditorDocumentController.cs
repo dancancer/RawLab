@@ -220,7 +220,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         SavedEdit? defaultEdit = null;
         if (before.Edit == null)
         {
-            var defaults = PrepareNewPhotoDefaultSettings(capturedPath);
+            var defaults = PrepareOpenBaselineDefaultSettings(capturedPath);
             defaults.ResolveWhiteBalance(settings.AsShot);
             defaultEdit = new(candidate.Identity, defaults.Capture(), null);
         }
@@ -346,7 +346,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         SavedEdit? defaultEdit = null;
         if (before.Edit == null)
         {
-            var defaults = PrepareNewPhotoDefaultSettings(file);
+            var defaults = PrepareOpenBaselineDefaultSettings(file);
             defaults.ResolveWhiteBalance(settings.AsShot);
             defaultEdit = new(candidate.Identity, defaults.Capture(), null);
         }
@@ -470,6 +470,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         persistence.ApplyRestoredOpenState(input, nextRecord);
         processingMigrationReceipt = activeStore.ReadProcessingMigration(input);
         editGesture = null;
+        openBaselineCaptureSharpening = ResolveOpenBaselineCaptureSharpening(input, saved, nextSettings, captureSharpeningDefaults.ToNewRawSettings());
         settings = nextSettings;
         lut = saved == null ? null : ResolveLook(saved, lookLibrary);
         return (nextRecord, saved != null);

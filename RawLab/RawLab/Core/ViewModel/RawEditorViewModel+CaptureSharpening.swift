@@ -40,6 +40,29 @@ extension RawEditorViewModel {
         return defaults.initialSettings
     }
 
+    static func resolvedOpenBaselineCaptureSharpening(
+        isRaw: Bool,
+        isX3f: Bool,
+        savedState: PhotoEditState?,
+        openedDefault: CaptureSharpeningSettings,
+        settings: RawSettings
+    ) -> CaptureSharpeningSettings {
+        guard isRaw, !isX3f, settings.processing == .v4 else {
+            return .v4LegacyDefault
+        }
+        if let savedState {
+            return savedState.settings.captureSharpening
+        }
+        return openedDefault
+    }
+
+    func baselineCaptureSharpening(for processing: ProcessingIdentity) -> CaptureSharpeningSettings {
+        guard sourceKind == .raw, !sourceIsX3f, processing == .v4 else {
+            return .v4LegacyDefault
+        }
+        return openBaselineCaptureSharpening
+    }
+
     func clearCaptureSharpeningMaskPreviewCache() {
         captureSharpeningMaskRequestEpoch &+= 1
         captureSharpeningMaskPreviewActive = false

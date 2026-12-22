@@ -99,9 +99,7 @@ public sealed partial class CaptureSharpeningPanel : UserControl
     }
 
     internal static bool HasNonDefaultFineAdjustments(CaptureSharpeningSettings s) =>
-        s.Iterations != CaptureSharpeningSettings.DefaultIterations ||
-        !s.AntiRinging ||
-        Math.Abs(s.CornerBoost) > 1e-6;
+        s.HasFineAdjustmentsModified;
 
     internal void CancelInputs()
     {
@@ -120,7 +118,8 @@ public sealed partial class CaptureSharpeningPanel : UserControl
         bool showZoomHint,
         bool maskPreviewActive,
         object? sourceIdentity,
-        bool canSwitchToV4 = true)
+        bool canSwitchToV4 = true,
+        CaptureSharpeningSettings? baseline = null)
     {
         current = settings;
         lastReport = report;
@@ -154,7 +153,7 @@ public sealed partial class CaptureSharpeningPanel : UserControl
             EnabledBox.IsEnabled = isV4 && canEdit;
 
             ResetButton.Visibility = isV4 ? Visibility.Visible : Visibility.Collapsed;
-            ResetButton.IsEnabled = isV4 && canEdit;
+            ResetButton.IsEnabled = isV4 && canEdit && !EditorAdjustmentRules.IsCaptureSharpeningBaseline(settings, baseline);
 
             ControlsPanel.Visibility = isV4 ? Visibility.Visible : Visibility.Collapsed;
             var interactiveControls = isV4 && canEdit && settings.Enabled;

@@ -166,15 +166,22 @@ internal static class PhotoInput
         return mode;
     }
 
+    internal static Adjustments ApplyDefaultCaptureSharpening(string path, Adjustments value, CaptureSharpeningDefaults? captureSharpeningDefaults)
+    {
+        if (captureSharpeningDefaults == null || IsRaster(path) || IsX3f(path))
+            return value;
+        var prepared = value.Clone();
+        prepared.CaptureSharpening = captureSharpeningDefaults.ToNewRawSettings();
+        return prepared;
+    }
+
     internal static Adjustments PrepareDefaultSettings(string path) =>
         PrepareDefaultSettings(path, null);
 
     internal static Adjustments PrepareDefaultSettings(string path, CaptureSharpeningDefaults? captureSharpeningDefaults)
     {
-        var prepared = PrepareInputSettings(path, new Adjustments());
+        var prepared = ApplyDefaultCaptureSharpening(path, PrepareInputSettings(path, new Adjustments()), captureSharpeningDefaults);
         if (IsX3f(path)) prepared.X3fMode = X3fDefaultMode(path);
-        else if (!IsRaster(path) && captureSharpeningDefaults != null)
-            prepared.CaptureSharpening = captureSharpeningDefaults.ToNewRawSettings();
         return PrepareHDRInputSettings(path, prepared);
     }
 

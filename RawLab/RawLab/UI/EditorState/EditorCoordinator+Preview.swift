@@ -156,7 +156,9 @@ extension EditorCoordinator {
             cameraTemperature: wb?.isCalibrated == true ? wb?.temperature : nil,
             cameraTint: wb?.isCalibrated == true ? wb?.tint : nil,
             analogAvailable: backend?.adjustmentAnalogAvailable ?? true,
-            defaultCaptureSharpening: backend?.defaultCaptureSharpening ?? .v4LegacyDefault
+            defaultCaptureSharpening: backend?.defaultCaptureSharpening ?? .v4LegacyDefault,
+            isX3f: backend?.isX3fSource == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
         )
     }
 

@@ -43,8 +43,14 @@ CaptureSharpeningParams resolveCaptureSharpeningParams(
     const CaptureSharpeningPsfEstimate* autoEstimate) noexcept;
 
 inline uint64_t estimateCaptureSharpeningWorkBytes(int width, int height, const CaptureSharpeningConfig& cfg) noexcept {
+    if (width <= 0 || height <= 0) return 0u;
     const uint64_t clipMaskBytes = ((uint64_t(width) + 7u) / 8u) * uint64_t(height);
-    const CaptureSharpeningParams p = resolveCaptureSharpeningParams(cfg, nullptr);
+    CaptureSharpeningConfig worstCfg = cfg;
+    if (worstCfg.radiusMode == CaptureSharpeningRadiusMode::Auto) {
+        worstCfg.radiusMode = CaptureSharpeningRadiusMode::Manual;
+        worstCfg.radius = 1.50f;
+    }
+    const CaptureSharpeningParams p = resolveCaptureSharpeningParams(worstCfg, nullptr);
     const float maxSigma = p.sigma + (p.cornerBoost > 0.0f ? p.cornerBoost : 0.0f);
     const uint64_t psfRadius = static_cast<uint64_t>(maxSigma > 0.34f ? int(3.0f * maxSigma + 0.999f) : 1);
     uint64_t halo = 32u;

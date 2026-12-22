@@ -90,6 +90,8 @@ struct OwnedPairRecord {
     mutable std::mutex sdrMutex;
     mutable ImageData materializedSdr;
     mutable float materializedSdrHeadroom = 0.0f;
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 struct ProRAWStreamExportResult {
@@ -207,6 +209,7 @@ struct RoiCameraRawCacheEntry {
     uint64_t decodeRevision = 0;
     bool isProxy = false;
     bool usedCameraProfile = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 struct RoiFileCacheEntry {
@@ -231,6 +234,8 @@ struct RoiRenderOutput {
     ExportSourceMetadata meta;
     HDRRoiSourceBounds bounds;
     bool isProxy = false;
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport captureSharpeningReport{};
 };
 
 RoiRenderOutput renderPairROI(HDRImagePair& source, const std::string& lookPath,

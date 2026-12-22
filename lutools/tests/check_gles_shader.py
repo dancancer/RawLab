@@ -42,6 +42,10 @@ FILTER_PROGRAMS = {
     'denoise': ('src/backends/gpu/gles/gles_denoise.cpp', 'prefix'),
 }
 
+CAPTURE_FILTER_PROGRAMS = {
+    'capture_sharpening': ('src/backends/gpu/gles/gles_denoise.cpp', 'prefix'),
+}
+
 COMPILE_FUNCTIONS = {
     'makeProgram': (0, (1,)),
     'compileProgram': (0, (1,)),
@@ -65,6 +69,8 @@ VARIABLE_CALLS = {
         'source is the kGlesFilterPrefix assembly that FILTER_PROGRAMS checks',
     'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached("denoise", source.c_str())':
         'source is the prefix assembly that FILTER_PROGRAMS checks',
+    'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached("capture_sharpening", csSource.c_str())':
+        'csSource is the prefix + captureSharpeningShaderBody() assembly that CAPTURE_FILTER_PROGRAMS checks',
     'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached(kProgramNames[k], src.c_str())':
         'src is glesEawShaderSource(kernel k); the exporter writes every GlesEawKernel',
 }
@@ -167,6 +173,18 @@ def filter_program(root: Path, relative: str, prefix_constant: str, body: str) -
         raise AssertionError(f'Expected one filter program assembly from {prefix_constant} in {relative}, '
                              f'found {len(matches)}')
     main = parse_cpp_string(text, matches[0].end(), f'{relative}:filter main()')
+    return cpp_string_constant(root, relative, prefix_constant) + body + main
+
+
+def capture_filter_program(root: Path, relative: str, prefix_constant: str, body: str) -> str:
+    text = (root / relative).read_text(encoding='utf-8')
+    pattern = (r'std::string\(' + re.escape(prefix_constant) +
+               r'\)\s*\+\s*captureSharpeningShaderBody\(\)\s*\+')
+    matches = list(re.finditer(pattern, text))
+    if len(matches) != 1:
+        raise AssertionError(f'Expected one capture filter program assembly from {prefix_constant} in {relative}, '
+                             f'found {len(matches)}')
+    main = parse_cpp_string(text, matches[0].end(), f'{relative}:capture filter main()')
     return cpp_string_constant(root, relative, prefix_constant) + body + main
 
 
@@ -451,6 +469,9 @@ def main(argv=None) -> None:
         filter_body = (exported / 'filter_body.glsl').read_text(encoding='utf-8')
         for name, (relative, prefix_constant) in FILTER_PROGRAMS.items():
             add_program(programs, name, filter_program(root, relative, prefix_constant, filter_body), 'comp', None)
+        capture_body = (exported / 'capture_sharpening_body.glsl').read_text(encoding='utf-8')
+        for name, (relative, prefix_constant) in CAPTURE_FILTER_PROGRAMS.items():
+            add_program(programs, name, capture_filter_program(root, relative, prefix_constant, capture_body), 'comp', None)
         for name, (relative, constant, stage) in CPP_LITERAL_PROGRAMS.items():
             add_program(programs, name, cpp_string_constant(root, relative, constant), stage, constant)
         for name in MAX_OPT_BYTES:

@@ -175,7 +175,7 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     IReadOnlySet<string>? AvailableLookIDs=null,int DefaultExposureMode=1,bool HasUncommittedDraft=false,Action<LensSettings>? ValidateLens=null,
     (double Temperature,double Tint)? CameraWhiteBalance=null, bool IsProRAW=false, bool SupportsCameraHDR=false,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
-    string? HdrLooksDirectory = null, bool? AnalogAvailable = null)
+    string? HdrLooksDirectory = null, bool? AnalogAvailable = null, CaptureSharpeningSettings? BaselineCaptureSharpening = null)
 {
     internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
@@ -237,11 +237,11 @@ public static class AdjustmentTransfer
                 capturedHeal = srcHeal;
         }
         CaptureSharpeningSettings? capturedCaptureSharpening = null;
-        if (scope.IncludeCaptureSharpening && context.IsRaw && edit.Settings.Processing.Version == 4)
+        if (scope.IncludeCaptureSharpening && context.IsRaw && !PhotoInput.IsX3f(edit.Identity.Path) && edit.Settings.Processing.Version == 4)
         {
             var srcCs = edit.Settings.EffectiveCaptureSharpening;
             srcCs.Validate();
-            if (scope.Kind != "modified" || !EditorAdjustmentRules.IsCaptureSharpeningBaseline(srcCs))
+            if (scope.Kind != "modified" || !EditorAdjustmentRules.IsCaptureSharpeningBaseline(srcCs, context.BaselineCaptureSharpening))
                 capturedCaptureSharpening = srcCs;
         }
         var values=AdjustmentTransferValues.Values(edit,context);
@@ -399,7 +399,7 @@ public static class AdjustmentTransfer
         }
 
         if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged" &&
-            (p.CaptureSharpening == null || !context.IsRaw || storedTarget.Settings.Processing.Version != 4 ||
+            (p.CaptureSharpening == null || !context.IsRaw || PhotoInput.IsX3f(storedTarget.Identity.Path) || storedTarget.Settings.Processing.Version != 4 ||
              p.CaptureSharpening == storedTarget.Settings.EffectiveCaptureSharpening))
             return storedTarget;
 
@@ -471,7 +471,7 @@ public static class AdjustmentTransfer
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
         if (p.LocalMasks != null) s = s with { LocalMasks = p.LocalMasks.NormalizedOrNull() };
         if (p.SpotHeal != null) s = s with { SpotHeal = p.SpotHeal.NormalizedOrNull() };
-        if (p.CaptureSharpening is { } cs && context.IsRaw && s.Processing.Version == 4)
+        if (p.CaptureSharpening is { } cs && context.IsRaw && !PhotoInput.IsX3f(target.Identity.Path) && s.Processing.Version == 4)
             s = s with { RawDetail = cs.Enabled ? null : false, CaptureSharpening = cs.RequiresSchemaV27 ? cs : null };
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var result=new SavedEdit(target.Identity,s,look);

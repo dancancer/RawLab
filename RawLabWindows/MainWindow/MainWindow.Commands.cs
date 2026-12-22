@@ -146,7 +146,7 @@ public partial class MainWindow
                 IsEnabled = documentController.File != null && !documentController.Exporting &&
                     inspectorController.PendingAllReset == null &&
                     (scope.Kind == EditorResetKind.All && canvasController.Transform.Active
-                        ? (WorkspaceEdit() is { } edit && EditorAdjustmentRules.IsModified(scope, edit)) || GeometryEditor.HasInvalidInput
+                        ? (WorkspaceEdit() is { } edit && EditorAdjustmentRules.IsModified(scope, edit, baselineCaptureSharpening: documentController.OpenBaselineCaptureSharpening)) || GeometryEditor.HasInvalidInput
                         : prepared is { Status: EditorResetStatus.Ready or EditorResetStatus.Blocked } || HasPendingAIReset(scope))
             };
             item.Click += (_, _) => RequestReset(scope);
@@ -187,7 +187,7 @@ public partial class MainWindow
         if (scope.Kind == EditorResetKind.All && canvasController.Transform.Active)
         {
             if (!canvasController.Transform.Dirty && !GeometryEditor.HasInvalidInput && WorkspaceEdit() is { } unchanged &&
-                EditorAdjustmentRules.PrepareReset(scope, unchanged).Status == EditorResetStatus.NoChange) return;
+                EditorAdjustmentRules.PrepareReset(scope, unchanged, baselineCaptureSharpening: documentController.OpenBaselineCaptureSharpening).Status == EditorResetStatus.NoChange) return;
             inspectorController.PendingAllReset = new(documentController.File, documentController.OpenRevision,
                 inspectorController.CurrentTool, inspectorController.ExpandedGroup);
             inspectorController.ResolvingAllReset = true;

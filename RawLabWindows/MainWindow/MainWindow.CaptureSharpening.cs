@@ -71,6 +71,23 @@ public partial class MainWindow
         return (isRaw, isX3f, isCameraRawHdr, supportsRawDetail);
     }
 
+    private bool CanTransferCaptureSharpening()
+    {
+        var settings = documentController.Settings;
+        if (settings.IsHDREditing) return false;
+        var (isRaw, isX3f, _, supportsRawDetail) = CaptureSharpeningSourceFlags();
+        return EditorAdjustmentRules.ShowsRawDetailToggle(isRaw, isX3f, settings, supportsRawDetail, isCameraRawHDR: false);
+    }
+
+    private CaptureSharpeningMaskKey BuildCaptureSharpeningMaskKey(Adjustments? settings = null) =>
+        PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(
+            documentController.OpenRevision,
+            settings ?? documentController.Settings);
+
+    private void SyncCaptureSharpeningMaskTarget() =>
+        previewController.SetCaptureSharpeningMaskTarget(
+            documentController.File != null ? BuildCaptureSharpeningMaskKey() : null);
+
     private bool ShouldShowCaptureSharpeningZoomHint()
     {
         if (viewport.ActualPixels)
@@ -99,7 +116,7 @@ public partial class MainWindow
         if (!showCard || !detailExpanded || !canEdit || !settings.CaptureSharpening.Enabled)
             ClearCaptureSharpeningMaskPreview(refresh: true);
 
-        previewController.SetCaptureSharpeningMaskTarget(settings.CaptureSharpening, settings.IsHDREditing);
+        SyncCaptureSharpeningMaskTarget();
         CaptureSharpeningCard.Refresh(
             settings.CaptureSharpening,
             previewController.Result?.CaptureSharpeningReport,
@@ -109,7 +126,8 @@ public partial class MainWindow
             showZoomHint: ShouldShowCaptureSharpeningZoomHint(),
             maskPreviewActive: EffectiveCaptureSharpeningMaskActive,
             sourceIdentity: (file, documentController.OpenRevision),
-            canSwitchToV4: !locked);
+            canSwitchToV4: !locked,
+            baseline: documentController.OpenBaselineCaptureSharpening);
 
         RawDetailPanel.Visibility = showRawDetailSummary ? Visibility.Visible : Visibility.Collapsed;
         RawDetailSummaryText.Text = FormatProcessingPopoverCaptureSharpeningSummary(
@@ -163,7 +181,7 @@ public partial class MainWindow
         var (isRaw, isX3f, isCameraRawHdr, supportsRawDetail) = CaptureSharpeningSourceFlags();
         if (!EditorAdjustmentRules.CanEditCaptureSharpening(isRaw, isX3f, documentController.Settings, locked: false, supportsRawDetail, isCameraRawHdr))
             return;
-        var resetTarget = documentController.CaptureSharpeningDefaults.ToNewRawSettings();
+        var resetTarget = documentController.OpenBaselineCaptureSharpening;
         if (documentController.Settings.CaptureSharpening == resetTarget) return;
         documentController.Settings.CaptureSharpening = resetTarget;
         MarkEdited();
@@ -177,8 +195,10 @@ public partial class MainWindow
             inspectorController.PendingAllReset != null || documentController.File == null)
             return;
         if (documentController.Settings.Processing == ProcessingIdentity.V4) return;
+        var initialCs = documentController.CaptureSharpeningDefaults.ToNewRawSettings();
         documentController.Settings.Processing = ProcessingIdentity.V4;
-        documentController.Settings.CaptureSharpening = documentController.CaptureSharpeningDefaults.ToNewRawSettings();
+        documentController.OpenBaselineCaptureSharpening = initialCs;
+        documentController.Settings.CaptureSharpening = initialCs;
         MarkEdited();
         RefreshControls();
         Schedule();
@@ -207,7 +227,7 @@ public partial class MainWindow
         previewController.CaptureSharpeningMaskPreviewActive = active;
         if (!active)
         {
-            ++previewController.CaptureSharpeningMaskRequestEpoch;
+            previewController.AdvanceCaptureSharpeningMaskEpoch();
             previewController.CaptureSharpeningMaskOverlay = null;
             RefreshCaptureSharpeningControls();
             RefreshViewingFrames();
@@ -217,12 +237,12 @@ public partial class MainWindow
         RefreshCaptureSharpeningMaskPreview();
     }
 
-    private void ClearCaptureSharpeningMaskPreview(bool refresh = false)
+    private void ClearCaptureSharpeningMaskPreview(bool refresh = false, bool evictWorker = false)
     {
         var hadFlag = captureSharpeningMaskToggleActive || captureSharpeningMaskHoldActive;
         captureSharpeningMaskToggleActive = false;
         captureSharpeningMaskHoldActive = false;
-        var wasActive = previewController.ClearCaptureSharpeningMaskPreviewState() || hadFlag;
+        var wasActive = previewController.ClearCaptureSharpeningMaskPreviewState(evictWorker) || hadFlag;
         if (refresh && wasActive && !documentController.Closing)
             RefreshViewingFrames();
     }
@@ -232,51 +252,51 @@ public partial class MainWindow
         if (documentController.Closing ||
             !previewController.CaptureSharpeningMaskPreviewActive ||
             documentController.File is not { } path ||
-            previewController.Result?.Image is not { } source)
+            previewController.Result?.Image == null)
             return;
 
         var settingsSnapshot = documentController.Settings.Clone();
-        var cs = settingsSnapshot.CaptureSharpening;
-        var isHdr = settingsSnapshot.IsHDREditing;
+        var maskKey = BuildCaptureSharpeningMaskKey(settingsSnapshot);
         var lut = documentController.Lut;
         var edge = Math.Clamp(previewController.PreviewLongEdge <= 0 ? 1600 : previewController.PreviewLongEdge, 256, 2000);
-        previewController.SetCaptureSharpeningMaskTarget(cs, isHdr);
+        previewController.SetCaptureSharpeningMaskTarget(maskKey);
 
-        if (previewController.CaptureSharpeningMaskOverlay is { } existing &&
-            ReferenceEquals(existing.Source, source) &&
-            existing.Settings == cs &&
-            existing.IsHdr == isHdr)
+        if (previewController.CaptureSharpeningMaskOverlay is { } existing && existing.Key == maskKey)
         {
             RefreshViewingFrames();
             return;
         }
 
-        var epoch = ++previewController.CaptureSharpeningMaskRequestEpoch;
+        var epoch = previewController.AdvanceCaptureSharpeningMaskEpoch();
         ++previewController.CaptureSharpeningMaskInFlight;
         var gpuMode = RequestedGpuMode;
         try
         {
-            var mask = await Task.Run(() =>
-            {
-                using var worker = CreateRenderEngine(gpuMode: gpuMode);
-                return worker.RenderCaptureSharpeningMaskPreview(path, settingsSnapshot, lut, 0.0, 0.0, 1.0, 1.0, edge);
-            });
+            var mask = await previewController.ScheduleCaptureSharpeningMaskRenderAsync(
+                epoch,
+                documentController.Paths,
+                ResolveAIModelDirectory(),
+                workspaceController.AiDiagnostics,
+                gpuMode,
+                workspaceController.AiPreference.DeviceID,
+                worker => worker.RenderCaptureSharpeningMaskPreview(path, settingsSnapshot, lut, 0.0, 0.0, 1.0, 1.0, edge));
             if (mask != null &&
                 !documentController.Closing &&
                 previewController.CaptureSharpeningMaskPreviewActive &&
                 epoch == previewController.CaptureSharpeningMaskRequestEpoch &&
-                ReferenceEquals(previewController.Result?.Image, source))
+                maskKey == BuildCaptureSharpeningMaskKey())
             {
-                previewController.CaptureSharpeningMaskOverlay = (source, mask, cs, isHdr);
+                previewController.CaptureSharpeningMaskOverlay = (maskKey, mask);
                 RefreshViewingFrames();
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception error)
         {
             if (!documentController.Closing &&
                 previewController.CaptureSharpeningMaskPreviewActive &&
                 epoch == previewController.CaptureSharpeningMaskRequestEpoch &&
-                ReferenceEquals(previewController.Result?.Image, source))
+                maskKey == BuildCaptureSharpeningMaskKey())
             {
                 Report(error);
             }

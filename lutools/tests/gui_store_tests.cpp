@@ -1,4 +1,5 @@
 #include "sony2fuji/gui_store.h"
+#include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 #include "nlohmann/json.hpp"
 
@@ -1769,6 +1770,57 @@ void testLinuxDesktopPresetAndPhotoEditSync() {
     assert(st2.at("customLinuxUntouched") == "preserve-me");
 }
 
+void testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore() {
+    TempDirGuard guard("rawlab-gui-store-v27-cs");
+    const auto dataDir = guard.dir / "data";
+    std::filesystem::create_directories(dataDir);
+    const std::string photoPath = "C:\\Photos\\V27_Auto.ARW";
+    const Json winPayload = {
+        {"Look", "builtin:provia"},
+        {"Settings", {
+            {"SchemaVersion", 27},
+            {"Processing", {{"version", 4}}},
+            {"CaptureSharpening", {
+                {"enabled", true},
+                {"radius_mode", "auto"},
+                {"radius", 0.80},
+                {"threshold_mode", "auto"},
+                {"threshold", 50.0},
+                {"iterations", 5},
+                {"anti_ringing", true},
+                {"corner_boost", 0.15},
+            }},
+        }},
+    };
+    auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(
+        dataDir, sony2fuji::store::StorePlatform::Windows);
+    const Json winEditRecord = {
+        {"Identity", {{"Path", photoPath}, {"Size", 1024}, {"ModifiedTicks", 638500000000000000LL}}},
+        {"Look", "builtin:provia"},
+        {"Settings", winPayload.at("Settings")},
+    };
+    db->upsertEdit(photoPath, winEditRecord.dump());
+
+    const Json createReq = {
+        {"photo_key", photoPath},
+        {"rendition", "sdr"},
+        {"name", "Auto CS v27"},
+        {"schema_version", 27},
+        {"payload", winPayload},
+    };
+    const std::string createdJson = db->createEditSnapshotJson(createReq.dump());
+    const Json created = Json::parse(createdJson);
+    assert(created.at("schema_version") == 27);
+    assert(created.at("payload").at("settings").at("captureSharpening").at("radiusMode") == "auto");
+    assert(created.at("payload").at("settings").at("captureSharpening").at("iterations") == 5);
+
+    const std::string listJson = db->listEditSnapshotsJson(photoPath, "sdr");
+    const Json listed = Json::parse(listJson);
+    assert(listed.at("snapshots").size() == 1);
+    assert(listed.at("snapshots").at(0).at("schema_version") == 27);
+    assert(!listed.contains("unusable") || listed.at("unusable").empty());
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1784,6 +1836,7 @@ int main() {
     testWp4InputProfileV4Hygiene();
     testAgentProvenanceAndPreApplyAutoSnapshot();
     testLinuxDesktopPresetAndPhotoEditSync();
+    testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

@@ -106,7 +106,9 @@ data class AdjustmentPayload private constructor(
         } else {
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
-        captureSharpening?.let { valid(it.isValid(), "capture_sharpening") }
+        captureSharpening?.let {
+            valid(!source.isHDR && source.isRaw && source.processingVersion == 4 && it.isValid(), "capture_sharpening")
+        }
         if (values.isEmpty() && localMasks == null && spotHeal == null && captureSharpening == null) {
             throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         }

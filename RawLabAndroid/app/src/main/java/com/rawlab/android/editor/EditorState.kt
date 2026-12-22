@@ -126,6 +126,7 @@ data class EditorState(
     val inputProfileError: String? = null,
     val importingInputProfile: Boolean = false,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+    val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
@@ -229,6 +230,9 @@ internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),
     com.rawlab.android.engine.AnalogBridge.isAvailable(),
+    isX3f = photo?.isX3f == true,
+    isProRAW = photo?.hdrSource?.isProRAW == true,
+    isCameraRawHDR = photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW != true } == true,
 )
 
 internal sealed interface ExportSubmission {

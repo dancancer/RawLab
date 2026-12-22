@@ -186,6 +186,7 @@ internal class EditorPreviewCoordinator(
             saveError = if (saved == null) mutable.value.saveError else saved.formatMessage(strings),
             processingMigration = processingMigration,
             defaultCaptureSharpening = if (request.importing) request.defaultCaptureSharpening else mutable.value.defaultCaptureSharpening,
+            baselineCaptureSharpening = if (request.importing) request.baselineCaptureSharpening else mutable.value.baselineCaptureSharpening,
         )
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
@@ -279,6 +280,7 @@ internal class EditorPreviewCoordinator(
             Work.Preview(
                 current.photo!!, edits, interactive, session.gpuMode(),
                 edge = session.actions.interactiveEdge(session.previewLongEdge, interactive),
+                baselineCaptureSharpening = current.baselineCaptureSharpening,
             ),
         )
         if (!interactive) persist(current.photo, edits, clearProcessingMigration = clearProcessingMigration) { saved ->
@@ -359,8 +361,11 @@ internal class EditorPreviewCoordinator(
                     if (AdjustmentTransfer.sameAdjustments(edits, photo.defaultEditSettings(), photo.inputKind == PhotoInputKind.RAW)) {
                         session.actions.clearPendingResetMigration(null, null)
                         val restored = record.settings ?: photo.defaultEditSettings()
+                        val baselineCs = com.rawlab.android.editor.render.resolveOpenBaselineCaptureSharpening(
+                            photo, record.settings, mutable.value.defaultCaptureSharpening,
+                        )
                         if (restored != edits) session.incrementEditRevision()
-                        mutable.value = mutable.value.copy(edits = restored)
+                        mutable.value = mutable.value.copy(edits = restored, baselineCaptureSharpening = baselineCs)
                         session.actions.includeIndependentRecipeLook(restored)
                         session.actions.renderCommittedForNavigation()
                         accept(EditSaveResult(if (record.settings == null) EditSaveState.NONE else EditSaveState.RESTORED))

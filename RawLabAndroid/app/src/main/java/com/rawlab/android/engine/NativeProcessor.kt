@@ -182,7 +182,7 @@ class NativeProcessor(
         currentGpuMode = mode
     }
 
-    private fun awaitAnalogReadyIfNeeded() {
+    internal fun awaitAnalogReadyIfNeeded() {
         AnalogBridge.awaitReady()
     }
 
@@ -258,7 +258,7 @@ class NativeProcessor(
         )
     }
 
-    private fun applySdrParams(
+    internal fun applySdrParams(
         settings: EditSettings,
         isRaster: Boolean,
         lutPath: String?,
@@ -325,7 +325,7 @@ class NativeProcessor(
         return ipPath
     }
 
-    private fun applyHdrParams(
+    internal fun applyHdrParams(
         settings: HDRSettings,
         isCameraRaw: Boolean = false,
         isProRaw: Boolean = false,

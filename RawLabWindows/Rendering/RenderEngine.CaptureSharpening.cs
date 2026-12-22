@@ -57,7 +57,8 @@ internal sealed partial class RenderEngine
                 useAi: false,
                 cameraProfileDirectory: appPaths.HdrCameraProfilesDirectory,
                 rawDetail: settings.RawDetail,
-                captureSharpening: settings.CaptureSharpening);
+                captureSharpening: settings.CaptureSharpening,
+                geometry: settings.HDR?.Geometry ?? settings.Geometry);
             Native.Check(Native.sony2fuji_apply_params_json(session, decodeJson), session);
             commitTracker.Invalidate();
         }

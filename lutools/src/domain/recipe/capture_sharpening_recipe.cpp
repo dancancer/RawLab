@@ -288,33 +288,6 @@ bool applyCaptureSharpeningFlags(uint32_t flags, CaptureSharpeningConfig& cfg) n
     return true;
 }
 
-void appendCaptureSharpeningTlv(
-    tlv::FrameBuilder& fb,
-    bool rawDetail,
-    const CaptureSharpeningConfig& cfg,
-    bool hdrCamDev
-) {
-    const CaptureSharpeningConfig effective = resolveEffectiveCaptureSharpening(rawDetail, cfg);
-    if (effective.isLegacyV4Default()) return;
-    if (effective.isLegacyV4SimpleOff()) {
-        fb.addU32(hdrCamDev ? tlv::Tag::HdrCamDevRawDetail : tlv::Tag::RawDetail, 0u);
-        return;
-    }
-    if (hdrCamDev) {
-        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
-        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningRadius, normalizeZero(effective.radius));
-        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningThreshold, normalizeZero(effective.threshold));
-        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
-        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningCornerBoost, normalizeZero(effective.cornerBoost));
-    } else {
-        fb.addU32(tlv::Tag::CaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
-        fb.addF32(tlv::Tag::CaptureSharpeningRadius, normalizeZero(effective.radius));
-        fb.addF32(tlv::Tag::CaptureSharpeningThreshold, normalizeZero(effective.threshold));
-        fb.addU32(tlv::Tag::CaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
-        fb.addF32(tlv::Tag::CaptureSharpeningCornerBoost, normalizeZero(effective.cornerBoost));
-    }
-}
-
 bool decodeCaptureSharpeningTlvTag(
     uint16_t tag,
     uint8_t valueType,

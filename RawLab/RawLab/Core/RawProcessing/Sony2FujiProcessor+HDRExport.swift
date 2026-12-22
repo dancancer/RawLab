@@ -229,6 +229,20 @@ extension Sony2FujiProcessor {
             let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
             let effectiveSharpening: OutputSharpening = previewLongEdge == nil ? outputSharpening : .off
             let useBinaryChannel = interactive && previewLongEdge != nil && exportLongEdge == nil
+            let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4
+                ? (captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail))
+                : .v4LegacyDefault
+            let reportKey: PreviewSession.HDRCaptureSharpeningReportKey? = info.isCameraRAW ? previewLongEdge.map {
+                let sourceEdge = !info.isProRAW ? $0 : settings.geometry.isIdentity ? max(1280, $0) : HDRSourceInfo.proRAWPreviewLimit
+                return PreviewSession.HDRCaptureSharpeningReportKey(
+                    url: url.standardizedFileURL,
+                    cameraStamp: info.cameraStamp,
+                    cameraProcessingVersion: info.cameraProcessingVersion.rawValue,
+                    captureSharpening: effectiveCaptureSharpening,
+                    camera: settings.cameraDevelopmentSettings,
+                    edge: sourceEdge
+                )
+            } : nil
             let run: (OpaquePointer, RFB1SessionChannelState) throws -> HDRImage = { session, paramChannel in
                 let decodeWeight = 0.4
                 let source = try previewLongEdge.map {
@@ -241,6 +255,10 @@ extension Sony2FujiProcessor {
                 if cancelled() { throw CancellationError() }
                 if settings.isIdentity && exportLongEdge==nil && effectiveSharpening == .off &&
                     (previewLongEdge == nil || max(source.width, source.height) <= previewLongEdge!) {
+                    self.previewSession.recordHDRCaptureSharpeningReport(
+                        info.isCameraRAW ? self.readCaptureSharpeningReport(from: session) : nil,
+                        for: reportKey
+                    )
                     progress?(1.0)
                     return source
                 }
@@ -254,6 +272,10 @@ extension Sony2FujiProcessor {
                     progress: progress.map { report in { report(decodeWeight + $0 * (1.0 - decodeWeight)) } },
                     paramChannel: useBinaryChannel ? paramChannel : nil)
                 if cancelled() { throw CancellationError() }
+                self.previewSession.recordHDRCaptureSharpeningReport(
+                    info.isCameraRAW ? self.readCaptureSharpeningReport(from: session) : nil,
+                    for: reportKey
+                )
                 return result
             }
             if let sessionOverride { return try run(sessionOverride, RFB1SessionChannelState()) }

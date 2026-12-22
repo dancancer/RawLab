@@ -684,6 +684,7 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
                      "Requested camera RAW HDR lens calibration is unavailable", RenderStatus::Unsupported);
             }
         }
+        result.captureSharpeningReport = processor.getCaptureSharpeningReport();
     }
 
     if (spec.preview && useHalfSizePreview) {
@@ -924,6 +925,7 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         entry.decodeRevision = decoded.pixels.decodeRevision;
         entry.isProxy = isProxy;
         entry.usedCameraProfile = decoded.usedCameraProfile;
+        entry.captureSharpeningReport = decoded.captureSharpeningReport;
     }
 
     const auto bounds = computeHDRRoiSourceBounds(entry.nativeWidth, entry.nativeHeight, options, roi);
@@ -960,6 +962,8 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
     out.meta = ExportSourceMetadata{{}, file, lookPath, entry.usedCameraProfile ? entry.cameraProfilePath : ""};
     out.bounds = bounds;
     out.isProxy = entry.isProxy;
+    out.hasCaptureSharpeningReport = true;
+    out.captureSharpeningReport = entry.captureSharpeningReport;
     out.pixels = std::move(rendered);
     return out;
 }

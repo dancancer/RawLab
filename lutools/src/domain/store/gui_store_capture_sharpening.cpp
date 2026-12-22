@@ -14,12 +14,20 @@ namespace {
 
 using platform::StoreError;
 
-const Json* findField(const Json& node, const char* camel, const char* pascal, bool allowPascal) {
+const Json* findField(
+    const Json& node,
+    const char* camel,
+    const char* pascal,
+    const char* snake,
+    bool allowPascal) {
     const bool hasCamel = node.contains(camel);
     const bool hasPascal = allowPascal && node.contains(pascal);
-    if (hasCamel && hasPascal) return nullptr;
+    const bool hasSnake = allowPascal && snake != nullptr && std::string(snake) != camel && node.contains(snake);
+    const int count = (hasCamel ? 1 : 0) + (hasPascal ? 1 : 0) + (hasSnake ? 1 : 0);
+    if (count > 1) return nullptr;
     if (hasCamel) return &node.at(camel);
     if (hasPascal) return &node.at(pascal);
+    if (hasSnake) return &node.at(snake);
     return nullptr;
 }
 
@@ -31,20 +39,27 @@ bool isAllowedStoreKey(const std::string& key, bool allowPascal) {
     static const std::unordered_set<std::string> kPascal = {
         "Enabled", "RadiusMode", "Radius", "ThresholdMode",
         "Threshold", "Iterations", "AntiRinging", "CornerBoost",
+        "radius_mode", "threshold_mode", "anti_ringing", "corner_boost",
     };
     return kCamel.count(key) > 0 || (allowPascal && kPascal.count(key) > 0);
 }
 
 bool hasDuplicateCasePair(const Json& node, bool allowPascal) {
     if (!allowPascal) return false;
-    static constexpr const char* kPairs[8][2] = {
-        {"enabled", "Enabled"}, {"radiusMode", "RadiusMode"}, {"radius", "Radius"},
-        {"thresholdMode", "ThresholdMode"}, {"threshold", "Threshold"},
-        {"iterations", "Iterations"}, {"antiRinging", "AntiRinging"},
-        {"cornerBoost", "CornerBoost"},
+    static constexpr const char* kTriples[8][3] = {
+        {"enabled", "Enabled", nullptr},
+        {"radiusMode", "RadiusMode", "radius_mode"},
+        {"radius", "Radius", nullptr},
+        {"thresholdMode", "ThresholdMode", "threshold_mode"},
+        {"threshold", "Threshold", nullptr},
+        {"iterations", "Iterations", nullptr},
+        {"antiRinging", "AntiRinging", "anti_ringing"},
+        {"cornerBoost", "CornerBoost", "corner_boost"},
     };
-    for (const auto& pair : kPairs) {
-        if (node.contains(pair[0]) && node.contains(pair[1])) return true;
+    for (const auto& t : kTriples) {
+        int hits = (node.contains(t[0]) ? 1 : 0) + (node.contains(t[1]) ? 1 : 0) +
+                   (t[2] && node.contains(t[2]) ? 1 : 0);
+        if (hits > 1) return true;
     }
     return false;
 }
@@ -67,11 +82,11 @@ bool parseStoreCaptureSharpening(
         if (!isAllowedStoreKey(kv.key(), allowPascal)) return false;
     }
     CaptureSharpeningConfig cfg{};
-    if (const Json* v = findField(node, "enabled", "Enabled", allowPascal)) {
+    if (const Json* v = findField(node, "enabled", "Enabled", nullptr, allowPascal)) {
         if (!v->is_boolean()) return false;
         cfg.enabled = v->get<bool>();
     }
-    if (const Json* v = findField(node, "radiusMode", "RadiusMode", allowPascal)) {
+    if (const Json* v = findField(node, "radiusMode", "RadiusMode", "radius_mode", allowPascal)) {
         if (!v->is_string()) return false;
         const std::string mode = v->get<std::string>();
         if (mode == "v4_legacy") cfg.radiusMode = CaptureSharpeningRadiusMode::V4Legacy;
@@ -79,35 +94,35 @@ bool parseStoreCaptureSharpening(
         else if (mode == "manual") cfg.radiusMode = CaptureSharpeningRadiusMode::Manual;
         else return false;
     }
-    if (const Json* v = findField(node, "radius", "Radius", allowPascal)) {
+    if (const Json* v = findField(node, "radius", "Radius", nullptr, allowPascal)) {
         if (!isFiniteNumberJson(*v)) return false;
         const double d = v->get<double>();
         if (d < 0.40 || d > 1.50) return false;
         cfg.radius = static_cast<float>(d);
     }
-    if (const Json* v = findField(node, "thresholdMode", "ThresholdMode", allowPascal)) {
+    if (const Json* v = findField(node, "thresholdMode", "ThresholdMode", "threshold_mode", allowPascal)) {
         if (!v->is_string()) return false;
         const std::string mode = v->get<std::string>();
         if (mode == "auto") cfg.thresholdMode = CaptureSharpeningThresholdMode::Auto;
         else if (mode == "manual") cfg.thresholdMode = CaptureSharpeningThresholdMode::Manual;
         else return false;
     }
-    if (const Json* v = findField(node, "threshold", "Threshold", allowPascal)) {
+    if (const Json* v = findField(node, "threshold", "Threshold", nullptr, allowPascal)) {
         if (!isFiniteNumberJson(*v)) return false;
         const double d = v->get<double>();
         if (d < 0.0 || d > 100.0) return false;
         cfg.threshold = static_cast<float>(d);
     }
-    if (const Json* v = findField(node, "iterations", "Iterations", allowPascal)) {
+    if (const Json* v = findField(node, "iterations", "Iterations", nullptr, allowPascal)) {
         int64_t iv = 0;
         if (!isStrictIntJson(*v, iv) || iv < 1 || iv > 10) return false;
         cfg.iterations = static_cast<int>(iv);
     }
-    if (const Json* v = findField(node, "antiRinging", "AntiRinging", allowPascal)) {
+    if (const Json* v = findField(node, "antiRinging", "AntiRinging", "anti_ringing", allowPascal)) {
         if (!v->is_boolean()) return false;
         cfg.antiRinging = v->get<bool>();
     }
-    if (const Json* v = findField(node, "cornerBoost", "CornerBoost", allowPascal)) {
+    if (const Json* v = findField(node, "cornerBoost", "CornerBoost", "corner_boost", allowPascal)) {
         if (!isFiniteNumberJson(*v)) return false;
         const double d = v->get<double>();
         if (d < 0.0 || d > 0.50) return false;

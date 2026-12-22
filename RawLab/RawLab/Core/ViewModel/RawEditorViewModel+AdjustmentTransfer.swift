@@ -54,6 +54,7 @@ extension RawEditorViewModel {
             sourceIsHDR:identifier==sourceIdentity?.key && sourceIsHDR,
             sourceSupportsCameraHDR: identifier == sourceIdentity?.key && sourceSupportsCameraHDR,
             sourceIsBayerHDR: identifier == sourceIdentity?.key && sourceSupportsCameraHDR && !sourceIsProRAW,
+            sourceIsX3f: identifier == sourceIdentity?.key && sourceIsX3f,
             availableLookIDs: lookSnapshot.availableLookIDs,
             builtinLookIDs: lookSnapshot.builtinLookIDs,
             cameraTemperature: whiteBalance?.isCalibrated == true ? whiteBalance?.temperature : nil,
@@ -141,6 +142,7 @@ extension RawEditorViewModel {
                         validation = { try photo.validateSource?(); try original() }
                         try validation?()
                         isX3fTarget = photo.isX3f
+                        context.sourceIsX3f = isX3fTarget
                         let storedTargetState = try self.editPersistence?.readState(for: photo.identity, isX3f: isX3fTarget).state
                         defaults = try storedTargetState?.settings ??
                             file.withReadAccess { try processor.defaultSettings(for: $0, isRaw: photo.isRaw, captureSharpeningDefaults: openCaptureSharpeningDefaults) }

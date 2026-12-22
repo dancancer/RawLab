@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -281,5 +283,79 @@ public sealed class ProcessingV4UiTests
                 if (Directory.Exists(root))
                     try { Directory.Delete(root, recursive: true); } catch { }
             }
+        });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void CaptureSharpeningPanelResetButtonAndTransferScopeUiContract() =>
+        WpfTestHost.Run(() =>
+        {
+            var baseline = new CaptureSharpeningDefaults { Enabled = true, RadiusMode = "fixed", RadiusPx = 1.10 }.ToNewRawSettings();
+            var edited = baseline with { Radius = 1.35 };
+
+            var panel = new CaptureSharpeningPanel();
+            panel.Refresh(baseline, report: null, isV4: true, aiDenoiseActive: false, canEdit: true,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.False(panel.ResetButton.IsEnabled);
+
+            panel.Refresh(edited, report: null, isV4: true, aiDenoiseActive: false, canEdit: true,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.True(panel.ResetButton.IsEnabled);
+
+            panel.Refresh(edited, report: null, isV4: true, aiDenoiseActive: true, canEdit: false,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.False(panel.ResetButton.IsEnabled);
+
+            var sdrEditor = new AdjustmentScopeEditor("cs-ui", hdr: false, supportsCaptureSharpening: true);
+            Assert.NotNull(sdrEditor.CaptureSharpeningCheckBox);
+            Assert.NotNull(sdrEditor.CaptureSharpeningQuickCheckBox);
+            Assert.False(sdrEditor.CaptureSharpeningCheckBox!.IsChecked == true);
+            Assert.False(sdrEditor.SelectedScope.IncludeCaptureSharpening);
+
+            sdrEditor.CaptureSharpeningQuickCheckBox!.IsChecked = true;
+            Assert.True(sdrEditor.CaptureSharpeningCheckBox.IsChecked == true);
+            Assert.True(sdrEditor.SelectedScope.IncludeCaptureSharpening);
+
+            var hdrEditor = new AdjustmentScopeEditor("cs-hdr", hdr: true, supportsCaptureSharpening: true);
+            Assert.Null(hdrEditor.CaptureSharpeningCheckBox);
+            Assert.Null(hdrEditor.CaptureSharpeningQuickCheckBox);
+
+            var rasterEditor = new AdjustmentScopeEditor("cs-raster", hdr: false, supportsCaptureSharpening: false);
+            Assert.Null(rasterEditor.CaptureSharpeningCheckBox);
+
+            var id = new OriginalIdentity("summary.arw", 1, 2, 3);
+            var payload = AdjustmentTransfer.Capture(
+                AdjustmentScope.Custom(Array.Empty<AdjustmentField>(), includeCaptureSharpening: true),
+                new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited }.Capture(), null),
+                new AdjustmentTransferContext(id.Path, IsRaw: true));
+            var summaryView = AdjustmentSummaryView.Build(payload, lookName: null, identifier: "cs.summary", showGroups: false);
+            var csLine = WpfTestHost.Descendants<TextBlock>(summaryView)
+                .FirstOrDefault(tb => AutomationProperties.GetAutomationId(tb) == "cs.summary.capture_sharpening");
+            Assert.NotNull(csLine);
+            Assert.Contains("1.35", csLine!.Text);
+
+            var dummyMask = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+            var coordinator = new PreviewRenderCoordinator();
+            var key1 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited });
+            var key2 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = baseline });
+            var keyGeom = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited, Geometry = new GeometrySettings(0.1, 0.1, 0.8, 0.8) });
+            coordinator.CaptureSharpeningMaskPreviewActive = true;
+            coordinator.CaptureSharpeningMaskOverlay = (key1, dummyMask);
+            coordinator.SetCaptureSharpeningMaskTarget(key1);
+            var resolvedSame = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshSame);
+            Assert.Same(dummyMask, resolvedSame);
+            Assert.False(needRefreshSame);
+
+            coordinator.SetCaptureSharpeningMaskTarget(key2);
+            var resolvedCsChanged = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshCsChanged);
+            Assert.Same(dummyMask, resolvedCsChanged);
+            Assert.True(needRefreshCsChanged);
+
+            coordinator.SetCaptureSharpeningMaskTarget(keyGeom);
+            var resolvedGeomChanged = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshGeomChanged);
+            Assert.Null(resolvedGeomChanged);
+            Assert.True(needRefreshGeomChanged);
+            coordinator.Dispose();
         });
 }

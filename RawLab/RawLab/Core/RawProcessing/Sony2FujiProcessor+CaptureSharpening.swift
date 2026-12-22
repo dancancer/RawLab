@@ -20,6 +20,12 @@ extension Sony2FujiProcessor {
         settings.captureSharpening = defaults.initialSettings
     }
 
+    func getCaptureSharpeningReport() -> CaptureSharpeningReport? {
+        previewSession.captureSharpeningReport { session in
+            readCaptureSharpeningReport(from: session)
+        }
+    }
+
     func readCaptureSharpeningReport(from session: OpaquePointer) -> CaptureSharpeningReport? {
         var report = sony2fuji_capture_sharpening_report_v1()
         report.version = UInt32(SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION)

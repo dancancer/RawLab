@@ -60,7 +60,7 @@ final class IOSHDRBatchPreparation {
         let payload=try HDRAdjustmentTransfer.batchPayload(settings:source.settings.hdr!,identifier:source.identity.key,
             processingVersion:source.settings.processing.version,targetIsHDR:previous.settings.isHDREditing)
         let context=IOSAdjustmentTransferContext(identifier:target.id,isRaw:target.sourceKind == .raw,
-            sourceIsHDR:info != nil, sourceSupportsCameraHDR: rawInfo != nil)
+            sourceIsHDR:info != nil, sourceSupportsCameraHDR: rawInfo != nil, sourceIsBayerHDR: rawInfo?.isCameraRAW == true, sourceIsX3f: target.isX3f)
         let prepared=try IOSAdjustmentTransfer.prepare(payload:payload,target:previous,context:context)
         let settings=prepared.settings
         if format.requiresHDR && !settings.isHDREditing {

@@ -444,7 +444,7 @@ internal static class CanonicalEditRecipe
         return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
-    private static (string? RawDetail, CaptureSharpeningSettings? CaptureSharpening, int MinSchema) ResolveCaptureSharpeningRecipe(
+    private static (string? RawDetail, JsonElement? CaptureSharpening, int MinSchema) ResolveCaptureSharpeningRecipe(
         Adjustments settings,
         bool isRaster,
         int processingVersion)
@@ -454,7 +454,7 @@ internal static class CanonicalEditRecipe
         effective.Validate();
         if (effective.IsLegacyV4Default) return (null, null, 0);
         if (effective.IsLegacyV4SimpleOff) return ("off", null, 23);
-        return (null, effective, 27);
+        return (null, effective.ToCanonicalJsonElement(), 27);
     }
 
     private static JsonElement? ParseEnabledAnalogJson(string? raw)
@@ -529,7 +529,7 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("local_masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalMaskStackSettings? LocalMasks = null,
         [property: JsonPropertyName("spot_heal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpotHealSettings? SpotHeal = null,
         [property: JsonPropertyName("input_profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InputProfilePayload? InputProfile = null,
-        [property: JsonPropertyName("capture_sharpening"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureSharpeningSettings? CaptureSharpening = null);
+        [property: JsonPropertyName("capture_sharpening"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? CaptureSharpening = null);
 
     private sealed record InputProfilePayload(
         [property: JsonPropertyName("source")] string Source,

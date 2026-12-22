@@ -115,12 +115,6 @@ V3 foFetchProxyB3(uint baseOff, uint pW, uint pH, float fx, float fy) {
     V3 c11 = V3(readB(i11), readB(i11 + 1u), readB(i11 + 2u));
     return (c00 * (1.0 - tx) + c10 * tx) * (1.0 - ty) + (c01 * (1.0 - tx) + c11 * tx) * ty;
 }
-float csRadialWeight(int x, int bandY) {
-    float dx = float(x) - roiRect.x;
-    float dy = float(bandY + int(sourceRow)) - roiRect.y;
-    float normR = sqrt(dx * dx + dy * dy) * roiRect.z;
-    return effectSmooth((normR - 0.25) / 0.75);
-}
 void filterPixel(uint i) {
     if (i >= count) return;
     int x = int(i % width), y = int(i / width);
@@ -326,7 +320,36 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
         }
         V3 blended = foApplyOpticsBlend(pixel, halGlow, bloomGlow, strength, epsilon, vignette.x, roiFullSize.z != 0u);
         writeA(i * 3u, blended.x); writeA(i * 3u + 1u, blended.y); writeA(i * 3u + 2u, blended.z);
-    } else if (stage == 17u) {
+    }
+}
+)shader";
+
+inline constexpr const char* kCaptureSharpeningShaderBody = R"shader(
+float csSmooth(float value) {
+    value = clamp(value, 0.0, 1.0);
+    return value * value * (3.0 - 2.0 * value);
+}
+float csRadialWeight(int x, int bandY) {
+    float dx = float(x) - roiRect.x;
+    float dy = float(bandY + int(sourceRow)) - roiRect.y;
+    float normR = sqrt(dx * dx + dy * dy) * roiRect.z;
+    return csSmooth((normR - 0.25) / 0.75);
+}
+void captureSharpeningPixel(uint i) {
+    if (i >= count) return;
+    int x = int(i % width), y = int(i / width);
+    if (stage == 17u) {
+        int rad = int(radius);
+        float invTwoSigSq = 0.5 / max(sigma * sigma, 1e-6);
+        float acc = 0.0, wSum = 0.0;
+        for (int d = -rad; d <= rad; ++d) {
+            int sx = clamp(x + d, 0, int(width) - 1);
+            float w = exp(-float(d * d) * invTwoSigSq);
+            acc += readA(uint(y) * width + uint(sx)) * w;
+            wSum += w;
+        }
+        writeA(i, acc / max(wSum, 1e-6));
+    } else if (stage == 18u) {
         int rad = int(radius);
         float invTwoSigSq = 0.5 / max(sigma * sigma, 1e-6);
         float acc = 0.0, wSum = 0.0;
@@ -350,7 +373,7 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
             val = max(readB(i), val);
         }
         writeA(i, val);
-    } else if (stage == 18u) {
+    } else if (stage == 19u) {
         if (direction == 0u) {
             int xl = max(x - 1, 0), xr = min(x + 1, int(width) - 1);
             int ru = max(y - 1, 0), rd = min(y + 1, int(height) - 1);
@@ -361,7 +384,7 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
             float gy = ((dL - uL) + 2.0 * (dC - uC) + (dR - uR)) * 0.125;
             float sig = sqrt(max(vignette.x * readB(i) + vignette.y, 1e-12));
             float snr = sqrt(gx * gx + gy * gy) / (vignette.z * sig);
-            writeA(i, effectSmooth((snr - grain.x) / (grain.y - grain.x)));
+            writeA(i, csSmooth((snr - grain.x) / (grain.y - grain.x)));
         } else if (direction == 1u) {
             float h = readB(i);
             writeA(i, h >= 1.0 ? 0.0 : readA(i) * (1.0 - h));
@@ -380,15 +403,23 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
             float m = readB(idx);
             writeA(i, m > 0.0 ? readA(i) * m : 0.0);
         }
-    } else if (stage == 19u) {
+    } else if (stage == 20u) {
         if (direction == 0u) {
             int r = int(outputRow) + y;
             uint idx = uint(r) * width + uint(x);
             float lv = readA(idx);
             float d = readB(i);
+            if (isnan(lv) || isinf(lv) || isnan(d) || isinf(d)) {
+                writeA(i, d + lv);
+                return;
+            }
             float g = 1.0;
             if (d != 0.0 && lv > 1e-6) {
                 float sh = lv + d;
+                if (isnan(sh) || isinf(sh)) {
+                    writeA(i, sh);
+                    return;
+                }
                 if (epsilon >= 0.0) {
                     int xl = max(x - 1, 0), xr = min(x + 1, int(width) - 1);
                     int ru = max(r - 1, 0), rd = min(r + 1, int(height) - 1);
@@ -416,4 +447,8 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
 
 inline std::string filterShaderBody() {
     return std::string(kFilterShaderBodyPart1) + kFilterShaderBodyPart2;
+}
+
+inline std::string captureSharpeningShaderBody() {
+    return std::string(kCaptureSharpeningShaderBody);
 }

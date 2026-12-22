@@ -161,13 +161,13 @@ final class CaptureSharpeningTests: XCTestCase {
         XCTAssertEqual(CaptureSharpeningDefaults.load(from: defaults), autoCustom)
         XCTAssertEqual(autoCustom.initialSettings, CaptureSharpeningSettings(enabled: true, radiusMode: .auto, radius: 1.05))
 
-        let fixedLegacy = CaptureSharpeningDefaults(enabled: true, radiusMode: .fixed, fixedRadiusPx: 0.80)
-        fixedLegacy.save(to: defaults)
-        XCTAssertEqual(CaptureSharpeningDefaults.load(from: defaults), fixedLegacy)
-        XCTAssertTrue(fixedLegacy.initialSettings.isLegacyV4Default)
+        let fixedDefaultRadius = CaptureSharpeningDefaults(enabled: true, radiusMode: .fixed, fixedRadiusPx: 0.80)
+        fixedDefaultRadius.save(to: defaults)
+        XCTAssertEqual(CaptureSharpeningDefaults.load(from: defaults), fixedDefaultRadius)
+        XCTAssertEqual(fixedDefaultRadius.initialSettings, CaptureSharpeningSettings(enabled: true, radiusMode: .manual, radius: 0.80))
 
-        let fixedOffLegacy = CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 0.80)
-        XCTAssertTrue(fixedOffLegacy.initialSettings.isLegacyV4SimpleOff)
+        let fixedOffDefaultRadius = CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 0.80)
+        XCTAssertEqual(fixedOffDefaultRadius.initialSettings, CaptureSharpeningSettings(enabled: false, radiusMode: .manual, radius: 0.80))
 
         let fixedManual = CaptureSharpeningDefaults(enabled: true, radiusMode: .fixed, fixedRadiusPx: 1.20)
         fixedManual.save(to: defaults)
@@ -512,5 +512,259 @@ final class CaptureSharpeningTests: XCTestCase {
         let keyB = MasterRecipePreviewPlan.makeKey(sourceID: "a", settings: sourceSettings, isRaw: true)
         XCTAssertNotEqual(keyA, keyB)
         XCTAssertEqual(MasterRecipePreviewPlan.previewSettings(from: sourceSettings, recipe: .hamadaDaylightV2).captureSharpening, sourceSettings.captureSharpening)
+    }
+
+    func testTransferPayloadCaptureSharpeningSnakeCaseWireAndStrictValidation() throws {
+        var sourceSettings = Adjustments()
+        sourceSettings.captureSharpening = CaptureSharpeningSettings(
+            enabled: true,
+            radiusMode: .manual,
+            radius: 1.15,
+            thresholdMode: .manual,
+            threshold: 32.5,
+            iterations: 6,
+            antiRinging: false,
+            cornerBoost: 0.25
+        )
+        let payload = try AdjustmentTransfer.capture(
+            scope: .custom([], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: sourceSettings, filmID: ""),
+            context: AdjustmentTransferContext(identifier: "wire.ARW", isRaw: true)
+        )
+        let encoded = try payload.encodeTransferJSONData(prettyPrinted: false)
+        let jsonText = String(decoding: encoded, as: UTF8.self)
+        let rootObj = try jsonObject(jsonText)
+        let csObj = try XCTUnwrap(rootObj["capture_sharpening"] as? [String: Any])
+        XCTAssertEqual(Set(csObj.keys), [
+            "enabled", "radius_mode", "radius", "threshold_mode",
+            "threshold", "iterations", "anti_ringing", "corner_boost"
+        ])
+        XCTAssertEqual(csObj["enabled"] as? Bool, true)
+        XCTAssertEqual(csObj["radius_mode"] as? String, "manual")
+        XCTAssertEqual(try XCTUnwrap(csObj["radius"] as? Double), 1.15, accuracy: 1e-6)
+        XCTAssertEqual(csObj["threshold_mode"] as? String, "manual")
+        XCTAssertEqual(try XCTUnwrap(csObj["threshold"] as? Double), 32.5, accuracy: 1e-6)
+        XCTAssertEqual(csObj["iterations"] as? Int, 6)
+        XCTAssertEqual(csObj["anti_ringing"] as? Bool, false)
+        XCTAssertEqual(try XCTUnwrap(csObj["corner_boost"] as? Double), 0.25, accuracy: 1e-6)
+        XCTAssertFalse(jsonText.contains("radiusMode"))
+        XCTAssertFalse(jsonText.contains("thresholdMode"))
+        XCTAssertFalse(jsonText.contains("antiRinging"))
+        XCTAssertFalse(jsonText.contains("cornerBoost"))
+
+        let decoded = try AdjustmentTransferPayload.decodeTransferJSON(encoded)
+        XCTAssertEqual(decoded.captureSharpening, sourceSettings.captureSharpening)
+
+        // AdjustmentPreset Codable JSON round-trips capture_sharpening in snake_case.
+        let presetID = "11111111-1111-4111-8111-111111111111"
+        let presetPayload = try AdjustmentTransferPayload(
+            source: AdjustmentTransferSource(identifier: "preset:\(presetID)", isRaw: true, processingVersion: 4, recipe: nil),
+            values: [:],
+            captureSharpening: sourceSettings.captureSharpening
+        )
+        let preset = AdjustmentPreset(id: presetID, name: "CS Wire", createdAt: 1000, updatedAt: 1000, payload: presetPayload)
+        let presetEncoder = JSONEncoder(); presetEncoder.outputFormatting = [.sortedKeys]
+        let presetData = try presetEncoder.encode(preset)
+        let presetJSON = String(decoding: presetData, as: UTF8.self)
+        XCTAssertTrue(presetJSON.contains(#""radius_mode":"manual""#), presetJSON)
+        XCTAssertFalse(presetJSON.contains("radiusMode"), presetJSON)
+        let decodedPreset = try JSONDecoder().decode(AdjustmentPreset.self, from: presetData)
+        XCTAssertEqual(decodedPreset.payload.captureSharpening, sourceSettings.captureSharpening)
+
+        // Apple edits.json (EditRecordCodec / Adjustments) remains camelCase.
+        let editData = try JSONEncoder().encode(sourceSettings)
+        let editJSON = String(decoding: editData, as: UTF8.self)
+        XCTAssertTrue(editJSON.contains(#""captureSharpening""#), editJSON)
+        XCTAssertTrue(editJSON.contains(#""radiusMode":"manual""#), editJSON)
+        XCTAssertFalse(editJSON.contains(#""radius_mode""#), editJSON)
+
+        // Unknown keys, camelCase keys, null subfields, null capture_sharpening, out-of-range values,
+        // and non-RAW/non-v4 sources with capture_sharpening must all be rejected.
+        let unknownKeyJSON = jsonText.replacingOccurrences(
+            of: #""radius_mode":"manual""#,
+            with: #""radius_mode":"manual","extra_field":1"#
+        )
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(unknownKeyJSON.utf8)))
+
+        let camelKeyJSON = jsonText.replacingOccurrences(of: #""radius_mode""#, with: #""radiusMode""#)
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(camelKeyJSON.utf8)))
+
+        let nullFieldJSON = jsonText.replacingOccurrences(of: #""radius":1.15"#, with: #""radius":null"#)
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(nullFieldJSON.utf8)))
+
+        let nullObjectJSON = #"{"payload_version":1,"scope_version":1,"source":{"identifier":"wire.ARW","is_raw":true,"processing_version":4,"recipe":null},"values":{"exposure":0.5},"capture_sharpening":null}"#
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(nullObjectJSON.utf8)))
+
+        let outOfRangeJSON = jsonText.replacingOccurrences(of: #""iterations":6"#, with: #""iterations":99"#)
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(outOfRangeJSON.utf8)))
+
+        let rasterSourceJSON = jsonText.replacingOccurrences(of: #""is_raw":true"#, with: #""is_raw":false"#)
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(rasterSourceJSON.utf8)))
+
+        let v3SourceJSON = jsonText.replacingOccurrences(of: #""processing_version":4"#, with: #""processing_version":3"#)
+        XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(v3SourceJSON.utf8)))
+    }
+
+    func testPreviewCaptureDefaultCaptureSharpeningAndHDRPasteAndResetGating() throws {
+        let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        var untouchedRaw = Adjustments()
+        untouchedRaw.captureSharpening = autoDefault
+        let rawCtx = AdjustmentTransferContext(
+            identifier: "untouched.ARW",
+            isRaw: true,
+            defaultCaptureSharpening: autoDefault
+        ).withMacCapabilities()
+
+        // previewCapture with committed == nil accepts untouched RAW matching context.defaultCaptureSharpening.
+        let previewPayload = try AdjustmentTransfer.previewCapture(
+            scope: .custom([], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: untouchedRaw, filmID: ""),
+            committed: nil,
+            context: rawCtx
+        )
+        XCTAssertEqual(previewPayload.captureSharpening, autoDefault)
+
+        // Mismatched captureSharpening on uncommitted RAW still requires preflight.
+        var editedRaw = untouchedRaw
+        editedRaw.captureSharpening = CaptureSharpeningSettings(enabled: true, radiusMode: .manual, radius: 1.25)
+        XCTAssertThrowsError(try AdjustmentTransfer.previewCapture(
+            scope: .custom([], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: editedRaw, filmID: ""),
+            committed: nil,
+            context: rawCtx
+        )) { error in
+            XCTAssertEqual(error as? AdjustmentTransferError, .draftRequiresPreflight)
+        }
+
+        // X3F uncommitted snapshot expects v4LegacyDefault, not autoDefault.
+        let x3fCtx = AdjustmentTransferContext(
+            identifier: "sample.X3F",
+            isRaw: true,
+            sourceIsX3f: true,
+            defaultCaptureSharpening: autoDefault
+        ).withMacCapabilities()
+        XCTAssertThrowsError(try AdjustmentTransfer.previewCapture(
+            scope: .all,
+            snapshot: PhotoEditState(settings: untouchedRaw, filmID: ""),
+            committed: nil,
+            context: x3fCtx
+        )) { error in
+            XCTAssertEqual(error as? AdjustmentTransferError, .draftRequiresPreflight)
+        }
+
+        // Capture sharpening-only payload and combined (exposure + capture sharpening) payload.
+        let csOnlyPayload = try AdjustmentTransfer.capture(
+            scope: .custom([], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: editedRaw, filmID: ""),
+            context: rawCtx
+        )
+        var editedWithExposure = editedRaw
+        editedWithExposure.exposure = 0.75
+        let combinedPayload = try AdjustmentTransfer.capture(
+            scope: .custom([.exposure], includeCaptureSharpening: true),
+            snapshot: PhotoEditState(settings: editedWithExposure, filmID: ""),
+            context: rawCtx
+        )
+
+        var hdrTargetSettings = Adjustments()
+        hdrTargetSettings.hdr = HDRSettings()
+        let hdrTarget = PhotoEditState(settings: hdrTargetSettings, filmID: "")
+
+        // Bayer Camera RAW HDR v4 accepts capture_sharpening-only paste.
+        let bayerHDRCtx = AdjustmentTransferContext(
+            identifier: "bayer.ARW",
+            isRaw: true,
+            sourceSupportsCameraHDR: true,
+            sourceIsBayerHDR: true,
+            sourceIsX3f: false
+        )
+        let pastedBayerHDR = try AdjustmentTransfer.prepare(payload: csOnlyPayload, target: hdrTarget, context: bayerHDRCtx)
+        XCTAssertEqual(pastedBayerHDR.settings.captureSharpening, editedRaw.captureSharpening)
+
+        // ProRAW HDR, X3F HDR, Raster HDR, and v3 Camera RAW HDR reject sole capture_sharpening paste.
+        let proRAWHDRCtx = AdjustmentTransferContext(
+            identifier: "proraw.DNG",
+            isRaw: true,
+            sourceSupportsCameraHDR: true,
+            sourceIsBayerHDR: false
+        )
+        let x3fHDRCtx = AdjustmentTransferContext(
+            identifier: "x3f.X3F",
+            isRaw: true,
+            sourceSupportsCameraHDR: true,
+            sourceIsBayerHDR: true,
+            sourceIsX3f: true
+        )
+        let rasterHDRCtx = AdjustmentTransferContext(
+            identifier: "uhdr.JPG",
+            isRaw: false,
+            sourceIsHDR: true
+        )
+        var hdrV3Settings = hdrTargetSettings
+        hdrV3Settings.processing = .v3
+        let hdrV3Target = PhotoEditState(settings: hdrV3Settings, filmID: "")
+
+        for (label, target, ctx) in [
+            ("ProRAW HDR", hdrTarget, proRAWHDRCtx),
+            ("X3F HDR", hdrTarget, x3fHDRCtx),
+            ("Raster HDR", hdrTarget, rasterHDRCtx),
+            ("Camera RAW HDR v3", hdrV3Target, bayerHDRCtx),
+        ] {
+            XCTAssertThrowsError(try AdjustmentTransfer.prepare(payload: csOnlyPayload, target: target, context: ctx), label) { error in
+                guard case .incompatible = error as? AdjustmentTransferError else {
+                    return XCTFail("\(label): expected .incompatible, got \(error)")
+                }
+            }
+            // Combined payload applies exposure while preserving captureSharpening untouched.
+            let combinedResult = try AdjustmentTransfer.prepare(payload: combinedPayload, target: target, context: ctx)
+            XCTAssertEqual(combinedResult.settings.hdr?.exposure, 0.75, label)
+            XCTAssertEqual(combinedResult.settings.captureSharpening, target.settings.captureSharpening, label)
+        }
+
+        // SDR X3F skips captureSharpening without throwing or mutating.
+        let sdrX3fTarget = PhotoEditState(settings: Adjustments(), filmID: "")
+        let sdrX3fApplied = try AdjustmentTransfer.prepare(payload: csOnlyPayload, target: sdrX3fTarget, context: x3fCtx)
+        XCTAssertEqual(sdrX3fApplied, sdrX3fTarget)
+
+        // EditorAdjustmentRules HDR reset excludes ProRAW HDR and X3F while supporting Camera RAW HDR v4.
+        var hdrEdited = Adjustments()
+        hdrEdited.hdr = HDRSettings()
+        hdrEdited.hdr?.exposure = 1.25
+        hdrEdited.captureSharpening = CaptureSharpeningSettings(enabled: true, radiusMode: .manual, radius: 1.30)
+        let hdrEditedSnap = PhotoEditState(settings: hdrEdited, filmID: "")
+
+        let cameraRawHDRRuleCtx = EditorAdjustmentContext(
+            isRaw: true, defaultExposureMode: .preview, neutralFilmID: "",
+            analogAvailable: true, defaultCaptureSharpening: autoDefault, isX3f: false, isCameraRawHDR: true
+        )
+        let proRAWHDRRuleCtx = EditorAdjustmentContext(
+            isRaw: true, defaultExposureMode: .preview, neutralFilmID: "",
+            analogAvailable: true, defaultCaptureSharpening: autoDefault, isX3f: false, isCameraRawHDR: false
+        )
+        let x3fHDRRuleCtx = EditorAdjustmentContext(
+            isRaw: true, defaultExposureMode: .preview, neutralFilmID: "",
+            analogAvailable: true, defaultCaptureSharpening: autoDefault, isX3f: true, isCameraRawHDR: true
+        )
+
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: cameraRawHDRRuleCtx))
+        guard case .candidate(let resetCameraHDRCS) = EditorAdjustmentRules.prepareReset(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: cameraRawHDRRuleCtx) else {
+            return XCTFail("Camera RAW HDR v4 must reset captureSharpening")
+        }
+        XCTAssertEqual(resetCameraHDRCS.settings.captureSharpening, autoDefault)
+
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: proRAWHDRRuleCtx))
+        XCTAssertEqual(EditorAdjustmentRules.prepareReset(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: proRAWHDRRuleCtx), .unchanged)
+        guard case .candidate(let resetProRAWAll) = EditorAdjustmentRules.prepareReset(scope: .all, snapshot: hdrEditedSnap, context: proRAWHDRRuleCtx) else {
+            return XCTFail("ProRAW HDR reset all must still reset HDR exposure")
+        }
+        XCTAssertEqual(resetProRAWAll.settings.hdr?.exposure, 0)
+        XCTAssertEqual(resetProRAWAll.settings.captureSharpening, hdrEdited.captureSharpening, "ProRAW HDR reset all must not overwrite captureSharpening")
+
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: x3fHDRRuleCtx))
+        XCTAssertEqual(EditorAdjustmentRules.prepareReset(scope: .tool(.captureSharpening), snapshot: hdrEditedSnap, context: x3fHDRRuleCtx), .unchanged)
+        guard case .candidate(let resetX3fAll) = EditorAdjustmentRules.prepareReset(scope: .all, snapshot: hdrEditedSnap, context: x3fHDRRuleCtx) else {
+            return XCTFail("X3F HDR reset all must still reset HDR exposure")
+        }
+        XCTAssertEqual(resetX3fAll.settings.captureSharpening, hdrEdited.captureSharpening, "X3F HDR reset all must not overwrite captureSharpening")
     }
 }

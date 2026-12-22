@@ -14,7 +14,9 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val recipeLegacyTintDefaults: Map<String, Float> = emptyMap(),
     val onTransferNotice: ((AdjustmentTransferNotice) -> Unit)? = null,
     val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
-    val analogAvailable: Boolean = true) {
+    val analogAvailable: Boolean = true,
+    val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+    val supportsCaptureSharpening: Boolean = isRaw && !sourceIsProRAW) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
 
@@ -71,16 +73,14 @@ object AdjustmentTransfer {
     private fun resolveCapturedCaptureSharpening(
         scope: AdjustmentScope,
         settings: EditSettings,
-        eligibleSource: Boolean,
+        context: AdjustmentTransferContext,
     ): CaptureSharpeningSettings? {
-        if (!eligibleSource || settings.processing.version != 4) return null
-        val cs = settings.effectiveCaptureSharpening.canonicalZeros()
-        return when {
-            scope.includeCaptureSharpening -> cs
-            scope is AdjustmentScope.All || scope is AdjustmentScope.Modified || scope is AdjustmentScope.Full ->
-                cs.takeUnless { it.isLegacyV4Default() }
-            else -> null
+        if (!scope.includeCaptureSharpening || !context.isRaw || !context.supportsCaptureSharpening || settings.processing.version != 4) {
+            return null
         }
+        val cs = settings.effectiveCaptureSharpening.canonicalZeros()
+        val isModifiedScope = scope is AdjustmentScope.Modified || (scope is AdjustmentScope.Full && scope.modifiedOnly)
+        return if (isModifiedScope && cs == context.defaultCaptureSharpening.canonicalZeros()) null else cs
     }
 
     private fun captureAll(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
@@ -88,11 +88,12 @@ object AdjustmentTransfer {
         if (settings.isHDREditing) {
             if (scope.includeMasks) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "local_masks")
             if (scope.includeHeal) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "spot_heal")
+            if (scope.includeCaptureSharpening) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "capture_sharpening")
             return captureHDR(scope, settings.synchronizeHDR(), context)
         }
         val original = AdjustmentTransferValues.values(settings, context)
         val recipeCtx = recipe(settings)
-        val capturedCs = resolveCapturedCaptureSharpening(scope, settings, context.isRaw)
+        val capturedCs = resolveCapturedCaptureSharpening(scope, settings, context)
         if (scope is AdjustmentScope.Custom && scope.fields.isEmpty() && !scope.includeMasks && !scope.includeHeal) {
             if (capturedCs != null) {
                 return AdjustmentPayload(
@@ -167,18 +168,7 @@ object AdjustmentTransfer {
             if (target.isHDREditing) prepareHDR(payload, target, context) else {
                 val legacy = if (payload.source.isHDR) {
                     payload.validate()
-                    if (payload.values.isEmpty()) {
-                        AdjustmentPayload(
-                            AdjustmentSource(payload.source.identifier, false, payload.source.processingVersion),
-                            emptyMap(),
-                            captureSharpening = payload.captureSharpening,
-                        )
-                    } else {
-                        val decoded = AdjustmentPayload.decode(DomainTransferNative.hdrLegacyPayloadJson(payload.encodeWithoutCaptureSharpening()))
-                        if (payload.captureSharpening != null) {
-                            AdjustmentPayload(decoded.source, decoded.values, decoded.localMasks, decoded.spotHeal, payload.captureSharpening)
-                        } else decoded
-                    }
+                    AdjustmentPayload.decode(DomainTransferNative.hdrLegacyPayloadJson(payload.encodeWithoutCaptureSharpening()))
                 } else payload
                 prepareChecked(legacy, target, context)
             }
@@ -334,7 +324,7 @@ object AdjustmentTransfer {
         }
         payload.localMasks?.let { result = result.copy(localMasks = it.canonicalZeros()) }
         payload.spotHeal?.let { result = result.copy(spotHeal = it.canonicalZeros()) }
-        result = applyCaptureSharpeningTransfer(payload, result, context.isRaw)
+        result = applyCaptureSharpeningTransfer(payload, result, context.isRaw && context.supportsCaptureSharpening)
         return if (AdjustmentTransferValues.values(result, context) == originalValues &&
             result.masterRecipeSettingsVersion == target.masterRecipeSettingsVersion &&
             result.localMasks == target.localMasks &&
@@ -517,15 +507,7 @@ object AdjustmentTransfer {
             }
             is AdjustmentScope.Custom -> scope.fields
         }
-        val capturedCs = resolveCapturedCaptureSharpening(scope, settings, context.supportsHDRCameraDevelopment)
         if (selected.isEmpty()) {
-            if (capturedCs != null) {
-                return AdjustmentPayload(
-                    source = AdjustmentSource(context.identifier, false, settings.processing.version, null, version),
-                    values = emptyMap(),
-                    captureSharpening = capturedCs,
-                )
-            }
             throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         }
         if (!allowed.containsAll(selected))
@@ -550,10 +532,7 @@ object AdjustmentTransfer {
             .put("scope", "custom")
             .put("fields", JSONArray(selected.map { it.id }))
             .put("values", DomainTransferNative.valuesJsonObject(values))
-        val basePayload = AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
-        return if (capturedCs != null) {
-            AdjustmentPayload(basePayload.source, basePayload.values, captureSharpening = capturedCs)
-        } else basePayload
+        return AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
     }
 
     private fun prepareHDR(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
@@ -686,7 +665,7 @@ object AdjustmentTransfer {
         result = applyCaptureSharpeningTransfer(
             payload,
             result.copy(geometry = geometry, hdr = editedHDR).synchronizeHDR(),
-            context.supportsHDRCameraDevelopment,
+            context.supportsHDRCameraDevelopment && context.supportsCaptureSharpening,
         )
         if (camera != null) {
             val validate = context.validateHDRCamera ?: throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.camera_development")

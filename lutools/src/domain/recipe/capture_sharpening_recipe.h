@@ -72,13 +72,6 @@ uint32_t encodeCaptureSharpeningFlags(const CaptureSharpeningConfig& cfg) noexce
 
 bool applyCaptureSharpeningFlags(uint32_t flags, CaptureSharpeningConfig& cfg) noexcept;
 
-void appendCaptureSharpeningTlv(
-    tlv::FrameBuilder& fb,
-    bool rawDetail,
-    const CaptureSharpeningConfig& cfg,
-    bool hdrCamDev
-);
-
 bool decodeCaptureSharpeningTlvTag(
     uint16_t tag,
     uint8_t valueType,

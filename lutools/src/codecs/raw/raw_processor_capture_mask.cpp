@@ -273,6 +273,7 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
     try {
         admitSdrMemory(admitBytes);
     } catch (const hdr::Error&) {
+        captureCache_.reset();
         return ErrorCode::OutOfMemory;
     }
     std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);

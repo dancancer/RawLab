@@ -554,7 +554,10 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     if (!validateInputs(image, width, height, channels, cameraToRgb, clip, params)) return ErrorCode::InvalidFormat;
     if (params.iterations == 0) return ErrorCode::Success;
 
-    const noise_model::LumaNoiseFit noise = precomputedNoise
+    const bool validPrecomputed = precomputedNoise &&
+        std::isfinite(precomputedNoise->a) && std::isfinite(precomputedNoise->b) &&
+        precomputedNoise->a >= 0.0f && precomputedNoise->b >= 0.0f;
+    const noise_model::LumaNoiseFit noise = validPrecomputed
         ? *precomputedNoise
         : estimateCaptureSharpeningNoise(image, width, height, cameraToRgb);
     if (stats) {

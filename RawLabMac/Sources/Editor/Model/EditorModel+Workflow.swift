@@ -260,11 +260,14 @@ extension EditorModel {
         clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
+        let openConfiguredDefault = (restored == nil && !RenderEngine.isRasterInput(url) && !RenderEngine.isX3fInput(url) && candidate.processing == .v4)
+            ? candidate.captureSharpening
+            : configuredCaptureSharpeningDefault
         openBaselineCaptureSharpening = Self.resolveOpenBaselineCaptureSharpening(
             url: url,
             restored: restored,
             candidate: candidate,
-            configuredDefault: configuredCaptureSharpeningDefault
+            configuredDefault: openConfiguredDefault
         )
         editRevision = UUID()
         scheduler.setInteracting(false)

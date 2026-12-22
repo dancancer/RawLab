@@ -296,26 +296,10 @@ public struct CaptureSharpeningDefaults: Equatable, Hashable, Sendable {
 
     public var initialSettings: CaptureSharpeningSettings {
         let clamped = Self.clampedRadius(fixedRadiusPx)
-        switch radiusMode {
-        case .auto:
-            return CaptureSharpeningSettings(
-                enabled: enabled,
-                radiusMode: .auto,
-                radius: clamped
-            )
-        case .fixed:
-            if abs(clamped - CaptureSharpeningSettings.defaultRadius) < 1e-4 {
-                return CaptureSharpeningSettings(
-                    enabled: enabled,
-                    radiusMode: .v4Legacy,
-                    radius: CaptureSharpeningSettings.defaultRadius
-                )
-            }
-            return CaptureSharpeningSettings(
-                enabled: enabled,
-                radiusMode: .manual,
-                radius: clamped
-            )
-        }
+        return CaptureSharpeningSettings(
+            enabled: enabled,
+            radiusMode: radiusMode == .fixed ? .manual : .auto,
+            radius: clamped
+        )
     }
 }

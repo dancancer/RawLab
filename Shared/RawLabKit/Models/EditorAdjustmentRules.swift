@@ -73,6 +73,8 @@ public enum EditorAdjustmentScope: Equatable {
 
 public struct EditorAdjustmentContext: Sendable {
     public let isRaw: Bool
+    public let isX3f: Bool
+    public let isCameraRawHDR: Bool
     public let defaultExposureMode: ExposureMode
     public var cameraTemperature: Double?
     public var cameraTint: Double?
@@ -83,21 +85,27 @@ public struct EditorAdjustmentContext: Sendable {
     /// 新建 v4 RAW 的默认捕获锐化配置（用于判断是否已修改及复位目标，不改动已保存记录）。
     public var defaultCaptureSharpening: CaptureSharpeningSettings
 
+    public var supportsCaptureSharpeningInSDR: Bool { isRaw && !isX3f }
+    public var supportsCaptureSharpeningInHDR: Bool { isRaw && !isX3f && isCameraRawHDR }
+
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
                 cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
-                analogAvailable: Bool, defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault) {
+                analogAvailable: Bool, defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
+                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
         self.analogAvailable = analogAvailable
         self.defaultCaptureSharpening = defaultCaptureSharpening
-        self.isRaw = isRaw; self.defaultExposureMode = defaultExposureMode
+        self.isRaw = isRaw; self.isX3f = isX3f; self.isCameraRawHDR = isCameraRawHDR
+        self.defaultExposureMode = defaultExposureMode
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint
         self.neutralFilmID = neutralFilmID; self.requireCameraWhiteBalanceForColorReset = requireCameraWhiteBalanceForColorReset
     }
 
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool,
-                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault) {
+                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
+                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
         self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID,
                   requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable,
-                  defaultCaptureSharpening: defaultCaptureSharpening)
+                  defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3f, isCameraRawHDR: isCameraRawHDR)
     }
 }
 
@@ -176,7 +184,7 @@ public enum EditorAdjustmentRules {
             case .bloom:
                 return !settings.filmOpticsSettings.isBloomDefault
             case .captureSharpening:
-                return context.isRaw && settings.processing == .v4 && settings.captureSharpening != context.defaultCaptureSharpening
+                return context.supportsCaptureSharpeningInSDR && settings.processing == .v4 && settings.captureSharpening != context.defaultCaptureSharpening
             case .sharpening:
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
@@ -378,13 +386,13 @@ public enum EditorAdjustmentRules {
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
                 neutral.processing = settings.processing
-                neutral.captureSharpening = (context.isRaw && settings.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                neutral.captureSharpening = (context.supportsCaptureSharpeningInSDR && settings.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
                 neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
-            if context.isRaw && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInSDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
             return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
@@ -415,7 +423,7 @@ public enum EditorAdjustmentRules {
                 optics.resetBloom()
                 result.filmOptics = optics.isDefault ? nil : optics
             case .captureSharpening:
-                result.captureSharpening = (context.isRaw && result.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                result.captureSharpening = (context.supportsCaptureSharpeningInSDR && result.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
             case .sharpening:
                 result.sharpening = defaults.sharpening
                 result.sharpenV2 = nil
@@ -454,12 +462,12 @@ public enum EditorAdjustmentRules {
         switch scope {
         case .all:
             result.hdr?.reset(); result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
-            if context.isRaw && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .group(.looks), .tool(.film): result.hdr?.lookSettings = HDRLookSettings()
         case .group(.hdrRendition): result.hdr?.renditionSettings = HDRRenditionSettings()
         case .group(let group): for tool in group.tools { result = resettingHDR(.tool(tool), settings: result, context: context) }
         case .tool(.captureSharpening):
-            if context.isRaw && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
+            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .tool(.geometry): result.setGeometrySettings(GeometrySettings())
         case .tool(.whiteBalance): result.hdr?.temperature = 6500; result.hdr?.tint = 0
         case .tool(.toneCurve): result.set(.toneCurve, to: 0); result.editingCurveSettings = ToneCurveSettings()

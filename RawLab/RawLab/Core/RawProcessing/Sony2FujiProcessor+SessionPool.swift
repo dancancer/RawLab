@@ -5,10 +5,21 @@ import RawLabNativeTypes
 
 extension Sony2FujiProcessor {
     final class PreviewSession {
+        struct HDRCaptureSharpeningReportKey: Hashable {
+            let url: URL
+            let cameraStamp: HDRSourceInfo.CameraStamp?
+            let cameraProcessingVersion: UInt32
+            let captureSharpening: CaptureSharpeningSettings
+            let camera: HDRCameraDevelopmentSettings
+            let edge: Int
+        }
+
         private let lock = NSLock()
         private let handleLock = NSLock()
         private var session: OpaquePointer?
         private let paramChannel = RFB1SessionChannelState()
+        private var lastHDRCaptureSharpeningReport: CaptureSharpeningReport?
+        private var hdrCaptureSharpeningReports: [HDRCaptureSharpeningReportKey: CaptureSharpeningReport] = [:]
 
         deinit {
             let old = handleLock.withLock { () -> OpaquePointer? in
@@ -28,6 +39,7 @@ extension Sony2FujiProcessor {
                 let old = handleLock.withLock { () -> OpaquePointer? in
                     let s = session
                     session = nil
+                    lastHDRCaptureSharpeningReport = nil
                     return s
                 }
                 if let old { sony2fuji_session_destroy(old) }
@@ -60,8 +72,46 @@ extension Sony2FujiProcessor {
         func clearHDRCacheIfActive() {
             lock.lock()
             defer { lock.unlock() }
-            if let session = handleLock.withLock({ self.session }) {
+            let activeSession = handleLock.withLock { () -> OpaquePointer? in
+                lastHDRCaptureSharpeningReport = nil
+                hdrCaptureSharpeningReports.removeAll()
+                return self.session
+            }
+            if let session = activeSession {
                 HDRImage.clearSessionCache(session: session)
+            }
+        }
+
+        func recordHDRCaptureSharpeningReport(
+            _ report: CaptureSharpeningReport?,
+            for key: HDRCaptureSharpeningReportKey?
+        ) {
+            handleLock.withLock {
+                if let key {
+                    if let report {
+                        if hdrCaptureSharpeningReports.keys.contains(where: { $0.url != key.url }) ||
+                            hdrCaptureSharpeningReports.count >= 16 {
+                            hdrCaptureSharpeningReports.removeAll(keepingCapacity: true)
+                        }
+                        hdrCaptureSharpeningReports[key] = report
+                        lastHDRCaptureSharpeningReport = report
+                    } else {
+                        lastHDRCaptureSharpeningReport = hdrCaptureSharpeningReports[key]
+                    }
+                } else {
+                    lastHDRCaptureSharpeningReport = report
+                }
+            }
+        }
+
+        func captureSharpeningReport(query: (OpaquePointer) -> CaptureSharpeningReport?) -> CaptureSharpeningReport? {
+            lock.lock()
+            defer { lock.unlock() }
+            return handleLock.withLock {
+                if let session {
+                    return query(session)
+                }
+                return lastHDRCaptureSharpeningReport
             }
         }
 

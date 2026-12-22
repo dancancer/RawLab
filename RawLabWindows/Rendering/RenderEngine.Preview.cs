@@ -6,7 +6,7 @@ namespace RawLab.Windows;
 
 internal sealed partial class RenderEngine
 {
-    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null)
+    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
         ValidateHDRRender(settings);
@@ -24,6 +24,7 @@ internal sealed partial class RenderEngine
             var isRaster = PhotoInput.IsRaster(path);
             var effectiveCaptureSharpening = !isRaster && settings.Processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default;
             var effectiveRawDetail = effectiveCaptureSharpening.Enabled;
+            var neutralCaptureSharpening = NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening);
             var (previewInputProfilePath, previewIncludeInputProfile) = ResolveInputProfile(path, preparedRecipe?.Settings ?? settings, isExport: false, outputPath: null, out var inputProfileDegraded);
             var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.Version == 4 && !inputProfileDegraded
                 ? settings.InputProfile
@@ -31,7 +32,7 @@ internal sealed partial class RenderEngine
             var editState = preparedRecipe is { } resolved
                 ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut, inputProfilePath: previewInputProfilePath, includeInputProfile: previewIncludeInputProfile)
                 : null;
-            var key = new PreviewKey(editState, settings.HDR, settings.ProRAWDecodeVersion, gpuMode, rawStamp, lutStamp, sourceFingerprint, effectiveRawDetail, effectiveCaptureSharpening);
+            var key = new PreviewKey(editState, settings.HDR, settings.ProRAWDecodeVersion, gpuMode, rawStamp, lutStamp, sourceFingerprint, effectiveRawDetail, effectiveCaptureSharpening, neutralCaptureSharpening);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
             lastSourceFingerprint = sourceFingerprint;
             var cacheEdge = settings.IsHDREditing && sourceFingerprint != null ? HDRPreviewEdge(edge) : edge;
@@ -42,7 +43,7 @@ internal sealed partial class RenderEngine
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
 
             var referenceKey = (new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
-                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), effectiveRawDetail, effectiveInputProfile, effectiveCaptureSharpening), gpuMode, settings.ProRAWDecodeVersion);
+                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), neutralCaptureSharpening.Enabled, effectiveInputProfile, neutralCaptureSharpening), gpuMode, settings.ProRAWDecodeVersion);
             if (original?.Key != referenceKey || fingerprintChanged)
             {
                 var oldOriginal = original;
@@ -50,7 +51,7 @@ internal sealed partial class RenderEngine
                 ReleaseDisplayResourceIfUnreferenced(oldOriginal?.Frame.DisplayResource);
             }
 
-            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, inputProfileDegraded, renderStarted, shouldCancel);
+            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, neutralCaptureSharpening, inputProfileDegraded, renderStarted, shouldCancel);
         }
         finally
         {
@@ -145,6 +146,7 @@ internal sealed partial class RenderEngine
         bool clipping,
         (PreviewKey Key, int Edge) cacheKey,
         (NeutralReferenceKey Reference, int GpuMode, int? ProRAWDecodeVersion) referenceKey,
+        CaptureSharpeningSettings neutralCaptureSharpening,
         bool inputProfileDegraded,
         Action? renderStarted,
         Func<bool>? shouldCancel)
@@ -173,7 +175,7 @@ internal sealed partial class RenderEngine
         if (compare && neutral == null)
         {
             if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
-            neutral = Render(path, NeutralReference.Settings(path, settings), null, edge, clipping: false, viewportPreview: true)!;
+            neutral = Render(path, NeutralReference.Settings(path, settings, neutralCaptureSharpening), null, edge, clipping: false, viewportPreview: true)!;
             if (neutral.Histogram.Length == 768)
             {
                 var oldOriginal = original;

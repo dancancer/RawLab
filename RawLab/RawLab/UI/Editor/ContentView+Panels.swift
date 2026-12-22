@@ -454,10 +454,12 @@ extension ContentView {
                 photo.mask { Path(layout.cropBounds) }.clipped()
             }
         } else {
-            let maskOverlay = geometrySelected ? nil : (viewModel.captureSharpeningMaskPreviewImage ?? viewModel.sharpenMaskOverlay)
+            let refComparing = isReferenceComparisonActive
+            let maskOverlay = (!geometrySelected && !coordinator.photoViewing.holdingBefore && !refComparing)
+                ? (viewModel.captureSharpeningMaskPreviewImage ?? viewModel.sharpenMaskOverlay)
+                : nil
             let resolvedPreviewSurface = (maskOverlay == nil && viewModel.hdrPresentation == nil) ? (viewModel.previewSurface ?? viewModel.basePreviewSurface) : nil
             let resolvedPreviewImage = maskOverlay ?? (resolvedPreviewSurface == nil ? (image ?? viewModel.previewImage ?? viewModel.basePreviewImage) : nil)
-            let refComparing = isReferenceComparisonActive
             let resolvedBaseSurface = refComparing ? nil : (viewModel.hdrReference == nil ? viewModel.basePreviewSurface : nil)
             let resolvedBaseImage = refComparing
                 ? (viewModel.referenceHDRPresentation == nil ? viewModel.referencePreviewImage : nil)

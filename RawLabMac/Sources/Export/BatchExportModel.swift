@@ -115,7 +115,8 @@ final class MacHDRBatchPreparation {
         let payload=try HDRAdjustmentTransfer.batchPayload(settings:settings.hdr!,identifier:source.path,
             processingVersion:settings.processing.version,targetIsHDR:target.settings.isHDREditing)
         let context=MacAdjustmentTransferContext(identifier:item.identity.path,isRaw:!raster,
-            sourceIsHDR:sourceIsHDR, sourceSupportsCameraHDR: rawInfo != nil, sourceIsBayerHDR: rawInfo?.isCameraRAW == true)
+            sourceIsHDR:sourceIsHDR, sourceSupportsCameraHDR: rawInfo != nil, sourceIsBayerHDR: rawInfo?.isCameraRAW == true,
+            sourceIsX3f: RenderEngine.isX3fInput(item.input))
         let prepared=try MacAdjustmentTransfer.prepare(payload:payload,target:target,context:context)
         if format.requiresHDR && !prepared.settings.isHDREditing {
             throw RenderError.failed(format.hdrRequiredMessage)

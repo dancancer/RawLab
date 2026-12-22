@@ -12,7 +12,7 @@ enum Sony2FujiProcessor {
     }
 }
 
-final class RawEditorViewModel {
+final class RawEditorViewModel: EditorResetSourceCapabilities {
     enum SourceKind: Equatable { case raw, raster }
     enum EditSaveState: Equatable { case idle, failed(String) }
 
@@ -32,6 +32,8 @@ final class RawEditorViewModel {
     var pendingSettings: RawSettings?
     var adjustmentAnalogAvailable = true
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var sourceIsX3f = false
+    var isCameraRawHDR = false
 
     func cancelQueuedSettingsSave() { pendingSettings = nil }
     func persistEditCandidate(_ candidate: PhotoEditState, source: EditorEditSource) -> Bool { true }
@@ -151,7 +153,8 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         let source = EditorEditSource(file: .externallyManaged(URL(fileURLWithPath: "/tmp/coord.arw")), identity: sourceIdentity, revision: sourceRevision)
         let committed = PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true,
+                                              defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3fSource, isCameraRawHDR: isCameraRawHDR)
         let snap = EditorEditSnapshot(source: source, editRevision: revision, committed: committed, draft: draft,
                                       context: context, whiteBalance: nil)
         return PreparedEditorDraft(original: snap, candidate: committed.replacing(settings: projected, preservingFilmID: committed.filmID))
@@ -188,7 +191,8 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         }
         let snapshot = PhotoEditState(settings: draft.isActive ? draft.projecting(on: settings) : settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true,
+                                              defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3fSource, isCameraRawHDR: isCameraRawHDR)
         switch EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: context) {
         case .unchanged: return .unchanged
         case .blocked(let reason): return .blocked(.adjustment(reason))
@@ -1446,12 +1450,14 @@ struct EditorCoordinatorTests {
         coordinator.cancelEditorDraft()
 
         backend.isCameraRawHDR = false
-        check(!coordinator.showsCaptureSharpeningToolEntry && !coordinator.showsCaptureSharpeningControls,
-              "Non-Camera-RAW HDR hides Capture Sharpening")
+        check(!coordinator.showsCaptureSharpeningToolEntry && !coordinator.showsCaptureSharpeningControls &&
+              !coordinator.resetModified(.tool(.captureSharpening)),
+              "Non-Camera-RAW HDR hides Capture Sharpening and excludes it from HDR modification/reset")
         coordinator.settings.hdr = nil
 
         backend.isX3fSource = true
-        check(!coordinator.showsCaptureSharpeningToolEntry, "X3F hides Capture Sharpening")
+        check(!coordinator.showsCaptureSharpeningToolEntry && !coordinator.resetModified(.tool(.captureSharpening)),
+              "X3F hides Capture Sharpening and excludes it from modification/reset")
         backend.isX3fSource = false
 
         backend.rawSourceSupportsDetail = false

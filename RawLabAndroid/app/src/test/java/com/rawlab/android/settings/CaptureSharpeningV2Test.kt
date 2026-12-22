@@ -1,11 +1,15 @@
 package com.rawlab.android.settings
 
+import com.rawlab.android.adjustments.AdjustmentFailure
 import com.rawlab.android.adjustments.AdjustmentField
 import com.rawlab.android.adjustments.AdjustmentPayload
 import com.rawlab.android.adjustments.AdjustmentScope
+import com.rawlab.android.adjustments.AdjustmentSource
 import com.rawlab.android.adjustments.AdjustmentSummary
 import com.rawlab.android.adjustments.AdjustmentTransfer
 import com.rawlab.android.adjustments.AdjustmentTransferContext
+import com.rawlab.android.adjustments.AdjustmentTransferException
+import com.rawlab.android.adjustments.AdjustmentValue
 import com.rawlab.android.adjustments.transferItemCount
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorAdjustmentGroup
@@ -14,6 +18,7 @@ import com.rawlab.android.editor.EditorResetContext
 import com.rawlab.android.editor.EditorResetResult
 import com.rawlab.android.editor.EditorResetScope
 import com.rawlab.android.editor.InMemorySharedPreferences
+import com.rawlab.android.editor.canTransferCaptureSharpening
 import com.rawlab.android.editor.project
 import com.rawlab.android.engine.CanonicalEditRecipe
 import com.rawlab.android.engine.CaptureSharpeningTlv
@@ -453,5 +458,215 @@ class CaptureSharpeningV2Test {
                 isRaw = true,
             ),
         )
+    }
+
+    @Test
+    fun transferOptInNeverLeaksIntoUncheckedScopesAndMatchesModifiedContract() {
+        val autoDefault = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.AUTO)
+        val customCs = CaptureSharpeningSettings(
+            enabled = true,
+            radiusMode = CaptureSharpeningRadiusMode.MANUAL,
+            radius = 1.24f,
+            thresholdMode = CaptureSharpeningThresholdMode.MANUAL,
+            threshold = 30f,
+            iterations = 5,
+            antiRinging = false,
+            cornerBoost = 0.15f,
+        )
+        val rawCtx = AdjustmentTransferContext(
+            "photo-1",
+            isRaw = true,
+            cameraTemperature = 5200f,
+            cameraTint = 2f,
+            defaultCaptureSharpening = autoDefault,
+        )
+        val edited = EditSettings(exposure = 0.5f).withCaptureSharpening(customCs)
+
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.All, edited, rawCtx).captureSharpening)
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.Modified, edited, rawCtx).captureSharpening)
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.Full(modifiedOnly = false, includeCaptureSharpening = false), edited, rawCtx).captureSharpening)
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = false), edited, rawCtx).captureSharpening)
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.EXPOSURE), includeCaptureSharpening = false), edited, rawCtx).captureSharpening)
+
+        // Explicit opt-in with Full(All) captures even when equal to defaultCaptureSharpening.
+        val atDefault = EditSettings(exposure = 0.5f).withCaptureSharpening(autoDefault)
+        val fullAllOptIn = AdjustmentTransfer.capture(
+            AdjustmentScope.Full(modifiedOnly = false, includeCaptureSharpening = true),
+            atDefault,
+            rawCtx,
+        )
+        assertEquals(autoDefault, fullAllOptIn.captureSharpening)
+
+        // Explicit opt-in with Full(Modified) omits CS when equal to defaultCaptureSharpening, captures when modified.
+        val modAtDefault = AdjustmentTransfer.capture(
+            AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
+            atDefault,
+            rawCtx,
+        )
+        assertNull(modAtDefault.captureSharpening)
+        val modOnlyAtDefaultErr = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(
+                AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
+                EditSettings().withCaptureSharpening(autoDefault),
+                rawCtx,
+            )
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, modOnlyAtDefaultErr.reason)
+
+        val modEditedCsOnly = AdjustmentTransfer.capture(
+            AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
+            EditSettings().withCaptureSharpening(customCs),
+            rawCtx,
+        )
+        assertEquals(customCs, modEditedCsOnly.captureSharpening)
+        assertTrue(modEditedCsOnly.values.isEmpty())
+
+        // Ineligible non-Bayer / ProRAW / raster / v3 sources never capture CS.
+        for (ineligible in listOf(
+            rawCtx.copy(supportsCaptureSharpening = false),
+            rawCtx.copy(sourceIsProRAW = true, supportsCaptureSharpening = false),
+            rawCtx.copy(isRaw = false, cameraTemperature = null, cameraTint = null, supportsCaptureSharpening = false),
+        )) {
+            val err = assertThrows(AdjustmentTransferException::class.java) {
+                AdjustmentTransfer.capture(AdjustmentScope.Custom(emptySet(), includeCaptureSharpening = true), edited, ineligible)
+            }
+            assertEquals(AdjustmentFailure.EMPTY_SCOPE, err.reason)
+        }
+        val v3Err = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(
+                AdjustmentScope.Custom(emptySet(), includeCaptureSharpening = true),
+                EditSettings(processing = ProcessingIdentity.V3),
+                rawCtx,
+            )
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, v3Err.reason)
+
+        // HDR sources never leak CS into All/Modified and reject includeCaptureSharpening=true as INCOMPATIBLE.
+        val hdrCtx = rawCtx.copy(sourceSupportsCameraHDR = true)
+        val hdrCsOnly = EditSettings().withCaptureSharpening(customCs).withHDRMode(true, false, cameraRaw = true)
+        assertEquals(
+            AdjustmentFailure.EMPTY_SCOPE,
+            assertThrows(AdjustmentTransferException::class.java) {
+                AdjustmentTransfer.capture(AdjustmentScope.Modified, hdrCsOnly, hdrCtx)
+            }.reason,
+        )
+        val hdrEdited = hdrCsOnly.copy(exposure = 0.5f).synchronizeHDR()
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.All, hdrEdited, hdrCtx).captureSharpening)
+        assertNull(AdjustmentTransfer.capture(AdjustmentScope.Modified, hdrEdited, hdrCtx).captureSharpening)
+        val hdrOptInErr = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(
+                AdjustmentScope.Full(modifiedOnly = false, includeCaptureSharpening = true),
+                hdrEdited,
+                hdrCtx,
+            )
+        }
+        assertEquals(AdjustmentFailure.INCOMPATIBLE, hdrOptInErr.reason)
+        assertEquals("capture_sharpening", hdrOptInErr.field)
+    }
+
+    @Test
+    fun transferUiGateAndPayloadValidationEnforceCaptureSharpeningEligibility() {
+        assertTrue(canTransferCaptureSharpening(isHDREditing = false, isRaw = true, isX3f = false, supportsRawDetail = true, processingVersion = 4))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = true, isRaw = true, isX3f = false, supportsRawDetail = true, processingVersion = 4))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = false, isRaw = false, isX3f = false, supportsRawDetail = true, processingVersion = 4))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = false, isRaw = true, isX3f = true, supportsRawDetail = true, processingVersion = 4))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = false, isRaw = true, isX3f = false, supportsRawDetail = false, processingVersion = 4))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = false, isRaw = true, isX3f = false, supportsRawDetail = true, processingVersion = 3))
+        assertFalse(canTransferCaptureSharpening(isHDREditing = false, isRaw = true, isX3f = false, supportsRawDetail = true, processingVersion = 4, isProRAW = true))
+
+        val validCs = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.MANUAL, radius = 1.1f)
+        val validPayload = AdjustmentPayload(
+            source = AdjustmentSource("raw-v4", isRaw = true, processingVersion = 4),
+            values = mapOf(AdjustmentField.EXPOSURE to AdjustmentValue.Number(0.25)),
+            captureSharpening = validCs,
+        )
+        assertEquals(validCs, AdjustmentPayload.decode(validPayload.encode()).captureSharpening)
+
+        // Reject HDR source with captureSharpening.
+        val hdrErr = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(
+                source = AdjustmentSource("hdr", isRaw = false, processingVersion = 4, hdrProcessingVersion = 9),
+                values = mapOf(AdjustmentField.EXPOSURE to AdjustmentValue.Number(0.25)),
+                captureSharpening = validCs,
+            )
+        }
+        assertEquals(AdjustmentFailure.INVALID_PAYLOAD, hdrErr.reason)
+        assertEquals("capture_sharpening", hdrErr.field)
+
+        // Reject non-RAW SDR source with captureSharpening.
+        val rasterErr = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(
+                source = AdjustmentSource("jpg", isRaw = false, processingVersion = 4),
+                values = mapOf(AdjustmentField.EXPOSURE to AdjustmentValue.Number(0.25)),
+                captureSharpening = validCs,
+            )
+        }
+        assertEquals(AdjustmentFailure.INVALID_PAYLOAD, rasterErr.reason)
+
+        // Reject v3 RAW source with captureSharpening (both direct and via decode).
+        val v3Err = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(
+                source = AdjustmentSource("raw-v3", isRaw = true, processingVersion = 3),
+                values = mapOf(AdjustmentField.EXPOSURE to AdjustmentValue.Number(0.25)),
+                captureSharpening = validCs,
+            )
+        }
+        assertEquals(AdjustmentFailure.INVALID_PAYLOAD, v3Err.reason)
+        val v3Json = validPayload.encode().replace("\"processing_version\":4", "\"processing_version\":3")
+        assertEquals(
+            AdjustmentFailure.INVALID_PAYLOAD,
+            assertThrows(AdjustmentTransferException::class.java) { AdjustmentPayload.decode(v3Json) }.reason,
+        )
+        val rasterJson = validPayload.encode().replace("\"is_raw\":true", "\"is_raw\":false")
+        assertEquals(
+            AdjustmentFailure.INVALID_PAYLOAD,
+            assertThrows(AdjustmentTransferException::class.java) { AdjustmentPayload.decode(rasterJson) }.reason,
+        )
+    }
+
+    @Test
+    fun hdrResetExcludesProRawAndX3fFromCaptureSharpeningReset() {
+        val customCs = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.MANUAL, radius = 1.22f, iterations = 6)
+        val autoDefault = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.AUTO)
+        val defaultEdits = EditSettings().withCaptureSharpening(autoDefault)
+
+        // Ordinary Bayer camera RAW HDR resets CS.
+        val bayerHdr = EditSettings(exposure = 0.7f).withCaptureSharpening(customCs).withHDRMode(true, false, cameraRaw = true)
+        val bayerCtx = EditorResetContext(PhotoInputKind.RAW, defaultEdits, isX3f = false, isProRAW = false, isCameraRawHDR = true)
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(37), bayerHdr, bayerCtx))
+        val bayerToolReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(37), bayerHdr, bayerCtx) as EditorResetResult.Ready).candidate
+        assertEquals(autoDefault, bayerToolReset.captureSharpening)
+        val bayerAllReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, bayerHdr, bayerCtx) as EditorResetResult.Ready).candidate
+        assertEquals(autoDefault, bayerAllReset.captureSharpening)
+
+        // ProRAW HDR excludes CS from reset (both via explicit isProRAW=true AND via proRAWDecodeVersion alone).
+        val proRawHdr = EditSettings(exposure = 0.7f).withCaptureSharpening(customCs).withHDRMode(true, false, cameraRaw = true, proRAW = true)
+        for (ctx in listOf(
+            EditorResetContext(PhotoInputKind.RAW, defaultEdits, isProRAW = true),
+            EditorResetContext(PhotoInputKind.RAW, defaultEdits),
+        )) {
+            assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(37), proRawHdr, ctx))
+            assertTrue(EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(37), proRawHdr, ctx) is EditorResetResult.NoChange)
+            val detailEdited = proRawHdr.withEditingSharpening(0.4f)
+            val detailReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), detailEdited, ctx) as EditorResetResult.Ready).candidate
+            assertEquals(customCs, detailReset.captureSharpening)
+            assertEquals(0f, detailReset.editingSharpening, 1e-6f)
+            val allReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, detailEdited, ctx) as EditorResetResult.Ready).candidate
+            assertEquals(customCs, allReset.captureSharpening)
+            assertEquals(0f, allReset.exposure, 1e-6f)
+        }
+
+        // X3F HDR excludes CS from reset.
+        val x3fHdrCsOnly = EditSettings().withCaptureSharpening(customCs).withHDRMode(true, false, cameraRaw = true)
+        val x3fCtx = EditorResetContext(PhotoInputKind.RAW, defaultEdits, isX3f = true)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(37), x3fHdrCsOnly, x3fCtx))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, x3fHdrCsOnly, x3fCtx))
+        assertTrue(EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(37), x3fHdrCsOnly, x3fCtx) is EditorResetResult.NoChange)
+        val x3fHdr = x3fHdrCsOnly.copy(exposure = 0.7f).synchronizeHDR()
+        val x3fDetailReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), x3fHdr.withEditingSharpening(0.3f), x3fCtx) as EditorResetResult.Ready).candidate
+        assertEquals(customCs, x3fDetailReset.captureSharpening)
+        val x3fAllReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, x3fHdr, x3fCtx) as EditorResetResult.Ready).candidate
+        assertEquals(customCs, x3fAllReset.captureSharpening)
+        assertEquals(0f, x3fAllReset.exposure, 1e-6f)
     }
 }

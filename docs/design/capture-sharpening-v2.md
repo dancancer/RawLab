@@ -29,7 +29,7 @@ This design promotes Capture Sharpening to a first-class, RawTherapee-inspired i
 - `CaptureSharpeningRadiusMode`: `V4Legacy` (`0.80 px` bit-exact), `Auto`, `Manual`.
 - `CaptureSharpeningThresholdMode`: `Auto` (`[2.0, 4.0]` SNR window), `Manual` (`[0, 100]` smooth mapping with `50 == [2.0, 4.0]`).
 - `CaptureSharpeningConfig`: `{ enabled, radiusMode, radius, thresholdMode, threshold, iterations, antiRinging, cornerBoost }`.
-- `CaptureSharpeningAutoSource`: `None`, `ExifDiffractionAndImage`, `ImageOnly`, `ExifDiffractionOnly`, `FallbackBaseline`.
+- `CaptureSharpeningAutoSource`: `None`, `ExifDiffractionAndImage`, `ExifDiffractionOnly`, `ImageOnly`, `FallbackBaseline`.
 
 ### 2. Automatic Diffraction & PSF Radius Estimation
 
@@ -53,7 +53,7 @@ This design promotes Capture Sharpening to a first-class, RawTherapee-inspired i
 
 - **Edit JSON**:
   - `schema_version <= 26`: `"raw_detail": "on" | "off"` unchanged; absent `capture_sharpening` decodes as `radius_mode = "v4_legacy"` (`0.80 px`) for bit-exact historical fidelity.
-  - `schema_version = 27`: adds `edits.capture_sharpening` (SDR) and `input.camera_development.capture_sharpening` (HDR). Minimal-compatible emission preserves `<= v23` when unmodified or simple `raw_detail: "off"`.
+  - `schema_version = 27`: adds `edits.capture_sharpening` (SDR) and `input.camera_development.capture_sharpening` (HDR session mode). Minimal-compatible emission preserves `<= v23` when unmodified or simple `raw_detail: "off"`.
 - **RFB1 TLV** ([params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h)):
   - SDR: `0x0015` (`CaptureSharpeningFlags`), `0x0016` (`Radius`), `0x0017` (`Threshold`), `0x0018` (`Iterations`), `0x0019` (`CornerBoost`).
   - HDR Camera Development: `0x0810–0x0814`.

@@ -173,6 +173,7 @@ extension RawEditorViewModel {
         let previousHDRSettings = acceptedPreviewRequest?.settings
         let existingHDRReference = !comparisonChanged && previousHDRSettings?.hdr?.neutralGeometrySettings == settings.hdr?.neutralGeometrySettings &&
             previousHDRSettings?.proRAWDecodeVersion == settings.proRAWDecodeVersion ? hdrReference : nil
+        let hdrBaselineCS = baselineCaptureSharpening(for: settings.processing), sdrBaselineCS = baselineCaptureSharpening(for: referenceSettings.processing)
         let diagnosticContext = ["sourceKind": usesRaw ? "raw" : "raster",
                                  "mode": settings.isHDREditing ? "hdr" : "sdr",
                                  "longEdge": String(maxDimension), "quality": String(describing: quality)]
@@ -208,15 +209,16 @@ extension RawEditorViewModel {
                         let edited=try self.processor.processHDR(url:url,settings:hdr.previewSettings(),previewLongEdge:maxDimension,
                             processing:settings.processing,rawDetail:settings.rawDetail,captureSharpening:settings.captureSharpening,proRAWDecodeVersion:settings.proRAWDecodeVersion,
                             interactive: quality == .interactive, cancelled:cancelled)
+                        let hdrCaptureSharpeningReport = self.processor.getCaptureSharpeningReport()
                         let neutral = hdr.neutralGeometrySettings
                         let reference = try existingHDRReference ?? HDRPresentation(self.processor.processHDR(
                             url:url,settings:neutral,previewLongEdge:maxDimension,
-                            processing:settings.processing,rawDetail:settings.rawDetail,captureSharpening:settings.captureSharpening,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
+                            processing:settings.processing,rawDetail:hdrBaselineCS.enabled,captureSharpening:hdrBaselineCS,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
                         let presentation=try HDRPresentation(edited)
                         self.resultDelivery {
                             guard self.sourceRevision==sourceRevision,self.isLatestRenderID(renderID) else { return }
                             if edited.sourceInfo.isCameraRAW { self.rawHDRSource = edited.sourceInfo }
-                            self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail; self.captureSharpeningReport = nil
+                            self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail; self.captureSharpeningReport = hdrCaptureSharpeningReport
                             self.hdrPresentation=presentation; self.hdrReference=reference
                             self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                             self.histogram=nil; self.baseHistogram=nil
@@ -254,7 +256,7 @@ extension RawEditorViewModel {
                     do {
                         let comparison = comparisonChanged ? try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
-                            rawDetail: referenceSettings.rawDetail, captureSharpening: referenceSettings.captureSharpening,
+                            rawDetail: sdrBaselineCS.enabled, captureSharpening: sdrBaselineCS,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
                             lens: referenceSettings.lensSettings, longEdge: maxDimension) : nil
                         if let surfaceResult = try self.processor.processRawSurfacePreview(
@@ -397,7 +399,7 @@ extension RawEditorViewModel {
             do {
                 comparison = comparisonChanged ? try self.renderComparisonFrame(
                     url: nil, buffer: inputBuffer, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
-                            rawDetail: referenceSettings.rawDetail,
+                            rawDetail: sdrBaselineCS.enabled, captureSharpening: sdrBaselineCS,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
                             lens: referenceSettings.lensSettings, longEdge: referenceEdge) : nil
                 if let surf = try self.processor.processBufferSurfacePreview(
@@ -649,7 +651,7 @@ extension RawEditorViewModel {
 
     func comparisonKey(settings: RawSettings, longEdge: Int) -> ComparisonReferenceKey {
         ComparisonReferenceKey(sourceRevision: sourceRevision, file: sourceFile, identity: sourceIdentity,
-                               kind: sourceKind, processing: settings.processing, captureSharpening: settings.captureSharpening, x3fMode: settings.x3fMode,
+                               kind: sourceKind, processing: settings.processing, captureSharpening: baselineCaptureSharpening(for: settings.processing), x3fMode: settings.x3fMode,
                                inputProfile: settings.inputProfile, geometry: settings.geometrySettings,
                                lens: settings.lensSettings, longEdge: longEdge,hdrMode:settings.hdr?.mode,
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)

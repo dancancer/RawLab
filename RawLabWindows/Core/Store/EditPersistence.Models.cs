@@ -61,7 +61,9 @@ public sealed record AdjustmentSnapshot(
     public ProcessingIdentity Processing { get; init; } = ProcessingIdentity.Legacy;
     private readonly bool? rawDetail;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? RawDetail { get => rawDetail; init => rawDetail = value == false ? false : null; }
+    public bool? RawDetail { get => rawDetail == false ? false : null; init => rawDetail = value; }
+    [JsonIgnore]
+    internal bool? RawDetailStored => rawDetail;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CaptureSharpeningSettings? CaptureSharpening { get; init; }
     [JsonIgnore]

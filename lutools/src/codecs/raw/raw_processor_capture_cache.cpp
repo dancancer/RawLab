@@ -7,11 +7,17 @@
 #include <cmath>
 #include <cstring>
 #include <new>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 namespace sony2fuji {
 namespace {
 
 constexpr uint64_t kMaxPostDemosaicCachePixels = 64ull * 1000ull * 1000ull;
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+constexpr uint64_t kMaxMobilePostDemosaicCacheBytes = 64ull * 1024ull * 1024ull;
+#endif
 
 float canonicalFloat(float v) noexcept {
     return v == 0.0f ? 0.0f : v;
@@ -111,8 +117,17 @@ PostDemosaicCaptureKey RAWProcessor::Impl::makePostDemosaicCaptureKey(
     if (options.hdrCameraProfile) {
         key.hasHdrCameraProfile = true;
         key.hdrProfileModel = options.hdrCameraProfile->cameraModel;
-        key.hdrXyzToCamera = options.hdrCameraProfile->xyzToCamera;
-        key.hdrBalancedToSrgb = options.hdrCameraProfile->balancedToSrgb;
+        for (size_t r = 0; r < key.hdrXyzToCamera.size(); ++r) {
+            for (size_t c = 0; c < key.hdrXyzToCamera[r].size(); ++c) {
+                const double v = options.hdrCameraProfile->xyzToCamera[r][c];
+                key.hdrXyzToCamera[r][c] = (v == 0.0) ? 0.0 : v;
+            }
+        }
+        for (size_t r = 0; r < key.hdrBalancedToSrgb.size(); ++r) {
+            for (size_t c = 0; c < key.hdrBalancedToSrgb[r].size(); ++c) {
+                key.hdrBalancedToSrgb[r][c] = canonicalFloat(options.hdrCameraProfile->balancedToSrgb[r][c]);
+            }
+        }
     }
     if (options.inputProfile) {
         key.hasInputProfile = true;
@@ -145,6 +160,11 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
     const uint64_t packedBytes = sdrFrameBytes(static_cast<uint64_t>(width), static_cast<uint64_t>(height),
                                                3u * sizeof(uint16_t));
     const uint64_t clipBytes = static_cast<uint64_t>(clipMask.bits.size());
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+    if (packedBytes + clipBytes > kMaxMobilePostDemosaicCacheBytes) {
+        return;
+    }
+#endif
     try {
         admitSdrMemory(packedBytes + clipBytes);
     } catch (const hdr::Error&) {

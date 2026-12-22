@@ -7,7 +7,7 @@ import Observation
 import UIKit
 
 @Observable
-final class RawEditorViewModel {
+final class RawEditorViewModel: EditorResetSourceCapabilities {
     @Observable
     final class CanvasState {
         var storedPreviewImage: UIImage?
@@ -343,6 +343,7 @@ final class RawEditorViewModel {
     @ObservationIgnored var wbProbeDisplayLongEdge: Int?
     @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
     @ObservationIgnored var committedPreviewSettings: RawSettings?
+    @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
 
     struct ComparisonReferenceKey: Equatable {
         let sourceRevision: UUID

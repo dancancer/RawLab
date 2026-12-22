@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/edit_recipe_params.h"
 
 #include <cstddef>
@@ -291,4 +292,34 @@ bool decodeEditStateBinaryFrame(
     std::string* error = nullptr
 );
 
+}
+
+namespace sony2fuji {
+inline void appendCaptureSharpeningTlv(
+    tlv::FrameBuilder& fb,
+    bool rawDetail,
+    const CaptureSharpeningConfig& cfg,
+    bool hdrCamDev
+) {
+    const CaptureSharpeningConfig effective = resolveEffectiveCaptureSharpening(rawDetail, cfg);
+    if (effective.isLegacyV4Default()) return;
+    if (effective.isLegacyV4SimpleOff()) {
+        fb.addU32(hdrCamDev ? tlv::Tag::HdrCamDevRawDetail : tlv::Tag::RawDetail, 0u);
+        return;
+    }
+    const auto normZero = [](float v) noexcept { return v == 0.0f ? 0.0f : v; };
+    if (hdrCamDev) {
+        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningRadius, normZero(effective.radius));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningThreshold, normZero(effective.threshold));
+        fb.addU32(tlv::Tag::HdrCamDevCaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
+        fb.addF32(tlv::Tag::HdrCamDevCaptureSharpeningCornerBoost, normZero(effective.cornerBoost));
+    } else {
+        fb.addU32(tlv::Tag::CaptureSharpeningFlags, encodeCaptureSharpeningFlags(effective));
+        fb.addF32(tlv::Tag::CaptureSharpeningRadius, normZero(effective.radius));
+        fb.addF32(tlv::Tag::CaptureSharpeningThreshold, normZero(effective.threshold));
+        fb.addU32(tlv::Tag::CaptureSharpeningIterations, static_cast<uint32_t>(effective.iterations));
+        fb.addF32(tlv::Tag::CaptureSharpeningCornerBoost, normZero(effective.cornerBoost));
+    }
+}
 }

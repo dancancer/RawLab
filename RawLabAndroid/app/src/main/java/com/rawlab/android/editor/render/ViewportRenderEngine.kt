@@ -489,6 +489,7 @@ internal class ViewportRenderEngine(
                     baseNeutralHeadroom = baseNeutralHeadroom,
                     includeNeutral = detailNeedsBefore,
                     tileKey = tileSpec?.key,
+                    baselineCaptureSharpening = current.baselineCaptureSharpening,
                 ),
             )
         }
