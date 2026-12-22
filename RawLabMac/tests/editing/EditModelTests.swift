@@ -1522,6 +1522,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(hasOriginalAfterLensOff,
                   "disabling lens correction lazily populates originalCache")
         for m in [uneditedModel, geomModel, editedModel] { m.reclaimPreviewCaches(releaseEngine: true); m.queue.sync {} }
+        malloc_zone_pressure_relief(nil, 0)
         print("PASS: >10.67 MP RAW open publishes progressive stage-1 before exact stage-2 & neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
     }
 
@@ -1609,14 +1610,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
 
         // 6b. Memory headroom guard prevents background prefetch / standby parking from starving low-RAM machines.
         let gib: UInt64 = 1024 * 1024 * 1024
-        try check(MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 400 * 1024 * 1024, physicalMemoryBytes: 8 * gib),
-                  "warm session prefetch runs when headroom on 8 GiB Mac is healthy")
-        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 63_000_000, footprintBytes: 1200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
-                  "warm session prefetch skips oversized 63 MP raster when headroom on 7 GiB host is below 2.5 GiB")
-        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 2200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
-                  "warm session prefetch backs off before approaching lutools admission limit")
-        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false, footprintBytes: 2600 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
-                  "standby warm session parking releases instead of accumulating when headroom is tight")
+        try check(MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 1800 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch still runs for normal photos when 7 GiB host has >768 MiB headroom")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 63_000_000, footprintBytes: 1800 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch skips oversized 63 MP raster when headroom on 7 GiB host is below 2 GiB")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 3000 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch backs off when headroom drops below 768 MiB")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false, footprintBytes: 3200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "standby warm session parking releases when headroom drops below 512 MiB")
 
         // 7. H4: MacWarmPhotoSession.normalizedSettings preserves raster relative WB edits while normalizing RAW as-shot WB.
         var rasterWarmA = Adjustments()

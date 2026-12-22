@@ -351,10 +351,10 @@ struct MacExactPreviewCache {
 }
 
 extension MacWarmPhotoSessionCache {
-    static let prefetchMinHeadroomBytes: UInt64 = 1536 * 1024 * 1024
-    static let parkMinHeadroomBytes: UInt64 = 1024 * 1024 * 1024
+    static let prefetchMinHeadroomBytes: UInt64 = 768 * 1024 * 1024
+    static let parkMinHeadroomBytes: UInt64 = 512 * 1024 * 1024
     static let oversizedRasterPrefetchPixels: UInt64 = 40_000_000
-    static let oversizedRasterMinHeadroomBytes: UInt64 = 2560 * 1024 * 1024
+    static let oversizedRasterMinHeadroomBytes: UInt64 = 2048 * 1024 * 1024
 
     static func processFootprintBytes() -> UInt64 {
         var info = task_vm_info_data_t()
@@ -377,14 +377,14 @@ extension MacWarmPhotoSessionCache {
         guard footprintBytes < admissionLimit else { return false }
         let headroom = admissionLimit - footprintBytes
         if forPrefetch {
-            if headroom < max(prefetchMinHeadroomBytes, admissionLimit / 2) { return false }
+            if headroom < prefetchMinHeadroomBytes { return false }
             if let pixels = candidatePixels, pixels > oversizedRasterPrefetchPixels,
                headroom < oversizedRasterMinHeadroomBytes {
                 return false
             }
             return true
         }
-        return headroom >= max(parkMinHeadroomBytes, admissionLimit / 3)
+        return headroom >= parkMinHeadroomBytes
     }
 
     static func rasterPixelCount(at url: URL) -> UInt64? {
