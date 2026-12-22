@@ -10,11 +10,13 @@
 namespace rawlab {
 namespace {
 
-bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool isRaster) {
+bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool isRaster, bool isX3f) {
     SdrDevelopParams pa = a.params;
     SdrDevelopParams pb = b.params;
     pa.rasterInput = isRaster;
     pb.rasterInput = isRaster;
+    pa.x3fInput = isX3f;
+    pb.x3fInput = isX3f;
     return pa == pb &&
            a.lookKind == b.lookKind &&
            a.lookId == b.lookId &&
@@ -79,6 +81,9 @@ void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
 void DevelopController::openFolderPhoto(int index) {
     if (index < 0 || index >= folderPhotoPaths_.size()) {
         return;
+    }
+    if (currentFolderIndex_ >= 0 && index != currentFolderIndex_) {
+        navigationDirection_ = (index < currentFolderIndex_) ? -1 : 1;
     }
     currentFolderIndex_ = index;
     emit folderChanged();
@@ -212,19 +217,27 @@ void DevelopController::evaluateExternalEditsChange() {
     const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, diskState, nullptr, true);
     if (!loaded) {
         diskState = DarkroomState{};
+        diskState.params.x3fInput = isX3fPhoto_;
+        if (!isRasterPhoto_ && !isX3fPhoto_) {
+            diskState.params.captureSharpening = openBaselineCaptureSharpening_;
+            diskState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
+        }
         if (!isRasterPhoto_ && hasAsShotWb_) {
             diskState.params.wbTempKelvin = asShotTempKelvin_;
             diskState.params.wbTint = asShotTint_;
         }
-    } else if (!isRasterPhoto_ && hasAsShotWb_ &&
-               diskState.params.wbMode == 0u &&
-               diskState.lookKind != QStringLiteral("recipe")) {
-        diskState.params.wbTempKelvin = asShotTempKelvin_;
-        diskState.params.wbTint = asShotTint_;
+    } else {
+        diskState.params.x3fInput = isX3fPhoto_;
+        if (!isRasterPhoto_ && hasAsShotWb_ &&
+            diskState.params.wbMode == 0u &&
+            diskState.lookKind != QStringLiteral("recipe")) {
+            diskState.params.wbTempKelvin = asShotTempKelvin_;
+            diskState.params.wbTint = asShotTint_;
+        }
     }
 
     if (!dirtySave_) {
-        if (!statesEffectivelyEqual(diskState, state_, isRasterPhoto_)) {
+        if (!statesEffectivelyEqual(diskState, state_, isRasterPhoto_, isX3fPhoto_)) {
             applyExternalStateToEditor(diskState, true);
         } else {
             lastCommittedState_ = diskState;
@@ -234,7 +247,7 @@ void DevelopController::evaluateExternalEditsChange() {
 
     // User has an unsaved local draft: never overwrite it. Stop pending auto-save timer
     // and present the non-blocking conflict banner when disk diverged from last committed state.
-    if (!statesEffectivelyEqual(diskState, lastCommittedState_, isRasterPhoto_)) {
+    if (!statesEffectivelyEqual(diskState, lastCommittedState_, isRasterPhoto_, isX3fPhoto_)) {
         saveTimer_.stop();
         pendingExternalState_ = diskState;
         hasPendingExternalState_ = true;
@@ -256,11 +269,14 @@ void DevelopController::evaluateExternalEditsChange() {
 void DevelopController::applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced) {
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     saveTimer_.stop();
+    clearDetailRoiOverlay();
+    clearMaskPreviews(false);
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
     state_ = diskState;
-    lastCommittedState_ = diskState;
+    state_.params.x3fInput = isX3fPhoto_;
+    lastCommittedState_ = state_;
     hasPendingExternalState_ = false;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;

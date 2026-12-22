@@ -110,7 +110,7 @@ Window {
         id: openFileDialog
         title: developController.trKey("打开照片")
         nameFilters: [
-            "Photos (*.arw *.dng *.cr3 *.cr2 *.nef *.raf *.orf *.rw2 *.pef *.srw *.x3f *.jpg *.jpeg *.png *.tif *.tiff *.heic *.heif *.avif *.webp)",
+            "Photos (*.arw *.dng *.cr3 *.cr2 *.nef *.raf *.orf *.rw2 *.pef *.srw *.x3f *.jpg *.jpeg *.png *.tif *.tiff *.heic *.heif *.hif *.avif *.webp)",
             "All Files (*)"
         ]
         onAccepted: developController.openUrl(selectedFile)

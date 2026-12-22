@@ -82,9 +82,19 @@ inline bool floatBitsEqual(float a, float b) noexcept {
     return ua == ub;
 }
 
+inline CaptureSharpeningSettings effectiveCs(const SdrDevelopParams& p) noexcept {
+    if (p.rasterInput || p.x3fInput || p.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)) {
+        return CaptureSharpeningSettings::v4LegacyDefault();
+    }
+    return CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening);
+}
+
+inline bool usesCaptureSharpeningV2(const SdrDevelopParams& p) noexcept {
+    return effectiveCs(p).requiresSchemaV27();
+}
+
 inline bool effectiveRawDetailOff(const SdrDevelopParams& p) noexcept {
-    return !p.rawDetail && !p.rasterInput &&
-           p.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
+    return effectiveCs(p).isLegacyV4SimpleOff();
 }
 
 SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
@@ -94,6 +104,8 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
         static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY),
         static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)
     );
+    out.captureSharpening = effectiveCs(out);
+    out.rawDetail = out.captureSharpening.enabled;
     out.exposureMode = wireExposureMode(out);
     out.lookStrength = out.lookPath.empty() ? 1.0f : clampWireLookStrength(raw.lookStrength);
     out.exposureEv = clampWireExposure(raw.exposureEv);
@@ -105,6 +117,12 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.whitePoint = clampWireUnit(raw.whitePoint);
     out.vibrance = clampWireUnit(raw.vibrance);
     out.saturation = clampWireUnit(raw.saturation);
+    out.sharpening = std::isfinite(raw.sharpening) ? normalizeZero(std::clamp(raw.sharpening, 0.0f, 2.0f)) : 0.0f;
+    out.sharpenV2 = raw.sharpenV2.normalized();
+    out.rawNoiseReduction = out.rasterInput ? 0 : std::clamp(raw.rawNoiseReduction, 0, 2);
+    out.chromaDenoise = std::clamp(raw.chromaDenoise, 0, 2);
+    out.waveletDenoise = raw.waveletDenoise.normalized();
+    out.effects = raw.effects.normalized();
     if (out.rasterInput) {
         const float t = clampWireTemp(raw.wbTempKelvin);
         const float ti = clampWireTint(raw.wbTint);
@@ -129,24 +147,91 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
 }
 
 uint32_t effectiveSchemaVersion(const SdrDevelopParams& p) noexcept {
+    uint32_t ver = p.rasterInput ? std::max<uint32_t>(p.schemaVersion, 5u) : std::max<uint32_t>(p.schemaVersion, 7u);
+    if (usesCaptureSharpeningV2(p)) {
+        ver = std::max<uint32_t>(ver, 27u);
+    }
     if (p.exportColorSpace != 0u ||
         p.tiffCompression != static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE)) {
-        return std::max<uint32_t>(p.schemaVersion, 24u);
+        ver = std::max<uint32_t>(ver, 24u);
     }
     if (effectiveRawDetailOff(p)) {
-        return std::max<uint32_t>(p.schemaVersion, 23u);
+        ver = std::max<uint32_t>(ver, 23u);
+    }
+    if (!p.sharpenV2.isDefault() || p.effects.hasV14Extensions()) {
+        ver = std::max<uint32_t>(ver, 20u);
     }
     if (p.wbMode == kWireWbModeRasterRelative ||
         p.outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF)) {
-        return std::max<uint32_t>(p.schemaVersion, 17u);
+        ver = std::max<uint32_t>(ver, 17u);
     }
-    return p.schemaVersion;
+    return ver;
+}
+
+void appendFullCaptureSharpening(Rfb1FrameBuilder& fb, const SdrDevelopParams& p) {
+    const CaptureSharpeningSettings cs = effectiveCs(p);
+    if (cs.isLegacyV4Default()) {
+        return;
+    }
+    if (cs.isLegacyV4SimpleOff()) {
+        fb.addU32(Rfb1Tag::RawDetail, 0u);
+        return;
+    }
+    fb.addU32(Rfb1Tag::CaptureSharpeningFlags, cs.encodeFlags());
+    fb.addF32(Rfb1Tag::CaptureSharpeningRadius, static_cast<float>(cs.radius));
+    fb.addF32(Rfb1Tag::CaptureSharpeningThreshold, static_cast<float>(cs.threshold));
+    fb.addU32(Rfb1Tag::CaptureSharpeningIterations, static_cast<uint32_t>(cs.iterations));
+    fb.addF32(Rfb1Tag::CaptureSharpeningCornerBoost, static_cast<float>(cs.cornerBoost));
+}
+
+void appendCaptureSharpeningPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& prev, const SdrDevelopParams& next) {
+    const CaptureSharpeningSettings oldCs = effectiveCs(prev);
+    const CaptureSharpeningSettings curCs = effectiveCs(next);
+    const bool prevV2 = oldCs.requiresSchemaV27();
+    const bool curV2 = curCs.requiresSchemaV27();
+    if (!curV2 && !prevV2) {
+        if (oldCs.enabled != curCs.enabled) {
+            fb.addU32(Rfb1Tag::RawDetail, curCs.enabled ? 1u : 0u);
+        }
+        return;
+    }
+    if (!prevV2) {
+        fb.addU32(Rfb1Tag::CaptureSharpeningFlags, curCs.encodeFlags());
+        fb.addF32(Rfb1Tag::CaptureSharpeningRadius, static_cast<float>(curCs.radius));
+        fb.addF32(Rfb1Tag::CaptureSharpeningThreshold, static_cast<float>(curCs.threshold));
+        fb.addU32(Rfb1Tag::CaptureSharpeningIterations, static_cast<uint32_t>(curCs.iterations));
+        fb.addF32(Rfb1Tag::CaptureSharpeningCornerBoost, static_cast<float>(curCs.cornerBoost));
+        return;
+    }
+    if (curCs.encodeFlags() != oldCs.encodeFlags()) {
+        fb.addU32(Rfb1Tag::CaptureSharpeningFlags, curCs.encodeFlags());
+    }
+    if (!floatBitsEqual(static_cast<float>(curCs.radius), static_cast<float>(oldCs.radius))) {
+        fb.addF32(Rfb1Tag::CaptureSharpeningRadius, static_cast<float>(curCs.radius));
+    }
+    if (!floatBitsEqual(static_cast<float>(curCs.threshold), static_cast<float>(oldCs.threshold))) {
+        fb.addF32(Rfb1Tag::CaptureSharpeningThreshold, static_cast<float>(curCs.threshold));
+    }
+    if (curCs.iterations != oldCs.iterations) {
+        fb.addU32(Rfb1Tag::CaptureSharpeningIterations, static_cast<uint32_t>(curCs.iterations));
+    }
+    if (!floatBitsEqual(static_cast<float>(curCs.cornerBoost), static_cast<float>(oldCs.cornerBoost))) {
+        fb.addF32(Rfb1Tag::CaptureSharpeningCornerBoost, static_cast<float>(curCs.cornerBoost));
+    }
 }
 
 }  // namespace
 
-bool SdrDevelopParams::hasNeutralAdjustments() const noexcept {
+CaptureSharpeningSettings SdrDevelopParams::effectiveCaptureSharpening() const noexcept {
+    return effectiveCs(*this);
+}
+
+bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs) const noexcept {
     const SdrDevelopParams n = normalizeParams(*this);
+    const CaptureSharpeningSettings expectedCs =
+        (n.rasterInput || n.x3fInput || n.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+            ? CaptureSharpeningSettings::v4LegacyDefault()
+            : baselineCs.normalized();
     return n.lookPath.empty() &&
            n.exposureEv == 0.0f &&
            n.contrast == 0.0f &&
@@ -159,7 +244,14 @@ bool SdrDevelopParams::hasNeutralAdjustments() const noexcept {
            n.saturation == 0.0f &&
            n.wbMode == kWireWbModeAsShot &&
            n.wbTempKelvin == 6500.0f &&
-           n.wbTint == 0.0f;
+           n.wbTint == 0.0f &&
+           n.captureSharpening == expectedCs &&
+           n.sharpening == 0.0f &&
+           n.sharpenV2.isDefault() &&
+           n.rawNoiseReduction == 0 &&
+           n.chromaDenoise == 0 &&
+           n.waveletDenoise.isDefault() &&
+           n.effects.isDefault();
 }
 
 bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept {
@@ -170,7 +262,9 @@ bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept 
            a.x3fMode == b.x3fMode &&
            a.exposureMode == b.exposureMode &&
            a.rawDetail == b.rawDetail &&
+           a.captureSharpening == b.captureSharpening &&
            a.rasterInput == b.rasterInput &&
+           a.x3fInput == b.x3fInput &&
            a.exportColorSpace == b.exportColorSpace &&
            a.tiffCompression == b.tiffCompression &&
            a.outputSharpening == b.outputSharpening &&
@@ -188,7 +282,13 @@ bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept 
            floatBitsEqual(a.saturation, b.saturation) &&
            a.wbMode == b.wbMode &&
            floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin) &&
-           floatBitsEqual(a.wbTint, b.wbTint);
+           floatBitsEqual(a.wbTint, b.wbTint) &&
+           floatBitsEqual(a.sharpening, b.sharpening) &&
+           a.sharpenV2 == b.sharpenV2 &&
+           a.rawNoiseReduction == b.rawNoiseReduction &&
+           a.chromaDenoise == b.chromaDenoise &&
+           a.waveletDenoise == b.waveletDenoise &&
+           a.effects == b.effects;
 }
 
 Rfb1FrameBuilder::Rfb1FrameBuilder(Rfb1FrameOp op) noexcept : op_(op) {}
@@ -261,6 +361,31 @@ void Rfb1FrameBuilder::addUtf8(Rfb1Tag tag, std::string_view value) {
     );
 }
 
+void Rfb1FrameBuilder::addBlob(Rfb1Tag tag, const void* data, uint32_t len) {
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(Rfb1ValueType::Blob), 0u, data, len);
+}
+
+void Rfb1FrameBuilder::addWavelet(const WaveletDenoiseState& wavelet) {
+    const WaveletDenoiseState w = wavelet.normalized();
+    uint8_t buf[16]{};
+    const uint32_t en = w.enabled ? 1u : 0u;
+    const float vals[3] = {normalizeZero(w.luma), normalizeZero(w.chroma), normalizeZero(w.coarse)};
+    buf[0] = static_cast<uint8_t>(en & 0xFFu);
+    buf[1] = static_cast<uint8_t>((en >> 8u) & 0xFFu);
+    buf[2] = static_cast<uint8_t>((en >> 16u) & 0xFFu);
+    buf[3] = static_cast<uint8_t>((en >> 24u) & 0xFFu);
+    for (int i = 0; i < 3; ++i) {
+        uint32_t raw = 0u;
+        std::memcpy(&raw, &vals[i], sizeof(raw));
+        const int off = 4 + i * 4;
+        buf[off + 0] = static_cast<uint8_t>(raw & 0xFFu);
+        buf[off + 1] = static_cast<uint8_t>((raw >> 8u) & 0xFFu);
+        buf[off + 2] = static_cast<uint8_t>((raw >> 16u) & 0xFFu);
+        buf[off + 3] = static_cast<uint8_t>((raw >> 24u) & 0xFFu);
+    }
+    addBlob(Rfb1Tag::WaveletDenoise, buf, 16u);
+}
+
 void Rfb1FrameBuilder::addNull(Rfb1Tag tag, Rfb1ValueType valueType) {
     addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(valueType), kRfb1FlagIsNull, nullptr, 0u);
 }
@@ -283,10 +408,8 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
 
     fb.addU32(Rfb1Tag::SchemaVersion, effectiveSchemaVersion(p));
     fb.addU32(Rfb1Tag::ProcessingVersion, p.processingVersion);
+    appendFullCaptureSharpening(fb, p);
     fb.addU32(Rfb1Tag::X3fMode, p.x3fMode);
-    if (effectiveRawDetailOff(p)) {
-        fb.addU32(Rfb1Tag::RawDetail, 0u);
-    }
     fb.addBool(Rfb1Tag::RasterInput, p.rasterInput);
     fb.addU32(Rfb1Tag::OutputLongEdge, p.outputLongEdge);
     fb.addU32(Rfb1Tag::OutputSharpening, p.outputSharpening);
@@ -320,6 +443,36 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     fb.addF32(Rfb1Tag::WbTempKelvin, p.wbTempKelvin);
     fb.addF32(Rfb1Tag::WbTint, p.wbTint);
 
+    fb.addF32(Rfb1Tag::VignetteAmount, p.effects.vignetteAmount);
+    fb.addF32(Rfb1Tag::VignetteMidpoint, p.effects.vignetteMidpoint);
+    fb.addF32(Rfb1Tag::VignetteRoundness, p.effects.vignetteRoundness);
+    fb.addF32(Rfb1Tag::VignetteFeather, p.effects.vignetteFeather);
+    fb.addF32(Rfb1Tag::VignetteHighlights, p.effects.vignetteHighlights);
+    fb.addF32(Rfb1Tag::GrainAmount, p.effects.grainAmount);
+    fb.addF32(Rfb1Tag::GrainSize, p.effects.grainSize);
+    fb.addF32(Rfb1Tag::GrainRoughness, p.effects.grainRoughness);
+    fb.addU32(Rfb1Tag::GrainToneCurve, p.effects.grainToneCurve);
+    fb.addU32(Rfb1Tag::GrainFormatPreset, p.effects.grainFormatPreset);
+    fb.addF32(Rfb1Tag::AtmosphereClarity, p.effects.clarity / 100.0f);
+    fb.addF32(Rfb1Tag::AtmosphereDehaze, p.effects.dehaze / 100.0f);
+    fb.addF32(Rfb1Tag::AtmosphereTexture, p.effects.texture / 100.0f);
+    fb.addF32(Rfb1Tag::HalationAmount, p.effects.halationAmount);
+    fb.addF32(Rfb1Tag::HalationThreshold, p.effects.halationThreshold);
+    fb.addF32(Rfb1Tag::HalationRadius, p.effects.halationRadius);
+    fb.addF32(Rfb1Tag::HalationHue, p.effects.halationHue);
+    fb.addF32(Rfb1Tag::BloomAmount, p.effects.bloomAmount);
+    fb.addF32(Rfb1Tag::BloomThreshold, p.effects.bloomThreshold);
+    fb.addF32(Rfb1Tag::BloomRadius, p.effects.bloomRadius);
+
+    fb.addF32(Rfb1Tag::Sharpening, p.sharpening);
+    fb.addBool(Rfb1Tag::SharpenV2Luminance, p.sharpenV2.luminanceV2);
+    fb.addF32(Rfb1Tag::SharpenV2Radius, p.sharpenV2.radius);
+    fb.addF32(Rfb1Tag::SharpenV2Detail, p.sharpenV2.detail);
+    fb.addF32(Rfb1Tag::SharpenV2Masking, p.sharpenV2.masking);
+    fb.addI32(Rfb1Tag::RawNoiseReduction, p.rawNoiseReduction);
+    fb.addI32(Rfb1Tag::ChromaDenoise, p.chromaDenoise);
+    fb.addWavelet(p.waveletDenoise);
+
     return fb.build();
 }
 
@@ -336,6 +489,7 @@ std::vector<uint8_t> encodeIncrementalPatch(
         fb.addU32(Rfb1Tag::SchemaVersion, effectiveSchemaVersion(b));
     }
     if (a.processingVersion != b.processingVersion) fb.addU32(Rfb1Tag::ProcessingVersion, b.processingVersion);
+    appendCaptureSharpeningPatch(fb, a, b);
     if (a.x3fMode != b.x3fMode) fb.addU32(Rfb1Tag::X3fMode, b.x3fMode);
     if (a.rasterInput != b.rasterInput) fb.addBool(Rfb1Tag::RasterInput, b.rasterInput);
     if (a.exposureMode != b.exposureMode) fb.addU32(Rfb1Tag::ExposureMode, b.exposureMode);
@@ -367,6 +521,36 @@ std::vector<uint8_t> encodeIncrementalPatch(
     if (!floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin)) fb.addF32(Rfb1Tag::WbTempKelvin, b.wbTempKelvin);
     if (!floatBitsEqual(a.wbTint, b.wbTint)) fb.addF32(Rfb1Tag::WbTint, b.wbTint);
 
+    if (!floatBitsEqual(a.effects.vignetteAmount, b.effects.vignetteAmount)) fb.addF32(Rfb1Tag::VignetteAmount, b.effects.vignetteAmount);
+    if (!floatBitsEqual(a.effects.vignetteMidpoint, b.effects.vignetteMidpoint)) fb.addF32(Rfb1Tag::VignetteMidpoint, b.effects.vignetteMidpoint);
+    if (!floatBitsEqual(a.effects.vignetteRoundness, b.effects.vignetteRoundness)) fb.addF32(Rfb1Tag::VignetteRoundness, b.effects.vignetteRoundness);
+    if (!floatBitsEqual(a.effects.vignetteFeather, b.effects.vignetteFeather)) fb.addF32(Rfb1Tag::VignetteFeather, b.effects.vignetteFeather);
+    if (!floatBitsEqual(a.effects.vignetteHighlights, b.effects.vignetteHighlights)) fb.addF32(Rfb1Tag::VignetteHighlights, b.effects.vignetteHighlights);
+    if (!floatBitsEqual(a.effects.grainAmount, b.effects.grainAmount)) fb.addF32(Rfb1Tag::GrainAmount, b.effects.grainAmount);
+    if (!floatBitsEqual(a.effects.grainSize, b.effects.grainSize)) fb.addF32(Rfb1Tag::GrainSize, b.effects.grainSize);
+    if (!floatBitsEqual(a.effects.grainRoughness, b.effects.grainRoughness)) fb.addF32(Rfb1Tag::GrainRoughness, b.effects.grainRoughness);
+    if (a.effects.grainToneCurve != b.effects.grainToneCurve) fb.addU32(Rfb1Tag::GrainToneCurve, b.effects.grainToneCurve);
+    if (a.effects.grainFormatPreset != b.effects.grainFormatPreset) fb.addU32(Rfb1Tag::GrainFormatPreset, b.effects.grainFormatPreset);
+    if (!floatBitsEqual(a.effects.clarity, b.effects.clarity)) fb.addF32(Rfb1Tag::AtmosphereClarity, b.effects.clarity / 100.0f);
+    if (!floatBitsEqual(a.effects.dehaze, b.effects.dehaze)) fb.addF32(Rfb1Tag::AtmosphereDehaze, b.effects.dehaze / 100.0f);
+    if (!floatBitsEqual(a.effects.texture, b.effects.texture)) fb.addF32(Rfb1Tag::AtmosphereTexture, b.effects.texture / 100.0f);
+    if (!floatBitsEqual(a.effects.halationAmount, b.effects.halationAmount)) fb.addF32(Rfb1Tag::HalationAmount, b.effects.halationAmount);
+    if (!floatBitsEqual(a.effects.halationThreshold, b.effects.halationThreshold)) fb.addF32(Rfb1Tag::HalationThreshold, b.effects.halationThreshold);
+    if (!floatBitsEqual(a.effects.halationRadius, b.effects.halationRadius)) fb.addF32(Rfb1Tag::HalationRadius, b.effects.halationRadius);
+    if (!floatBitsEqual(a.effects.halationHue, b.effects.halationHue)) fb.addF32(Rfb1Tag::HalationHue, b.effects.halationHue);
+    if (!floatBitsEqual(a.effects.bloomAmount, b.effects.bloomAmount)) fb.addF32(Rfb1Tag::BloomAmount, b.effects.bloomAmount);
+    if (!floatBitsEqual(a.effects.bloomThreshold, b.effects.bloomThreshold)) fb.addF32(Rfb1Tag::BloomThreshold, b.effects.bloomThreshold);
+    if (!floatBitsEqual(a.effects.bloomRadius, b.effects.bloomRadius)) fb.addF32(Rfb1Tag::BloomRadius, b.effects.bloomRadius);
+
+    if (!floatBitsEqual(a.sharpening, b.sharpening)) fb.addF32(Rfb1Tag::Sharpening, b.sharpening);
+    if (a.sharpenV2.luminanceV2 != b.sharpenV2.luminanceV2) fb.addBool(Rfb1Tag::SharpenV2Luminance, b.sharpenV2.luminanceV2);
+    if (!floatBitsEqual(a.sharpenV2.radius, b.sharpenV2.radius)) fb.addF32(Rfb1Tag::SharpenV2Radius, b.sharpenV2.radius);
+    if (!floatBitsEqual(a.sharpenV2.detail, b.sharpenV2.detail)) fb.addF32(Rfb1Tag::SharpenV2Detail, b.sharpenV2.detail);
+    if (!floatBitsEqual(a.sharpenV2.masking, b.sharpenV2.masking)) fb.addF32(Rfb1Tag::SharpenV2Masking, b.sharpenV2.masking);
+    if (a.rawNoiseReduction != b.rawNoiseReduction) fb.addI32(Rfb1Tag::RawNoiseReduction, b.rawNoiseReduction);
+    if (a.chromaDenoise != b.chromaDenoise) fb.addI32(Rfb1Tag::ChromaDenoise, b.chromaDenoise);
+    if (a.waveletDenoise != b.waveletDenoise) fb.addWavelet(b.waveletDenoise);
+
     if (outRecordCount != nullptr) {
         *outRecordCount = fb.recordCount();
     }
@@ -383,6 +567,7 @@ sony2fuji_status SessionCommitTracker::commit(sony2fuji_session* session, const 
     const SdrDevelopParams normalized = normalizeParams(desired);
     const bool needsFullSnapshot =
         !hasCommitted_ ||
+        (usesCaptureSharpeningV2(committed_) && !usesCaptureSharpeningV2(normalized)) ||
         effectiveRawDetailOff(committed_) != effectiveRawDetailOff(normalized) ||
         committed_.exportColorSpace != normalized.exportColorSpace ||
         committed_.tiffCompression != normalized.tiffCompression;

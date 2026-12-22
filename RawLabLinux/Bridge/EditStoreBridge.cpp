@@ -20,6 +20,12 @@
 #include <sys/stat.h>
 
 namespace rawlab {
+
+namespace detail_store {
+void parseDetailEffectsFromSettings(const QJsonObject& settings, bool isCanonicalV2, SdrDevelopParams& outParams);
+void writeDetailEffectsToSettings(const SdrDevelopParams& params, bool isRaster, bool isX3f, QJsonObject& settings);
+}  // namespace detail_store
+
 namespace {
 
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
@@ -123,14 +129,18 @@ QByteArray sha256OfFile(const QString& path) {
 
 bool hasOrthogonalSettings(const QJsonObject& settings) {
     static const QSet<QString> kManagedKeys = {
-        QStringLiteral("processing"), QStringLiteral("rawDetail"), QStringLiteral("x3fMode"),
-        QStringLiteral("exposureMode"), QStringLiteral("exposure"), QStringLiteral("temperature"),
-        QStringLiteral("tint"), QStringLiteral("whiteBalanceMode"), QStringLiteral("strength"),
-        QStringLiteral("contrast"), QStringLiteral("highlights"), QStringLiteral("shadows"),
-        QStringLiteral("toneCurve"), QStringLiteral("saturation"), QStringLiteral("toneControls"),
-        QStringLiteral("opticalDiffusion"), QStringLiteral("filmEmulsion"),
+        QStringLiteral("processing"), QStringLiteral("rawDetail"), QStringLiteral("captureSharpening"),
+        QStringLiteral("x3fMode"), QStringLiteral("exposureMode"), QStringLiteral("exposure"),
+        QStringLiteral("temperature"), QStringLiteral("tint"), QStringLiteral("whiteBalanceMode"),
+        QStringLiteral("strength"), QStringLiteral("contrast"), QStringLiteral("highlights"),
+        QStringLiteral("shadows"), QStringLiteral("toneCurve"), QStringLiteral("saturation"),
+        QStringLiteral("toneControls"), QStringLiteral("opticalDiffusion"), QStringLiteral("filmEmulsion"),
         QStringLiteral("masterRecipeID"), QStringLiteral("masterRecipeSettingsVersion"),
-        QStringLiteral("supportsRawNoiseReduction"), QStringLiteral("settingsVersion")
+        QStringLiteral("supportsRawNoiseReduction"), QStringLiteral("settingsVersion"),
+        QStringLiteral("sharpening"), QStringLiteral("sharpenV2"), QStringLiteral("rawNoiseReduction"),
+        QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
+        QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"),
+        QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
         if (!kManagedKeys.contains(it.key())) {
@@ -285,6 +295,7 @@ void parseRecordIntoDarkroomState(
     if (settings.value(QStringLiteral("filmEmulsion")).isObject()) {
         outState.filmEmulsion = AnalogFilmState::fromJson(settings.value(QStringLiteral("filmEmulsion")).toObject());
     }
+    detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
 }
 
 QJsonObject buildMergedMacRecord(
@@ -293,22 +304,14 @@ QJsonObject buildMergedMacRecord(
     bool isRaster
 ) {
     QJsonObject settings = state.preservedSettings;
-    const bool fromCanonicalV2 = (settings.value(QStringLiteral("settingsVersion")).toInt(0) == 2);
-    if (fromCanonicalV2 && settings.value(QStringLiteral("sharpening")).isDouble()) {
-        // Legacy Mac V1 stores sharpening in 0..200 percentage scale; canonical V2 stores 0..2 wire scale.
-        settings.insert(QStringLiteral("sharpening"), settings.value(QStringLiteral("sharpening")).toDouble() * 100.0);
-    }
     QJsonObject proc;
     proc.insert(QStringLiteral("family"), QStringLiteral("rawlab"));
     proc.insert(QStringLiteral("quality"), QStringLiteral("standard"));
     proc.insert(QStringLiteral("version"), static_cast<int>(state.params.processingVersion));
     settings.insert(QStringLiteral("processing"), proc);
 
-    if (!state.params.rawDetail && !isRaster && state.params.processingVersion == 4u) {
-        settings.insert(QStringLiteral("rawDetail"), false);
-    } else {
-        settings.remove(QStringLiteral("rawDetail"));
-    }
+    const bool isX3f = state.params.x3fInput || identity.path.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    detail_store::writeDetailEffectsToSettings(state.params, isRaster, isX3f, settings);
     settings.insert(
         QStringLiteral("x3fMode"),
         state.params.x3fMode == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL) ? QStringLiteral("normal-v1") : QStringLiteral("legacy")
@@ -647,7 +650,8 @@ bool EditStoreBridge::savePhotoEdit(
     const DarkroomState& state,
     bool isRaster,
     QString* errorOut,
-    EditWriteStamp* outStamp
+    EditWriteStamp* outStamp,
+    const CaptureSharpeningSettings& baselineCs
 ) {
     if (outStamp != nullptr) {
         *outStamp = EditWriteStamp{};
@@ -668,9 +672,18 @@ bool EditStoreBridge::savePhotoEdit(
             break;
         }
     }
+    const bool isX3f = state.params.x3fInput || id.path.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f &&
+        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+            ? CaptureSharpeningSettings::resolveEffective(state.params.rawDetail, state.params.captureSharpening)
+            : CaptureSharpeningSettings::v4LegacyDefault();
+    const CaptureSharpeningSettings expectedBaseline = (!isRaster && !isX3f &&
+        state.params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4))
+            ? baselineCs.normalized()
+            : CaptureSharpeningSettings::v4LegacyDefault();
     const bool hasCustomProcessing =
         state.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
-        (!isRaster && !state.params.rawDetail) ||
+        (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
         (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
     const bool keepForOrthogonal =
@@ -678,7 +691,7 @@ bool EditStoreBridge::savePhotoEdit(
         !state.preservedState.isEmpty() ||
         hasUnpackedUnknownSlice ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = state.isNeutral() && !hasCustomProcessing && !keepForOrthogonal;
+    const bool shouldDelete = state.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {

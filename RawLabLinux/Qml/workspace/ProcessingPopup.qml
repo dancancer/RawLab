@@ -8,6 +8,7 @@ Popup {
     objectName: "processingPopup"
 
     required property var controller
+    signal jumpToDetailRequested()
     width: 280
     modal: true
     focus: true
@@ -93,24 +94,65 @@ Popup {
             }
         }
 
-        // RAW Detail (v4 + RAW only)
-        RowLayout {
+        // Capture Sharpening / RAW Detail (v4 + Capture-Sharpening-capable RAW only)
+        ColumnLayout {
             Layout.fillWidth: true
-            visible: !root.controller.isRasterPhoto && root.controller.processingVersion === 4
-            spacing: 8
+            visible: root.controller.supportsCaptureSharpening && root.controller.processingVersion === 4
+            spacing: 4
 
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
-                text: root.controller.trKey("RAW 细节")
-                color: "#eeeef2"
-                font.pixelSize: 12
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.controller.trKey("捕获锐化")
+                    color: "#eeeef2"
+                    font.pixelSize: 12
+                }
+
+                DarkSwitch {
+                    objectName: "rawDetailSwitch"
+                    checked: root.controller.captureSharpeningEnabled
+                    onToggled: root.controller.setCaptureSharpeningEnabled(checked)
+                }
             }
 
-            Switch {
-                objectName: "rawDetailSwitch"
-                checked: root.controller.rawDetail
-                focusPolicy: Qt.NoFocus
-                onToggled: root.controller.setRawDetail(checked)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.controller.captureSharpeningAutoCaption.length > 0
+                          ? root.controller.captureSharpeningAutoCaption
+                          : root.controller.trKey("在“细节”面板精细调整")
+                    color: "#b1b1bc"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+
+                Button {
+                    objectName: "popupJumpToDetailButton"
+                    implicitHeight: 22
+                    leftPadding: 8
+                    rightPadding: 8
+                    focusPolicy: Qt.NoFocus
+                    onClicked: root.jumpToDetailRequested()
+                    contentItem: Text {
+                        text: root.controller.trKey("前往细节")
+                        color: "#f2ce48"
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 4
+                        color: parent.hovered ? "#3a3c43" : "#212124"
+                        border.width: 1
+                        border.color: "#444449"
+                    }
+                }
             }
         }
 

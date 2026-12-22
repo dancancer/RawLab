@@ -26,6 +26,8 @@ class RawViewportItem : public QQuickItem {
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameMetadataChanged)
     Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameMetadataChanged)
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameMetadataChanged)
+    Q_PROPERTY(bool hasDetailRoi READ hasDetailRoi NOTIFY detailRoiChanged)
+    Q_PROPERTY(quint64 detailRoiParamEpoch READ detailRoiParamEpoch NOTIFY detailRoiChanged)
     Q_PROPERTY(quint64 displayedPhotoEpoch READ displayedPhotoEpoch NOTIFY frameMetadataChanged)
     Q_PROPERTY(quint64 displayedParamEpoch READ displayedParamEpoch NOTIFY frameMetadataChanged)
 
@@ -34,7 +36,10 @@ public:
     ~RawViewportItem() override;
 
     bool submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride = false);
+    bool submitDetailRoi(std::shared_ptr<const DetailRoiFrame> roi);
+    void clearDetailRoi();
     void clearFrame(uint64_t newPhotoEpoch);
+    QRectF visibleNormalizedRect(double overscanRatio = 0.20) const noexcept;
 
     double zoomScale() const noexcept { return zoomScale_; }
     void setZoomScale(double scale);
@@ -54,18 +59,26 @@ public:
 
     int imageWidth() const noexcept { return imageWidth_; }
     int imageHeight() const noexcept { return imageHeight_; }
+    int logicalWidth() const noexcept { return logicalWidth_; }
+    int logicalHeight() const noexcept { return logicalHeight_; }
     bool hasFrame() const noexcept { return hasFrame_; }
+    bool hasDetailRoi() const noexcept { return hasDetailRoi_; }
+    quint64 detailRoiParamEpoch() const noexcept { return detailRoiParamEpoch_; }
     quint64 displayedPhotoEpoch() const noexcept { return displayedPhotoEpoch_; }
     quint64 displayedParamEpoch() const noexcept { return displayedParamEpoch_; }
 
     uint64_t highestSubmittedPhotoEpoch() const noexcept;
     uint64_t highestSubmittedParamEpoch() const noexcept;
+    std::shared_ptr<const RenderedFrame> submittedFrame() const noexcept;
+    std::shared_ptr<const DetailRoiFrame> submittedDetailRoi() const noexcept;
 
 signals:
     void viewportTransformChanged();
     void effectiveFitScaleChanged();
     void frameMetadataChanged();
+    void detailRoiChanged();
     void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
+    void detailRoiUploaded(quint64 photoEpoch, quint64 paramEpoch);
 
 protected:
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
@@ -74,12 +87,17 @@ protected:
 private:
     double computeFitScale(int imgW, int imgH) const noexcept;
     QRectF computeTargetRect(int imgW, int imgH) const noexcept;
-    void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH);
+    void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH, int logW, int logH);
+    void notifyRoiUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch);
 
     mutable std::mutex frameMutex_;
     std::shared_ptr<const RenderedFrame> pendingFrame_;
     std::shared_ptr<const RenderedFrame> displayedFrame_;
+    std::shared_ptr<const DetailRoiFrame> pendingRoi_;
+    std::shared_ptr<const DetailRoiFrame> displayedRoi_;
     bool frameDirty_ = false;
+    bool roiDirty_ = false;
+    bool roiClearPending_ = false;
     bool clearPending_ = false;
     uint64_t minAcceptedPhotoEpoch_ = 0u;
     uint64_t highestPhotoEpoch_ = 0u;
@@ -93,7 +111,11 @@ private:
 
     int imageWidth_ = 0;
     int imageHeight_ = 0;
+    int logicalWidth_ = 0;
+    int logicalHeight_ = 0;
     bool hasFrame_ = false;
+    bool hasDetailRoi_ = false;
+    quint64 detailRoiParamEpoch_ = 0u;
     quint64 displayedPhotoEpoch_ = 0u;
     quint64 displayedParamEpoch_ = 0u;
 };

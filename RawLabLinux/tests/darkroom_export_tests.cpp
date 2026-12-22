@@ -704,6 +704,22 @@ private slots:
         controller.openFile(photoA);  // Reloads from edits.db since diskSha == lastWrittenJsonSha256_
         controller.setExposureEv(0.65, false);
         QVERIFY(controller.flushPendingSave());
+
+        // Before reset: managed sharpening reloaded from edits.db must stay at 65.0 (NOT decayed 100x to 0.65!).
+        {
+            QFile mid(jsonPath);
+            QVERIFY(mid.open(QIODevice::ReadOnly));
+            const QJsonObject midRec = QJsonDocument::fromJson(mid.readAll()).object()
+                .value(QStringLiteral("records")).toObject().value(keyA).toObject();
+            const double sharpBeforeReset = midRec.value(QStringLiteral("state")).toObject()
+                .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+            QVERIFY2(
+                std::abs(sharpBeforeReset - 65.0) < 1e-3,
+                qPrintable(QStringLiteral("sharpening decayed before reset to %1").arg(sharpBeforeReset))
+            );
+        }
+
+        // After resetAdjustments: unknown fields remain preserved while managed sharpening resets to 0.
         controller.resetAdjustments();
         QVERIFY(controller.worker().waitForIdle(5000));
 
@@ -715,8 +731,7 @@ private slots:
         const QJsonObject afterState = afterRec.value(QStringLiteral("state")).toObject();
         QCOMPARE(afterState.value(QStringLiteral("futureStateKey")).toString(), QStringLiteral("keep-state"));
         const double sharpAfter = afterState.value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
-        // Legacy Mac V1 sharpening must stay at 65.0 (NOT decayed 100x to 0.65 or 0.0065!).
-        QVERIFY2(std::abs(sharpAfter - 65.0) < 1e-3, qPrintable(QStringLiteral("sharpening decayed to %1").arg(sharpAfter)));
+        QVERIFY2(std::abs(sharpAfter - 0.0) < 1e-3, qPrintable(QStringLiteral("expected reset sharpening 0, got %1").arg(sharpAfter)));
     }
 
     void malformedEditsJsonRefusesOverwriteAndCustomProcessingPersists() {

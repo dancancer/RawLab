@@ -1,3 +1,4 @@
+#include "DesktopChromeStrings.h"
 #include "DevelopController.h"
 #include "Generated/Strings.g.h"
 #include "../Workspace/ThumbnailCache.h"
@@ -25,54 +26,6 @@ QString DevelopController::trKey(const QString& key) const {
     const auto locale = rawlab::generated::localeFromCode(localeName.toStdString());
     const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
     if (locale != rawlab::generated::Locale::ZhHans && translated == utf8Key) {
-        struct ChromeEntry {
-            std::string_view zh;
-            std::array<std::string_view, 6> text;
-        };
-        static constexpr std::array<ChromeEntry, 42> kDesktopChromeFallback = {{
-            {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
-            {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
-            {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
-            {"帮助", {"帮助", "Help", "Hilfe", "Aide", "ヘルプ", "Ayuda"}},
-            {"退出", {"退出", "Quit", "Beenden", "Quitter", "終了", "Salir"}},
-            {"就绪", {"就绪", "Ready", "Bereit", "Prêt", "準備完了", "Listo"}},
-            {"色调曲线", {"色调曲线", "Tone Curve", "Tonwertkurve", "Courbe des tonalités", "トーンカーブ", "Curva tonal"}},
-            {"白色色阶", {"白色色阶", "Whites", "Weiß", "Blancs", "白レベル", "Blancos"}},
-            {"黑色色阶", {"黑色色阶", "Blacks", "Schwarz", "Noirs", "黒レベル", "Negros"}},
-            {"自然饱和度", {"自然饱和度", "Vibrance", "Dynamik", "Vibrance", "自然な彩度", "Intensidad"}},
-            {"内置外观", {"内置外观", "Bundled Looks", "Integrierte Looks", "Rendus intégrés", "内蔵ルック", "Aspectos integrados"}},
-            {"拍摄时", {"拍摄时", "As Shot", "Wie Aufnahme", "Tel quel", "撮影時", "Como se tomó"}},
-            {"照片处理", {"照片处理", "Processing", "Verarbeitung", "Traitement", "現像処理", "Procesamiento"}},
-            {"处理版本", {"处理版本", "Process Version", "Prozessversion", "Version de traitement", "処理バージョン", "Versión de proceso"}},
-            {"曝光基准", {"曝光基准", "Exposure Mode", "Belichtungsmodus", "Mode d'exposition", "露出基準", "Modo de exposición"}},
-            {"RAW 细节", {"RAW 细节", "RAW Detail", "RAW-Detail", "Détail RAW", "RAW ディテール", "Detalle RAW"}},
-            {"X3F 模式", {"X3F 模式", "X3F Mode", "X3F-Modus", "Mode X3F", "X3F モード", "Modo X3F"}},
-            {"传统", {"传统", "Legacy", "Klassisch", "Hérité", "従来", "Heredado"}},
-            {"导出照片", {"导出照片", "Export Photo", "Foto exportieren", "Exporter la photo", "写真を書き出す", "Exportar foto"}},
-            {"格式", {"格式", "Format", "Format", "Format", "形式", "Formato"}},
-            {"照片质量", {"照片质量", "Quality", "Qualität", "Qualité", "画質", "Calidad"}},
-            {"预计大小", {"预计大小", "Estimated Size", "Geschätzte Größe", "Taille estimée", "推定サイズ", "Tamaño estimado"}},
-            {"尺寸", {"尺寸", "Dimensions", "Abmessungen", "Dimensions", "サイズ", "Dimensiones"}},
-            {"限制长边", {"限制长边", "Limit Long Edge", "Lange Kante begrenzen", "Limiter le bord long", "長辺を制限", "Limitar lado largo"}},
-            {"位置与隐私", {"位置与隐私", "Metadata Privacy", "Metadaten-Datenschutz", "Confidentialité", "メタデータ保護", "Privacidad de metadatos"}},
-            {"包含拍摄地点", {"包含拍摄地点", "Include Location (GPS)", "Standort (GPS) einschließen", "Inclure la position (GPS)", "位置情報 (GPS) を含める", "Incluir ubicación (GPS)"}},
-            {"包含序列号", {"包含序列号", "Include Serial Numbers", "Seriennummern einschließen", "Inclure les numéros de série", "シリアル番号を含める", "Incluir números de serie"}},
-            {"输出路径", {"输出路径", "Destination", "Zielpfad", "Destination", "出力先", "Destino"}},
-            {"浏览", {"浏览", "Browse", "Durchsuchen", "Parcourir", "参照", "Examinar"}},
-            {"关闭", {"关闭", "Close", "Schließen", "Fermer", "閉じる", "Cerrar"}},
-            {"内置 LUT 资源未就绪", {"内置 LUT 资源未就绪", "Bundled LUT assets unavailable", "LUT-Dateien nicht verfügbar", "Fichiers LUT indisponibles", "内蔵 LUT が未配置です", "Archivos LUT no disponibles"}},
-            {"相纸印相", {"相纸印相", "Optical Print", "Papierabzug", "Tirage papier", "光学プリント", "Copia en papel"}},
-            {"底片扫描", {"底片扫描", "Negative Scan", "Negativscan", "Scan négatif", "ネガスキャン", "Escaneo de negativo"}},
-            {"光晕", {"光晕", "Halation", "Lichthof", "Halo", "ハレーション", "Halación"}},
-            {"胶片颗粒", {"胶片颗粒", "Film Grain", "Filmkorn", "Grain argentique", "フィルム粒子", "Grano de película"}},
-            {"自动白平衡", {"自动白平衡", "Auto WB", "Auto-WB", "Balance auto", "オート WB", "Balance automático"}},
-            {"导出完成", {"导出完成", "Exported", "Exportiert", "Exporté", "書き出し完了", "Exportado"}},
-            {"移除目录", {"移除目录", "Remove Folder", "Ordner entfernen", "Retirer le dossier", "フォルダを削除", "Quitar carpeta"}},
-            {"检测到外部编辑更新", {"检测到外部编辑更新", "External edit update detected", "Externe Bearbeitung erkannt", "Modification externe détectée", "外部での編集更新を検出しました", "Actualización de edición externa detectada"}},
-            {"加载外部修改", {"加载外部修改", "Load External Edit", "Externe Änderung laden", "Charger la modification", "外部変更を読み込む", "Cargar cambio externo"}},
-            {"保留当前草稿", {"保留当前草稿", "Keep Local Draft", "Entwurf behalten", "Conserver le brouillon", "ローカル下書きを保持", "Conservar borrador"}},
-            {"已同步外部编辑", {"已同步外部编辑", "Synced external edit", "Externe Bearbeitung synchronisiert", "Modification externe synchronisée", "外部編集を同期しました", "Edición externa sincronizada"}},
-        }};
         const size_t idx = static_cast<size_t>(locale);
         for (const auto& entry : kDesktopChromeFallback) {
             if (entry.zh == utf8Key && idx < entry.text.size()) {
@@ -87,6 +40,7 @@ QString DevelopController::trKey(const QString& key) const {
 void DevelopController::setDataDir(const QString& dirPath) {
     (void)editStore_.drainPendingSaves(5000);
     editStore_.setDataDir(dirPath);
+    reloadCaptureSharpeningDefaults();
     workspaceModel_.setDataDir(editStore_.dataDir());
     workspaceModel_.loadWorkspace();
     syncFolderViewFieldsFromWorkspace();
@@ -144,7 +98,8 @@ void DevelopController::enqueueAsyncSaveCurrent() {
                     Qt::QueuedConnection
                 );
             }
-        }
+        },
+        openBaselineCaptureSharpening_
     );
 }
 
@@ -206,7 +161,9 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     const DarkroomState stateSnapshot = state_;
     QString err;
     EditWriteStamp writeStamp{};
-    const bool ok = editStore_.savePhotoEdit(currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp);
+    const bool ok = editStore_.savePhotoEdit(
+        currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp, openBaselineCaptureSharpening_
+    );
     dirtySave_ = !ok;
     if (ok && writeStamp.valid && storeWatcher_) {
         storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
@@ -400,6 +357,11 @@ void DevelopController::toggleFitActual() {
     panX_ = 0.0;
     panY_ = 0.0;
     syncViewportTransform();
+    if (fitMode_) {
+        clearDetailRoiOverlay();
+    } else {
+        scheduleDetailRoiDebounced();
+    }
     emit viewChanged();
 }
 
@@ -409,6 +371,7 @@ void DevelopController::setActualSize() {
     panX_ = 0.0;
     panY_ = 0.0;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -417,6 +380,7 @@ void DevelopController::setZoomScale(double scale) {
     fitMode_ = false;
     zoomScale_ = clamped;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -445,6 +409,7 @@ void DevelopController::zoomAt(
     fitMode_ = false;
     zoomScale_ = newScale;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -455,6 +420,7 @@ void DevelopController::panBy(double dx, double dy) {
     panX_ += std::isfinite(dx) ? dx : 0.0;
     panY_ += std::isfinite(dy) ? dy : 0.0;
     syncViewportTransform();
+    scheduleDetailRoiDebounced();
     emit viewChanged();
 }
 
@@ -466,6 +432,7 @@ void DevelopController::setComparingBefore(bool comparing) {
         return;
     }
     comparingBefore_ = comparing;
+    clearDetailRoiOverlay();
     emit comparingBeforeChanged();
 
     if (comparingBefore_) {
@@ -476,10 +443,20 @@ void DevelopController::setComparingBefore(bool comparing) {
         } else {
             scheduleNeutralCompareRender();
         }
+    } else if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
+               maskPreviewFrame_ && maskPreviewFrame_->photoEpoch == photoEpoch_) {
+        if (viewport_) viewport_->submitFrame(maskPreviewFrame_, true);
+        if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+            syncHistogramFromFrame(latestEditedFrame_);
+        }
+        emit frameInfoChanged();
     } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
         if (viewport_) viewport_->submitFrame(latestEditedFrame_, true);
         syncHistogramFromFrame(latestEditedFrame_);
         emit frameInfoChanged();
+        if (!fitMode_) {
+            scheduleDetailRoiDebounced();
+        }
     }
 }
 
@@ -516,10 +493,12 @@ void DevelopController::attachViewport(RawViewportItem* viewport) {
     }
 }
 
-void DevelopController::scheduleRender(bool interactive) {
+void DevelopController::scheduleRender(bool interactive, bool allowProgressiveStage1) {
     if (!hasPhoto_ || !worker_) {
         return;
     }
+    prefetchTimer_.stop();
+    clearDetailRoiOverlay();
     ++paramEpoch_;
     setBusy(true);
     setErrorMessage({});
@@ -531,11 +510,13 @@ void DevelopController::scheduleRender(bool interactive) {
     job.paramEpoch = paramEpoch_;
     job.photoPath = currentPath_.toStdString();
     job.params = state_.params;
+    job.params.x3fInput = isX3fPhoto_;
     if (state_.requiresJsonCommit()) {
         job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = effectiveInteractive;
+    job.allowProgressiveStage1 = allowProgressiveStage1 && !effectiveInteractive;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     worker_->enqueueRender(std::move(job));
 
@@ -551,6 +532,7 @@ void DevelopController::scheduleNeutralCompareRender() {
         return;
     }
     settleTimer_.stop();
+    clearDetailRoiOverlay();
     ++paramEpoch_;
     neutralRequestEpoch_ = paramEpoch_;
     setBusy(true);
@@ -564,7 +546,11 @@ void DevelopController::scheduleNeutralCompareRender() {
     job.params.processingVersion = state_.params.processingVersion;
     job.params.x3fMode = state_.params.x3fMode;
     job.params.exposureMode = state_.params.exposureMode;
-    job.params.rawDetail = state_.params.rawDetail;
+    job.params.x3fInput = isX3fPhoto_;
+    if (!isRasterPhoto_ && !isX3fPhoto_ && job.params.processingVersion == 4u) {
+        job.params.captureSharpening = openBaselineCaptureSharpening_;
+        job.params.rawDetail = openBaselineCaptureSharpening_.enabled;
+    }
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = false;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
@@ -575,6 +561,25 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     if (!frame || frame->photoEpoch != photoEpoch_) {
         return;
     }
+    if (frame->isMaskPreview) {
+        if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
+            frame->paramEpoch == paramEpoch_) {
+            maskPreviewFrame_ = frame;
+            if (!comparingBefore_ && viewport_) {
+                viewport_->clearDetailRoi();
+                viewport_->submitFrame(frame, true);
+            }
+            emit frameReady(frame->photoEpoch, frame->paramEpoch, false);
+        }
+        return;
+    }
+    if (frame->isProgressiveStage1) {
+        if (!comparingBefore_ && viewport_) {
+            viewport_->submitFrame(frame, false);
+        }
+        emit progressiveStage1Ready(frame->photoEpoch, frame->paramEpoch);
+        return;
+    }
     if (frame->paramEpoch < frameEpoch_) {
         return;
     }
@@ -582,6 +587,11 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     const bool photoKindChanged = (isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f);
     isRasterPhoto_ = frame->isRaster;
     isX3fPhoto_ = frame->isX3f;
+    rawCapabilities_ = frame->rawCapabilities;
+    hasRawCapabilities_ = frame->hasRawCapabilities;
+    if (!frame->isProgressiveStage1 && frame->captureSharpeningReport.valid) {
+        captureSharpeningReport_ = frame->captureSharpeningReport;
+    }
     if (frame->hasAsShotWb && !hasAsShotWb_) {
         hasAsShotWb_ = true;
         asShotTempKelvin_ = frame->asShotTempKelvin;
@@ -599,11 +609,13 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         neutralRequestEpoch_ = 0u;
     } else {
         latestEditedFrame_ = frame;
-        if (!frame->interactive && state_.isNeutral() && frame->paramEpoch == paramEpoch_) {
+        if (!frame->interactive && state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
             neutralFrame_ = frame;
         }
     }
 
+    const uint32_t prevNativeW = nativeWidth_;
+    const uint32_t prevNativeH = nativeHeight_;
     imageWidth_ = frame->image.width();
     imageHeight_ = frame->image.height();
     if (frame->nativeWidth > 0u && frame->nativeHeight > 0u) {
@@ -613,24 +625,44 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     backendName_ = backendToString(frame->backend);
     frameEpoch_ = frame->paramEpoch;
     setErrorMessage({});
-    if (!frame->interactive && frame->paramEpoch == paramEpoch_) {
+    const bool justSettled = !frame->interactive && frame->paramEpoch == paramEpoch_;
+    if (justSettled) {
         settledEpoch_ = frame->paramEpoch;
         setBusy(false);
     }
 
+    const bool showingMask = (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
+                             !comparingBefore_ && maskPreviewFrame_ &&
+                             maskPreviewFrame_->photoEpoch == photoEpoch_ &&
+                             maskPreviewFrame_->paramEpoch == paramEpoch_;
     const auto& activeFrame = (comparingBefore_ && neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_)
         ? neutralFrame_
-        : (!isNeutralFetch ? frame : latestEditedFrame_);
+        : (showingMask ? maskPreviewFrame_ : (!isNeutralFetch ? frame : latestEditedFrame_));
     if (viewport_ && activeFrame) {
-        viewport_->submitFrame(activeFrame, comparingBefore_);
+        viewport_->submitFrame(activeFrame, comparingBefore_ || showingMask);
     }
-    syncHistogramFromFrame(activeFrame);
+    const auto& histFrame = (comparingBefore_ && neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_)
+        ? neutralFrame_
+        : latestEditedFrame_;
+    syncHistogramFromFrame(histFrame);
 
     if (photoKindChanged) {
         emit photoStateChanged();
     }
+    if (prevNativeW != nativeWidth_ || prevNativeH != nativeHeight_) {
+        emit viewChanged();
+    }
     emit frameInfoChanged();
     emit frameReady(frame->photoEpoch, frame->paramEpoch, frame->interactive);
+
+    if (justSettled && !isNeutralFetch) {
+        if (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) {
+            scheduleActiveMaskPreview();
+        } else if (!fitMode_ && !comparingBefore_) {
+            scheduleDetailRoiDebounced();
+        }
+        scheduleAdjacentPrefetch();
+    }
 }
 
 void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
