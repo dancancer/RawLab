@@ -18,12 +18,6 @@ Item {
 
     signal valueEdited(real newValue, bool interactive)
 
-    onValueChanged: {
-        if (!slider.pressed && Math.abs(slider.value - value) > 1e-6) {
-            slider.value = value
-        }
-    }
-
     readonly property bool modified: Math.abs(value - defaultValue) > 0.005
     readonly property real originRatio: (to > from)
         ? Math.max(0.0, Math.min(1.0, (defaultValue - from) / (to - from)))
@@ -124,18 +118,31 @@ Item {
 
         Slider {
             id: slider
+            property bool movedDuringDrag: false
             Layout.fillWidth: true
             implicitHeight: 16
             from: root.from
             to: root.to
             stepSize: root.stepSize
-            value: root.value
             enabled: root.enabled && root.interactiveEnabled
             focusPolicy: Qt.NoFocus
 
-            onMoved: root.valueEdited(slider.value, true)
+            Binding {
+                target: slider
+                property: "value"
+                value: root.value
+                when: !slider.pressed
+            }
+
+            onMoved: {
+                movedDuringDrag = true
+                root.valueEdited(slider.value, true)
+            }
             onPressedChanged: {
-                if (!pressed) {
+                if (pressed) {
+                    movedDuringDrag = false
+                } else if (movedDuringDrag) {
+                    movedDuringDrag = false
                     root.valueEdited(slider.value, false)
                 }
             }

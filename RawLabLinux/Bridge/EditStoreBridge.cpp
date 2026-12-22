@@ -174,11 +174,38 @@ void parseRecordIntoDarkroomState(
 
     const QJsonObject settings = stateObj.value(QStringLiteral("settings")).toObject();
     outState.preservedSettings = settings;
-    if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
-        const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
-        for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
-            if (!outState.preservedSettings.contains(it.key())) {
-                outState.preservedSettings.insert(it.key(), it.value());
+    if (!outState.preservedUnknownSlices.isEmpty()) {
+        if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
+            const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
+            for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
+                if (!outState.preservedSettings.contains(it.key())) {
+                    outState.preservedSettings.insert(it.key(), it.value());
+                }
+            }
+            outState.preservedUnknownSlices.remove(QStringLiteral("settings"));
+        }
+        if (outState.preservedUnknownSlices.value(QStringLiteral("record")).isObject()) {
+            const QJsonObject unkState = outState.preservedUnknownSlices.value(QStringLiteral("record")).toObject();
+            for (auto it = unkState.constBegin(); it != unkState.constEnd(); ++it) {
+                if (!kStateKnown.contains(it.key()) && !outState.preservedState.contains(it.key())) {
+                    outState.preservedState.insert(it.key(), it.value());
+                }
+            }
+            outState.preservedUnknownSlices.remove(QStringLiteral("record"));
+        }
+        const QStringList keys = outState.preservedUnknownSlices.keys();
+        for (const QString& key : keys) {
+            QString unwrapped;
+            if (key.startsWith(QStringLiteral("record_"))) {
+                unwrapped = key.mid(7);
+            } else if (key.startsWith(QStringLiteral("wrapper_"))) {
+                unwrapped = key.mid(8);
+            }
+            if (!unwrapped.isEmpty() && !kWrapperKnown.contains(unwrapped)) {
+                if (!outState.preservedWrapper.contains(unwrapped)) {
+                    outState.preservedWrapper.insert(unwrapped, outState.preservedUnknownSlices.value(key));
+                }
+                outState.preservedUnknownSlices.remove(key);
             }
         }
     }
@@ -265,6 +292,11 @@ QJsonObject buildMergedMacRecord(
     bool isRaster
 ) {
     QJsonObject settings = state.preservedSettings;
+    const bool fromCanonicalV2 = (settings.value(QStringLiteral("settingsVersion")).toInt(0) == 2);
+    if (fromCanonicalV2 && settings.value(QStringLiteral("sharpening")).isDouble()) {
+        // Legacy Mac V1 stores sharpening in 0..200 percentage scale; canonical V2 stores 0..2 wire scale.
+        settings.insert(QStringLiteral("sharpening"), settings.value(QStringLiteral("sharpening")).toDouble() * 100.0);
+    }
     QJsonObject proc;
     proc.insert(QStringLiteral("family"), QStringLiteral("rawlab"));
     proc.insert(QStringLiteral("quality"), QStringLiteral("standard"));
@@ -368,7 +400,8 @@ QString EditStoreBridge::defaultXdgDataDir() {
 }
 
 void EditStoreBridge::setDataDir(const QString& dirPath) {
-    const QString cleaned = dirPath.trimmed().isEmpty() ? defaultXdgDataDir() : QDir::cleanPath(dirPath.trimmed());
+    const QString trimmed = dirPath.trimmed();
+    const QString cleaned = trimmed.isEmpty() ? defaultXdgDataDir() : QDir(trimmed).absolutePath();
     if (cleaned != dataDir_) {
         dataDir_ = cleaned;
         migratedOnce_ = false;
@@ -439,7 +472,6 @@ bool EditStoreBridge::mergeRecordIntoDiskJson(
     QString* errorOut
 ) {
     const QString jsonPath = editsJsonPath();
-    const bool existed = QFileInfo::exists(jsonPath);
     QDir().mkpath(QFileInfo(jsonPath).absolutePath());
 
     QLockFile lock(clientJsonLockPath());
@@ -449,15 +481,30 @@ bool EditStoreBridge::mergeRecordIntoDiskJson(
         return false;
     }
 
+    const QFileInfo jsonInfo(jsonPath);
+    if (jsonInfo.isSymLink()) {
+        if (errorOut) *errorOut = QStringLiteral("Refusing to write edits.json through symlink");
+        return false;
+    }
+    const bool existed = jsonInfo.exists();
+
     QJsonObject root;
     if (existed) {
         QFile f(jsonPath);
-        if (f.open(QIODevice::ReadOnly)) {
-            QJsonParseError err{};
-            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-            if (err.error == QJsonParseError::NoError && doc.isObject()) {
-                root = doc.object();
-            }
+        if (!f.open(QIODevice::ReadOnly)) {
+            if (errorOut) *errorOut = QStringLiteral("Failed to open existing edits.json for read-modify-merge");
+            return false;
+        }
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (errorOut) *errorOut = QStringLiteral("Refusing to overwrite malformed edits.json");
+            return false;
+        }
+        root = doc.object();
+        if (root.contains(QStringLiteral("records")) && !root.value(QStringLiteral("records")).isObject()) {
+            if (errorOut) *errorOut = QStringLiteral("Refusing to overwrite edits.json with non-object records");
+            return false;
         }
     }
     if (!root.contains(QStringLiteral("version"))) {
@@ -467,7 +514,9 @@ bool EditStoreBridge::mergeRecordIntoDiskJson(
     if (!existed && updatedRecordOrNull == nullptr) {
         return true;
     }
-    if (records.size() > kJsonMirrorMaxRecords && !existed) {
+    if (updatedRecordOrNull != nullptr &&
+        records.size() >= kJsonMirrorMaxRecords &&
+        !records.contains(canonicalPath)) {
         return true;
     }
 
@@ -583,11 +632,24 @@ bool EditStoreBridge::savePhotoEdit(
         return false;
     }
 
+    bool hasUnpackedUnknownSlice = false;
+    for (auto it = state.preservedUnknownSlices.constBegin(); it != state.preservedUnknownSlices.constEnd(); ++it) {
+        if (it.key() != QStringLiteral("raw_bridge_slice")) {
+            hasUnpackedUnknownSlice = true;
+            break;
+        }
+    }
+    const bool hasCustomProcessing =
+        state.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
+        (!isRaster && !state.params.rawDetail) ||
+        (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
+        (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
     const bool keepForOrthogonal =
         !state.preservedWrapper.isEmpty() ||
         !state.preservedState.isEmpty() ||
+        hasUnpackedUnknownSlice ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = state.isNeutral() && !keepForOrthogonal;
+    const bool shouldDelete = state.isNeutral() && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {

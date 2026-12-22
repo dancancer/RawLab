@@ -70,7 +70,7 @@ ColumnLayout {
     ParameterRow {
         objectName: "temperatureSliderRow"
         Layout.fillWidth: true
-        enabled: root.controller.hasPhoto
+        enabled: root.controller.hasPhoto && !(root.controller.isRasterPhoto && root.controller.lookKind === "recipe")
         iconKind: "Temperature"
         label: root.controller.trKey("色温")
         value: root.controller.wbTempKelvin
@@ -88,7 +88,7 @@ ColumnLayout {
     ParameterRow {
         objectName: "tintSliderRow"
         Layout.fillWidth: true
-        enabled: root.controller.hasPhoto
+        enabled: root.controller.hasPhoto && !(root.controller.isRasterPhoto && root.controller.lookKind === "recipe")
         iconKind: "Tint"
         label: root.controller.trKey("色调")
         value: root.controller.wbTint

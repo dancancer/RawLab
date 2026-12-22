@@ -663,6 +663,146 @@ private slots:
         QVERIFY(tifLzwFile.open(QIODevice::ReadOnly));
         QVERIFY(hasTiff16BitsPerSample(tifLzwFile.readAll()));
     }
+
+    void sameSessionReloadPreservesUnknownFieldsAndSharpening() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = QDir(tempDir.path()).filePath(QStringLiteral("xdg-same-session"));
+        const QString editsDir = QDir(dataDir).filePath(QStringLiteral("Edits"));
+        QVERIFY(QDir().mkpath(editsDir));
+
+        const QString srcDng = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        const QString photoA = QDir(tempDir.path()).filePath(QStringLiteral("photoA.dng"));
+        const QString photoB = QDir(tempDir.path()).filePath(QStringLiteral("photoB.dng"));
+        QVERIFY(QFile::copy(srcDng, photoA));
+        QVERIFY(QFile::copy(srcDng, photoB));
+
+        const QJsonObject idA = buildPosixIdentity(photoA);
+        const QString keyA = idA.value(QStringLiteral("path")).toString();
+        QJsonObject settingsA;
+        settingsA.insert(QStringLiteral("settingsVersion"), 2);
+        settingsA.insert(QStringLiteral("exposure"), 0.25);
+        settingsA.insert(QStringLiteral("sharpening"), 0.65);  // Canonical V2 wire scale [0..2]
+        QJsonObject stateA{{QStringLiteral("filmID"), QString()}, {QStringLiteral("futureStateKey"), QStringLiteral("keep-state")}, {QStringLiteral("settings"), settingsA}};
+        QJsonObject recA{{QStringLiteral("identity"), idA}, {QStringLiteral("state"), stateA}, {QStringLiteral("wrapperExtra"), QStringLiteral("keep-wrap")}};
+        QJsonObject root{{QStringLiteral("version"), 1}, {QStringLiteral("records"), QJsonObject{{keyA, recA}}}};
+        const QString jsonPath = QDir(editsDir).filePath(QStringLiteral("edits.json"));
+        {
+            QFile f(jsonPath);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        }
+
+        // Open A -> edit -> flush -> switch to B -> switch back to A (same session, loads from edits.db!) -> edit -> reset.
+        rawlab::DevelopController controller;
+        controller.setDataDir(dataDir);
+        controller.setPreviewLongEdge(128);
+        controller.openFile(photoA);
+        controller.setExposureEv(0.45, false);
+        QVERIFY(controller.flushPendingSave());
+        controller.openFile(photoB);
+        controller.openFile(photoA);  // Reloads from edits.db since diskSha == lastWrittenJsonSha256_
+        controller.setExposureEv(0.65, false);
+        QVERIFY(controller.flushPendingSave());
+        controller.resetAdjustments();
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        QFile after(jsonPath);
+        QVERIFY(after.open(QIODevice::ReadOnly));
+        const QJsonObject afterRec = QJsonDocument::fromJson(after.readAll()).object()
+            .value(QStringLiteral("records")).toObject().value(keyA).toObject();
+        QCOMPARE(afterRec.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrap"));
+        const QJsonObject afterState = afterRec.value(QStringLiteral("state")).toObject();
+        QCOMPARE(afterState.value(QStringLiteral("futureStateKey")).toString(), QStringLiteral("keep-state"));
+        const double sharpAfter = afterState.value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+        // Legacy Mac V1 sharpening must stay at 65.0 (NOT decayed 100x to 0.65 or 0.0065!).
+        QVERIFY2(std::abs(sharpAfter - 65.0) < 1e-3, qPrintable(QStringLiteral("sharpening decayed to %1").arg(sharpAfter)));
+    }
+
+    void malformedEditsJsonRefusesOverwriteAndCustomProcessingPersists() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = QDir(tempDir.path()).filePath(QStringLiteral("xdg-malformed"));
+        const QString editsDir = QDir(dataDir).filePath(QStringLiteral("Edits"));
+        QVERIFY(QDir().mkpath(editsDir));
+
+        const QString photo = QDir(tempDir.path()).filePath(QStringLiteral("proc.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+
+        // 1. Non-default processing settings on a neutral photo must persist and survive resetAdjustments().
+        {
+            rawlab::DevelopController c1;
+            c1.setDataDir(dataDir);
+            c1.setPreviewLongEdge(128);
+            c1.openFile(photo);
+            c1.setProcessingVersion(3);
+            c1.setExposureMode(0);  // scene
+            QVERIFY(c1.flushPendingSave());
+            c1.resetAdjustments();
+            QVERIFY(c1.worker().waitForIdle(5000));
+        }
+        {
+            rawlab::DevelopController c2;
+            c2.setDataDir(dataDir);
+            c2.setPreviewLongEdge(128);
+            c2.openFile(photo);
+            QCOMPARE(c2.processingVersion(), 3);
+            QCOMPARE(c2.exposureMode(), 0);
+            QVERIFY(c2.worker().waitForIdle(5000));
+        }
+
+        // 2. Malformed edits.json must refuse overwrite instead of silently clobbering disk data.
+        const QString jsonPath = QDir(editsDir).filePath(QStringLiteral("edits.json"));
+        const QByteArray corrupted = "{ \"version\": 1, \"records\": BROKEN_JSON";
+        {
+            QFile f(jsonPath);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(corrupted);
+        }
+        rawlab::DevelopController c3;
+        c3.setDataDir(dataDir);
+        c3.setPreviewLongEdge(128);
+        c3.openFile(photo);
+        c3.setExposureEv(1.1, false);
+        QVERIFY(!c3.flushPendingSave());
+        QFile afterCorrupt(jsonPath);
+        QVERIFY(afterCorrupt.open(QIODevice::ReadOnly));
+        QCOMPARE(afterCorrupt.readAll(), corrupted);
+    }
+
+    void asShotWbProbeAndMasterRecipeTintNoDoubleApply() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(128);
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY2(controller.hasAsShotWb(), "RAW photo must report real as-shot WB from core");
+
+        // Apply Master Recipe -> toggle Custom -> toggle As Shot: wbTint must restore recipe tintDelta, NOT asShotTint.
+        controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+        const double recipeTint = controller.wbTint();
+        controller.setWbMode(static_cast<int>(SONY2FUJI_WB_TEMPERATURE));
+        controller.setWbMode(0);
+        QVERIFY(std::abs(controller.wbTint() - recipeTint) < 1e-4);
+
+        // Verify unknown Analog keys are stripped from buildCanonicalEditStateJson so core validates cleanly.
+        rawlab::DarkroomState analogState{};
+        analogState.filmEmulsion = rawlab::AnalogFilmState::fromJson(QJsonObject{
+            {QStringLiteral("enabled"), true},
+            {QStringLiteral("exposure_ev"), -3.8},
+            {QStringLiteral("futureUnknownV99"), 123},
+            {QStringLiteral("grain"), QJsonObject{{QStringLiteral("enabled"), true}, {QStringLiteral("amount"), 2.4}}}
+        });
+        QVERIFY(std::abs(analogState.filmEmulsion.exposureEv - (-3.8)) < 1e-5);
+        QVERIFY(std::abs(analogState.filmEmulsion.grainAmount - 2.4) < 1e-5);
+        const QJsonObject coreFilm = analogState.filmEmulsion.toJson(false);
+        QVERIFY(!coreFilm.contains(QStringLiteral("futureUnknownV99")));
+        QVERIFY(analogState.filmEmulsion.toJson(true).contains(QStringLiteral("futureUnknownV99")));
+    }
 };
 
 QTEST_MAIN(DarkroomExportTests)

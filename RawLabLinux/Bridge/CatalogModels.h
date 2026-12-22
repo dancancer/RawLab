@@ -61,7 +61,7 @@ struct AnalogDiffusionState {
     QJsonObject unknownRecovery;
 
     bool isDefault() const;
-    QJsonObject toJson() const;
+    QJsonObject toJson(bool includeUnknown = true) const;
     QVariantMap toVariantMap() const;
     static AnalogDiffusionState fromJson(const QJsonObject& obj);
     static AnalogDiffusionState fromVariantMap(const QVariantMap& map, const AnalogDiffusionState& fallback);
@@ -110,7 +110,7 @@ struct AnalogFilmState {
 
     bool isDefault() const;
     bool usesNegativeScan() const { return outputMode == QStringLiteral("negative_scan"); }
-    QJsonObject toJson() const;
+    QJsonObject toJson(bool includeUnknown = true) const;
     QVariantMap toVariantMap() const;
     static AnalogFilmState fromJson(const QJsonObject& obj);
     static AnalogFilmState fromVariantMap(const QVariantMap& map, const AnalogFilmState& fallback);

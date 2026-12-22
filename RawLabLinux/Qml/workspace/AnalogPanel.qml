@@ -82,6 +82,7 @@ ColumnLayout {
                 if (idx >= 0 && currentIndex !== idx) currentIndex = idx
             }
             Component.onCompleted: syncIdx()
+            onModelChanged: syncIdx()
             onActivated: function(index) {
                 root.controller.updateAnalogOpticalDiffusion({ "family": model[index] }, false)
             }
@@ -96,7 +97,7 @@ ColumnLayout {
             Layout.fillWidth: true
             iconKind: "Bloom"
             label: root.controller.trKey("外观强度")
-            value: Number(root.diffState.intensity || 1.0) * 100.0
+            value: Number(root.diffState.intensity !== undefined ? root.diffState.intensity : 1.0) * 100.0
             from: 0.0
             to: 300.0
             stepSize: 5.0
@@ -146,6 +147,7 @@ ColumnLayout {
                 if (idx >= 0 && currentIndex !== idx) currentIndex = idx
             }
             Component.onCompleted: syncIdx()
+            onModelChanged: syncIdx()
             onActivated: function(index) {
                 root.controller.updateAnalogFilmEmulsion({ "stock": model[index] }, false)
             }

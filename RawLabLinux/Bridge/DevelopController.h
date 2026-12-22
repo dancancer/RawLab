@@ -283,6 +283,7 @@ private:
     void scheduleRender(bool interactive);
     void scheduleNeutralCompareRender();
     void scheduleSave(bool interactive);
+    bool flushPendingSaveInternal(bool emitSignals);
     void handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message);
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
@@ -331,6 +332,7 @@ private:
     bool dirtySave_ = false;
     QString saveStatusText_;
     bool exporting_ = false;
+    uint32_t pendingExports_ = 0u;
     QString exportStatusMessage_;
     uint64_t nextExportId_ = 0u;
 

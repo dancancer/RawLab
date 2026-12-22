@@ -90,19 +90,29 @@ void DevelopController::scheduleSave(bool interactive) {
 }
 
 bool DevelopController::flushPendingSave() {
+    return flushPendingSaveInternal(true);
+}
+
+bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
     if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
         return true;
     }
     QString err;
     const bool ok = editStore_.savePhotoEdit(currentPath_, state_, isRasterPhoto_, &err);
-    dirtySave_ = false;
+    dirtySave_ = !ok;
     if (ok) {
         saveStatusText_ = trKey(QStringLiteral("已保存"));
+        if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+            exportStatusMessage_.clear();
+            if (emitSignals) emit exportStateChanged();
+        }
     } else if (!err.isEmpty()) {
         saveStatusText_ = err;
     }
-    emit persistenceChanged();
+    if (emitSignals) {
+        emit persistenceChanged();
+    }
     return ok;
 }
 
@@ -234,6 +244,7 @@ void DevelopController::startExport(
     job.metadataPrivacyFlags = opts.metadataPrivacyFlags;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
 
+    ++pendingExports_;
     exporting_ = true;
     exportStatusMessage_ = trKey(QStringLiteral("正在导出…"));
     emit exportStateChanged();
@@ -247,7 +258,10 @@ void DevelopController::handleExportFinished(
     const QString& message,
     quint64 bytesWritten
 ) {
-    exporting_ = false;
+    if (pendingExports_ > 0u) {
+        --pendingExports_;
+    }
+    exporting_ = (pendingExports_ > 0u);
     if (success) {
         const double mb = static_cast<double>(bytesWritten) / (1024.0 * 1024.0);
         exportStatusMessage_ = QStringLiteral("%1 · %2 (%3 MB)")

@@ -61,8 +61,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
 DevelopController::~DevelopController() {
     settleTimer_.stop();
     saveTimer_.stop();
-    (void)flushPendingSave();
     worker_.reset();
+    (void)flushPendingSaveInternal(false);
 }
 
 QString DevelopController::backendToString(int backend) {
@@ -146,6 +146,10 @@ void DevelopController::openFile(const QString& path) {
     frameEpoch_ = 0u;
     settledEpoch_ = 0u;
     saveStatusText_.clear();
+    if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+        exportStatusMessage_.clear();
+        emit exportStateChanged();
+    }
     setErrorMessage({});
 
     fitMode_ = true;
@@ -272,6 +276,10 @@ void DevelopController::clearPhoto() {
     frameEpoch_ = 0u;
     settledEpoch_ = 0u;
     saveStatusText_.clear();
+    if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+        exportStatusMessage_.clear();
+        emit exportStateChanged();
+    }
     setBusy(false);
     setErrorMessage({});
 
@@ -481,14 +489,24 @@ void DevelopController::setWbMode(int mode) {
         return;
     }
     state_.params.wbMode = nextMode;
+    const bool isRecipe = (state_.lookKind == QStringLiteral("recipe"));
     if (nextMode == 0u) {
-        state_.params.wbTempKelvin = hasAsShotWb_ ? asShotTempKelvin_ : 6500.0f;
-        state_.params.wbTint = hasAsShotWb_ ? asShotTint_ : 0.0f;
+        state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
+        if (isRecipe) {
+            const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(state_.lookId);
+            state_.params.wbTint = (!isRasterPhoto_ && recipe != nullptr)
+                ? static_cast<float>(recipe->tintDelta)
+                : 0.0f;
+        } else {
+            state_.params.wbTint = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTint_ : 0.0f;
+        }
     } else if (!isRasterPhoto_ && hasAsShotWb_ &&
                std::abs(state_.params.wbTempKelvin - 6500.0f) < 1e-2f &&
                std::abs(state_.params.wbTint) < 1e-3f) {
         state_.params.wbTempKelvin = asShotTempKelvin_;
-        state_.params.wbTint = asShotTint_;
+        if (!isRecipe) {
+            state_.params.wbTint = asShotTint_;
+        }
     }
     emit adjustmentsChanged();
     if (hasPhoto_) {
@@ -553,7 +571,8 @@ void DevelopController::clearRecipeAdjustmentsIfNeeded() {
     state_.params.vibrance = 0.0f;
     state_.params.saturation = 0.0f;
     if (state_.params.wbMode == 0u) {
-        state_.params.wbTint = 0.0f;
+        state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
+        state_.params.wbTint = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTint_ : 0.0f;
     }
 }
 
@@ -610,8 +629,8 @@ void DevelopController::applyMasterRecipe(const QString& recipeId) {
     state_.params.saturation = static_cast<float>(recipe->saturationDelta / 100.0);
     state_.params.sCurve = 0.0f;
     state_.params.wbMode = 0u;
-    state_.params.wbTempKelvin = 6500.0f;
-    state_.params.wbTint = static_cast<float>(recipe->tintDelta);
+    state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
+    state_.params.wbTint = isRasterPhoto_ ? 0.0f : static_cast<float>(recipe->tintDelta);
     const QJsonObject tone = recipe->rawRecipe.value(QStringLiteral("tone")).toObject();
     state_.params.blackPoint = static_cast<float>(tone.value(QStringLiteral("blackPoint")).toDouble(0.0) / 100.0);
     state_.params.whitePoint = static_cast<float>(tone.value(QStringLiteral("whitePoint")).toDouble(0.0) / 100.0);
@@ -731,6 +750,10 @@ void DevelopController::resetAdjustments() {
         return;
     }
     state_.params = reset;
+    if (!isRasterPhoto_ && hasAsShotWb_) {
+        state_.params.wbTempKelvin = asShotTempKelvin_;
+        state_.params.wbTint = asShotTint_;
+    }
     state_.lookKind = QStringLiteral("neutral");
     state_.lookId.clear();
     state_.opticalDiffusion = AnalogDiffusionState{};

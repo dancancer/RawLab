@@ -67,8 +67,8 @@ bool AnalogDiffusionState::isDefault() const {
            unknownRecovery.isEmpty();
 }
 
-QJsonObject AnalogDiffusionState::toJson() const {
-    QJsonObject obj = unknownRoot;
+QJsonObject AnalogDiffusionState::toJson(bool includeUnknown) const {
+    QJsonObject obj = includeUnknown ? unknownRoot : QJsonObject{};
     obj.insert(QStringLiteral("enabled"), enabled);
     obj.insert(QStringLiteral("family"), family);
     obj.insert(QStringLiteral("preset"), preset);
@@ -85,7 +85,7 @@ QJsonObject AnalogDiffusionState::toJson() const {
     obj.insert(QStringLiteral("edge_gain"), clampFinite(edgeGain, 0.0, 3.0, 1.0));
     obj.insert(QStringLiteral("highlight_boost_ev"), clampFinite(highlightBoostEv, 0.0, 4.0, 0.0));
 
-    QJsonObject hr = unknownRecovery;
+    QJsonObject hr = includeUnknown ? unknownRecovery : QJsonObject{};
     hr.insert(QStringLiteral("enabled"), highlightRecoveryEnabled);
     hr.insert(QStringLiteral("radius"), clampFinite(highlightRecoveryRadius, 1.0, 32.0, 8.0));
     hr.insert(QStringLiteral("saturation"), clampFinite(highlightRecoverySaturation, 0.0, 3.0, 2.0));
@@ -187,46 +187,46 @@ bool AnalogFilmState::isDefault() const {
            unknownNegativeScan.isEmpty();
 }
 
-QJsonObject AnalogFilmState::toJson() const {
-    QJsonObject obj = unknownRoot;
+QJsonObject AnalogFilmState::toJson(bool includeUnknown) const {
+    QJsonObject obj = includeUnknown ? unknownRoot : QJsonObject{};
     obj.insert(QStringLiteral("enabled"), enabled);
     obj.insert(QStringLiteral("stock"), stock);
     obj.insert(QStringLiteral("print_profile"), printProfile);
     obj.insert(QStringLiteral("format"), format);
     obj.insert(QStringLiteral("strength"), clampFinite(strength, 0.0, 1.0, 1.0));
-    obj.insert(QStringLiteral("exposure_ev"), clampFinite(exposureEv, -3.0, 3.0, 0.0));
+    obj.insert(QStringLiteral("exposure_ev"), clampFinite(exposureEv, -4.0, 4.0, 0.0));
 
-    QJsonObject hal = unknownHalation;
+    QJsonObject hal = includeUnknown ? unknownHalation : QJsonObject{};
     hal.insert(QStringLiteral("enabled"), halationEnabled);
-    hal.insert(QStringLiteral("amount"), clampFinite(halationAmount, 0.0, 2.0, 0.65));
-    hal.insert(QStringLiteral("threshold_ev"), clampFinite(halationThresholdEv, -1.0, 4.0, 1.6));
-    hal.insert(QStringLiteral("radius_scale"), clampFinite(halationRadiusScale, 0.25, 3.0, 1.0));
+    hal.insert(QStringLiteral("amount"), clampFinite(halationAmount, 0.0, 2.5, 0.65));
+    hal.insert(QStringLiteral("threshold_ev"), clampFinite(halationThresholdEv, -1.0, 5.0, 1.6));
+    hal.insert(QStringLiteral("radius_scale"), clampFinite(halationRadiusScale, 0.25, 4.0, 1.0));
     hal.insert(QStringLiteral("amber_ratio"), clampFinite(halationAmberRatio, 0.0, 1.0, 0.26));
     obj.insert(QStringLiteral("halation"), hal);
 
-    QJsonObject gr = unknownGrain;
+    QJsonObject gr = includeUnknown ? unknownGrain : QJsonObject{};
     gr.insert(QStringLiteral("enabled"), grainEnabled);
-    gr.insert(QStringLiteral("amount"), clampFinite(grainAmount, 0.0, 2.0, 1.0));
+    gr.insert(QStringLiteral("amount"), clampFinite(grainAmount, 0.0, 2.5, 1.0));
     gr.insert(QStringLiteral("iso"), clampFinite(grainIso, 0.0, 6400.0, 0.0));
     gr.insert(QStringLiteral("exposure_coupling"), clampFinite(grainExposureCoupling, 0.0, 2.0, 1.0));
     obj.insert(QStringLiteral("grain"), gr);
 
-    QJsonObject lb = unknownLab;
+    QJsonObject lb = includeUnknown ? unknownLab : QJsonObject{};
     lb.insert(QStringLiteral("vibrance"), clampFinite(labVibrance, -1.0, 1.0, 0.0));
     lb.insert(QStringLiteral("density"), clampFinite(labDensity, -1.0, 1.0, 0.0));
     lb.insert(QStringLiteral("separation"), clampFinite(labSeparation, -1.0, 1.0, 0.0));
     obj.insert(QStringLiteral("lab"), lb);
 
-    QJsonObject ac = unknownAcutance;
+    QJsonObject ac = includeUnknown ? unknownAcutance : QJsonObject{};
     ac.insert(QStringLiteral("enabled"), acutanceEnabled);
-    ac.insert(QStringLiteral("amount"), clampFinite(acutanceAmount, 0.0, 1.0, 0.25));
-    ac.insert(QStringLiteral("radius"), clampFinite(acutanceRadius, 0.5, 4.0, 1.5));
+    ac.insert(QStringLiteral("amount"), clampFinite(acutanceAmount, 0.0, 1.5, 0.25));
+    ac.insert(QStringLiteral("radius"), clampFinite(acutanceRadius, 0.4, 6.0, 1.5));
     ac.insert(QStringLiteral("ringing"), clampFinite(acutanceRinging, 0.0, 1.0, 0.25));
     obj.insert(QStringLiteral("acutance"), ac);
 
     if (usesNegativeScan()) {
         obj.insert(QStringLiteral("output_mode"), QStringLiteral("negative_scan"));
-        QJsonObject ns = unknownNegativeScan;
+        QJsonObject ns = includeUnknown ? unknownNegativeScan : QJsonObject{};
         ns.insert(QStringLiteral("red_nm"), clampFinite(scanRedNm, 590.0, 700.0, 650.0));
         ns.insert(QStringLiteral("green_nm"), clampFinite(scanGreenNm, 500.0, 590.0, 545.0));
         ns.insert(QStringLiteral("blue_nm"), clampFinite(scanBlueNm, 410.0, 495.0, 450.0));
@@ -303,7 +303,7 @@ AnalogFilmState AnalogFilmState::fromJson(const QJsonObject& obj) {
     out.printProfile = readStr(obj, QStringLiteral("print_profile"), out.printProfile);
     out.format = readStr(obj, QStringLiteral("format"), out.format);
     out.strength = readNum(obj, QStringLiteral("strength"), 1.0, 0.0, 1.0);
-    out.exposureEv = readNum(obj, QStringLiteral("exposure_ev"), 0.0, -3.0, 3.0);
+    out.exposureEv = readNum(obj, QStringLiteral("exposure_ev"), 0.0, -4.0, 4.0);
     out.outputMode = readStr(obj, QStringLiteral("output_mode"), QStringLiteral("print")) == QStringLiteral("negative_scan")
         ? QStringLiteral("negative_scan")
         : QStringLiteral("print");
@@ -312,16 +312,16 @@ AnalogFilmState AnalogFilmState::fromJson(const QJsonObject& obj) {
     if (obj.value(QStringLiteral("halation")).isObject()) {
         const QJsonObject h = obj.value(QStringLiteral("halation")).toObject();
         out.halationEnabled = readBool(h, QStringLiteral("enabled"), false);
-        out.halationAmount = readNum(h, QStringLiteral("amount"), 0.65, 0.0, 2.0);
-        out.halationThresholdEv = readNum(h, QStringLiteral("threshold_ev"), 1.6, -1.0, 4.0);
-        out.halationRadiusScale = readNum(h, QStringLiteral("radius_scale"), 1.0, 0.25, 3.0);
+        out.halationAmount = readNum(h, QStringLiteral("amount"), 0.65, 0.0, 2.5);
+        out.halationThresholdEv = readNum(h, QStringLiteral("threshold_ev"), 1.6, -1.0, 5.0);
+        out.halationRadiusScale = readNum(h, QStringLiteral("radius_scale"), 1.0, 0.25, 4.0);
         out.halationAmberRatio = readNum(h, QStringLiteral("amber_ratio"), 0.26, 0.0, 1.0);
         out.unknownHalation = collectUnknown(h, kHalKeys);
     }
     if (obj.value(QStringLiteral("grain")).isObject()) {
         const QJsonObject g = obj.value(QStringLiteral("grain")).toObject();
         out.grainEnabled = readBool(g, QStringLiteral("enabled"), false);
-        out.grainAmount = readNum(g, QStringLiteral("amount"), 1.0, 0.0, 2.0);
+        out.grainAmount = readNum(g, QStringLiteral("amount"), 1.0, 0.0, 2.5);
         out.grainIso = readNum(g, QStringLiteral("iso"), 0.0, 0.0, 6400.0);
         out.grainExposureCoupling = readNum(g, QStringLiteral("exposure_coupling"), 1.0, 0.0, 2.0);
         out.unknownGrain = collectUnknown(g, kGrainKeys);
@@ -336,8 +336,8 @@ AnalogFilmState AnalogFilmState::fromJson(const QJsonObject& obj) {
     if (obj.value(QStringLiteral("acutance")).isObject()) {
         const QJsonObject a = obj.value(QStringLiteral("acutance")).toObject();
         out.acutanceEnabled = readBool(a, QStringLiteral("enabled"), false);
-        out.acutanceAmount = readNum(a, QStringLiteral("amount"), 0.25, 0.0, 1.0);
-        out.acutanceRadius = readNum(a, QStringLiteral("radius"), 1.5, 0.5, 4.0);
+        out.acutanceAmount = readNum(a, QStringLiteral("amount"), 0.25, 0.0, 1.5);
+        out.acutanceRadius = readNum(a, QStringLiteral("radius"), 1.5, 0.4, 6.0);
         out.acutanceRinging = readNum(a, QStringLiteral("ringing"), 0.25, 0.0, 1.0);
         out.unknownAcutance = collectUnknown(a, kAcKeys);
     }

@@ -9,10 +9,11 @@ Popup {
 
     required property var controller
     width: 280
-    modal: false
+    modal: true
     focus: true
     padding: 14
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle { color: "transparent" }
 
     background: Rectangle {
         color: "#292c32"

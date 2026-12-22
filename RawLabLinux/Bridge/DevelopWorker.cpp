@@ -266,28 +266,6 @@ bool DevelopWorker::ensurePhotoLoaded(const std::string& photoPath, uint64_t pho
         loadedIsX3f_ = (container == SONY2FUJI_FILE_CONTAINER_X3F) ||
                        qPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
 
-        sony2fuji_recipe_wb_request wbReq{};
-        wbReq.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
-        wbReq.struct_size = sizeof(wbReq);
-        wbReq.input_path = photoPath.c_str();
-        wbReq.processing_version = SONY2FUJI_PROCESSING_FRONTEND_V4;
-        wbReq.x3f_mode = loadedX3fMode_;
-        wbReq.exposure_mode = SONY2FUJI_EXPOSURE_PREVIEW;
-        wbReq.recipe_active = 0;
-        wbReq.recipe_strength = 1.0f;
-        wbReq.custom_wb = 0;
-        wbReq.temperature = 6500.0f;
-        wbReq.tint = 0.0f;
-        sony2fuji_recipe_wb_result wbRes{};
-        wbRes.version = SONY2FUJI_RECIPE_WB_RESULT_VERSION;
-        wbRes.struct_size = sizeof(wbRes);
-        if (sony2fuji_session_resolve_recipe_wb(session_, &wbReq, &wbRes) == SONY2FUJI_STATUS_OK &&
-            wbRes.camera_calibrated != 0) {
-            loadedHasAsShotWb_ = true;
-            loadedAsShotTemp_ = wbRes.camera_temperature;
-            loadedAsShotTint_ = wbRes.camera_tint;
-        }
-
         sony2fuji_focus_point_info fp{};
         fp.version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
         fp.struct_size = sizeof(fp);
@@ -487,6 +465,16 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
     frame->backend = static_cast<int>(sony2fuji_session_get_last_backend(session_));
     frame->isRaster = (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER);
     frame->isX3f = loadedIsX3f_;
+    if (!frame->isRaster && !loadedHasAsShotWb_) {
+        float effTemp = 6500.0f;
+        float effTint = 0.0f;
+        if (sony2fuji_session_get_effective_raw_white_balance(session_, &effTemp, &effTint) == SONY2FUJI_STATUS_OK &&
+            std::isfinite(effTemp) && std::isfinite(effTint)) {
+            loadedHasAsShotWb_ = true;
+            loadedAsShotTemp_ = effTemp;
+            loadedAsShotTint_ = effTint;
+        }
+    }
     frame->hasAsShotWb = loadedHasAsShotWb_;
     frame->asShotTempKelvin = loadedAsShotTemp_;
     frame->asShotTint = loadedAsShotTint_;
@@ -543,6 +531,7 @@ void DevelopWorker::processExportJob(const ExportJob& job) {
         opts.size_mode = SONY2FUJI_SIZE_NATIVE;
     }
 
+    opts.input_path = loadedPath_.c_str();
     if (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER) {
         opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
         opts.input_pixel_format = cachedRaster_.pixel_format;
@@ -552,10 +541,12 @@ void DevelopWorker::processExportJob(const ExportJob& job) {
         opts.input_is_linear = 0;
     } else {
         opts.input_type = SONY2FUJI_INPUT_RAW;
-        opts.input_path = loadedPath_.c_str();
     }
 
     const sony2fuji_status renderSt = sony2fuji_session_render_committed(session_, &opts, nullptr, nullptr);
+    if (shuttingDown_.load(std::memory_order_acquire)) {
+        return;
+    }
     if (renderSt != SONY2FUJI_STATUS_OK) {
         QString msg = formatCoreStatus("Export failed", renderSt);
         const char* gpuErr = sony2fuji_session_get_gpu_error(session_);

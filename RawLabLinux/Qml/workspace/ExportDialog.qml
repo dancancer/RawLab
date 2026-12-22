@@ -121,7 +121,7 @@ Popup {
                 objectName: "exportFormatJpegBtn"
                 Layout.fillWidth: true
                 implicitHeight: 28
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.exportFormat === 0
                 onClicked: {
                     root.exportFormat = 0
@@ -147,7 +147,7 @@ Popup {
                 objectName: "exportFormatTiffBtn"
                 Layout.fillWidth: true
                 implicitHeight: 28
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.exportFormat === 1
                 onClicked: {
                     root.exportFormat = 1
@@ -186,9 +186,9 @@ Popup {
                 objectName: "exportColorSpaceCombo"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 model: ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"]
-                Component.onCompleted: currentIndex = root.colorSpace
+                currentIndex: root.colorSpace
                 onActivated: function(index) {
                     root.colorSpace = index
                     root.refreshEstimate()
@@ -264,7 +264,7 @@ Popup {
                     to: 100
                     stepSize: 1
                     value: root.jpegQuality
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.ClickFocus
                     onMoved: {
                         root.jpegQuality = Math.round(value)
                         root.refreshEstimate()
@@ -338,7 +338,7 @@ Popup {
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 26
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.tiffCompression === 0
                 onClicked: root.tiffCompression = 0
                 contentItem: Text {
@@ -358,7 +358,7 @@ Popup {
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 26
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.tiffCompression === 1
                 onClicked: root.tiffCompression = 1
                 contentItem: Text {
@@ -390,7 +390,7 @@ Popup {
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 26
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: !root.limitLongEdge
                 onClicked: {
                     root.limitLongEdge = false
@@ -413,7 +413,7 @@ Popup {
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 26
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 readonly property bool selected: root.limitLongEdge
                 onClicked: {
                     root.limitLongEdge = true
@@ -434,6 +434,8 @@ Popup {
                 }
             }
             SpinBox {
+                id: longEdgeSpin
+                objectName: "exportLongEdgeSpin"
                 visible: root.limitLongEdge
                 Layout.preferredWidth: 108
                 Layout.preferredHeight: 26
@@ -463,14 +465,14 @@ Popup {
                 id: sharpenCombo
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 model: [
                     root.controller.trKey("关"),
                     root.controller.trKey("低"),
                     root.controller.trKey("标准"),
                     root.controller.trKey("高")
                 ]
-                Component.onCompleted: currentIndex = root.outputSharpening
+                currentIndex: root.outputSharpening
                 onActivated: function(index) { root.outputSharpening = index }
                 contentItem: Text {
                     leftPadding: 8
@@ -535,7 +537,7 @@ Popup {
                 spacing: 4
                 CheckBox {
                     checked: root.includeLocation
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.ClickFocus
                     onToggled: root.includeLocation = checked
                     text: root.controller.trKey("包含拍摄地点")
                     contentItem: Text {
@@ -565,7 +567,7 @@ Popup {
                 }
                 CheckBox {
                     checked: root.includeSerials
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.ClickFocus
                     onToggled: root.includeSerials = checked
                     text: root.controller.trKey("包含序列号")
                     contentItem: Text {
@@ -625,7 +627,7 @@ Popup {
                 implicitHeight: 28
                 leftPadding: 10
                 rightPadding: 10
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 text: root.controller.trKey("浏览") + "…"
                 onClicked: saveFileDialog.open()
                 contentItem: Text {
@@ -663,7 +665,7 @@ Popup {
                 implicitHeight: 30
                 leftPadding: 14
                 rightPadding: 14
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 text: root.controller.trKey("取消")
                 onClicked: root.close()
                 contentItem: Text {
@@ -686,9 +688,20 @@ Popup {
                 leftPadding: 18
                 rightPadding: 18
                 enabled: root.controller.hasPhoto && !root.controller.exporting && root.outputPath.trim().length > 0
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.ClickFocus
                 text: root.controller.exporting ? root.controller.trKey("正在导出…") : root.controller.trKey("导出")
                 onClicked: {
+                    if (longEdgeSpin.activeFocus) {
+                        root.forceActiveFocus()
+                    }
+                    if (root.limitLongEdge && longEdgeSpin.contentItem && longEdgeSpin.contentItem.text !== undefined) {
+                        const parsed = Number(longEdgeSpin.valueFromText(longEdgeSpin.contentItem.text, longEdgeSpin.locale))
+                        if (isFinite(parsed)) {
+                            const clamped = Math.max(longEdgeSpin.from, Math.min(longEdgeSpin.to, Math.round(parsed)))
+                            longEdgeSpin.value = clamped
+                            root.longEdgePx = clamped
+                        }
+                    }
                     root.controller.startExport(
                         root.outputPath,
                         root.exportFormat,
