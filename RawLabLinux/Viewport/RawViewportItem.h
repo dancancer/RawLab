@@ -1,0 +1,101 @@
+#pragma once
+
+#include "../Bridge/DevelopWorker.h"
+
+#include <QQuickItem>
+#include <QtQml/qqmlregistration.h>
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+
+class QSGNode;
+
+namespace rawlab {
+
+class RawViewportItem : public QQuickItem {
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewportTransformChanged)
+    Q_PROPERTY(bool fitMode READ fitMode WRITE setFitMode NOTIFY viewportTransformChanged)
+    Q_PROPERTY(double panX READ panX WRITE setPanX NOTIFY viewportTransformChanged)
+    Q_PROPERTY(double panY READ panY WRITE setPanY NOTIFY viewportTransformChanged)
+    Q_PROPERTY(double canvasMargin READ canvasMargin WRITE setCanvasMargin NOTIFY viewportTransformChanged)
+    Q_PROPERTY(double effectiveFitScale READ effectiveFitScale NOTIFY effectiveFitScaleChanged)
+    Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameMetadataChanged)
+    Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameMetadataChanged)
+    Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameMetadataChanged)
+    Q_PROPERTY(quint64 displayedPhotoEpoch READ displayedPhotoEpoch NOTIFY frameMetadataChanged)
+    Q_PROPERTY(quint64 displayedParamEpoch READ displayedParamEpoch NOTIFY frameMetadataChanged)
+
+public:
+    explicit RawViewportItem(QQuickItem* parent = nullptr);
+    ~RawViewportItem() override;
+
+    bool submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride = false);
+    void clearFrame(uint64_t newPhotoEpoch);
+
+    double zoomScale() const noexcept { return zoomScale_; }
+    void setZoomScale(double scale);
+
+    bool fitMode() const noexcept { return fitMode_; }
+    void setFitMode(bool fit);
+
+    double panX() const noexcept { return panX_; }
+    void setPanX(double x);
+
+    double panY() const noexcept { return panY_; }
+    void setPanY(double y);
+
+    double canvasMargin() const noexcept { return canvasMargin_; }
+    void setCanvasMargin(double margin);
+    double effectiveFitScale() const noexcept;
+
+    int imageWidth() const noexcept { return imageWidth_; }
+    int imageHeight() const noexcept { return imageHeight_; }
+    bool hasFrame() const noexcept { return hasFrame_; }
+    quint64 displayedPhotoEpoch() const noexcept { return displayedPhotoEpoch_; }
+    quint64 displayedParamEpoch() const noexcept { return displayedParamEpoch_; }
+
+    uint64_t highestSubmittedPhotoEpoch() const noexcept;
+    uint64_t highestSubmittedParamEpoch() const noexcept;
+
+signals:
+    void viewportTransformChanged();
+    void effectiveFitScaleChanged();
+    void frameMetadataChanged();
+    void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
+
+protected:
+    void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
+    QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
+
+private:
+    double computeFitScale(int imgW, int imgH) const noexcept;
+    QRectF computeTargetRect(int imgW, int imgH) const noexcept;
+    void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH);
+
+    mutable std::mutex frameMutex_;
+    std::shared_ptr<const RenderedFrame> pendingFrame_;
+    std::shared_ptr<const RenderedFrame> displayedFrame_;
+    bool frameDirty_ = false;
+    bool clearPending_ = false;
+    uint64_t minAcceptedPhotoEpoch_ = 0u;
+    uint64_t highestPhotoEpoch_ = 0u;
+    uint64_t highestParamEpoch_ = 0u;
+
+    double zoomScale_ = 1.0;
+    bool fitMode_ = true;
+    double panX_ = 0.0;
+    double panY_ = 0.0;
+    double canvasMargin_ = 0.0;
+
+    int imageWidth_ = 0;
+    int imageHeight_ = 0;
+    bool hasFrame_ = false;
+    quint64 displayedPhotoEpoch_ = 0u;
+    quint64 displayedParamEpoch_ = 0u;
+};
+
+}  // namespace rawlab

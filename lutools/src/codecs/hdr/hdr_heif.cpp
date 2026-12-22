@@ -213,10 +213,14 @@ File open(const void* data,size_t size) {
     return file;
 }
 Image decode(const heif_image_handle* handle,bool mono,uint32_t longEdge,
-             heif_chroma rgbChroma=heif_chroma_interleaved_RRGGBB_LE) {
+             heif_chroma rgbChroma=heif_chroma_interleaved_RRGGBB_LE,bool bilinearChroma=false) {
     auto* options=heif_decoding_options_alloc(); if (!options) throw std::bad_alloc();
     const auto owner=std::unique_ptr<heif_decoding_options,decltype(&heif_decoding_options_free)>(options,heif_decoding_options_free);
     options->ignore_transformations=0; options->strict_decoding=1; options->convert_hdr_to_8bit=0;
+    if (bilinearChroma) {
+        options->color_conversion_options.preferred_chroma_upsampling_algorithm = heif_chroma_upsampling_bilinear;
+        options->color_conversion_options.only_use_preferred_chroma_algorithm = 1;
+    }
     heif_image* decoded=nullptr;
     checked(heif_decode_image(handle,&decoded,mono ? heif_colorspace_monochrome : heif_colorspace_RGB,
         mono ? heif_chroma_monochrome : rgbChroma,options));
@@ -277,7 +281,7 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
         invalid("HEIF exceeds source pixel budget");
     admitMemory(nativePixels*(highBit ? 48u : 32u));
     auto profile=heifRGBProfile(primary,true);
-    auto decoded=decode(primary,false,0,highBit ? heif_chroma_interleaved_RRGGBB_LE : heif_chroma_interleaved_RGB);
+    auto decoded=decode(primary,false,0,highBit ? heif_chroma_interleaved_RRGGBB_LE : heif_chroma_interleaved_RGB,true);
     const int decodedWidth=heif_image_get_width(decoded.get(),heif_channel_interleaved);
     const int decodedHeight=heif_image_get_height(decoded.get(),heif_channel_interleaved);
     int stride=0;

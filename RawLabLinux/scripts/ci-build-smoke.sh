@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ "$(id -u)" == 0 ]] && command -v apt-get >/dev/null 2>&1; then
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        xauth xvfb libdbus-1-3 libfontconfig1 libfreetype6 libice6 libsm6 \
+        xauth xvfb fonts-dejavu-core libdbus-1-3 libfontconfig1 libfreetype6 libice6 libsm6 \
         libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
         libxcb-render0 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0 libxkbcommon0
 fi

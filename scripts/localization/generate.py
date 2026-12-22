@@ -10,6 +10,108 @@ from catalogs import CLIENTS, LANGUAGES, load, output_path, translated
 from formats import android_quote, apple_quote
 
 NOTICE = "由 scripts/localization/generate.py 生成，勿手改"
+LINUX_CPP_REL = "RawLabLinux/Generated/Strings.g.h"
+
+
+def _cpp_quote(value):
+    out = ['"']
+    for ch in value:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 0x20:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def linux_cpp_text(shared, macos_platform):
+    overrides = macos_platform.get("overrides", {})
+    merged = {}
+    for key, values in shared.items():
+        merged[key] = overrides[key]["values"] if key in overrides else values
+    for key, values in macos_platform["unique"].items():
+        merged[key] = values
+    sorted_items = sorted(merged.items(), key=lambda item: item[0].encode("utf-8"))
+    entries = [
+        "{" + _cpp_quote(key) + ", {" + ", ".join(_cpp_quote(values[lang]) for lang in LANGUAGES) + "}}"
+        for key, values in sorted_items
+    ]
+    rows = [
+        "    " + ", ".join(entries[i : i + 5]) + ","
+        for i in range(0, len(entries), 5)
+    ]
+    lines = [
+        f"// {NOTICE}",
+        "#pragma once",
+        "",
+        "#include <array>",
+        "#include <cstddef>",
+        "#include <string_view>",
+        "",
+        "namespace rawlab::generated {",
+        "",
+        "enum class Locale : std::size_t { ZhHans = 0, En = 1, De = 2, Fr = 3, Ja = 4, Es = 5 };",
+        "inline constexpr std::size_t kLocaleCount = 6;",
+        "",
+        "struct StringEntry {",
+        "    std::string_view key;",
+        "    std::array<std::string_view, kLocaleCount> values;",
+        "};",
+        "",
+        "inline constexpr Locale localeFromCode(std::string_view code) noexcept {",
+        '    if (code == "zh-Hans" || code == "zh_Hans" || code == "zh-CN" || code == "zh_CN" || code == "zh") {',
+        "        return Locale::ZhHans;",
+        "    }",
+        '    if (code == "de" || (code.size() >= 3 && code[0] == \'d\' && code[1] == \'e\' && (code[2] == \'-\' || code[2] == \'_\'))) {',
+        "        return Locale::De;",
+        "    }",
+        '    if (code == "fr" || (code.size() >= 3 && code[0] == \'f\' && code[1] == \'r\' && (code[2] == \'-\' || code[2] == \'_\'))) {',
+        "        return Locale::Fr;",
+        "    }",
+        '    if (code == "ja" || (code.size() >= 3 && code[0] == \'j\' && code[1] == \'a\' && (code[2] == \'-\' || code[2] == \'_\'))) {',
+        "        return Locale::Ja;",
+        "    }",
+        '    if (code == "es" || (code.size() >= 3 && code[0] == \'e\' && code[1] == \'s\' && (code[2] == \'-\' || code[2] == \'_\'))) {',
+        "        return Locale::Es;",
+        "    }",
+        "    return Locale::En;",
+        "}",
+        "",
+        f"inline constexpr std::array<StringEntry, {len(sorted_items)}> kStrings = {{{{",
+        *rows,
+        "}};",
+        "",
+        "inline constexpr std::string_view translate(std::string_view key, Locale locale = Locale::En) noexcept {",
+        "    std::size_t lo = 0;",
+        "    std::size_t hi = kStrings.size();",
+        "    while (lo < hi) {",
+        "        const std::size_t mid = lo + (hi - lo) / 2;",
+        "        if (kStrings[mid].key < key) {",
+        "            lo = mid + 1;",
+        "        } else {",
+        "            hi = mid;",
+        "        }",
+        "    }",
+        "    if (lo < kStrings.size() && kStrings[lo].key == key) {",
+        "        return kStrings[lo].values[static_cast<std::size_t>(locale)];",
+        "    }",
+        "    return key;",
+        "}",
+        "",
+        "} // namespace rawlab::generated",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 
@@ -33,6 +135,7 @@ def generated(root):
     for client in CLIENTS:
         for language in LANGUAGES:
             result.update(generate_language(shared, platforms[client], client, language))
+    result[LINUX_CPP_REL] = linux_cpp_text(shared, platforms["macos"])
     return result
 
 
@@ -56,6 +159,7 @@ def catalog_files(root):
     for prefix in ("RawLabMac", "RawLab/RawLab"):
         paths.update((root / prefix / "Resources").glob("*.lproj/Localizable.strings"))
     paths.update((root / "RawLabWindows/Resources/Localization").glob("*.json"))
+    paths.update((root / "RawLabLinux/Generated").glob("Strings*.h"))
     resource_root = root / "RawLabAndroid/app/src/main/res"
     for path in resource_root.glob("values*/*.xml"):
         if any(node.tag in ("string", "plurals", "string-array") for node in ET.parse(path).getroot()):

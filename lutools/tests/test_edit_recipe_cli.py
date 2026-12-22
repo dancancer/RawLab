@@ -206,7 +206,6 @@ class RecipeCLI(unittest.TestCase):
         self.assertIn(b"ICC_PROFILE\x00\x01\x01", high_bytes)
         self.assertNotEqual(off_bytes, high_bytes)
 
-    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "SDR raster file decoder is macOS/Windows in Phase 0")
     def test_v17_raster_relative_wb_cli_renders_shifted_pixels(self):
         def write_png(path: pathlib.Path, width: int = 8, height: int = 8):
             def chunk(kind: bytes, data: bytes) -> bytes:
@@ -242,7 +241,6 @@ class RecipeCLI(unittest.TestCase):
         self.assertTrue(none_out.is_file() and rel_out.is_file())
         self.assertNotEqual(none_out.read_bytes(), rel_out.read_bytes())
 
-    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "SDR raster file decoder is macOS/Windows in Phase 0")
     def test_v17_combined_raster_relative_wb_curve_v2_grading_v2_sharpening_icc_analyze_and_transfer(self):
         def write_gradient_png(path: pathlib.Path, width: int = 32, height: int = 16):
             def chunk(kind: bytes, data: bytes) -> bytes:

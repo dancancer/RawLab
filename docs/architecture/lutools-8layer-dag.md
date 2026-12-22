@@ -367,8 +367,11 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/hdr/hdr_storage.h` | `lutools/src/codecs/hdr/hdr_storage.h` | Layer 3 (`codecs`) | Temporary tiled HDR spill storage |
 | `lutools/src/codecs/hdr/jpeg_mpf.cpp` | `lutools/src/codecs/hdr/jpeg_mpf.cpp` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
 | `lutools/src/codecs/hdr/jpeg_mpf.h` | `lutools/src/codecs/hdr/jpeg_mpf.h` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
-| `lutools/src/codecs/raster/display_image.cpp` | `lutools/src/codecs/raster/display_image.cpp` | Layer 3 (`codecs`) | Sink 2: raster display image decoder (POSIX/Apple) |
+| `lutools/src/codecs/raster/display_image.cpp` | `lutools/src/codecs/raster/display_image.cpp` | Layer 3 (`codecs`) | Sink 2: raster display image decoder (Apple) |
 | `lutools/src/codecs/raster/display_image.h` | `lutools/src/codecs/raster/display_image.h` | Layer 3 (`codecs`) | Sink 2: raster display image decoder API |
+| `lutools/src/codecs/raster/display_image_portable.cpp` | `lutools/src/codecs/raster/display_image_portable.cpp` | Layer 3 (`codecs`) | Sink 2: portable SDR raster display image decoder dispatcher, TIFF/HEIF & pixel helpers (Linux/POSIX) |
+| `lutools/src/codecs/raster/display_image_portable_codecs.cpp` | `lutools/src/codecs/raster/display_image_portable_codecs.cpp` | Layer 3 (`codecs`) | Sink 2: portable SDR JPEG/PNG raster display image decoders (Linux/POSIX) |
+| `lutools/src/codecs/raster/display_image_portable_internal.h` | `lutools/src/codecs/raster/display_image_portable_internal.h` | Layer 3 (`codecs`) | Sink 2: portable SDR raster decoder internal contracts |
 | `lutools/src/codecs/raster/display_image_windows.cpp` | `lutools/src/codecs/raster/display_image_windows.cpp` | Layer 3 (`codecs`) | Sink 2: WIC raster display image decoder (Windows) |
 | `lutools/src/codecs/raster/file_detect.cpp` | `lutools/src/codecs/raster/file_detect.cpp` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
 | `lutools/src/codecs/raster/file_detect.h` | `lutools/src/codecs/raster/file_detect.h` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
