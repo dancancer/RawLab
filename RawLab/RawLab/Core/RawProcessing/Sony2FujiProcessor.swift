@@ -167,6 +167,17 @@ struct Sony2FujiProcessor {
     }
 
 
+    static func rawCacheDiffersFromNeutral(settings: RawSettings, neutral: RawSettings) -> Bool {
+        if settings.isHDREditing { return false }
+        let recipeTintOffset = settings.masterRecipeID != nil &&
+            (settings.tint * settings.lutStrength) != 0
+        return settings.whiteBalanceMode != .camera ||
+            recipeTintOffset ||
+            settings.exposureMode != neutral.exposureMode ||
+            settings.rawNoiseReduction != neutral.rawNoiseReduction ||
+            settings.activeAIDenoise
+    }
+
     func processRaw(
         url: URL,
         settings: RawSettings,
@@ -177,6 +188,8 @@ struct Sony2FujiProcessor {
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
         exportColorSpace: ExportColorSpace = .sRGB,
+        includeLensInfo: Bool = true,
+        preferBinaryParams: Bool = true,
         cancelled: () -> Bool = { false }
     ) throws -> ProcessResult {
         guard ExportSize.isValid(exportLongEdge) else {
@@ -205,7 +218,7 @@ struct Sony2FujiProcessor {
                     let isExport = (previewLongEdge == nil || exportLongEdge != nil)
                     let effectiveSharpening: OutputSharpening = isExport ? outputSharpening : .off
                     let effectiveColorSpace: ExportColorSpace = isExport ? exportColorSpace : .sRGB
-                    let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                    let useBinary = isInteractivePreview && preferBinaryParams && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
                     if !useBinary { paramChannel.invalidate() }
                     let editStateJSON = useBinary
                         ? ""
@@ -269,7 +282,7 @@ struct Sony2FujiProcessor {
                     }
                     let rawWhiteBalance = readRawWhiteBalance(from: session)
                     let supportsRawDetail = readRawSourceSupportsDetail(from: session)
-                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: normalX3f ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail)
+                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail)
                 }
             }
         }

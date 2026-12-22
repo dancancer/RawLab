@@ -62,6 +62,7 @@ extension Sony2FujiProcessor {
         interactive: Bool,
         viewportPreview: Bool = true,
         includeHistogram: Bool,
+        includeLensInfo: Bool = true,
         cancelled: () -> Bool = { false }
     ) throws -> SurfacePreviewOutput? {
         guard surfaceCapsSupported() else { return nil }
@@ -156,7 +157,7 @@ extension Sony2FujiProcessor {
                 let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
                 let rawWhiteBalance = readRawWhiteBalance(from: session)
                 let supportsRawDetail = readRawSourceSupportsDetail(from: session)
-                let lensInfo = normalX3f ? nil : try readLens(session, url: url)
+                let lensInfo = (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url)
                 return SurfacePreviewOutput(
                     surface: surfaceFrame,
                     histogram: histogram,
