@@ -106,17 +106,17 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.Saturation => Parameter.Saturation, EditorAdjustmentTool.Sharpening => Parameter.Sharpening,
         _ => throw new ArgumentOutOfRangeException(nameof(tool))
     };
-    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
+    public static bool IsModified(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         Validate(scope, edit);
-        if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Settings) != edit.Settings;
-        return !SameScope(scope, edit, Defaults(edit), analogAvailable ?? AnalogBridge.IsAvailable);
+        if (edit.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, edit.Identity.Path, edit.Settings, baselineCaptureSharpening) != edit.Settings;
+        return !SameScope(scope, edit, Defaults(edit, baselineCaptureSharpening), analogAvailable ?? AnalogBridge.IsAvailable, baselineCaptureSharpening);
     }
     private static bool RequiresConfirmationFor(EditorResetScope scope, int materializedCount = 0) =>
         scope.Kind is EditorResetKind.All or EditorResetKind.AllHsl or EditorResetKind.AllGrading or EditorResetKind.Group ||
         scope.Kind == EditorResetKind.Tool && scope.Tool is (EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading) ||
         materializedCount > 0;
-    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null)
+    public static EditorResetCandidate PrepareReset(EditorResetScope scope, SavedEdit edit, bool? analogAvailable = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         var analog = analogAvailable ?? AnalogBridge.IsAvailable;
         try { Validate(scope, edit); }
@@ -125,15 +125,15 @@ public static class EditorAdjustmentRules
         }
         if (edit.Settings.HDR is { Mode: HDRMode.Hdr })
         {
-            var reset = ResetHDR(scope, edit.Settings);
+            var reset = ResetHDR(scope, edit.Identity.Path, edit.Settings, baselineCaptureSharpening);
             if (reset == edit.Settings) return new(EditorResetStatus.NoChange);
             return new(EditorResetStatus.Ready, new SavedEdit(edit.Identity, reset.Copy(), edit.Look),
                 RequiresConfirmationFor(scope));
         }
         if (edit.Settings.MasterRecipeID is {} recipe && MasterRecipe.Find(recipe) == null)
             return new(EditorResetStatus.Blocked, Reason: "Unknown master recipe.");
-        var defaults = Defaults(edit);
-        if (SameScope(scope, edit, defaults, analog)) return new(EditorResetStatus.NoChange);
+        var defaults = Defaults(edit, baselineCaptureSharpening);
+        if (SameScope(scope, edit, defaults, analog, baselineCaptureSharpening)) return new(EditorResetStatus.NoChange);
         var source = edit.Settings.Normalized().Copy();
         var candidate = source.Copy();
         var look = edit.Look;
@@ -213,6 +213,24 @@ public static class EditorAdjustmentRules
         isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
         ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
+    public static bool ShowsCaptureSharpeningCard(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool ShowsCaptureSharpeningSwitchToV4(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing.Version is >= 1 and <= 3 && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool CanEditCaptureSharpening(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        CanToggleRawDetail(isRawSource, isX3fSource, settings, locked, sourceSupportsRawDetail, isCameraRawHDR);
+    public static bool IsCaptureSharpeningBaseline(CaptureSharpeningSettings settings, CaptureSharpeningSettings? baseline = null) =>
+        baseline != null
+            ? settings == baseline
+            : settings.IsLegacyV4Default || settings.IsLegacyV4SimpleOff || settings.IsNewRawAutoDefault;
+    private static CaptureSharpeningSettings ResolveDefaultCaptureSharpening(string path, ProcessingIdentity processing, CaptureSharpeningSettings effectiveCs, CaptureSharpeningSettings? baselineCaptureSharpening)
+    {
+        if (processing.Version != 4 || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path))
+            return CaptureSharpeningSettings.Default;
+        if (baselineCaptureSharpening is { } baseline)
+            return baseline;
+        return IsCaptureSharpeningBaseline(effectiveCs) ? effectiveCs : CaptureSharpeningSettings.AutoDefault;
+    }
     public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
         isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
     public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
@@ -220,11 +238,12 @@ public static class EditorAdjustmentRules
 
     private static readonly Parameter[] LightParameters = [Parameter.Exposure, Parameter.Contrast, Parameter.Highlights, Parameter.Shadows, Parameter.ToneCurve];
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
-    private static SavedEdit Defaults(SavedEdit edit)
+    private static SavedEdit Defaults(SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
+        var defaultCs = ResolveDefaultCaptureSharpening(edit.Identity.Path, edit.Settings.Processing, edit.Settings.EffectiveCaptureSharpening, baselineCaptureSharpening);
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
-            RawDetail = edit.Settings.EffectiveRawDetail,
+            CaptureSharpening = defaultCs,
             InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
@@ -251,7 +270,7 @@ public static class EditorAdjustmentRules
                 CameraCalibration = null, PointColor = null, SelectiveColor = null, BwMixer = null,
                 AsShotTemperature = defaults.AsShotTemperature, AsShotTint = defaults.AsShotTint },
             EditorAdjustmentGroup.Effects => value with { Effects = defaults.Effects, Atmosphere = null, FilmOptics = null },
-            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null },
+            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null, RawDetail = defaults.RawDetail, CaptureSharpening = defaults.CaptureSharpening },
             EditorAdjustmentGroup.Geometry => value with { Geometry = defaults.Geometry, Lens = defaults.Lens },
             _ => value
         };
@@ -313,11 +332,11 @@ public static class EditorAdjustmentRules
         PhotoEffectParameter.GrainRoughness => effects with { GrainRoughness = 50 },
         _ => throw new ArgumentOutOfRangeException(nameof(parameter))
     };
-    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable)
+    private static bool SameScope(EditorResetScope scope, SavedEdit value, SavedEdit defaults, bool analogAvailable, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         if (!analogAvailable) value = value with { Settings = value.Settings with { OpticalDiffusion = null, FilmEmulsion = null } };
         value = value with { Settings = value.Settings.Normalized() };
-        if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Settings) == value.Settings;
+        if (value.Settings.HDR is { Mode: HDRMode.Hdr }) return ResetHDR(scope, value.Identity.Path, value.Settings, baselineCaptureSharpening) == value.Settings;
         if (PhotoInput.IsRaster(value.Identity.Path)) {
             var hasDormantRawWb = !value.Settings.CameraWhiteBalance || value.Settings.AsShotTemperature != null;
             var comparable = value.Settings.Copy() with {
@@ -357,8 +376,18 @@ public static class EditorAdjustmentRules
 
     internal static bool ClearsMigrationReceipt(EditorResetScope scope) => scope.Kind == EditorResetKind.All;
 
-    private static AdjustmentSnapshot ResetHDR(EditorResetScope scope, AdjustmentSnapshot settings) =>
-        settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope), AIDenoiseMode = ResetsAI(scope) ? null : settings.AIDenoiseMode };
+    private static AdjustmentSnapshot ResetHDR(EditorResetScope scope, string path, AdjustmentSnapshot settings, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    {
+        var reset = settings with { HDR = ResetHDR(scope, settings.HDR!), HDRCameraAIEnabled = settings.HDRCameraAIEnabled && !ResetsAI(scope), AIDenoiseMode = ResetsAI(scope) ? null : settings.AIDenoiseMode };
+        if ((scope.Kind == EditorResetKind.All || (scope.Kind == EditorResetKind.Group && scope.Group == EditorAdjustmentGroup.Detail)) &&
+            settings.Processing.Version == 4 && !PhotoInput.IsRaster(path) && !PhotoInput.IsX3f(path))
+        {
+            var defaultCs = ResolveDefaultCaptureSharpening(path, settings.Processing, settings.EffectiveCaptureSharpening, baselineCaptureSharpening);
+            if (settings.EffectiveCaptureSharpening != defaultCs)
+                reset = reset with { RawDetail = defaultCs.Enabled ? null : false, CaptureSharpening = defaultCs.RequiresSchemaV27 ? defaultCs : null };
+        }
+        return reset;
+    }
 
     private static HDRSettings ResetHDR(EditorResetScope scope, HDRSettings value)
     {

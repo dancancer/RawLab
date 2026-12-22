@@ -839,6 +839,17 @@ struct ViewingRenderTests {
         let neutral = RawEditorViewModel.neutralComparisonSettings(for: .default)
         check(!Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: .default, neutral: neutral),
               "default camera-WB RAW shares neutral rawCache")
+        let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        var freshAuto = RawSettings.default
+        freshAuto.captureSharpening = autoDefault
+        let autoNeutral = RawEditorViewModel.neutralComparisonSettings(for: freshAuto, baseline: autoDefault)
+        check(autoNeutral == freshAuto && !Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: freshAuto, neutral: autoNeutral),
+              "Auto Capture Sharpening baseline matches newly opened RAW and shares neutral rawCache")
+        var editedCS = freshAuto
+        editedCS.captureSharpening.radiusMode = .manual
+        editedCS.captureSharpening.radius = 1.30
+        check(editedCS != autoNeutral && Sony2FujiProcessor.rawCacheDiffersFromNeutral(settings: editedCS, neutral: autoNeutral),
+              "edited Capture Sharpening differs from baseline neutral rawCache")
         var customWB = RawSettings.default
         customWB.whiteBalanceMode = .custom
         customWB.temperature = 6800

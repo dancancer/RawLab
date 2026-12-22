@@ -324,6 +324,131 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
 }
 )shader";
 
+inline constexpr const char* kCaptureSharpeningShaderBody = R"shader(
+float csSmooth(float value) {
+    value = clamp(value, 0.0, 1.0);
+    return value * value * (3.0 - 2.0 * value);
+}
+float csRadialWeight(int x, int bandY) {
+    float dx = float(x) - roiRect.x;
+    float dy = float(bandY + int(sourceRow)) - roiRect.y;
+    float normR = sqrt(dx * dx + dy * dy) * roiRect.z;
+    return csSmooth((normR - 0.25) / 0.75);
+}
+void captureSharpeningPixel(uint i) {
+    if (i >= count) return;
+    int x = int(i % width), y = int(i / width);
+    if (stage == 17u) {
+        int rad = int(radius);
+        float invTwoSigSq = 0.5 / max(sigma * sigma, 1e-6);
+        float acc = 0.0, wSum = 0.0;
+        for (int d = -rad; d <= rad; ++d) {
+            int sx = clamp(x + d, 0, int(width) - 1);
+            float w = exp(-float(d * d) * invTwoSigSq);
+            acc += readA(uint(y) * width + uint(sx)) * w;
+            wSum += w;
+        }
+        writeA(i, acc / max(wSum, 1e-6));
+    } else if (stage == 18u) {
+        int rad = int(radius);
+        float invTwoSigSq = 0.5 / max(sigma * sigma, 1e-6);
+        float acc = 0.0, wSum = 0.0;
+        for (int d = -rad; d <= rad; ++d) {
+            int sy = clamp(y + d, 0, int(height) - 1);
+            float w = exp(-float(d * d) * invTwoSigSq);
+            acc += readA(uint(sy) * width + uint(x)) * w;
+            wSum += w;
+        }
+        float val = acc / max(wSum, 1e-6);
+        if (direction == 1u) {
+            val = readB(i) / max(val, 1e-6);
+        } else if (direction == 2u) {
+            val = readB(i) * val;
+        } else if (direction == 3u) {
+            float rw = csRadialWeight(x, y);
+            val = (1.0 - rw) * readB(i) + rw * val;
+        } else if (direction == 4u) {
+            val = readB(i) + val;
+        } else if (direction == 5u) {
+            val = max(readB(i), val);
+        }
+        writeA(i, val);
+    } else if (stage == 19u) {
+        if (direction == 0u) {
+            int xl = max(x - 1, 0), xr = min(x + 1, int(width) - 1);
+            int ru = max(y - 1, 0), rd = min(y + 1, int(height) - 1);
+            float uL = readA(uint(ru) * width + uint(xl)), uC = readA(uint(ru) * width + uint(x)), uR = readA(uint(ru) * width + uint(xr));
+            float mL = readA(uint(y) * width + uint(xl)), mR = readA(uint(y) * width + uint(xr));
+            float dL = readA(uint(rd) * width + uint(xl)), dC = readA(uint(rd) * width + uint(x)), dR = readA(uint(rd) * width + uint(xr));
+            float gx = ((uR - uL) + 2.0 * (mR - mL) + (dR - dL)) * 0.125;
+            float gy = ((dL - uL) + 2.0 * (dC - uC) + (dR - uR)) * 0.125;
+            float sig = sqrt(max(vignette.x * readB(i) + vignette.y, 1e-12));
+            float snr = sqrt(gx * gx + gy * gy) / (vignette.z * sig);
+            writeA(i, csSmooth((snr - grain.x) / (grain.y - grain.x)));
+        } else if (direction == 1u) {
+            float h = readB(i);
+            writeA(i, h >= 1.0 ? 0.0 : readA(i) * (1.0 - h));
+        } else if (direction == 2u) {
+            float v = readA(i) / max(readB(i), 1e-6);
+            float rw = csRadialWeight(x, y);
+            writeA(i, (1.0 - rw) * v);
+            writeB(i, rw * v);
+        } else if (direction == 3u) {
+            writeA(i, readA(i) * readB(i));
+        } else if (direction == 4u) {
+            uint idx = (outputRow + uint(y)) * width + uint(x);
+            writeA(i, readA(idx) - readB(idx));
+        } else {
+            uint idx = (outputRow + uint(y)) * width + uint(x);
+            float m = readB(idx);
+            writeA(i, m > 0.0 ? readA(i) * m : 0.0);
+        }
+    } else if (stage == 20u) {
+        if (direction == 0u) {
+            int r = int(outputRow) + y;
+            uint idx = uint(r) * width + uint(x);
+            float lv = readA(idx);
+            float d = readB(i);
+            if (isnan(lv) || isinf(lv) || isnan(d) || isinf(d)) {
+                writeA(i, d + lv);
+                return;
+            }
+            float g = 1.0;
+            if (d != 0.0 && lv > 1e-6) {
+                float sh = lv + d;
+                if (isnan(sh) || isinf(sh)) {
+                    writeA(i, sh);
+                    return;
+                }
+                if (epsilon >= 0.0) {
+                    int xl = max(x - 1, 0), xr = min(x + 1, int(width) - 1);
+                    int ru = max(r - 1, 0), rd = min(r + 1, int(height) - 1);
+                    float u0 = readA(uint(ru) * width + uint(xl)), u1 = readA(uint(ru) * width + uint(x)), u2 = readA(uint(ru) * width + uint(xr));
+                    float m0 = readA(uint(r) * width + uint(xl)), m2 = readA(uint(r) * width + uint(xr));
+                    float d0 = readA(uint(rd) * width + uint(xl)), d1 = readA(uint(rd) * width + uint(x)), d2 = readA(uint(rd) * width + uint(xr));
+                    float lo = min(min(min(u0, u1), min(u2, m0)), min(min(lv, m2), min(d0, min(d1, d2))));
+                    float hi = max(max(max(u0, u1), max(u2, m0)), max(max(lv, m2), max(d0, max(d1, d2))));
+                    sh = clamp(sh, lo * (1.0 - epsilon), hi * (1.0 + epsilon));
+                }
+                g = sh / lv;
+            }
+            writeA(i, g);
+        } else {
+            uint rowBase = (outputRow + i) * width;
+            float rowSum = 0.0;
+            for (uint col = 0u; col < width; ++col) {
+                rowSum += readA(rowBase + col);
+            }
+            writeA(i, rowSum);
+        }
+    }
+}
+)shader";
+
 inline std::string filterShaderBody() {
     return std::string(kFilterShaderBodyPart1) + kFilterShaderBodyPart2;
+}
+
+inline std::string captureSharpeningShaderBody() {
+    return std::string(kCaptureSharpeningShaderBody);
 }

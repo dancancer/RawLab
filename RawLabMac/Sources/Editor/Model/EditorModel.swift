@@ -20,6 +20,11 @@ final class EditorModel {
         var detailScale: CGFloat = 1
         var sharpenMaskOverlay: CGImage?
         var sharpenMaskPreviewActive = false
+        var captureSharpeningReport: CaptureSharpeningReport?
+        var captureSharpeningMaskPreviewActive = false
+        var captureSharpeningMaskPreviewImage: CGImage?
+        var captureSharpeningZoomTo100RequestToken: UInt64 = 0
+        var viewportActualZoomRatio: CGFloat = 1
         var maskOverlayImage: CGImage?
         var clippingOverlayEnabled = false
         var fullResolution = false
@@ -113,6 +118,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var dismissProcessingSettingsToken: UInt64 = 0
     }
 
     @Observable
@@ -205,6 +211,18 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard {
+        didSet {
+            if captureSharpeningDefaultsStore !== oldValue {
+                observeCaptureSharpeningDefaultsStore()
+            }
+        }
+    }
+    @ObservationIgnored var captureSharpeningDefaultsObserver: NSObjectProtocol?
+    @ObservationIgnored var lastObservedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored let captureSharpeningMaskEpochLock = NSLock()
+    @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
 
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
@@ -243,6 +261,24 @@ final class EditorModel {
         let previewScope: MacExactPreviewCache.Scope?
         let includeClipping: Bool
         let tileRenderID: UUID
+        var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+        var sourceIsProRAW: Bool = false
+
+        var effectiveNeutralSettings: Adjustments {
+            var neutral = settings.neutralSettings
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
+
+        var effectiveNeutralGeometrySettings: Adjustments {
+            var neutral = settings.neutralGeometrySettings
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
     }
 
     enum CanvasProbeKind {
@@ -541,6 +577,7 @@ final class EditorModel {
         }
         timer.resume()
         debounceTimer = timer
+        observeCaptureSharpeningDefaultsStore()
         startExternalStoreWatcher()
         let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressureSource.setEventHandler { [weak self] in
@@ -570,6 +607,10 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
+        if let observer = captureSharpeningDefaultsObserver {
+            NotificationCenter.default.removeObserver(observer)
+            captureSharpeningDefaultsObserver = nil
+        }
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()

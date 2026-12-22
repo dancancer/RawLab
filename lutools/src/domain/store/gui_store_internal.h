@@ -5,6 +5,7 @@
 #include "domain/store/edit_store_sqlite.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
+#include "sony2fuji/raw_processor.h"
 
 #include <optional>
 #include <string>
@@ -19,6 +20,7 @@ struct ParsedAdjustments {
     int procVer = 3;
     std::string x3fMode = "normal-v1";
     std::optional<bool> rawDetail;
+    std::optional<CaptureSharpeningConfig> captureSharpening;
     std::string expModeCanonical = "preview";
     std::string wbModeInput = "camera";
     double effectiveTemp = 6500.0;

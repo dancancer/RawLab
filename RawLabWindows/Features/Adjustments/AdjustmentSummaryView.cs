@@ -16,6 +16,12 @@ internal static class AdjustmentSummaryView
         if (payload.Source.IsHDR) root.Children.Add(AdjustmentDialogLayout.Text("HDR · " + Loc.Text("相对白平衡")));
         root.Children.Add(AdjustmentDialogLayout.Text(Loc.Text(model.IncludesGeometry ? "包含几何或镜头调整。" : "未包含几何与镜头。")));
         if (model.RecipeNote is { } note) root.Children.Add(AdjustmentDialogLayout.Text(note));
+        if (model.IncludesCaptureSharpening && !string.IsNullOrEmpty(model.CaptureSharpeningText))
+        {
+            var csLine = AdjustmentDialogLayout.Text(Loc.Text("捕获锐化") + " · " + model.CaptureSharpeningText);
+            AutomationProperties.SetAutomationId(csLine, identifier + ".capture_sharpening");
+            root.Children.Add(csLine);
+        }
         if (!showGroups) return root;
         foreach (var group in model.Groups) {
             var rows = new StackPanel { Margin = new Thickness(16, 4, 0, 8) };

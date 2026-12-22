@@ -1,4 +1,5 @@
 #include "domain/store/gui_store_internal.h"
+#include "domain/store/gui_store_capture_sharpening.h"
 
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/effects/photo_local_masks.h"
@@ -260,7 +261,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         throw StoreError(2, "invalid_argument", "adjustments must be an object");
     }
     static const std::unordered_set<std::string> kAllowedKeys = {
-        "processing_version", "x3f_mode", "raw_detail", "exposure_mode",
+        "processing_version", "x3f_mode", "raw_detail", "capture_sharpening", "exposure_mode",
         "exposure", "contrast", "highlights", "shadows", "s_curve",
         "saturation", "vibrance", "black_point", "white_point",
         "clarity", "dehaze", "texture", "sharpening", "sharpen_v2", "strength",
@@ -295,20 +296,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         }
         out.procVer = static_cast<int>(pv);
     }
-    if (adjustments.contains("raw_detail")) {
-        const Json& detail = adjustments.at("raw_detail");
-        if (detail.is_null()) {
-            out.rawDetail = true;
-        } else {
-            if (!detail.is_string() || (detail.get<std::string>() != "on" && detail.get<std::string>() != "off")) {
-                throw StoreError(2, "invalid_argument", "raw_detail must be on or off");
-            }
-            out.rawDetail = detail.get<std::string>() == "on";
-        }
-        if (!*out.rawDetail && (isRaster || (adjustments.contains("processing_version") && out.procVer != 4))) {
-            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
-        }
-    }
+    parseAdjustmentsCaptureSharpening(adjustments, isRaster, out);
 
     out.expModeCanonical = isRaster ? "sensor" : "preview";
     if (adjustments.contains("exposure_mode")) {

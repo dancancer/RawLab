@@ -151,6 +151,8 @@ int main() {
     const std::string filterRgb = std::string(d3d11FilterRgbShaderPrefix()) + filterTail;
     const std::string filterProxy = std::string(d3d11FilterProxyShaderPrefix()) + filterTail;
     const std::string filterFloat = std::string(d3d11FilterFloatShaderPrefix()) + filterTail;
+    const std::string captureFloat = std::string(d3d11FilterFloatShaderPrefix()) + captureSharpeningShaderBody() +
+        "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { captureSharpeningPixel(baseIndex + id.x); }\n";
     const std::string surface = kD3DSurfaceShaderSource;
     const std::string eaw = d3d11EawShaderSource();
     const std::string& hdrShader = hdr::d3d11HdrShaderSource();
@@ -165,6 +167,7 @@ int main() {
         {"RawLab photo rgb filters", &filterRgb, "main", "cs_5_0", nullptr, 112 * KiB, kFloorMs},
         {"RawLab photo proxy filters", &filterProxy, "main", "cs_5_0", nullptr, 100 * KiB, kFloorMs},
         {"RawLab filters", &filterFloat, "main", "cs_5_0", nullptr, 88 * KiB, kFloorMs},
+        {"RawLab capture sharpening", &captureFloat, "main", "cs_5_0", nullptr, 64 * KiB, kFloorMs},
         {"RawLab basic field shader", &kD3DBasicFieldShader, "main", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
         {"RawLab geometry shader", &kD3DGeometryShader, "main", "cs_5_0", nullptr, 20 * KiB, kFloorMs},
         {"RawLab output post shader", &kD3DOutputPostShader, "outputSharpen3x3", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
@@ -257,6 +260,7 @@ int main() {
         {&filterRgb, "Parameters", sizeof(FilterParams)},
         {&filterProxy, "Parameters", sizeof(FilterParams)},
         {&filterFloat, "Parameters", sizeof(FilterParams)},
+        {&captureFloat, "Parameters", sizeof(FilterParams)},
         {&kD3DBasicFieldShader, "BasicFieldCb", sizeof(D3DBasicFieldGpuParams)},
         {&kD3DGeometryShader, "GeometryCb", sizeof(D3DGeometryGpuParams)},
         {&kD3DOutputPostShader, "OutputPostCb", sizeof(D3DOutputPostGpuParams)},

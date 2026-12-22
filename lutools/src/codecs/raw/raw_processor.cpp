@@ -217,7 +217,8 @@ void RawLabLibRaw::dualInterpolate() {
     }
 }
 
-RAWProcessor::Impl::Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
+RAWProcessor::Impl::Impl(bool legacySonyCrop)
+    : rawProcessor_(std::make_unique<RawLabLibRaw>()), legacySonyCrop_(legacySonyCrop) {
     configureLibRawConcurrency();
     if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
 }
@@ -231,6 +232,7 @@ RAWProcessor::Impl::~Impl() {
 }
 
 void RAWProcessor::Impl::invalidateState() {
+    captureCache_.reset();
     cameraHDRInspected_ = false;
     inspectedCameraHDRWidth_ = 0;
     inspectedCameraHDRHeight_ = 0;
@@ -267,6 +269,9 @@ void RAWProcessor::Impl::invalidateState() {
     supportsCaptureSharpeningSource_ = false;
     supportsDualDemosaicSource_ = false;
     lastCaptureSharpening_ = {};
+    focalPlaneExif_ = {};
+    resolvedPixelPitchUm_ = 0.0f;
+    exifAperture_ = 0.0f;
     lastDualDemosaic_ = {};
     lastDualRun_ = {};
     dualNoise_.clear();
@@ -508,12 +513,13 @@ ErrorCode RAWProcessor::Impl::estimatePreviewExposure(const RAWProcessOptions& o
     LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
         options.lensCorrection, width, height, channels);
     float previewEV = 0.0f;
-    outBaselineEV = measureBaselineEV(width, height, channels, cameraMatrix, scale,
+    outBaselineEV = measureBaselineEV(data.image, width, height, channels, cameraMatrix, scale,
         correction, nullptr, options, &previewEV);
     return ErrorCode::Success;
 }
 
 float RAWProcessor::Impl::measureBaselineEV(
+    const uint16_t (*image)[4],
     int width,
     int height,
     int channels,
@@ -524,7 +530,6 @@ float RAWProcessor::Impl::measureBaselineEV(
     const RAWProcessOptions& options,
     float* outPreviewEV
 ) {
-    const auto& data = rawProcessor_->imgdata;
     float baseline = options.applyBaselineExposure ? sceneExposureEV(metadataExposureEV_) : 0;
     if (outPreviewEV) *outPreviewEV = 0;
     if (options.matchEmbeddedPreviewExposure) {
@@ -538,7 +543,7 @@ float RAWProcessor::Impl::measureBaselineEV(
                 const int row = (2 * y + 1) * height / 256;
                 const int col = (2 * x + 1) * width / 256;
                 if (correction.hasGeometry()) correction.map(col, row, 1, 1, coordinates);
-                const auto p = sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
+                const auto p = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
                     correction, replacement, row, col, correction.hasGeometry() ? coordinates : nullptr);
                 luminance.push_back(std::max(0.0f, .2126f * p.r + .7152f * p.g + .0722f * p.b));
             }
@@ -602,6 +607,20 @@ const std::string& RAWProcessor::getLastError() const { return pImpl_->getLastEr
 ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output) {
     return pImpl_->readBayerSource(options, output);
 }
+ErrorCode RAWProcessor::renderCaptureSharpeningMaskPreview(
+    const RAWProcessOptions& options,
+    int orientedRoiX0,
+    int orientedRoiY0,
+    int orientedRoiX1,
+    int orientedRoiY1,
+    std::vector<uint8_t>& outOrientedRgba8,
+    int& outWidth,
+    int& outHeight) {
+    return pImpl_->renderCaptureSharpeningMaskPreview(
+        options, orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1, outOrientedRgba8, outWidth, outHeight);
+}
+void RAWProcessor::releaseCaptureSharpeningCache() noexcept { pImpl_->releaseCaptureSharpeningCache(); }
+bool RAWProcessor::hasWarmCaptureSharpeningCache() const noexcept { return pImpl_->hasWarmCaptureSharpeningCache(); }
 bool RAWProcessor::getBayerMetadata(RAWBayerSource& output) const { return pImpl_->getBayerMetadata(output); }
 ErrorCode RAWProcessor::readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output) {
     return pImpl_->readCfaSource(options, output);

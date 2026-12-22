@@ -263,6 +263,9 @@ extension EditorModel {
             self.cancelWBProbe(); self.wbEyedropperEnabled = false
             self.cancelPointColorEyedropper()
             self.cancelMaskRangeEyedropper()
+            if mode != .none || keepCategoryOpen {
+                self.setCaptureSharpeningMaskPreview(false)
+            }
             self.endMaskBrushStroke()
             self.endSpotHealGesture()
             if self.hasActiveInteractiveCurveOrGrading {

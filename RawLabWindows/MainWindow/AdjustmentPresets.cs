@@ -43,7 +43,7 @@ public partial class MainWindow
             documentController.Exporting || documentController.Closing || workspaceController.AiJob.State.IsRunning)
             throw new AdjustmentTransferException(AdjustmentFailure.Draft);
         var committed = currentEditRecord.Edit ?? new SavedEdit(currentEditRecord.Identity,
-            PhotoInput.PrepareDefaultSettings(file).Capture(), null);
+            documentController.PrepareOpenBaselineDefaultSettings(file).Capture(), null);
         var snapshot = new SavedEdit(currentEditRecord.Identity, documentController.Settings.Capture(), CurrentLookIdentity());
         return AdjustmentTransfer.PreviewCapture(scope, snapshot, committed, CurrentTransferContext());
     }
@@ -144,7 +144,8 @@ public partial class MainWindow
         documentController.Settings.IsHDREditing,
         PreviewAdjustmentPayload,
         AdjustmentSummaryLookName,
-        CurrentTransferContext().SupportsHDRCameraDevelopment);
+        CurrentTransferContext().SupportsHDRCameraDevelopment,
+        CanTransferCaptureSharpening());
         editor.ShowDialog();
     }
 

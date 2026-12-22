@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 
-namespace sony2fuji { enum class RenderBackend : int32_t; struct CanonicalEditState; struct RAWBayerSource; struct RAWBayerOverride; }
+namespace sony2fuji { enum class RenderBackend : int32_t; struct CanonicalEditState; struct RAWBayerSource; struct RAWBayerOverride; struct RAWCaptureSharpeningReport; }
 namespace sony2fuji::hdr { struct RoiSessionCache; }
 
 struct sony2fuji_session_slot;
@@ -55,6 +55,7 @@ sony2fuji::ProcessingVersion hdrSessionProcessingVersion(const SessionLease& ses
 void hdrSessionDidRenderCPU(const SessionLease& session);
 void hdrSessionDidRenderBackend(const SessionLease& session, sony2fuji::RenderBackend backend);
 void hdrSessionDidDecodeRaw(const SessionLease& session);
+void hdrSessionSetCaptureSharpeningReport(const SessionLease& session, const sony2fuji::RAWCaptureSharpeningReport* report);
 sony2fuji::ProcessingCancellation hdrSessionCancellation(const SessionLease& session);
 sony2fuji::HdrProgress hdrSessionProgress(const SessionLease& session);
 std::shared_ptr<const sony2fuji::LensCorrectionDatabase> hdrSessionLensDatabase(const SessionLease& session);

@@ -288,11 +288,10 @@ final class RenderEngine {
                         baselineEV: Double(baseline),
                         metadataEV: Double(metadata),
                         asShotWhiteBalance: cameraWhiteBalance,
-                        supportsRawNoiseReduction: noiseReductionSupported == 1,
-                        supportsRawDetail: rawDetailSupported,
+                        supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
+                        captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
                         lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
-                        nativeWidth: Int(nativeWidth),
-                        nativeHeight: Int(nativeHeight)
+                        nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight)
                     )
                 }
             } else if surfaceStatus == SONY2FUJI_STATUS_UNSUPPORTED {
@@ -399,6 +398,7 @@ final class RenderEngine {
             shadows: statistics?.shadows, highlights: statistics?.highlights,
             baselineEV: Double(baseline), metadataEV: Double(metadata), asShotWhiteBalance: cameraWhiteBalance,
             supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
+            captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
             lensInfo: (raster || !includeStatistics) ? nil : lensInfo(for: url),
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
     }

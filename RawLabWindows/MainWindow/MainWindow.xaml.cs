@@ -271,6 +271,7 @@ public partial class MainWindow : Window
         InitializeWbProbe();
         InitializePointColorProbe();
         InitializeLocalTools();
+        WireCaptureSharpeningPanel();
         WireGeometryAndLookRows();
     }
 

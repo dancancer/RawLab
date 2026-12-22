@@ -60,6 +60,7 @@ extension EditorModel {
         AgentProbeSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        clearCaptureSharpeningMaskPreviewCache()
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
@@ -111,10 +112,16 @@ extension EditorModel {
         activeEngine: RenderEngine,
         includeLensDifference: Bool
     ) throws -> RenderEngine {
+        let effectiveNeutral = work.effectiveNeutralSettings
+        let captureSharpeningDiffers = !work.source.raster
+            && !RenderEngine.isX3fInput(work.file)
+            && work.settings.processing == .v4
+            && work.settings.captureSharpening != effectiveNeutral.captureSharpening
         let rawCacheDiffersFromNeutral = !work.settings.usesAsShotWhiteBalance
-            || work.settings.exposureMode != work.settings.neutralSettings.exposureMode
+            || work.settings.exposureMode != effectiveNeutral.exposureMode
             || work.settings.rawNoiseReduction != 0
             || work.settings.activeAIDenoise
+            || captureSharpeningDiffers
             || (includeLensDifference && work.settings.lensSettings.isEnabled)
         let isolateNeutral = !work.source.raster
             && managedEngineID == ObjectIdentifier(activeEngine)
@@ -137,7 +144,7 @@ extension EditorModel {
             for: work, activeEngine: activeEngine, includeLensDifference: renderOriginal)
         if renderOriginal {
             if let original = try refEngine.render(
-                work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                work.file, settings: work.effectiveNeutralSettings, lut: nil, edge: nil,
                 referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false,
                 shouldCancel: shouldCancel
             ) {
@@ -149,7 +156,7 @@ extension EditorModel {
             if isSuperseded() { return nil }
         }
         let resolved = try refEngine.render(
-            work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+            work.file, settings: work.effectiveNeutralGeometrySettings, lut: nil, edge: nil,
             referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false,
             shouldCancel: shouldCancel
         )
@@ -246,6 +253,7 @@ extension EditorModel {
         }
         sharpenMaskPreviewActive = active
         if active {
+            if captureSharpeningMaskPreviewActive { setCaptureSharpeningMaskPreview(false) }
             refreshSharpenMaskPreviewIfNeeded()
         } else {
             sharpenMaskRequestEpoch &+= 1

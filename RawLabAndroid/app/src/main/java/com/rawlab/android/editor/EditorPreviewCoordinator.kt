@@ -4,6 +4,7 @@ import android.util.Log
 import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentTransfer
 import com.rawlab.android.analytics.UsageEvent
+import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.editor.render.Work
 import com.rawlab.android.editor.render.WorkResult
@@ -111,15 +112,16 @@ internal class EditorPreviewCoordinator(
             val draft = current.draft ?: return
             val refitted = session.actions.fitGeometryDraft(draft, value.pair)
             if (refitted != draft) session.actions.incrementDraftRevision()
+            val projected = refitted.project(current.edits)
+            val draftPair = preserveInteractiveMetadata(request, current, value.pair, projected)
             mutable.value = EditorStateReducer.renderFinished(current).copy(
                 draft = refitted,
-                preview = value.pair,
+                preview = draftPair,
                 exact = !request.interactive,
                 lookDegraded = value.lookDegraded,
                 inputProfileMissing = value.inputProfileDegraded,
                 error = if (value.lookDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
             )
-            val projected = refitted.project(current.edits)
             session.actions.recordHslAcceptedPreview(request, projected, session.sourceRevision, session.currentRevision)
             session.actions.recordWbAcceptedPreview(request, projected, session.sourceRevision, session.currentRevision)
             session.emit(EditorSessionEvent.PreviewAccepted(request, projected, session.sourceRevision, session.currentRevision))
@@ -174,9 +176,7 @@ internal class EditorPreviewCoordinator(
         val processingMigration = if (request.importing) {
             runCatching { editStore.processingMigration(request.photo.identity) }.getOrNull()
         } else mutable.value.processingMigration
-        val preservedPair = if (request.interactive && !request.importing && value.pair.lens == null &&
-            mutable.value.photo?.identity == request.photo.identity
-        ) value.pair.copy(lens = mutable.value.preview?.lens) else value.pair
+        val preservedPair = preserveInteractiveMetadata(request, mutable.value, value.pair, settings)
         mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
             photo = request.photo,
             edits = settings,
@@ -188,6 +188,8 @@ internal class EditorPreviewCoordinator(
             saveState = if (request.restored && saved?.state == EditSaveState.SAVED) EditSaveState.RESTORED else saved?.state ?: mutable.value.saveState,
             saveError = if (saved == null) mutable.value.saveError else saved.formatMessage(strings),
             processingMigration = processingMigration,
+            defaultCaptureSharpening = if (request.importing) request.defaultCaptureSharpening else mutable.value.defaultCaptureSharpening,
+            baselineCaptureSharpening = if (request.importing) request.baselineCaptureSharpening else mutable.value.baselineCaptureSharpening,
         )
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
@@ -221,6 +223,8 @@ internal class EditorPreviewCoordinator(
                     edge = stage2Edge,
                     includeNeutral = true,
                     refineOnAccept = false,
+                    defaultCaptureSharpening = request.defaultCaptureSharpening,
+                    baselineCaptureSharpening = request.baselineCaptureSharpening,
                 ),
             )
         }
@@ -238,6 +242,28 @@ internal class EditorPreviewCoordinator(
             )
             viewport.scheduleDetailIfNeeded()
         }
+    }
+
+    private fun preserveInteractiveMetadata(
+        request: Work.Preview,
+        current: EditorState,
+        pair: PreviewPair,
+        effectiveEdits: EditSettings,
+    ): PreviewPair {
+        val prior = current.preview?.takeIf { current.photo?.identity == request.photo.identity } ?: return pair
+        val lens = if (request.interactive && !request.importing && pair.lens == null) prior.lens else pair.lens
+        val unsettledReport = request.refineOnAccept ||
+            (request.interactive && !request.importing &&
+                current.edits.effectiveCaptureSharpening == effectiveEdits.effectiveCaptureSharpening &&
+                (pair.captureSharpeningReport == null ||
+                    (pair.captureSharpeningReport.requested && !pair.captureSharpeningReport.applied)))
+        val report = if (unsettledReport && pair.captureSharpeningReport?.applied != true) {
+            prior.captureSharpeningReport
+        } else {
+            pair.captureSharpeningReport
+        }
+        return if (lens === pair.lens && report === pair.captureSharpeningReport) pair
+        else pair.copy(lens = lens, captureSharpeningReport = report)
     }
 
     private fun acceptAutoExposure(value: WorkResult.AutoExposure) {
@@ -304,6 +330,7 @@ internal class EditorPreviewCoordinator(
             Work.Preview(
                 current.photo!!, edits, interactive, session.gpuMode(),
                 edge = session.actions.interactiveEdge(session.previewLongEdge, interactive),
+                baselineCaptureSharpening = current.baselineCaptureSharpening,
             ),
         )
         if (!interactive) persist(current.photo, edits, clearProcessingMigration = clearProcessingMigration) { saved ->
@@ -384,8 +411,11 @@ internal class EditorPreviewCoordinator(
                     if (AdjustmentTransfer.sameAdjustments(edits, photo.defaultEditSettings(), photo.inputKind == PhotoInputKind.RAW)) {
                         session.actions.clearPendingResetMigration(null, null)
                         val restored = record.settings ?: photo.defaultEditSettings()
+                        val baselineCs = com.rawlab.android.editor.render.resolveOpenBaselineCaptureSharpening(
+                            photo, record.settings, mutable.value.defaultCaptureSharpening,
+                        )
                         if (restored != edits) session.incrementEditRevision()
-                        mutable.value = mutable.value.copy(edits = restored)
+                        mutable.value = mutable.value.copy(edits = restored, baselineCaptureSharpening = baselineCs)
                         session.actions.includeIndependentRecipeLook(restored)
                         session.actions.renderCommittedForNavigation()
                         accept(EditSaveResult(if (record.settings == null) EditSaveState.NONE else EditSaveState.RESTORED))

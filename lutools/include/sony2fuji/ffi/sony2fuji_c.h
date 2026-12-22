@@ -3217,20 +3217,11 @@ typedef struct sony2fuji_camera_input_profile_info {
     uint8_t reserved[7];
 } sony2fuji_camera_input_profile_info;
 
-/* Probes and validates a standalone .dcp file; when raw_path is non-NULL and non-empty,
-   also inspects the RAW source and checks camera model / source compatibility. */
-sony2fuji_status sony2fuji_probe_camera_input_profile(
-    const char* dcp_path,
-    const char* raw_path,
-    sony2fuji_camera_input_profile_info* out_info
-);
+/* Probes a standalone .dcp file and optionally checks RAW source compatibility. */
+sony2fuji_status sony2fuji_probe_camera_input_profile(const char* dcp_path, const char* raw_path, sony2fuji_camera_input_profile_info* out_info);
 
-/* Lists embedded camera profiles (IFD0 + ExtraCameraProfiles tag 50933) from a DNG file
-   as a UTF-8 JSON array in out_json_blob (release via sony2fuji_release_blob). */
-sony2fuji_status sony2fuji_list_dng_embedded_profiles(
-    const char* dng_path,
-    sony2fuji_blob* out_json_blob
-);
+/* Lists embedded camera profiles from a DNG as UTF-8 JSON (release via sony2fuji_release_blob). */
+sony2fuji_status sony2fuji_list_dng_embedded_profiles(const char* dng_path, sony2fuji_blob* out_json_blob);
 
 /* ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ── */
 
@@ -3338,26 +3329,11 @@ typedef struct sony2fuji_scopes_result_v1 {
     sony2fuji_scope_probe_result_v1 live_probe;
 } sony2fuji_scopes_result_v1;
 
-/* Stateless, thread-safe read-only scope evaluation (Luma Waveform, RGB Parade,
-   Vectorscope, column stats, and up to 4 pinned anchors + 1 live probe locus).
-   Supports SONY2FUJI_PIXEL_RGB8, RGBA8, BGRA8, and RGBA16 buffers. */
-sony2fuji_status sony2fuji_compute_scopes(
-    const sony2fuji_buffer* image,
-    const sony2fuji_scopes_config_v1* config,
-    sony2fuji_scopes_result_v1* out_result
-);
+/* Stateless, thread-safe read-only scope evaluation (RGB8, RGBA8, BGRA8, RGBA16). */
+sony2fuji_status sony2fuji_compute_scopes(const sony2fuji_buffer* image, const sony2fuji_scopes_config_v1* config, sony2fuji_scopes_result_v1* out_result);
 
-/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope,
-   and Tone Curve normalized input/output locus. tone_curve may be NULL (identity). */
-sony2fuji_status sony2fuji_scopes_project_rgb(
-    float r,
-    float g,
-    float b,
-    float norm_x,
-    const sony2fuji_tone_curve_set_v2_config* tone_curve,
-    sony2fuji_scope_tone_curve_sample_mode sample_mode,
-    sony2fuji_scope_probe_result_v1* out_probe
-);
+/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope, and Tone Curve. */
+sony2fuji_status sony2fuji_scopes_project_rgb(float r, float g, float b, float norm_x, const sony2fuji_tone_curve_set_v2_config* tone_curve, sony2fuji_scope_tone_curve_sample_mode sample_mode, sony2fuji_scope_probe_result_v1* out_probe);
 
 typedef enum sony2fuji_scope_trace_kind {
     SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM = 0,
@@ -3370,26 +3346,8 @@ typedef enum sony2fuji_scope_trace_pixel_format {
     SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8 = 1  /* premultiplied [B, G, R, A], 4 bytes/pixel */
 } sony2fuji_scope_trace_pixel_format;
 
-/* Stateless, thread-safe colorization of normalized scope density maps into top-down
-   4-byte-per-pixel trace images (RGBA8 or premultiplied BGRA8).
-   - LUMA_WAVEFORM: plane0 = luma_waveform [rows * cols], plane1/plane2 = NULL;
-     output is width * height * 4 bytes (row 0 = top, flipped from density row 0 = bottom).
-   - RGB_PARADE: plane0/1/2 = parade_r/g/b [rows * cols];
-     output is (width * 3) * height * 4 bytes (side-by-side R | G | B, row 0 = top).
-   - VECTORSCOPE: plane0 = vectorscope [size * size] (width == height == size), plane1/2 = NULL;
-     output is width * height * 4 bytes (row 0 = +Cr top).
-   width and height must be in [1, 512]; out_pixels must not overlap input planes. */
-sony2fuji_status sony2fuji_scopes_render_trace(
-    sony2fuji_scope_trace_kind kind,
-    sony2fuji_scope_trace_pixel_format pixel_format,
-    uint32_t width,
-    uint32_t height,
-    const float* plane0,
-    const float* plane1,
-    const float* plane2,
-    uint8_t* out_pixels,
-    size_t out_size_bytes
-);
+/* Stateless colorization of scope density maps into top-down 4-byte-per-pixel trace images. */
+sony2fuji_status sony2fuji_scopes_render_trace(sony2fuji_scope_trace_kind kind, sony2fuji_scope_trace_pixel_format pixel_format, uint32_t width, uint32_t height, const float* plane0, const float* plane1, const float* plane2, uint8_t* out_pixels, size_t out_size_bytes);
 
 /* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
 
@@ -3432,24 +3390,45 @@ typedef struct sony2fuji_jpeg_size_estimate_result_v1 {
     uint64_t max_bytes;
 } sony2fuji_jpeg_size_estimate_result_v1;
 
-sony2fuji_status sony2fuji_estimate_jpeg_file_size(
-    const sony2fuji_buffer* preview_buffer, // optional (NULL allowed; supports RGB8/RGBA8/BGRA8)
-    const sony2fuji_jpeg_size_estimate_config_v1* config,
-    sony2fuji_jpeg_size_estimate_result_v1* out_result
-);
+sony2fuji_status sony2fuji_estimate_jpeg_file_size(const sony2fuji_buffer* preview_buffer, const sony2fuji_jpeg_size_estimate_config_v1* config, sony2fuji_jpeg_size_estimate_result_v1* out_result);
 
-/* ── Source Capture Metadata Extraction (Read-Only, Bounded Seekable I/O) ─ */
+/* Extracts EXIF/GPS capture metadata as UTF-8 JSON (release via sony2fuji_release_blob). */
+sony2fuji_status sony2fuji_extract_capture_metadata_json(const char* input_path, sony2fuji_blob* out_json_blob);
 
-/* Extracts EXIF/GPS capture metadata from a RAW/DNG/TIFF/JPEG/PNG/WebP/RAF/CR3/HEIF
-   source file using bounded seekable I/O (never buffers full RAW files into memory)
-   as a UTF-8 JSON object mapping standard EXIF tag names (e.g. "Make", "Model",
-   "ExposureTime", "FNumber", "PhotographicSensitivity", "DateTimeOriginal",
-   "LensSerialNumber", "GPSLatitude") to EXIF-formatted string values.
-   Release *out_json_blob via sony2fuji_release_blob. */
-sony2fuji_status sony2fuji_extract_capture_metadata_json(
-    const char* input_path,
-    sony2fuji_blob* out_json_blob
-);
+/* ── Capture Sharpening v2 Diagnostics & Mask Preview (Read-Only) ──────── */
+#define SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION 1u
+
+typedef enum sony2fuji_capture_sharpening_auto_source {
+    SONY2FUJI_CAPTURE_SHARPENING_AUTO_NONE = 0,
+    SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_AND_IMAGE = 1,
+    SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_ONLY = 2,
+    SONY2FUJI_CAPTURE_SHARPENING_AUTO_IMAGE_ONLY = 3,
+    SONY2FUJI_CAPTURE_SHARPENING_AUTO_FALLBACK = 4
+} sony2fuji_capture_sharpening_auto_source;
+
+typedef struct sony2fuji_capture_sharpening_report_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t requested;
+    uint32_t eligible;
+    uint32_t applied;
+    sony2fuji_capture_sharpening_auto_source auto_source;
+    int32_t noise_tiles;
+    int32_t iterations;
+    uint64_t clipped_pixels;
+    float applied_sigma;
+    float estimated_auto_sigma;
+    float diffraction_sigma;
+    float image_sigma;
+    float pixel_pitch_um;
+    float aperture;
+    float corner_boost;
+    float mean_mask;
+} sony2fuji_capture_sharpening_report_v1;
+
+sony2fuji_status sony2fuji_session_get_capture_sharpening_report(const sony2fuji_session* session, sony2fuji_capture_sharpening_report_v1* out_report);
+
+sony2fuji_status sony2fuji_session_render_capture_sharpening_mask_preview(sony2fuji_session* session, const char* input_path, float norm_x0, float norm_y0, float norm_x1, float norm_y1, uint32_t max_output_long_edge, sony2fuji_buffer* out_rgba8);
 
 #ifdef __cplusplus
 } // extern "C"

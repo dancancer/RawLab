@@ -175,6 +175,34 @@ public sealed class DxgiDisplayTests
     }
 
     [Fact]
+    public void DxgiDisplayResource_AfterForceDispose_TryGetFallbackReturnsNullWithoutFactoryAndTryRetainReturnsFalse()
+    {
+        var probe = new DisposableProbe();
+        var readbackCalls = 0;
+        var resource = new DxgiDisplayResource(
+            probe,
+            pixelWidth: 8,
+            pixelHeight: 6,
+            openD3D9Surface: () => IntPtr.Zero,
+            canUseD3DImage: () => false,
+            fallbackFactory: () =>
+            {
+                Interlocked.Increment(ref readbackCalls);
+                return CreateSolidBitmap(8, 6);
+            });
+
+        resource.ForceDispose();
+
+        Assert.True(resource.IsDisposed);
+        Assert.True(probe.IsDisposed);
+        Assert.False(resource.TryRetainDisplay());
+        Assert.Null(resource.TryGetFallbackImage());
+        Assert.Equal(0, Volatile.Read(ref readbackCalls));
+        Assert.Throws<ObjectDisposedException>(() => _ = resource.FallbackImage);
+        Assert.Equal(0, Volatile.Read(ref readbackCalls));
+    }
+
+    [Fact]
     public void DxgiDisplayResource_NormalRelease_RecyclesSurfaceWhileForceDisposeDisposes()
     {
         var normalProbe = new DisposableProbe();

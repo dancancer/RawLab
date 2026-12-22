@@ -138,7 +138,7 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
     versions.push_back(17);
     versions.push_back(18);
     if (hdrAvailable()) versions.push_back(19);
-    for (int version : {20, 21, 22, 23, 24, 25}) versions.push_back(version);
+    for (int version : {20, 21, 22, 23, 24, 25, 26, 27}) versions.push_back(version);
     std::cout << machineJson(envelope(opts.command, {{"recipe_versions", versions},
         {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
         {"worker_protocol", 1}, {"v25_capabilities", buildV25CapabilitiesJson()},
@@ -147,6 +147,11 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
             {"recipe_min_version", 7}, {"modes", {"legacy", "normal-v1"}}}},
         {"raw_detail", {{"recipe_min_version", 23}, {"processing_version", 4}, {"modes", {"on", "off"}},
             {"default", "on"}}},
+        {"capture_sharpening", {{"recipe_min_version", 27}, {"processing_version", 4},
+            {"radius_modes", {"v4_legacy", "auto", "manual"}}, {"radius_range", {0.4, 1.5}},
+            {"threshold_modes", {"auto", "manual"}}, {"threshold_range", {0.0, 100.0}},
+            {"iterations_range", {1, 10}}, {"anti_ringing_default", true},
+            {"corner_boost_range", {0.0, 0.5}}, {"mask_preview", true}, {"report", true}}},
         {"tiff_export", {{"recipe_min_version", 24}, {"bits_per_component", 16},
             {"compressions", {"deflate", "lzw"}},
             {"color_spaces", {"srgb", "display_p3", "adobe_rgb", "prophoto_rgb"}}}},

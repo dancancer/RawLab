@@ -215,7 +215,7 @@ private fun GeneralSettingsSection(
             modifier = Modifier.testTag("settings.haptics").semantics { contentDescription = hapticsLabel },
         )
     }
-    HorizontalDivider()
+    CaptureSharpeningPreferencesSection()
     val automaticLabel = stringResource(R.string.auto_update_check)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(automaticLabel, Modifier.weight(1f))

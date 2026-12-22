@@ -146,6 +146,13 @@ class GeometrySettingsTest {
         val editsMoved = EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(layers = listOf(movedLayer)))
         assertNotEquals(keyA, MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsMoved, 1200, "m1", 0))
         assertNotEquals(keyA, MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA.copy(geometry = GeometrySettings(straightenDegrees = 2f)), 1200, "m1", 0))
+        val autoCs = com.rawlab.android.settings.CaptureSharpeningSettings(radiusMode = com.rawlab.android.settings.CaptureSharpeningRadiusMode.AUTO)
+        val manualCs = com.rawlab.android.settings.CaptureSharpeningSettings(radiusMode = com.rawlab.android.settings.CaptureSharpeningRadiusMode.MANUAL, radius = 1.25f)
+        assertNotEquals(keyA, MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA.withCaptureSharpening(autoCs), 1200, "m1", 0))
+        assertNotEquals(
+            MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA.withCaptureSharpening(autoCs), 1200, "m1", 0),
+            MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA.withCaptureSharpening(manualCs), 1200, "m1", 0),
+        )
     }
 
     @Test fun batchRecoveryRetainsCompleteGeometrySnapshot() {

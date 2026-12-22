@@ -83,7 +83,7 @@ class Device final : public FilterDevice {
     EGLSurface surface = EGL_NO_SURFACE;
     bool ownsContext = true;
     bool ownsSurface = true;
-    GLuint program = 0, constants = 0;
+    GLuint program = 0, captureProgram = 0, constants = 0;
     FilterBufferPtr dummy;
     FilterBufferPool pool;
     size_t blockLimit = 0;
@@ -110,6 +110,10 @@ public:
                 if (program) {
                     glDeleteProgram(program);
                     program = 0;
+                }
+                if (captureProgram) {
+                    glDeleteProgram(captureProgram);
+                    captureProgram = 0;
                 }
             } catch (...) { }
             if (ownsContext) {
@@ -227,7 +231,21 @@ public:
     }
     void dispatch(FilterParams params, FilterBuffer& source, FilterBuffer* other,
                   FilterBuffer& output, FilterBuffer* second = nullptr) override {
-        glUseProgram(program);
+        GLuint activeProgram = program;
+        if (params.stage >= static_cast<uint32_t>(FilterStage::CaptureGaussH)) {
+            if (!captureProgram) {
+                const std::string csSource = std::string(prefix) + captureSharpeningShaderBody() +
+                    "\nvoid main() { captureSharpeningPixel(baseIndex + gl_GlobalInvocationID.x); }\n";
+                std::string shaderError;
+                captureProgram = gles_detail::compileAndLinkComputeProgramCached("capture_sharpening", csSource.c_str(), nullptr, &shaderError);
+                if (!captureProgram) {
+                    throw std::runtime_error(shaderError.empty() ? "GLES capture sharpening shader compile/link failed"
+                        : std::string("GLES capture sharpening shader: ") + shaderError);
+                }
+            }
+            activeProgram = captureProgram;
+        }
+        glUseProgram(activeProgram);
         FilterBuffer* buffers[] = {&source, other ? other : dummy.get(), &output, second ? second : dummy.get()};
         for (GLuint i = 0; i < 4; ++i)
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, static_cast<Buffer&>(buffers[i]->underlying()).name);

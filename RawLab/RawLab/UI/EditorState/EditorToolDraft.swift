@@ -278,6 +278,8 @@ public extension EditorToolSelection {
                 optics.bloomRadius = src.bloomRadius
                 result.filmOptics = optics.isDefault ? nil : optics
             }
+        case .captureSharpening:
+            result.captureSharpening = value.captureSharpening
         case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
             if result.isHDREditing, let keyPath = hdrRenditionKeyPath {
                 result.hdr?.renditionSettings[keyPath: keyPath] = value.hdr?.renditionSettings[keyPath: keyPath] ?? 0

@@ -6,6 +6,7 @@ import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.CameraInputProfileSettings
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LensSettings
 import com.rawlab.android.settings.ProcessingIdentity
@@ -22,6 +23,7 @@ internal data class MasterRecipePreviewKey(
     val rawDenoise: Int,
     val geometry: GeometrySettings,
     val lens: LensSettings,
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
 )
 
 internal object MasterRecipePreviewPlanner {
@@ -39,17 +41,19 @@ internal object MasterRecipePreviewPlanner {
     ): MasterRecipePreviewKey? {
         if (sourceKey.isNullOrBlank() || settings.isHDREditing) return null
         return if (inputKind == PhotoInputKind.RAW) {
+            val activeCs = if (settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
             MasterRecipePreviewKey(
                 sourceKey = sourceKey,
                 customTemperature = if (!settings.customWb) null else settings.temperature,
                 exposureMode = settings.exposureMode,
                 processing = settings.processing,
-                rawDetail = if (settings.processing.version == 4) settings.rawDetail else true,
+                rawDetail = activeCs.enabled,
                 inputProfile = if (settings.processing.version == 4) settings.inputProfile else null,
                 x3fMode = settings.x3fMode,
                 rawDenoise = 0,
                 geometry = settings.geometry,
                 lens = settings.lens,
+                captureSharpening = activeCs,
             )
         } else {
             MasterRecipePreviewKey(
@@ -74,9 +78,10 @@ internal object MasterRecipePreviewPlanner {
             lens = base.lens,
             geometry = base.geometry,
             processing = base.processing,
-            rawDetail = base.rawDetail,
+            rawDetail = base.effectiveCaptureSharpening.enabled,
             inputProfile = base.inputProfile,
             x3fMode = base.x3fMode,
+            captureSharpening = base.effectiveCaptureSharpening,
         )
         return cleaned.applyRecipe(recipe)
     }

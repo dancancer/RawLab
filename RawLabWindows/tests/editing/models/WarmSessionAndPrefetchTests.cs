@@ -29,7 +29,8 @@ public sealed class WarmSessionAndPrefetchTests
         int gpuMode = 1,
         string? aiModelDirectory = null,
         string aiDeviceID = "",
-        bool includesCompare = false) =>
+        bool includesCompare = false,
+        CaptureSharpeningSettings? baselineCaptureSharpening = null) =>
         WarmPhotoSessionKey.Create(
             path,
             source,
@@ -40,7 +41,8 @@ public sealed class WarmSessionAndPrefetchTests
             gpuMode,
             aiModelDirectory,
             aiDeviceID,
-            includesCompare);
+            includesCompare,
+            baselineCaptureSharpening);
 
     [Fact]
     public void WarmPhotoSessionLru_TakeBeforeParkPreventsSelfEvictionOfOldestStandby()
@@ -203,5 +205,157 @@ public sealed class WarmSessionAndPrefetchTests
         Assert.Equal(folder[1], PreviewRenderCoordinator.PickAdjacentPrefetchCandidate(folder, folder[2], direction: 1));
         Assert.Equal(folder[1], PreviewRenderCoordinator.PickAdjacentPrefetchCandidate(folder, folder[0], direction: -1));
         Assert.Null(PreviewRenderCoordinator.PickAdjacentPrefetchCandidate(folder, Path.GetFullPath("other.ARW"), direction: 1));
+    }
+
+    [Fact]
+    public void ShouldRunProgressiveStage1_AllowsNewRawWithAutoCaptureSharpening()
+    {
+        var autoSettings = PhotoInput.PrepareDefaultSettings("photo.ARW", new CaptureSharpeningDefaults());
+        Assert.Equal(CaptureSharpeningSettings.AutoDefault, autoSettings.CaptureSharpening);
+        var work = new RenderWork(
+            "photo.ARW",
+            autoSettings,
+            null,
+            Edge: 2000,
+            Interactive: true,
+            GpuMode: 1,
+            Compare: false,
+            Refine: true,
+            TransformGeneration: 0,
+            OpenRevision: 1,
+            Source: null,
+            AIIdentity: null);
+        Assert.True(PreviewRenderCoordinator.ShouldRunProgressiveStage1(work, adoptedWarmEngine: false));
+    }
+
+    [Fact]
+    public void RawCacheDiffersFromNeutral_DetectsCaptureSharpeningDivergenceOnV4Raw()
+    {
+        var autoDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var neutralAuto = NeutralReference.Settings("photo.ARW", autoDefault, CaptureSharpeningSettings.AutoDefault);
+        Assert.False(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", autoDefault, neutralAuto));
+
+        var manualCs = new Adjustments
+        {
+            CaptureSharpening = new CaptureSharpeningSettings(
+                Enabled: true,
+                RadiusMode: CaptureSharpeningRadiusMode.Manual,
+                Radius: 1.20)
+        };
+        Assert.True(RenderEngine.RawCacheDiffersFromNeutral(
+            "photo.ARW", manualCs, NeutralReference.Settings("photo.ARW", manualCs, CaptureSharpeningSettings.AutoDefault)));
+
+        var disabledFromAuto = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault with { Enabled = false } };
+        Assert.True(RenderEngine.RawCacheDiffersFromNeutral(
+            "photo.ARW", disabledFromAuto, NeutralReference.Settings("photo.ARW", disabledFromAuto, CaptureSharpeningSettings.AutoDefault)));
+
+        var legacyOff = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.Default with { Enabled = false } };
+        Assert.True(RenderEngine.RawCacheDiffersFromNeutral(
+            "photo.ARW", legacyOff, NeutralReference.Settings("photo.ARW", legacyOff, CaptureSharpeningSettings.Default)));
+
+        // X3F and pre-v4 processing do not activate capture sharpening in the decoded RAW cache key.
+        var x3fManual = new Adjustments
+        {
+            X3fMode = X3fMode.Legacy,
+            CaptureSharpening = manualCs.CaptureSharpening
+        };
+        Assert.False(RenderEngine.RawCacheDiffersFromNeutral(
+            "photo.X3F", x3fManual, NeutralReference.Settings("photo.X3F", x3fManual, CaptureSharpeningSettings.Default)));
+
+        var v3Settings = new Adjustments { Processing = ProcessingIdentity.V3 };
+        Assert.False(RenderEngine.RawCacheDiffersFromNeutral(
+            "photo.ARW", v3Settings, NeutralReference.Settings("photo.ARW", v3Settings, CaptureSharpeningSettings.Default)));
+    }
+
+    [Fact]
+    public void WarmPhotoSessionKey_DistinguishesCaptureSharpeningSettingsAndCompareBaseline()
+    {
+        var rawPath = Path.GetFullPath("cs-warm.ARW");
+        var rawId = Identity(rawPath);
+
+        var legacyDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.Default };
+        var autoDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var manualCs = new Adjustments
+        {
+            CaptureSharpening = new CaptureSharpeningSettings(
+                Enabled: true,
+                RadiusMode: CaptureSharpeningRadiusMode.Manual,
+                Radius: 1.20)
+        };
+        var disabledCs = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.Default with { Enabled = false } };
+
+        var keyDefault = KeyFor(rawPath, rawId, legacyDefault);
+        var keyAuto = KeyFor(rawPath, rawId, autoDefault);
+        var keyManual = KeyFor(rawPath, rawId, manualCs);
+        var keyDisabled = KeyFor(rawPath, rawId, disabledCs);
+
+        Assert.False(keyAuto.MatchesExact(keyManual, requireCompare: false));
+        Assert.False(keyAuto.MatchesExact(keyDefault, requireCompare: false));
+        Assert.False(keyManual.MatchesExact(keyDefault, requireCompare: false));
+        Assert.False(keyDefault.MatchesExact(keyDisabled, requireCompare: false));
+
+        // Prefetch with CaptureSharpeningDefaults matches newly opened unedited RAW settings.
+        var prefetchedAuto = PhotoInput.PrepareDefaultSettings(rawPath, new CaptureSharpeningDefaults());
+        var prefetchedKey = KeyFor(rawPath, rawId, prefetchedAuto);
+        Assert.True(prefetchedKey.MatchesExact(keyAuto, requireCompare: false));
+        Assert.False(prefetchedKey.MatchesExact(keyDefault, requireCompare: false));
+
+        // Compare warm hits also require matching neutral CaptureSharpening baseline.
+        var compareAutoBaseline = KeyFor(rawPath, rawId, manualCs, includesCompare: true, baselineCaptureSharpening: CaptureSharpeningSettings.AutoDefault);
+        var compareLegacyBaseline = KeyFor(rawPath, rawId, manualCs, includesCompare: true, baselineCaptureSharpening: CaptureSharpeningSettings.Default);
+        Assert.True(compareAutoBaseline.MatchesExact(compareLegacyBaseline, requireCompare: false));
+        Assert.False(compareAutoBaseline.MatchesExact(compareLegacyBaseline, requireCompare: true));
+    }
+
+    [Fact]
+    public void NormalizePublishedFrame_PreservesLensDuringInteractiveDragAndSuppressesStage1CaptureSharpeningReport()
+    {
+        var path = Path.GetFullPath("lens-cs.ARW");
+        var source = Identity(path);
+        var settings = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var lensInfo = new LensInfo(1, "FE 35mm F1.4 GM", "Sony FE 35mm f/1.4 GM", true, true, 1.02f, Array.Empty<LensCandidate>(), true);
+        var settledReport = new CaptureSharpeningReport(
+            Requested: true,
+            Eligible: true,
+            Applied: true,
+            AutoSource: CaptureSharpeningAutoSource.ExifAndImage,
+            NoiseTiles: 16,
+            Iterations: 3,
+            ClippedPixels: 0UL,
+            AppliedSigma: 0.76f,
+            EstimatedAutoSigma: 0.76f,
+            DiffractionSigma: 0.62f,
+            ImageSigma: 0.79f,
+            PixelPitchUm: 3.76f,
+            Aperture: 2.8f,
+            CornerBoost: 0.0f,
+            MeanMask: 0.45f);
+        var previousFrame = new RenderedImage(null, null, Array.Empty<uint>(), 0, 0, 0f, null, 3, Lens: lensInfo, CaptureSharpeningReport: settledReport);
+        var previousKey = PreviewRenderCoordinator.CreateNeutralReferenceKey(source, path, settings, 2000, CaptureSharpeningSettings.AutoDefault);
+
+        // Interactive drag frame with null Lens preserves previous LensInfo on same photo & settings.
+        var interactiveFrame = new RenderedImage(null, null, Array.Empty<uint>(), 0, 0, 0f, null, 3, Lens: null, CaptureSharpeningReport: settledReport);
+        var preserved = PreviewRenderCoordinator.NormalizePublishedFrame(
+            interactiveFrame, previousFrame, previousKey, source, settings, wasProgressiveStage1: false);
+        Assert.Same(lensInfo, preserved.Lens);
+        Assert.Same(settledReport, preserved.CaptureSharpeningReport);
+
+        // Progressive Stage-1 suppresses half-res CaptureSharpeningReport while exact/warm frames preserve it.
+        var stage1Normalized = PreviewRenderCoordinator.NormalizePublishedFrame(
+            interactiveFrame, previousResult: null, previousAcceptedAfter: null, source, settings, wasProgressiveStage1: true);
+        Assert.Null(stage1Normalized.CaptureSharpeningReport);
+        Assert.Null(stage1Normalized.Lens);
+
+        // Changing LensSettings or file identity must NOT carry stale LensInfo.
+        var editedLensSettings = settings.Clone();
+        editedLensSettings.Lens = new LensSettings(Distortion: true);
+        var afterLensEdit = PreviewRenderCoordinator.NormalizePublishedFrame(
+            interactiveFrame, previousFrame, previousKey, source, editedLensSettings, wasProgressiveStage1: false);
+        Assert.Null(afterLensEdit.Lens);
+
+        var replacedSource = source with { Length = source.Length + 1 };
+        var afterReplace = PreviewRenderCoordinator.NormalizePublishedFrame(
+            interactiveFrame, previousFrame, previousKey, replacedSource, settings, wasProgressiveStage1: false);
+        Assert.Null(afterReplace.Lens);
     }
 }

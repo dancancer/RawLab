@@ -5,8 +5,10 @@ import Foundation
 struct MacWarmPhotoSession {
     struct CachedFrame {
         let normalizedSettings: Adjustments
+        let baselineCaptureSharpening: CaptureSharpeningSettings
         let lut: URL?
         let lutIdentity: OriginalFileIdentity?
+        let inputProfileIdentity: OriginalFileIdentity?
         let edge: Int?
         let includeClipping: Bool
         let result: RenderedImage
@@ -15,13 +17,17 @@ struct MacWarmPhotoSession {
         let probedCameraHDR: HDRSourceInfo?
         let probedCameraHDRProcessing: sony2fuji_processing_version?
 
-        func matches(_ work: EditorModel.RenderWork) -> Bool {
+        func matches(
+            _ work: EditorModel.RenderWork,
+            inputProfileDirectory: URL = CameraInputProfileStore.directory
+        ) -> Bool {
             guard work.pass == .exact,
                   !work.editingGeometry,
                   !work.settings.isHDREditing,
                   !work.settings.activeAIDenoise,
                   edge == work.edge,
-                  (!work.includeClipping || includeClipping),
+                  (!work.includeClipping || (includeClipping && result.clipping != nil)),
+                  baselineCaptureSharpening == work.baselineCaptureSharpening,
                   lut == work.lut else {
                 return false
             }
@@ -32,7 +38,18 @@ struct MacWarmPhotoSession {
                     return false
                 }
             }
-            return normalizedSettings == MacWarmPhotoSession.normalizedSettings(work.settings)
+            let currentInputProfileIdentity = MacWarmPhotoSession.dcpInputProfileIdentity(
+                for: work.settings,
+                isRaster: work.source.raster,
+                directory: inputProfileDirectory
+            )
+            guard inputProfileIdentity == currentInputProfileIdentity else {
+                return false
+            }
+            return normalizedSettings == MacWarmPhotoSession.normalizedSettings(
+                work.settings,
+                isRaster: work.source.raster
+            )
         }
     }
 
@@ -42,9 +59,35 @@ struct MacWarmPhotoSession {
     var geometryReferenceCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
     var lastFrame: CachedFrame?
 
-    static func normalizedSettings(_ settings: Adjustments) -> Adjustments {
+    static func dcpInputProfileIdentity(
+        for settings: Adjustments,
+        isRaster: Bool,
+        directory: URL = CameraInputProfileStore.directory
+    ) -> OriginalFileIdentity? {
+        guard !isRaster,
+              !settings.isHDREditing,
+              settings.processing == .v4,
+              let profile = settings.inputProfile,
+              profile.source == .dcpFile,
+              let url = CameraInputProfileStore.resolveURLIfValid(for: profile, in: directory) else {
+            return nil
+        }
+        return try? OriginalFileIdentity(url)
+    }
+
+    static func normalizedSettings(_ settings: Adjustments, isRaster: Bool) -> Adjustments {
         var normalized = settings
-        normalized.resolveWhiteBalance(nil)
+        if isRaster {
+            let savedTemp = normalized.temperature
+            let savedTint = normalized.tint
+            let savedMode = normalized.whiteBalanceMode
+            normalized.resolveWhiteBalance(nil)
+            normalized.whiteBalanceMode = savedMode
+            normalized.temperature = savedTemp
+            normalized.tint = savedTint
+        } else {
+            normalized.resolveWhiteBalance(nil)
+        }
         normalized.resolveRawNoiseReductionSupport(true)
         return normalized
     }
@@ -275,7 +318,9 @@ extension EditorModel {
             originalCache = adopted.originalCache
             geometryReferenceCache = adopted.geometryReferenceCache
             activeManagedLastFrame = adopted.lastFrame
-            let instantHit = adopted.lastFrame.flatMap { $0.matches(work) ? $0 : nil }
+            let instantHit = adopted.lastFrame.flatMap {
+                $0.matches(work, inputProfileDirectory: adopted.engine.inputProfileDirectory) ? $0 : nil
+            }
             return (adopted.engine, true, instantHit)
         }
 
@@ -329,12 +374,19 @@ extension EditorModel {
             hdrInfo = nil
             hdrProcessing = nil
         }
+        let inputProfileIdentity = MacWarmPhotoSession.dcpInputProfileIdentity(
+            for: work.settings,
+            isRaster: work.source.raster,
+            directory: activeEngine.inputProfileDirectory
+        )
         activeManagedLastFrame = MacWarmPhotoSession.CachedFrame(
-            normalizedSettings: MacWarmPhotoSession.normalizedSettings(work.settings),
+            normalizedSettings: MacWarmPhotoSession.normalizedSettings(work.settings, isRaster: work.source.raster),
+            baselineCaptureSharpening: work.baselineCaptureSharpening,
             lut: work.lut,
             lutIdentity: lutIdentity,
+            inputProfileIdentity: inputProfileIdentity,
             edge: work.edge,
-            includeClipping: work.includeClipping,
+            includeClipping: work.includeClipping && result.clipping != nil,
             result: result,
             neutral: neutral,
             originalSourceSize: originalSourceSize,
@@ -469,6 +521,9 @@ extension EditorModel {
         let probeCameraRAW = probeCameraRAWSource
         let gpuMode = desiredEngineGPUMode
         let aiDir = RenderEngine.resolvedAIModelDirectory
+        let csDefaultsStore = captureSharpeningDefaultsStore
+        let configuredCSDefault = configuredCaptureSharpeningDefault
+        let includeClipping = clippingOverlayEnabled
         let epoch = prefetchControlLock.withLock { () -> UInt64 in
             prefetchCancelEpoch &+= 1
             inFlightPrefetchSource = nil
@@ -488,6 +543,9 @@ extension EditorModel {
                 probeCameraRAW: probeCameraRAW,
                 gpuMode: gpuMode,
                 aiDir: aiDir,
+                captureSharpeningDefaultsStore: csDefaultsStore,
+                configuredCaptureSharpeningDefault: configuredCSDefault,
+                includeClipping: includeClipping,
                 epoch: epoch,
                 isCancelled: isCancelled
             )
@@ -503,6 +561,9 @@ extension EditorModel {
         probeCameraRAW: (URL, sony2fuji_processing_version) throws -> HDRSourceInfo?,
         gpuMode: sony2fuji_gpu_mode,
         aiDir: URL?,
+        captureSharpeningDefaultsStore: UserDefaults,
+        configuredCaptureSharpeningDefault: CaptureSharpeningSettings,
+        includeClipping: Bool,
         epoch: UInt64,
         isCancelled: @escaping () -> Bool
     ) {
@@ -531,13 +592,27 @@ extension EditorModel {
         guard registered else { return }
 
         let savedState = try? store.readState(for: candidateURL).state
-        guard let candidateSettings = try? (savedState?.settings ?? RenderEngine.defaultSettings(for: candidateURL, sourceIsHDR: false)),
+        guard let candidateSettings = try? (savedState?.settings ?? RenderEngine.defaultSettings(
+                for: candidateURL,
+                sourceIsHDR: false,
+                defaults: captureSharpeningDefaultsStore
+              )),
               !candidateSettings.isHDREditing,
               !candidateSettings.activeAIDenoise,
               !isCancelled(),
               let resolvedLook = resolvePrefetchLUT(for: candidateSettings, filmID: savedState?.filmID ?? "", films: availableFilms) else {
             return
         }
+        let isX3f = RenderEngine.isX3fInput(candidateURL)
+        let openConfiguredDefault = (savedState == nil && !raster && !isX3f && candidateSettings.processing == .v4)
+            ? candidateSettings.captureSharpening
+            : configuredCaptureSharpeningDefault
+        let openBaselineCS = Self.resolveOpenBaselineCaptureSharpening(
+            url: candidateURL,
+            restored: savedState,
+            candidate: candidateSettings,
+            configuredDefault: openConfiguredDefault
+        )
 
         var prefetchEngine: RenderEngine?
         do {
@@ -551,7 +626,7 @@ extension EditorModel {
                 output: nil,
                 interactive: false,
                 viewportPreview: true,
-                includeClipping: false,
+                includeClipping: includeClipping,
                 shouldCancel: isCancelled
             ), !isCancelled() else {
                 engine.releaseSurfaceCaches()
@@ -561,7 +636,9 @@ extension EditorModel {
                 candidateURL: candidateURL,
                 candidateSource: candidateSource,
                 candidateSettings: candidateSettings,
+                baselineCaptureSharpening: openBaselineCS,
                 raster: raster,
+                isX3f: isX3f,
                 gpuMode: gpuMode,
                 activeEngine: engine,
                 isCancelled: isCancelled
@@ -577,12 +654,19 @@ extension EditorModel {
                 CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
                        height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
             }
+            let inputProfileIdentity = MacWarmPhotoSession.dcpInputProfileIdentity(
+                for: candidateSettings,
+                isRaster: raster,
+                directory: engine.inputProfileDirectory
+            )
             let frame = MacWarmPhotoSession.CachedFrame(
-                normalizedSettings: MacWarmPhotoSession.normalizedSettings(candidateSettings),
+                normalizedSettings: MacWarmPhotoSession.normalizedSettings(candidateSettings, isRaster: raster),
+                baselineCaptureSharpening: openBaselineCS,
                 lut: resolvedLook.url,
                 lutIdentity: resolvedLook.identity,
+                inputProfileIdentity: inputProfileIdentity,
                 edge: targetEdge,
-                includeClipping: false,
+                includeClipping: includeClipping && result.clipping != nil,
                 result: result,
                 neutral: neutral,
                 originalSourceSize: origSize,
@@ -628,7 +712,9 @@ extension EditorModel {
         candidateURL: URL,
         candidateSource: MacReferenceSource,
         candidateSettings: Adjustments,
+        baselineCaptureSharpening: CaptureSharpeningSettings,
         raster: Bool,
+        isX3f: Bool,
         gpuMode: sony2fuji_gpu_mode,
         activeEngine: RenderEngine,
         isCancelled: @escaping () -> Bool
@@ -637,23 +723,33 @@ extension EditorModel {
         originalCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?,
         geometryReferenceCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
     ) {
-        let originalKey = MacNeutralReferenceKey(source: candidateSource, settings: candidateSettings.neutralSettings, edge: nil)
-        let key = MacNeutralReferenceKey(source: candidateSource, settings: candidateSettings, edge: nil)
+        var baselineNeutralSettings = candidateSettings.neutralSettings
+        var baselineNeutralGeometrySettings = candidateSettings.neutralGeometrySettings
+        if !raster, !isX3f, baselineNeutralSettings.processing == .v4 {
+            baselineNeutralSettings.captureSharpening = baselineCaptureSharpening
+            baselineNeutralGeometrySettings.captureSharpening = baselineCaptureSharpening
+        }
+        let originalKey = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralSettings, edge: nil)
+        let key = MacNeutralReferenceKey(source: candidateSource, settings: baselineNeutralGeometrySettings, edge: nil)
         let requiresOriginal = key.usesOriginal || !candidateSettings.lensSettings.isEnabled
+        let captureSharpeningDiffers = !raster && !isX3f && candidateSettings.processing == .v4
+            && candidateSettings.captureSharpening != baselineNeutralSettings.captureSharpening
         let rawCacheDiffersFromNeutral = !candidateSettings.usesAsShotWhiteBalance
-            || candidateSettings.exposureMode != candidateSettings.neutralSettings.exposureMode
+            || candidateSettings.exposureMode != baselineNeutralSettings.exposureMode
             || candidateSettings.rawNoiseReduction != 0
             || candidateSettings.activeAIDenoise
+            || captureSharpeningDiffers
             || (requiresOriginal && candidateSettings.lensSettings.isEnabled)
         let refEngine: RenderEngine = (!raster && rawCacheDiffersFromNeutral)
             ? try RenderEngine(gpuMode: gpuMode)
             : activeEngine
+        defer { if refEngine !== activeEngine { refEngine.releaseSurfaceCaches() } }
         var cachedOriginal: (key: MacNeutralReferenceKey, frame: RenderedImage)?
         var cachedGeometryRef: (key: MacNeutralReferenceKey, frame: RenderedImage)?
         if requiresOriginal {
             if let orig = try refEngine.render(
                 candidateURL,
-                settings: candidateSettings.neutralSettings,
+                settings: baselineNeutralSettings,
                 lut: nil,
                 edge: nil,
                 referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
@@ -669,7 +765,7 @@ extension EditorModel {
         }
         let resolved = try refEngine.render(
             candidateURL,
-            settings: candidateSettings.neutralGeometrySettings,
+            settings: baselineNeutralGeometrySettings,
             lut: nil,
             edge: nil,
             referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,

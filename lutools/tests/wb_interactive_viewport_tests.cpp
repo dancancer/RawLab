@@ -501,6 +501,107 @@ void verifyColdInteractiveHalfSizeProgressiveUpgrade(const std::string& rawPath)
     }
 }
 
+void verifyCaptureSharpeningAndParamResponsivenessIntegration(const std::string& rawPath) {
+    const char* autoCsJson =
+        R"({"schema_version":27,"processing":{"family":"rawlab","version":4,"quality":"standard"},"edits":{"exposure":{"mode":"preview"},"white_balance":{"mode":"camera"},"capture_sharpening":{"enabled":true,"radius_mode":"auto","radius":0.8,"threshold_mode":"auto","threshold":25.0,"iterations":3,"anti_ringing":true,"corner_boost":0.0}}})";
+    const char* manualCsJson =
+        R"({"schema_version":27,"processing":{"family":"rawlab","version":4,"quality":"standard"},"edits":{"exposure":{"mode":"preview"},"white_balance":{"mode":"camera"},"capture_sharpening":{"enabled":true,"radius_mode":"manual","radius":1.25,"threshold_mode":"auto","threshold":25.0,"iterations":5,"anti_ringing":true,"corner_boost":0.0}}})";
+    const char* manualCs2Json =
+        R"({"schema_version":27,"processing":{"family":"rawlab","version":4,"quality":"standard"},"edits":{"exposure":{"mode":"preview"},"white_balance":{"mode":"camera"},"capture_sharpening":{"enabled":true,"radius_mode":"manual","radius":1.4,"threshold_mode":"auto","threshold":25.0,"iterations":5,"anti_ringing":true,"corner_boost":0.0}}})";
+
+    // 1. Cold Stage-1 progressive open with Auto CS still runs half-size, Stage-2 upgrades to exact with CS applied,
+    //    and subsequent interactive CS drags incur 0 extra demosaics (no cold half-size eviction).
+    {
+        Pipeline pipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        require(pipe.applyParams(autoCsJson) == RenderStatus::Ok, "csInt autoCs");
+        pipe.setViewportPreview(true);
+        pipe.setInteractivePreview(true);
+
+        const auto rp = makeBaseParams(rawPath, 48u, false);
+        OwnedPixelBuffer stage1Buf;
+        require(pipe.process(rp, &stage1Buf) == RenderStatus::Ok, "csInt stage1");
+        require(pipe.rawDecodeCount() == 1, "csInt stage1 decodes half-size once");
+        RAWCaptureSharpeningReport stage1Report{};
+        require(pipe.getCaptureSharpeningReport(stage1Report) == RenderStatus::Ok && !stage1Report.applied,
+                "csInt stage1 half-size skips full-res capture sharpening");
+
+        pipe.setInteractivePreview(false);
+        OwnedPixelBuffer stage2Buf;
+        require(pipe.process(rp, &stage2Buf) == RenderStatus::Ok, "csInt stage2");
+        require(pipe.rawDecodeCount() == 2 && pipe.hasWarmCaptureSharpeningCache(),
+                "csInt stage2 upgrades to exact full-res and warms PostDemosaicCaptureCache");
+        RAWCaptureSharpeningReport stage2Report{};
+        require(pipe.getCaptureSharpeningReport(stage2Report) == RenderStatus::Ok && stage2Report.applied,
+                "csInt stage2 applies full-res Auto capture sharpening");
+
+        // Dragging CS while interactive MUST reuse warm PostDemosaicCaptureCache with 0 extra demosaics.
+        const uint64_t demosaicsAfterStage2 = pipe.demosaicCount();
+        pipe.setInteractivePreview(true);
+        require(pipe.applyParams(manualCsJson) == RenderStatus::Ok, "csInt manualCs");
+        OwnedPixelBuffer dragBuf;
+        require(pipe.process(rp, &dragBuf) == RenderStatus::Ok, "csInt warm interactive CS drag");
+        require(pipe.demosaicCount() == demosaicsAfterStage2 && pipe.hasWarmCaptureSharpeningCache(),
+                "csInt warm interactive CS drag incurs 0 extra demosaics");
+
+        // Cooperative cancellation during warm capture-cache replay MUST preserve PostDemosaicCaptureCache.
+        int32_t cancelled = 1;
+        pipe.setCancellation([](void* ctx) -> int32_t { return *static_cast<int32_t*>(ctx); }, &cancelled);
+        require(pipe.applyParams(manualCs2Json) == RenderStatus::Ok, "csInt cs2");
+        OwnedPixelBuffer cancelledBuf;
+        require(pipe.process(rp, &cancelledBuf) == RenderStatus::Cancelled, "csInt cancelled drag");
+        require(pipe.hasWarmCaptureSharpeningCache(),
+                "csInt cancellation during capture-cache replay preserves PostDemosaicCaptureCache");
+
+        cancelled = 0;
+        pipe.setCancellation(nullptr, nullptr);
+        OwnedPixelBuffer postCancelBuf;
+        require(pipe.process(rp, &postCancelBuf) == RenderStatus::Ok, "csInt post-cancel drag");
+        require(pipe.demosaicCount() == demosaicsAfterStage2,
+                "csInt post-cancel CS drag still hits preserved PostDemosaicCaptureCache with 0 demosaics");
+    }
+
+    // 2. Option B (:viewport-fast) with Auto CS must NEVER poison Final export, and warm exact cache
+    //    must not be evicted or re-demosaiced by a subsequent Option B viewport render.
+    {
+        Pipeline pipe, coldFinalPipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        coldFinalPipe.setGpuConfig(GpuMode::Auto);
+        for (auto* p : {&pipe, &coldFinalPipe}) {
+            require(p->applyParams(autoCsJson) == RenderStatus::Ok, "csOptB autoCs");
+            p->setViewportPreview(true);
+        }
+        auto rp = makeBaseParams(rawPath, 48u, false);
+        rp.wbMode = RenderWhiteBalanceMode::Temperature;
+        rp.temperature = 4600.0f;
+        rp.tint = -12.0f;
+
+        OwnedPixelBuffer optBBuf;
+        require(pipe.process(rp, &optBBuf) == RenderStatus::Ok, "csOptB viewport-fast");
+        require(pipe.rawDecodeCount() == 1 && pipe.hasWarmCaptureSharpeningCache(),
+                "csOptB viewport-fast populates fast-AHD capture cache");
+
+        auto finalRp = rp;
+        finalRp.intent = RenderIntent::Final;
+        finalRp.longEdge = 64u;
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalRp, &sessionFinal) == RenderStatus::Ok, "csOptB Final");
+        require(pipe.rawDecodeCount() == 2,
+                "csOptB Final must NOT reuse fast-AHD capture cache; upgrades cleanly to exact");
+        require(coldFinalPipe.process(finalRp, &coldFinal) == RenderStatus::Ok, "csOptB cold Final");
+        require(maxByteDiff(sessionFinal, coldFinal) <= 1,
+                "csOptB Final matches cold Dual-AAHD+VNG Final with zero cache poisoning");
+
+        // Warm exact cache now exists: dragging CS in viewport preview reuses exact cache with 0 demosaics.
+        const uint64_t demosaicsAfterExact = pipe.demosaicCount();
+        require(pipe.applyParams(manualCsJson) == RenderStatus::Ok, "csOptB manualCs after exact");
+        OwnedPixelBuffer optBAfterExact;
+        require(pipe.process(rp, &optBAfterExact) == RenderStatus::Ok, "csOptB viewport after exact");
+        require(pipe.demosaicCount() == demosaicsAfterExact,
+                "csOptB reuses warm exact PostDemosaicCaptureCache instead of evicting/re-demosaicing");
+    }
+}
+
 }
 
 int main() {
@@ -515,6 +616,7 @@ int main() {
         verifyFrontEndV4FitToWindowOptionBAndFinalParity(rawPath);
         verifyFrontEndV4CustomWbFullResOptionBAndCameraExact(rawPath);
         verifyColdInteractiveHalfSizeProgressiveUpgrade(rawPath);
+        verifyCaptureSharpeningAndParamResponsivenessIntegration(rawPath);
         std::cout << "PASS: interactive+viewport WB transitions preserve GPU/CPU parity, cache invalidation, and settled exactness\n";
         return 0;
     } catch (const std::exception& error) {

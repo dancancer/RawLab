@@ -128,7 +128,8 @@ extension EditorModel {
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
                           previewScope: scope, includeClipping: clippingOverlayEnabled,
-                          tileRenderID: detailTileRenderID)
+                          tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening,
+                          sourceIsProRAW: rawHDRSource?.isProRAW ?? false)
     }
 
     func setClippingOverlayEnabled(_ enabled: Bool) {
@@ -188,7 +189,7 @@ extension EditorModel {
                 let shouldCancelExact: (() -> Bool)? = work.pass == .exact ? shouldCancelRef : nil
                 if work.settings.isHDREditing {
                     self.originalCache = nil
-                    let neutralSettings = work.settings.neutralGeometrySettings
+                    let neutralSettings = work.effectiveNeutralGeometrySettings
                     let neutralEdge = work.edge ?? 2000
                     let key = MacNeutralReferenceKey(source: work.source, settings: neutralSettings, edge: neutralEdge)
                     let neutral: RenderedImage?
@@ -207,8 +208,8 @@ extension EditorModel {
                     DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil,probedCameraHDR:hdrProbe) }
                     return
                 }
-                let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.settings.neutralSettings, edge: nil)
-                let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
+                let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.effectiveNeutralSettings, edge: nil)
+                let key = MacNeutralReferenceKey(source: work.source, settings: work.effectiveNeutralGeometrySettings, edge: nil)
                 let requiresOriginal = work.editingGeometry || key.usesOriginal || !work.settings.lensSettings.isEnabled
                 let needOriginal = requiresOriginal && (self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3)
                 let needInitialNeutral = self.originalCache?.key.source != work.source && self.geometryReferenceCache?.key.source != work.source
@@ -266,7 +267,7 @@ extension EditorModel {
                         self.originalCache = nil
                         if self.geometryReferenceCache?.key.source != work.source { self.geometryReferenceCache = nil }
                         let origEngine = try self.neutralReferenceEngine(for: work, activeEngine: activeEngine, includeLensDifference: true)
-                        if let original = try origEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                        if let original = try origEngine.render(work.file, settings: work.effectiveNeutralSettings, lut: nil, edge: nil,
                                                                 referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
                             self.originalCache = (originalKey, original)
                         }
@@ -279,7 +280,7 @@ extension EditorModel {
                         self.geometryReferenceCache = (key, cached.frame)
                     } else {
                         let geomEngine = try self.neutralReferenceEngine(for: work, activeEngine: activeEngine, includeLensDifference: false)
-                        neutral = try geomEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+                        neutral = try geomEngine.render(work.file, settings: work.effectiveNeutralGeometrySettings, lut: nil, edge: nil,
                                                         referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
                         if let neutral { self.geometryReferenceCache = (key, neutral) }
                     }
@@ -325,7 +326,11 @@ extension EditorModel {
         if request.value.pass == .interactive && request.value.edge != renderPreviewLongEdge { return }
         clearOpeningPreview()
         if !request.value.editingGeometry { pendingGeometryPresentation = nil }
-        self.result = result
+        var publishedResult = result
+        if publishedResult.lensInfo == nil, !request.value.source.raster, let prevLens = self.result?.lensInfo {
+            publishedResult.lensInfo = prevLens
+        }
+        self.result = publishedResult
         self.publishedResultTileRenderID = (!isProgressivePreview && request.value.pass == .exact) ? request.value.tileRenderID : nil
         if request.value.pass == .interactive { clearDetailTiles() }
         if request.value.settings.geometrySettings.isIdentity {
@@ -334,7 +339,15 @@ extension EditorModel {
                 height: CGFloat(result.nativeHeight ?? result.pixelHeight)
             )
         }
-        rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+        let nextSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+        if rawSourceSupportsDetail != nextSupportsDetail { rawSourceSupportsDetail = nextSupportsDetail }
+        if !isProgressivePreview {
+            let nextCSReport = request.value.source.raster ? nil : result.captureSharpeningReport
+            if captureSharpeningReport != nextCSReport { captureSharpeningReport = nextCSReport }
+            previewOutdated = degradedLook
+        } else {
+            previewOutdated = true
+        }
         if !request.value.settings.isHDREditing {
             updatingMetadata = true
             settings.resolveWhiteBalance(result.asShotWhiteBalance)
@@ -345,9 +358,9 @@ extension EditorModel {
             pendingImportEvent = false
             onUsage(.photoImported)
         }
-        statusState = request.value.pass == .interactive
+        statusState = (request.value.pass == .interactive || isProgressivePreview)
             ? .interactive(result.pixelWidth, result.pixelHeight)
-            : .preview(result.pixelWidth, result.pixelHeight, original: !isProgressivePreview && result.isFullResolution)
+            : .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
     }
 
     private func finish(_ request: RenderRequest<RenderWork>, neutral: RenderedImage?, result: RenderedImage?, failure: Error?, originalSourceSize: CGSize? = nil, probedCameraHDR: HDRSourceInfo?? = nil) {
@@ -400,7 +413,10 @@ extension EditorModel {
                 let previousCanvas = geometryCanvasSize
                 if !request.value.editingGeometry, pendingGeometryPresentation != nil { pendingGeometryPresentation = nil }
                 self.neutral = neutral
-                self.result = result
+                var publishedResult = result
+                if publishedResult.lensInfo == nil, completion == .publishInteractive, !request.value.source.raster,
+                   let prevLens = self.result?.lensInfo { publishedResult.lensInfo = prevLens }
+                self.result = publishedResult
                 self.publishedResultTileRenderID = completion == .publishExact ? request.value.tileRenderID : nil
                 if completion == .publishInteractive && (!detailTiles.isEmpty || detailLoading) { clearDetailTiles() }
                 if let originalSourceSize {
@@ -439,6 +455,8 @@ extension EditorModel {
                 }
                 let nextSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
                 if rawSourceSupportsDetail != nextSupportsDetail { rawSourceSupportsDetail = nextSupportsDetail }
+                let nextCSReport = request.value.source.raster ? nil : result.captureSharpeningReport
+                if captureSharpeningReport != nextCSReport { captureSharpeningReport = nextCSReport }
                 if !request.value.settings.isHDREditing {
                     updatingMetadata = true
                     settings.resolveWhiteBalance(result.asShotWhiteBalance)

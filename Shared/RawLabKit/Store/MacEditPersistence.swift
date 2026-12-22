@@ -270,7 +270,7 @@ public final class MacEditPersistence: @unchecked Sendable {
         let repaired = state.repairingLegacyNormalX3f(isX3f: isX3f).state
         let raw = !PhotoInputClassification.isRasterInput(url)
         let ctx = EditorAdjustmentContext(isRaw: raw, defaultExposureMode: raw ? Adjustments().exposureMode : .sensor, neutralFilmID: "",
-                                       analogAvailable: analogAvailable)
+                                       analogAvailable: analogAvailable, isX3f: isX3f)
         return EditorAdjustmentRules.isModified(scope: .all, snapshot: repaired, context: ctx) ? stateRevisionDigest(for: repaired) : nil
     }
 

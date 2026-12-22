@@ -1,4 +1,5 @@
 #include "sony2fuji/edit_recipe.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
@@ -768,7 +769,8 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     core.schemaVersion = recipe.schemaVersion;
     core.processingVersion = static_cast<ProcessingVersion>(recipe.processingVersion);
     core.x3fMode = static_cast<X3fMode>(recipe.x3fMode);
-    core.rawDetail = recipe.rawDetail;
+    core.captureSharpening = resolveEffectiveCaptureSharpening(recipe.rawDetail, recipe.captureSharpening);
+    core.rawDetail = core.captureSharpening.enabled;
     core.inputPath = recipe.inputPath;
     core.rasterInput = recipe.rasterInput;
     core.outputPath = recipe.outputPath;
@@ -900,7 +902,8 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.schemaVersion = core.schemaVersion;
     parsed.processingVersion = static_cast<sony2fuji_processing_version>(core.processingVersion);
     parsed.x3fMode = static_cast<sony2fuji_x3f_mode>(core.x3fMode);
-    parsed.rawDetail = core.rawDetail;
+    parsed.captureSharpening = resolveEffectiveCaptureSharpening(core.rawDetail, core.captureSharpening);
+    parsed.rawDetail = parsed.captureSharpening.enabled;
     parsed.inputPath = core.inputPath;
     parsed.rasterInput = core.rasterInput;
     parsed.outputPath = core.outputPath;
@@ -1022,7 +1025,6 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
         core.geometry.straighten_degrees};
     parsed.perspective = {SONY2FUJI_PERSPECTIVE_CONFIG_VERSION, sizeof(sony2fuji_perspective_config),
         core.geometry.perspective_horizontal, core.geometry.perspective_vertical};
-
     if (core.isHdr) {
         parsed.hdr.emplace();
         auto& h = *parsed.hdr;
@@ -1100,7 +1102,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        recipe.schemaVersion != 26 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1122,12 +1124,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("SDR v0.14 fields require schema_version 20");
     if (recipe.schemaVersion < 22 && activeV16)
         throw std::invalid_argument("SDR v0.16 local_masks/spot_heal fields require schema_version 22");
-    if (!recipe.rawDetail && recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
-        throw std::invalid_argument("raw_detail requires processing version 4");
-    if (!recipe.rawDetail && recipe.rasterInput)
-        throw std::invalid_argument("raw_detail requires a raw input");
-    if (recipe.schemaVersion < 23 && !recipe.rawDetail)
-        throw std::invalid_argument("raw_detail requires schema_version 23");
+    const auto csDecision = validateCaptureSharpeningForSerialization(recipe);
     if (recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_DEFLATE &&
         recipe.tiffCompression != SONY2FUJI_TIFF_COMPRESSION_LZW)
         throw std::invalid_argument("Invalid TIFF compression");
@@ -1172,17 +1169,15 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
          recipe.analog.filmJson.find("\"negative_scan\"") != std::string::npos);
     if (requiresV26 && recipe.schemaVersion < 26)
         throw std::invalid_argument("edits.film_emulsion negative_scan requires schema_version 26");
-    const uint32_t emittedSchema = requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (!recipe.rawDetail ? 23u : activeV16
+    const uint32_t emittedSchema = csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
-                : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 21 || recipe.schemaVersion == 22 ||
-                    recipe.schemaVersion == 23 || recipe.schemaVersion == 24 || recipe.schemaVersion == 25 ||
-                    recipe.schemaVersion == 26)
+                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 27)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
-                    : recipe.schemaVersion))))));
+                    : recipe.schemaVersion)))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1292,7 +1287,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             {"quality", "standard"}};
     if (emittedSchema == 7 || (emittedSchema >= 17 && !recipe.rasterInput && recipe.x3fMode == SONY2FUJI_X3F_NORMAL))
         document["x3f_mode"] = recipe.x3fMode == SONY2FUJI_X3F_NORMAL ? "normal-v1" : "legacy";
-    if (!recipe.rawDetail) document["raw_detail"] = "off";
+    if (csDecision.emitSimpleRawDetailOff) document["raw_detail"] = "off";
     if (emittedSchema >= 2) {
         const auto& geo = recipe.geometry;
         document["edits"]["geometry"] = {
@@ -1491,6 +1486,9 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             ipJson["look_table"] = ip.lookTable;
             ipJson["tone_curve"] = ip.toneCurve;
             edits["input_profile"] = std::move(ipJson);
+        }
+        if (emittedSchema >= 27 && csDecision.requiresV27) {
+            edits["capture_sharpening"] = serializeCaptureSharpeningJson(csDecision.effective);
         }
     }
     return document.dump(2) + "\n";

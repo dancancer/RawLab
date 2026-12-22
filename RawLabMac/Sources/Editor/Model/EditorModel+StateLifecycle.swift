@@ -50,6 +50,15 @@ extension EditorModel {
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
                 }
+                if captureSharpeningMaskPreviewActive {
+                    if !canEditCaptureSharpening || !newValue.captureSharpening.enabled {
+                        setCaptureSharpeningMaskPreview(false)
+                    } else if oldValue.captureSharpening != newValue.captureSharpening ||
+                        oldValue.geometrySettings != newValue.geometrySettings ||
+                        oldValue.rawNoiseReduction != newValue.rawNoiseReduction {
+                        refreshCaptureSharpeningMaskPreviewIfNeeded()
+                    }
+                }
                 if oldValue.editingCurveSettings != newValue.editingCurveSettings ||
                    oldValue.geometrySettings != newValue.geometrySettings {
                     refreshScopesIfNeeded()
@@ -279,6 +288,8 @@ extension EditorModel {
             closeQuickPresets()
             cancelCollectionExportPreparation()
             clearSharpenMaskPreviewCache()
+            clearCaptureSharpeningMaskPreviewCache()
+            captureSharpeningReport = nil
             clearMaskOverlayCache()
             clearOpeningPreview()
             clearReferenceView(evictCache: true)
@@ -299,6 +310,8 @@ extension EditorModel {
             documentState.file = newValue
             syncAgentIpcActivePhoto()
             if newValue == nil {
+                clearCaptureSharpeningMaskPreviewCache()
+                captureSharpeningReport = nil
                 clearOpeningPreview()
                 clearReferenceView(evictCache: true)
                 clearFocusPointCache()

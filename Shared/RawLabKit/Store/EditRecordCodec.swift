@@ -96,7 +96,7 @@ internal enum EditRecordCodec {
     private static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
     private static let knownAdjustmentKeys: Set<String> = [
         "settingsVersion", "schemaVersion", "toneCurveConfig", "colorGrading", "atmosphere", "toneControls",
-        "processing", "rawDetail", "inputProfile", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
+        "processing", "rawDetail", "captureSharpening", "inputProfile", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
         "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",

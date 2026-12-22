@@ -204,7 +204,8 @@ internal static class HDRNative
         Native.Session? session = null, HDRCameraDevelopmentSettings? development = null, bool cameraAI = false,
         string? temporaryRoot = null, string? cameraProfileDirectory = null,
         ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
-        bool rawDetail = true, bool deferSdr = false)
+        bool rawDetail = true, bool deferSdr = false,
+        CaptureSharpeningSettings? captureSharpening = null)
     {
         if (expected == null) {
             var state = PhotoInput.IsRaw(path)
@@ -230,7 +231,7 @@ internal static class HDRNative
                 : Native.sony2fuji_hdr_decode(path, ref options, ref pair, ref diagnostic);
         int DecodeCameraRaw()
         {
-            var editStateJson = BuildCameraRawDecodeJson(expected, development, cameraAI, cameraProfileDirectory, rawDetail);
+            var editStateJson = BuildCameraRawDecodeJson(expected, development, cameraAI, cameraProfileDirectory, rawDetail, captureSharpening);
             if (session != null)
             {
                 commitTracker?.Invalidate();
@@ -275,12 +276,13 @@ internal static class HDRNative
         HDRCameraDevelopmentSettings? development,
         bool cameraAI,
         string? cameraProfileDirectory = null,
-        bool rawDetail = true)
+        bool rawDetail = true,
+        CaptureSharpeningSettings? captureSharpening = null)
     {
         var camera = development ?? new();
         if (cameraAI && !camera.AllowsAI) throw new HDRSourceException(2, ReasonCameraAI, 11);
         return HDRSettings.ToCameraDevelopmentEditStateJson(
-            expected.CameraProcessingVersion, camera, cameraAI, cameraProfileDirectory, rawDetail);
+            expected.CameraProcessingVersion, camera, cameraAI, cameraProfileDirectory, rawDetail, captureSharpening);
     }
 
     private static Native.HDRRenderOptions RenderOptions(HDRIntent intent, uint longEdge = 0) => new()

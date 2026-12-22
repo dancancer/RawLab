@@ -497,7 +497,7 @@ extension EditorView {
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     onInspectionAnchorTap: { index, optionClick in model.handleInspectionAnchorCanvasTap(index: index, optionClick: optionClick) },
-                    sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
+                    sharpenMaskOverlay: (model.geometryDraft == nil && isResultFrame && !viewing.holdingBefore) ? (model.captureSharpeningMaskPreviewImage ?? model.sharpenMaskOverlay) : nil,
                     detailTiles: showsResultDetailTiles ? model.detailTiles : [],
                     onDetailRequest: showsResultDetailTiles ? { model.updateDetailRequest($0) } : nil,
                     maskOverlayImage: model.localEditMode == .localMasks && !localEditOverlayActive && model.result?.storageIdentity === frame.storageIdentity && model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,

@@ -154,6 +154,7 @@ struct Sony2FujiProcessor {
         let rawWhiteBalance: RawWhiteBalance?
         var lensInfo: LensInfo? = nil
         var supportsRawDetail: Bool = false
+        var captureSharpeningReport: CaptureSharpeningReport? = nil
     }
 
     struct SurfacePreviewOutput {
@@ -164,6 +165,7 @@ struct Sony2FujiProcessor {
         var lensInfo: LensInfo? = nil
         let orientation: CGImagePropertyOrientation?
         var supportsRawDetail: Bool = false
+        var captureSharpeningReport: CaptureSharpeningReport? = nil
     }
 
 
@@ -175,6 +177,7 @@ struct Sony2FujiProcessor {
             recipeTintOffset ||
             settings.exposureMode != neutral.exposureMode ||
             settings.rawNoiseReduction != neutral.rawNoiseReduction ||
+            settings.captureSharpening != neutral.captureSharpening ||
             settings.activeAIDenoise
     }
 
@@ -282,7 +285,8 @@ struct Sony2FujiProcessor {
                     }
                     let rawWhiteBalance = readRawWhiteBalance(from: session)
                     let supportsRawDetail = readRawSourceSupportsDetail(from: session)
-                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail)
+                    let captureSharpeningReport = readCaptureSharpeningReport(from: session)
+                    return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url), supportsRawDetail: supportsRawDetail, captureSharpeningReport: captureSharpeningReport)
                 }
             }
         }

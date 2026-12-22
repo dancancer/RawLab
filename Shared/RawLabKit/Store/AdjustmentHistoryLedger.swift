@@ -81,6 +81,7 @@ public struct SharedAdjustmentHistoryTransaction<Identity, EditState> {
     public let fields: Set<AdjustmentTransferField>
     public let includesLocalMasks: Bool
     public let includesSpotHeal: Bool
+    public let includesCaptureSharpening: Bool
     public var parts: [Part]
 
     public init(
@@ -89,6 +90,7 @@ public struct SharedAdjustmentHistoryTransaction<Identity, EditState> {
         fields: Set<AdjustmentTransferField>,
         includesLocalMasks: Bool = false,
         includesSpotHeal: Bool = false,
+        includesCaptureSharpening: Bool = false,
         parts: [Part]
     ) {
         self.id = id
@@ -96,6 +98,7 @@ public struct SharedAdjustmentHistoryTransaction<Identity, EditState> {
         self.fields = fields
         self.includesLocalMasks = includesLocalMasks
         self.includesSpotHeal = includesSpotHeal
+        self.includesCaptureSharpening = includesCaptureSharpening
         self.parts = parts
     }
 }
@@ -254,6 +257,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
         fields: Set<AdjustmentTransferField>,
         includesLocalMasks: Bool = false,
         includesSpotHeal: Bool = false,
+        includesCaptureSharpening: Bool = false,
         sourceIdentifier: String?,
         targets: [PreparedTransferTargetSpec<Record, EditState>],
         skipping: Set<String> = [],
@@ -315,6 +319,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
                             fields: fields,
                             includesLocalMasks: includesLocalMasks,
                             includesSpotHeal: includesSpotHeal,
+                            includesCaptureSharpening: includesCaptureSharpening,
                             displayName: target.displayName,
                             before: original,
                             after: saved
@@ -389,6 +394,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
         fields: Set<AdjustmentTransferField>,
         includesLocalMasks: Bool = false,
         includesSpotHeal: Bool = false,
+        includesCaptureSharpening: Bool = false,
         displayName: String = "",
         before: Record,
         after: Record
@@ -414,6 +420,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
             fields: fields,
             includesLocalMasks: includesLocalMasks,
             includesSpotHeal: includesSpotHeal,
+            includesCaptureSharpening: includesCaptureSharpening,
             identity: afterIdentity,
             displayName: displayName,
             before: beforeState,
@@ -711,6 +718,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
         fields: Set<AdjustmentTransferField>,
         includesLocalMasks: Bool = false,
         includesSpotHeal: Bool = false,
+        includesCaptureSharpening: Bool = false,
         identity: Identity,
         displayName: String,
         before: EditState?,
@@ -746,6 +754,7 @@ public final class AdjustmentHistoryLedger<Identity: Equatable, EditState, Recor
                     fields: fields,
                     includesLocalMasks: includesLocalMasks,
                     includesSpotHeal: includesSpotHeal,
+                    includesCaptureSharpening: includesCaptureSharpening,
                     parts: [part]
                 )
             )

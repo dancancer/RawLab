@@ -2440,6 +2440,178 @@
       "source": "取消",
       "types": []
     },
+    "capture_sharpening": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "采集锐化",
+      "types": []
+    },
+    "capture_sharpening_ai_denoise_active": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "AI 降噪开启时采集锐化暂停，参数设置已保留。",
+      "types": []
+    },
+    "capture_sharpening_anti_ringing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "防振铃",
+      "types": []
+    },
+    "capture_sharpening_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动",
+      "types": []
+    },
+    "capture_sharpening_auto_caption": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "自动 {0} px · {1}",
+      "types": [
+        "s",
+        "s"
+      ]
+    },
+    "capture_sharpening_auto_pending": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动半径 · 正在估计…",
+      "types": []
+    },
+    "capture_sharpening_badge_raw_frontend": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "RAW 前端",
+      "types": []
+    },
+    "capture_sharpening_corner_boost": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边角半径补偿",
+      "types": []
+    },
+    "capture_sharpening_edit_in_detail": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "前往细节调整",
+      "types": []
+    },
+    "capture_sharpening_fine_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "精细调整",
+      "types": []
+    },
+    "capture_sharpening_iterations": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "迭代次数",
+      "types": []
+    },
+    "capture_sharpening_mask_legend": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "白色：锐化细节 · 黑色：受保护平坦区域",
+      "types": []
+    },
+    "capture_sharpening_mask_preview": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "预览锐化蒙版",
+      "types": []
+    },
+    "capture_sharpening_mask_preview_active": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "隐藏锐化蒙版",
+      "types": []
+    },
+    "capture_sharpening_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "半径",
+      "types": []
+    },
+    "capture_sharpening_requires_v4": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "采集锐化需要处理版本 v4。",
+      "types": []
+    },
+    "capture_sharpening_source_exif": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "EXIF",
+      "types": []
+    },
+    "capture_sharpening_source_exif_and_image": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "EXIF + 图像",
+      "types": []
+    },
+    "capture_sharpening_source_exif_aperture": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "EXIF f/{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "capture_sharpening_source_fallback": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "默认",
+      "types": []
+    },
+    "capture_sharpening_source_image": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "图像估计",
+      "types": []
+    },
+    "capture_sharpening_subtitle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "外观前去马赛克与光学模糊还原",
+      "types": []
+    },
+    "capture_sharpening_switch_to_v4": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "切换到 v4",
+      "types": []
+    },
+    "capture_sharpening_threshold": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "噪点保护",
+      "types": []
+    },
+    "capture_sharpening_v4_default_status": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "开启（v4 默认）",
+      "types": []
+    },
+    "capture_sharpening_zoom_100": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "缩放至 1:1",
+      "types": []
+    },
+    "capture_sharpening_zoom_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "建议在 1:1 视图下评估采集锐化效果。",
+      "types": []
+    },
     "check_updates": {
       "file": "strings.xml",
       "formats": [],
@@ -7580,6 +7752,48 @@
       "source": "相机传输缓存",
       "types": []
     },
+    "settings_capture_sharpening_default_enabled": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "默认开启",
+      "types": []
+    },
+    "settings_capture_sharpening_description": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "打开未编辑的新 RAW 照片时应用的初始 RAW 前端锐化。不会改动已保存的历史编辑。",
+      "types": []
+    },
+    "settings_capture_sharpening_fixed_radius": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "固定半径",
+      "types": []
+    },
+    "settings_capture_sharpening_initial_radius": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "初始半径",
+      "types": []
+    },
+    "settings_capture_sharpening_mode_auto": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "自动",
+      "types": []
+    },
+    "settings_capture_sharpening_mode_fixed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "固定值",
+      "types": []
+    },
+    "settings_capture_sharpening_section": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "采集锐化（新 RAW 照片）",
+      "types": []
+    },
     "settings_clear_cache": {
       "file": "strings.xml",
       "formats": [],
@@ -9684,6 +9898,14 @@
       "ja": "1～65535 ピクセル",
       "zh-Hans": "1–65535 像素"
     },
+    "AI 降噪开启时采集锐化暂停，参数设置已保留。": {
+      "de": "Aufnahmeschärfung ist bei aktivem KI-Entrauschen pausiert. Deine Werte bleiben erhalten.",
+      "en": "Capture Sharpening is paused while AI Denoise is active. Your settings are preserved.",
+      "es": "El enfoque de captura está en pausa mientras la reducción de ruido IA está activa. Tus valores se conservan.",
+      "fr": "La netteté de capture est en pause lorsque la réduction du bruit IA est active. Vos réglages sont conservés.",
+      "ja": "AI ノイズ除去が有効なためキャプチャシャープは一時停止しています。設定値は保持されます。",
+      "zh-Hans": "AI 降噪开启时采集锐化暂停，参数设置已保留。"
+    },
     "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP": {
       "de": "Display-P3-SDR-Basis + HDR-Gain-Map · ISO / XMP",
       "en": "Display P3 SDR base + HDR gain map · ISO / XMP",
@@ -9691,6 +9913,30 @@
       "fr": "Base SDR Display P3 + carte de gain HDR · ISO / XMP",
       "ja": "Display P3 SDR ベース + HDR ゲインマップ · ISO / XMP",
       "zh-Hans": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP"
+    },
+    "EXIF": {
+      "de": "EXIF",
+      "en": "EXIF",
+      "es": "EXIF",
+      "fr": "EXIF",
+      "ja": "EXIF",
+      "zh-Hans": "EXIF"
+    },
+    "EXIF + 图像": {
+      "de": "EXIF + Bild",
+      "en": "EXIF + Image",
+      "es": "EXIF + Imagen",
+      "fr": "EXIF + Image",
+      "ja": "EXIF + 画像",
+      "zh-Hans": "EXIF + 图像"
+    },
+    "EXIF f/{0}": {
+      "de": "EXIF f/{0}",
+      "en": "EXIF f/{0}",
+      "es": "EXIF f/{0}",
+      "fr": "EXIF f/{0}",
+      "ja": "EXIF f/{0}",
+      "zh-Hans": "EXIF f/{0}"
     },
     "ISO": {
       "de": "ISO",
@@ -9916,6 +10162,14 @@
       "ja": "書き込みが完了せず、クリーンアップにも失敗しました。出力フォルダを確認してください。",
       "zh-Hans": "写入未完成且无法清理，请核对输出目录"
     },
+    "切换到 v4": {
+      "de": "Zu v4 wechseln",
+      "en": "Switch to v4",
+      "es": "Cambiar a v4",
+      "fr": "Passer à v4",
+      "ja": "v4 に切り替え",
+      "zh-Hans": "切换到 v4"
+    },
     "切换正负号": {
       "de": "Vorzeichen wechseln",
       "en": "Toggle sign",
@@ -9931,6 +10185,14 @@
       "fr": "Actualiser",
       "ja": "更新",
       "zh-Hans": "刷新"
+    },
+    "前往细节调整": {
+      "de": "In Detail anpassen",
+      "en": "Adjust in Detail",
+      "es": "Ajustar en Detalle",
+      "fr": "Régler dans Détail",
+      "ja": "ディテールで調整",
+      "zh-Hans": "前往细节调整"
     },
     "剩余 JPEG 原样保存": {
       "de": "Restliche JPEGs unverändert speichern",
@@ -10020,6 +10282,22 @@
       "ja": "左へ移動",
       "zh-Hans": "向左移动裁切"
     },
+    "固定值": {
+      "de": "Fester Wert",
+      "en": "Fixed Value",
+      "es": "Valor fijo",
+      "fr": "Valeur fixe",
+      "ja": "固定値",
+      "zh-Hans": "固定值"
+    },
+    "图像估计": {
+      "de": "Bild",
+      "en": "Image",
+      "es": "Imagen",
+      "fr": "Image",
+      "ja": "画像",
+      "zh-Hans": "图像估计"
+    },
     "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。": {
       "de": "Auf dem Smartphone den Bildausschnitt wählen, einzelne Fotos aufnehmen und die originalen RAW- und JPEG-Dateien von der Speicherkarte automatisch speichern.",
       "en": "Frame and capture single photos from your phone; the original RAW and JPEG files on the camera card are saved automatically.",
@@ -10051,6 +10329,14 @@
       "fr": "Traiter le brouillon de la photo actuelle",
       "ja": "現在の写真の下書きを処理",
       "zh-Hans": "处理当前照片的草稿"
+    },
+    "外观前去马赛克与光学模糊还原": {
+      "de": "Optische Unschärfe- & Demosaic-Korrektur vor dem Look",
+      "en": "Optical blur & demosaic recovery before look",
+      "es": "Recuperación óptica y de demosaico antes del estilo",
+      "fr": "Restauration optique et dématriçage avant le rendu",
+      "ja": "ルック適用前の光学ぼけ・デモザイク補正",
+      "zh-Hans": "外观前去马赛克与光学模糊还原"
     },
     "外观已导入": {
       "de": "Look importiert",
@@ -10244,6 +10530,22 @@
       "ja": "{0} 枚を選択 · {1}",
       "zh-Hans": "已选 {0} 张 · {1}"
     },
+    "建议在 1:1 视图下评估采集锐化效果。": {
+      "de": "Aufnahmeschärfung am besten bei 1:1-Ansicht beurteilen.",
+      "en": "Evaluate capture sharpening at 1:1 zoom.",
+      "es": "Evalúa el enfoque de captura con zoom 1:1.",
+      "fr": "Évaluez la netteté de capture au zoom 1:1.",
+      "ja": "キャプチャシャープの確認には 1:1 表示をおすすめします。",
+      "zh-Hans": "建议在 1:1 视图下评估采集锐化效果。"
+    },
+    "开启（v4 默认）": {
+      "de": "Ein (v4-Standard)",
+      "en": "On (v4 Default)",
+      "es": "Activado (predet. v4)",
+      "fr": "Activé (v4 par défaut)",
+      "ja": "オン（v4 既定）",
+      "zh-Hans": "开启（v4 默认）"
+    },
     "开源许可": {
       "de": "Open-Source-Lizenzen",
       "en": "Open-source licenses",
@@ -10299,6 +10601,14 @@
       "fr": "Ouvrir les réglages Wi-Fi",
       "ja": "Wi-Fi 設定を開く",
       "zh-Hans": "打开 Wi-Fi 设置"
+    },
+    "打开未编辑的新 RAW 照片时应用的初始 RAW 前端锐化。不会改动已保存的历史编辑。": {
+      "de": "Anfängliche RAW-Frontend-Schärfung beim Öffnen unbearbeiteter RAW-Fotos. Gespeicherte Bearbeitungen bleiben unverändert.",
+      "en": "Initial RAW front-end sharpening applied when opening unedited RAW photos. Saved edits are not changed.",
+      "es": "Enfoque RAW inicial aplicado al abrir fotos RAW sin editar. Los ajustes guardados no se modifican.",
+      "fr": "Netteté RAW initiale appliquée à l'ouverture des photos RAW non retouchées. Les retouches enregistrées ne sont pas modifiées.",
+      "ja": "未編集の RAW 写真を開くときに適用される初期 RAW フロントエンドシャープです。保存済みの編集は変更されません。",
+      "zh-Hans": "打开未编辑的新 RAW 照片时应用的初始 RAW 前端锐化。不会改动已保存的历史编辑。"
     },
     "拍摄时间": {
       "de": "Aufnahmezeit",
@@ -10820,6 +11130,14 @@
       "ja": "ブラシストローク",
       "zh-Hans": "画笔涂抹"
     },
+    "白色：锐化细节 · 黑色：受保护平坦区域": {
+      "de": "Weiß: geschärfte Details · Schwarz: geschützte Flächen",
+      "en": "White: sharpened detail · Black: protected flat areas",
+      "es": "Blanco: detalle enfocado · Negro: zonas lisas protegidas",
+      "fr": "Blanc : détails accentués · Noir : zones lisses protégées",
+      "ja": "白：シャープ適用部 · 黒：平坦部保護",
+      "zh-Hans": "白色：锐化细节 · 黑色：受保护平坦区域"
+    },
     "目录": {
       "de": "Ordner",
       "en": "Folder",
@@ -10995,6 +11313,22 @@
       "fr": "Les photos sans date de prise de vue sont enregistrées dans le dossier « Unknown date ».",
       "ja": "撮影日がない写真は「Unknown date」フォルダに保存されます。",
       "zh-Hans": "缺少拍摄日期的照片会保存到“Unknown date”目录。"
+    },
+    "自动 {0} px · {1}": {
+      "de": "Auto {0} px · {1}",
+      "en": "Auto {0} px · {1}",
+      "es": "Auto {0} px · {1}",
+      "fr": "Auto {0} px · {1}",
+      "ja": "自動 {0} px · {1}",
+      "zh-Hans": "自动 {0} px · {1}"
+    },
+    "自动半径 · 正在估计…": {
+      "de": "Auto-Radius · wird geschätzt…",
+      "en": "Auto radius · estimating…",
+      "es": "Radio automático · estimando…",
+      "fr": "Rayon auto · estimation…",
+      "ja": "自動半径 · 推定中…",
+      "zh-Hans": "自动半径 · 正在估计…"
     },
     "自定义 {0}": {
       "de": "Benutzerdefiniert {0}",
@@ -11172,6 +11506,30 @@
       "ja": "一部の書き出しに失敗",
       "zh-Hans": "部分导出失败"
     },
+    "采集锐化": {
+      "de": "Aufnahmeschärfung",
+      "en": "Capture Sharpening",
+      "es": "Enfoque de captura",
+      "fr": "Netteté de capture",
+      "ja": "キャプチャシャープ",
+      "zh-Hans": "采集锐化"
+    },
+    "采集锐化需要处理版本 v4。": {
+      "de": "Aufnahmeschärfung erfordert Verarbeitungsversion v4.",
+      "en": "Capture Sharpening requires Processing v4.",
+      "es": "El enfoque de captura requiere el procesamiento v4.",
+      "fr": "La netteté de capture nécessite le traitement v4.",
+      "ja": "キャプチャシャープには処理バージョン v4 が必要です。",
+      "zh-Hans": "采集锐化需要处理版本 v4。"
+    },
+    "采集锐化（新 RAW 照片）": {
+      "de": "Aufnahmeschärfung (Neue RAW-Fotos)",
+      "en": "Capture Sharpening (New RAW)",
+      "es": "Enfoque de captura (Nuevos RAW)",
+      "fr": "Netteté de capture (Nouveaux RAW)",
+      "ja": "キャプチャシャープ（新規 RAW）",
+      "zh-Hans": "采集锐化（新 RAW 照片）"
+    },
     "重新下载不可用的原片": {
       "de": "Nicht verfügbare Originale erneut herunterladen",
       "en": "Download unavailable originals again",
@@ -11235,6 +11593,30 @@
       "fr": "Limite du grand côté (px)",
       "ja": "長辺の上限（px）",
       "zh-Hans": "长边上限（px）"
+    },
+    "隐藏锐化蒙版": {
+      "de": "Schärfungsmaske ausblenden",
+      "en": "Hide Sharpening Mask",
+      "es": "Ocultar máscara de enfoque",
+      "fr": "Masquer le masque de netteté",
+      "ja": "シャープマスクを隠す",
+      "zh-Hans": "隐藏锐化蒙版"
+    },
+    "预览锐化蒙版": {
+      "de": "Schärfungsmaske anzeigen",
+      "en": "Preview Sharpening Mask",
+      "es": "Previsualizar máscara de enfoque",
+      "fr": "Aperçu du masque de netteté",
+      "ja": "シャープマスクを表示",
+      "zh-Hans": "预览锐化蒙版"
+    },
+    "默认开启": {
+      "de": "Standardmäßig aktivieren",
+      "en": "Enable by default",
+      "es": "Activar por defecto",
+      "fr": "Activer par défaut",
+      "ja": "既定で有効にする",
+      "zh-Hans": "默认开启"
     }
   }
 }

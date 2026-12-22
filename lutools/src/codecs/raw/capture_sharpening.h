@@ -1,6 +1,8 @@
 #pragma once
 
 #include "sony2fuji/common.h"
+#include "sony2fuji/raw_processor.h"
+#include "base/luma_noise_model.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -14,6 +16,8 @@ struct CaptureSharpeningParams {
     float rangeTolerance = 0;
     int clipGuardRadius = 3;
     int bandRows = 0;
+    float cornerBoost = 0.0f;
+    bool useSimd = true;
 };
 
 struct CaptureSharpeningStats {
@@ -41,8 +45,54 @@ struct CaptureClipMask {
     void set(int x, int y) { bits[size_t(y) * rowBytes + size_t(x >> 3)] |= uint8_t(1u << (x & 7)); }
 };
 
+noise_model::LumaNoiseFit estimateCaptureSharpeningNoise(
+    const uint16_t (*image)[4],
+    int width,
+    int height,
+    const float cameraToRgb[3][4]);
+
+noise_model::LumaNoiseFit estimateCaptureSharpeningNoisePacked(
+    const uint16_t* packedRgb3,
+    int width,
+    int height,
+    const float cameraToRgb[3][4]);
+
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
-                                 const CaptureSharpeningParams& params, CaptureSharpeningStats* stats = nullptr);
+                                 const CaptureSharpeningParams& params, CaptureSharpeningStats* stats = nullptr,
+                                 const noise_model::LumaNoiseFit* precomputedNoise = nullptr,
+                                 CaptureSharpeningGpuFn gpuFn = nullptr,
+                                 void* gpuContext = nullptr,
+                                 bool forceGpu = false);
+
+ErrorCode renderCaptureSharpeningMaskPreview(
+    const uint16_t (*image)[4],
+    int width,
+    int height,
+    int channels,
+    const float cameraToRgb[3][4],
+    const CaptureClipMask* clip,
+    const CaptureSharpeningParams& params,
+    const noise_model::LumaNoiseFit* precomputedNoise,
+    int roiX,
+    int roiY,
+    int roiW,
+    int roiH,
+    uint8_t* outRgba8);
+
+ErrorCode renderCaptureSharpeningMaskPreviewPacked(
+    const uint16_t* packedRgb3,
+    int width,
+    int height,
+    int channels,
+    const float cameraToRgb[3][4],
+    const CaptureClipMask* clip,
+    const CaptureSharpeningParams& params,
+    const noise_model::LumaNoiseFit* precomputedNoise,
+    int roiX,
+    int roiY,
+    int roiW,
+    int roiH,
+    uint8_t* outRgba8);
 
 }

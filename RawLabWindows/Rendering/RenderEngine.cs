@@ -23,7 +23,7 @@ internal sealed partial class RenderEngine : IDisposable
     private Native.CancellationCallback? cancellationCallback;
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
-    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true);
+    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true,CaptureSharpeningSettings? EffectiveCaptureSharpening = null,CaptureSharpeningSettings? NeutralCaptureSharpening = null);
     private sealed record GeometrySizeKey(OriginalIdentity Raw,ProcessingIdentity Processing,GeometrySettings Geometry,LensSettings Lens,X3fMode X3fMode,int? ProRAWDecodeVersion,int Edge);
     private readonly string lensDatabase;
     private readonly AppPaths appPaths;
@@ -314,6 +314,7 @@ internal sealed partial class RenderEngine : IDisposable
             if(!raster)Native.Check(Native.sony2fuji_session_get_raw_exposure(session,out baseline,out _), session);
             var calibrated = !raster && Native.sony2fuji_session_get_effective_raw_white_balance(session,out temperature,out tint) == 0;
             var supportsRawDetail = !raster && QueryRawSupportsDetail(session);
+            var captureSharpeningReport = !raster ? QueryCaptureSharpeningReport(session) : null;
             var normalX3f = !raster && Native.sony2fuji_is_normal_x3f(path,settings.X3fMode) != 0;
             var count = (double)buffer.Width * buffer.Height;
             var fallbackReason = LastFallbackReason;
@@ -321,9 +322,10 @@ internal sealed partial class RenderEngine : IDisposable
             if (gpuMode != 0 && LastBackend != 3 && (fallbackReason != Native.GpuFallbackReason.None || !string.IsNullOrWhiteSpace(gpuError)))
                 Trace.WriteLine($"GPU fell back to CPU (mode={gpuMode}, reason={fallbackReason}, detail={gpuError})");
             return new(Bitmap(buffer),!statisticsAvailable || mask.Data==IntPtr.Zero ? null : Bitmap(mask,false),bins,shadows/count,highlights/count,baseline,
-                calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f || !statistics ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
+                calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f || interactive || (!statistics && viewportPreview) ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
                 FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
-                SupportsRawDetail: supportsRawDetail);
+                SupportsRawDetail: supportsRawDetail,
+                CaptureSharpeningReport: captureSharpeningReport);
         }
         finally { Native.sony2fuji_release_buffer(ref buffer); Native.sony2fuji_release_buffer(ref mask); }
     }

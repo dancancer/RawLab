@@ -35,6 +35,7 @@ extension EditorModel {
         cancelCurveTarget()
         cancelWBProbe(); wbEyedropperEnabled = false
         cancelPointColorEyedropper()
+        setCaptureSharpeningMaskPreview(false)
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         inspectorExpansion.suspendForModal(navigation: adjustmentNavigation)
         adjustmentNavigation.selectTool(.film)
@@ -171,8 +172,17 @@ extension EditorModel {
               !ParameterValueField.hasPendingInputs, saveError == nil else {
             throw AdjustmentTransferError.draftRequiresPreflight
         }
+        let committedState: MacPhotoEditState?
+        if let stored = committedEdit.state {
+            committedState = stored
+        } else {
+            committedState = try MacPhotoEditState(
+                settings: defaultSettingsForOpenPhoto(file),
+                filmID: ""
+            )
+        }
         return try MacAdjustmentTransfer.previewCapture(scope: scope, snapshot: editState(settings: settings),
-            committed: committedEdit.state, context: adjustmentTransferContext(for: file))
+            committed: committedState, context: adjustmentTransferContext(for: file))
     }
 
     func adjustmentSummaryLookName(kind: String, id: String) -> String? {

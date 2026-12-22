@@ -29,6 +29,7 @@ import com.rawlab.android.editor.CollectionSynchronization
 import com.rawlab.android.editor.EditorViewModel
 import com.rawlab.android.editor.adjustmentErrorMessage
 import com.rawlab.android.editor.adjustmentTransferFields
+import com.rawlab.android.editor.canTransferCaptureSharpening
 import com.rawlab.android.ui.EditorSheetSystemBars
 
 internal enum class AdjustmentSheet { COPY, PASTE, HISTORY }
@@ -103,7 +104,10 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (kind) {
-                    AdjustmentSheet.COPY -> CopyAdjustmentContent(editor.photo?.name.orEmpty(), editor.adjustmentTransferFields, model::previewAdjustmentPayload, model::adjustmentSummaryLookName) { scope ->
+                    AdjustmentSheet.COPY -> CopyAdjustmentContent(
+                        editor.photo?.name.orEmpty(), editor.adjustmentTransferFields, editor.canTransferCaptureSharpening,
+                        model::previewAdjustmentPayload, model::adjustmentSummaryLookName,
+                    ) { scope ->
                         if (model.copyAdjustments(scope) != null) onClose()
                     }
                     AdjustmentSheet.PASTE -> if (payload == null) Text(stringResource(R.string.transfer_no_clipboard)) else {
@@ -197,17 +201,18 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
 }
 
 @Composable
-private fun CopyAdjustmentContent(source: String, allowed: Set<AdjustmentField>, preview: (AdjustmentScope) -> Result<AdjustmentPayload>,
-    lookName: (String, String) -> String?, onCopy: (AdjustmentScope) -> Unit) {
+private fun CopyAdjustmentContent(source: String, allowed: Set<AdjustmentField>, allowsCaptureSharpening: Boolean,
+    preview: (AdjustmentScope) -> Result<AdjustmentPayload>, lookName: (String, String) -> String?, onCopy: (AdjustmentScope) -> Unit) {
     Text(source, style = MaterialTheme.typography.titleMedium)
     AdjustmentScopeEditor(stringResource(R.string.transfer_copy), "adjustment-copy-confirm",
-        allowed = allowed,
+        allowed = allowed, allowsCaptureSharpening = allowsCaptureSharpening,
         previewCapture = preview, lookName = lookName, onConfirm = onCopy)
 }
 
 @Composable
 internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, enabled: Boolean = true,
     allowed: Set<AdjustmentField> = AdjustmentField.entries.filterNot { it.isHDROnly }.toSet(),
+    allowsCaptureSharpening: Boolean = false,
     previewCapture: (AdjustmentScope) -> Result<AdjustmentPayload>, lookName: (String, String) -> String?,
     onConfirm: (AdjustmentScope) -> Unit) {
     val isHdr = allowed.any { it.isHDRRelative }
@@ -216,12 +221,14 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
         (if (isHdr) AdjustmentField.HDR_COMMON else AdjustmentField.COMMON).intersect(allowed)) }
     var includeMasks by rememberSaveable(allowed) { mutableStateOf(false) }
     var includeHeal by rememberSaveable(allowed) { mutableStateOf(false) }
+    var includeCaptureSharpening by rememberSaveable(allowed, allowsCaptureSharpening) { mutableStateOf(false) }
     val effectiveMasks = includeMasks && !isHdr
     val effectiveHeal = includeHeal && !isHdr
+    val effectiveCaptureSharpening = includeCaptureSharpening && !isHdr && allowsCaptureSharpening
     val selectedScope = when (scope) {
-        0 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(false, effectiveMasks, effectiveHeal) else AdjustmentScope.All
-        1 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(true, effectiveMasks, effectiveHeal) else AdjustmentScope.Modified
-        else -> AdjustmentScope.Custom(fields, effectiveMasks, effectiveHeal)
+        0 -> if (effectiveMasks || effectiveHeal || effectiveCaptureSharpening) AdjustmentScope.Full(false, effectiveMasks, effectiveHeal, effectiveCaptureSharpening) else AdjustmentScope.All
+        1 -> if (effectiveMasks || effectiveHeal || effectiveCaptureSharpening) AdjustmentScope.Full(true, effectiveMasks, effectiveHeal, effectiveCaptureSharpening) else AdjustmentScope.Modified
+        else -> AdjustmentScope.Custom(fields, effectiveMasks, effectiveHeal, effectiveCaptureSharpening)
     }
     val preview = previewCapture(selectedScope)
     val summary = preview.getOrNull()?.let { adjustmentSummary(it) }
@@ -235,10 +242,13 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
     if (!isHdr) {
         TransferCheck(stringResource(R.string.local_masks), includeMasks, enabled, "adjustment-copy-masks") { includeMasks = it }
         TransferCheck(stringResource(R.string.spot_heal), includeHeal, enabled, "adjustment-copy-heal") { includeHeal = it }
+        if (allowsCaptureSharpening) {
+            TransferCheck(stringResource(R.string.capture_sharpening), includeCaptureSharpening, enabled, "adjustment-copy-capture-sharpening") { includeCaptureSharpening = it }
+        }
     }
     AdjustmentScopeSummaryContent(preview, scope == 1, lookName, "$confirmTag-summary", scope != 2)
     if (scope == 2) {
-        TextButton(onClick = { fields = emptySet(); includeMasks = false; includeHeal = false }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
+        TextButton(onClick = { fields = emptySet(); includeMasks = false; includeHeal = false; includeCaptureSharpening = false }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
         val groups = listOf("looks" to R.string.transfer_group_looks, "light" to R.string.transfer_group_light,
             "color" to R.string.transfer_group_color, "effects" to R.string.transfer_group_effects,
             "detail" to R.string.transfer_group_detail, "geometry" to R.string.transfer_group_geometry)

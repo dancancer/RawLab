@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -126,30 +128,42 @@ public sealed class ProcessingV4UiTests
 
                 Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
                 Assert.True(window.Settings.RawDetail);
+                Assert.Equal(CaptureSharpeningSettings.AutoDefault, window.Settings.CaptureSharpening);
                 Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(true, window.RawDetailCheck.IsChecked);
-                Assert.True(window.RawDetailCheck.IsEnabled);
-                Assert.Equal(Loc.Text("恢复镜头和传感器损失的细节，让焦内更清晰。"), window.RawDetailCaption.Text);
+                Assert.True(window.JumpToCaptureSharpeningButton.IsEnabled);
+                Assert.Equal(Loc.Text("在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"), window.RawDetailCaption.Text);
+                Assert.StartsWith(Loc.Text("捕获锐化：自动"), window.RawDetailSummaryText.Text);
                 CapturePopupIfRequested(window, "1-v4-detail-on.png");
 
-                window.RawDetailCheck.IsChecked = false;
-                window.RawDetailCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                window.SelectGroupForTests(EditorAdjustmentGroup.Detail);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.SwitchToV4Banner.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.AiDenoiseBanner.Visibility);
+                Assert.Equal(true, window.CaptureSharpeningCard.EnabledBox.IsChecked);
+                Assert.True(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
+
+                window.CaptureSharpeningCard.EnabledBox.IsChecked = false;
+                window.CaptureSharpeningCard.EnabledBox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && !window.Settings.RawDetail, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+                Assert.Equal(false, window.CaptureSharpeningCard.EnabledBox.IsChecked);
+                Assert.Equal(Loc.Text("捕获锐化：关"), window.RawDetailSummaryText.Text);
                 CapturePopupIfRequested(window, "2-v4-detail-off.png");
 
                 window.Settings.AIDenoiseEnabled = true;
                 window.RefreshControlsForTests();
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.False(window.RawDetailCheck.IsEnabled);
+                Assert.False(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.AiDenoiseBanner.Visibility);
                 Assert.Equal(Loc.Text("AI 降噪开启时不生效。"), window.RawDetailCaption.Text);
+                Assert.Equal(Loc.Text("捕获锐化：AI 降噪开启时跳过"), window.RawDetailSummaryText.Text);
                 CapturePopupIfRequested(window, "3-v4-ai-denoise.png");
                 window.Settings.AIDenoiseEnabled = false;
                 window.RefreshControlsForTests();
-                Assert.True(window.RawDetailCheck.IsEnabled);
+                Assert.True(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.AiDenoiseBanner.Visibility);
 
                 Assert.True(window.SaveEditsForTests());
                 window.ProcessingVersion.SelectedIndex = 2;
@@ -157,6 +171,8 @@ public sealed class ProcessingV4UiTests
                 Assert.False(window.RenderFailed);
                 Assert.True(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Collapsed, window.RawDetailPanel.Visibility);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.SwitchToV4Banner.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.ControlsPanel.Visibility);
                 CapturePopupIfRequested(window, "4-v3.png");
                 Assert.True(window.SaveEditsForTests());
 
@@ -165,7 +181,8 @@ public sealed class ProcessingV4UiTests
                 Assert.False(window.RenderFailed);
                 Assert.False(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+                Assert.Equal(false, window.CaptureSharpeningCard.EnabledBox.IsChecked);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.SwitchToV4Banner.Visibility);
             }
             finally
             {
@@ -213,28 +230,33 @@ public sealed class ProcessingV4UiTests
                 Assert.True(window.Settings.RawDetail);
                 Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(true, window.RawDetailCheck.IsChecked);
-                Assert.True(window.RawDetailCheck.IsEnabled);
-                Assert.Equal(Loc.Text("恢复镜头和传感器损失的细节，让焦内更清晰。"), window.RawDetailCaption.Text);
+                Assert.Equal(Loc.Text("在“细节”分组顶部可调节半径、噪点保护与蒙版预览。"), window.RawDetailCaption.Text);
                 CapturePopupIfRequested(window, "1-cam-hdr-v4-on.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
 
-                window.RawDetailCheck.IsChecked = false;
-                window.RawDetailCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                window.SelectGroupForTests(EditorAdjustmentGroup.Detail);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.Visibility);
+                Assert.Equal(true, window.CaptureSharpeningCard.EnabledBox.IsChecked);
+                Assert.True(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
+
+                window.CaptureSharpeningCard.EnabledBox.IsChecked = false;
+                window.CaptureSharpeningCard.EnabledBox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && !window.Settings.RawDetail, TimeSpan.FromSeconds(60));
                 Assert.False(window.RenderFailed);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+                Assert.Equal(false, window.CaptureSharpeningCard.EnabledBox.IsChecked);
+                Assert.Equal(Loc.Text("捕获锐化：关"), window.RawDetailSummaryText.Text);
                 CapturePopupIfRequested(window, "2-cam-hdr-v4-off.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
 
                 window.Settings.HDRCameraAIEnabled = true;
                 window.RefreshControlsForTests();
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.False(window.RawDetailCheck.IsEnabled);
+                Assert.False(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.AiDenoiseBanner.Visibility);
                 Assert.Equal(Loc.Text("AI 降噪开启时不生效。"), window.RawDetailCaption.Text);
                 CapturePopupIfRequested(window, "3-cam-hdr-v4-ai-denoise.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
                 window.Settings.HDRCameraAIEnabled = false;
                 window.RefreshControlsForTests();
-                Assert.True(window.RawDetailCheck.IsEnabled);
+                Assert.True(window.CaptureSharpeningCard.EnabledBox.IsEnabled);
 
                 Assert.True(window.SaveEditsForTests());
                 window.ProcessingVersion.SelectedIndex = 2;
@@ -243,6 +265,7 @@ public sealed class ProcessingV4UiTests
                 Assert.True(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
                 Assert.Equal(Visibility.Collapsed, window.RawDetailPanel.Visibility);
+                Assert.Equal(Visibility.Visible, window.CaptureSharpeningCard.SwitchToV4Banner.Visibility);
                 CapturePopupIfRequested(window, "4-cam-hdr-v3.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
                 Assert.True(window.SaveEditsForTests());
 
@@ -252,7 +275,7 @@ public sealed class ProcessingV4UiTests
                 Assert.True(window.Settings.IsHDREditing);
                 Assert.False(window.Settings.RawDetail);
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
-                Assert.Equal(false, window.RawDetailCheck.IsChecked);
+                Assert.Equal(false, window.CaptureSharpeningCard.EnabledBox.IsChecked);
             }
             finally
             {
@@ -260,5 +283,79 @@ public sealed class ProcessingV4UiTests
                 if (Directory.Exists(root))
                     try { Directory.Delete(root, recursive: true); } catch { }
             }
+        });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void CaptureSharpeningPanelResetButtonAndTransferScopeUiContract() =>
+        WpfTestHost.Run(() =>
+        {
+            var baseline = new CaptureSharpeningDefaults { Enabled = true, RadiusMode = "fixed", RadiusPx = 1.10 }.ToNewRawSettings();
+            var edited = baseline with { Radius = 1.35 };
+
+            var panel = new CaptureSharpeningPanel();
+            panel.Refresh(baseline, report: null, isV4: true, aiDenoiseActive: false, canEdit: true,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.False(panel.ResetButton.IsEnabled);
+
+            panel.Refresh(edited, report: null, isV4: true, aiDenoiseActive: false, canEdit: true,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.True(panel.ResetButton.IsEnabled);
+
+            panel.Refresh(edited, report: null, isV4: true, aiDenoiseActive: true, canEdit: false,
+                showZoomHint: false, maskPreviewActive: false, sourceIdentity: ("a.arw", 1L), baseline: baseline);
+            Assert.False(panel.ResetButton.IsEnabled);
+
+            var sdrEditor = new AdjustmentScopeEditor("cs-ui", hdr: false, supportsCaptureSharpening: true);
+            Assert.NotNull(sdrEditor.CaptureSharpeningCheckBox);
+            Assert.NotNull(sdrEditor.CaptureSharpeningQuickCheckBox);
+            Assert.False(sdrEditor.CaptureSharpeningCheckBox!.IsChecked == true);
+            Assert.False(sdrEditor.SelectedScope.IncludeCaptureSharpening);
+
+            sdrEditor.CaptureSharpeningQuickCheckBox!.IsChecked = true;
+            Assert.True(sdrEditor.CaptureSharpeningCheckBox.IsChecked == true);
+            Assert.True(sdrEditor.SelectedScope.IncludeCaptureSharpening);
+
+            var hdrEditor = new AdjustmentScopeEditor("cs-hdr", hdr: true, supportsCaptureSharpening: true);
+            Assert.Null(hdrEditor.CaptureSharpeningCheckBox);
+            Assert.Null(hdrEditor.CaptureSharpeningQuickCheckBox);
+
+            var rasterEditor = new AdjustmentScopeEditor("cs-raster", hdr: false, supportsCaptureSharpening: false);
+            Assert.Null(rasterEditor.CaptureSharpeningCheckBox);
+
+            var id = new OriginalIdentity("summary.arw", 1, 2, 3);
+            var payload = AdjustmentTransfer.Capture(
+                AdjustmentScope.Custom(Array.Empty<AdjustmentField>(), includeCaptureSharpening: true),
+                new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited }.Capture(), null),
+                new AdjustmentTransferContext(id.Path, IsRaw: true));
+            var summaryView = AdjustmentSummaryView.Build(payload, lookName: null, identifier: "cs.summary", showGroups: false);
+            var csLine = WpfTestHost.Descendants<TextBlock>(summaryView)
+                .FirstOrDefault(tb => AutomationProperties.GetAutomationId(tb) == "cs.summary.capture_sharpening");
+            Assert.NotNull(csLine);
+            Assert.Contains("1.35", csLine!.Text);
+
+            var dummyMask = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+            var coordinator = new PreviewRenderCoordinator();
+            var key1 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited });
+            var key2 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = baseline });
+            var keyGeom = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(1, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = edited, Geometry = new GeometrySettings(0.1, 0.1, 0.8, 0.8) });
+            coordinator.CaptureSharpeningMaskPreviewActive = true;
+            coordinator.CaptureSharpeningMaskOverlay = (key1, dummyMask);
+            coordinator.SetCaptureSharpeningMaskTarget(key1);
+            var resolvedSame = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshSame);
+            Assert.Same(dummyMask, resolvedSame);
+            Assert.False(needRefreshSame);
+
+            coordinator.SetCaptureSharpeningMaskTarget(key2);
+            var resolvedCsChanged = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshCsChanged);
+            Assert.Same(dummyMask, resolvedCsChanged);
+            Assert.True(needRefreshCsChanged);
+
+            coordinator.SetCaptureSharpeningMaskTarget(keyGeom);
+            var resolvedGeomChanged = coordinator.ResolveCaptureSharpeningMaskImage(hasPreviewResult: true, out var needRefreshGeomChanged);
+            Assert.Null(resolvedGeomChanged);
+            Assert.True(needRefreshGeomChanged);
+            coordinator.Dispose();
         });
 }

@@ -144,6 +144,10 @@ struct MacSettingsView: View {
                         .accessibilityIdentifier("settings.photoMargins")
                     }
                 }
+
+                settingsCard {
+                    MacCaptureSharpeningSettingsCard()
+                }
             }
             .padding(20)
         }

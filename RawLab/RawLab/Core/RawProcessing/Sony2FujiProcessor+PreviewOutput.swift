@@ -157,6 +157,7 @@ extension Sony2FujiProcessor {
                 let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
                 let rawWhiteBalance = readRawWhiteBalance(from: session)
                 let supportsRawDetail = readRawSourceSupportsDetail(from: session)
+                let captureSharpeningReport = readCaptureSharpeningReport(from: session)
                 let lensInfo = (normalX3f || !includeLensInfo) ? nil : try readLens(session, url: url)
                 return SurfacePreviewOutput(
                     surface: surfaceFrame,
@@ -165,7 +166,8 @@ extension Sony2FujiProcessor {
                     rawWhiteBalance: rawWhiteBalance,
                     lensInfo: lensInfo,
                     orientation: .up,
-                    supportsRawDetail: supportsRawDetail
+                    supportsRawDetail: supportsRawDetail,
+                    captureSharpeningReport: captureSharpeningReport
                 )
             }
         }

@@ -6,6 +6,7 @@ import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.ColorGradingSettings
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
@@ -72,7 +73,11 @@ internal object TlvTag {
     const val INPUT_PROFILE_CAMERA_MODEL = 0x0012
     const val INPUT_PROFILE_DNG_INDEX = 0x0013
     const val INPUT_PROFILE_FLAGS = 0x0014
-
+    const val CAPTURE_SHARPENING_FLAGS = 0x0015
+    const val CAPTURE_SHARPENING_RADIUS = 0x0016
+    const val CAPTURE_SHARPENING_THRESHOLD = 0x0017
+    const val CAPTURE_SHARPENING_ITERATIONS = 0x0018
+    const val CAPTURE_SHARPENING_CORNER_BOOST = 0x0019
     const val LOOK_PATH = 0x0100
     const val LOOK_STRENGTH = 0x0101
     const val MASTER_RECIPE_ACTIVE = 0x0102
@@ -81,7 +86,6 @@ internal object TlvTag {
     const val MASTER_RECIPE_TEMP_KELVIN = 0x0105
     const val MASTER_RECIPE_TINT = 0x0106
     const val MASTER_RECIPE_WB_POLICY = 0x0107
-
     const val EXPOSURE_EV = 0x0200
     const val EXPOSURE_MODE = 0x0201
     const val BRIGHTNESS = 0x0202
@@ -98,7 +102,6 @@ internal object TlvTag {
     const val TONE_BLACK_POINT = 0x020D
     const val TONE_WHITE_POINT = 0x020E
     const val COLOR_VIBRANCE = 0x020F
-
     const val WB_MODE = 0x0300
     const val WB_TEMP_KELVIN = 0x0301
     const val WB_TINT = 0x0302
@@ -109,12 +112,10 @@ internal object TlvTag {
     const val GRADING_GLOBAL = 0x0307
     const val GRADING_BLENDING = 0x0308
     const val GRADING_BALANCE = 0x0309
-
     const val HSL_HUE_RED = 0x0310
     const val HSL_SAT_RED = 0x0318
     const val HSL_LUM_RED = 0x0320
     const val HSL_ALL = 0x0328
-
     const val CAL_SHADOW_TINT = 0x0330
     const val CAL_RED_HUE = 0x0331
     const val CAL_RED_SAT = 0x0332
@@ -122,12 +123,10 @@ internal object TlvTag {
     const val CAL_GREEN_SAT = 0x0334
     const val CAL_BLUE_HUE = 0x0335
     const val CAL_BLUE_SAT = 0x0336
-
     const val POINT_COLOR = 0x0338
     const val SELECTIVE_COLOR = 0x0339
     const val BW_ENABLED = 0x033A
     const val BW_MIXER = 0x033B
-
     const val VIGNETTE_AMOUNT = 0x0400
     const val VIGNETTE_MIDPOINT = 0x0401
     const val VIGNETTE_ROUNDNESS = 0x0402
@@ -141,7 +140,6 @@ internal object TlvTag {
     const val ATMOSPHERE_CLARITY = 0x040A
     const val ATMOSPHERE_DEHAZE = 0x040B
     const val ATMOSPHERE_TEXTURE = 0x040C
-
     const val HALATION_AMOUNT = 0x0410
     const val HALATION_THRESHOLD = 0x0411
     const val HALATION_RADIUS = 0x0412
@@ -149,7 +147,6 @@ internal object TlvTag {
     const val BLOOM_AMOUNT = 0x0414
     const val BLOOM_THRESHOLD = 0x0415
     const val BLOOM_RADIUS = 0x0416
-
     const val SHARPENING = 0x0500
     const val SHARPEN_V2_LUMINANCE = 0x0501
     const val SHARPEN_V2_RADIUS = 0x0502
@@ -213,7 +210,11 @@ internal object TlvTag {
     const val HDR_CAMDEV_USE_AI = 0x080D
     const val HDR_CAMDEV_PROCESSING_VERSION = 0x080E
     const val HDR_CAMDEV_RAW_DETAIL = 0x080F
-
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_FLAGS = 0x0810
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_RADIUS = 0x0811
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_THRESHOLD = 0x0812
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_ITERATIONS = 0x0813
+    const val HDR_CAMDEV_CAPTURE_SHARPENING_CORNER_BOOST = 0x0814
     const val LOCAL_MASKS = 0x0A00
     const val SPOT_HEAL = 0x0A01
 
@@ -222,7 +223,7 @@ internal object TlvTag {
             tag == RAW_DETAIL ||
             tag == TIFF_COMPRESSION ||
             tag == EXPORT_COLOR_SPACE ||
-            tag in 0x000E..0x0014 ||
+            tag in 0x000E..0x0019 ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
             tag in 0x0102..0x0107 ||
@@ -330,7 +331,7 @@ internal class TlvFrameBuilder(
                 require(!sawCamDevField) { "TAG_HDR_CAMDEV_PRESENT=false conflicts with camera_development tags" }
                 sawCamDevFalse = true
             }
-        } else if (tag in 0x0801..0x080F) {
+        } else if (tag in 0x0801..0x0814) {
             require(!sawCamDevFalse) { "camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false" }
             sawCamDevField = true
         }
@@ -388,6 +389,7 @@ internal class ParamsCanonicalState private constructor(
     val hsl: FloatArray,
     val hdrCamDevPresent: Boolean,
     val inputProfileState: InputProfileTlvState = InputProfileTlvState(),
+    val captureSharpeningState: CaptureSharpeningSettings = CaptureSharpeningSettings(),
 ) {
     companion object {
         fun fromSdr(
@@ -525,7 +527,8 @@ internal class ParamsCanonicalState private constructor(
                 InputProfileTlvState()
             }
 
-            val rawDetailOff = !isRaster && settings.processing.version == 4 && !settings.rawDetail
+            val csState = if (!isRaster && settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
+            val requiresCsV27 = csState.requiresSchemaV27; val rawDetailOff = csState.isLegacyV4SimpleOff()
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
                 !renderSc.isDefault || !settings.bwMixer.isDefault || renderTex != 0f ||
@@ -533,6 +536,7 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                requiresCsV27 -> 27L
                 sendsInputProfile -> 25L
                 hasV24OutputOptions -> 24L
                 rawDetailOff -> 23L
@@ -551,7 +555,6 @@ internal class ParamsCanonicalState private constructor(
             val rec = RecordAssembler()
             rec.u32(TlvTag.SCHEMA_VERSION, schemaVersion)
             rec.u32(TlvTag.PROCESSING_VERSION, settings.processing.version.toLong())
-            rec.u32(TlvTag.RAW_DETAIL, if (rawDetailOff) 0L else 1L)
             rec.u32(TlvTag.X3F_MODE, if (sendsInputProfile) 0L else settings.x3fMode.nativeValue.toLong())
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
@@ -666,13 +669,8 @@ internal class ParamsCanonicalState private constructor(
                 rec.blob(TlvTag.SPOT_HEAL, ParamsBinaryTlv.encodeSpotHealBlob(settings.spotHeal))
             }
 
-            return ParamsCanonicalState(
-                TlvMode.SDR,
-                rec.map,
-                hslArr,
-                hdrCamDevPresent = false,
-                inputProfileState = inputProfileTlv,
-            )
+            return ParamsCanonicalState(TlvMode.SDR, rec.map, hslArr, hdrCamDevPresent = false,
+                inputProfileState = inputProfileTlv, captureSharpeningState = csState)
         }
 
         fun fromHdr(
@@ -685,7 +683,7 @@ internal class ParamsCanonicalState private constructor(
             profileDirectory: File? = null,
             cameraProcessingVersion: Int? = null,
             useCameraAi: Boolean = false,
-            cameraRawDetail: Boolean = true,
+            cameraRawDetail: Boolean = true, cameraCaptureSharpening: CaptureSharpeningSettings? = null,
         ): ParamsCanonicalState {
             val effectiveVersion = maxOf(settings.processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
             val schemaVersion = when (effectiveVersion) {
@@ -840,6 +838,7 @@ internal class ParamsCanonicalState private constructor(
             rec.u32(TlvTag.HDR_BASE_COLOR, 1L)
 
             val camDevPresent = camera != null
+            var hdrCsState = CaptureSharpeningSettings()
             rec.bool(TlvTag.HDR_CAMDEV_PRESENT, camDevPresent)
             if (camera != null) {
                 rec.u32(TlvTag.HDR_CAMDEV_WB_MODE, if (camera.customWhiteBalance) 1L else 0L)
@@ -852,8 +851,7 @@ internal class ParamsCanonicalState private constructor(
                 rec.bool(TlvTag.HDR_CAMDEV_LENS_VIGNETTING, camera.lensVignetting)
                 rec.bool(TlvTag.HDR_CAMDEV_LENS_AUTO_CROP, camera.lensAutoCrop)
                 val camLensId = camera.lensProfile.orEmpty()
-                if (camLensId.isEmpty()) rec.nullUtf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID)
-                else rec.utf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID, camLensId)
+                if (camLensId.isEmpty()) rec.nullUtf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID) else rec.utf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID, camLensId)
                 val profile = camera.cameraProfile
                 if (profile != null) {
                     val assetPath = if (profileDirectory != null) {
@@ -870,10 +868,10 @@ internal class ParamsCanonicalState private constructor(
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
                 val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
                 rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
-                rec.u32(TlvTag.HDR_CAMDEV_RAW_DETAIL, if (effectiveCamVersion == 4 && !cameraRawDetail) 0L else 1L)
+                hdrCsState = if (effectiveCamVersion == 4) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
             }
 
-            return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent)
+            return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent, captureSharpeningState = hdrCsState)
         }
 
         private fun addGeometry(rec: RecordAssembler, geometry: GeometrySettings) {
@@ -1046,12 +1044,7 @@ internal object ParamsBinaryTlv {
         val outputFormatCode = state.records[TlvTag.OUTPUT_FORMAT]?.payload?.takeIf { it.size == 4 }
             ?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: 0
         for ((tag, record) in state.records) {
-            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080F && !state.hdrCamDevPresent) {
-                continue
-            }
-            if ((tag == TlvTag.RAW_DETAIL || tag == TlvTag.HDR_CAMDEV_RAW_DETAIL) && record.payload.size == 4 &&
-                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
-            ) {
+            if (state.mode == TlvMode.HDR && tag in 0x0801..0x0814 && !state.hdrCamDevPresent) {
                 continue
             }
             if (tag == TlvTag.TIFF_COMPRESSION && outputFormatCode != 5 && record.payload.size == 4 &&
@@ -1075,6 +1068,9 @@ internal object ParamsBinaryTlv {
         if (state.mode == TlvMode.SDR && state.inputProfileState.source != InputProfileTlvSource.NONE) {
             appendFullInputProfile(fb, state.inputProfileState)
         }
+        if (state.mode == TlvMode.SDR || state.hdrCamDevPresent) {
+            CaptureSharpeningTlv.appendFull(fb, state.captureSharpeningState, state.mode == TlvMode.HDR)
+        }
         return fb.build()
     }
 
@@ -1091,7 +1087,7 @@ internal object ParamsBinaryTlv {
                 }
                 continue
             }
-            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080F) {
+            if (next.mode == TlvMode.HDR && tag in 0x0801..0x0814) {
                 if (!next.hdrCamDevPresent) continue
                 if (!previous.hdrCamDevPresent) {
                     fb.addRecord(nextRecord)
@@ -1116,6 +1112,10 @@ internal object ParamsBinaryTlv {
 
         if (next.mode == TlvMode.SDR) {
             appendInputProfilePatch(fb, previous.inputProfileState, next.inputProfileState)
+            CaptureSharpeningTlv.appendPatch(fb, previous.captureSharpeningState, next.captureSharpeningState, false)
+        } else if (next.hdrCamDevPresent) {
+            if (!previous.hdrCamDevPresent) CaptureSharpeningTlv.appendFull(fb, next.captureSharpeningState, true)
+            else CaptureSharpeningTlv.appendPatch(fb, previous.captureSharpeningState, next.captureSharpeningState, true)
         }
 
         val changedHsl = ArrayList<Int>(24)

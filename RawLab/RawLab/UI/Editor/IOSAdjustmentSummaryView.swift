@@ -31,6 +31,12 @@ struct IOSAdjustmentSummaryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".spot_heal")
             }
+            if summary.includesCaptureSharpening, let csText = summary.captureSharpeningText {
+                Text("\(L10n.text("捕获锐化")) · \(csText)")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(identifier + ".capture_sharpening")
+            }
             if showsGroups {
             ForEach(summary.groups) { group in
                 DisclosureGroup {

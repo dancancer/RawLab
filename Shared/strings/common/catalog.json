@@ -695,6 +695,14 @@
     "ja": "ProPhoto RGB",
     "zh-Hans": "ProPhoto RGB"
   },
+  "RAW 前端": {
+    "de": "RAW-Frontend",
+    "en": "RAW Front-End",
+    "es": "Preproceso RAW",
+    "fr": "Pré-traitement RAW",
+    "ja": "RAW フロントエンド",
+    "zh-Hans": "RAW 前端"
+  },
   "RAW 照片": {
     "de": "RAW-Foto",
     "en": "RAW Photo",
@@ -2551,6 +2559,14 @@
     "ja": "スコープの解析対象を補正前/補正後で切り替えます",
     "zh-Hans": "切换示波器分析调整前或调整后画面"
   },
+  "初始半径": {
+    "de": "Anfangsradius",
+    "en": "Initial Radius",
+    "es": "Radio inicial",
+    "fr": "Rayon initial",
+    "ja": "初期半径",
+    "zh-Hans": "初始半径"
+  },
   "删除": {
     "de": "Löschen",
     "en": "Delete",
@@ -3247,6 +3263,14 @@
     "ja": "マゼンタフィルター",
     "zh-Hans": "品红滤色"
   },
+  "噪点保护": {
+    "de": "Rauschschutz",
+    "en": "Noise Protection",
+    "es": "Protección contra ruido",
+    "fr": "Protection du bruit",
+    "ja": "ノイズ保護",
+    "zh-Hans": "噪点保护"
+  },
   "四面体": {
     "de": "Tetraedrisch",
     "en": "Tetrahedral",
@@ -3262,6 +3286,14 @@
     "fr": "Restaurer les réglages d’origine",
     "ja": "移行前の設定に戻す",
     "zh-Hans": "回到迁移前"
+  },
+  "固定半径": {
+    "de": "Fester Radius",
+    "en": "Fixed Radius",
+    "es": "Radio fijo",
+    "fr": "Rayon fixe",
+    "ja": "固定半径",
+    "zh-Hans": "固定半径"
   },
   "圆度": {
     "de": "Rundheit",
@@ -3310,6 +3342,14 @@
     "fr": "Ouvrez Connexion smartphone sur l’appareil et consultez son nom Wi-Fi et son mot de passe. Vous pouvez aussi vous connecter dans les réglages Wi-Fi du système, puis revenir.",
     "ja": "カメラでスマートフォン接続を開き、表示された Wi-Fi 名とパスワードを確認してください。システムの Wi-Fi 設定で接続してから戻ることもできます。",
     "zh-Hans": "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。"
+  },
+  "在细节中调整": {
+    "de": "Unter Detail anpassen",
+    "en": "Adjust in Detail",
+    "es": "Ajustar en Detalle",
+    "fr": "Régler dans Détail",
+    "ja": "詳細で調整",
+    "zh-Hans": "在细节中调整"
   },
   "在连接页查找并选择相机，按手机和相机提示完成配对，再允许系统加入相机 Wi-Fi。蓝牙配对成功不等于照片连接已经建立。": {
     "de": "Suchen und wählen Sie die Kamera. Folgen Sie den Kopplungshinweisen auf beiden Geräten und erlauben Sie die Verbindung mit dem Kamera-Wi-Fi. Bluetooth-Kopplung allein stellt keine Fotoübertragung her.",
@@ -5855,6 +5895,14 @@
     "ja": "角をドラッグして切り抜き、範囲の内側をドラッグして移動します。",
     "zh-Hans": "拖动边角裁切，拖动画面内移动选区。"
   },
+  "指定数值": {
+    "de": "Fester Wert",
+    "en": "Fixed Value",
+    "es": "Valor fijo",
+    "fr": "Valeur fixe",
+    "ja": "固定値",
+    "zh-Hans": "指定数值"
+  },
   "指定长边": {
     "de": "Lange Seite festlegen",
     "en": "Specify long edge",
@@ -5878,6 +5926,22 @@
     "fr": "Par photo",
     "ja": "写真ごと",
     "zh-Hans": "按每张照片"
+  },
+  "捕获锐化": {
+    "de": "Aufnahmeschärfung",
+    "en": "Capture Sharpening",
+    "es": "Enfoque de captura",
+    "fr": "Netteté de capture",
+    "ja": "キャプチャシャープニング",
+    "zh-Hans": "捕获锐化"
+  },
+  "捕获锐化（新建 RAW）": {
+    "de": "Aufnahmeschärfung (Neue RAW)",
+    "en": "Capture Sharpening (New RAW)",
+    "es": "Enfoque de captura (Nuevo RAW)",
+    "fr": "Netteté de capture (Nouveau RAW)",
+    "ja": "キャプチャシャープニング（新規 RAW）",
+    "zh-Hans": "捕获锐化（新建 RAW）"
   },
   "损坏的外观": {
     "de": "Beschädigter Look",
@@ -6438,6 +6502,14 @@
     "fr": "Paramètres de masque local invalides",
     "ja": "無効な部分マスクパラメータ",
     "zh-Hans": "无效的局部蒙版参数"
+  },
+  "无效的捕获锐化参数": {
+    "de": "Ungültige Aufnahmeschärfung-Werte",
+    "en": "Invalid capture sharpening values",
+    "es": "Valores de enfoque de captura no válidos",
+    "fr": "Valeurs de netteté de capture non valides",
+    "ja": "キャプチャシャープニングの値が無効です",
+    "zh-Hans": "无效的捕获锐化参数"
   },
   "无效的暗角或颗粒参数": {
     "de": "Ungültiger Vignettierungs- oder Körnungsparameter",
@@ -10495,6 +10567,14 @@
     "ja": "ズームと表示",
     "zh-Hans": "缩放与显示"
   },
+  "缩放至 1:1": {
+    "de": "Auf 1:1 zoomen",
+    "en": "Zoom to 1:1",
+    "es": "Ampliar a 1:1",
+    "fr": "Zoomer à 1:1",
+    "ja": "1:1 に拡大",
+    "zh-Hans": "缩放至 1:1"
+  },
   "缺少完整色温信息，无法建立自定义白平衡。": {
     "de": "Unvollständige Weißabgleichdaten; benutzerdefinierter Kelvin-Weißabgleich konnte nicht erstellt werden.",
     "en": "Incomplete white balance metadata; custom Kelvin white balance could not be established.",
@@ -10638,6 +10718,14 @@
     "fr": "Automatique",
     "ja": "自動マッチ",
     "zh-Hans": "自动匹配"
+  },
+  "自动半径": {
+    "de": "Automatischer Radius",
+    "en": "Auto Radius",
+    "es": "Radio automático",
+    "fr": "Rayon automatique",
+    "ja": "自動半径",
+    "zh-Hans": "自动半径"
   },
   "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。": {
     "de": "Die automatische Installation ist standardmäßig deaktiviert. Vor der Installation werden übernommene Bearbeitungen gespeichert und der Abschluss von Entwürfen und Aufgaben abgewartet.",
@@ -11927,6 +12015,14 @@
     "ja": "エッジオーバーシュート",
     "zh-Hans": "边缘过冲"
   },
+  "边角半径补偿": {
+    "de": "Eckenradius-Anhebung",
+    "en": "Corner Radius Boost",
+    "es": "Refuerzo de radio en esquinas",
+    "fr": "Renforcement rayon coins",
+    "ja": "周辺半径ブースト",
+    "zh-Hans": "边角半径补偿"
+  },
   "过饱和熔断热力图": {
     "de": "Übersättigungs-Heatmap",
     "en": "Oversaturation Heatmap",
@@ -12038,6 +12134,14 @@
     "fr": "Problème de connexion",
     "ja": "接続のトラブル",
     "zh-Hans": "连接遇到问题"
+  },
+  "迭代次数": {
+    "de": "Iterationen",
+    "en": "Iterations",
+    "es": "Iteraciones",
+    "fr": "Itérations",
+    "ja": "反復回数",
+    "zh-Hans": "迭代次数"
   },
   "退出参考视图": {
     "de": "Referenzansicht beenden",
@@ -12615,6 +12719,14 @@
     "ja": "現在の色（{0}）をリセット",
     "zh-Hans": "重置当前颜色（{0}）"
   },
+  "重置捕获锐化": {
+    "de": "Erfassungsschärfung zurücksetzen",
+    "en": "Reset Capture Sharpening",
+    "es": "Restablecer nitidez de captura",
+    "fr": "Réinitialiser la netteté d’acquisition",
+    "ja": "キャプチャシャープをリセット",
+    "zh-Hans": "重置捕获锐化"
+  },
   "重置本工具": {
     "de": "Dieses Werkzeug zurücksetzen",
     "en": "Reset This Tool",
@@ -12734,6 +12846,14 @@
     "fr": "Masquage de netteté",
     "ja": "シャープマスク",
     "zh-Hans": "锐化蒙版"
+  },
+  "锐化蒙版预览": {
+    "de": "Schärfungsmasken-Vorschau",
+    "en": "Sharpening Mask Preview",
+    "es": "Vista previa de máscara de nitidez",
+    "fr": "Aperçu du masque de netteté",
+    "ja": "シャープマスクプレビュー",
+    "zh-Hans": "锐化蒙版预览"
   },
   "锐度强度": {
     "de": "Acutance-Stärke",
@@ -12878,6 +12998,14 @@
     "fr": "Seuil",
     "ja": "しきい値",
     "zh-Hans": "阈值"
+  },
+  "防振铃": {
+    "de": "Anti-Ringing",
+    "en": "Anti-Ringing",
+    "es": "Antianillos",
+    "fr": "Anti-halo",
+    "ja": "アンチリンギング",
+    "zh-Hans": "防振铃"
   },
   "阴天": {
     "de": "Bewölkt",
@@ -13638,6 +13766,14 @@
     "fr": "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.",
     "ja": "デフォルトで完全オフライン動作です。将来の自然言語レタッチ提案や独自 API キーはここで設定され、元画像がアップロードされることはありません。",
     "zh-Hans": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+  },
+  "默认开启捕获锐化": {
+    "de": "Aufnahmeschärfung standardmäßig aktivieren",
+    "en": "Enable Capture Sharpening by Default",
+    "es": "Activar enfoque de captura por defecto",
+    "fr": "Activer la netteté de capture par défaut",
+    "ja": "キャプチャシャープニングをデフォルトで有効にする",
+    "zh-Hans": "默认开启捕获锐化"
   },
   "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
     "de": "Standortdaten (GPS) sowie Kamera-/Objektiv-Seriennummern und Besitzerdaten werden standardmäßig zum Schutz der Privatsphäre entfernt.",

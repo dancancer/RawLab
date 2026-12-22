@@ -137,8 +137,10 @@ sony2fuji_status sony2fuji_hdr_render(
         auto meta = input->meta;
         meta.lookPath = std::move(lookPath);
         const float hdrH = rendered.editedHeadroom, sdrH = rendered.editedSdrHeadroom;
-        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result, csReport);
         reportHdrProgress(1000, 1000);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -229,7 +231,9 @@ sony2fuji_status sony2fuji_hdr_render_roi(
             options.hasPhotoEffects() || options.hasDetail() || options.look ? hdrSessionCancellation(session) : ProcessingCancellation{});
         auto output = hdr::renderPairROI(input->pixels, lookPath, input->meta, input->sourceHeadroomKind, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -271,7 +275,9 @@ sony2fuji_status sony2fuji_hdr_render_camera_raw_roi(
         auto* cache = hdrSessionRoiCache(session);
         auto output = hdr::renderCameraRawROI(*cache, file, devSpec, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = output.hasCaptureSharpeningReport ? &output.captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -308,6 +314,7 @@ sony2fuji_status sony2fuji_hdr_render_file_roi(
         auto output = hdr::renderFileROI(*cache, file, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
         publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        hdrSessionSetCaptureSharpeningReport(session, nullptr);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -383,8 +390,10 @@ sony2fuji_status sony2fuji_hdr_render_json(
         auto meta = input->meta;
         meta.lookPath = std::move(lookPath);
         const float hdrH = rendered.editedHeadroom, sdrH = rendered.editedSdrHeadroom;
-        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result, csReport);
         reportHdrProgress(1000, 1000);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrFacadeRenderBackend()));
     });
 }
@@ -417,7 +426,9 @@ sony2fuji_status sony2fuji_hdr_render_roi_json(
             options.hasPhotoEffects() || options.hasDetail() || options.look ? hdrSessionCancellation(session) : ProcessingCancellation{});
         auto output = hdr::renderPairROI(input->pixels, lookPath, input->meta, input->sourceHeadroomKind, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -456,7 +467,9 @@ sony2fuji_status sony2fuji_hdr_render_camera_raw_roi_json(
         auto* cache = hdrSessionRoiCache(session);
         auto output = hdr::renderCameraRawROI(*cache, file, devSpec, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = output.hasCaptureSharpeningReport ? &output.captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -493,6 +506,7 @@ sony2fuji_status sony2fuji_hdr_render_file_roi_json(
         auto output = hdr::renderFileROI(*cache, file, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
         publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        hdrSessionSetCaptureSharpeningReport(session, nullptr);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -551,8 +565,10 @@ sony2fuji_status sony2fuji_hdr_render_committed(
         auto meta = input->meta;
         meta.lookPath = std::move(lookPath);
         const float hdrH = rendered.editedHeadroom, sdrH = rendered.editedSdrHeadroom;
-        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result, csReport);
         reportHdrProgress(1000, 1000);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrFacadeRenderBackend()));
     });
 }
@@ -585,7 +601,9 @@ sony2fuji_status sony2fuji_hdr_render_roi_committed(
             options.hasPhotoEffects() || options.hasDetail() || options.look ? hdrSessionCancellation(session) : ProcessingCancellation{});
         auto output = hdr::renderPairROI(input->pixels, lookPath, input->meta, input->sourceHeadroomKind, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = input->hasCaptureSharpeningReport ? &input->captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -623,7 +641,9 @@ sony2fuji_status sony2fuji_hdr_render_camera_raw_roi_committed(
         auto* cache = hdrSessionRoiCache(session);
         auto output = hdr::renderCameraRawROI(*cache, file, devSpec, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
-        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        const RAWCaptureSharpeningReport* csReport = output.hasCaptureSharpeningReport ? &output.captureSharpeningReport : nullptr;
+        publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result, csReport);
+        hdrSessionSetCaptureSharpeningReport(session, csReport);
         hdrSessionDidRenderCPU(session);
     });
 }
@@ -660,6 +680,7 @@ sony2fuji_status sony2fuji_hdr_render_file_roi_committed(
         auto output = hdr::renderFileROI(*cache, file, lookPath, options, roiSpec);
         writeRoiResult(output, out_roi);
         publishPair(std::move(output.pixels), output.hdrHeadroom, output.sdrHeadroom, output.sourceHeadroomKind, std::move(output.meta), result);
+        hdrSessionSetCaptureSharpeningReport(session, nullptr);
         hdrSessionDidRenderCPU(session);
     });
 }

@@ -1,5 +1,6 @@
 #include "codecs/raw/raw_processor_internal.h"
 #include "codecs/raw/capture_sharpening.h"
+#include "codecs/raw/capture_sharpening_psf.h"
 #include "codecs/raw/raw_demosaic_quality.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -88,33 +89,6 @@ private:
     std::vector<uint16_t> backup_;
 };
 
-bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
-    const auto& sizes = data.sizes;
-    const uint16_t* raw = data.rawdata.raw_image;
-    const SensorSaturation saturated(data);
-    if (!raw || !saturated.valid() || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
-        sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
-        uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
-        uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
-        return false;
-    const size_t pitch = sizes.raw_pitch / sizeof(uint16_t);
-    mask.reset(width, height);
-    auto* target = &mask;
-    CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
-        for (size_t y = first; y < last; ++y) {
-            for (int dy = -1; dy <= 1; ++dy) {
-                const long row = long(y) + dy;
-                if (row < 0 || row >= height) continue;
-                const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
-                for (int x = 0; x < width; ++x) {
-                    if (!saturated(samples[x], int(row), x)) continue;
-                    for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
-                }
-            }
-        }
-    });
-    return true;
-}
 }
 
 ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& options) const {
@@ -127,6 +101,7 @@ ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& op
         return ErrorCode::InvalidFormat;
     if (!std::isfinite(options.exposure) || !std::isfinite(options.brightness) ||
         options.brightness <= 0 || std::abs(options.exposure) > 20) return ErrorCode::InvalidFormat;
+    if (!options.captureSharpeningConfig.isValid()) return ErrorCode::InvalidFormat;
     if (options.x3fMode != X3fMode::Legacy && options.x3fMode != X3fMode::Normal) return ErrorCode::InvalidFormat;
     const auto* cameraProfile = options.hdrCameraProfile;
     if (cameraProfile && (!options.outputLinear || !supportsHDRCameraProfile(*cameraProfile)))
@@ -296,34 +271,82 @@ ErrorCode RAWProcessor::Impl::resolveProcessCameraMatrix(
 
 ErrorCode RAWProcessor::Impl::applyProcessCaptureSharpening(
     bool sharpen,
+    const RAWProcessOptions& options,
+    uint16_t (*image)[4],
     int width,
     int height,
     int channels,
     const float (*cameraMatrix)[4],
     float scale,
-    CaptureClipMask& clipMask
+    const CaptureClipMask& clipMask,
+    PostDemosaicCaptureCache* cacheEntry
 ) {
     if (!sharpen) return ErrorCode::Success;
+    const CaptureSharpeningConfig& config = options.captureSharpeningConfig;
     float cameraToRgb[3][4]{};
     for (int dst = 0; dst < 3; ++dst)
         for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
+
+    lastCaptureSharpening_.pixelPitchUm = resolvedPixelPitchUm_;
+    lastCaptureSharpening_.aperture = exifAperture_;
+
+    noise_model::LumaNoiseFit noise{};
+    if (cacheEntry && cacheEntry->valid && cacheEntry->hasNoiseFit) {
+        noise = cacheEntry->noiseFit;
+    } else {
+        noise = estimateCaptureSharpeningNoise(image, width, height, cameraToRgb);
+        if (cacheEntry && cacheEntry->valid) {
+            cacheEntry->noiseFit = noise;
+            cacheEntry->hasNoiseFit = true;
+        }
+    }
+
+    CaptureSharpeningParams params;
     CaptureSharpeningStats stats;
-    const ErrorCode sharpened = applyCaptureSharpening(rawProcessor_->imgdata.image, width, height, channels,
-        cameraToRgb, &clipMask, CaptureSharpeningParams{}, &stats);
+    if (config.radiusMode == CaptureSharpeningRadiusMode::Auto) {
+        CaptureSharpeningPsfEstimate estimate{};
+        if (cacheEntry && cacheEntry->valid && cacheEntry->hasPsfEstimate) {
+            estimate = cacheEntry->psfEstimate;
+        } else {
+            const CaptureSharpeningExifHint exifHint{exifAperture_, resolvedPixelPitchUm_, xTransSource_};
+            estimate = estimateCaptureSharpeningPsf(
+                image, width, height, cameraToRgb, &clipMask, noise, exifHint);
+            if (cacheEntry && cacheEntry->valid) {
+                cacheEntry->psfEstimate = estimate;
+                cacheEntry->hasPsfEstimate = true;
+            }
+        }
+        lastCaptureSharpening_.estimatedAutoSigma = estimate.sigma;
+        lastCaptureSharpening_.diffractionSigma = estimate.diffractionSigma;
+        lastCaptureSharpening_.imageSigma = estimate.imageSigma;
+        lastCaptureSharpening_.autoSource = estimate.source;
+        params = resolveCaptureSharpeningParams(config, &estimate);
+    } else {
+        params = resolveCaptureSharpeningParams(config, nullptr);
+    }
+    const ErrorCode sharpened = applyCaptureSharpening(
+        image, width, height, channels, cameraToRgb, &clipMask, params, &stats, &noise,
+        options.captureSharpeningGpuFn, options.captureSharpeningGpuContext, options.captureSharpeningForceGpu);
     if (sharpened != ErrorCode::Success) return sharpened;
     lastCaptureSharpening_.applied = stats.applied;
     lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
     lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
     lastCaptureSharpening_.meanMask = stats.meanMask;
-    clipMask = {};
+    if (stats.applied) {
+        lastCaptureSharpening_.appliedSigma = params.sigma;
+        lastCaptureSharpening_.cornerBoost = params.cornerBoost;
+        lastCaptureSharpening_.iterations = params.iterations;
+    }
     return ErrorCode::Success;
 }
 
 ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     const RAWProcessOptions& options,
+    const uint16_t (*image)[4],
     int width,
     int height,
     int channels,
+    int flip,
     const float (*cameraMatrix)[4],
     float scale,
     float gain,
@@ -332,8 +355,6 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     const std::optional<ResolvedInputTransform>& resolvedInput,
     ImageData& output
 ) {
-    const auto& data = rawProcessor_->imgdata;
-    const int flip = data.sizes.flip;
     const int outW = (flip & 4) ? height : width;
     const int outH = (flip & 4) ? width : height;
     try {
@@ -373,11 +394,11 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
                 const float* coordPtr = coordinates.empty() ? nullptr : coordinates.data() + mappedIndex * 6;
                 RGB rgb{};
                 if (useNonLinearInput) {
-                    const RGB balancedCam = sampleBalancedCameraRGB(data, width, height, channels, scale,
+                    const RGB balancedCam = sampleBalancedCameraRGB(image, width, height, channels, scale,
                         correction, replacement, row, col, coordPtr);
                     rgb = resolvedInput->applyPixel(balancedCam, &localOutOfProPhoto);
                 } else {
-                    rgb = sampleProcessedRGB(data, width, height, channels, cameraMatrix, scale,
+                    rgb = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
                         correction, replacement, row, col, coordPtr);
                 }
                 rgb = RGB(rgb.r * gain, rgb.g * gain, rgb.b * gain);
@@ -404,8 +425,9 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
 ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageData& output) {
     RawCancellationScope cancellationScope(*rawProcessor_);
     output = {};
+    const bool sharpenRequested = options.captureSharpening && options.captureSharpeningConfig.enabled;
     lastCaptureSharpening_ = {};
-    lastCaptureSharpening_.requested = options.captureSharpening;
+    lastCaptureSharpening_.requested = sharpenRequested;
     lastDualDemosaic_ = {};
     lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
     lastInputProfile_ = {};
@@ -445,9 +467,25 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     const bool fastViewportAhd = effectiveHalfSize && fastViewportOnly &&
         bayerSource_ && !fujiRotate_ && !replacement && rawProcessor_->imgdata.idata.colors == 3;
     const bool actualHalfSize = effectiveHalfSize && !fastViewportOnly;
-    const bool sharpenSource = options.captureSharpening && !actualHalfSize && !replacement &&
+    const bool sharpenSource = sharpenRequested && !actualHalfSize && !replacement &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
+    const PostDemosaicCaptureKey exactCacheKey = makePostDemosaicCaptureKey(options, wbMode, multipliers, actualHalfSize, false);
+    const PostDemosaicCaptureKey cacheKey = makePostDemosaicCaptureKey(options, wbMode, multipliers, actualHalfSize, fastViewportAhd);
 
+    if (!actualHalfSize && !replacement && captureCache_.valid) {
+        if (captureCache_.key == exactCacheKey) {
+            detail::markViewportFastDemosaicApplied(false);
+            return processFromCaptureCache(options, sharpenSource, output);
+        }
+        if (fastViewportAhd && captureCache_.key == cacheKey) {
+            detail::markViewportFastDemosaicApplied(true);
+            return processFromCaptureCache(options, sharpenSource, output);
+        }
+    }
+
+    if (captureCache_.valid && !(captureCache_.key == cacheKey)) {
+        captureCache_.reset();
+    }
     const ErrorCode memoryStatus = admitDemosaicMemory(options, actualHalfSize, fastViewportAhd);
     if (memoryStatus != ErrorCode::Success) return memoryStatus;
 
@@ -461,19 +499,30 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
     dcrawRequest.replacement = replacement;
     dcrawRequest.cameraProfile = cameraProfile;
-    const ErrorCode runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
+    ErrorCode runResult = ErrorCode::ProcessingError;
+    {
+        detail::DcrawInterruptionGuard dcrawGuard;
+        runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
+        dcrawGuard.markCompleted();
+    }
     if (runResult != ErrorCode::Success) return runResult;
+    detail::markViewportFastDemosaicApplied(fastViewportAhd);
 
     struct ImageGuard {
         LibRaw* raw;
         ~ImageGuard() { raw->free_image(); }
     } imageGuard{rawProcessor_.get()};
     reportDualDemosaic();
+    const int flip = rawProcessor_->imgdata.sizes.flip;
     // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
+    const bool geometryMatchesSensor = channels == 3 &&
+        width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight;
+    const bool canCache = options.processingVersion >= 4 && !actualHalfSize && !replacement &&
+        supportsCaptureSharpeningSource_ && geometryMatchesSensor;
     CaptureClipMask clipMask;
-    const bool sharpen = sharpenSource && channels == 3 &&
-        width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight &&
-        buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
+    const bool clipReady = (sharpenSource || canCache) && geometryMatchesSensor &&
+        detail::buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
+    const bool sharpen = sharpenSource && clipReady;
     lastCaptureSharpening_.eligible = sharpen;
     const float scale = 1.0f / (65535.0f * green);
 
@@ -486,23 +535,28 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     if (matrixStatus != ErrorCode::Success) return matrixStatus;
 
     checkProcessingCancellation();
+    if (canCache && clipReady) {
+        tryPopulateCaptureCache(cacheKey, rawProcessor_->imgdata.image, width, height, channels, flip,
+            green, cameraMatrix, resolvedInput, clipMask);
+    }
     LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
         options.lensCorrection, width, height, channels);
     lensReport_ = correction.report();
     previewExposureEV_ = 0;
-    baselineExposureEV_ = measureBaselineEV(width, height, channels, cameraMatrix, scale,
+    baselineExposureEV_ = measureBaselineEV(rawProcessor_->imgdata.image, width, height, channels, cameraMatrix, scale,
         correction, replacement, options, &previewExposureEV_);
     const float gain = std::exp2(baselineExposureEV_ + options.exposure) * options.brightness;
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
 
     checkProcessingCancellation();
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
-        sharpen, width, height, channels, cameraMatrix, scale, clipMask);
+        sharpen, options, rawProcessor_->imgdata.image, width, height, channels, cameraMatrix, scale,
+        clipMask, captureCache_.valid ? &captureCache_ : nullptr);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
 
     checkProcessingCancellation();
     return renderProcessedOutput(
-        options, width, height, channels, cameraMatrix, scale, gain,
+        options, rawProcessor_->imgdata.image, width, height, channels, flip, cameraMatrix, scale, gain,
         correction, replacement, resolvedInput, output);
 }
 
@@ -517,7 +571,7 @@ bool RAWProcessor::Impl::validCameraToSrgb(const float matrix[3][3]) {
 }
 
 RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
-    const libraw_data_t& data,
+    const uint16_t (*image)[4],
     int width,
     int height,
     int channels,
@@ -528,7 +582,7 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
     int col,
     const float* coordinates
 ) {
-    const auto& raw = data.image[static_cast<size_t>(row) * width + col];
+    const auto& raw = image[static_cast<size_t>(row) * width + col];
     float camera[3] = {};
     float lensGains[3] = {1, 1, 1};
     if (correction.report().appliedVignetting) {
@@ -538,7 +592,7 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
     }
     const int count = std::min(channels, 3);
     for (int c = 0; c < count; ++c) {
-        const float sample = coordinates ? sampleCameraChannel(&data.image[0][0], width, height, c,
+        const float sample = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
             coordinates[c * 2], coordinates[c * 2 + 1]) : static_cast<float>(raw[c]);
         camera[c] = sample * lensGains[c] * scale;
     }
@@ -556,7 +610,7 @@ RGB RAWProcessor::Impl::sampleBalancedCameraRGB(
 }
 
 RGB RAWProcessor::Impl::sampleProcessedRGB(
-    const libraw_data_t& data,
+    const uint16_t (*image)[4],
     int width,
     int height,
     int channels,
@@ -568,7 +622,7 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
     int col,
     const float* coordinates
 ) {
-    const auto& raw = data.image[static_cast<size_t>(row) * width + col];
+    const auto& raw = image[static_cast<size_t>(row) * width + col];
     float rgb[3] = {};
     float camera[4];
     float lensGains[3] = {1, 1, 1};
@@ -579,14 +633,14 @@ RGB RAWProcessor::Impl::sampleProcessedRGB(
     }
     if (channels == 1) {
         const float sample = coordinates
-            ? sampleCameraChannel(&data.image[0][0], width, height, 0, coordinates[0], coordinates[1])
+            ? sampleCameraChannel(&image[0][0], width, height, 0, coordinates[0], coordinates[1])
             : static_cast<float>(raw[0]);
         const float mono = sample * lensGains[0] * scale;
         return RGB(mono, mono, mono);
     }
     for (int c = 0; c < channels; ++c) {
         const int mapped = c == 3 ? 1 : c;
-        camera[c] = coordinates ? sampleCameraChannel(&data.image[0][0], width, height, c,
+        camera[c] = coordinates ? sampleCameraChannel(&image[0][0], width, height, c,
             coordinates[mapped * 2], coordinates[mapped * 2 + 1]) : raw[c];
         camera[c] *= lensGains[mapped];
     }

@@ -330,3 +330,66 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeRawSupportsDetail(JNIEnv*, 
         return JNI_FALSE;
     }
 }
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeGetCaptureSharpeningReport(JNIEnv* env, jclass, jlong id) {
+    try {
+        SessionGuard guard(id);
+        sony2fuji_capture_sharpening_report_v1 report{};
+        report.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+        report.struct_size = sizeof(report);
+        if (sony2fuji_session_get_capture_sharpening_report(guard.get(), &report) != SONY2FUJI_STATUS_OK) {
+            return nullptr;
+        }
+        const auto& cache = jniCache(env);
+        return env->NewObject(
+            cache.nativeCaptureSharpeningReport.clazz,
+            cache.nativeCaptureSharpeningReport.ctor,
+            report.requested != 0u ? JNI_TRUE : JNI_FALSE,
+            report.eligible != 0u ? JNI_TRUE : JNI_FALSE,
+            report.applied != 0u ? JNI_TRUE : JNI_FALSE,
+            static_cast<jint>(report.auto_source),
+            static_cast<jint>(report.noise_tiles),
+            static_cast<jint>(report.iterations),
+            static_cast<jlong>(report.clipped_pixels),
+            static_cast<jfloat>(report.applied_sigma),
+            static_cast<jfloat>(report.estimated_auto_sigma),
+            static_cast<jfloat>(report.diffraction_sigma),
+            static_cast<jfloat>(report.image_sigma),
+            static_cast<jfloat>(report.pixel_pitch_um),
+            static_cast<jfloat>(report.aperture),
+            static_cast<jfloat>(report.corner_boost),
+            static_cast<jfloat>(report.mean_mask));
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeRenderCaptureSharpeningMaskPreview(
+    JNIEnv* env, jclass, jlong id, jstring inputPath,
+    jfloat normX0, jfloat normY0, jfloat normX1, jfloat normY1,
+    jint maxOutputLongEdge, jobject reusableBitmap) {
+    try {
+        UtfChars in(env, inputPath);
+        if (!in.chars || !*in.chars || maxOutputLongEdge <= 0) return nullptr;
+        if (!std::isfinite(normX0) || !std::isfinite(normY0) ||
+            !std::isfinite(normX1) || !std::isfinite(normY1)) {
+            return nullptr;
+        }
+        SessionGuard guard(id);
+        Buffer buffer;
+        const auto edge = static_cast<uint32_t>(std::clamp(maxOutputLongEdge, jint(1), jint(2048)));
+        const auto status = sony2fuji_session_render_capture_sharpening_mask_preview(
+            guard.get(), in.chars, normX0, normY0, normX1, normY1, edge, &buffer.value);
+        if (status != SONY2FUJI_STATUS_OK || !buffer.value.data ||
+            buffer.value.width == 0u || buffer.value.height == 0u) {
+            return nullptr;
+        }
+        return writeRgba8Bitmap(env, buffer.value, reusableBitmap, nullptr);
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return nullptr;
+    }
+}

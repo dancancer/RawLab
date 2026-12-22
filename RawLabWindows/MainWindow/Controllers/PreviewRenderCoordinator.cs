@@ -28,7 +28,8 @@ internal sealed record RenderWork(
     long LookGeneration = 0,
     WbProbeWork? WbProbe = null,
     bool LookDegraded = false,
-    int? ReferenceEdge = null);
+    int? ReferenceEdge = null,
+    CaptureSharpeningSettings? BaselineCaptureSharpening = null);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -41,7 +42,8 @@ internal readonly record struct ViewingFrameDisplays(
     BitmapSource? ComparisonClipping,
     bool ShowingBefore,
     RenderedImage? ShownForHistogram,
-    bool NeedSharpenMaskRefresh);
+    bool NeedSharpenMaskRefresh,
+    bool NeedCaptureSharpeningMaskRefresh = false);
 
 internal sealed partial class PreviewRenderCoordinator : IDisposable
 {
@@ -117,7 +119,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         Action<RenderWork, HslTargetSample, bool> AcceptProbeResult,
         Action<RenderWork, RenderEngine.WbProbeSample?, bool> AcceptWbProbeResult,
         Action MarkEdited,
-        Func<bool> PrepareAdjustmentCommand);
+        Func<bool> PrepareAdjustmentCommand,
+        Func<CaptureSharpeningSettings?>? GetBaselineCaptureSharpening = null);
 
     private readonly LatestWork<RenderWork> scheduler = new();
     private readonly LatestWork<EmbeddedWork> embeddedScheduler = new();
@@ -242,21 +245,25 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
     internal OriginalIdentity CurrentOrReadViewSource(string? file, long openRevision) =>
         CurrentViewSource(file, openRevision) ?? OriginalIdentity.Read(file ?? throw new InvalidOperationException());
 
-    internal bool IsReferenceCurrent(string? file, long openRevision, Adjustments settings, bool interacting) =>
-        neutralResult != null &&
-        neutralRevision == openRevision &&
-        acceptedAfter == acceptedReference &&
-        NeutralReference.Matches(
-            acceptedReference,
-            CurrentViewSource(file, openRevision),
-            settings.Processing,
-            settings.Geometry,
-            settings.Lens,
-            previewLongEdge,
-            settings.IsHDREditing,
-            settings.X3fMode,
-            NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
-            file != null && !PhotoInput.IsRaster(file) && settings.Processing.Version == 4 ? settings.RawDetail : true);
+    internal bool IsReferenceCurrent(string? file, long openRevision, Adjustments settings, bool interacting, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    {
+        var neutralCs = NeutralReference.ResolveNeutralCaptureSharpening(file, settings, baselineCaptureSharpening);
+        return neutralResult != null &&
+            neutralRevision == openRevision &&
+            acceptedAfter == acceptedReference &&
+            NeutralReference.Matches(
+                acceptedReference,
+                CurrentViewSource(file, openRevision),
+                settings.Processing,
+                settings.Geometry,
+                settings.Lens,
+                previewLongEdge,
+                settings.IsHDREditing,
+                settings.X3fMode,
+                NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
+                neutralCs.Enabled,
+                captureSharpening: neutralCs);
+    }
 
     internal RenderEngine CreateRenderEngine(
         AppPaths appPaths,
@@ -294,13 +301,20 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
     internal void DisposeEngine()
     {
         CancelAdjacentPrefetch();
+        WarmSessionEntry<RenderEngine, PreviewFrame>[] detached;
         lock (nativeRenderGate)
         {
             engine?.Dispose();
             engine = null;
-            activeWarmSession = null;
-            warmSessions.Clear();
+            lock (warmSessionGate)
+            {
+                Volatile.Write(ref warmSessionEpoch, warmSessionEpoch + 1);
+                activeWarmSession = null;
+                detached = warmSessions.DetachAll();
+            }
         }
+        foreach (var entry in detached)
+            entry.Engine.Dispose();
     }
 
     internal RenderEngine EnsureReferenceEngine(
@@ -696,8 +710,9 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         if (cachedSharpenMaskInput is { } cachedInput && !ReferenceEquals(cachedInput.Source, result?.Image)) cachedSharpenMaskInput = null;
 
         BitmapSource? sharpenMaskImage = sharpenMaskPreviewActive ? sharpenMaskOverlay?.Mask : null;
-        var showingSharpenMask = sharpenMaskImage != null;
-        ImageSource? resultDisplay = sharpenMaskImage;
+        BitmapSource? captureMaskImage = ResolveCaptureSharpeningMaskImage(result?.Image != null, out var needCaptureMaskRefresh);
+        var showingSharpenMask = sharpenMaskImage != null || captureMaskImage != null;
+        ImageSource? resultDisplay = captureMaskImage ?? sharpenMaskImage;
         if (resultDisplay == null)
         {
             resultDisplay = isOverlayActive
@@ -724,7 +739,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             ComparisonClipping: referenceMode ? null : reference?.Clipping,
             ShowingBefore: showingBefore,
             ShownForHistogram: shown,
-            NeedSharpenMaskRefresh: needSharpenMaskRefresh);
+            NeedSharpenMaskRefresh: needSharpenMaskRefresh,
+            NeedCaptureSharpeningMaskRefresh: needCaptureMaskRefresh);
     }
 
     internal void ResetForNewSource(BitmapSource? placeholder)
@@ -739,6 +755,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         result = null;
         clippingOverlay = null;
         ClearSharpenMaskPreviewState();
+        ClearCaptureSharpeningMaskPreviewState(evictWorker: true);
     }
 
     internal bool ClearSharpenMaskPreviewState()
@@ -861,18 +878,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         var openRevision = host.GetOpenRevision();
         var source = CurrentViewSource(file, openRevision);
         var sourceGeneration = viewSourceState.Generation;
-        var isRaster = PhotoInput.IsRaster(file);
-        var referenceKey = source == null ? null : new NeutralReferenceKey(
-            source,
-            isRaster,
-            previewSettings.Processing,
-            previewSettings.Geometry,
-            previewSettings.Lens,
-            previewLongEdge,
-            previewSettings.IsHDREditing,
-            previewSettings.X3fMode,
-            NeutralReference.HDRCameraSettings(previewSettings.IsHDREditing ? previewSettings.HDR : null),
-            !isRaster && previewSettings.Processing.Version == 4 ? previewSettings.RawDetail : true);
+        var baselineCs = host.GetBaselineCaptureSharpening?.Invoke();
+        var referenceKey = source == null ? null : CreateNeutralReferenceKey(source, file, previewSettings, previewLongEdge, baselineCs);
         if (referenceKey == null ? acceptedReference != null : acceptedReference != referenceKey)
         {
             neutralResult = null;
@@ -897,7 +904,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             SourceGeneration: sourceGeneration,
             LookGeneration: lookGeneration,
             LookDegraded: degradeMissingSdrLook,
-            ReferenceEdge: previewLongEdge));
+            ReferenceEdge: previewLongEdge,
+            BaselineCaptureSharpening: baselineCs));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.SetStatus(() => host.IsInteracting() ? Loc.Text("正在生成交互预览…") : Loc.Text("正在显影…"), false);
@@ -1092,21 +1100,12 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                     try
                     {
                         var frameSource = effectiveSource!;
+                        rendered = NormalizePublishedFrame(
+                            rendered, previousResult, previousAcceptedAfter, frameSource, work.Settings, wasProgressiveStage1);
                         result = rendered;
-                        var workIsRaster = PhotoInput.IsRaster(work.File);
-                        var workRawDetail = !workIsRaster && work.Settings.Processing.Version == 4 ? work.Settings.RawDetail : true;
                         var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
-                        acceptedAfter = new(
-                            frameSource,
-                            workIsRaster,
-                            work.Settings.Processing,
-                            work.Settings.Geometry,
-                            work.Settings.Lens,
-                            workReferenceEdge,
-                            work.Settings.IsHDREditing,
-                            work.Settings.X3fMode,
-                            NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
-                            workRawDetail);
+                        var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening);
+                        acceptedAfter = workReferenceKey;
                         if (!host.IsTransformActive() && rendered.WhiteBalance is { } whiteBalance)
                             currentSettings.ResolveWhiteBalance(whiteBalance);
                         var acceptedSettings = work.Settings.Clone();
@@ -1128,17 +1127,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         {
                             neutralResult = neutral;
                             neutralRevision = currentOpenRevision;
-                            acceptedReference = new(
-                                frameSource,
-                                workIsRaster,
-                                work.Settings.Processing,
-                                work.Settings.Geometry,
-                                work.Settings.Lens,
-                                workReferenceEdge,
-                                work.Settings.IsHDREditing,
-                                work.Settings.X3fMode,
-                                NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
-                                workRawDetail);
+                            acceptedReference = workReferenceKey;
                         }
                         else if (work.Source == null || !work.Source.SameFile(frameSource))
                         {
@@ -1341,6 +1330,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         CancelAdjacentPrefetch();
         ClearReferenceView(evictCache: false);
         DisposeReferenceEngine();
+        DisposeCaptureSharpeningMaskEngine();
         DisposeSourceWatches();
         if (hdrPresentationCancellation is { } cts)
         {

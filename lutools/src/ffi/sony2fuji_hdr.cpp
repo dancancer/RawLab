@@ -62,9 +62,11 @@ sony2fuji_status decodeCameraRawEntry(
             options->long_edge, ai, profiled);
         auto decoded = hdr::decodeCameraRaw(file, spec);
         hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? profiled.profile_path : ""};
-        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport csReport = decoded.captureSharpeningReport;
+        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result, &csReport);
         reportHdrProgress(1000, 1000);
         if (session) {
+            hdrSessionSetCaptureSharpeningReport(session, &csReport);
             hdrSessionDidDecodeRaw(session);
             hdrSessionDidRenderCPU(session);
         }
@@ -97,9 +99,11 @@ sony2fuji_status decodeCameraRawJsonEntry(
         reportHdrProgress(0, 1000);
         auto decoded = hdr::decodeCameraRaw(file, spec, generateSdr);
         hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? std::move(profilePath) : ""};
-        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport csReport = decoded.captureSharpeningReport;
+        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result, &csReport);
         reportHdrProgress(1000, 1000);
         if (session) {
+            hdrSessionSetCaptureSharpeningReport(session, &csReport);
             hdrSessionDidDecodeRaw(session);
             hdrSessionDidRenderCPU(session);
         }
@@ -479,6 +483,9 @@ sony2fuji_status sony2fuji_hdr_decode_with_session(
         reportHdrProgress(0, 1000);
         publishDecoded(hdr::decodeFile(file, {options->intent, options->long_edge}), file, result);
         reportHdrProgress(1000, 1000);
+        if (session) {
+            hdrSessionSetCaptureSharpeningReport(session, nullptr);
+        }
     });
 }
 
@@ -583,6 +590,7 @@ sony2fuji_status sony2fuji_hdr_decode_proraw(
         publishDecoded(hdr::decodeProRAW(file, {options->intent, options->long_edge}, std::filesystem::u8path(temporaryRoot)), file, result);
         reportHdrProgress(1000, 1000);
         if (session) {
+            hdrSessionSetCaptureSharpeningReport(session, nullptr);
             hdrSessionDidDecodeRaw(session);
             hdrSessionDidRenderCPU(session);
         }
@@ -744,8 +752,11 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_committed(
         reportHdrProgress(0, 1000);
         auto decoded = hdr::decodeCameraRaw(file, spec);
         hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? std::move(profilePath) : ""};
-        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
+        const RAWCaptureSharpeningReport csReport = decoded.captureSharpeningReport;
+        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result, &csReport);
         reportHdrProgress(1000, 1000);
+        hdrSessionSetCaptureSharpeningReport(session, &csReport);
+        hdrSessionDidDecodeRaw(session);
         hdrSessionDidRenderCPU(session);
     });
 }

@@ -1248,6 +1248,11 @@ int main() {
                 ABI_FIELD(sony2fuji_jpeg_size_estimate_result_v1, max_bytes),
             },
         },
+        {"sony2fuji_capture_sharpening_report_v1", sizeof(sony2fuji_capture_sharpening_report_v1), {
+            ABI_FIELD(sony2fuji_capture_sharpening_report_v1, version), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, struct_size), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, requested), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, eligible), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, applied), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, auto_source),
+            ABI_FIELD(sony2fuji_capture_sharpening_report_v1, noise_tiles), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, iterations), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, clipped_pixels), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, applied_sigma), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, estimated_auto_sigma), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, diffraction_sigma),
+            ABI_FIELD(sony2fuji_capture_sharpening_report_v1, image_sigma), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, pixel_pitch_um), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, aperture), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, corner_boost), ABI_FIELD(sony2fuji_capture_sharpening_report_v1, mean_mask),
+        }},
 
         {
             "sony2fuji_hdr_diagnostic_v1",

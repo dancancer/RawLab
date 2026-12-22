@@ -172,6 +172,9 @@ void Pipeline::releaseCaches() noexcept {
     if (rawCache_) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         rawCache_->resetFocusLensCache();
+        if (rawCache_->rawProcessor) {
+            rawCache_->rawProcessor->releaseCaptureSharpeningCache();
+        }
     }
     if (runtime_) {
         runtime_->releaseGpuSourceCaches();
@@ -426,7 +429,12 @@ bool PipelineRenderEngine::canUseColdInteractiveHalfSizeRaw() const {
     if (!pipeline_.buildRawCacheWbKeys(local_, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) {
         return false;
     }
-    if (!rawCache.rawCache.empty() && rawCache.rawCacheWbBaseKey == wbBaseKey) {
+    if (rawCache.rawProcessor && rawCache.processorKey == fileKey &&
+        rawCache.rawProcessor->hasWarmCaptureSharpeningCache()) {
+        return false;
+    }
+    if (!rawCache.rawCache.empty() &&
+        (rawCache.rawCacheWbBaseKey == wbBaseKey || rawCache.processorKey == fileKey)) {
         return false;
     }
     int knownW = 0, knownH = 0;

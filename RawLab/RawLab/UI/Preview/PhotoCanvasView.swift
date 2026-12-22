@@ -61,6 +61,7 @@ final class PhotoCanvasView: UIView {
     var onReferenceInspectionPointChange: ((CGPoint) -> Void)?
     var onViewingChange: ((PhotoViewingState) -> Void)?
     var onViewportChange: ((PhotoViewport) -> Void)?
+    var onActualZoomChange: ((CGFloat, CGFloat) -> Void)?
     var onPreviewSizeChange: ((Int) -> Void)?
     var onDetailRequest: ((PhotoDetailRequest?) -> Void)?
 
@@ -239,6 +240,7 @@ final class PhotoCanvasView: UIView {
         }
         result.onPreviewSizeChange = { [weak self] edge in self?.onPreviewSizeChange?(edge) }
         result.onDetailRequest = { [weak self] request in self?.onDetailRequest?(request) }
+        result.onActualZoomChange = { [weak self] scale, fit in self?.onActualZoomChange?(scale, fit) }
         NotificationCenter.default.addObserver(self, selector: #selector(cancelTemporaryViewing),
                                                name: UIApplication.willResignActiveNotification, object: nil)
     }

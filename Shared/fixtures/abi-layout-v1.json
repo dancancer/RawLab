@@ -1196,6 +1196,29 @@
       ]
     },
     {
+      "name": "sony2fuji_capture_sharpening_report_v1",
+      "size": 72,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "requested", "offset": 8, "size": 4},
+        {"name": "eligible", "offset": 12, "size": 4},
+        {"name": "applied", "offset": 16, "size": 4},
+        {"name": "auto_source", "offset": 20, "size": 4},
+        {"name": "noise_tiles", "offset": 24, "size": 4},
+        {"name": "iterations", "offset": 28, "size": 4},
+        {"name": "clipped_pixels", "offset": 32, "size": 8},
+        {"name": "applied_sigma", "offset": 40, "size": 4},
+        {"name": "estimated_auto_sigma", "offset": 44, "size": 4},
+        {"name": "diffraction_sigma", "offset": 48, "size": 4},
+        {"name": "image_sigma", "offset": 52, "size": 4},
+        {"name": "pixel_pitch_um", "offset": 56, "size": 4},
+        {"name": "aperture", "offset": 60, "size": 4},
+        {"name": "corner_boost", "offset": 64, "size": 4},
+        {"name": "mean_mask", "offset": 68, "size": 4}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -3373,6 +3396,18 @@
       "symbol": "sony2fuji_extract_capture_metadata_json"
     },
     {
+      "name": "sony2fuji_session_get_capture_sharpening_report",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "sony2fuji_capture_sharpening_report_v1*"],
+      "symbol": "sony2fuji_session_get_capture_sharpening_report"
+    },
+    {
+      "name": "sony2fuji_session_render_capture_sharpening_mask_preview",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "float", "float", "float", "float", "uint32_t", "sony2fuji_buffer*"],
+      "symbol": "sony2fuji_session_render_capture_sharpening_mask_preview"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -4452,6 +4487,17 @@
       "values": [
         {"name": "SONY2FUJI_ESTIMATE_SDR_JPEG", "value": 0},
         {"name": "SONY2FUJI_ESTIMATE_HDR_JPEG", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_capture_sharpening_auto_source",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_CAPTURE_SHARPENING_AUTO_NONE", "value": 0},
+        {"name": "SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_AND_IMAGE", "value": 1},
+        {"name": "SONY2FUJI_CAPTURE_SHARPENING_AUTO_EXIF_ONLY", "value": 2},
+        {"name": "SONY2FUJI_CAPTURE_SHARPENING_AUTO_IMAGE_ONLY", "value": 3},
+        {"name": "SONY2FUJI_CAPTURE_SHARPENING_AUTO_FALLBACK", "value": 4}
       ]
     },
     {

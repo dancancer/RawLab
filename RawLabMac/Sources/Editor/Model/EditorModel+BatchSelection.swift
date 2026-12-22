@@ -86,7 +86,7 @@ extension EditorModel {
         _ = editStore?.flushPendingCommits()
         guard let committedEdit else { return false }
         do {
-            let restored = try committedEdit.state ?? MacPhotoEditState(settings: RenderEngine.defaultSettings(for: photo.url, sourceIsHDR: sourceIsHDR), filmID: "")
+            let restored = try committedEdit.state ?? MacPhotoEditState(settings: defaultSettingsForOpenPhoto(photo.url), filmID: "")
             restoreAdjustmentState(restored)
         } catch { saveError = error.localizedDescription; return false }
         normalizeAdjustmentNavigation()

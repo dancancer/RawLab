@@ -43,7 +43,10 @@ public partial class MainWindow
             documentController.File!,
             documentController.Settings,
             canvasController.Transform.Active || documentController.EditGesture != null,
-            previewController.HdrSource);
+            previewController.HdrSource) with
+        {
+            BaselineCaptureSharpening = documentController.OpenBaselineCaptureSharpening
+        };
 
     private void CopyAdjustmentsClicked(object sender, RoutedEventArgs e)
     {
@@ -66,7 +69,8 @@ public partial class MainWindow
                 hdr: documentController.Settings.IsHDREditing,
                 preview: PreviewAdjustmentPayload,
                 lookName: AdjustmentSummaryLookName,
-                cameraRaw: CurrentTransferContext().SupportsHDRCameraDevelopment);
+                cameraRaw: CurrentTransferContext().SupportsHDRCameraDevelopment,
+                supportsCaptureSharpening: CanTransferCaptureSharpening());
             if (dialog.ShowDialog() == true) SetStatus(() => Loc.Text("调整已复制。"), false);
         }
         catch (Exception error) { ShowAdjustmentError(error); }
@@ -296,7 +300,10 @@ public partial class MainWindow
         var fields = documentController.Settings.IsHDREditing
             ? AdjustmentFields.HDRTransferFields(context.SupportsHDRCameraDevelopment)
             : AdjustmentFields.All.ToHashSet();
-        var payload = AdjustmentTransfer.Capture(AdjustmentScope.Custom(fields), CaptureVerifiedAdjustmentSource(), context);
+        var payload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom(fields, includeCaptureSharpening: CanTransferCaptureSharpening()),
+            CaptureVerifiedAdjustmentSource(),
+            context);
         return payload.ToIndentedJson();
     }
 

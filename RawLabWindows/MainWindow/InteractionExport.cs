@@ -852,6 +852,7 @@ public partial class MainWindow
         CancelParameterInputs();
         CancelViewingInput();
         ClearSharpenMaskPreview();
+        ClearCaptureSharpeningMaskPreview();
         if (!ResolveTransformDraft() || !SaveEdits()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
         documentController.Closing = true;

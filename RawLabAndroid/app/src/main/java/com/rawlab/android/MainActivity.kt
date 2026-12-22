@@ -244,11 +244,7 @@ private fun RawLabApp(
         } else model.importPhoto(uri) { accepted -> if (accepted) album = false }
         fileFromCameraAlbum = false
     }
-    val openReferenceExternal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            model.selectReferenceExternalUri(uri)
-        }
-    }
+    val openReferenceExternal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::selectReferenceExternalUri) }
     val openLook = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         model.importLooks(uris)
     }
@@ -331,6 +327,7 @@ private fun RawLabApp(
         val state by model.state.collectAsStateWithLifecycle()
         val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
         val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
+        val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
         val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
         val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
         val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
@@ -358,9 +355,10 @@ private fun RawLabApp(
                     completed(accepted)
                 }
             },
-            sharpenMaskOverlay = sharpenMaskOverlay,
+            sharpenMaskOverlay = sharpenMaskOverlay, captureSharpeningMaskActive = captureSharpeningMaskActive,
             onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
+            onCaptureSharpeningMaskPreviewChange = model::setCaptureSharpeningMaskPreview,
             localMaskOverlay = localMaskOverlay,
             maskColorEyedropperEnabled = maskColorEyedropper,
             onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,

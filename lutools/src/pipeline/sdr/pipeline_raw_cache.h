@@ -54,6 +54,10 @@ struct PipelineRawCache {
     RawCfaKind rawCfaKind = RawCfaKind::Unknown;
     bool rawCaptureSharpeningSupported = false;
     bool rawDualDemosaicSupported = false;
+    RAWCaptureSharpeningReport lastCaptureSharpeningReport{};
+    bool hasCaptureSharpeningReport = false;
+    RAWCaptureSharpeningReport hdrCaptureSharpeningReport{};
+    bool hasHdrCaptureSharpeningReport = false;
     float baselineEv = 0.0f;
     float metadataEv = 0.0f;
     float rawFocal35mm = 0.0f;
@@ -124,7 +128,22 @@ struct PipelineRawCache {
         rawCfaKind = RawCfaKind::Unknown;
         rawCaptureSharpeningSupported = false;
         rawDualDemosaicSupported = false;
+        lastCaptureSharpeningReport = {};
+        hasCaptureSharpeningReport = false;
+        hdrCaptureSharpeningReport = {};
+        hasHdrCaptureSharpeningReport = false;
     }
 };
+
+struct CanonicalInputProfile;
+struct CameraInputProfile;
+
+namespace detail {
+RenderStatus resolvePipelineInputProfile(
+    const CanonicalInputProfile& spec,
+    const std::string& rawPath,
+    std::shared_ptr<const CameraInputProfile>& outProfile,
+    std::string& outError);
+}
 
 }

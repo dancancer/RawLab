@@ -30,7 +30,18 @@ extension RawEditorViewModel {
     var sourceDefaultSettings: RawSettings {
         get throws {
             guard let source = editorEditSource else { throw EditPersistenceError.corruptStore }
-            return try source.file.withReadAccess { try processor.defaultSettings(for: $0, isRaw: sourceKind == .raw) }
+            var defaults = try source.file.withReadAccess {
+                try RawSettings.sourceDefaults(
+                    for: $0,
+                    isRaw: sourceKind == .raw,
+                    sourceIsHDR: HDRSourceInfo.probe($0) != nil,
+                    x3fDefaultMode: { try processor.x3fDefaultMode(for: $0) }
+                )
+            }
+            if sourceKind == .raw && !sourceIsX3f && defaults.processing == .v4 {
+                defaults.captureSharpening = defaultCaptureSharpening
+            }
+            return defaults
         }
     }
     static func adjustmentSourceValidation(_ file: PhotoSourceFile) throws -> () throws -> Void {

@@ -34,6 +34,72 @@ float libRawFormatCropFactor(unsigned format, unsigned makerIndex) noexcept {
     default: return 0.0f;
     }
 }
+
+float resolveRawPixelPitchUm(const libraw_data_t& data, const FocalPlaneExif& fp) noexcept {
+    const double diagPx = std::hypot(double(data.sizes.width), double(data.sizes.height));
+    float crop = libRawFormatCropFactor(data.lens.makernotes.CameraFormat, data.idata.maker_index);
+    if (crop <= 0.0f && std::isfinite(data.other.focal_len) && data.other.focal_len > 0.0f) {
+        const float f35 = resolveRawFocalLength35mm(data);
+        const float ratio = f35 / data.other.focal_len;
+        if (std::isfinite(ratio) && ratio >= 0.5f && ratio <= 12.0f) crop = ratio;
+    }
+    const float cropPitch = (crop > 0.0f && diagPx > 64.0) ? float((43270.0 / double(crop)) / diagPx) : 0.0f;
+    const bool cropValid = std::isfinite(cropPitch) && cropPitch >= 0.8f && cropPitch <= 15.0f;
+    const double unitUm = fp.unit == 2 ? 25400.0 : fp.unit == 3 ? 10000.0 : fp.unit == 4 ? 1000.0 : fp.unit == 5 ? 1.0 : 0.0;
+    if (unitUm > 0.0 && fp.xRes > 0.0) {
+        const double res = fp.yRes > 0.0 ? 0.5 * (fp.xRes + fp.yRes) : fp.xRes;
+        const float fpPitch = float(unitUm / res);
+        const double widthMm = double(data.sizes.width) * double(fpPitch) / 1000.0;
+        const bool fpPlausible = std::isfinite(fpPitch) && fpPitch >= 0.8f && fpPitch <= 15.0f &&
+            widthMm >= 3.0 && widthMm <= 70.0;
+        // Reject embedded-JPEG preview FocalPlaneXResolution (e.g., Fujifilm RAF) that disagrees with sensor format.
+        if (fpPlausible && (!cropValid || (fpPitch >= 0.80f * cropPitch && fpPitch <= 1.25f * cropPitch))) {
+            return fpPitch;
+        }
+    }
+    return cropValid ? cropPitch : 0.0f;
+}
+}
+
+void captureFocalPlaneExif(void* context, int tag, int type, int len, unsigned int ord, void* ifpRaw, INT64) {
+    auto* out = static_cast<FocalPlaneExif*>(context);
+    auto* ifp = static_cast<LibRaw_abstract_datastream*>(ifpRaw);
+    if (!out || !ifp || len < 1) return;
+    const bool isExifIfd = (tag >= 0 && tag <= 0xFFFF);
+    const bool isTiffIfd = ((tag >> 20) > 0 && (tag & 0xF0000) == 0);
+    if (!isExifIfd && !isTiffIfd) return;
+    const int baseTag = tag & 0xFFFF;
+    if (baseTag != 0xA20E && baseTag != 0xA20F && baseTag != 0xA210 &&
+        baseTag != 0x920E && baseTag != 0x920F && baseTag != 0x9210) return;
+    if (out->fromExifIfd && !isExifIfd) return;
+    if (isExifIfd && !out->fromExifIfd) { *out = {}; out->fromExifIfd = true; }
+    const bool little = (ord == 0x4949u);
+    auto u16 = [little](const uint8_t* p) -> uint16_t {
+        return little ? uint16_t(p[0] | (uint16_t(p[1]) << 8)) : uint16_t((uint16_t(p[0]) << 8) | p[1]);
+    };
+    auto u32 = [little](const uint8_t* p) -> uint32_t {
+        return little ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24))
+                      : ((uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]));
+    };
+    if (baseTag == 0xA210 || baseTag == 0x9210) {
+        uint8_t b[4]{};
+        if (type == 3 && ifp->read(b, 2, 1) == 1) out->unit = u16(b);
+        else if (type == 4 && ifp->read(b, 4, 1) == 1) out->unit = uint16_t(u32(b));
+        return;
+    }
+    uint8_t b[8]{};
+    double val = 0.0;
+    if (type == 5 && ifp->read(b, 8, 1) == 1) {
+        const uint32_t num = u32(b), den = u32(b + 4);
+        if (den != 0) val = double(num) / double(den);
+    } else if (type == 10 && ifp->read(b, 8, 1) == 1) {
+        const int32_t num = int32_t(u32(b)), den = int32_t(u32(b + 4));
+        if (den != 0 && num > 0) val = double(num) / double(den);
+    }
+    if (val > 0.0 && std::isfinite(val)) {
+        if (baseTag == 0xA20E || baseTag == 0x920E) out->xRes = val;
+        else out->yRes = val;
+    }
 }
 
 float resolveRawFocalLength35mm(const libraw_data_t& data) noexcept {
@@ -326,6 +392,7 @@ int RAWProcessor::Impl::retryUnpackWithDngSdk(bool cameraWB, bool autoWB) {
     retryOpts.autoWB = autoWB;
     retryOpts.forceDngSdk = true;
     RawOpenResult retryInfo;
+    FocalPlaneExifScope exifScope(*rawProcessor_, focalPlaneExif_);
     const int sdkOpenResult = openRawFile(*rawProcessor_, filepath_, dngHost_, retryOpts, &retryInfo);
     usedDngSdk_ = retryInfo.usedDngSdk;
     if (sdkOpenResult != LIBRAW_SUCCESS) return sdkOpenResult;
@@ -350,6 +417,7 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     openOpts.cameraWB = cameraWB;
     openOpts.autoWB = autoWB;
     RawOpenResult openInfo;
+    FocalPlaneExifScope exifScope(*rawProcessor_, focalPlaneExif_);
     const int openResult = openRawFile(*rawProcessor_, filepath_, dngHost_, openOpts, &openInfo);
     sdkStage3_ = false;
     usedDngSdk_ = openInfo.usedDngSdk;
@@ -439,6 +507,9 @@ void RAWProcessor::Impl::snapshotCalibration() {
     supportsCaptureSharpeningSource_ = !isFoveon && !sdkStage3_ &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_) &&
         !nonSquarePixel && clipMaskPossible;
+    resolvedPixelPitchUm_ = resolveRawPixelPitchUm(data, focalPlaneExif_);
+    exifAperture_ = (std::isfinite(data.other.aperture) && data.other.aperture >= 0.7f && data.other.aperture <= 64.0f)
+        ? data.other.aperture : 0.0f;
     whiteBalance_ = std::make_unique<CameraWhiteBalance>(data);
     cameraColorMatrixValid_ = data.idata.colors == 3;
     const float xyz[3][3] = {

@@ -157,4 +157,493 @@ public sealed class ProcessingV4ModelTests
         Assert.True(restoredTarget.RawDetail);
         Assert.Contains(AdjustmentTransferNotice.RetainedTargetProcessingVersion, notices);
     }
+
+    [Fact]
+    public void CaptureSharpeningSettingsValidationLegacyParityAndBitmaskRoundTrip()
+    {
+        var legacy = CaptureSharpeningSettings.Default;
+        Assert.True(legacy.IsValid);
+        Assert.True(legacy.IsLegacyV4Default);
+        Assert.False(legacy.IsLegacyV4SimpleOff);
+        Assert.False(legacy.RequiresSchemaV27);
+
+        var simpleOff = legacy with { Enabled = false };
+        Assert.True(simpleOff.IsValid);
+        Assert.True(simpleOff.IsLegacyV4SimpleOff);
+        Assert.False(simpleOff.RequiresSchemaV27);
+
+        var autoDefault = CaptureSharpeningSettings.AutoDefault;
+        Assert.True(autoDefault.IsValid);
+        Assert.True(autoDefault.IsNewRawAutoDefault);
+        Assert.True(autoDefault.RequiresSchemaV27);
+
+        Assert.False((legacy with { Radius = 0.39 }).IsValid);
+        Assert.False((legacy with { Radius = 1.51 }).IsValid);
+        Assert.False((legacy with { Threshold = -0.1 }).IsValid);
+        Assert.False((legacy with { Threshold = 100.1 }).IsValid);
+        Assert.False((legacy with { Iterations = 0 }).IsValid);
+        Assert.False((legacy with { Iterations = 11 }).IsValid);
+        Assert.False((legacy with { CornerBoost = -0.01 }).IsValid);
+        Assert.False((legacy with { CornerBoost = 0.51 }).IsValid);
+        Assert.False((legacy with { Radius = double.NaN }).IsValid);
+
+        foreach (var sample in new[]
+        {
+            legacy,
+            simpleOff,
+            autoDefault,
+            new CaptureSharpeningSettings(
+                Enabled: true,
+                RadiusMode: CaptureSharpeningRadiusMode.Manual,
+                Radius: 1.15,
+                ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+                Threshold: 32.0,
+                Iterations: 6,
+                AntiRinging: false,
+                CornerBoost: 0.25)
+        })
+        {
+            var flags = sample.EncodeFlags();
+            Assert.True(CaptureSharpeningSettings.Default.TryApplyFlags(flags, out var decoded));
+            Assert.Equal(sample.Enabled, decoded.Enabled);
+            Assert.Equal(sample.RadiusMode, decoded.RadiusMode);
+            Assert.Equal(sample.ThresholdMode, decoded.ThresholdMode);
+            Assert.Equal(sample.AntiRinging, decoded.AntiRinging);
+        }
+
+        Assert.False(CaptureSharpeningSettings.Default.TryApplyFlags(0u, out _));
+        Assert.False(CaptureSharpeningSettings.Default.TryApplyFlags(1u << 6, out _));
+        Assert.False(CaptureSharpeningSettings.Default.TryApplyFlags(
+            CaptureSharpeningSettings.FlagPresent | CaptureSharpeningSettings.FlagRadiusAuto | CaptureSharpeningSettings.FlagRadiusManual,
+            out _));
+
+        var adj = new Adjustments { Processing = ProcessingIdentity.V4 };
+        var custom = new CaptureSharpeningSettings(
+            Enabled: true,
+            RadiusMode: CaptureSharpeningRadiusMode.Manual,
+            Radius: 1.05,
+            ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+            Threshold: 40.0,
+            Iterations: 5,
+            AntiRinging: false,
+            CornerBoost: 0.20);
+        adj.CaptureSharpening = custom;
+        Assert.True(adj.RawDetail);
+        Assert.Equal(custom, adj.CaptureSharpening);
+
+        adj.RawDetail = false;
+        Assert.False(adj.CaptureSharpening.Enabled);
+        Assert.Equal(1.05, adj.CaptureSharpening.Radius, 6);
+
+        var snapCustom = adj.Capture();
+        var jsonCustom = JsonSerializer.Serialize(snapCustom);
+        using (var doc = JsonDocument.Parse(jsonCustom))
+        {
+            Assert.True(doc.RootElement.TryGetProperty("CaptureSharpening", out var csEl));
+            Assert.False(csEl.GetProperty("Enabled").GetBoolean());
+            Assert.Equal("manual", csEl.GetProperty("RadiusMode").GetString());
+            Assert.Equal(1.05, csEl.GetProperty("Radius").GetDouble(), 6);
+            Assert.Equal("manual", csEl.GetProperty("ThresholdMode").GetString());
+            Assert.Equal(40.0, csEl.GetProperty("Threshold").GetDouble(), 6);
+            Assert.Equal(5, csEl.GetProperty("Iterations").GetInt32());
+            Assert.False(csEl.GetProperty("AntiRinging").GetBoolean());
+            Assert.Equal(0.20, csEl.GetProperty("CornerBoost").GetDouble(), 6);
+            Assert.False(csEl.TryGetProperty("radius_mode", out _));
+        }
+        var restoredCustom = JsonSerializer.Deserialize<AdjustmentSnapshot>(jsonCustom)!.Restore();
+        Assert.Equal(adj.CaptureSharpening, restoredCustom.CaptureSharpening);
+        Assert.False(restoredCustom.RawDetail);
+
+        var conflictNode = JsonSerializer.SerializeToNode(snapCustom)!.AsObject();
+        conflictNode["RawDetail"] = true;
+        var conflictSnap = conflictNode.Deserialize<AdjustmentSnapshot>()!;
+        Assert.Throws<InvalidDataException>(() => conflictSnap.Restore());
+
+        var enabledAdj = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = custom };
+        var snapEnabled = enabledAdj.Capture();
+        using (var enabledDoc = JsonDocument.Parse(JsonSerializer.Serialize(snapEnabled)))
+        {
+            Assert.False(enabledDoc.RootElement.TryGetProperty("RawDetail", out _));
+        }
+        var reverseConflictNode = JsonSerializer.SerializeToNode(snapEnabled)!.AsObject();
+        reverseConflictNode["RawDetail"] = false;
+        var reverseConflictSnap = reverseConflictNode.Deserialize<AdjustmentSnapshot>()!;
+        Assert.Throws<InvalidDataException>(() => reverseConflictSnap.Restore());
+
+        var explicitTrueSnap = snapEnabled with { RawDetail = true };
+        using (var explicitTrueDoc = JsonDocument.Parse(JsonSerializer.Serialize(explicitTrueSnap)))
+        {
+            Assert.False(explicitTrueDoc.RootElement.TryGetProperty("RawDetail", out _));
+        }
+
+        adj.Processing = ProcessingIdentity.V3;
+        Assert.Equal(CaptureSharpeningSettings.Default, adj.CaptureSharpening);
+        Assert.True(adj.RawDetail);
+    }
+
+    [Fact]
+    public void CaptureSharpeningDefaultsPersistenceAndNewRawApplication()
+    {
+        var defaults = new CaptureSharpeningDefaults();
+        Assert.True(defaults.Enabled);
+        Assert.Equal(CaptureSharpeningDefaults.RadiusModeAuto, defaults.RadiusMode);
+        Assert.Equal(0.80, defaults.RadiusPx, 6);
+        Assert.Equal(CaptureSharpeningSettings.AutoDefault, defaults.ToNewRawSettings());
+
+        var fixedDefaults = new CaptureSharpeningDefaults
+        {
+            Enabled = true,
+            RadiusMode = "fixed",
+            RadiusPx = 2.50
+        }.Normalized();
+        Assert.Equal(1.50, fixedDefaults.RadiusPx, 6);
+        var fixedSettings = fixedDefaults.ToNewRawSettings();
+        Assert.True(fixedSettings.Enabled);
+        Assert.Equal(CaptureSharpeningRadiusMode.Manual, fixedSettings.RadiusMode);
+        Assert.Equal(1.50, fixedSettings.Radius, 6);
+
+        var invalidMode = new CaptureSharpeningDefaults
+        {
+            Enabled = false,
+            RadiusMode = "unknown",
+            RadiusPx = 0.10
+        }.Normalized();
+        Assert.Equal(CaptureSharpeningDefaults.RadiusModeAuto, invalidMode.RadiusMode);
+        Assert.Equal(0.40, invalidMode.RadiusPx, 6);
+        Assert.False(invalidMode.ToNewRawSettings().Enabled);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-cs-prefs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var storePath = Path.Combine(tempDir, "capture-sharpening.json");
+            var store = new CaptureSharpeningPreferenceStore(storePath);
+            store.Save(fixedDefaults);
+            using (var doc = JsonDocument.Parse(File.ReadAllText(storePath)))
+            {
+                Assert.True(doc.RootElement.GetProperty("rawlab.defaultCaptureSharpeningEnabled").GetBoolean());
+                Assert.Equal("fixed", doc.RootElement.GetProperty("rawlab.defaultCaptureSharpeningRadiusMode").GetString());
+                Assert.Equal(1.50, doc.RootElement.GetProperty("rawlab.defaultCaptureSharpeningRadiusPx").GetDouble(), 6);
+            }
+            Assert.Equal(fixedDefaults, store.Read());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+
+        var rawDefaults = PhotoInput.PrepareDefaultSettings("sample.arw", fixedDefaults);
+        Assert.Equal(fixedSettings, rawDefaults.CaptureSharpening);
+        var pngDefaults = PhotoInput.PrepareDefaultSettings("sample.png", fixedDefaults);
+        Assert.Equal(CaptureSharpeningSettings.Default, pngDefaults.CaptureSharpening);
+        var jpgInput = PhotoInput.PrepareInputSettings("sample.jpg", new Adjustments { CaptureSharpening = fixedSettings });
+        Assert.Equal(CaptureSharpeningSettings.Default, jpgInput.CaptureSharpening);
+        var x3fDefaults = PhotoInput.ApplyDefaultCaptureSharpening("sample.x3f", new Adjustments(), fixedDefaults);
+        Assert.Equal(CaptureSharpeningSettings.Default, x3fDefaults.CaptureSharpening);
+    }
+
+    [Fact]
+    public void CaptureSharpeningRulesCacheKeysAndTransfer()
+    {
+        var v4Auto = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var v4Manual = new Adjustments
+        {
+            Processing = ProcessingIdentity.V4,
+            CaptureSharpening = CaptureSharpeningSettings.AutoDefault with
+            {
+                RadiusMode = CaptureSharpeningRadiusMode.Manual,
+                Radius = 1.20,
+                Iterations = 6,
+                CornerBoost = 0.15
+            }
+        };
+        var v3 = new Adjustments { Processing = ProcessingIdentity.V3 };
+
+        Assert.True(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: true, isX3fSource: false, v4Auto));
+        Assert.True(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: true, isX3fSource: false, v3));
+        Assert.True(EditorAdjustmentRules.ShowsCaptureSharpeningSwitchToV4(isRawSource: true, isX3fSource: false, v3));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningSwitchToV4(isRawSource: true, isX3fSource: false, v4Auto));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: false, isX3fSource: false, v4Auto));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: true, isX3fSource: true, v4Auto));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: true, isX3fSource: false, v4Auto, sourceSupportsRawDetail: false));
+
+        var id = new OriginalIdentity("detail-v2.arw", 1, 2, 3);
+        var detailScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Detail);
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(detailScope, new SavedEdit(id, v4Auto.Capture(), null)).Status);
+        var detailReset = EditorAdjustmentRules.PrepareReset(detailScope, new SavedEdit(id, v4Manual.Capture(), null));
+        Assert.Equal(EditorResetStatus.Ready, detailReset.Status);
+        Assert.Equal(CaptureSharpeningSettings.AutoDefault, detailReset.Candidate!.Settings.Restore().CaptureSharpening);
+
+        Assert.NotEqual(
+            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Auto, isRaw: true),
+            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Manual, isRaw: true));
+        Assert.Equal(
+            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Auto, isRaw: false),
+            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Manual, isRaw: false));
+
+        var refKey = new NeutralReferenceKey(id, Raster: false, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, CaptureSharpening: v4Auto.CaptureSharpening);
+        Assert.True(NeutralReference.Matches(refKey, id, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, captureSharpening: v4Auto.CaptureSharpening));
+        Assert.False(NeutralReference.Matches(refKey, id, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, captureSharpening: v4Manual.CaptureSharpening));
+
+        var payloadJson = """{"payload_version":1,"scope_version":1,"source":{"identifier":"src.arw","is_raw":true,"processing_version":4},"values":{},"capture_sharpening":{"enabled":true,"radius_mode":"manual","radius":1.2,"threshold_mode":"manual","threshold":35,"iterations":6,"anti_ringing":false,"corner_boost":0.15}}""";
+        var parsed = AdjustmentPayload.Parse(payloadJson);
+        Assert.NotNull(parsed.CaptureSharpening);
+        Assert.Equal(CaptureSharpeningRadiusMode.Manual, parsed.CaptureSharpening!.RadiusMode);
+        Assert.Equal(1.2, parsed.CaptureSharpening.Radius, 6);
+        Assert.Equal(35.0, parsed.CaptureSharpening.Threshold, 6);
+        Assert.Equal(6, parsed.CaptureSharpening.Iterations);
+        Assert.False(parsed.CaptureSharpening.AntiRinging);
+        Assert.Equal(0.15, parsed.CaptureSharpening.CornerBoost, 6);
+
+        var roundTripped = AdjustmentPayload.Parse(parsed.ToJson());
+        Assert.Equal(parsed.CaptureSharpening, roundTripped.CaptureSharpening);
+        using (var nativeDoc = JsonDocument.Parse(parsed.ToNativeTransferJson()))
+        {
+            Assert.False(nativeDoc.RootElement.TryGetProperty("capture_sharpening", out _));
+        }
+
+        var ctx = new AdjustmentTransferContext("detail-v2.arw", IsRaw: true);
+        var v4Target = new SavedEdit(id, v4Auto.Capture(), null);
+        var appliedV4 = AdjustmentTransfer.Prepare(parsed, v4Target, ctx);
+        Assert.Equal(parsed.CaptureSharpening, appliedV4.Settings.Restore().CaptureSharpening);
+
+        var v3Target = new SavedEdit(id, v3.Capture(), null);
+        var appliedV3 = AdjustmentTransfer.Prepare(parsed, v3Target, ctx);
+        Assert.Equal(ProcessingIdentity.V3, appliedV3.Settings.Restore().Processing);
+        Assert.Equal(CaptureSharpeningSettings.Default, appliedV3.Settings.Restore().CaptureSharpening);
+
+        var rasterTarget = new SavedEdit(new OriginalIdentity("detail-v2.jpg", 1, 2, 3), new Adjustments().Capture(), null);
+        var appliedRaster = AdjustmentTransfer.Prepare(parsed, rasterTarget, new AdjustmentTransferContext("detail-v2.jpg", IsRaw: false));
+        Assert.Equal(CaptureSharpeningSettings.Default, appliedRaster.Settings.Restore().CaptureSharpening);
+
+        var capturedCs = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom(Array.Empty<AdjustmentField>(), includeCaptureSharpening: true),
+            new SavedEdit(id, v4Manual.Capture(), null),
+            ctx);
+        Assert.Equal(v4Manual.CaptureSharpening, capturedCs.CaptureSharpening);
+    }
+
+    [Fact]
+    public void StoreUpsertPayloadEmitsPascalCaseWhileTransferEmitsSnakeCaseAndAllCasingsDeserialize()
+    {
+        var custom = new CaptureSharpeningSettings(
+            Enabled: true,
+            RadiusMode: CaptureSharpeningRadiusMode.Manual,
+            Radius: 1.18,
+            ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+            Threshold: 28.0,
+            Iterations: 6,
+            AntiRinging: false,
+            CornerBoost: 0.25);
+        var id = new OriginalIdentity("store-casing.arw", 10, 20, 30);
+        var saved = new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = custom }.Capture(), null);
+
+        var upsertJson = EditStore.SerializeNativeUpsertPayload(saved, provenance: null);
+        using (var doc = JsonDocument.Parse(upsertJson))
+        {
+            var cs = doc.RootElement.GetProperty("Settings").GetProperty("CaptureSharpening");
+            Assert.True(cs.GetProperty("Enabled").GetBoolean());
+            Assert.Equal("manual", cs.GetProperty("RadiusMode").GetString());
+            Assert.Equal(1.18, cs.GetProperty("Radius").GetDouble(), 6);
+            Assert.Equal("manual", cs.GetProperty("ThresholdMode").GetString());
+            Assert.Equal(28.0, cs.GetProperty("Threshold").GetDouble(), 6);
+            Assert.Equal(6, cs.GetProperty("Iterations").GetInt32());
+            Assert.False(cs.GetProperty("AntiRinging").GetBoolean());
+            Assert.Equal(0.25, cs.GetProperty("CornerBoost").GetDouble(), 6);
+            Assert.False(cs.TryGetProperty("enabled", out _));
+            Assert.False(cs.TryGetProperty("radius_mode", out _));
+            Assert.False(cs.TryGetProperty("anti_ringing", out _));
+        }
+
+        var payload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom(Array.Empty<AdjustmentField>(), includeCaptureSharpening: true),
+            saved,
+            new AdjustmentTransferContext(id.Path, IsRaw: true));
+        using (var transferDoc = JsonDocument.Parse(payload.ToJson()))
+        {
+            var cs = transferDoc.RootElement.GetProperty("capture_sharpening");
+            Assert.True(cs.GetProperty("enabled").GetBoolean());
+            Assert.Equal("manual", cs.GetProperty("radius_mode").GetString());
+            Assert.Equal(1.18, cs.GetProperty("radius").GetDouble(), 6);
+            Assert.Equal("manual", cs.GetProperty("threshold_mode").GetString());
+            Assert.Equal(28.0, cs.GetProperty("threshold").GetDouble(), 6);
+            Assert.Equal(6, cs.GetProperty("iterations").GetInt32());
+            Assert.False(cs.GetProperty("anti_ringing").GetBoolean());
+            Assert.Equal(0.25, cs.GetProperty("corner_boost").GetDouble(), 6);
+            Assert.False(cs.TryGetProperty("Enabled", out _));
+            Assert.False(cs.TryGetProperty("RadiusMode", out _));
+        }
+
+        foreach (var json in new[]
+        {
+            """{"Enabled":true,"RadiusMode":"manual","Radius":1.18,"ThresholdMode":"manual","Threshold":28,"Iterations":6,"AntiRinging":false,"CornerBoost":0.25}""",
+            """{"enabled":true,"radiusMode":"manual","radius":1.18,"thresholdMode":"manual","threshold":28,"iterations":6,"antiRinging":false,"cornerBoost":0.25}""",
+            """{"enabled":true,"radius_mode":"manual","radius":1.18,"threshold_mode":"manual","threshold":28,"iterations":6,"anti_ringing":false,"corner_boost":0.25}"""
+        })
+        {
+            var parsed = JsonSerializer.Deserialize<CaptureSharpeningSettings>(json);
+            Assert.Equal(custom, parsed);
+        }
+    }
+
+    [Fact]
+    public void HdrTransferSummaryAndCameraDevGeometryJsonSupportCaptureSharpening()
+    {
+        var customCs = new CaptureSharpeningSettings(
+            Enabled: true,
+            RadiusMode: CaptureSharpeningRadiusMode.Manual,
+            Radius: 1.15,
+            ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+            Threshold: 30.0,
+            Iterations: 5,
+            AntiRinging: true,
+            CornerBoost: 0.0);
+        var hdrRawId = new OriginalIdentity("cam-hdr.arw", 1, 2, 3);
+        var hdrRawSettings = new Adjustments { Processing = ProcessingIdentity.V4, HDR = new HDRSettings { Mode = HDRMode.Hdr } };
+        var hdrRawEdit = new SavedEdit(hdrRawId, hdrRawSettings.Capture(), null);
+        var hdrCtx = new AdjustmentTransferContext(hdrRawId.Path, IsRaw: true, SupportsCameraHDR: true);
+
+        var captureErr = Assert.Throws<AdjustmentTransferException>(() =>
+            AdjustmentTransfer.Capture(
+                AdjustmentScope.Custom([AdjustmentField.Exposure], includeCaptureSharpening: true),
+                hdrRawEdit,
+                hdrCtx));
+        Assert.Equal(AdjustmentFailure.Incompatible, captureErr.Failure);
+        Assert.Equal("capture_sharpening", captureErr.Detail);
+
+        var sdrSrc = new SavedEdit(
+            new OriginalIdentity("src.arw", 1, 2, 3),
+            new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = customCs }.Capture(),
+            null);
+        sdrSrc = sdrSrc with { Settings = sdrSrc.Settings.Restore().Capture() };
+        var csOnlyPayload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom(Array.Empty<AdjustmentField>(), includeCaptureSharpening: true),
+            sdrSrc,
+            new AdjustmentTransferContext("src.arw", IsRaw: true));
+        var appliedHdrCamRaw = AdjustmentTransfer.Prepare(csOnlyPayload, hdrRawEdit, hdrCtx);
+        Assert.Equal(customCs, appliedHdrCamRaw.Settings.Restore().CaptureSharpening);
+
+        var gainMapEdit = new SavedEdit(
+            new OriginalIdentity("gainmap.jpg", 1, 2, 3),
+            new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } }.Capture(),
+            null);
+        var gainMapErr = Assert.Throws<AdjustmentTransferException>(() =>
+            AdjustmentTransfer.Prepare(csOnlyPayload, gainMapEdit, new AdjustmentTransferContext("gainmap.jpg", IsRaw: false)));
+        Assert.Equal(AdjustmentFailure.Incompatible, gainMapErr.Failure);
+
+        var sdrEdited = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = customCs };
+        sdrEdited.Set(Parameter.Exposure, 0.5);
+        var mixedPayload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom([AdjustmentField.Exposure], includeCaptureSharpening: true),
+            new SavedEdit(new OriginalIdentity("src2.arw", 1, 2, 3), sdrEdited.Capture(), null),
+            new AdjustmentTransferContext("src2.arw", IsRaw: true));
+        var appliedMixedHdr = AdjustmentTransfer.Prepare(mixedPayload, gainMapEdit, new AdjustmentTransferContext("gainmap.jpg", IsRaw: false));
+        Assert.Equal(0.5, appliedMixedHdr.Settings.HDR!.Exposure, 6);
+
+        var summary = new AdjustmentSummary(mixedPayload, System.Globalization.CultureInfo.InvariantCulture, text => text);
+        Assert.Equal(1, summary.FieldCount);
+        Assert.Equal(2, summary.Count);
+        Assert.True(summary.IncludesCaptureSharpening);
+        Assert.Equal("1.15 px · 阈值 30 · 5×", summary.CaptureSharpeningText);
+
+        var offPayload = csOnlyPayload.WithCaptureSharpening(customCs with { Enabled = false });
+        var offSummary = new AdjustmentSummary(offPayload, System.Globalization.CultureInfo.InvariantCulture, text => text);
+        Assert.Equal("停用", offSummary.CaptureSharpeningText);
+
+        var geometry = new GeometrySettings(0.1, 0.2, 0.7, 0.6, QuarterTurns: 1, FlipHorizontal: true, FlipVertical: false, StraightenDegrees: 2.5, PerspectiveHorizontal: 0.15, PerspectiveVertical: -0.1);
+        var withGeometryJson = HDRSettings.ToCameraDevelopmentEditStateJson(
+            4,
+            new HDRCameraDevelopmentSettings(FbddLevel: 1),
+            useAi: false,
+            captureSharpening: customCs,
+            geometry: geometry);
+        using (var geomDoc = JsonDocument.Parse(withGeometryJson))
+        {
+            Assert.True(geomDoc.RootElement.TryGetProperty("camera_development", out var camEl));
+            Assert.Equal("manual", camEl.GetProperty("capture_sharpening").GetProperty("radius_mode").GetString());
+            var geomEl = geomDoc.RootElement.GetProperty("edits").GetProperty("geometry");
+            Assert.Equal(0.1, geomEl.GetProperty("crop").GetProperty("x").GetDouble(), 6);
+            Assert.Equal(0.7, geomEl.GetProperty("crop").GetProperty("width").GetDouble(), 6);
+            Assert.Equal(1, geomEl.GetProperty("quarter_turns").GetInt32());
+            Assert.True(geomEl.GetProperty("flip_horizontal").GetBoolean());
+            Assert.Equal(2.5, geomEl.GetProperty("straighten_degrees").GetDouble(), 6);
+            Assert.Equal(0.15, geomEl.GetProperty("perspective").GetProperty("horizontal").GetDouble(), 6);
+        }
+        using (var withoutGeomDoc = JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(4, new HDRCameraDevelopmentSettings(), useAi: false)))
+        {
+            Assert.False(withoutGeomDoc.RootElement.TryGetProperty("edits", out _));
+        }
+    }
+
+    [Fact]
+    public void OpenBaselineCaptureSharpeningDrivesNeutralModifiedResetCacheAndMaskKey()
+    {
+        var fixedBaseline = new CaptureSharpeningDefaults { Enabled = true, RadiusMode = "fixed", RadiusPx = 1.10 }.ToNewRawSettings();
+        var disabledBaseline = new CaptureSharpeningDefaults { Enabled = false }.ToNewRawSettings();
+        var editedCs = fixedBaseline with { Radius = 1.35, ThresholdMode = CaptureSharpeningThresholdMode.Manual, Threshold = 25.0 };
+
+        var id = new OriginalIdentity("baseline.arw", 1, 2, 3);
+        var newRaw = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = fixedBaseline };
+        Assert.Equal(fixedBaseline, EditorDocumentController.ResolveOpenBaselineCaptureSharpening(id.Path, restored: null, newRaw, fixedBaseline));
+        Assert.Equal(disabledBaseline, EditorDocumentController.ResolveOpenBaselineCaptureSharpening(id.Path, restored: null, newRaw.Clone(), disabledBaseline));
+        var legacySaved = new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V4 }.Capture(), null);
+        Assert.Equal(CaptureSharpeningSettings.Default, EditorDocumentController.ResolveOpenBaselineCaptureSharpening(id.Path, legacySaved, legacySaved.Settings.Restore(), fixedBaseline));
+        Assert.Equal(CaptureSharpeningSettings.Default, EditorDocumentController.ResolveOpenBaselineCaptureSharpening("photo.jpg", restored: null, newRaw, fixedBaseline));
+        Assert.Equal(CaptureSharpeningSettings.Default, EditorDocumentController.ResolveOpenBaselineCaptureSharpening("photo.x3f", restored: null, newRaw, fixedBaseline));
+
+        var editedAdj = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = editedCs };
+        var neutralSettings = NeutralReference.Settings(id.Path, editedAdj, fixedBaseline);
+        Assert.Equal(fixedBaseline, neutralSettings.CaptureSharpening);
+        var refKeyBaseline = PreviewRenderCoordinator.CreateNeutralReferenceKey(id, id.Path, newRaw, 1200, fixedBaseline);
+        var refKeyEdited = PreviewRenderCoordinator.CreateNeutralReferenceKey(id, id.Path, editedAdj, 1200, fixedBaseline);
+        Assert.Equal(refKeyBaseline, refKeyEdited);
+
+        var untouchedEdit = new SavedEdit(id, newRaw.Capture(), null);
+        var detailScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Detail);
+        var allScope = new EditorResetScope(EditorResetKind.All);
+        Assert.False(EditorAdjustmentRules.IsModified(detailScope, untouchedEdit, baselineCaptureSharpening: fixedBaseline));
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, untouchedEdit, baselineCaptureSharpening: fixedBaseline));
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(detailScope, untouchedEdit, baselineCaptureSharpening: fixedBaseline).Status);
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(allScope, untouchedEdit, baselineCaptureSharpening: fixedBaseline).Status);
+
+        var editedEdit = new SavedEdit(id, editedAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(detailScope, editedEdit, baselineCaptureSharpening: fixedBaseline));
+        var resetDetail = EditorAdjustmentRules.PrepareReset(detailScope, editedEdit, baselineCaptureSharpening: fixedBaseline);
+        Assert.Equal(EditorResetStatus.Ready, resetDetail.Status);
+        Assert.Equal(fixedBaseline, resetDetail.Candidate!.Settings.Restore().CaptureSharpening);
+        var resetAll = EditorAdjustmentRules.PrepareReset(allScope, editedEdit, baselineCaptureSharpening: fixedBaseline);
+        Assert.Equal(EditorResetStatus.Ready, resetAll.Status);
+        Assert.Equal(fixedBaseline, resetAll.Candidate!.Settings.Restore().CaptureSharpening);
+
+        var hdrEdited = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = editedCs, HDR = new HDRSettings { Mode = HDRMode.Hdr } };
+        var hdrEditedEdit = new SavedEdit(id, hdrEdited.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(detailScope, hdrEditedEdit, baselineCaptureSharpening: fixedBaseline));
+        var hdrResetDetail = EditorAdjustmentRules.PrepareReset(detailScope, hdrEditedEdit, baselineCaptureSharpening: fixedBaseline);
+        Assert.Equal(EditorResetStatus.Ready, hdrResetDetail.Status);
+        Assert.Equal(fixedBaseline, hdrResetDetail.Candidate!.Settings.Restore().CaptureSharpening);
+
+        var cache = new InspectorModificationCache();
+        cache.Update(untouchedEdit, isHdrEditing: false, interacting: false, EditorAdjustmentGroup.Detail, EditorAdjustmentTool.Sharpening,
+            out var groupsAtBaseline, out _, baselineCaptureSharpening: fixedBaseline);
+        Assert.False(groupsAtBaseline[EditorAdjustmentGroup.Detail]);
+        cache.Update(untouchedEdit, isHdrEditing: false, interacting: false, EditorAdjustmentGroup.Detail, EditorAdjustmentTool.Sharpening,
+            out var groupsDifferentBaseline, out _, baselineCaptureSharpening: CaptureSharpeningSettings.AutoDefault);
+        Assert.True(groupsDifferentBaseline[EditorAdjustmentGroup.Detail]);
+
+        var key1 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, editedAdj);
+        var exposureChanged = editedAdj.Clone();
+        exposureChanged.Set(Parameter.Exposure, 1.25);
+        Assert.Equal(key1, PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, exposureChanged));
+        Assert.NotEqual(key1, PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 2, editedAdj));
+        var geomChanged = editedAdj.Clone();
+        geomChanged.Geometry = new GeometrySettings(0.1, 0.1, 0.8, 0.8);
+        Assert.NotEqual(key1, PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, geomChanged));
+        var hdrFbdd0 = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = editedCs, HDR = new HDRSettings { Mode = HDRMode.Hdr, CameraDevelopment = new HDRCameraDevelopmentSettings(FbddLevel: 0) } };
+        var hdrFbdd2 = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = editedCs, HDR = new HDRSettings { Mode = HDRMode.Hdr, CameraDevelopment = new HDRCameraDevelopmentSettings(FbddLevel: 2) } };
+        var hdrKey0 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, hdrFbdd0);
+        var hdrKey2 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, hdrFbdd2);
+        Assert.NotEqual(key1, hdrKey0);
+        Assert.NotEqual(hdrKey0, hdrKey2);
+    }
 }

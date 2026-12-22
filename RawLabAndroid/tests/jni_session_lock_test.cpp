@@ -1268,6 +1268,57 @@ sony2fuji_status sony2fuji_session_get_raw_source_info(
                              SONY2FUJI_RAW_CAP_DUAL_DEMOSAIC;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_session_get_capture_sharpening_report(
+    const sony2fuji_session* s, sony2fuji_capture_sharpening_report_v1* out_report
+) {
+    if (!out_report ||
+        out_report->version != SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION ||
+        out_report->struct_size != sizeof(*out_report)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    std::memset(out_report, 0, sizeof(*out_report));
+    out_report->version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    out_report->struct_size = sizeof(*out_report);
+    out_report->requested = 1;
+    out_report->eligible = 1;
+    out_report->applied = 1;
+    out_report->auto_source = SONY2FUJI_CAPTURE_SHARPENING_AUTO_FALLBACK;
+    out_report->iterations = 5;
+    out_report->applied_sigma = 0.80f;
+    out_report->estimated_auto_sigma = 0.80f;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_session_render_capture_sharpening_mask_preview(
+    sony2fuji_session* s,
+    const char* input_path,
+    float norm_x0,
+    float norm_y0,
+    float norm_x1,
+    float norm_y1,
+    uint32_t max_output_long_edge,
+    sony2fuji_buffer* out_rgba8
+) {
+    if (out_rgba8) *out_rgba8 = {};
+    if (!s || !input_path || !*input_path || !out_rgba8 ||
+        norm_x0 < 0.0f || norm_y0 < 0.0f || norm_x1 > 1.0f || norm_y1 > 1.0f ||
+        norm_x0 >= norm_x1 || norm_y0 >= norm_y1) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    SessionCallScope scope(s);
+    const uint32_t dim = max_output_long_edge > 0 ? std::min<uint32_t>(max_output_long_edge, 4u) : 4u;
+    const size_t bytes = static_cast<size_t>(dim) * static_cast<size_t>(dim) * 4u;
+    void* buf = std::malloc(bytes);
+    if (!buf) return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    std::memset(buf, 0x80, bytes);
+    out_rgba8->data = buf;
+    out_rgba8->size_bytes = bytes;
+    out_rgba8->width = dim;
+    out_rgba8->height = dim;
+    out_rgba8->stride_bytes = dim * 4u;
+    out_rgba8->pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_session_inspect_lens_v2(sony2fuji_session* s, const char*, sony2fuji_lens_report_v2* r,
     sony2fuji_lens_profile_v2*, uint32_t, uint32_t* count) {
     SessionCallScope scope(s);

@@ -9,7 +9,8 @@ import kotlin.math.abs
 
 fun AdjustmentPayload.transferItemCount(analogAvailable: Boolean): Int =
     AdjustmentField.withoutUnavailableAnalog(fields, analogAvailable).size +
-        (if (localMasks != null) 1 else 0) + (if (spotHeal != null) 1 else 0)
+        (if (localMasks != null) 1 else 0) + (if (spotHeal != null) 1 else 0) +
+        (if (captureSharpening != null) 1 else 0)
 
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
@@ -17,7 +18,11 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     data class Group(val id: String, val fields: List<AdjustmentField>)
 
     val nativeSummary: JSONObject by lazy {
-        JSONObject(DomainTransferNative.summarizePayloadJson(payload.encode()))
+        if (payload.values.isEmpty() && payload.localMasks == null && payload.spotHeal == null) {
+            JSONObject().put("count", 0).put("includes_geometry", false)
+        } else {
+            JSONObject(DomainTransferNative.summarizePayloadJson(payload.encodeWithoutCaptureSharpening()))
+        }
     }
 
     private val fieldOrder = AdjustmentField.entries.filterNot { it.isHDRRelative || it == CLARITY || it == DEHAZE }.flatMap {
@@ -34,8 +39,9 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     val localMaskLayerCount get() = payload.localMasks?.layers?.size ?: 0
     val hasSpotHeal get() = payload.spotHeal != null
     val spotHealItemCount get() = payload.spotHeal?.items?.size ?: 0
+    val hasCaptureSharpening get() = payload.captureSharpening != null
     private val hiddenCount get() = if (analogAvailable) 0 else payload.fields.count { it in AdjustmentField.ANALOG }
-    val count: Int get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0)) - hiddenCount
+    val count: Int get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0)) + (if (hasCaptureSharpening) 1 else 0) - hiddenCount
     val includesGeometry get() = nativeSummary.optBoolean("includes_geometry", payload.fields.any { it.group == "geometry" })
     val recipeNote get() = payload.source.recipe?.let {
         format("以下为配方逻辑值；强度为 %s。部分范围会按此强度换算。", number(it.strength * 100) + "%")

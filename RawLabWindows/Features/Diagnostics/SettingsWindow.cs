@@ -192,7 +192,8 @@ public sealed partial class SettingsWindow : Window
             onClearEditedPreviews: null,
             usageAnalytics: new UsageAnalytics(appPaths.UsageSettingsPath),
             appPaths: appPaths,
-            currentPhotoMargins: new InspectorPreferenceStore(appPaths.InspectorPreferencesPath).ReadPhotoMargins()) { }
+            currentPhotoMargins: new InspectorPreferenceStore(appPaths.InspectorPreferencesPath).ReadPhotoMargins(),
+            currentCaptureSharpeningDefaults: new CaptureSharpeningPreferenceStore(appPaths.CaptureSharpeningPreferencesPath).Read()) { }
 
     internal SettingsWindow(
         int currentBackend,
@@ -215,10 +216,13 @@ public sealed partial class SettingsWindow : Window
         Func<AIModelPackageState, bool>? confirmRemoveAiModel = null,
         Func<bool>? isAiBusyGetter = null,
         bool currentPhotoMargins = false,
-        DarkroomAgentSettingsStore? agentSettings = null)
+        DarkroomAgentSettingsStore? agentSettings = null,
+        CaptureSharpeningDefaults? currentCaptureSharpeningDefaults = null)
     {
         var resolvedPaths = appPaths ?? AppPaths.Default;
         agentSettingsStore = agentSettings ?? new DarkroomAgentSettingsStore(Path.Combine(resolvedPaths.Root, "Agent"));
+        initialCaptureSharpeningDefaults = (currentCaptureSharpeningDefaults ?? new CaptureSharpeningPreferenceStore(resolvedPaths.CaptureSharpeningPreferencesPath).Read()).Normalized();
+        captureSharpeningRadiusPx = initialCaptureSharpeningDefaults.RadiusPx;
         this.languagePreferencePath = languagePreferencePath;
         initialAiPreference = preference;
         aiInventory = inventory;
@@ -321,6 +325,7 @@ public sealed partial class SettingsWindow : Window
         var currentExpansion = expansionMode.SelectedIndex >= 0 ? expansionMode.SelectedIndex : 0;
         var currentBackend = backend.SelectedIndex >= 0 ? backend.SelectedIndex : 0;
         var currentProvider = agentProviderCombo.SelectedIndex >= 0 ? agentProviderCombo.SelectedIndex : (int)agentSettingsStore.VlmConfig.ProviderKind;
+        var currentCaptureSharpeningRadiusMode = captureSharpeningRadiusModeCombo.SelectedIndex >= 0 ? captureSharpeningRadiusModeCombo.SelectedIndex : (int?)null;
         var currentAiDevice = AIPreference.DeviceID;
         PopulateLocalizedSelections(
             selectedCategory: currentCategory,
@@ -328,7 +333,8 @@ public sealed partial class SettingsWindow : Window
             selectedExpansion: currentExpansion,
             selectedBackend: currentBackend,
             selectedAiDeviceId: currentAiDevice,
-            selectedAgentProvider: currentProvider);
+            selectedAgentProvider: currentProvider,
+            selectedCaptureSharpeningRadiusMode: currentCaptureSharpeningRadiusMode);
         RefreshAllLocalizedText();
         RefreshCacheSection();
         RefreshUsageSection();
@@ -342,7 +348,8 @@ public sealed partial class SettingsWindow : Window
         int selectedExpansion,
         int selectedBackend,
         string selectedAiDeviceId,
-        int? selectedAgentProvider = null)
+        int? selectedAgentProvider = null,
+        int? selectedCaptureSharpeningRadiusMode = null)
     {
         categoryList.ItemsSource = CategoryKeys.Select((key, idx) => new CategoryChoice(idx, Loc.Text(key))).ToArray();
         categoryList.SelectedIndex = Math.Clamp(selectedCategory, 0, CategoryKeys.Length - 1);
@@ -389,6 +396,7 @@ public sealed partial class SettingsWindow : Window
             "Google Gemini"
         };
         agentProviderCombo.SelectedIndex = Math.Clamp(selectedAgentProvider ?? (int)agentSettingsStore.VlmConfig.ProviderKind, 0, 3);
+        PopulateCaptureSharpeningSelections(selectedCaptureSharpeningRadiusMode);
     }
 
     private AgentVlmProviderKind SelectedAgentProviderKind() => agentProviderCombo.SelectedIndex switch
@@ -444,6 +452,7 @@ public sealed partial class SettingsWindow : Window
 
         photoMarginsCheck.Content = Loc.Text("照片四周留白");
         AutomationProperties.SetName(photoMarginsCheck, Loc.Text("照片四周留白"));
+        RefreshCaptureSharpeningLocalizedText();
 
         backendLabel.Text = Loc.Text("渲染加速");
         AutomationProperties.SetName(backend, Loc.Text("渲染加速"));

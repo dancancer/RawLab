@@ -120,7 +120,7 @@ public enum EditorLayoutPolicy {
         case .light: return [.adjustment(.exposure), .adjustment(.contrast), .adjustment(.highlights), .adjustment(.shadows), .adjustment(.whitePoint), .adjustment(.blackPoint), .adjustment(.toneCurve)]
         case .color: return [.adjustment(.temperature), .adjustment(.vibrance), .adjustment(.saturation), .adjustment(.hsl),
                              .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]
-        case .detail: return [.adjustment(.sharpening), .adjustment(.noiseReduction)]
+        case .detail: return [.captureSharpening, .adjustment(.noiseReduction), .adjustment(.sharpening)]
         default: return EditorAdjustmentRules.tools(group)
         }
     }

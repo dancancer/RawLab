@@ -86,10 +86,12 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
     var onDetailRequest: ((PhotoDetailRequest?) -> Void)?
     var onInteractiveViewportSync: ((PhotoViewport) -> Void)?
     var onViewportChange: ((PhotoViewport) -> Void)?
+    var onActualZoomChange: ((CGFloat, CGFloat) -> Void)?
     var onCanvasTap: (() -> Void)?
     var onHoldingChange: ((Bool) -> Void)?
     private var reportedEdge: Int?
     private var lastDetailRequest: PhotoDetailRequest?
+    private var lastReportedActualZoom: (scale: CGFloat, fit: CGFloat)?
 
     private var isGestureActive: Bool {
         isTracking || isDragging || isZooming || isDecelerating
@@ -222,6 +224,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         updateWipe()
         updateAccessibilityValue()
         updatingGeometry = false
+        reportActualZoom()
         reportPreviewSize()
         reportDetailRequest()
     }
@@ -269,6 +272,22 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
             onViewportChange?(sharedViewport)
         } else {
             onInteractiveViewportSync?(sharedViewport)
+        }
+        reportActualZoom()
+    }
+
+    private func reportActualZoom() {
+        guard let geometry, geometry.fitScale > 0, zoomScale.isFinite, zoomScale > 0 else { return }
+        if let prev = lastReportedActualZoom,
+           abs(prev.scale - zoomScale) < 0.001,
+           abs(prev.fit - geometry.fitScale) < 0.001 {
+            return
+        }
+        lastReportedActualZoom = (zoomScale, geometry.fitScale)
+        let currentZoom = zoomScale
+        let currentFit = geometry.fitScale
+        DispatchQueue.main.async { [weak self] in
+            self?.onActualZoomChange?(currentZoom, currentFit)
         }
     }
 

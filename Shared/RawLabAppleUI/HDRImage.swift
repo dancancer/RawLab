@@ -334,10 +334,12 @@ final class HDRImage {
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
                        rawDetail: Bool = true,
+                       captureSharpening: CaptureSharpeningSettings? = nil,
                        deferSdr: Bool = false,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
         try decode(url, info: info, intent: intent, longEdge: longEdge, session: session,
-                   camera: camera, cameraAIKey: cameraAIKey, rawDetail: rawDetail, deferSdr: deferSdr,
+                   camera: camera, cameraAIKey: cameraAIKey, rawDetail: rawDetail,
+                   captureSharpening: captureSharpening, deferSdr: deferSdr,
                    progress: nil, cancelled: cancelled)
     }
 
@@ -346,6 +348,7 @@ final class HDRImage {
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
                        rawDetail: Bool = true,
+                       captureSharpening: CaptureSharpeningSettings? = nil,
                        deferSdr: Bool = false,
                        progress: ((Double) -> Void)?,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
@@ -355,6 +358,7 @@ final class HDRImage {
                   intent != SONY2FUJI_INTENT_FINAL || longEdge==nil,
                   !info.isProRAW || intent != SONY2FUJI_INTENT_PREVIEW || longEdge != nil,
                   camera.isValid, camera.isDefault || info.isCameraRAW,
+                  captureSharpening?.isValid ?? true,
                   cameraAIKey == nil || (info.isCameraRAW && session != nil && camera.cameraProfile == nil) else {
                 throw HDRNativeError.invalidSettings
             }
@@ -381,7 +385,8 @@ final class HDRImage {
                             cameraProfileURL: profileURL,
                             processingVersion: Int(info.cameraProcessingVersion.rawValue),
                             useAI: cameraAIKey != nil,
-                            rawDetail: rawDetail
+                            rawDetail: rawDetail,
+                            captureSharpening: captureSharpening
                         )
                     } catch {
                         throw HDRNativeError.invalidSettings
@@ -542,10 +547,11 @@ final class HDRImage {
     static func renderCameraRawROI(session: OpaquePointer, url: URL, info: HDRSourceInfo,
                                    settings: HDRSettings, roi: HDRViewportROI,
                                    longEdge: Int? = nil, useAI: Bool = false,
-                                   rawDetail: Bool = true) throws -> (image: HDRImage, result: HDRViewportROIResult) {
+                                   rawDetail: Bool = true,
+                                   captureSharpening: CaptureSharpeningSettings? = nil) throws -> (image: HDRImage, result: HDRViewportROIResult) {
         guard info.isCameraRAW else { throw HDRNativeError.invalidSettings }
         let camera = settings.cameraDevelopmentSettings
-        guard camera.isValid else { throw HDRNativeError.invalidSettings }
+        guard camera.isValid, captureSharpening?.isValid ?? true else { throw HDRNativeError.invalidSettings }
         let profileURL = try camera.cameraProfile.map { try HDRCameraProfileAssetStore.url(for: $0) }
         var options = try makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: longEdge)
         let editStateJSON = try hdrEditStateJSON(
@@ -554,7 +560,8 @@ final class HDRImage {
             cameraProfileURL: profileURL,
             cameraProcessingVersion: Int(info.cameraProcessingVersion.rawValue),
             useCameraAI: useAI,
-            cameraRawDetail: rawDetail
+            cameraRawDetail: rawDetail,
+            cameraCaptureSharpening: captureSharpening
         )
         var nativeRoi = makeNativeRoi(roi)
         var result = emptyPair()
@@ -653,7 +660,8 @@ final class HDRImage {
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
         useCameraAI: Bool = false,
-        cameraRawDetail: Bool = true
+        cameraRawDetail: Bool = true,
+        cameraCaptureSharpening: CaptureSharpeningSettings? = nil
     ) throws -> String {
         do {
             return try CanonicalEditRecipe.hdrSessionStateJSON(
@@ -664,7 +672,8 @@ final class HDRImage {
                 cameraProfileURL: cameraProfileURL,
                 cameraProcessingVersion: cameraProcessingVersion,
                 useCameraAI: useCameraAI,
-                cameraRawDetail: cameraRawDetail
+                cameraRawDetail: cameraRawDetail,
+                cameraCaptureSharpening: cameraCaptureSharpening
             )
         } catch {
             throw HDRNativeError.invalidSettings

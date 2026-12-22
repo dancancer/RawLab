@@ -12,7 +12,8 @@ internal sealed record WarmPhotoSessionKey(
     int GpuMode,
     string? AiModelDirectory,
     string AiDeviceID,
-    bool IncludesCompare)
+    bool IncludesCompare,
+    CaptureSharpeningSettings? NeutralCaptureSharpening = null)
 {
     internal static AdjustmentSnapshot NormalizeSettingsForWarmCache(string path, Adjustments settings)
     {
@@ -34,7 +35,8 @@ internal sealed record WarmPhotoSessionKey(
         int gpuMode,
         string? aiModelDirectory,
         string aiDeviceID,
-        bool includesCompare) =>
+        bool includesCompare,
+        CaptureSharpeningSettings? baselineCaptureSharpening = null) =>
         new(
             source,
             lutPath == null ? null : Path.GetFullPath(lutPath),
@@ -44,7 +46,8 @@ internal sealed record WarmPhotoSessionKey(
             gpuMode,
             aiModelDirectory,
             aiDeviceID,
-            includesCompare);
+            includesCompare,
+            NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening));
 
     internal bool EngineMatches(OriginalIdentity currentSource, int gpuMode, string? aiModelDirectory) =>
         Source.SameFile(currentSource) &&
@@ -58,7 +61,7 @@ internal sealed record WarmPhotoSessionKey(
          (LutIdentity != null && requested.LutIdentity != null && LutIdentity.SameFile(requested.LutIdentity))) &&
         Edge == requested.Edge &&
         StringComparer.Ordinal.Equals(AiDeviceID, requested.AiDeviceID) &&
-        (!requireCompare || IncludesCompare) &&
+        (!requireCompare || (IncludesCompare && NeutralCaptureSharpening == requested.NeutralCaptureSharpening)) &&
         NormalizedSettings.SameAs(requested.NormalizedSettings);
 }
 
@@ -334,7 +337,7 @@ internal sealed partial class PreviewRenderCoordinator
             var canonicalPath = WarmPhotoSessionLru<RenderEngine, PreviewFrame>.NormalizePath(w.File);
             var lutIdentity = effectiveLut == null ? null : ViewSourceState.TryReadIdentity(effectiveLut);
             var requestedKey = !effectiveDegraded && beforeRenderSource != null && !w.Settings.IsHDREditing && !w.Settings.ActiveAIDenoise
-                ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare)
+                ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening)
                 : null;
 
             long renderEpoch;
@@ -374,7 +377,8 @@ internal sealed partial class PreviewRenderCoordinator
                 frame = activeEngine.RenderPreview(
                     w.File, w.Settings, usedLut, w.Edge, renderInteractive, w.Compare,
                     clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel,
-                    progressiveStage1: progressiveStage1);
+                    progressiveStage1: progressiveStage1,
+                    baselineCaptureSharpening: w.BaselineCaptureSharpening);
             }
             catch (FileNotFoundException) when (!w.Settings.IsHDREditing && usedLut != null && !File.Exists(usedLut))
             {
@@ -383,7 +387,8 @@ internal sealed partial class PreviewRenderCoordinator
                 frame = activeEngine.RenderPreview(
                     w.File, w.Settings, null, w.Edge, renderInteractive, w.Compare,
                     clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel,
-                    progressiveStage1: progressiveStage1);
+                    progressiveStage1: progressiveStage1,
+                    baselineCaptureSharpening: w.BaselineCaptureSharpening);
             }
 
             RecordActiveWarmSessionLocked(
@@ -515,7 +520,7 @@ internal sealed partial class PreviewRenderCoordinator
         var lutIdentity = usedLut == null ? null : ViewSourceState.TryReadIdentity(usedLut);
         var exactKey = WarmPhotoSessionKey.Create(
             w.File, postSource!, w.Settings, usedLut, lutIdentity,
-            w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare);
+            w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening);
         lock (warmSessionGate)
         {
             if (warmSessionEpoch == renderEpoch)
@@ -688,6 +693,33 @@ internal sealed partial class PreviewRenderCoordinator
             }
             cts.Dispose();
         }
+    }
+
+    internal static RenderedImage NormalizePublishedFrame(
+        RenderedImage rendered,
+        RenderedImage? previousResult,
+        NeutralReferenceKey? previousAcceptedAfter,
+        OriginalIdentity frameSource,
+        Adjustments workSettings,
+        bool wasProgressiveStage1)
+    {
+        var normalized = rendered;
+        if (normalized.Lens == null &&
+            previousResult?.Lens != null &&
+            previousAcceptedAfter != null &&
+            previousAcceptedAfter.Source.SameFile(frameSource) &&
+            previousAcceptedAfter.Processing == workSettings.Processing &&
+            previousAcceptedAfter.Lens == workSettings.Lens &&
+            previousAcceptedAfter.X3fMode == workSettings.X3fMode &&
+            previousAcceptedAfter.HDR == workSettings.IsHDREditing)
+        {
+            normalized = normalized with { Lens = previousResult.Lens };
+        }
+        if (wasProgressiveStage1 && normalized.CaptureSharpeningReport != null)
+        {
+            normalized = normalized with { CaptureSharpeningReport = null };
+        }
+        return normalized;
     }
 
     private static bool ContainsPath(IReadOnlyList<string> ordered, string canonicalPath) =>

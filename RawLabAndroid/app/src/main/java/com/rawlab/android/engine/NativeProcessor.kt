@@ -109,6 +109,8 @@ class NativeFrame(
         internal set
     var supportsRawDetail: Boolean = false
         internal set
+    var captureSharpeningReport: com.rawlab.android.settings.CaptureSharpeningReport? = null
+        internal set
     fun bitmap(): Bitmap = backingBitmap
     val pixels: ByteArray by lazy(LazyThreadSafetyMode.NONE) {
         val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && backingBitmap.config == Bitmap.Config.HARDWARE) {
@@ -180,7 +182,7 @@ class NativeProcessor(
         currentGpuMode = mode
     }
 
-    private fun awaitAnalogReadyIfNeeded() {
+    internal fun awaitAnalogReadyIfNeeded() {
         AnalogBridge.awaitReady()
     }
 
@@ -256,7 +258,7 @@ class NativeProcessor(
         )
     }
 
-    private fun applySdrParams(
+    internal fun applySdrParams(
         settings: EditSettings,
         isRaster: Boolean,
         lutPath: String?,
@@ -323,7 +325,7 @@ class NativeProcessor(
         return ipPath
     }
 
-    private fun applyHdrParams(
+    internal fun applyHdrParams(
         settings: HDRSettings,
         isCameraRaw: Boolean = false,
         isProRaw: Boolean = false,
@@ -335,31 +337,24 @@ class NativeProcessor(
         useCameraAi: Boolean = false,
         cameraRawDetail: Boolean = true,
         interactive: Boolean = false,
+        cameraCaptureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings? = null,
     ) {
         val canonical = ParamsCanonicalState.fromHdr(
-            settings = settings,
-            isCameraRaw = isCameraRaw,
-            isProRaw = isProRaw,
-            lookDirectory = lookDirectory,
-            outputSharpening = outputSharpening,
-            camera = camera,
-            profileDirectory = profileDirectory,
-            cameraProcessingVersion = cameraProcessingVersion,
-            useCameraAi = useCameraAi,
-            cameraRawDetail = cameraRawDetail,
+            settings = settings, isCameraRaw = isCameraRaw, isProRaw = isProRaw,
+            lookDirectory = lookDirectory, outputSharpening = outputSharpening,
+            camera = camera, profileDirectory = profileDirectory,
+            cameraProcessingVersion = cameraProcessingVersion, useCameraAi = useCameraAi,
+            cameraRawDetail = cameraRawDetail, cameraCaptureSharpening = cameraCaptureSharpening,
         )
         paramShadow.apply(
             next = canonical,
             interactive = interactive,
             applyJson = {
                 val json = settings.toHdrSessionStateJson(
-                    lookDirectory = lookDirectory,
-                    outputSharpening = outputSharpening,
-                    camera = camera,
-                    profileDirectory = profileDirectory,
-                    cameraProcessingVersion = cameraProcessingVersion,
-                    useCameraAi = useCameraAi,
-                    cameraRawDetail = cameraRawDetail,
+                    lookDirectory = lookDirectory, outputSharpening = outputSharpening,
+                    camera = camera, profileDirectory = profileDirectory,
+                    cameraProcessingVersion = cameraProcessingVersion, useCameraAi = useCameraAi,
+                    cameraRawDetail = cameraRawDetail, cameraCaptureSharpening = cameraCaptureSharpening,
                 )
                 nativeApplyParamsJson(handle, json)
             },
@@ -450,6 +445,7 @@ class NativeProcessor(
         }
         resolvedFrame.lens = if (!interactive && (inputKind == PhotoInputKind.RAW || rasterHDRSource == null)) readLens(input) else null
         resolvedFrame.supportsRawDetail = inputKind == PhotoInputKind.RAW && nativeRawSupportsDetail(handle)
+        resolvedFrame.captureSharpeningReport = if (inputKind == PhotoInputKind.RAW) nativeGetCaptureSharpeningReport(handle)?.toDomain() else null
         return resolvedFrame
     }
 
@@ -841,18 +837,15 @@ class NativeProcessor(
         settings: HDRSettings, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, baseContentHeadroom: Float, cancellationGeneration: Long = -1L,
         lookDirectory: File? = null, profileDirectory: File? = null,
-        rawDetail: Boolean = true): NativeHDRRoiImage {
+        rawDetail: Boolean = true,
+        captureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings? = null): NativeHDRRoiImage {
         check(handle != 0L) { "Processor is closed" }
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
         applyHdrParams(
-            settings = settings,
-            isCameraRaw = true,
-            lookDirectory = lookDirectory,
-            camera = settings.cameraSettings,
-            profileDirectory = profileDirectory,
-            cameraProcessingVersion = info.cameraProcessingVersion,
-            cameraRawDetail = rawDetail,
-            interactive = false,
+            settings = settings, isCameraRaw = true, lookDirectory = lookDirectory,
+            camera = settings.cameraSettings, profileDirectory = profileDirectory,
+            cameraProcessingVersion = info.cameraProcessingVersion, cameraRawDetail = rawDetail,
+            interactive = false, cameraCaptureSharpening = captureSharpening,
         )
         return NativeHDRBridge.renderCameraRawRoiCommitted(handle, file, info, x0, y0, x1, y1,
             maxOutputLongEdge, baseContentHeadroom, cancellationGeneration)
@@ -880,9 +873,10 @@ class NativeProcessor(
         camera: com.rawlab.android.settings.HDRCameraDevelopmentSettings = com.rawlab.android.settings.HDRCameraDevelopmentSettings(),
         profileDirectory: File? = null,
         progress: HDRProgressListener? = null,
-        rawDetail: Boolean = true): NativeHDRImage {
+        rawDetail: Boolean = true,
+        captureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings? = null): NativeHDRImage {
         check(handle != 0L) { "Processor is closed" }
-        return NativeHDRBridge.decodeCameraRaw(handle, file, info, edge, cancellationGeneration, camera, profileDirectory, progress, rawDetail)
+        return NativeHDRBridge.decodeCameraRaw(handle, file, info, edge, cancellationGeneration, camera, profileDirectory, progress, rawDetail, captureSharpening)
     }
 
     internal fun exportProRAW(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
@@ -1099,6 +1093,9 @@ class NativeProcessor(
 
     companion object {
         @JvmStatic external fun nativeX3fAvailable(): Boolean
+        @JvmStatic external fun nativeGetCaptureSharpeningReport(handle: Long): NativeCaptureSharpeningReport?
+        @JvmStatic external fun nativeRenderCaptureSharpeningMaskPreview(handle: Long, inputPath: String,
+            normX0: Float, normY0: Float, normX1: Float, normY1: Float, maxOutputLongEdge: Int, reusableBitmap: Bitmap?): Bitmap?
         @JvmStatic external fun nativeX3fDefaultMode(input: String): Int
         @JvmStatic external fun nativeSupportsHardwareBufferDisplay(): Boolean
         @JvmStatic external fun nativeRecommendedBatchConcurrency(stageKind: Int): Int

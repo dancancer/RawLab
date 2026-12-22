@@ -4,6 +4,8 @@
 #include "sony2fuji/raw_processor.h"
 #include "codecs/raw/raw_processor_roi.h"
 #include "codecs/raw/raw_processor_dual.h"
+#include "codecs/raw/capture_sharpening.h"
+#include "codecs/raw/capture_sharpening_psf.h"
 #include "codecs/raw/dual_demosaic_weight.h"
 #include "codecs/raw/preview_exposure.h"
 #include "codecs/raw/white_balance.h"
@@ -24,7 +26,57 @@
 
 namespace sony2fuji {
 
-struct CaptureClipMask;
+struct PostDemosaicCaptureKey {
+    BayerDemosaicMethod bayerDemosaic = BayerDemosaicMethod::Legacy;
+    bool halfSize = false;
+    bool fastAhdDemosaic = false;
+    int rawNoiseReduction = 0;
+    int wbMode = 0;
+    std::array<float, 4> multipliers{};
+    X3fMode x3fMode = X3fMode::Legacy;
+    bool legacySonyCrop = false;
+    bool hasHdrCameraProfile = false;
+    std::string hdrProfileModel;
+    std::array<std::array<double, 3>, 3> hdrXyzToCamera{};
+    std::array<std::array<float, 3>, 3> hdrBalancedToSrgb{};
+    bool hasInputProfile = false;
+    std::array<uint8_t, 32> inputProfileSha256{};
+    InputProfileOptions inputProfileOptions{};
+
+    bool operator==(const PostDemosaicCaptureKey& other) const noexcept;
+};
+
+struct PostDemosaicCaptureCache {
+    bool valid = false;
+    PostDemosaicCaptureKey key{};
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    int flip = 0;
+    float green = 1.0f;
+    float cameraMatrix[3][4]{};
+    std::optional<ResolvedInputTransform> resolvedInput;
+    std::vector<uint16_t> packedRgb16;
+    CaptureClipMask clipMask;
+    bool hasNoiseFit = false;
+    noise_model::LumaNoiseFit noiseFit{};
+    bool hasPsfEstimate = false;
+    CaptureSharpeningPsfEstimate psfEstimate{};
+    RAWDualDemosaicReport dualDemosaicReport{};
+    RAWInputProfileReport inputProfileReport{};
+    bool demosaicMatrixValid = false;
+    std::array<std::array<float, 3>, 3> demosaicRgbCam{};
+    std::array<float, 3> demosaicWbUsed{1.0f, 1.0f, 1.0f};
+    bool calibrationValid = false;
+    std::array<std::array<float, 3>, 3> rgbCam{};
+    std::array<float, 3> wbUsed{1.0f, 1.0f, 1.0f};
+    bool cameraToSrgbValid = false;
+    std::array<std::array<float, 3>, 3> cameraToSrgb{};
+    bool appliedWbValid = false;
+    std::array<float, 3> appliedWbMul{1.0f, 1.0f, 1.0f};
+
+    void reset() noexcept;
+};
 
 inline constexpr unsigned kLegacySonyCrop = 1u << 31;
 
@@ -96,6 +148,24 @@ struct DualNoiseKey {
     }
 };
 
+struct FocalPlaneExif {
+    double xRes = 0.0;
+    double yRes = 0.0;
+    uint16_t unit = 0;
+    bool fromExifIfd = false;
+};
+
+void captureFocalPlaneExif(void* context, int tag, int type, int len, unsigned int ord, void* ifpRaw, INT64);
+
+struct FocalPlaneExifScope {
+    LibRaw& raw;
+    FocalPlaneExifScope(LibRaw& r, FocalPlaneExif& dst) : raw(r) {
+        dst = {};
+        raw.set_exifparser_handler(&captureFocalPlaneExif, &dst);
+    }
+    ~FocalPlaneExifScope() { raw.set_exifparser_handler(nullptr, nullptr); }
+};
+
 class SensorSaturation {
 public:
     explicit SensorSaturation(const libraw_data_t& data)
@@ -130,6 +200,7 @@ private:
 
 namespace detail {
 DualDemosaicTrace* currentDualDemosaicTrace();
+bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask);
 }
 
 LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false);
@@ -162,6 +233,17 @@ public:
     ErrorCode unpackInspectedCameraHDR();
 
     ErrorCode process(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode renderCaptureSharpeningMaskPreview(
+        const RAWProcessOptions& options,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight);
+    void releaseCaptureSharpeningCache() noexcept;
+    bool hasWarmCaptureSharpeningCache() const noexcept;
     ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
     ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
     bool getBayerMetadata(RAWBayerSource& output) const;
@@ -215,7 +297,7 @@ public:
 private:
     static bool validCameraToSrgb(const float matrix[3][3]);
     static RGB sampleBalancedCameraRGB(
-        const libraw_data_t& data,
+        const uint16_t (*image)[4],
         int width,
         int height,
         int channels,
@@ -227,7 +309,7 @@ private:
         const float* coordinates
     );
     static RGB sampleProcessedRGB(
-        const libraw_data_t& data,
+        const uint16_t (*image)[4],
         int width,
         int height,
         int channels,
@@ -240,6 +322,7 @@ private:
         const float* coordinates
     );
     float measureBaselineEV(
+        const uint16_t (*image)[4],
         int width,
         int height,
         int channels,
@@ -309,18 +392,23 @@ private:
     );
     ErrorCode applyProcessCaptureSharpening(
         bool sharpen,
+        const RAWProcessOptions& options,
+        uint16_t (*image)[4],
         int width,
         int height,
         int channels,
         const float (*cameraMatrix)[4],
         float scale,
-        CaptureClipMask& clipMask
+        const CaptureClipMask& clipMask,
+        PostDemosaicCaptureCache* cacheEntry
     );
     ErrorCode renderProcessedOutput(
         const RAWProcessOptions& options,
+        const uint16_t (*image)[4],
         int width,
         int height,
         int channels,
+        int flip,
         const float (*cameraMatrix)[4],
         float scale,
         float gain,
@@ -328,6 +416,58 @@ private:
         const RAWBayerOverride* replacement,
         const std::optional<ResolvedInputTransform>& resolvedInput,
         ImageData& output
+    );
+    PostDemosaicCaptureKey makePostDemosaicCaptureKey(
+        const RAWProcessOptions& options,
+        DcrawWhiteBalanceMode wbMode,
+        const std::array<float, 4>& multipliers,
+        bool effectiveHalfSize,
+        bool fastAhdDemosaic = false
+    ) const;
+    void tryPopulateCaptureCache(
+        const PostDemosaicCaptureKey& key,
+        const uint16_t (*image)[4],
+        int width,
+        int height,
+        int channels,
+        int flip,
+        float green,
+        const float (*cameraMatrix)[4],
+        const std::optional<ResolvedInputTransform>& resolvedInput,
+        const CaptureClipMask& clipMask
+    );
+    ErrorCode unpackCaptureCacheToWorking(
+        std::unique_ptr<uint16_t[][4]>& outWorking
+    ) const;
+    void restoreCachedProcessMetadata();
+    ErrorCode processFromCaptureCache(
+        const RAWProcessOptions& options,
+        bool sharpenSource,
+        ImageData& output
+    );
+    ErrorCode renderMaskPreviewFromCache(
+        const CaptureSharpeningParams& csParams,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight
+    );
+    ErrorCode renderMaskPreviewColdDecode(
+        const RAWProcessOptions& maskOptions,
+        DcrawWhiteBalanceMode wbMode,
+        const std::array<float, 4>& multipliers,
+        const PostDemosaicCaptureKey& cacheKey,
+        const CaptureSharpeningParams& csParams,
+        int orientedRoiX0,
+        int orientedRoiY0,
+        int orientedRoiX1,
+        int orientedRoiY1,
+        std::vector<uint8_t>& outOrientedRgba8,
+        int& outWidth,
+        int& outHeight
     );
 
     ErrorCode validateAndPrepareRoiMatrix(
@@ -391,6 +531,8 @@ private:
     std::unique_ptr<RawLabLibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
+    PostDemosaicCaptureCache captureCache_;
+    bool legacySonyCrop_ = false;
     bool displayReferred_ = false;
     std::string lastError_;
     std::string filepath_;
@@ -418,6 +560,9 @@ private:
     bool supportsCaptureSharpeningSource_ = false;
     bool supportsDualDemosaicSource_ = false;
     RAWCaptureSharpeningReport lastCaptureSharpening_;
+    FocalPlaneExif focalPlaneExif_{};
+    float resolvedPixelPitchUm_ = 0.0f;
+    float exifAperture_ = 0.0f;
     RAWDualDemosaicReport lastDualDemosaic_;
     RAWInputProfileReport lastInputProfile_;
     ProfileCompatibilitySnapshot profileSourceSnapshot_;

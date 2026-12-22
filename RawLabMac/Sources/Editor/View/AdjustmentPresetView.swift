@@ -18,6 +18,7 @@ struct AdjustmentPresetView: View {
     @State private var name = ""
     @State private var scope = "custom"
     @State private var fields = AdjustmentTransferField.common
+    @State private var includeCaptureSharpening = false
     @State private var applying: AdjustmentPreset?
     @State private var confirmation: Confirmation?
     @State private var xmpImportDraft: XmpPresetImportDraft?
@@ -40,7 +41,12 @@ struct AdjustmentPresetView: View {
     }
     private var title: String { editing ? renaming == nil ? "保存预设" : "重命名预设" : "我的预设" }
     private var selectedScope: AdjustmentTransferScope {
-        scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields)
+        let cs = model.canTransferCaptureSharpening && includeCaptureSharpening
+        switch scope {
+        case "all": return .all(includeCaptureSharpening: cs)
+        case "modified": return .modified(includeCaptureSharpening: cs)
+        default: return .custom(fields, includeCaptureSharpening: cs)
+        }
     }
 
     private var scopePreview: Result<AdjustmentTransferPayload, Error> {
@@ -188,7 +194,20 @@ struct AdjustmentPresetView: View {
         VStack(alignment: .leading, spacing: 12) {
             TextField(L10n.text("预设名称"), text: $name).textFieldStyle(.roundedBorder)
                 .focused($nameFocused).accessibilityIdentifier("preset.name")
-            if renaming == nil { AdjustmentScopeEditor(scope:$scope,fields:$fields,preview:scopePreview,lookName:model.adjustmentSummaryLookName,errorMessage: { model.adjustmentErrorMessage($0) },identifier:"preset.save",titleKey:"调整范围",allowed:model.adjustmentTransferFields) }
+            if renaming == nil {
+                AdjustmentScopeEditor(
+                    scope: $scope,
+                    fields: $fields,
+                    preview: scopePreview,
+                    lookName: model.adjustmentSummaryLookName,
+                    errorMessage: { model.adjustmentErrorMessage($0) },
+                    identifier: "preset.save",
+                    titleKey: "调整范围",
+                    allowed: model.adjustmentTransferFields,
+                    includeCaptureSharpening: $includeCaptureSharpening,
+                    allowsCaptureSharpening: model.canTransferCaptureSharpening
+                )
+            }
             HStack {
                 Spacer()
                 Button(L10n.text("保存"), action: save).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -211,6 +230,7 @@ struct AdjustmentPresetView: View {
     private func startEditor() {
         name = L10n.text("新预设"); scope = "custom"
         fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
+        includeCaptureSharpening = false
         renaming = nil; message = nil; editing = true; nameFocused = true
     }
     private func perform(_ action: () throws -> Void) {

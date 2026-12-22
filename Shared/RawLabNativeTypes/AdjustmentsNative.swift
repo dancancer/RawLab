@@ -28,6 +28,28 @@ public extension ExposureMode {
     }
 }
 
+public extension CaptureSharpeningReport {
+    init(native report: sony2fuji_capture_sharpening_report_v1) {
+        self.init(
+            requested: report.requested != 0,
+            eligible: report.eligible != 0,
+            applied: report.applied != 0,
+            autoSource: CaptureSharpeningAutoSource(rawValue: report.auto_source.rawValue) ?? .none,
+            noiseTiles: Int(report.noise_tiles),
+            iterations: Int(report.iterations),
+            clippedPixels: report.clipped_pixels,
+            appliedSigma: Double(report.applied_sigma),
+            estimatedAutoSigma: Double(report.estimated_auto_sigma),
+            diffractionSigma: Double(report.diffraction_sigma),
+            imageSigma: Double(report.image_sigma),
+            pixelPitchUm: Double(report.pixel_pitch_um),
+            aperture: Double(report.aperture),
+            cornerBoost: Double(report.corner_boost),
+            meanMask: Double(report.mean_mask)
+        )
+    }
+}
+
 public extension LensMatchState {
     init(native state: sony2fuji_lens_state) {
         switch state {

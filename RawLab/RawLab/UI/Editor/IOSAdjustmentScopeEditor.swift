@@ -6,6 +6,7 @@ struct IOSAdjustmentScopeEditor: View {
     @Binding var fields: Set<AdjustmentTransferField>
     @Binding var includeMasks: Bool
     @Binding var includeHeal: Bool
+    @Binding var includeCaptureSharpening: Bool
     let preview: Result<AdjustmentTransferPayload, Error>
     let lookName: (String, String) -> String?
     let errorMessage: (Error) -> String
@@ -15,12 +16,14 @@ struct IOSAdjustmentScopeEditor: View {
     var sourceName: String?
     var allowed = AdjustmentTransferField.legacyFields
     var allowMasksAndHeal = false
+    var allowCaptureSharpening = false
 
     init(
         scope: Binding<String>,
         fields: Binding<Set<AdjustmentTransferField>>,
         includeMasks: Binding<Bool> = .constant(false),
         includeHeal: Binding<Bool> = .constant(false),
+        includeCaptureSharpening: Binding<Bool> = .constant(false),
         preview: Result<AdjustmentTransferPayload, Error>,
         lookName: @escaping (String, String) -> String?,
         errorMessage: @escaping (Error) -> String,
@@ -29,12 +32,14 @@ struct IOSAdjustmentScopeEditor: View {
         titleKey: String = "复制范围",
         sourceName: String? = nil,
         allowed: Set<AdjustmentTransferField> = AdjustmentTransferField.legacyFields,
-        allowMasksAndHeal: Bool = false
+        allowMasksAndHeal: Bool = false,
+        allowCaptureSharpening: Bool = false
     ) {
         _scope = scope
         _fields = fields
         _includeMasks = includeMasks
         _includeHeal = includeHeal
+        _includeCaptureSharpening = includeCaptureSharpening
         self.preview = preview
         self.lookName = lookName
         self.errorMessage = errorMessage
@@ -44,6 +49,7 @@ struct IOSAdjustmentScopeEditor: View {
         self.sourceName = sourceName
         self.allowed = allowed
         self.allowMasksAndHeal = allowMasksAndHeal
+        self.allowCaptureSharpening = allowCaptureSharpening
     }
 
     var body: some View {
@@ -81,6 +87,19 @@ struct IOSAdjustmentScopeEditor: View {
                 }
                 .accessibilityIdentifier("\(fieldIdentifier).field.spot_heal")
             }
+            if allowCaptureSharpening {
+                Toggle(isOn: $includeCaptureSharpening) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("捕获锐化"))
+                        if let payload = try? preview.get(),
+                           let text = AdjustmentTransferSummary(payload: payload).captureSharpeningText {
+                            Text(text)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                .accessibilityIdentifier("\(fieldIdentifier).field.capture_sharpening")
+            }
         }
         if scope == "custom" {
             Section {
@@ -88,6 +107,7 @@ struct IOSAdjustmentScopeEditor: View {
                     fields.removeAll()
                     includeMasks = false
                     includeHeal = false
+                    includeCaptureSharpening = false
                 }.accessibilityIdentifier("\(identifier).clear")
                 ForEach(["looks", "light", "color", "effects", "detail", "geometry"].filter { group in allowed.contains { $0.group==group } }, id: \.self) { group in
                     DisclosureGroup {
