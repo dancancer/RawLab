@@ -12,6 +12,7 @@ import com.rawlab.android.batch.BatchSourceSnapshot
 import com.rawlab.android.batch.BatchTarget
 import com.rawlab.android.editor.canvas.PhotoViewport
 import com.rawlab.android.editor.render.ComparisonPreviewKey
+import com.rawlab.android.editor.render.MaskOverlayRenderKey
 import com.rawlab.android.editor.render.comparisonDimensions
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LensSettings
@@ -92,22 +93,20 @@ class GeometrySettingsTest {
     }
 
     @Test fun comparisonKeySeparatesLogicalSourceAndInputKindEvenAtTheSamePath() {
-        val first = ComparisonPreviewKey("source", GeometrySettings(), LensSettings(), 800, false,
+        val first = ComparisonPreviewKey("source", GeometrySettings(), LensSettings(),
             sourceIdentity = com.rawlab.android.settings.PhotoIdentity("first"), inputKind = com.rawlab.android.format.PhotoInputKind.RAW)
         assertNotEquals(first, first.copy(sourceIdentity = com.rawlab.android.settings.PhotoIdentity("second")))
         assertNotEquals(first, first.copy(inputKind = com.rawlab.android.format.PhotoInputKind.RASTER))
         assertNotEquals(first, first.copy(processing = com.rawlab.android.settings.ProcessingIdentity.LEGACY))
     }
 
-    @Test fun comparisonKeySeparatesSourceGeometryLensAndPreviewDemand() {
-        val key = ComparisonPreviewKey("source.raw", GeometrySettings(), LensSettings(), 800, false)
+    @Test fun comparisonKeySeparatesSourceGeometryLensWithoutEdgeOrInteractiveChurn() {
+        val key = ComparisonPreviewKey("source.raw", GeometrySettings(), LensSettings())
         assertNotEquals(key, key.copy(inputPath = "other.raw"))
         assertNotEquals(key, key.copy(geometry = GeometrySettings(quarterTurns = 1)))
         assertNotEquals(key, key.copy(geometry = GeometrySettings(perspectiveHorizontal = .3f)))
         assertNotEquals(key, key.copy(geometry = GeometrySettings(perspectiveVertical = -.3f)))
         assertNotEquals(key, key.copy(lens = LensSettings(distortion = true)))
-        assertNotEquals(key, key.copy(edge = 1600))
-        assertNotEquals(key, key.copy(interactive = true))
         assertEquals(1600f to 1200f, comparisonDimensions(4000, 3000))
         assertEquals(1200f to 1600f, comparisonDimensions(3000, 4000))
         assertEquals(400f to 300f, comparisonDimensions(400, 300))
@@ -115,6 +114,38 @@ class GeometrySettingsTest {
         val viewport = PhotoViewport(dimensions.first, dimensions.second, 800f, 600f)
         assertEquals(832, viewport.previewLongEdge(viewport.fitScale))
         assertEquals(1600, viewport.previewLongEdge(1f))
+    }
+
+    @Test fun maskOverlayKeyIgnoresLayerAdjustmentsAndInvalidatesOnShapeOrGeometryChange() {
+        val inputPath = "/tmp/mask-key-test.arw"
+        val inputKind = com.rawlab.android.format.PhotoInputKind.RAW
+        val radial = com.rawlab.android.settings.LocalMaskComponent(
+            id = "c1",
+            kind = com.rawlab.android.settings.MaskComponentKind.RADIAL_GRADIENT,
+            radial = com.rawlab.android.settings.RadialGradientMask(
+                center = com.rawlab.android.settings.MaskPoint(0.5f, 0.5f),
+                radiusX = 0.25f,
+                radiusY = 0.25f,
+            ),
+        )
+        val layerA = com.rawlab.android.settings.LocalMaskLayer(
+            id = "m1",
+            components = listOf(radial),
+            adjustments = com.rawlab.android.settings.LocalMaskAdjustments(exposureEv = 0.0f),
+        )
+        val layerB = layerA.copy(
+            adjustments = com.rawlab.android.settings.LocalMaskAdjustments(exposureEv = 1.25f, contrast = 0.4f, saturation = -0.3f),
+        )
+        val editsA = EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(layers = listOf(layerA)))
+        val editsB = EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(layers = listOf(layerB)), contrast = 1.3f)
+        val keyA = MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA, 1200, "m1", 0)
+        val keyB = MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsB, 1200, "m1", 0)
+        assertEquals(keyA, keyB)
+
+        val movedLayer = layerA.copy(components = listOf(radial.copy(radial = radial.radial.copy(radiusX = 0.4f))))
+        val editsMoved = EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(layers = listOf(movedLayer)))
+        assertNotEquals(keyA, MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsMoved, 1200, "m1", 0))
+        assertNotEquals(keyA, MaskOverlayRenderKey.from(1L, inputPath, inputKind, editsA.copy(geometry = GeometrySettings(straightenDegrees = 2f)), 1200, "m1", 0))
     }
 
     @Test fun batchRecoveryRetainsCompleteGeometrySnapshot() {

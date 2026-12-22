@@ -76,7 +76,7 @@ internal sealed partial class RenderEngine
 
         if (targetWidth <= 0 || targetHeight <= 0) return false;
 
-        var surfaceHandle = DxgiSharedSurfaceHandle.TryCreate(
+        var surfaceHandle = surfacePool.Rent(
             targetWidth, targetHeight, Native.PixelFormatBgra8, caps.AdapterLuidLow, caps.AdapterLuidHigh);
         if (surfaceHandle == null) return false;
 
@@ -152,7 +152,8 @@ internal sealed partial class RenderEngine
             var displayResource = new DxgiDisplayResource(
                 surfaceHandle,
                 () => surfaceHandle.CreateReadbackBitmap()
-                    ?? throw new InvalidOperationException("Failed to read back DXGI shared surface."));
+                    ?? throw new InvalidOperationException("Failed to read back DXGI shared surface."),
+                surfacePool.Return);
             TrackDisplayResource(displayResource);
 
             rendered = RenderedImage.FromDisplaySurface(

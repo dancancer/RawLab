@@ -284,6 +284,7 @@ struct EditorCoordinatorTests {
         testLocalMasksAndSpotHealWorkspaces()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
+        testInteractiveSliderSchedulingUsesZeroDelay()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1334,5 +1335,32 @@ struct EditorCoordinatorTests {
         backend.isRasterSource = true
         check(!coordinator.showsCameraInputProfileControls, "Raster photo hides camera input profile controls")
         print("PASS: iOS EditorCoordinator camera input profile controls, visibility, locking, and lifecycle")
+    }
+
+    static func testInteractiveSliderSchedulingUsesZeroDelay() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-slider-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        coordinator.selectEditorTool(.adjustment(.exposure))
+        coordinator.setSliderEditing(true)
+        coordinator.workingSettings.exposure = 0.65
+        coordinator.previewEditorDraft()
+        check(backend.scheduledPreviewUpdates.last?.delay == 0 &&
+              backend.scheduledPreviewUpdates.last?.quality == .interactive,
+              "Draft slider drag schedules interactive preview with zero delay")
+
+        var direct = coordinator.settings
+        direct.exposure = 0.45
+        coordinator.queueEditorSettingsChange(direct)
+        check(backend.scheduledPreviewUpdates.last?.delay == 0 &&
+              backend.scheduledPreviewUpdates.last?.quality == .interactive,
+              "Direct slider drag schedules interactive preview with zero delay")
+
+        coordinator.setSliderEditing(false)
+        check(backend.previewUpdates.last?.quality == .final &&
+              backend.previewUpdates.last?.includeHistogram == true,
+              "Slider release triggers final preview with histogram")
     }
 }

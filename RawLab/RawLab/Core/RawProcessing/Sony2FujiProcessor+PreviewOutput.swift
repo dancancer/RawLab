@@ -327,8 +327,10 @@ extension Sony2FujiProcessor {
         lutURL: URL?,
         interactive: Bool,
         viewportPreview: Bool = true,
-        includeHistogram: Bool
+        includeHistogram: Bool,
+        cancelled: () -> Bool = { false }
     ) throws -> SurfacePreviewOutput? {
+        if cancelled() { throw CancellationError() }
         guard surfaceCapsSupported() else { return nil }
         let inputType = semanticInputType(for: buffer)
         let edgeVal = max(1, Int(previewLongEdge.rounded()))
@@ -346,6 +348,8 @@ extension Sony2FujiProcessor {
             return nil
         }
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
@@ -406,6 +410,9 @@ extension Sony2FujiProcessor {
                     return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, nil, nil)
                 }
             }
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                throw CancellationError()
+            }
             if status == SONY2FUJI_STATUS_UNSUPPORTED {
                 surfaceSizes.invalidate(dimKey: dimKey)
                 paramChannel.invalidate()
@@ -433,6 +440,7 @@ extension Sony2FujiProcessor {
                 lensInfo: lensInfo,
                 orientation: .up
             )
+            }
         }
     }
 

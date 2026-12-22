@@ -40,9 +40,13 @@ internal sealed partial class RenderEngine
             if (fileReplaced || photoSwitched || resized)
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
 
-            var referenceKey = (new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
-                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), effectiveRawDetail, effectiveInputProfile), gpuMode, settings.ProRAWDecodeVersion);
-            if (original?.Key != referenceKey || fingerprintChanged)
+            var referenceKey = (Reference: new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
+                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), effectiveRawDetail, effectiveInputProfile), GpuMode: gpuMode, ProRAWDecodeVersion: settings.ProRAWDecodeVersion);
+            var keepInteractiveOriginal = interactive && compare && !fingerprintChanged && original is { } existingOriginal &&
+                existingOriginal.Key.GpuMode == referenceKey.GpuMode &&
+                existingOriginal.Key.ProRAWDecodeVersion == referenceKey.ProRAWDecodeVersion &&
+                existingOriginal.Key.Reference with { Edge = cacheEdge } == referenceKey.Reference;
+            if (!keepInteractiveOriginal && (original?.Key != referenceKey || fingerprintChanged))
             {
                 var oldOriginal = original;
                 original = null;
@@ -281,8 +285,11 @@ internal sealed partial class RenderEngine
     private void SetMirrorCacheAndSync((PreviewKey Key, int Edge) cacheKey, PreviewFrame frame) =>
         DisplayCoordinator.Set(cacheKey, frame);
 
-    private void EvictGpuDisplayCaches(bool clearAll) =>
+    private void EvictGpuDisplayCaches(bool clearAll)
+    {
         DisplayCoordinator.EvictGpuCaches(clearAll);
+        if (clearAll) surfacePool.Clear();
+    }
 
     private void ReplaceInteractiveDisplayResource(DxgiDisplayResource? next) =>
         DisplayCoordinator.ReplaceInteractive(next);

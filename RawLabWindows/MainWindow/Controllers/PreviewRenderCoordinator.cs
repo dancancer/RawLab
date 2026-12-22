@@ -27,7 +27,8 @@ internal sealed record RenderWork(
     long SourceGeneration = 0,
     long LookGeneration = 0,
     WbProbeWork? WbProbe = null,
-    bool LookDegraded = false);
+    bool LookDegraded = false,
+    int? ReferenceEdge = null);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -251,7 +252,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             settings.Processing,
             settings.Geometry,
             settings.Lens,
-            RenderEdge(interacting),
+            previewLongEdge,
             settings.IsHDREditing,
             settings.X3fMode,
             NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
@@ -861,7 +862,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             previewSettings.Processing,
             previewSettings.Geometry,
             previewSettings.Lens,
-            RenderEdge(proxy),
+            previewLongEdge,
             previewSettings.IsHDREditing,
             previewSettings.X3fMode,
             NeutralReference.HDRCameraSettings(previewSettings.IsHDREditing ? previewSettings.HDR : null),
@@ -888,7 +889,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             settings.ActiveAIDenoise ? host.GetAiJob().Identity : null,
             SourceGeneration: sourceGeneration,
             LookGeneration: lookGeneration,
-            LookDegraded: degradeMissingSdrLook));
+            LookDegraded: degradeMissingSdrLook,
+            ReferenceEdge: previewLongEdge));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.SetStatus(() => host.IsInteracting() ? Loc.Text("正在生成交互预览…") : Loc.Text("正在显影…"), false);
@@ -929,7 +931,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                 var w = ticket.Value;
                 Func<bool> shouldCancel = () =>
                     host.IsClosing() ||
-                    ticket.Id != scheduler.Revision ||
+                    (!w.Interactive && ticket.Id != scheduler.Revision) ||
                     host.GetOpenRevision() != w.OpenRevision;
                 if (w.Probe is { } probe)
                 {
@@ -1091,13 +1093,14 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         result = rendered;
                         var workIsRaster = PhotoInput.IsRaster(work.File);
                         var workRawDetail = !workIsRaster && work.Settings.Processing.Version == 4 ? work.Settings.RawDetail : true;
+                        var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
                         acceptedAfter = new(
                             frameSource,
                             workIsRaster,
                             work.Settings.Processing,
                             work.Settings.Geometry,
                             work.Settings.Lens,
-                            work.Edge,
+                            workReferenceEdge,
                             work.Settings.IsHDREditing,
                             work.Settings.X3fMode,
                             NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
@@ -1129,7 +1132,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                                 work.Settings.Processing,
                                 work.Settings.Geometry,
                                 work.Settings.Lens,
-                                work.Edge,
+                                workReferenceEdge,
                                 work.Settings.IsHDREditing,
                                 work.Settings.X3fMode,
                                 NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),

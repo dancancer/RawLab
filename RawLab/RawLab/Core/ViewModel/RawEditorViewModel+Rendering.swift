@@ -152,7 +152,7 @@ extension RawEditorViewModel {
         previewFailed = false
 
         let renderID = UUID()
-        setLatestRenderID(renderID)
+        setLatestRenderID(renderID, quality: quality, sourceRevision: sourceRevision)
         cancelHistogramWorkItem()
 
         let finalHistogramDelay = histogramDelay ?? ((includeHistogram && quality == .final) ? self.histogramDelay : 0)
@@ -196,25 +196,23 @@ extension RawEditorViewModel {
                     }
                 }
             }
-            guard self.isLatestRenderID(renderID) else {
-                return
-            }
+            guard self.isLatestRenderID(renderID) else { return }
+            let isCancelled = { self.isRenderCancelled(renderID, quality: quality, sourceRevision: sourceRevision) }
 
             if settings.isHDREditing {
                 guard let sourceFile,let hdr=settings.hdr else { return }
                 sourceFile.withReadAccess { url in
                     do {
-                        let cancelled = { !self.isLatestRenderID(renderID) }
                         let edited=try self.processor.processHDR(url:url,settings:hdr.previewSettings(),previewLongEdge:maxDimension,
                             processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,
-                            interactive: quality == .interactive, cancelled:cancelled)
+                            interactive: quality == .interactive, cancelled:isCancelled)
                         let neutral = hdr.neutralGeometrySettings
                         let reference = try existingHDRReference ?? HDRPresentation(self.processor.processHDR(
                             url:url,settings:neutral,previewLongEdge:maxDimension,
-                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
+                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:isCancelled))
                         let presentation=try HDRPresentation(edited)
                         self.resultDelivery {
-                            guard self.sourceRevision==sourceRevision,self.isLatestRenderID(renderID) else { return }
+                            guard self.sourceRevision==sourceRevision,!isCancelled() else { return }
                             if edited.sourceInfo.isCameraRAW { self.rawHDRSource = edited.sourceInfo }
                             self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail
                             self.hdrPresentation=presentation; self.hdrReference=reference
@@ -252,7 +250,7 @@ extension RawEditorViewModel {
 
                 sourceFile.withReadAccess { sourceURL in
                     do {
-                        let comparison = comparisonChanged ? try self.renderComparisonFrame(
+                        let comparison = (comparisonChanged && quality != .interactive) ? try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: referenceSettings.rawDetail,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
@@ -265,12 +263,10 @@ extension RawEditorViewModel {
                             interactive: quality == .interactive,
                             viewportPreview: true,
                             includeHistogram: includeHistogram,
-                            cancelled: { !self.isLatestRenderID(renderID) }
+                            cancelled: isCancelled
                         ) {
                             self.resultDelivery {
-                                guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else {
-                                    return
-                                }
+                                guard self.sourceRevision == sourceRevision, !isCancelled() else { return }
                                 self.setPreviewSurfaceFrame(surfaceResult.surface)
                                 self.hdrPresentation = nil; self.hdrReference = nil
                                 self.updateHDRResourceNotice(nil)
@@ -303,7 +299,8 @@ extension RawEditorViewModel {
                             previewLongEdge: CGFloat(maxDimension),
                             lutURL: lutURL,
                             interactive: quality == .interactive,
-                            viewportPreview: true
+                            viewportPreview: true,
+                            cancelled: isCancelled
                         )
                         let previewImage = self.processor.makeUIImage(
                             from: result.buffer,
@@ -311,9 +308,7 @@ extension RawEditorViewModel {
                         )
 
                         self.resultDelivery {
-                            guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else {
-                                return
-                            }
+                            guard self.sourceRevision == sourceRevision, !isCancelled() else { return }
                             self.previewImage = previewImage
                             self.hdrPresentation = nil; self.hdrReference = nil
                             self.updateHDRResourceNotice(nil)
@@ -395,7 +390,7 @@ extension RawEditorViewModel {
             let outputBuffer: Sony2FujiProcessor.Buffer?
             let comparison: ComparisonFrameResult?
             do {
-                comparison = comparisonChanged ? try self.renderComparisonFrame(
+                comparison = (comparisonChanged && quality != .interactive) ? try self.renderComparisonFrame(
                     url: nil, buffer: inputBuffer, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
                             rawDetail: referenceSettings.rawDetail,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
@@ -407,7 +402,8 @@ extension RawEditorViewModel {
                     lutURL: lutURL,
                     interactive: quality == .interactive,
                     viewportPreview: true,
-                    includeHistogram: includeHistogram
+                    includeHistogram: includeHistogram,
+                    cancelled: isCancelled
                 ) {
                     surfaceResult = surf
                     outputBuffer = nil
@@ -419,14 +415,13 @@ extension RawEditorViewModel {
                         previewLongEdge: CGFloat(maxDimension),
                         lutURL: lutURL,
                         interactive: quality == .interactive,
-                        viewportPreview: true
+                        viewportPreview: true,
+                        cancelled: isCancelled
                     )
                 }
             } catch {
                 self.resultDelivery {
-                    guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else {
-                        return
-                    }
+                    guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else { return }
                     self.previewFailed = true
                     self.hdrResourceNotice = self.hdrResourceNotice.afterUndeliveredFrame
                     self.reportError(error, operation: .preview, stage: "renderRaster",
@@ -437,9 +432,7 @@ extension RawEditorViewModel {
 
             if let surfaceResult {
                 self.resultDelivery {
-                    guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else {
-                        return
-                    }
+                    guard self.sourceRevision == sourceRevision, !isCancelled() else { return }
                     self.setPreviewSurfaceFrame(surfaceResult.surface)
                     self.hdrPresentation = nil; self.hdrReference = nil; self.draftBuffer = inputBuffer
                     self.updateHDRResourceNotice(nil)
@@ -466,9 +459,7 @@ extension RawEditorViewModel {
             let previewImage = self.processor.makeUIImage(from: outputBuffer, orientation: .up)
 
             self.resultDelivery {
-                guard self.sourceRevision == sourceRevision, self.isLatestRenderID(renderID) else {
-                    return
-                }
+                guard self.sourceRevision == sourceRevision, !isCancelled() else { return }
                 self.previewImage = previewImage
                 self.hdrPresentation=nil; self.hdrReference=nil; self.draftBuffer=inputBuffer
                 self.updateHDRResourceNotice(nil)
@@ -692,6 +683,10 @@ extension RawEditorViewModel {
         histogramDelay: TimeInterval? = nil
     ) {
         guard !isBusy else { return }
+        if delay <= 0 {
+            updatePreview(settings: settings, includeHistogram: includeHistogram, quality: quality, histogramDelay: histogramDelay)
+            return
+        }
         currentPreviewSettings = settings
         if !masterRecipePreviewPanelVisible,
            masterRecipePreviewCache.key != nil,
@@ -761,17 +756,21 @@ extension RawEditorViewModel {
         viewportEngine.scheduleDetailRender(for: request)
     }
 
-    func setLatestRenderID(_ renderID: UUID) {
+    func setLatestRenderID(_ renderID: UUID, quality: PreviewQuality = .final, sourceRevision: UUID? = nil) {
         renderStateLock.lock()
-        latestRenderID = renderID
+        latestRenderID = renderID; latestRenderQuality = quality; latestRenderSourceRevision = sourceRevision
         renderStateLock.unlock()
     }
 
     func isLatestRenderID(_ renderID: UUID) -> Bool {
-        renderStateLock.lock()
-        let isLatest = latestRenderID == renderID
-        renderStateLock.unlock()
-        return isLatest
+        renderStateLock.lock(); defer { renderStateLock.unlock() }
+        return latestRenderID == renderID
+    }
+
+    func isRenderCancelled(_ renderID: UUID, quality: PreviewQuality, sourceRevision: UUID) -> Bool {
+        renderStateLock.lock(); defer { renderStateLock.unlock() }
+        if latestRenderID == renderID { return false }
+        return !(quality == .interactive && latestRenderQuality == .interactive && latestRenderSourceRevision == sourceRevision)
     }
 
     func cancelHistogramWorkItem() {

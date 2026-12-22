@@ -284,8 +284,10 @@ struct Sony2FujiProcessor {
         viewportPreview: Bool = false,
         exportLongEdge: Int? = nil,
         outputSharpening: OutputSharpening = .off,
-        exportColorSpace: ExportColorSpace = .sRGB
+        exportColorSpace: ExportColorSpace = .sRGB,
+        cancelled: () -> Bool = { false }
     ) throws -> Buffer {
+        if cancelled() { throw CancellationError() }
         if buffer.isProxy && (exportLongEdge != nil || (previewLongEdge.map({ $0 <= 0 }) ?? true)) {
             throw HDRNativeError(status:SONY2FUJI_STATUS_INVALID_ARGUMENT,
                 reason:UInt32(SONY2FUJI_HDR_REASON_PREVIEW_SOURCE),field:UInt32(SONY2FUJI_HDR_FIELD_SOURCE))
@@ -296,6 +298,8 @@ struct Sony2FujiProcessor {
         let inputType = semanticInputType(for: buffer)
         let isInteractivePreview = interactive && previewLongEdge != nil && exportLongEdge == nil
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+            if isCancelled() { throw CancellationError() }
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let isExport = (previewLongEdge == nil || exportLongEdge != nil)
@@ -338,6 +342,9 @@ struct Sony2FujiProcessor {
                 paramChannel: isInteractivePreview ? paramChannel : nil,
                 binarySnapshot: binarySnapshot
             )
+            if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                throw CancellationError()
+            }
             guard status == SONY2FUJI_STATUS_OK else {
                 throw processingFailure(status, session: session)
             }
@@ -365,6 +372,7 @@ struct Sony2FujiProcessor {
                 output.lensInfo = try readLens(session, url: metadata.sourceURL, metadata: metadata.overriding(settings.lensSettings))
             }
             return output
+            }
         }
     }
 }

@@ -281,16 +281,7 @@ public partial class MainWindow
             activeFrame = previewController.Result;
         }
 
-        BitmapSource? sourceBitmap;
-        try
-        {
-            sourceBitmap = activeFrame?.Image;
-        }
-        catch
-        {
-            sourceBitmap = null;
-        }
-        if (sourceBitmap == null)
+        if (activeFrame == null)
         {
             scopesCoordinator.CancelAll(purgeCaches: false);
             scopesSnapshot = null;
@@ -344,8 +335,20 @@ public partial class MainWindow
         };
 
         var expectedRevision = documentController.OpenRevision;
+        var frame = activeFrame;
         scopesCoordinator.Schedule(
-            sourceBitmap,
+            frame,
+            () =>
+            {
+                try
+                {
+                    return frame.Image;
+                }
+                catch
+                {
+                    return null;
+                }
+            },
             options,
             result =>
             {

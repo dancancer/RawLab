@@ -1336,12 +1336,12 @@ internal class EditorRenderer(
             original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
-            val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens, edge, work.interactive,
+            val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens,
                 work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, work.edits.rawDetail, effectiveInputProfile)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
                 val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = work.edits.rawDetail, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode)
-                val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation, preferHw)
+                val frame = native.preview(work.photo.file, null, comparison, 1600, false, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
             transformedNeutral!!.second

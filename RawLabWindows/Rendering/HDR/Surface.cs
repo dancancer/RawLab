@@ -191,6 +191,98 @@ internal sealed class DxgiSharedSurfaceHandle : IDisposable
     }
 }
 
+internal sealed class DxgiSharedSurfacePool : IDisposable
+{
+    internal const int MaxPooledSurfaces = 2;
+
+    private readonly record struct SurfaceKey(int Width, int Height, uint PixelFormat, uint LuidLow, int LuidHigh);
+    private readonly record struct Entry(SurfaceKey Key, DxgiSharedSurfaceHandle Surface);
+
+    private readonly object gate = new();
+    private readonly List<Entry> entries = new(MaxPooledSurfaces);
+    private bool disposed;
+
+    internal int Count
+    {
+        get
+        {
+            lock (gate) return entries.Count;
+        }
+    }
+
+    public DxgiSharedSurfaceHandle? Rent(int width, int height, uint pixelFormat, uint targetLuidLow, int targetLuidHigh)
+    {
+        lock (gate)
+        {
+            if (disposed) return null;
+            for (var i = entries.Count - 1; i >= 0; i--)
+            {
+                var key = entries[i].Key;
+                if (key.Width == width && key.Height == height && key.PixelFormat == pixelFormat &&
+                    ((targetLuidLow == 0 && targetLuidHigh == 0) || (key.LuidLow == targetLuidLow && key.LuidHigh == targetLuidHigh)))
+                {
+                    var surface = entries[i].Surface;
+                    entries.RemoveAt(i);
+                    if (!surface.IsDisposed) return surface;
+                }
+            }
+        }
+        return DxgiSharedSurfaceHandle.TryCreate(width, height, pixelFormat, targetLuidLow, targetLuidHigh);
+    }
+
+    public void Return(DxgiSharedSurfaceHandle? surface)
+    {
+        if (surface == null || surface.IsDisposed) return;
+        DxgiSharedSurfaceHandle? evicted = null;
+        var shouldDispose = false;
+        lock (gate)
+        {
+            if (disposed)
+            {
+                shouldDispose = true;
+            }
+            else
+            {
+                if (entries.Count >= MaxPooledSurfaces)
+                {
+                    evicted = entries[0].Surface;
+                    entries.RemoveAt(0);
+                }
+                entries.Add(new Entry(
+                    new SurfaceKey(surface.Width, surface.Height, surface.PixelFormat, surface.LuidLow, surface.LuidHigh),
+                    surface));
+            }
+        }
+        evicted?.Dispose();
+        if (shouldDispose) surface.Dispose();
+    }
+
+    public void Clear()
+    {
+        List<Entry> toDispose;
+        lock (gate)
+        {
+            if (entries.Count == 0) return;
+            toDispose = new List<Entry>(entries);
+            entries.Clear();
+        }
+        foreach (var entry in toDispose) entry.Surface.Dispose();
+    }
+
+    public void Dispose()
+    {
+        List<Entry> toDispose;
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            toDispose = new List<Entry>(entries);
+            entries.Clear();
+        }
+        foreach (var entry in toDispose) entry.Surface.Dispose();
+    }
+}
+
 internal sealed class DxgiDisplayResource : IDisposable
 {
     private static readonly ConditionalWeakTable<ImageSource, DxgiDisplayResource> Registry = new();
@@ -199,6 +291,7 @@ internal sealed class DxgiDisplayResource : IDisposable
     private readonly Func<IntPtr>? openD3D9Surface;
     private readonly Func<bool>? canUseD3DImage;
     private readonly Lazy<BitmapSource> fallbackImage;
+    private readonly Action<IDisposable>? recycleSurface;
     private readonly object gate = new();
 
     private D3DImage? d3dImage;
@@ -210,8 +303,16 @@ internal sealed class DxgiDisplayResource : IDisposable
 
     public DxgiDisplayResource(
         DxgiSharedSurfaceHandle surface,
-        Func<BitmapSource> fallbackFactory)
-        : this(surface, surface.Width, surface.Height, surface.TryOpenD3D9Surface, null, fallbackFactory)
+        Func<BitmapSource> fallbackFactory,
+        Action<DxgiSharedSurfaceHandle>? recycleSurface = null)
+        : this(
+            surface,
+            surface.Width,
+            surface.Height,
+            surface.TryOpenD3D9Surface,
+            null,
+            fallbackFactory,
+            recycleSurface == null ? null : s => recycleSurface((DxgiSharedSurfaceHandle)s))
     {
     }
 
@@ -221,13 +322,15 @@ internal sealed class DxgiDisplayResource : IDisposable
         int pixelHeight,
         Func<IntPtr>? openD3D9Surface,
         Func<bool>? canUseD3DImage,
-        Func<BitmapSource> fallbackFactory)
+        Func<BitmapSource> fallbackFactory,
+        Action<IDisposable>? recycleSurface = null)
     {
         this.surface = surface;
         PixelWidth = pixelWidth;
         PixelHeight = pixelHeight;
         this.openD3D9Surface = openD3D9Surface;
         this.canUseD3DImage = canUseD3DImage;
+        this.recycleSurface = recycleSurface;
         fallbackImage = new Lazy<BitmapSource>(fallbackFactory, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -274,7 +377,7 @@ internal sealed class DxgiDisplayResource : IDisposable
             if (!engineActive && displayRefCount == 0 && disposedFlag == 0)
                 shouldDispose = true;
         }
-        if (shouldDispose) DisposeCore();
+        if (shouldDispose) DisposeCore(allowRecycle: true);
     }
 
     public void ReleaseEngine()
@@ -286,10 +389,10 @@ internal sealed class DxgiDisplayResource : IDisposable
             if (displayRefCount == 0 && disposedFlag == 0)
                 shouldDispose = true;
         }
-        if (shouldDispose) DisposeCore();
+        if (shouldDispose) DisposeCore(allowRecycle: true);
     }
 
-    public void ForceDispose() => DisposeCore();
+    public void ForceDispose() => DisposeCore(allowRecycle: false);
 
     public void Dispose() => ReleaseEngine();
 
@@ -414,7 +517,7 @@ internal sealed class DxgiDisplayResource : IDisposable
         DisplayFallbackRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private void DisposeCore()
+    private void DisposeCore(bool allowRecycle)
     {
         if (Interlocked.Exchange(ref disposedFlag, 1) != 0) return;
 
@@ -434,11 +537,35 @@ internal sealed class DxgiDisplayResource : IDisposable
             }
             else if (!existing.Dispatcher.HasShutdownStarted && !existing.Dispatcher.HasShutdownFinished)
             {
+                if (allowRecycle && recycleSurface != null && surface != null)
+                {
+                    existing.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        ClearD3DImageBackBuffer(existing);
+                        ReleaseOrRecycleSurface(allowRecycle: true);
+                    }));
+                    return;
+                }
                 existing.Dispatcher.BeginInvoke(new Action(() => ClearD3DImageBackBuffer(existing)));
+            }
+            else
+            {
+                allowRecycle = false;
             }
         }
 
-        surface?.Dispose();
+        ReleaseOrRecycleSurface(allowRecycle);
+    }
+
+    private void ReleaseOrRecycleSurface(bool allowRecycle)
+    {
+        if (surface == null) return;
+        if (allowRecycle && recycleSurface != null)
+        {
+            recycleSurface(surface);
+            return;
+        }
+        surface.Dispose();
     }
 
     private static void ClearD3DImageBackBuffer(D3DImage image)

@@ -674,6 +674,8 @@ final class RawEditorViewModel {
         set { viewportEngine.fullRasterROIBuffer = newValue }
     }
     var latestRenderID = UUID()
+    @ObservationIgnored var latestRenderQuality: PreviewQuality = .final
+    @ObservationIgnored var latestRenderSourceRevision: UUID?
     var activeImportRevision: UUID?
     let resultDelivery: (@escaping () -> Void) -> Void
     let exportQueue: DispatchQueue

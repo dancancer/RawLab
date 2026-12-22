@@ -175,6 +175,48 @@ public sealed class DxgiDisplayTests
     }
 
     [Fact]
+    public void DxgiDisplayResource_NormalRelease_RecyclesSurfaceWhileForceDisposeDisposes()
+    {
+        var normalProbe = new DisposableProbe();
+        IDisposable? recycled = null;
+        var normalResource = new DxgiDisplayResource(
+            normalProbe,
+            pixelWidth: 8,
+            pixelHeight: 6,
+            openD3D9Surface: () => IntPtr.Zero,
+            canUseD3DImage: () => false,
+            fallbackFactory: () => CreateSolidBitmap(8, 6),
+            recycleSurface: s => recycled = s);
+
+        normalResource.RetainDisplay();
+        normalResource.ReleaseEngine();
+        Assert.Null(recycled);
+        Assert.False(normalProbe.IsDisposed);
+
+        normalResource.ReleaseDisplay();
+        Assert.True(normalResource.IsDisposed);
+        Assert.Same(normalProbe, recycled);
+        Assert.False(normalProbe.IsDisposed);
+
+        var forcedProbe = new DisposableProbe();
+        IDisposable? forcedRecycled = null;
+        var forcedResource = new DxgiDisplayResource(
+            forcedProbe,
+            pixelWidth: 8,
+            pixelHeight: 6,
+            openD3D9Surface: () => IntPtr.Zero,
+            canUseD3DImage: () => false,
+            fallbackFactory: () => CreateSolidBitmap(8, 6),
+            recycleSurface: s => forcedRecycled = s);
+
+        forcedResource.RetainDisplay();
+        forcedResource.ForceDispose();
+        Assert.True(forcedResource.IsDisposed);
+        Assert.Null(forcedRecycled);
+        Assert.True(forcedProbe.IsDisposed);
+    }
+
+    [Fact]
     public void PreviewDisplayCoordinator_DisposesResourcesOnLruEvictionPhotoSwitchResizeAndDispose()
     {
         static PreviewFrame MakeFrame(DisposableProbe probe, int width, int height)

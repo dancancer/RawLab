@@ -34,6 +34,7 @@ internal sealed partial class RenderEngine : IDisposable
     private ((NeutralReferenceKey Reference, int GpuMode, int? ProRAWDecodeVersion) Key, RenderedImage Frame)? original;
     private readonly PreviewRevisionCache<(PreviewKey Key, int Edge), PreviewFrame> previewCache =
         new(MaxCachedPreviewBytes, FrameBytes, maximumEntries: MaxCachedPreviewEntries);
+    private readonly DxgiSharedSurfacePool surfacePool = new();
     private PreviewDisplayCoordinator<(PreviewKey Key, int Edge)>? displayCoordinatorField;
     private PreviewDisplayCoordinator<(PreviewKey Key, int Edge)> DisplayCoordinator =>
         displayCoordinatorField ??= new(previewCache, MaxCachedPreviewEntries, MaxCachedPreviewBytes, () => original?.Frame.DisplayResource as DxgiDisplayResource);
@@ -134,6 +135,7 @@ internal sealed partial class RenderEngine : IDisposable
     {
         ClearCancellation();
         ForceDisposeAllDisplayResources();
+        surfacePool.Dispose();
         previewCache.Clear();
         original = null;
         lastGeometryRenderSize = null;

@@ -80,11 +80,67 @@ internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntA
     NativeHDRBridge.geometrySize(nativeWidth, nativeHeight, geometry.uncropped())
 
 internal data class ComparisonPreviewKey(val inputPath: String, val geometry: GeometrySettings,
-    val lens: LensSettings, val edge: Int, val interactive: Boolean,
+    val lens: LensSettings,
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
     val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
+
+internal data class MaskOverlayRenderKey(
+    val sourceRevision: Long,
+    val inputPath: String,
+    val inputKind: PhotoInputKind,
+    val edge: Int,
+    val layerId: String?,
+    val layerIndex: Int,
+    val activeLayerShape: com.rawlab.android.settings.LocalMaskLayer?,
+    val geometry: GeometrySettings,
+    val lens: LensSettings,
+    val processing: ProcessingIdentity,
+    val rawDetail: Boolean,
+    val x3fMode: X3fMode,
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings?,
+    val customWb: Boolean,
+    val temperature: Float,
+    val tint: Float,
+    val exposure: Float,
+    val exposureMode: Int,
+) {
+    companion object {
+        fun from(
+            sourceRevision: Long,
+            inputPath: String,
+            inputKind: PhotoInputKind,
+            edits: EditSettings,
+            edge: Int,
+            layerId: String?,
+            layerIndex: Int,
+        ): MaskOverlayRenderKey {
+            val active = edits.localMasks.layers.getOrNull(layerIndex)
+                ?.copy(adjustments = com.rawlab.android.settings.LocalMaskAdjustments())
+            return MaskOverlayRenderKey(
+                sourceRevision = sourceRevision,
+                inputPath = inputPath,
+                inputKind = inputKind,
+                edge = edge,
+                layerId = layerId,
+                layerIndex = layerIndex,
+                activeLayerShape = active,
+                geometry = edits.geometry,
+                lens = edits.lens,
+                processing = edits.processing,
+                rawDetail = edits.rawDetail,
+                x3fMode = edits.x3fMode,
+                inputProfile = edits.inputProfile,
+                customWb = edits.customWb,
+                temperature = edits.temperature,
+                tint = edits.tint,
+                exposure = edits.exposure,
+                exposureMode = edits.exposureMode,
+            )
+        }
+    }
+}
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
     val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
