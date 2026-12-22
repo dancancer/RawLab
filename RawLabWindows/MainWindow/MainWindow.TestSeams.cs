@@ -17,7 +17,15 @@ public partial class MainWindow
     internal DesktopUpdateController DesktopUpdates => workspaceController.DesktopUpdates;
     internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => workspaceController.AiPreferenceStore; set => workspaceController.AiPreferenceStore = value; }
     internal InspectorPreferenceStore InspectorPreferenceStoreInstance { get => workspaceController.InspectorPreferenceStore; set => workspaceController.InspectorPreferenceStore = value; }
-    internal CaptureSharpeningDefaults CaptureSharpeningDefaultsForTests { get => documentController.CaptureSharpeningDefaults; set => documentController.CaptureSharpeningDefaults = value; }
+    internal CaptureSharpeningDefaults CaptureSharpeningDefaultsForTests
+    {
+        get => documentController.CaptureSharpeningDefaults;
+        set
+        {
+            documentController.CaptureSharpeningDefaults = value;
+            previewController.InvalidateWarmSessionsAndPrefetch();
+        }
+    }
     internal CaptureSharpeningPreferenceStore CaptureSharpeningPreferenceStoreInstance { get => documentController.CaptureSharpeningPreferenceStore; set => documentController.CaptureSharpeningPreferenceStore = value; }
     internal InspectorExpansionMode InspectorExpansionMode => inspectorController.ExpansionMode;
     internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests =>

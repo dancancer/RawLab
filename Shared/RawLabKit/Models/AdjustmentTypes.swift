@@ -1,10 +1,77 @@
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public enum PhotoInputClassification {
+    private final class DetectionCache: @unchecked Sendable {
+        struct Key: Hashable {
+            let path: String
+            let dev: Int64
+            let ino: UInt64
+            let size: Int64
+            let mtimeSec: Int64
+            let mtimeNsec: Int64
+            let hintName: String?
+            let hintMime: String?
+            let backendID: ObjectIdentifier
+        }
+
+        private let lock = NSLock()
+        private var entries: [Key: CoreFileDetection?] = [:]
+
+        func lookup(_ key: Key) -> CoreFileDetection?? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries[key]
+        }
+
+        func store(_ value: CoreFileDetection?, for key: Key) {
+            lock.lock()
+            if entries.count >= 256 { entries.removeAll(keepingCapacity: true) }
+            entries[key] = value
+            lock.unlock()
+        }
+    }
+
+    private static let detectionCache = DetectionCache()
+
     public static func detect(_ url: URL?, hintName: String? = nil, hintMime: String? = nil) -> CoreFileDetection? {
-        guard let url, url.isFileURL else { return nil }
-        return RawLabCoreBackends.fileDetect?.detectFile(at: url, hintName: hintName, hintMime: hintMime)
+        guard let url, url.isFileURL, let backend = RawLabCoreBackends.fileDetect else { return nil }
+        #if canImport(Darwin) || canImport(Glibc)
+        let path = url.standardizedFileURL.path
+        var st = stat()
+        if stat(path, &st) == 0 {
+            #if canImport(Darwin)
+            let mtimeSec = Int64(st.st_mtimespec.tv_sec)
+            let mtimeNsec = Int64(st.st_mtimespec.tv_nsec)
+            #else
+            let mtimeSec = Int64(st.st_mtim.tv_sec)
+            let mtimeNsec = Int64(st.st_mtim.tv_nsec)
+            #endif
+            let key = DetectionCache.Key(
+                path: path,
+                dev: Int64(st.st_dev),
+                ino: UInt64(st.st_ino),
+                size: Int64(st.st_size),
+                mtimeSec: mtimeSec,
+                mtimeNsec: mtimeNsec,
+                hintName: hintName,
+                hintMime: hintMime,
+                backendID: ObjectIdentifier(backend as AnyObject)
+            )
+            if let cached = detectionCache.lookup(key) {
+                return cached
+            }
+            let detected = backend.detectFile(at: url, hintName: hintName, hintMime: hintMime)
+            detectionCache.store(detected, for: key)
+            return detected
+        }
+        #endif
+        return backend.detectFile(at: url, hintName: hintName, hintMime: hintMime)
     }
 
     public static func isRasterInput(_ url: URL?) -> Bool {

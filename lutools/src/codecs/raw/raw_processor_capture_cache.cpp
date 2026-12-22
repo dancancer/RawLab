@@ -1,4 +1,5 @@
 #include "codecs/raw/raw_processor_internal.h"
+#include "base/cpu_executor.h"
 #include "base/parallel_pixels.h"
 #include "platform/sdr_memory_admission.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -25,9 +26,40 @@ float canonicalFloat(float v) noexcept {
 
 } // namespace
 
+namespace detail {
+bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
+    const auto& sizes = data.sizes;
+    const uint16_t* raw = data.rawdata.raw_image;
+    const SensorSaturation saturated(data);
+    if (!raw || !saturated.valid() || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
+        sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
+        uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
+        uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
+        return false;
+    const size_t pitch = sizes.raw_pitch / sizeof(uint16_t);
+    mask.reset(width, height);
+    auto* target = &mask;
+    CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
+        for (size_t y = first; y < last; ++y) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                const long row = long(y) + dy;
+                if (row < 0 || row >= height) continue;
+                const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
+                for (int x = 0; x < width; ++x) {
+                    if (!saturated(samples[x], int(row), x)) continue;
+                    for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
+                }
+            }
+        }
+    });
+    return true;
+}
+} // namespace detail
+
 bool PostDemosaicCaptureKey::operator==(const PostDemosaicCaptureKey& other) const noexcept {
     if (bayerDemosaic != other.bayerDemosaic ||
         halfSize != other.halfSize ||
+        fastAhdDemosaic != other.fastAhdDemosaic ||
         rawNoiseReduction != other.rawNoiseReduction ||
         wbMode != other.wbMode ||
         x3fMode != other.x3fMode ||
@@ -99,11 +131,13 @@ PostDemosaicCaptureKey RAWProcessor::Impl::makePostDemosaicCaptureKey(
     const RAWProcessOptions& options,
     DcrawWhiteBalanceMode wbMode,
     const std::array<float, 4>& multipliers,
-    bool effectiveHalfSize
+    bool effectiveHalfSize,
+    bool fastAhdDemosaic
 ) const {
     PostDemosaicCaptureKey key;
     key.bayerDemosaic = options.bayerDemosaic;
     key.halfSize = effectiveHalfSize;
+    key.fastAhdDemosaic = fastAhdDemosaic;
     key.rawNoiseReduction = options.rawNoiseReduction;
     key.wbMode = static_cast<int>(wbMode);
     if (wbMode == DcrawWhiteBalanceMode::Custom) {
@@ -278,6 +312,7 @@ ErrorCode RAWProcessor::Impl::processFromCaptureCache(
     bool sharpenSource,
     ImageData& output
 ) {
+    checkProcessingCancellation();
     std::unique_ptr<uint16_t[][4]> working;
     const ErrorCode unpackStatus = unpackCaptureCacheToWorking(working);
     if (unpackStatus != ErrorCode::Success) return unpackStatus;
@@ -289,6 +324,7 @@ ErrorCode RAWProcessor::Impl::processFromCaptureCache(
     const float scale = 1.0f / (65535.0f * captureCache_.green);
     const bool sharpen = sharpenSource && channels == 3 && !captureCache_.clipMask.bits.empty();
     lastCaptureSharpening_.eligible = sharpen;
+    checkProcessingCancellation();
     LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
         options.lensCorrection, width, height, channels);
     lensReport_ = correction.report();
@@ -297,10 +333,12 @@ ErrorCode RAWProcessor::Impl::processFromCaptureCache(
         scale, correction, nullptr, options, &previewExposureEV_);
     const float gain = std::exp2(baselineExposureEV_ + options.exposure) * options.brightness;
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
+    checkProcessingCancellation();
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
         sharpen, options, working.get(), width, height, channels, captureCache_.cameraMatrix,
         scale, captureCache_.clipMask, &captureCache_);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
+    checkProcessingCancellation();
     return renderProcessedOutput(
         options, working.get(), width, height, channels, flip, captureCache_.cameraMatrix,
         scale, gain, correction, nullptr, captureCache_.resolvedInput, output);

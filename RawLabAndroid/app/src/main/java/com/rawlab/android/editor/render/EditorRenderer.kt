@@ -554,55 +554,25 @@ internal class EditorRenderer(
         ): NativeProcessor.WbProbeSample = native.sampleWhiteBalance(input, lut, settings, edge, inputKind, x, y,
             cancellationGeneration = cancellationGeneration, probeEdge = probeEdge)
         override fun export(
-            input: File,
-            lut: File?,
-            settings: EditSettings,
-            output: File,
-            format: ExportFormat,
-            longEdge: Int?,
-            inputKind: PhotoInputKind,
-            cancellationGeneration: Long,
+            input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat,
+            longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration, OutputSharpening.OFF)
         override fun export(
-            input: File,
-            lut: File?,
-            settings: EditSettings,
-            output: File,
-            format: ExportFormat,
-            longEdge: Int?,
-            inputKind: PhotoInputKind,
-            cancellationGeneration: Long,
-            outputSharpening: OutputSharpening,
+            input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat,
+            longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long, outputSharpening: OutputSharpening,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
             outputSharpening, TiffCompression.DEFLATE, ExportColorSpace.SRGB)
         override fun export(
-            input: File,
-            lut: File?,
-            settings: EditSettings,
-            output: File,
-            format: ExportFormat,
-            longEdge: Int?,
-            inputKind: PhotoInputKind,
-            cancellationGeneration: Long,
-            outputSharpening: OutputSharpening,
-            tiffCompression: TiffCompression,
-            exportColorSpace: ExportColorSpace,
+            input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat,
+            longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long, outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression, exportColorSpace: ExportColorSpace,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
             outputSharpening, tiffCompression, exportColorSpace, includeLocation = false, includeSerialNumbers = false)
         override fun export(
-            input: File,
-            lut: File?,
-            settings: EditSettings,
-            output: File,
-            format: ExportFormat,
-            longEdge: Int?,
-            inputKind: PhotoInputKind,
-            cancellationGeneration: Long,
-            outputSharpening: OutputSharpening,
-            tiffCompression: TiffCompression,
-            exportColorSpace: ExportColorSpace,
-            includeLocation: Boolean,
-            includeSerialNumbers: Boolean,
+            input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat,
+            longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long, outputSharpening: OutputSharpening,
+            tiffCompression: TiffCompression, exportColorSpace: ExportColorSpace,
+            includeLocation: Boolean, includeSerialNumbers: Boolean,
         ): Int = export(
             input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
             outputSharpening, tiffCompression, exportColorSpace,
@@ -1010,6 +980,7 @@ internal class EditorRenderer(
     private var original: Pair<NeutralSourceKey, ReferenceFrame>? = null
     private var originalAspect = 1f
     private var transformedNeutral: Pair<ComparisonPreviewKey, ReferenceFrame>? = null
+    private var lastLensInfo: Pair<PhotoIdentity, com.rawlab.android.engine.LensInfo>? = null
     private data class FileStamp(val path: String, val device: Long, val inode: Long, val size: Long, val modified: Long) {
         companion object {
             fun read(file: File): FileStamp? = runCatching {
@@ -1068,9 +1039,19 @@ internal class EditorRenderer(
     }
     fun releaseDecodedRaster() = synchronized(storage) {
         previews.clear(); previewScope = null
-        original = null; transformedNeutral = null
+        original = null; transformedNeutral = null; lastLensInfo = null
         processor?.clearHDRSessionCache()
         processor?.releaseRasterCache(); releaseHDRSource()
+    }
+
+    private fun resolveLens(
+        photo: ImportedPhoto,
+        interactive: Boolean,
+        lens: com.rawlab.android.engine.LensInfo?,
+    ): com.rawlab.android.engine.LensInfo? = when {
+        lens != null -> { lastLensInfo = photo.identity to lens; lens }
+        interactive && lastLensInfo?.first == photo.identity -> lastLensInfo?.second
+        else -> { if (!interactive && lastLensInfo?.first == photo.identity) lastLensInfo = null; null }
     }
 
     private fun engine(): RenderEngine = processor ?: engineFactory().also {
@@ -1161,9 +1142,11 @@ internal class EditorRenderer(
                         android.util.Log.i("RawLabImport", "missingLookValidationBackend=${validation.backend}")
                 }
                 val baselineCs = resolveOpenBaselineCaptureSharpening(photo, record?.settings, defaultCs)
-                perform(Work.Preview(photo, restored, false, work.gpuMode,
+                val progressive = RawOpenPolicy.shouldUseProgressiveRawOpen(photo, restored)
+                perform(Work.Preview(photo, restored, progressive, work.gpuMode,
                     importing = true, restored = record?.settings != null, importedRecord = record,
                     persistOnImport = work.x3fModeOverride != null, ownsImportedInput = owned,
+                    includeNeutral = !progressive, refineOnAccept = progressive,
                     defaultCaptureSharpening = defaultCs, baselineCaptureSharpening = baselineCs), generation)
             }
             catch (error: Throwable) {
@@ -1328,35 +1311,44 @@ internal class EditorRenderer(
             val film = native.preview(work.photo.file, effectiveLut, renderEdits, edge, work.interactive, work.photo.inputKind, generation, preferHw)
             val resultBitmap = film.bitmap()
             val dimensions = comparisonDimensions(film.geometryWidth, film.geometryHeight)
-            return PreviewPair(resultBitmap, resultBitmap, film.temperature, film.tint, film.lens,
+            return PreviewPair(resultBitmap, resultBitmap, film.temperature, film.tint, resolveLens(work.photo, work.interactive, film.lens),
                 dimensions.first, dimensions.second, film.geometryWidth.toFloat() / film.geometryHeight,
                 null, film.histogram,
                 renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight,
-                supportsRawDetail = film.supportsRawDetail, captureSharpeningReport = film.captureSharpeningReport)
+                supportsRawDetail = film.supportsRawDetail,
+                captureSharpeningReport = if (work.refineOnAccept) null else film.captureSharpeningReport)
         }
         val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening)
         val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
-            originalAspect = source.geometryWidth.toFloat() / source.geometryHeight
-            original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
+            val neutralSource = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
+            originalAspect = neutralSource.geometryWidth.toFloat() / neutralSource.geometryHeight
+            val neutralBitmap = neutralSource.bitmap()
+            original = sourceKey to ReferenceFrame(neutralBitmap, neutralSource.histogram)
+            if (!work.interactive && edge == 1600 && RawOpenPolicy.matchesNeutralIdentitySdr(work.photo.inputKind, renderEdits, effectiveLut, effectiveInputProfile, neutralCs, work.photo.isX3f)) {
+                val dimensions = comparisonDimensions(neutralSource.geometryWidth, neutralSource.geometryHeight)
+                return PreviewPair(neutralBitmap, neutralBitmap, neutralSource.temperature, neutralSource.tint, resolveLens(work.photo, false, neutralSource.lens),
+                    dimensions.first, dimensions.second, originalAspect, neutralSource.histogram, neutralSource.histogram,
+                    renderedGeometry = work.edits.geometry, nativeWidth = neutralSource.geometryWidth, nativeHeight = neutralSource.geometryHeight,
+                    supportsRawDetail = neutralSource.supportsRawDetail, captureSharpeningReport = neutralSource.captureSharpeningReport)
+            }
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
-            val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens, edge, work.interactive,
+            val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens,
                 work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
                 val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs)
-                val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation, preferHw)
+                val frame = native.preview(work.photo.file, null, comparison, 1600, false, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
             transformedNeutral!!.second
         }
         val film = native.preview(work.photo.file, effectiveLut, renderEdits, edge, work.interactive, work.photo.inputKind, generation, preferHw)
         val dimensions = comparisonDimensions(film.geometryWidth, film.geometryHeight)
-        return PreviewPair(neutral.bitmap, film.bitmap(), film.temperature, film.tint, film.lens,
+        return PreviewPair(neutral.bitmap, film.bitmap(), film.temperature, film.tint, resolveLens(work.photo, work.interactive, film.lens),
             dimensions.first, dimensions.second, originalAspect, neutral.histogram, film.histogram,
             renderedGeometry = work.edits.geometry, nativeWidth = film.geometryWidth, nativeHeight = film.geometryHeight,
             supportsRawDetail = film.supportsRawDetail, captureSharpeningReport = film.captureSharpeningReport)

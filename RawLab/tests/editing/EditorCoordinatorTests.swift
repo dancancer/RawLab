@@ -304,7 +304,9 @@ struct EditorCoordinatorTests {
         testLocalMasksAndSpotHealWorkspaces()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
+        testInteractiveSliderSchedulingUsesZeroDelay()
         testCaptureSharpeningV2ControlsAndLifecycle()
+        testNeutralComparisonSettingsMatchesAutoCaptureSharpeningBaseline()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1357,6 +1359,33 @@ struct EditorCoordinatorTests {
         print("PASS: iOS EditorCoordinator camera input profile controls, visibility, locking, and lifecycle")
     }
 
+    static func testInteractiveSliderSchedulingUsesZeroDelay() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-slider-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        coordinator.selectEditorTool(.adjustment(.exposure))
+        coordinator.setSliderEditing(true)
+        coordinator.workingSettings.exposure = 0.65
+        coordinator.previewEditorDraft()
+        check(backend.scheduledPreviewUpdates.last?.delay == 0 &&
+              backend.scheduledPreviewUpdates.last?.quality == .interactive,
+              "Draft slider drag schedules interactive preview with zero delay")
+
+        var direct = coordinator.settings
+        direct.exposure = 0.45
+        coordinator.queueEditorSettingsChange(direct)
+        check(backend.scheduledPreviewUpdates.last?.delay == 0 &&
+              backend.scheduledPreviewUpdates.last?.quality == .interactive,
+              "Direct slider drag schedules interactive preview with zero delay")
+
+        coordinator.setSliderEditing(false)
+        check(backend.previewUpdates.last?.quality == .final &&
+              backend.previewUpdates.last?.includeHistogram == true,
+              "Slider release triggers final preview with histogram")
+    }
+
     static func testCaptureSharpeningV2ControlsAndLifecycle() {
         let backend = MockCoordinatorBackend()
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-cs-v2-\(UUID().uuidString)")
@@ -1475,5 +1504,26 @@ struct EditorCoordinatorTests {
         check(!backend.captureSharpeningMaskPreviewActive && coordinator.canvasState.canvasZoomScale == 0,
               "Photo switch clears Capture Sharpening mask preview and cached canvas zoom")
         print("PASS: iOS EditorCoordinator Capture Sharpening v2 controls, zoom, jump, HDR, and lifecycle")
+    }
+
+    static func testNeutralComparisonSettingsMatchesAutoCaptureSharpeningBaseline() {
+        let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        var freshAuto = RawSettings.default
+        freshAuto.captureSharpening = autoDefault
+        let autoNeutral = RawEditorViewModel.neutralComparisonSettings(for: freshAuto, baseline: autoDefault)
+        check(autoNeutral == freshAuto && autoNeutral.captureSharpening == autoDefault,
+              "iOS neutralComparisonSettings with Auto baseline matches newly opened RAW so Stage-2 neutral dedup fires")
+
+        var editedCS = freshAuto
+        editedCS.captureSharpening.radiusMode = .manual
+        editedCS.captureSharpening.radius = 1.25
+        let editedNeutral = RawEditorViewModel.neutralComparisonSettings(for: editedCS, baseline: autoDefault)
+        check(editedNeutral != editedCS && editedNeutral.captureSharpening == autoDefault,
+              "iOS neutralComparisonSettings keeps Auto baseline when Capture Sharpening is manually edited")
+
+        let legacyFallback = RawEditorViewModel.neutralComparisonSettings(for: freshAuto)
+        check(legacyFallback.captureSharpening == .v4LegacyDefault && legacyFallback != freshAuto,
+              "iOS neutralComparisonSettings defaults baseline to v4LegacyDefault rather than copying Auto")
+        print("PASS: iOS neutralComparisonSettings aligns with Auto Capture Sharpening baseline")
     }
 }

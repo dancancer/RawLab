@@ -443,7 +443,7 @@ class NativeProcessor(
             val nativeSize = NativeHDRBridge.geometrySize(info, settings.geometry)
             resolvedFrame.geometryWidth = nativeSize[0]; resolvedFrame.geometryHeight = nativeSize[1]
         }
-        resolvedFrame.lens = if (inputKind == PhotoInputKind.RAW || rasterHDRSource == null) readLens(input) else null
+        resolvedFrame.lens = if (!interactive && (inputKind == PhotoInputKind.RAW || rasterHDRSource == null)) readLens(input) else null
         resolvedFrame.supportsRawDetail = inputKind == PhotoInputKind.RAW && nativeRawSupportsDetail(handle)
         resolvedFrame.captureSharpeningReport = if (inputKind == PhotoInputKind.RAW) nativeGetCaptureSharpeningReport(handle)?.toDomain() else null
         return resolvedFrame
@@ -663,7 +663,7 @@ class NativeProcessor(
         )
         return nativeRenderMaskOverlayCommitted(
             handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
-            pixels?.pixelFormat ?: 0, edge, layerIndex, layerId,
+            pixels?.pixelFormat ?: 0, edge, interactive, layerIndex, layerId,
             opacity.coerceIn(0f, 1f), tintR.coerceIn(0f, 1f), tintG.coerceIn(0f, 1f), tintB.coerceIn(0f, 1f),
             applyGeometry, reusableBitmap, cancellationGeneration,
         )
@@ -1077,7 +1077,7 @@ class NativeProcessor(
         sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
         cancellationGeneration: Long): NativeHslProbeResult?
     private external fun nativeRenderMaskOverlayCommitted(handle: Long, inputPath: String,
-        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
         layerIndex: Int, layerId: String?, opacity: Float, tintR: Float, tintG: Float, tintB: Float,
         applyGeometry: Boolean, reusableBitmap: Bitmap?, cancellationGeneration: Long): Bitmap?
     private external fun nativeMigrateProcessing(handle: Long, editStateJson: String, inputPath: String,

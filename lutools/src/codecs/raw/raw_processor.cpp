@@ -23,13 +23,6 @@ void copyPixels(uint16_t (*target)[4], const uint16_t (*source)[4], size_t pixel
     });
 }
 
-void swapPixels(uint16_t (*a)[4], uint16_t (*b)[4], size_t pixels) {
-    CpuExecutor::parallelForRanges(pixels, size_t(1) << 18, [&](size_t first, size_t last) {
-        uint16_t* left = a[0] + first * 4;
-        std::swap_ranges(left, left + (last - first) * 4, b[0] + first * 4);
-    });
-}
-
 using RoiHighlightFn = std::function<ErrorCode(
     const RAWProcessOptions&,
     ImageData&,
@@ -177,18 +170,29 @@ void RawLabLibRaw::dualInterpolate() {
         return;
     }
     std::unique_ptr<uint16_t[][4]> other(new uint16_t[pixels][4]);
+    reportProgress(0, 4);
     copyPixels(other.get(), imgdata.image, pixels);
+    reportProgress(1, 4);
     phase(detail::DualDemosaicTrace::Phase::Vng);
     vng_interpolate();
+    reportProgress(2, 4);
     view.pixels = imgdata.image;
     if (!run.haveParams) {
         if (!run.fullFrame) throw LIBRAW_EXCEPTION_DECODE_RAW;
         estimate();
     }
-    swapPixels(imgdata.image, other.get(), pixels);
+    reportProgress(3, 4);
     phase(detail::DualDemosaicTrace::Phase::Aahd);
-    aahd_interpolate();
-    view.pixels = other.get();
+    {
+        struct ImagePtrGuard {
+            uint16_t (*&slot)[4];
+            uint16_t (*saved)[4];
+            ~ImagePtrGuard() { slot = saved; }
+        } imagePtrGuard{imgdata.image, imgdata.image};
+        imgdata.image = other.get();
+        aahd_interpolate();
+    }
+    reportProgress(4, 4);
     phase(detail::DualDemosaicTrace::Phase::Blend);
     dual_demosaic::WeightRowSink sink;
     if (trace && trace->keepPixels) {
@@ -197,7 +201,7 @@ void RawLabLibRaw::dualInterpolate() {
             std::copy(weights, weights + width, record.weights.begin() + ptrdiff_t(size_t(y) * size_t(width)));
         };
     }
-    dual_demosaic::blend(view, imgdata.image, run.params, dual_demosaic::kDefaultBandRows,
+    dual_demosaic::blendIntoVng(imgdata.image, other.get(), view, run.params, dual_demosaic::kDefaultBandRows,
         [this](int band, int bands) { reportProgress(band, bands); }, &run.stats, sink);
     run.blended = true;
     if (trace) {

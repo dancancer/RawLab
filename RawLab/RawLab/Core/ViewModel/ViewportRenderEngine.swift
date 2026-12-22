@@ -17,6 +17,7 @@ final class ViewportRenderEngine {
     let hdrDetailMaxCount = 4
 
     var detailDebounceWorkItem: DispatchWorkItem?
+    var detailPrewarmDelayWorkItem: DispatchWorkItem?
     var detailRenderToken = UUID()
     var lastDetailRequest: PhotoDetailRequest?
     var detailPrewarmEnabled = true
@@ -61,7 +62,7 @@ final class ViewportRenderEngine {
     }
 
     deinit {
-        detailDebounceWorkItem?.cancel()
+        detailDebounceWorkItem?.cancel(); detailPrewarmDelayWorkItem?.cancel()
     }
 
 
@@ -204,8 +205,8 @@ final class ViewportRenderEngine {
         keepRequest: Bool = false,
         preservePrewarmFrameID: UUID? = nil
     ) {
-        detailDebounceWorkItem?.cancel()
-        detailDebounceWorkItem = nil
+        detailDebounceWorkItem?.cancel(); detailDebounceWorkItem = nil
+        detailPrewarmDelayWorkItem?.cancel(); detailPrewarmDelayWorkItem = nil
         if let vm = viewModel {
             vm.detailOverlay = nil
             if !vm.detailTiles.isEmpty {
@@ -276,18 +277,23 @@ final class ViewportRenderEngine {
               vm.acceptedPreviewRequest?.quality == .final,
               let frameID = vm.acceptedPreviewFrameID,
               let native = vm.viewportNativeSize,
-              Int(max(native.width, native.height).rounded()) > vm.previewLongEdge else {
-            return
+              Int(max(native.width, native.height).rounded()) > vm.previewLongEdge else { return }
+        detailPrewarmDelayWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let vm = self.viewModel, self.detailPrewarmEnabled,
+                  !vm.isBusy, !vm.previewRendering, !vm.previewResizePending,
+                  vm.acceptedPreviewRequest?.quality == .final,
+                  vm.acceptedPreviewFrameID == frameID else { return }
+            self.detailPrewarmDelayWorkItem = nil
+            self.renderStateLock.lock()
+            if self.detailPrewarmScheduledFrameID == frameID { self.renderStateLock.unlock(); return }
+            self.detailPrewarmScheduledFrameID = frameID
+            self.detailPrewarmPending = true
+            self.renderStateLock.unlock()
+            self.ensureDetailWorkerRunning(for: frameID)
         }
-        renderStateLock.lock()
-        if detailPrewarmScheduledFrameID == frameID {
-            renderStateLock.unlock()
-            return
-        }
-        detailPrewarmScheduledFrameID = frameID
-        detailPrewarmPending = true
-        renderStateLock.unlock()
-        ensureDetailWorkerRunning(for: frameID)
+        detailPrewarmDelayWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     func updateViewport(_ request: PhotoDetailRequest?) {

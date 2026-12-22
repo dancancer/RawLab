@@ -232,18 +232,48 @@ public partial class MainWindow
         }
     }
 
+    private void ResetScopesDisplay(bool purgeCaches)
+    {
+        scopesCoordinator.CancelAll(purgeCaches: purgeCaches);
+        scopesSnapshot = null;
+        scopesImages = null;
+        toneCurveScopeLoci = [];
+        CurveEditor?.SetScopeLoci(toneCurveScopeLoci);
+        RefreshScopesPresentation();
+    }
+
+    private static BitmapSource? MaterializeScopeSource(RenderedImage frame)
+    {
+        try
+        {
+            if (frame.DisplayResource is DxgiDisplayResource dxgi)
+            {
+                if (!dxgi.TryRetainDisplay())
+                    return null;
+                try
+                {
+                    return frame.Image;
+                }
+                finally
+                {
+                    dxgi.ReleaseDisplay();
+                }
+            }
+            return frame.Image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private void RefreshScopesIfNeeded()
     {
         var hasPhoto = documentController.File != null && previewController.Result != null;
         var geometryEditing = IsGeometryTransformEditing;
         if (!hasPhoto || geometryEditing)
         {
-            scopesCoordinator.CancelAll(purgeCaches: !hasPhoto);
-            scopesSnapshot = null;
-            scopesImages = null;
-            toneCurveScopeLoci = [];
-            CurveEditor?.SetScopeLoci(toneCurveScopeLoci);
-            RefreshScopesPresentation();
+            ResetScopesDisplay(purgeCaches: !hasPhoto);
             return;
         }
 
@@ -251,12 +281,7 @@ public partial class MainWindow
         var needCurveOnly = ShouldComputeToneCurveLociOnly();
         if (!needFull && !needCurveOnly)
         {
-            scopesCoordinator.CancelAll(purgeCaches: false);
-            scopesSnapshot = null;
-            scopesImages = null;
-            toneCurveScopeLoci = [];
-            CurveEditor?.SetScopeLoci(toneCurveScopeLoci);
-            RefreshScopesPresentation();
+            ResetScopesDisplay(purgeCaches: false);
             return;
         }
 
@@ -266,12 +291,7 @@ public partial class MainWindow
         {
             if (!ReferenceCurrent || previewController.NeutralResult == null)
             {
-                scopesCoordinator.CancelAll(purgeCaches: false);
-                scopesSnapshot = null;
-                scopesImages = null;
-                toneCurveScopeLoci = [];
-                CurveEditor?.SetScopeLoci(toneCurveScopeLoci);
-                RefreshScopesPresentation();
+                ResetScopesDisplay(purgeCaches: false);
                 return;
             }
             activeFrame = previewController.NeutralResult;
@@ -281,23 +301,9 @@ public partial class MainWindow
             activeFrame = previewController.Result;
         }
 
-        BitmapSource? sourceBitmap;
-        try
+        if (activeFrame == null)
         {
-            sourceBitmap = activeFrame?.Image;
-        }
-        catch
-        {
-            sourceBitmap = null;
-        }
-        if (sourceBitmap == null)
-        {
-            scopesCoordinator.CancelAll(purgeCaches: false);
-            scopesSnapshot = null;
-            scopesImages = null;
-            toneCurveScopeLoci = [];
-            CurveEditor?.SetScopeLoci(toneCurveScopeLoci);
-            RefreshScopesPresentation();
+            ResetScopesDisplay(purgeCaches: false);
             return;
         }
 
@@ -344,8 +350,10 @@ public partial class MainWindow
         };
 
         var expectedRevision = documentController.OpenRevision;
+        var frame = activeFrame;
         scopesCoordinator.Schedule(
-            sourceBitmap,
+            frame,
+            () => MaterializeScopeSource(frame),
             options,
             result =>
             {

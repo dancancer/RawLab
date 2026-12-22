@@ -194,6 +194,8 @@ public partial class MainWindow
             _ = LoadPhotoInfo(path, documentController.PhotoInfoRevision);
             RefreshControls();
             RefreshCameraInputProfileStatusAsync();
+            previewController.ResolvePrefetchState ??= ResolvePrefetchStateForPath;
+            previewController.NotifyPhotoOpened(path, workspaceController.FolderPhotoOrder);
             Schedule(initialPreview: true);
             BeginProcessingMigration(path);
             QueueThumbnailRefresh();
@@ -317,10 +319,30 @@ public partial class MainWindow
         Schedule();
     }
 
+    private (Adjustments Settings, string? Lut)? ResolvePrefetchStateForPath(string path, OriginalIdentity identity)
+    {
+        try
+        {
+            var record = documentController.EditStore?.ReadState(identity);
+            if (record?.Edit is { } saved)
+            {
+                if (PhotoInput.IsX3f(path) && saved.Settings.X3fMode == X3fMode.Normal)
+                    return null;
+                return (saved.Settings.Restore(), documentController.ResolveLook(saved, inspectorController.LookLibrary));
+            }
+            return (PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults), null);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private void GpuModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (documentController.Ready && !documentController.Syncing && !documentController.Exporting)
         {
+            previewController.InvalidateWarmSessionsAndPrefetch();
             RefreshAIControls();
             Schedule();
         }

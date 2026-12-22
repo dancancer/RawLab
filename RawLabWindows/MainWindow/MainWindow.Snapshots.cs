@@ -510,6 +510,7 @@ public partial class MainWindow
 
     internal void ReclaimPreviewCaches()
     {
+        previewController.InvalidateWarmSessionsAndPrefetch();
         ClearReferenceView(evictCache: true);
         ClearCaptureSharpeningMaskPreview(refresh: true, evictWorker: true);
         canvasController.ClearFocusPointCache();

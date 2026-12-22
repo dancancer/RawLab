@@ -25,6 +25,7 @@ import com.rawlab.android.editor.inspection.InspectionColorMath
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.editor.inspection.InspectionNative
 import com.rawlab.android.editor.render.EditorRenderer
+import com.rawlab.android.editor.render.MaskOverlayRenderKey
 import com.rawlab.android.editor.render.ViewportRenderEngine
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportColorSpace
@@ -116,6 +117,7 @@ class EditorViewModel internal constructor(
     val maskColorEyedropperEnabled: StateFlow<Boolean> = maskColorEyedropperState.asStateFlow()
     private var maskOverlayEpoch = 0L
     private var maskOverlayJob: Job? = null
+    private var maskOverlayRendered: Pair<MaskOverlayRenderKey, Boolean>? = null
     @OptIn(ExperimentalCoroutinesApi::class)
     private val maskWorkerDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var maskNativeProcessor: NativeProcessor? = null
@@ -566,17 +568,13 @@ class EditorViewModel internal constructor(
     }
 
     fun clearLocalMaskOverlayCache(releaseProcessor: Boolean = false) {
-        maskOverlayEpoch += 1L
-        maskOverlayJob?.cancel()
-        maskOverlayJob = null
+        maskOverlayEpoch += 1L; maskOverlayJob?.cancel(); maskOverlayJob = null
+        maskOverlayRendered = null; maskNativeProcessor?.cancelPreview()
         _localMaskOverlay.value = null
         if (releaseProcessor) {
-            val stale = maskNativeProcessor
-            maskNativeProcessor = null
+            val stale = maskNativeProcessor; maskNativeProcessor = null
             if (stale != null) {
-                CoroutineScope(SupervisorJob() + maskWorkerDispatcher).launch {
-                    runCatching { stale.close() }
-                }
+                CoroutineScope(SupervisorJob() + maskWorkerDispatcher).launch { runCatching { stale.close() } }
             }
         }
     }
@@ -589,41 +587,31 @@ class EditorViewModel internal constructor(
     }
 
     private fun refreshLocalMaskOverlayIfNeeded() {
-        val current = state.value
-        val draft = current.draft
-        val photo = current.photo
+        val current = state.value; val draft = current.draft; val photo = current.photo
         if (draft == null || draft.group != AdjustmentGroup.LOCAL_MASKS || !draft.maskOverlayVisible ||
             photo == null || current.visibleEdits.isHDREditing || draft.value.localMasks.layers.isEmpty()
-        ) {
-            clearLocalMaskOverlayCache(releaseProcessor = false)
-            return
-        }
+        ) { clearLocalMaskOverlayCache(releaseProcessor = false); return }
         val expectedSource = sourceRevision
         val editsSnapshot = current.visibleEdits
         val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.firstOrNull()?.id
         val layerIdx = layerId?.let { id -> editsSnapshot.localMasks.layers.indexOfFirst { it.id == id } } ?: -1
         val edge = minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
+        val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
+        val interactive = draft.interacting
+        if (maskOverlayRendered?.let { it.first == key && (!it.second || interactive) } == true) return
         val epoch = ++maskOverlayEpoch
-        maskOverlayJob?.cancel()
+        maskOverlayJob?.cancel(); maskNativeProcessor?.cancelPreview()
         maskOverlayJob = scope.launch {
             val overlay = withContext(maskWorkerDispatcher) {
                 runCatching {
                     val processor = acquireMaskProcessor()
                     processor.renderMaskOverlay(
-                        input = photo.file,
-                        lut = storage.lookPath(editsSnapshot),
-                        settings = editsSnapshot,
-                        edge = edge,
-                        interactive = draft.interacting,
-                        inputKind = photo.inputKind,
-                        layerIndex = if (layerIdx >= 0) layerIdx else -1,
-                        layerId = layerId,
-                        opacity = 0.55f,
-                        tintR = 1.0f,
-                        tintG = 0.15f,
-                        tintB = 0.75f,
-                        applyGeometry = true,
-                        reusableBitmap = null,
+                        input = photo.file, lut = storage.lookPath(editsSnapshot), settings = editsSnapshot,
+                        edge = edge, interactive = interactive, inputKind = photo.inputKind,
+                        layerIndex = if (layerIdx >= 0) layerIdx else -1, layerId = layerId,
+                        opacity = 0.55f, tintR = 1.0f, tintG = 0.15f, tintB = 0.75f,
+                        applyGeometry = true, reusableBitmap = null,
+                        cancellationGeneration = processor.cancellationGeneration(),
                     )
                 }.getOrNull()
             }
@@ -631,6 +619,7 @@ class EditorViewModel internal constructor(
                 state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS &&
                 state.value.draft?.maskOverlayVisible == true
             ) {
+                if (overlay != null) maskOverlayRendered = key to interactive
                 _localMaskOverlay.value = overlay
             }
         }

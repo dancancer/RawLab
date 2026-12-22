@@ -88,6 +88,8 @@ extension EditorModel {
         cancelHSLTarget()
         cancelCurveTarget()
         if file == url && result != nil, acceptedOriginalSource == referenceSource(url) { return }
+        recordOpenedPhotoForPrefetch(url)
+        cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
         ParameterValueField.cancelPendingInputs()
         if geometryDraft != nil {
             requestLeavingGeometryDraft { [weak self] in self?.open(url) }

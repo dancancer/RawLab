@@ -214,6 +214,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+NavigationAndSummary.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+LookLibrary.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Inspection.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Scopes.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+HSLTarget.swift"

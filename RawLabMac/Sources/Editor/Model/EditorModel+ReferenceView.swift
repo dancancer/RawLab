@@ -55,7 +55,18 @@ extension EditorModel {
         if let folderPhotos, !folderPhotos.isEmpty {
             candidates = folderPhotos
         } else {
-            candidates = (try? DirectoryContents.read(file.deletingLastPathComponent()).photos) ?? []
+            let folder = file.deletingLastPathComponent().standardizedFileURL
+            let folderPath = folder.path
+            let modified = (try? FileManager.default.attributesOfItem(atPath: folderPath))?[.modificationDate] as? Date
+            if let cached = cachedFolderReferenceCandidates,
+               cached.folderPath == folderPath,
+               cached.modified == modified {
+                candidates = cached.photos
+            } else {
+                let photos = (try? DirectoryContents.read(folder).photos) ?? []
+                cachedFolderReferenceCandidates = (folderPath, modified, photos)
+                candidates = photos
+            }
         }
         return candidates.filter {
             $0.resolvingSymlinksInPath().standardizedFileURL.path != currentPath

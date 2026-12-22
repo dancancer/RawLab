@@ -599,6 +599,137 @@ void testRequirementD_ZeroClippingAllocation() {
 #endif
 }
 
+void testRequirementE_WorstCaseStackedInteractiveResponsiveness(
+    const std::string& bayerDng,
+    const std::string& lutPath
+) {
+    auto runStacked = [&](GpuMode mode) {
+        Pipeline pipe;
+        pipe.setGpuConfig(mode);
+        require(pipe.setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "e setPV");
+        if (waveletDenoiseAvailable()) {
+            require(pipe.setWaveletDenoise(true, 0.0f, 46.0f, 50.0f) == RenderStatus::Ok, "e setWavelet");
+        }
+        require(pipe.setAtmosphere(AtmosphereOptions{0.25f, 0.35f, 0.20f}) == RenderStatus::Ok, "e setAtmosphere");
+        GeometryOptions geom{};
+        geom.straighten_degrees = 2.0f;
+        require(pipe.setGeometry(geom) == RenderStatus::Ok, "e setGeometry");
+        pipe.setInteractivePreview(false);
+        pipe.setViewportPreview(true);
+
+        auto params = makeRawPreviewParams(bayerDng, 0.0f, 1.0f, lutPath, 0.75f, -0.35f, 0.25f);
+        params.longEdge = 48u;
+        params.contrast = 1.2f;
+        params.saturation = 0.85f;
+        LocalMaskLayer maskLayer;
+        maskLayer.id = "perf-gate-mask";
+        MaskComponent comp;
+        comp.id = "lin-1";
+        comp.kind = MaskComponentKind::LinearGradient;
+        comp.linear = {{0.15f, 0.15f}, {0.85f, 0.85f}, 60.0f};
+        maskLayer.components = {comp};
+        maskLayer.adjustments.exposureEv = 0.35f;
+        params.localMasks.layers = {maskLayer};
+
+        OwnedPixelBuffer buf;
+        require(pipe.process(params, &buf) == RenderStatus::Ok, "e initial stacked render failed");
+
+        const uint64_t raw0 = pipe.rawDecodeCount();
+        const uint64_t dem0 = pipe.demosaicCount();
+        const auto wav0 = pipe.waveletCacheDiagnostics();
+        require(raw0 == 1u, "e initial stacked render must decode once");
+
+        pipe.setInteractivePreview(true);
+        for (const float ev : {0.35f, -0.45f}) {
+            auto p = params;
+            p.exposureEV = ev;
+            require(pipe.process(p, &buf) == RenderStatus::Ok, "e interactive exposure drag failed");
+            require(pipe.rawDecodeCount() == raw0, "e stacked interactive exposure must not re-decode RAW");
+            require(pipe.demosaicCount() == dem0, "e stacked interactive exposure must not re-demosaic");
+            require(pipe.waveletCacheDiagnostics().filterRuns == wav0.filterRuns,
+                "e stacked interactive exposure must not re-run wavelet");
+        }
+
+        const std::array<std::pair<float, float>, 2> wbSteps = {{{4100.0f, 24.0f}, {7400.0f, -12.0f}}};
+        for (const auto& [temp, tint] : wbSteps) {
+            auto p = params;
+            p.wbMode = RenderWhiteBalanceMode::Temperature;
+            p.temperature = temp;
+            p.tint = tint;
+            require(pipe.process(p, &buf) == RenderStatus::Ok, "e interactive WB drag failed");
+            require(pipe.rawDecodeCount() == raw0, "e stacked interactive WB must not re-decode RAW");
+            require(pipe.demosaicCount() == dem0, "e stacked interactive WB must not re-demosaic");
+            require(pipe.waveletCacheDiagnostics().filterRuns == wav0.filterRuns,
+                "e stacked interactive WB must not re-run wavelet");
+        }
+        if (waveletDenoiseAvailable()) {
+            require(pipe.waveletCacheDiagnostics().outputHits >= wav0.outputHits + 4u,
+                "e stacked interactive exposure+WB must reuse wavelet output cache");
+        }
+
+        // Release at custom WB (fit-to-window Option B), then immediately chain interactive exposure + WB.
+        pipe.setInteractivePreview(false);
+        auto customSettled = params;
+        customSettled.wbMode = RenderWhiteBalanceMode::Temperature;
+        customSettled.temperature = 4100.0f;
+        customSettled.tint = 24.0f;
+        require(pipe.process(customSettled, &buf) == RenderStatus::Ok, "e custom WB release failed");
+        const uint64_t rawAfterCustom = pipe.rawDecodeCount();
+        const uint64_t demAfterCustom = pipe.demosaicCount();
+        const auto wavAfterCustom = pipe.waveletCacheDiagnostics();
+        require(rawAfterCustom == raw0 + 1u, "e custom WB release must decode exactly once");
+
+        pipe.setInteractivePreview(true);
+        auto chainExp = customSettled;
+        chainExp.exposureEV = 0.25f;
+        require(pipe.process(chainExp, &buf) == RenderStatus::Ok, "e post-WB interactive exposure failed");
+        auto chainWb = customSettled;
+        chainWb.temperature = 5200.0f;
+        chainWb.tint = 8.0f;
+        require(pipe.process(chainWb, &buf) == RenderStatus::Ok, "e post-WB interactive WB failed");
+        require(pipe.rawDecodeCount() == rawAfterCustom, "e post-WB interactive drag must not re-decode RAW");
+        require(pipe.demosaicCount() == demAfterCustom, "e post-WB interactive drag must not re-demosaic");
+        require(pipe.waveletCacheDiagnostics().filterRuns == wavAfterCustom.filterRuns,
+            "e post-WB interactive drag must not re-run wavelet");
+
+        // RenderIntent::Final after Option B preview must upgrade to full exact decode and match cold Final.
+        pipe.setInteractivePreview(false);
+        pipe.setViewportPreview(false);
+        auto finalParams = customSettled;
+        finalParams.intent = RenderIntent::Final;
+        finalParams.longEdge = 64u;
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalParams, &sessionFinal) == RenderStatus::Ok, "e session Final failed");
+        require(pipe.rawDecodeCount() == rawAfterCustom + 1u,
+            "e RenderIntent::Final after Option B must upgrade to full exact decode");
+
+        Pipeline coldPipe;
+        coldPipe.setGpuConfig(mode);
+        require(coldPipe.setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "e cold setPV");
+        if (waveletDenoiseAvailable()) {
+            require(coldPipe.setWaveletDenoise(true, 0.0f, 46.0f, 50.0f) == RenderStatus::Ok, "e cold setWavelet");
+        }
+        require(coldPipe.setAtmosphere(AtmosphereOptions{0.25f, 0.35f, 0.20f}) == RenderStatus::Ok, "e cold setAtmo");
+        require(coldPipe.setGeometry(geom) == RenderStatus::Ok, "e cold setGeometry");
+        require(coldPipe.process(finalParams, &coldFinal) == RenderStatus::Ok, "e cold Final failed");
+        require(sessionFinal.width == coldFinal.width && sessionFinal.height == coldFinal.height &&
+                sessionFinal.sizeBytes == coldFinal.sizeBytes && sessionFinal.data && coldFinal.data,
+            "e session Final dimensions must match cold Final");
+        const auto* aBytes = static_cast<const uint8_t*>(sessionFinal.data);
+        const auto* bBytes = static_cast<const uint8_t*>(coldFinal.data);
+        uint8_t maxDiff = 0;
+        for (size_t i = 0; i < sessionFinal.sizeBytes; ++i) {
+            const uint8_t d = static_cast<uint8_t>(std::abs(
+                static_cast<int>(aBytes[i]) - static_cast<int>(bBytes[i])));
+            if (d > maxDiff) maxDiff = d;
+        }
+        require(maxDiff <= 1u, "e session Final after Option B must match cold Final (maxDiff=" + std::to_string(maxDiff) + ")");
+    };
+
+    runStacked(GpuMode::Off);
+    runStacked(GpuMode::Auto);
+}
+
 void warmupGpuPipelines(const std::string& lutPath) {
     if (!rawlabtest::nativeGpuAvailable()) {
         return;
@@ -660,6 +791,7 @@ int main() {
         testRequirementBI_ExposureLookStrengthDrag(bayerDng, lutPath);
         testRequirementBII_PostAtmosphereDrag(bayerDng, lutPath);
         testRequirementD_ZeroClippingAllocation();
+        testRequirementE_WorstCaseStackedInteractiveResponsiveness(bayerDng, lutPath);
 
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count();

@@ -92,11 +92,30 @@ struct PipelineRawCache {
         focusLensTransform.reset();
     }
 
+    void resetProcessorOnly() noexcept {
+        rawProcessor.reset();
+        processorKey.clear();
+    }
+
     void resetProcessorAndWbValidity() noexcept {
         rawProcessor.reset();
         processorKey.clear();
         rawCacheWbValid = false;
         rawCacheAnchoredPreview = false;
+    }
+
+    bool computeCachedTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const {
+        if (rawDisplayReferred) return false;
+        if (rawProcessor && rawProcessor->computeTemperatureWhiteBalanceMultipliers(temperature, tint, multipliers)) {
+            return true;
+        }
+        if (!hasCachedRawWb) return false;
+        float mul[4]{};
+        if (!cachedRawWb.multipliers(temperature, tint, mul)) return false;
+        multipliers[0] = mul[0];
+        multipliers[1] = mul[1];
+        multipliers[2] = mul[2];
+        return true;
     }
 
     void resetDecodedRawCache() noexcept {

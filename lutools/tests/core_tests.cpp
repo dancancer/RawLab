@@ -2601,6 +2601,70 @@ int main(int argc, char** argv) {
             "Core Pipeline::setGeometry preserves perspective and crops output");
     }
 
+    {
+        const std::string djiPath = std::string(TEST_SOURCE_DIR) + "/examples/DJI_20250602164503_0444_D.DNG";
+        if (std::filesystem::is_regular_file(djiPath)) {
+            sony2fuji_session* cancelWbSession = nullptr;
+            checkPass(sony2fuji_session_create(&cancelWbSession) == SONY2FUJI_STATUS_OK,
+                "Create session for cancelled WB cache preservation test");
+            sony2fuji_gpu_config cpuOnly{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuOnly), SONY2FUJI_GPU_OFF};
+            sony2fuji_session_set_gpu_config(cancelWbSession, &cpuOnly);
+            sony2fuji_session_set_viewport_preview(cancelWbSession, 1);
+            sony2fuji_session_set_interactive_preview(cancelWbSession, 0);
+
+            sony2fuji_request req{};
+            req.version = SONY2FUJI_REQUEST_VERSION;
+            req.struct_size = sizeof(req);
+            req.input_type = SONY2FUJI_INPUT_RAW;
+            req.input_path = djiPath.c_str();
+            req.wb_mode = SONY2FUJI_WB_CAMERA;
+            req.temperature = 6500;
+            req.brightness = 1.0f;
+            req.contrast = 1.0f;
+            req.saturation = 1.0f;
+            req.intent = SONY2FUJI_INTENT_PREVIEW;
+            req.size_mode = SONY2FUJI_SIZE_NATIVE;
+            req.preview_long_edge = 512;
+            req.output_target = SONY2FUJI_TARGET_BUFFER;
+            req.output_format = SONY2FUJI_OUTPUT_RGB8;
+
+            sony2fuji_buffer warmOut{};
+            const auto warmSt = sony2fuji_process(cancelWbSession, &req, &warmOut);
+            sony2fuji_release_buffer(&warmOut);
+            const uint64_t decodesAfterWarm = sony2fuji_session_get_raw_decode_count(cancelWbSession);
+            checkPass(warmSt == SONY2FUJI_STATUS_OK && decodesAfterWarm == 1u,
+                "Warm RAW viewport render completes with 1 decode");
+
+            int cancelPolls = 0;
+            sony2fuji_session_set_cancellation_callback(cancelWbSession, [](void* ctx) -> int {
+                int& polls = *static_cast<int*>(ctx);
+                return (++polls >= 3) ? 1 : 0;
+            }, &cancelPolls);
+            sony2fuji_request cancelReq = req;
+            cancelReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+            cancelReq.temperature = 3200;
+            sony2fuji_buffer cancelOut{};
+            const auto cancelSt = sony2fuji_process(cancelWbSession, &cancelReq, &cancelOut);
+            sony2fuji_release_buffer(&cancelOut);
+            checkPass(cancelSt == SONY2FUJI_STATUS_CANCELLED && cancelPolls >= 3 &&
+                sony2fuji_session_get_raw_decode_count(cancelWbSession) == decodesAfterWarm,
+                "Cancelling exact WB re-decode aborts cleanly without incrementing decode count");
+
+            sony2fuji_session_set_cancellation_callback(cancelWbSession, nullptr, nullptr);
+            sony2fuji_session_set_interactive_preview(cancelWbSession, 1);
+            sony2fuji_request interactiveReq = req;
+            interactiveReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+            interactiveReq.temperature = 4200;
+            sony2fuji_buffer fastOut{};
+            const auto fastSt = sony2fuji_process(cancelWbSession, &interactiveReq, &fastOut);
+            const uint64_t decodesAfterFast = sony2fuji_session_get_raw_decode_count(cancelWbSession);
+            sony2fuji_release_buffer(&fastOut);
+            checkPass(fastSt == SONY2FUJI_STATUS_OK && decodesAfterFast == decodesAfterWarm,
+                "Interactive WB drag after cancelled exact WB decode reuses preserved RAW cache with 0 extra decodes");
+            sony2fuji_session_destroy(cancelWbSession);
+        }
+    }
+
     std::filesystem::remove_all(dir);
     return rawlab::test::exitCode();
 }

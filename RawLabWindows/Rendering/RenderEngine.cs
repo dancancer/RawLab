@@ -34,6 +34,7 @@ internal sealed partial class RenderEngine : IDisposable
     private ((NeutralReferenceKey Reference, int GpuMode, int? ProRAWDecodeVersion) Key, RenderedImage Frame)? original;
     private readonly PreviewRevisionCache<(PreviewKey Key, int Edge), PreviewFrame> previewCache =
         new(MaxCachedPreviewBytes, FrameBytes, maximumEntries: MaxCachedPreviewEntries);
+    private readonly DxgiSharedSurfacePool surfacePool = new();
     private PreviewDisplayCoordinator<(PreviewKey Key, int Edge)>? displayCoordinatorField;
     private PreviewDisplayCoordinator<(PreviewKey Key, int Edge)> DisplayCoordinator =>
         displayCoordinatorField ??= new(previewCache, MaxCachedPreviewEntries, MaxCachedPreviewBytes, () => original?.Frame.DisplayResource as DxgiDisplayResource);
@@ -134,6 +135,7 @@ internal sealed partial class RenderEngine : IDisposable
     {
         ClearCancellation();
         ForceDisposeAllDisplayResources();
+        surfacePool.Dispose();
         previewCache.Clear();
         original = null;
         lastGeometryRenderSize = null;
@@ -219,14 +221,14 @@ internal sealed partial class RenderEngine : IDisposable
         if (settings.AIDenoiseEnabled) CheckAI(status); else Native.Check(status, session);
         return ev;
     }
-    public RenderedImage? Render(string path, Adjustments settings, string? lut, int edge, bool interactive = false, string? output = null, bool statistics = true, bool clipping = true, int? longEdge = null, bool viewportPreview = false, ExportFormat? formatOverride = null, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default)
+    public RenderedImage? Render(string path, Adjustments settings, string? lut, int edge, bool interactive = false, string? output = null, bool statistics = true, bool clipping = true, int? longEdge = null, bool viewportPreview = false, ExportFormat? formatOverride = null, OutputSharpening outputSharpening = OutputSharpening.Off, TiffCompression tiffCompression = TiffCompression.Deflate, ExportColorSpace exportColorSpace = ExportColorSpace.Srgb, bool includeLocation = false, bool includeSerialNumbers = false, int jpegQuality = ExportJpegQuality.Default, bool allowSurface = true)
     {
         BeginAIOperation(output==null ? "preview" : "export",path);
-        try{return RenderCore(path,settings,lut,edge,interactive,output,statistics,clipping,longEdge,viewportPreview,formatOverride,outputSharpening,tiffCompression,exportColorSpace,includeLocation,includeSerialNumbers,jpegQuality);}
+        try{return RenderCore(path,settings,lut,edge,interactive,output,statistics,clipping,longEdge,viewportPreview,formatOverride,outputSharpening,tiffCompression,exportColorSpace,includeLocation,includeSerialNumbers,jpegQuality,allowSurface);}
         catch(Exception error) when(settings.ActiveAIDenoise && error is not OperationCanceledException && error is not AINotReadyException)
         {CaptureAIFailure(error);throw;}
     }
-    private RenderedImage? RenderCore(string path,Adjustments settings,string? lut,int edge,bool interactive,string? output,bool statistics,bool clipping,int? longEdge,bool viewportPreview,ExportFormat? formatOverride,OutputSharpening outputSharpening,TiffCompression tiffCompression,ExportColorSpace exportColorSpace,bool includeLocation,bool includeSerialNumbers,int jpegQuality)
+    private RenderedImage? RenderCore(string path,Adjustments settings,string? lut,int edge,bool interactive,string? output,bool statistics,bool clipping,int? longEdge,bool viewportPreview,ExportFormat? formatOverride,OutputSharpening outputSharpening,TiffCompression tiffCompression,ExportColorSpace exportColorSpace,bool includeLocation,bool includeSerialNumbers,int jpegQuality,bool allowSurface = true)
     {
         var requestedFormat = output == null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
         if (output != null && settings.IsHDREditing && requestedFormat == ExportFormat.Tiff)
@@ -269,7 +271,7 @@ internal sealed partial class RenderEngine : IDisposable
         var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive, output, longEdge, viewportPreview,
             outputSharpening: effectiveSharpening, outputFormat: format, tiffCompression: effectiveCompression, exportColorSpace: effectiveColorSpace,
             includeLocation: effectiveIncludeLocation, includeSerialNumbers: effectiveIncludeSerials, jpegQuality: effectiveJpegQuality);
-        if (output == null)
+        if (output == null && allowSurface)
         {
             var rawStamp = OriginalIdentity.Read(path);
             var geomKey = new GeometrySizeKey(rawStamp, settings.Processing, settings.Geometry, settings.Lens, settings.X3fMode, settings.ProRAWDecodeVersion, edge);
@@ -320,7 +322,7 @@ internal sealed partial class RenderEngine : IDisposable
             if (gpuMode != 0 && LastBackend != 3 && (fallbackReason != Native.GpuFallbackReason.None || !string.IsNullOrWhiteSpace(gpuError)))
                 Trace.WriteLine($"GPU fell back to CPU (mode={gpuMode}, reason={fallbackReason}, detail={gpuError})");
             return new(Bitmap(buffer),!statisticsAvailable || mask.Data==IntPtr.Zero ? null : Bitmap(mask,false),bins,shadows/count,highlights/count,baseline,
-                calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
+                calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f || interactive || (!statistics && viewportPreview) ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
                 FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
                 SupportsRawDetail: supportsRawDetail,
                 CaptureSharpeningReport: captureSharpeningReport);

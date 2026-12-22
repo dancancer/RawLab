@@ -6,7 +6,7 @@ namespace RawLab.Windows;
 
 internal sealed partial class RenderEngine
 {
-    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null, CaptureSharpeningSettings? baselineCaptureSharpening = null)
+    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null, bool progressiveStage1 = false, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
         if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
         ValidateHDRRender(settings);
@@ -42,16 +42,20 @@ internal sealed partial class RenderEngine
             if (fileReplaced || photoSwitched || resized)
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
 
-            var referenceKey = (new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
-                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), neutralCaptureSharpening.Enabled, effectiveInputProfile, neutralCaptureSharpening), gpuMode, settings.ProRAWDecodeVersion);
-            if (original?.Key != referenceKey || fingerprintChanged)
+            var referenceKey = (Reference: new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
+                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), neutralCaptureSharpening.Enabled, effectiveInputProfile, neutralCaptureSharpening), GpuMode: gpuMode, ProRAWDecodeVersion: settings.ProRAWDecodeVersion);
+            var keepInteractiveOriginal = interactive && compare && !fingerprintChanged && original is { } existingOriginal &&
+                existingOriginal.Key.GpuMode == referenceKey.GpuMode &&
+                existingOriginal.Key.ProRAWDecodeVersion == referenceKey.ProRAWDecodeVersion &&
+                existingOriginal.Key.Reference with { Edge = cacheEdge } == referenceKey.Reference;
+            if (!keepInteractiveOriginal && (original?.Key != referenceKey || fingerprintChanged))
             {
                 var oldOriginal = original;
                 original = null;
                 ReleaseDisplayResourceIfUnreferenced(oldOriginal?.Frame.DisplayResource);
             }
 
-            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, neutralCaptureSharpening, inputProfileDegraded, renderStarted, shouldCancel);
+            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, neutralCaptureSharpening, inputProfileDegraded, renderStarted, shouldCancel, progressiveStage1);
         }
         finally
         {
@@ -149,8 +153,19 @@ internal sealed partial class RenderEngine
         CaptureSharpeningSettings neutralCaptureSharpening,
         bool inputProfileDegraded,
         Action? renderStarted,
-        Func<bool>? shouldCancel)
+        Func<bool>? shouldCancel,
+        bool progressiveStage1)
     {
+        if (progressiveStage1)
+        {
+            if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
+            renderStarted?.Invoke();
+            var fastResult = Render(path, settings, lut, edge, interactive: true, statistics: false, clipping: false, viewportPreview: true)!;
+            if (fastResult.CaptureSharpeningReport != null)
+                fastResult = fastResult with { CaptureSharpeningReport = null };
+            ReplaceInteractiveDisplayResource(fastResult.DisplayResource as DxgiDisplayResource);
+            return new PreviewFrame(fastResult, fastResult, inputProfileDegraded);
+        }
         PreviewFrame? cached = null;
         if (!settings.ActiveAIDenoise && !inputProfileDegraded)
         {
@@ -175,7 +190,7 @@ internal sealed partial class RenderEngine
         if (compare && neutral == null)
         {
             if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
-            neutral = Render(path, NeutralReference.Settings(path, settings, neutralCaptureSharpening), null, edge, clipping: false, viewportPreview: true)!;
+            neutral = RenderNeutralReference(path, settings, neutralCaptureSharpening, edge, shouldCancel);
             if (neutral.Histogram.Length == 768)
             {
                 var oldOriginal = original;
@@ -195,6 +210,58 @@ internal sealed partial class RenderEngine
             ReplaceInteractiveDisplayResource(result.DisplayResource as DxgiDisplayResource);
         }
         return WithClippingMask(frame, clipping, shouldCancel);
+    }
+
+    internal static bool RawCacheDiffersFromNeutral(string path, Adjustments settings, Adjustments neutralSettings)
+    {
+        if (PhotoInput.IsRaster(path) || settings.IsHDREditing) return false;
+        var recipeTintOffset = settings.MasterRecipeID != null &&
+            settings[Parameter.Tint] * settings[Parameter.Strength] != 0;
+        var captureSharpeningDiffers = !PhotoInput.IsX3f(path) &&
+            settings.Processing.Version == 4 &&
+            settings.CaptureSharpening != neutralSettings.CaptureSharpening;
+        return !settings.CameraWhiteBalance ||
+            recipeTintOffset ||
+            settings.ExposureMode != neutralSettings.ExposureMode ||
+            settings.ActiveAIDenoise ||
+            captureSharpeningDiffers;
+    }
+
+    private RenderedImage RenderNeutralReference(string path, Adjustments settings, CaptureSharpeningSettings neutralCaptureSharpening, int edge, Func<bool>? shouldCancel)
+    {
+        var neutralSettings = NeutralReference.Settings(path, settings, neutralCaptureSharpening);
+        if (!RawCacheDiffersFromNeutral(path, settings, neutralSettings))
+            return Render(path, neutralSettings, null, edge, clipping: false, viewportPreview: true)!;
+        // Isolate neutral decode onto an ephemeral engine so custom-WB / exposure-mode / AI-denoise /
+        // capture-sharpening renders do not evict the active engine's decoded RAW cache; disable DXGI
+        // surface ownership so neutral stays valid after neutralEngine is disposed.
+        using var neutralEngine = new RenderEngine(
+            gpuMode: gpuMode,
+            lensDatabase: lensDatabase,
+            statisticsAnalyzer: statisticsAnalyzer,
+            aiModelDirectory: aiModelDirectory,
+            aiCacheDirectory: aiCacheDirectory,
+            aiBackend: aiBackendOverride,
+            aiDeviceID: aiDeviceID,
+            aiDiagnostics: aiDiagnosticStore,
+            appPaths: appPaths);
+        return neutralEngine.RenderNeutralIsolated(path, neutralSettings, edge, shouldCancel);
+    }
+
+    private RenderedImage RenderNeutralIsolated(string path, Adjustments neutralSettings, int edge, Func<bool>? shouldCancel)
+    {
+        var (previousCallback, previousHandle, ticketHandle) = PushPreviewCancellation(shouldCancel);
+        try
+        {
+            if (shouldCancel != null)
+                Native.Check(Native.sony2fuji_session_set_cancellation_callback(session, cancellationCallback,
+                    GCHandle.ToIntPtr(ticketHandle)), session);
+            return Render(path, neutralSettings, null, edge, interactive: false, statistics: true, clipping: false, viewportPreview: true, allowSurface: false)!;
+        }
+        finally
+        {
+            PopPreviewCancellation(shouldCancel, previousCallback, previousHandle, ticketHandle);
+        }
     }
 
     private static PreviewFrame WithClippingMask(PreviewFrame preview, bool clipping, Func<bool>? shouldCancel)
@@ -284,8 +351,11 @@ internal sealed partial class RenderEngine
     private void SetMirrorCacheAndSync((PreviewKey Key, int Edge) cacheKey, PreviewFrame frame) =>
         DisplayCoordinator.Set(cacheKey, frame);
 
-    private void EvictGpuDisplayCaches(bool clearAll) =>
+    private void EvictGpuDisplayCaches(bool clearAll)
+    {
         DisplayCoordinator.EvictGpuCaches(clearAll);
+        if (clearAll) surfacePool.Clear();
+    }
 
     private void ReplaceInteractiveDisplayResource(DxgiDisplayResource? next) =>
         DisplayCoordinator.ReplaceInteractive(next);

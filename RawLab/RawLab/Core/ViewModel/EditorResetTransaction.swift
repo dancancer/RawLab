@@ -134,6 +134,20 @@ protocol EditorResetSourceCapabilities {
 }
 
 extension RawEditorViewModel {
+    static func neutralComparisonSettings(
+        for settings: RawSettings,
+        baseline: CaptureSharpeningSettings = .v4LegacyDefault
+    ) -> RawSettings {
+        var neutral = RawSettings.default
+        neutral.processing = settings.processing
+        neutral.captureSharpening = baseline
+        neutral.x3fMode = settings.x3fMode
+        neutral.inputProfile = settings.inputProfile
+        neutral.setGeometrySettings(settings.geometrySettings)
+        neutral.lensCorrection = settings.lensCorrection
+        return neutral
+    }
+
     var editorEditSource: EditorEditSource? {
         guard let sourceFile, let sourceIdentity, sourceKind != nil, activeImportRevision == nil else { return nil }
         return EditorEditSource(file: sourceFile, identity: sourceIdentity, revision: sourceRevision)

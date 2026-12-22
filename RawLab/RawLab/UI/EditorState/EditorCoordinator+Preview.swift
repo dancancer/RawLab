@@ -228,7 +228,7 @@ extension EditorCoordinator {
         showingBefore = false
         backend?.queueSettingsSave(newSettings)
         if isAdjustingSlider {
-            backend?.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0.08,
+            backend?.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
                                                       includeHistogram: false, quality: .interactive)
         } else {
             _ = backend?.saveCurrentSettings(newSettings)
@@ -241,7 +241,7 @@ extension EditorCoordinator {
         showingBefore = false
         backend.committedPreviewSettings = draftPreviewSettings
         if isAdjustingSlider {
-            backend.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0.08,
+            backend.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
                                                      includeHistogram: false, quality: .interactive)
         } else {
             backend.updateCoordinatorPreview(settings: draftPreviewSettings, includeHistogram: true, quality: .final)

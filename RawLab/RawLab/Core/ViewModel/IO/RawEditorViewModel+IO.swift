@@ -49,6 +49,17 @@ extension RawEditorViewModel {
         let orientation: CGImagePropertyOrientation?
     }
 
+    static func shouldUseProgressiveRawOpen(
+        sourceKind: ImageSourceKind,
+        isX3f: Bool,
+        settings: RawSettings
+    ) -> Bool {
+        sourceKind == .raw &&
+        !isX3f &&
+        !settings.isHDREditing &&
+        settings.geometrySettings.isIdentity
+    }
+
     func buildRawPreviewBase(url: URL, geometry: GeometrySettings = GeometrySettings(),
                              processing: ProcessingIdentity = .current, rawDetail: Bool = true,
                              captureSharpening: CaptureSharpeningSettings? = nil, x3fMode: X3fMode = .normal,
@@ -288,92 +299,83 @@ extension RawEditorViewModel {
                                 onSettingsRestored?(restoredSettings); self.importedPhotoRevision = UUID(); onImported?()
                             }
                         } else if sourceKind == .raw {
-                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
-                            if cancellation.isCancelled { throw CancellationError() }
-                            let lutURL = self.lutURL(for: restoredSettings)
-                            var comparisonNeutral = RawSettings.default
-                            comparisonNeutral.processing = restoredSettings.processing
-                            comparisonNeutral.captureSharpening = openBaselineCS
-                            comparisonNeutral.x3fMode = restoredSettings.x3fMode
-                            comparisonNeutral.inputProfile = restoredSettings.inputProfile
-                            comparisonNeutral.setGeometrySettings(restoredSettings.geometrySettings)
-                            comparisonNeutral.lensCorrection = restoredSettings.lensCorrection
-                            let previewResult: Sony2FujiProcessor.ProcessResult
-                            if restoredSettings == comparisonNeutral && lutURL == nil {
-                                previewResult = Sony2FujiProcessor.ProcessResult(
-                                    buffer: rawBase.buffer, orientation: rawBase.orientation,
-                                    rawWhiteBalance: rawBase.rawWhiteBalance, lensInfo: rawBase.lensInfo,
-                                    supportsRawDetail: rawBase.supportsRawDetail, captureSharpeningReport: rawBase.captureSharpeningReport
-                                )
+                            if Self.shouldUseProgressiveRawOpen(sourceKind: sourceKind, isX3f: isX3f, settings: restoredSettings) {
+                                try self.importProgressiveSDRRaw(
+                                    localURL: localURL, sourceFile: sourceFile, source: source, resolvedIdentity: resolvedIdentity,
+                                    record: record, restoredSettings: restoredSettings, hadSavedState: state != nil,
+                                    openedCSDefault: openedCSDefault, openBaselineCS: openBaselineCS,
+                                    repairedOnOpen: repairedOnOpen, missingLook: missingLook, rasterHDR: rasterHDR, cameraHDR: cameraHDR,
+                                    hdrInfo: hdrInfo, importRevision: importRevision, cancellation: cancellation, importContext: importContext,
+                                    x3fModeOverride: x3fModeOverride, onImported: onImported, onSettingsRestored: onSettingsRestored)
                             } else {
-                                previewResult = try self.processor.processRaw(
-                                    url: localURL,
-                                    settings: restoredSettings,
-                                    previewLongEdge: self.previewMaxDimension,
-                                    lutURL: lutURL,
-                                    viewportPreview: true,
-                                    cancelled: { cancellation.isCancelled }
+                                let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
+                                if cancellation.isCancelled { throw CancellationError() }
+                                let lutURL = self.lutURL(for: restoredSettings)
+                                let comparisonNeutral = Self.neutralComparisonSettings(for: restoredSettings, baseline: openBaselineCS)
+                                let previewResult: Sony2FujiProcessor.ProcessResult
+                                if restoredSettings == comparisonNeutral && lutURL == nil {
+                                    previewResult = Sony2FujiProcessor.ProcessResult(
+                                        buffer: rawBase.buffer, orientation: rawBase.orientation,
+                                        rawWhiteBalance: rawBase.rawWhiteBalance, lensInfo: rawBase.lensInfo,
+                                        supportsRawDetail: rawBase.supportsRawDetail, captureSharpeningReport: rawBase.captureSharpeningReport
+                                    )
+                                } else {
+                                    previewResult = try self.processor.processRaw(
+                                        url: localURL, settings: restoredSettings,
+                                        previewLongEdge: self.previewMaxDimension, lutURL: lutURL,
+                                        viewportPreview: true, cancelled: { cancellation.isCancelled }
+                                    )
+                                }
+                                if cancellation.isCancelled { throw CancellationError() }
+                                let adjustedImage = self.processor.makeUIImage(
+                                    from: previewResult.buffer,
+                                    orientation: previewResult.orientation ?? rawBase.orientation
                                 )
-                            }
-                            if cancellation.isCancelled { throw CancellationError() }
-                            let adjustedImage = self.processor.makeUIImage(
-                                from: previewResult.buffer,
-                                orientation: previewResult.orientation ?? rawBase.orientation
-                            )
-                            let adjustedHistogram = self.processor.computeRGBHistogram(from: previewResult.buffer)
-
-                            self.resultDelivery {
-                                guard self.activeImportRevision == importRevision else { return }
-                                self.invalidatePreviewRequests()
-                                self.activeImportRevision = nil
-                                self.importPreviousRevision=nil
-                                if self.activeImportCancellation === cancellation { self.activeImportCancellation = nil }
-                                self.hdrPresentation=nil; self.hdrReference=nil; self.sourceIsHDR=rasterHDR
-                                self.rawHDRSource = cameraHDR ? hdrInfo : nil
-                                self.hdrResourceNotice = .delivered(isHDREditing: false, missingMessage: nil)
-                                self.sourceFile = sourceFile
-                                self.sourceKind = sourceKind
-                                self.sourceIdentity = resolvedIdentity
-                                self.sourceDisplayName = source.displayName
-                                self.restoredSettings = restoredSettings
-                                self.currentPreviewSettings = restoredSettings
-                                self.pendingSettings = nil
-                                self.sourceOrientation = previewResult.orientation ?? rawBase.orientation
-                                self.draftBuffer = rawBase.buffer
-                                self.draftPreviewBuffer = rawBase.previewBuffer
-                                self.basePreviewImage = rawBase.basePreviewImage
-                                self.baseHistogram = rawBase.baseHistogram
-                                self.basePreviewGeometry = restoredSettings.geometrySettings
-                                self.basePreviewProcessing = restoredSettings.processing
-                                self.rawWhiteBalance = previewResult.rawWhiteBalance ?? rawBase.rawWhiteBalance
-                                self.rawSourceSupportsDetail = previewResult.supportsRawDetail; self.captureSharpeningReport = previewResult.captureSharpeningReport ?? rawBase.captureSharpeningReport; self.settingsState.openedCaptureSharpeningDefault = openedCSDefault; self.openBaselineCaptureSharpening = openBaselineCS
-                                self.lensInfo = previewResult.lensInfo
-                                self.previewImage = adjustedImage
-                                self.nativeImageSize = previewResult.buffer.nativeSize
-                                self.histogram = adjustedHistogram
-                                self.hasImage = rawBase.basePreviewImage != nil || adjustedImage != nil
-                                self.isBusy = false
-                                self.sourceRevision = UUID()
-                                self.recordImportedComparison(settings: restoredSettings)
-                                self.acceptImportedEditRecord(record, settings: restoredSettings, repairedOnOpen: repairedOnOpen)
-                                self.persistedEditorSettings = nil
-                                self.failedDraftSource = nil
-                                if self.editPersistence != nil { self.setEditNotice(state == nil ? .idle : .restored) }
-                                onSettingsRestored?(restoredSettings)
-                                self.startProcessingMigrationIfNeeded(settings: restoredSettings)
-                                if x3fModeOverride != nil { self.queueSettingsSave(restoredSettings) }
-                                if self.hasImage && adjustedImage != nil {
-                                    ErrorDiagnostics.app.recordImportSuccess(attemptID: importRevision, context: importContext)
-                                    self.importedPhotoRevision = UUID()
-                                    onImported?()
-                                }
-                                if missingLook {
-                                    self.sdrDegradedLookNoticeKey = "\(self.sourceRevision):\(restoredSettings.masterRecipeID ?? ""):\(restoredSettings.lutID ?? "")"
-                                    self.statusMessage = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
-                                }
-                                if adjustedImage == nil {
-                                    self.reportError(EditorError.renderFailed, operation: .photoImport, stage: "renderPreview",
-                                                     attemptID: importRevision, context: importContext, message: L10n.text("无法生成预览"))
+                                let adjustedHistogram = self.processor.computeRGBHistogram(from: previewResult.buffer)
+                                self.resultDelivery {
+                                    guard self.activeImportRevision == importRevision else { return }
+                                    self.invalidatePreviewRequests()
+                                    self.activeImportRevision = nil; self.importPreviousRevision = nil
+                                    if self.activeImportCancellation === cancellation { self.activeImportCancellation = nil }
+                                    self.hdrPresentation = nil; self.hdrReference = nil; self.sourceIsHDR = rasterHDR
+                                    self.rawHDRSource = cameraHDR ? hdrInfo : nil
+                                    self.hdrResourceNotice = .delivered(isHDREditing: false, missingMessage: nil)
+                                    self.sourceFile = sourceFile; self.sourceKind = sourceKind; self.sourceIdentity = resolvedIdentity
+                                    self.sourceDisplayName = source.displayName
+                                    self.restoredSettings = restoredSettings; self.currentPreviewSettings = restoredSettings; self.pendingSettings = nil
+                                    self.sourceOrientation = previewResult.orientation ?? rawBase.orientation
+                                    self.draftBuffer = rawBase.buffer; self.draftPreviewBuffer = rawBase.previewBuffer
+                                    self.basePreviewImage = rawBase.basePreviewImage; self.baseHistogram = rawBase.baseHistogram
+                                    self.basePreviewGeometry = restoredSettings.geometrySettings; self.basePreviewProcessing = restoredSettings.processing
+                                    self.rawWhiteBalance = previewResult.rawWhiteBalance ?? rawBase.rawWhiteBalance
+                                    self.rawSourceSupportsDetail = previewResult.supportsRawDetail
+                                    self.captureSharpeningReport = previewResult.captureSharpeningReport ?? rawBase.captureSharpeningReport
+                                    self.settingsState.openedCaptureSharpeningDefault = openedCSDefault
+                                    self.openBaselineCaptureSharpening = openBaselineCS
+                                    self.lensInfo = previewResult.lensInfo
+                                    self.previewImage = adjustedImage; self.nativeImageSize = previewResult.buffer.nativeSize; self.histogram = adjustedHistogram
+                                    self.hasImage = rawBase.basePreviewImage != nil || adjustedImage != nil
+                                    self.isBusy = false; self.sourceRevision = UUID()
+                                    self.recordImportedComparison(settings: restoredSettings)
+                                    self.acceptImportedEditRecord(record, settings: restoredSettings, repairedOnOpen: repairedOnOpen)
+                                    self.persistedEditorSettings = nil; self.failedDraftSource = nil
+                                    if self.editPersistence != nil { self.setEditNotice(state == nil ? .idle : .restored) }
+                                    onSettingsRestored?(restoredSettings)
+                                    self.startProcessingMigrationIfNeeded(settings: restoredSettings)
+                                    if x3fModeOverride != nil { self.queueSettingsSave(restoredSettings) }
+                                    if self.hasImage && adjustedImage != nil {
+                                        ErrorDiagnostics.app.recordImportSuccess(attemptID: importRevision, context: importContext)
+                                        self.importedPhotoRevision = UUID()
+                                        onImported?()
+                                    }
+                                    if missingLook {
+                                        self.sdrDegradedLookNoticeKey = "\(self.sourceRevision):\(restoredSettings.masterRecipeID ?? ""):\(restoredSettings.lutID ?? "")"
+                                        self.statusMessage = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+                                    }
+                                    if adjustedImage == nil {
+                                        self.reportError(EditorError.renderFailed, operation: .photoImport, stage: "renderPreview",
+                                                         attemptID: importRevision, context: importContext, message: L10n.text("无法生成预览"))
+                                    }
                                 }
                             }
                         } else {
@@ -525,6 +527,106 @@ extension RawEditorViewModel {
             }
         }
         return importRevision
+    }
+
+    private func importProgressiveSDRRaw(
+        localURL: URL,
+        sourceFile: PhotoSourceFile,
+        source: PhotoImportSource,
+        resolvedIdentity: PhotoIdentity?,
+        record: PhotoEditRecord?,
+        restoredSettings: RawSettings,
+        hadSavedState: Bool,
+        openedCSDefault: CaptureSharpeningSettings,
+        openBaselineCS: CaptureSharpeningSettings,
+        repairedOnOpen: Bool,
+        missingLook: Bool,
+        rasterHDR: Bool,
+        cameraHDR: Bool,
+        hdrInfo: HDRSourceInfo?,
+        importRevision: UUID,
+        cancellation: ImportCancellation,
+        importContext: [String: String],
+        x3fModeOverride: X3fMode?,
+        onImported: (() -> Void)?,
+        onSettingsRestored: ((RawSettings) -> Void)?
+    ) throws {
+        let lutURL = self.lutURL(for: restoredSettings)
+        let stage1 = try self.processor.processRaw(
+            url: localURL,
+            settings: restoredSettings,
+            previewLongEdge: self.previewMaxDimension,
+            lutURL: lutURL,
+            interactive: true,
+            viewportPreview: true,
+            includeLensInfo: false,
+            preferBinaryParams: false,
+            cancelled: { cancellation.isCancelled }
+        )
+        if cancellation.isCancelled { throw CancellationError() }
+        let stage1Image = self.processor.makeUIImage(from: stage1.buffer, orientation: stage1.orientation)
+        self.resultDelivery {
+            guard self.activeImportRevision == importRevision else { return }
+            self.invalidatePreviewRequests()
+            self.activeImportRevision = nil
+            self.importPreviousRevision = nil
+            if self.activeImportCancellation === cancellation { self.activeImportCancellation = nil }
+            self.hdrPresentation = nil; self.hdrReference = nil; self.sourceIsHDR = rasterHDR
+            self.rawHDRSource = cameraHDR ? hdrInfo : nil
+            self.hdrResourceNotice = .delivered(isHDREditing: false, missingMessage: nil)
+            self.sourceFile = sourceFile
+            self.sourceKind = .raw
+            self.sourceIdentity = resolvedIdentity
+            self.sourceDisplayName = source.displayName
+            self.restoredSettings = restoredSettings
+            self.currentPreviewSettings = restoredSettings
+            self.committedPreviewSettings = restoredSettings
+            self.pendingSettings = nil
+            self.sourceOrientation = stage1.orientation
+            self.draftBuffer = nil
+            self.draftPreviewBuffer = nil
+            self.basePreviewImage = nil
+            self.baseHistogram = nil
+            self.basePreviewGeometry = restoredSettings.geometrySettings
+            self.basePreviewProcessing = restoredSettings.processing
+            self.basePreviewLens = restoredSettings.lensSettings
+            self.comparisonReferenceKey = nil
+            self.rawWhiteBalance = stage1.rawWhiteBalance
+            self.rawSourceSupportsDetail = stage1.supportsRawDetail
+            self.captureSharpeningReport = nil
+            self.settingsState.openedCaptureSharpeningDefault = openedCSDefault
+            self.openBaselineCaptureSharpening = openBaselineCS
+            self.lensInfo = nil
+            self.previewImage = stage1Image
+            self.nativeImageSize = stage1.buffer.nativeSize
+            self.sourceNativeSize = stage1.buffer.nativeSize
+            self.histogram = nil
+            self.hasImage = stage1Image != nil
+            self.isBusy = false
+            self.sourceRevision = UUID()
+            self.acceptImportedEditRecord(record, settings: restoredSettings, repairedOnOpen: repairedOnOpen)
+            self.persistedEditorSettings = nil
+            self.failedDraftSource = nil
+            if self.editPersistence != nil { self.setEditNotice(hadSavedState ? .restored : .idle) }
+            onSettingsRestored?(restoredSettings)
+            self.startProcessingMigrationIfNeeded(settings: restoredSettings)
+            if x3fModeOverride != nil { self.queueSettingsSave(restoredSettings) }
+            if self.hasImage && stage1Image != nil {
+                ErrorDiagnostics.app.recordImportSuccess(attemptID: importRevision, context: importContext)
+                self.importedPhotoRevision = UUID()
+                // Silently upgrade Stage 1 fast half-size preview to exact full-resolution preview on the same processor.
+                self.updatePreview(settings: restoredSettings, includeHistogram: true, quality: .final, histogramDelay: 0)
+                onImported?()
+            }
+            if missingLook {
+                self.sdrDegradedLookNoticeKey = "\(self.sourceRevision):\(restoredSettings.masterRecipeID ?? ""):\(restoredSettings.lutID ?? "")"
+                self.statusMessage = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+            }
+            if stage1Image == nil {
+                self.reportError(EditorError.renderFailed, operation: .photoImport, stage: "renderPreview",
+                                 attemptID: importRevision, context: importContext, message: L10n.text("无法生成预览"))
+            }
+        }
     }
 
     func cancelImageImport(_ requestID: UUID? = nil) {

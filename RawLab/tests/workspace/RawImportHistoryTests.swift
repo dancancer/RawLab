@@ -93,6 +93,13 @@ struct RawImportHistoryTests {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    private static func drainPendingPreview(_ model: RawEditorViewModel, deliveries: Deliveries) throws {
+        while model.previewRendering {
+            model.renderQueue.sync {}
+            try deliveries.take().forEach { $0() }
+        }
+    }
+
     private static func render(_ model: RawEditorViewModel, settings: RawSettings,
                                deliveries: Deliveries) throws -> [() -> Void] {
         model.committedPreviewSettings = settings
@@ -159,6 +166,9 @@ struct RawImportHistoryTests {
                           onSettingsRestored: { cCallbacks.append($0) })
         let currentC = try deliveries.take()
         currentC.forEach { $0() }
+        try check(model.hasImage && !model.isBusy && model.previewRendering,
+                  "unseen identity RAW delivers Stage 1 preview immediately and queues Stage 2 refinement")
+        try drainPendingPreview(model, deliveries: deliveries)
         if let url = model.sourceFile?.withReadAccess({ $0 }) { ownedCacheURLs.insert(url) }
         let neutralProcessor = Sony2FujiProcessor()
         let neutralReference = try neutralProcessor.processRaw(
@@ -172,6 +182,7 @@ struct RawImportHistoryTests {
 
         model.importImage(from: .raw(raw), identity: a)
         try deliveries.take().forEach { $0() }
+        try drainPendingPreview(model, deliveries: deliveries)
         if let url = model.sourceFile?.withReadAccess({ $0 }) { ownedCacheURLs.insert(url) }
         var aEdit = aSettings
         aEdit.exposure = 0.7
@@ -219,6 +230,7 @@ struct RawImportHistoryTests {
         try store.save(metadataID, state: metadataRecord)
         model.importImage(from: .raw(raw), identity: metadataID)
         try deliveries.take().forEach { $0() }
+        try drainPendingPreview(model, deliveries: deliveries)
         if let url = model.sourceFile?.withReadAccess({ $0 }) { ownedCacheURLs.insert(url) }
         metadataSettings.exposure = 0.3
         model.queueSettingsSave(metadataSettings)
@@ -339,6 +351,8 @@ struct RawImportHistoryTests {
                   "a real look identity change synchronizes film metadata with its selected LUT")
         let finalHash = try hash(Data(contentsOf: raw))
         try check(finalHash == originalHash, "RAW fixture bytes remain unchanged")
+        model.clearDetailState(releaseRaster: true, keepRequest: false)
+        restored.clearDetailState(releaseRaster: true, keepRequest: false)
         try verifySingleDecodeAndCancellation(raw: raw, output: output)
         let summary: [String: Any] = ["assertions": assertions, "rawSHA256": originalHash,
                                       "previewSHA256": hash(restored.previewImage!.pngData()!),
@@ -381,8 +395,9 @@ struct RawImportHistoryTests {
         model.importImage(from: .raw(raw), identity: defaultID)
         try waitImport(defaultID)
         if let url = model.sourceFile?.withReadAccess({ $0 }) { try? FileManager.default.removeItem(at: url) }
-        try check(model.hasImage && rawlabImportCounterProcessCalls() == 1 && rawlabImportCounterCoreDecode() == 1,
-                  "default RAW import runs 1 processRaw and 1 core RAW decode (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
+        try check(model.hasImage && rawlabImportCounterProcessCalls() >= 1 && rawlabImportCounterProcessCalls() <= 2 &&
+                  rawlabImportCounterCoreDecode() >= 1 && rawlabImportCounterCoreDecode() <= 2,
+                  "default progressive RAW import runs Stage 1 + deduplicated Stage 2 (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
 
         let geomLensID = PhotoIdentity(resourceIdentifier: "decode-geom-lens-\(UUID().uuidString)")
         var geomLens = RawSettings.default

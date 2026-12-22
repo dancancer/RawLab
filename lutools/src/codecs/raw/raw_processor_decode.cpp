@@ -91,36 +91,6 @@ private:
 
 }
 
-namespace detail {
-bool buildSensorClipMask(const libraw_data_t& data, int width, int height, CaptureClipMask& mask) {
-    const auto& sizes = data.sizes;
-    const uint16_t* raw = data.rawdata.raw_image;
-    const SensorSaturation saturated(data);
-    if (!raw || !saturated.valid() || width <= 0 || height <= 0 || sizes.raw_pitch % sizeof(uint16_t) ||
-        sizes.raw_pitch / sizeof(uint16_t) < sizes.raw_width ||
-        uint64_t(sizes.left_margin) + uint64_t(width) > sizes.raw_width ||
-        uint64_t(sizes.top_margin) + uint64_t(height) > sizes.raw_height)
-        return false;
-    const size_t pitch = sizes.raw_pitch / sizeof(uint16_t);
-    mask.reset(width, height);
-    auto* target = &mask;
-    CpuExecutor::parallelForRanges(size_t(height), 16, [&](size_t first, size_t last) {
-        for (size_t y = first; y < last; ++y) {
-            for (int dy = -1; dy <= 1; ++dy) {
-                const long row = long(y) + dy;
-                if (row < 0 || row >= height) continue;
-                const uint16_t* samples = raw + (size_t(row) + sizes.top_margin) * pitch + sizes.left_margin;
-                for (int x = 0; x < width; ++x) {
-                    if (!saturated(samples[x], int(row), x)) continue;
-                    for (int xx = std::max(0, x - 1); xx <= std::min(width - 1, x + 1); ++xx) target->set(xx, int(y));
-                }
-            }
-        }
-    });
-    return true;
-}
-}
-
 ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& options) const {
     if (filepath_.empty() || !sourceReady_) return ErrorCode::FileNotFound;
     if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
@@ -212,17 +182,22 @@ bool RAWProcessor::Impl::validateBayerOverride(
             [](const RGB& p) { return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b); });
 }
 
-ErrorCode RAWProcessor::Impl::admitDemosaicMemory(const RAWProcessOptions& options, bool effectiveHalfSize) const {
+ErrorCode RAWProcessor::Impl::admitDemosaicMemory(
+    const RAWProcessOptions& options,
+    bool effectiveHalfSize,
+    bool fullResSingleDemosaic
+) const {
     const int baseW = fullIWidth_ > 0 ? fullIWidth_ : rawProcessor_->imgdata.sizes.iwidth;
     const int baseH = fullIHeight_ > 0 ? fullIHeight_ : rawProcessor_->imgdata.sizes.iheight;
     if (baseW > 0 && baseH > 0) {
-        const uint64_t decW = effectiveHalfSize
+        const bool halfBuffer = effectiveHalfSize && !fullResSingleDemosaic;
+        const uint64_t decW = halfBuffer
             ? (static_cast<uint64_t>(baseW) + 1u) / 2u
             : static_cast<uint64_t>(baseW);
-        const uint64_t decH = effectiveHalfSize
+        const uint64_t decH = halfBuffer
             ? (static_cast<uint64_t>(baseH) + 1u) / 2u
             : static_cast<uint64_t>(baseH);
-        const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize) ? 24ull : 16ull;
+        const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize && !fullResSingleDemosaic) ? 24ull : 16ull;
         try {
             admitSdrMemory(sdrFrameBytes(decW, decH, demosaicBpp));
         } catch (const hdr::Error&) {
@@ -487,19 +462,31 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         return ErrorCode::InvalidFormat;
     }
 
+    const bool fastViewportOnly = detail::viewportFastDemosaicEnabled();
     const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
-    const bool sharpenSource = sharpenRequested && !effectiveHalfSize && !replacement &&
+    const bool fastViewportAhd = effectiveHalfSize && fastViewportOnly &&
+        bayerSource_ && !fujiRotate_ && !replacement && rawProcessor_->imgdata.idata.colors == 3;
+    const bool actualHalfSize = effectiveHalfSize && !fastViewportOnly;
+    const bool sharpenSource = sharpenRequested && !actualHalfSize && !replacement &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
-    const PostDemosaicCaptureKey cacheKey = makePostDemosaicCaptureKey(options, wbMode, multipliers, effectiveHalfSize);
+    const PostDemosaicCaptureKey exactCacheKey = makePostDemosaicCaptureKey(options, wbMode, multipliers, actualHalfSize, false);
+    const PostDemosaicCaptureKey cacheKey = makePostDemosaicCaptureKey(options, wbMode, multipliers, actualHalfSize, fastViewportAhd);
 
-    if (!effectiveHalfSize && !replacement && captureCache_.valid && captureCache_.key == cacheKey) {
-        return processFromCaptureCache(options, sharpenSource, output);
+    if (!actualHalfSize && !replacement && captureCache_.valid) {
+        if (captureCache_.key == exactCacheKey) {
+            detail::markViewportFastDemosaicApplied(false);
+            return processFromCaptureCache(options, sharpenSource, output);
+        }
+        if (fastViewportAhd && captureCache_.key == cacheKey) {
+            detail::markViewportFastDemosaicApplied(true);
+            return processFromCaptureCache(options, sharpenSource, output);
+        }
     }
 
     if (captureCache_.valid && !(captureCache_.key == cacheKey)) {
         captureCache_.reset();
     }
-    const ErrorCode memoryStatus = admitDemosaicMemory(options, effectiveHalfSize);
+    const ErrorCode memoryStatus = admitDemosaicMemory(options, actualHalfSize, fastViewportAhd);
     if (memoryStatus != ErrorCode::Success) return memoryStatus;
 
     int width = 0, height = 0, channels = 0;
@@ -507,12 +494,19 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     DcrawProcessRequest dcrawRequest;
     dcrawRequest.whiteBalance = wbMode;
     dcrawRequest.multipliers = multipliers;
-    dcrawRequest.halfSize = options.halfSize;
+    dcrawRequest.halfSize = actualHalfSize;
+    dcrawRequest.fastAhdDemosaic = fastViewportAhd;
     dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
     dcrawRequest.replacement = replacement;
     dcrawRequest.cameraProfile = cameraProfile;
-    const ErrorCode runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
+    ErrorCode runResult = ErrorCode::ProcessingError;
+    {
+        detail::DcrawInterruptionGuard dcrawGuard;
+        runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
+        dcrawGuard.markCompleted();
+    }
     if (runResult != ErrorCode::Success) return runResult;
+    detail::markViewportFastDemosaicApplied(fastViewportAhd);
 
     struct ImageGuard {
         LibRaw* raw;
@@ -523,7 +517,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
     const bool geometryMatchesSensor = channels == 3 &&
         width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight;
-    const bool canCache = options.processingVersion >= 4 && !effectiveHalfSize && !replacement &&
+    const bool canCache = options.processingVersion >= 4 && !actualHalfSize && !replacement &&
         supportsCaptureSharpeningSource_ && geometryMatchesSensor;
     CaptureClipMask clipMask;
     const bool clipReady = (sharpenSource || canCache) && geometryMatchesSensor &&
@@ -540,11 +534,11 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         profileMatrix, cameraMatrix, resolvedInput);
     if (matrixStatus != ErrorCode::Success) return matrixStatus;
 
+    checkProcessingCancellation();
     if (canCache && clipReady) {
         tryPopulateCaptureCache(cacheKey, rawProcessor_->imgdata.image, width, height, channels, flip,
             green, cameraMatrix, resolvedInput, clipMask);
     }
-
     LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
         options.lensCorrection, width, height, channels);
     lensReport_ = correction.report();
@@ -554,11 +548,13 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     const float gain = std::exp2(baselineExposureEV_ + options.exposure) * options.brightness;
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
 
+    checkProcessingCancellation();
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
         sharpen, options, rawProcessor_->imgdata.image, width, height, channels, cameraMatrix, scale,
         clipMask, captureCache_.valid ? &captureCache_ : nullptr);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
 
+    checkProcessingCancellation();
     return renderProcessedOutput(
         options, rawProcessor_->imgdata.image, width, height, channels, flip, cameraMatrix, scale, gain,
         correction, replacement, resolvedInput, output);
@@ -683,7 +679,9 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     params.fbdd_noiserd = request.rawNoiseReduction;
     const ErrorCode identificationResult = ensureIdentificationMode(cameraWB, autoWB);
     if (identificationResult != ErrorCode::Success) return identificationResult;
-    params.user_qual = detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
+    params.user_qual = request.fastAhdDemosaic
+        ? 3
+        : detail::libRawBayerQuality(bayerSource_, fujiRotate_, options.bayerDemosaic);
     params.use_camera_matrix = 3;
     if (rawProcessor_->imgdata.idata.colors == 1) {
         params.use_camera_wb = 0;
@@ -709,7 +707,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     params.bright = 1;
     params.exp_correc = 0;
     lastDualRun_ = {};
-    const bool dual = dualDemosaicApplies(options.bayerDemosaic);
+    const bool dual = !request.halfSize && !request.fastAhdDemosaic && dualDemosaicApplies(options.bayerDemosaic);
     const bool originalMosaic = !(request.replacement && std::clamp(request.replacement->blend, 0.0f, 1.0f) > 0.0f);
     const DualNoiseKey dualKey = dualNoiseKey();
     DualDemosaicRun dualRun;

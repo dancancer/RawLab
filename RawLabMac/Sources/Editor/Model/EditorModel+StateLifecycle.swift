@@ -17,11 +17,33 @@ extension EditorModel {
         set { documentState.resetBlockedMessage = newValue }
     }
 
+    var isHDREditing: Bool { settingsState.isHDREditing }
+    var committedGeometry: GeometrySettings { settingsState.committedGeometry }
+    var hasResult: Bool { canvasState.hasResult }
+    var hasNeutral: Bool { canvasState.hasNeutral }
+
     var settings: Adjustments {
         get { settingsState.settings }
         set {
             let oldValue = settingsState.settings
             settingsState.settings = newValue
+            if settingsState.isHDREditing != newValue.isHDREditing {
+                settingsState.isHDREditing = newValue.isHDREditing
+            }
+            let nextMissingHDR = newValue.hdr?.missingResourceMessage != nil
+            if settingsState.hasMissingHDRResource != nextMissingHDR {
+                settingsState.hasMissingHDRResource = nextMissingHDR
+            }
+            let nextGeometry = newValue.geometrySettings
+            if settingsState.committedGeometry != nextGeometry {
+                settingsState.committedGeometry = nextGeometry
+            }
+            if settingsState.masterRecipeID != newValue.masterRecipeID {
+                settingsState.masterRecipeID = newValue.masterRecipeID
+            }
+            if settingsState.recipeSettingsVersion != newValue.recipeSettingsVersion {
+                settingsState.recipeSettingsVersion = newValue.recipeSettingsVersion
+            }
             if !updatingMetadata && oldValue != newValue {
                 edited()
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
@@ -318,12 +340,27 @@ extension EditorModel {
     }
     var neutral: RenderedImage? {
         get { canvasState.neutral }
-        set { canvasState.neutral = newValue }
+        set {
+            let same = (canvasState.neutral == nil && newValue == nil) ||
+                (canvasState.neutral != nil && newValue != nil &&
+                 canvasState.neutral?.storageIdentity === newValue?.storageIdentity)
+            if !same {
+                canvasState.neutral = newValue
+            }
+            let nextHasNeutral = newValue != nil
+            if canvasState.hasNeutral != nextHasNeutral {
+                canvasState.hasNeutral = nextHasNeutral
+            }
+        }
     }
     var result: RenderedImage? {
         get { canvasState.result }
         set {
             canvasState.result = newValue
+            let nextHasResult = newValue != nil
+            if canvasState.hasResult != nextHasResult {
+                canvasState.hasResult = nextHasResult
+            }
             if newValue != nil { clearOpeningPreview() }
             if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
         }
@@ -343,6 +380,7 @@ extension EditorModel {
         get { statusStateSlice.busy }
         set {
             let oldValue = statusStateSlice.busy
+            guard oldValue != newValue else { return }
             statusStateSlice.busy = newValue
             if oldValue && !newValue { resumeResetToolIfReady() }
         }
@@ -373,11 +411,15 @@ extension EditorModel {
     }
     var previewOutdated: Bool {
         get { canvasState.previewOutdated }
-        set { canvasState.previewOutdated = newValue }
+        set {
+            guard canvasState.previewOutdated != newValue else { return }
+            canvasState.previewOutdated = newValue
+        }
     }
     var error: String? {
         get { statusStateSlice.error }
         set {
+            guard statusStateSlice.error != newValue else { return }
             statusStateSlice.error = newValue
             if newValue != nil { clearOpeningPreview() }
         }
@@ -388,23 +430,29 @@ extension EditorModel {
     }
     var statusState: Status {
         get { statusStateSlice.statusState }
-        set { statusStateSlice.statusState = newValue }
+        set {
+            guard statusStateSlice.statusState != newValue else { return }
+            statusStateSlice.statusState = newValue
+        }
     }
     var status: String {
         switch statusState {
         case .none: return ""
         case .applied(let count): return L10n.format("已将当前设置应用到 %@ 张照片", String(count))
         case .interactive(let width, let height):
-            return settings.isHDREditing ? L10n.format("交互预览… %@ × %@ · HDR",String(width),String(height)) :
+            return isHDREditing ? L10n.format("交互预览… %@ × %@ · HDR",String(width),String(height)) :
                 L10n.format("交互预览… %@ × %@ · sRGB", String(width), String(height))
         case .preview(let width, let height, let original):
-            return "\(original ? L10n.text("原尺寸") : L10n.text("预览")) \(width) × \(height) · \(settings.isHDREditing ? "HDR" : "sRGB")"
+            return "\(original ? L10n.text("原尺寸") : L10n.text("预览")) \(width) × \(height) · \(isHDREditing ? "HDR" : "sRGB")"
         case .exported(let name): return L10n.format("已导出：%@", name)
         }
     }
     var saveStatusKey: String {
         get { statusStateSlice.saveStatusKey }
-        set { statusStateSlice.saveStatusKey = newValue }
+        set {
+            guard statusStateSlice.saveStatusKey != newValue else { return }
+            statusStateSlice.saveStatusKey = newValue
+        }
     }
     var adjustmentPasteNotices: [AdjustmentTransferNotice] {
         get { statusStateSlice.adjustmentPasteNotices }
@@ -512,10 +560,10 @@ extension EditorModel {
         guard abs(settings.strength - 1.0) >= 0.005 else { return base }
         return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, settings.strength * 100))"
     }
-    var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
+    var missingFilm: Bool { !isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
-        guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
-        return selectedMasterRecipe?.isLookAvailable(forSettingsVersion: settings.recipeSettingsVersion) != true
+        guard !isHDREditing, let recipeID = settingsState.masterRecipeID else { return false }
+        return MasterRecipe.recipe(for: recipeID)?.isLookAvailable(forSettingsVersion: settingsState.recipeSettingsVersion) != true
     }
     var lookDegradationNotice: String? {
         (missingFilm || missingMasterRecipe)
@@ -526,9 +574,9 @@ extension EditorModel {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
             !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
     }
-    var canApplySettings: Bool { canChangePhotoSettings && result != nil && !previewOutdated }
+    var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }
     var canApplyHDRCameraDevelopment: Bool {
         canApplySettings || (canChangePhotoSettings && settings.hdr?.cameraDevelopmentSettings.cameraProfile != nil)
     }
-    var canExport: Bool { canApplySettings && (!settings.isHDREditing || settings.hdr?.missingResourceMessage == nil) }
+    var canExport: Bool { canApplySettings && (!isHDREditing || !settingsState.hasMissingHDRResource) }
 }

@@ -270,30 +270,58 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
             unsupported(kHdrReasonUnsupportedProtocol,"HDR HEIF requires HDR import");
     if (heif_image_handle_has_alpha_channel(primary))
         unsupported(kHdrReasonUnsupportedColor,"SDR HEIF must be opaque");
-    if (heif_image_handle_get_luma_bits_per_pixel(primary)!=8)
-        unsupported(kHdrReasonUnsupportedColor,"SDR HEIF requires 8-bit samples");
+    const int lumaBits=heif_image_handle_get_luma_bits_per_pixel(primary);
+    if (lumaBits!=8 && lumaBits!=10 && lumaBits!=12)
+        unsupported(kHdrReasonUnsupportedColor,"SDR HEIF requires 8-bit, 10-bit, or 12-bit samples");
+    const bool highBit=lumaBits>8;
     const int width=heif_image_handle_get_ispe_width(primary);
     const int height=heif_image_handle_get_ispe_height(primary);
     const uint64_t nativePixels=uint64_t(std::max(width,0))*std::max(height,0);
     if (!nativePixels || nativePixels>kMaxSourcePixels)
         invalid("HEIF exceeds source pixel budget");
-    admitMemory(nativePixels*32);
+    admitMemory(nativePixels*(highBit ? 48u : 32u));
+    heif_color_profile_nclx* nclxCheck = nullptr;
+    if (heif_image_handle_get_nclx_color_profile(primary, &nclxCheck).code == heif_error_Ok && nclxCheck) {
+        const auto transfer = nclxCheck->transfer_characteristics;
+        heif_nclx_color_profile_free(nclxCheck);
+        if (transfer == heif_transfer_characteristic_ITU_R_BT_2100_0_PQ ||
+            transfer == heif_transfer_characteristic_ITU_R_BT_2100_0_HLG) {
+            unsupported(kHdrReasonUnsupportedColor, "HDR HEIF transfer requires HDR import");
+        }
+    }
     auto profile=heifRGBProfile(primary,true);
-    auto decoded=decode(primary,false,0,heif_chroma_interleaved_RGB,true);
+    if (!profile.empty()) {
+        if (auto* checkProfile = cmsOpenProfileFromMem(profile.data(), uint32_t(profile.size()))) {
+            uint8_t cicp[12]{};
+            const cmsUInt32Number cicpSize = cmsReadRawTag(
+                checkProfile, static_cast<cmsTagSignature>(0x63696370u), cicp, sizeof(cicp));
+            cmsCloseProfile(checkProfile);
+            if (cicpSize >= 12 && (cicp[9] == 16u || cicp[9] == 18u)) {
+                unsupported(kHdrReasonUnsupportedColor, "HDR HEIF ICC CICP transfer requires HDR import");
+            }
+        }
+    }
+    auto decoded=decode(primary,false,0,highBit ? heif_chroma_interleaved_RRGGBB_LE : heif_chroma_interleaved_RGB,true);
     const int decodedWidth=heif_image_get_width(decoded.get(),heif_channel_interleaved);
     const int decodedHeight=heif_image_get_height(decoded.get(),heif_channel_interleaved);
     int stride=0;
     const auto* pixels=heif_image_get_plane_readonly(decoded.get(),heif_channel_interleaved,&stride);
-    if (decodedWidth<=0 || decodedHeight<=0 || !pixels || stride<int64_t(decodedWidth)*3)
+    const int64_t minRowBytes=int64_t(decodedWidth)*(highBit ? 6 : 3);
+    if (decodedWidth<=0 || decodedHeight<=0 || !pixels || stride<minRowBytes)
         invalid("Invalid decoded SDR HEIF canvas");
+    const int sampleBits=highBit ? heif_image_get_bits_per_pixel_range(decoded.get(),heif_channel_interleaved) : 8;
+    if (highBit && (sampleBits<8 || sampleBits>16))
+        invalid("Unsupported SDR HEIF sample depth");
     const uint64_t outputPixels=uint64_t(decodedWidth)*decodedHeight;
-    if (outputPixels>std::numeric_limits<uint64_t>::max()/4)
+    const size_t outPixelBytes=highBit ? 8u : 4u;
+    if (outputPixels>std::numeric_limits<uint64_t>::max()/outPixelBytes)
         invalid("HEIF exceeds output pixel budget");
 
     auto sourceProfile=profile.empty() ? nullptr : cmsOpenProfileFromMem(profile.data(),uint32_t(profile.size()));
     auto destinationProfile=sourceProfile ? cmsCreate_sRGBProfile() : nullptr;
-    auto transform=sourceProfile && destinationProfile ? cmsCreateTransform(sourceProfile,TYPE_RGB_8,
-        destinationProfile,TYPE_RGB_8,INTENT_RELATIVE_COLORIMETRIC,0) : nullptr;
+    const cmsUInt32Number cmsFormat=highBit ? TYPE_RGB_16 : TYPE_RGB_8;
+    auto transform=sourceProfile && destinationProfile ? cmsCreateTransform(sourceProfile,cmsFormat,
+        destinationProfile,cmsFormat,INTENT_RELATIVE_COLORIMETRIC,0) : nullptr;
     if (sourceProfile) cmsCloseProfile(sourceProfile);
     if (destinationProfile) cmsCloseProfile(destinationProfile);
     if (!profile.empty() && !transform)
@@ -302,7 +330,37 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
     DecodedSDRImage result;
     result.width=static_cast<uint32_t>(decodedWidth);
     result.height=static_cast<uint32_t>(decodedHeight);
-    result.pixels.resize(static_cast<size_t>(outputPixels)*4u);
+    result.bitsPerComponent=highBit ? 16 : 8;
+    result.pixels.resize(static_cast<size_t>(outputPixels)*outPixelBytes);
+    if (highBit) {
+        const uint32_t maxSample=(1u<<sampleBits)-1u;
+        std::vector<uint16_t> rowRgb(size_t(decodedWidth)*3);
+        std::vector<uint16_t> convertedRgb(transform ? size_t(decodedWidth)*3 : 0);
+        for (int y=0;y<decodedHeight;++y) {
+            const auto* src=pixels+size_t(y)*stride;
+            for (int x=0;x<decodedWidth;++x) {
+                for (int c=0;c<3;++c) {
+                    const uint32_t raw=uint32_t(src[size_t(x)*6+c*2])|(uint32_t(src[size_t(x)*6+c*2+1])<<8);
+                    rowRgb[size_t(x)*3+c]=sampleBits==16 ? uint16_t(raw)
+                        : uint16_t((std::min(raw,maxSample)*65535u+maxSample/2u)/maxSample);
+                }
+            }
+            const uint16_t* finalRgb=rowRgb.data();
+            if (transform) {
+                cmsDoTransform(transform,rowRgb.data(),convertedRgb.data(),decodedWidth);
+                finalRgb=convertedRgb.data();
+            }
+            auto* dst=result.pixels.data()+size_t(y)*decodedWidth*8;
+            for (int x=0;x<decodedWidth;++x) {
+                const uint16_t vals[4]={finalRgb[size_t(x)*3],finalRgb[size_t(x)*3+1],finalRgb[size_t(x)*3+2],65535u};
+                for (int c=0;c<4;++c) {
+                    dst[size_t(x)*8+c*2]=uint8_t(vals[c]&0xFFu);
+                    dst[size_t(x)*8+c*2+1]=uint8_t(vals[c]>>8);
+                }
+            }
+        }
+        return result;
+    }
     std::vector<uint8_t> convertedRow(transform ? size_t(decodedWidth)*3 : 0);
     for (int y=0;y<decodedHeight;++y) {
         const auto* rgb=pixels+size_t(y)*stride;

@@ -28,7 +28,9 @@ import com.rawlab.android.looks.LookValidator
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
+import com.rawlab.android.settings.CaptureSharpeningAutoSource
 import com.rawlab.android.settings.CaptureSharpeningRadiusMode
+import com.rawlab.android.settings.CaptureSharpeningReport
 import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.CaptureSharpeningThresholdMode
 import com.rawlab.android.settings.EditSettings
@@ -177,6 +179,15 @@ class CaptureSharpeningEditorFixesTest {
 
             val previewSettings = mutableListOf<EditSettings>()
             val roiSettings = mutableListOf<EditSettings>()
+            val expectedReport = CaptureSharpeningReport(
+                requested = true,
+                eligible = true,
+                applied = true,
+                autoSource = CaptureSharpeningAutoSource.EXIF_AND_IMAGE,
+                iterations = 3,
+                appliedSigma = 0.74f,
+                estimatedAutoSigma = 0.74f,
+            )
             val fakeEngine = object : StubRenderEngine() {
                 override fun preview(
                     input: File, lut: File?, settings: EditSettings, edge: Int,
@@ -184,7 +195,10 @@ class CaptureSharpeningEditorFixesTest {
                     preferHardwareBuffer: Boolean,
                 ): NativeFrame {
                     previewSettings += settings
-                    return NativeFrame(16, 16, TestBitmaps.stub(), 6500f, 0f, 1, IntArray(768))
+                    return NativeFrame(16, 16, TestBitmaps.stub(), 6500f, 0f, 1, IntArray(768)).apply {
+                        supportsRawDetail = true
+                        captureSharpeningReport = expectedReport
+                    }
                 }
 
                 override fun previewRoi(
@@ -205,17 +219,18 @@ class CaptureSharpeningEditorFixesTest {
             val dragCs1 = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.MANUAL, radius = 1.15f, iterations = 5)
             val dragCs2 = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.MANUAL, radius = 1.40f, iterations = 8)
 
-            // 1. Initial open render: renders neutral (baselineCs) + result (baselineCs).
-            renderer.perform(
+            // 1. Initial open render: unedited Auto baseline hits Stage-2 neutral dedup (1 call, preserves CS report).
+            val openResult = renderer.perform(
                 Work.Preview(
                     photo, EditSettings().withCaptureSharpening(baselineCs), interactive = false,
                     gpuMode = NativeProcessor.AUTO, defaultCaptureSharpening = baselineCs, baselineCaptureSharpening = baselineCs,
                 ),
                 RenderCancellation(),
-            )
-            assertEquals(2, previewSettings.size)
+            ) as WorkResult.Preview
+            assertEquals(1, previewSettings.size)
             assertEquals(baselineCs, previewSettings[0].captureSharpening)
-            assertEquals(baselineCs, previewSettings[1].captureSharpening)
+            assertSame(openResult.pair.neutral, openResult.pair.result)
+            assertEquals(expectedReport, openResult.pair.captureSharpeningReport)
 
             // 2. Drag CS to dragCs1: neutral cache MUST hit (only 1 new call: result with dragCs1).
             renderer.perform(
@@ -225,8 +240,8 @@ class CaptureSharpeningEditorFixesTest {
                 ),
                 RenderCancellation(),
             )
-            assertEquals(3, previewSettings.size)
-            assertEquals(dragCs1, previewSettings[2].captureSharpening)
+            assertEquals(2, previewSettings.size)
+            assertEquals(dragCs1, previewSettings[1].captureSharpening)
 
             // 3. Drag CS to dragCs2: neutral cache STILL hits (only 1 new call: result with dragCs2).
             renderer.perform(
@@ -236,8 +251,8 @@ class CaptureSharpeningEditorFixesTest {
                 ),
                 RenderCancellation(),
             )
-            assertEquals(4, previewSettings.size)
-            assertEquals(dragCs2, previewSettings[3].captureSharpening)
+            assertEquals(3, previewSettings.size)
+            assertEquals(dragCs2, previewSettings[2].captureSharpening)
 
             // 4. Detail ROI Before/After at 100% zoom renders after (dragCs2) and neutral (baselineCs).
             val roi = ViewportRoiRequest(

@@ -188,6 +188,7 @@ extension EditorView {
         guard let index = folderPhotos.firstIndex(where: { $0.standardizedFileURL == currentStd }) else { return false }
         let targetIndex = index + delta
         guard folderPhotos.indices.contains(targetIndex) else { return false }
+        model.updateBrowsingFolderPhotos(folderPhotos)
         openWorkspacePhoto(folderPhotos[targetIndex])
         return true
     }

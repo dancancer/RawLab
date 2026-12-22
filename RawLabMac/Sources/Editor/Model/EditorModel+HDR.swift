@@ -3,8 +3,28 @@ import Foundation
 
 extension EditorModel {
     func referenceSource(_ url: URL) -> MacReferenceSource {
-        MacReferenceSource(url,raster:RenderEngine.isRasterInput(url),
-            hdrFingerprint:(try? probeHDRSource(url, {}))?.fingerprint)
+        let standardized = url.standardizedFileURL
+        let attributes = try? FileManager.default.attributesOfItem(atPath: standardized.path)
+        let modified = attributes?[.modificationDate] as? Date
+        let size = (attributes?[.size] as? NSNumber)?.uint64Value
+        let fileNumber = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        if let cached = cachedReferenceSource,
+           cached.url == standardized,
+           cached.modified == modified,
+           cached.size == size,
+           cached.fileNumber == fileNumber {
+            return cached
+        }
+        let fresh = MacReferenceSource(
+            url: standardized,
+            modified: modified,
+            size: size,
+            fileNumber: fileNumber,
+            raster: RenderEngine.isRasterInput(standardized),
+            hdrFingerprint: (try? probeHDRSource(standardized, {}))?.fingerprint
+        )
+        cachedReferenceSource = fresh
+        return fresh
     }
     func setHDREditing(_ enabled: Bool) {
         guard sourceIsHDR || sourceSupportsCameraHDR, enabled != settings.isHDREditing, canExport, let file else { return }

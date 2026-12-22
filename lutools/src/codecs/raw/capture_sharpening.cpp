@@ -113,11 +113,21 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
             std::copy(in, in + width, padded.begin() + radius);
             std::fill(padded.begin() + radius + width, padded.end(), in[width - 1]);
             float* out = scratch.row(r);
-            std::fill(out, out + width, 0.f);
-            for (int k = 0; k <= 2 * radius; ++k) {
-                const float weight = kernel[size_t(k)];
-                const float* tap = padded.data() + k;
-                for (int x = 0; x < width; ++x) out[x] += weight * tap[x];
+            if (radius == 3) {
+                const float k0 = kernel[0], k1 = kernel[1], k2 = kernel[2], k3 = kernel[3], k4 = kernel[4], k5 = kernel[5],
+                            k6 = kernel[6];
+                const float* p = padded.data();
+                for (int x = 0; x < width; ++x) {
+                    out[x] = k0 * p[x] + k1 * p[x + 1] + k2 * p[x + 2] + k3 * p[x + 3] +
+                        k4 * p[x + 4] + k5 * p[x + 5] + k6 * p[x + 6];
+                }
+            } else {
+                std::fill(out, out + width, 0.f);
+                for (int k = 0; k <= 2 * radius; ++k) {
+                    const float weight = kernel[size_t(k)];
+                    const float* tap = padded.data() + k;
+                    for (int x = 0; x < width; ++x) out[x] += weight * tap[x];
+                }
             }
         }
     });

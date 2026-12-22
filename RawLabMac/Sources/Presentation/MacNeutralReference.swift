@@ -13,6 +13,15 @@ struct MacReferenceSource: Equatable {
     let raster: Bool
     let hdrFingerprint: Data?
 
+    init(url: URL, modified: Date?, size: UInt64?, fileNumber: UInt64, raster: Bool, hdrFingerprint: Data? = nil) {
+        self.url = url
+        self.modified = modified
+        self.size = size
+        self.fileNumber = fileNumber
+        self.raster = raster
+        self.hdrFingerprint = hdrFingerprint
+    }
+
     init(_ url: URL, raster: Bool, hdrFingerprint: Data? = nil) {
         self.url = url.standardizedFileURL
         let attributes = try? FileManager.default.attributesOfItem(atPath: self.url.path)

@@ -486,6 +486,7 @@ private:
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
+    void invalidateRawDerivedCaches();
 
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;
     bool buildRawCacheWbKeys(
@@ -502,7 +503,9 @@ private:
         bool* isLinear,
         bool copyImage = true,
         bool applyAI = true,
-        bool forceFullResolution = false
+        bool forceFullResolution = false,
+        bool allowViewportHalfSize = false,
+        bool allowColdInteractiveHalf = false
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
 

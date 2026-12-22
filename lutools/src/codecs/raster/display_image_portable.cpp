@@ -650,18 +650,36 @@ RenderStatus decodeHeifPortable(const char* path, bool isPreview, uint32_t previ
     try {
         incrementDisplayImageDecodeCount();
         auto decoded = sony2fuji::hdr::decodeSDRHEIFFile(path);
+        const bool sixteenBit = decoded.bitsPerComponent == 16;
+        const size_t pixelBytes = sixteenBit ? 8u : 4u;
         if (decoded.width == 0 || decoded.height == 0 ||
-            decoded.width > std::numeric_limits<uint32_t>::max() / 4u ||
+            decoded.width > std::numeric_limits<uint32_t>::max() / pixelBytes ||
             static_cast<uint64_t>(decoded.width) > kMaxDisplayPixels / decoded.height) {
             return RenderStatus::Unsupported;
         }
-        const size_t expectedBytes = static_cast<size_t>(decoded.width) * decoded.height * 4u;
+        const size_t pixelCount = static_cast<size_t>(decoded.width) * decoded.height;
+        const size_t expectedBytes = pixelCount * pixelBytes;
         if (decoded.pixels.size() != expectedBytes) return RenderStatus::ProcessingError;
 
         OwnedPixelBuffer full;
-        const auto st = allocatePixelBuffer(decoded.width, decoded.height, PixelBufferFormat::RGBA8, full);
-        if (st != RenderStatus::Ok) return st;
-        std::memcpy(full.data, decoded.pixels.data(), expectedBytes);
+        if (sixteenBit && !isPreview) {
+            const auto st = allocatePixelBuffer(decoded.width, decoded.height, PixelBufferFormat::RGBA16, full);
+            if (st != RenderStatus::Ok) return st;
+            std::memcpy(full.data, decoded.pixels.data(), expectedBytes);
+        } else {
+            const auto st = allocatePixelBuffer(decoded.width, decoded.height, PixelBufferFormat::RGBA8, full);
+            if (st != RenderStatus::Ok) return st;
+            if (sixteenBit) {
+                auto* dst = static_cast<uint8_t*>(full.data);
+                const uint8_t* src = decoded.pixels.data();
+                for (size_t i = 0; i < pixelCount * 4u; ++i) {
+                    const uint32_t v = uint32_t(src[i * 2u]) | (uint32_t(src[i * 2u + 1u]) << 8);
+                    dst[i] = static_cast<uint8_t>((v * 255u + 32767u) / 65535u);
+                }
+            } else {
+                std::memcpy(full.data, decoded.pixels.data(), expectedBytes);
+            }
+        }
         std::vector<uint8_t>().swap(decoded.pixels);
 
         if (isPreview) {

@@ -517,40 +517,11 @@ extension RenderEngine {
         return (dim, native)
     }
 
-    private func probeHeaderNativeSize(for url: URL, settings: Adjustments) -> (width: Int, height: Int)? {
-        guard !settings.lensSettings.isEnabled, !Self.isX3fInput(url) else { return nil }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let rawW = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let rawH = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              rawW > 0, rawH > 0 else {
-            return nil
-        }
-        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        let oriented = (5...8).contains(orientation)
-            ? CGSize(width: rawH, height: rawW)
-            : CGSize(width: rawW, height: rawH)
-        guard let native = try? hdrNativeGeometrySize(oriented, geometry: settings.geometrySettings),
-              native.width > 0, native.height > 0 else {
-            return nil
-        }
-        return (Int(native.width), Int(native.height))
-    }
-
     func predictedSurfaceSize(for url: URL, settings: Adjustments, dimKey: SurfaceDimensionKey, nativeKey: NativeGeometryKey, isRaster: Bool, edge: Int?, referenceLongEdge: Int?) -> (width: Int, height: Int)? {
         if let exact = surfaceSizeCache[dimKey] {
             return exact
         }
-        guard !isRaster else { return nil }
-        let native: (width: Int, height: Int)
-        if let cached = nativeGeometrySizeCache[nativeKey] {
-            native = cached
-        } else if (edge != nil || referenceLongEdge != nil),
-                  let probed = probeHeaderNativeSize(for: url, settings: settings) {
-            native = probed
-        } else {
-            return nil
-        }
+        guard !isRaster, let native = nativeGeometrySizeCache[nativeKey] else { return nil }
         let maxEdge = max(native.width, native.height)
         guard maxEdge > 0 else { return nil }
         if let edge {

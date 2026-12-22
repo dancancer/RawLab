@@ -103,76 +103,43 @@ struct RenderedImage {
     var nativeHeight: Int? = nil
     var hdr: HDRPresentation? = nil
 
-    init(
-        image: CGImage,
-        isFullResolution: Bool,
-        clipping: CGImage?,
-        histogram: [[Double]],
-        shadows: Double?,
-        highlights: Double?,
-        baselineEV: Double,
-        metadataEV: Double,
-        asShotWhiteBalance: WhiteBalance?,
-        supportsRawNoiseReduction: Bool,
-        supportsRawDetail: Bool = false,
-        captureSharpeningReport: CaptureSharpeningReport? = nil,
-        lensInfo: LensInfo? = nil,
-        nativeWidth: Int? = nil,
-        nativeHeight: Int? = nil,
-        hdr: HDRPresentation? = nil
-    ) {
-        self.imageBox = ImageBox(image: image)
-        self.isFullResolution = isFullResolution
-        self.clipping = clipping
-        self.histogram = histogram
-        self.shadows = shadows
-        self.highlights = highlights
-        self.baselineEV = baselineEV
-        self.metadataEV = metadataEV
-        self.asShotWhiteBalance = asShotWhiteBalance
-        self.supportsRawNoiseReduction = supportsRawNoiseReduction
-        self.supportsRawDetail = supportsRawDetail
-        self.captureSharpeningReport = captureSharpeningReport
-        self.lensInfo = lensInfo
-        self.nativeWidth = nativeWidth
-        self.nativeHeight = nativeHeight
-        self.hdr = hdr
+    private init(imageBox: ImageBox, isFullResolution: Bool, clipping: CGImage?, histogram: [[Double]],
+                 shadows: Double?, highlights: Double?, baselineEV: Double, metadataEV: Double,
+                 asShotWhiteBalance: WhiteBalance?, supportsRawNoiseReduction: Bool,
+                 supportsRawDetail: Bool, captureSharpeningReport: CaptureSharpeningReport?,
+                 lensInfo: LensInfo?, nativeWidth: Int?, nativeHeight: Int?, hdr: HDRPresentation?) {
+        self.imageBox = imageBox; self.isFullResolution = isFullResolution; self.clipping = clipping
+        self.histogram = histogram; self.shadows = shadows; self.highlights = highlights
+        self.baselineEV = baselineEV; self.metadataEV = metadataEV; self.asShotWhiteBalance = asShotWhiteBalance
+        self.supportsRawNoiseReduction = supportsRawNoiseReduction; self.supportsRawDetail = supportsRawDetail
+        self.captureSharpeningReport = captureSharpeningReport; self.lensInfo = lensInfo
+        self.nativeWidth = nativeWidth; self.nativeHeight = nativeHeight; self.hdr = hdr
     }
 
-    init(
-        gpuSurface: IOSurfaceFrame,
-        isFullResolution: Bool,
-        clipping: CGImage?,
-        histogram: [[Double]],
-        shadows: Double?,
-        highlights: Double?,
-        baselineEV: Double,
-        metadataEV: Double,
-        asShotWhiteBalance: WhiteBalance?,
-        supportsRawNoiseReduction: Bool,
-        supportsRawDetail: Bool = false,
-        captureSharpeningReport: CaptureSharpeningReport? = nil,
-        lensInfo: LensInfo? = nil,
-        nativeWidth: Int? = nil,
-        nativeHeight: Int? = nil,
-        hdr: HDRPresentation? = nil
-    ) {
-        self.imageBox = ImageBox(surface: gpuSurface)
-        self.isFullResolution = isFullResolution
-        self.clipping = clipping
-        self.histogram = histogram
-        self.shadows = shadows
-        self.highlights = highlights
-        self.baselineEV = baselineEV
-        self.metadataEV = metadataEV
-        self.asShotWhiteBalance = asShotWhiteBalance
-        self.supportsRawNoiseReduction = supportsRawNoiseReduction
-        self.supportsRawDetail = supportsRawDetail
-        self.captureSharpeningReport = captureSharpeningReport
-        self.lensInfo = lensInfo
-        self.nativeWidth = nativeWidth
-        self.nativeHeight = nativeHeight
-        self.hdr = hdr
+    init(image: CGImage, isFullResolution: Bool, clipping: CGImage?, histogram: [[Double]],
+         shadows: Double?, highlights: Double?, baselineEV: Double, metadataEV: Double,
+         asShotWhiteBalance: WhiteBalance?, supportsRawNoiseReduction: Bool,
+         supportsRawDetail: Bool = false, captureSharpeningReport: CaptureSharpeningReport? = nil,
+         lensInfo: LensInfo? = nil, nativeWidth: Int? = nil, nativeHeight: Int? = nil, hdr: HDRPresentation? = nil) {
+        self.init(imageBox: ImageBox(image: image), isFullResolution: isFullResolution, clipping: clipping,
+                  histogram: histogram, shadows: shadows, highlights: highlights, baselineEV: baselineEV,
+                  metadataEV: metadataEV, asShotWhiteBalance: asShotWhiteBalance,
+                  supportsRawNoiseReduction: supportsRawNoiseReduction, supportsRawDetail: supportsRawDetail,
+                  captureSharpeningReport: captureSharpeningReport, lensInfo: lensInfo,
+                  nativeWidth: nativeWidth, nativeHeight: nativeHeight, hdr: hdr)
+    }
+
+    init(gpuSurface: IOSurfaceFrame, isFullResolution: Bool, clipping: CGImage?, histogram: [[Double]],
+         shadows: Double?, highlights: Double?, baselineEV: Double, metadataEV: Double,
+         asShotWhiteBalance: WhiteBalance?, supportsRawNoiseReduction: Bool,
+         supportsRawDetail: Bool = false, captureSharpeningReport: CaptureSharpeningReport? = nil,
+         lensInfo: LensInfo? = nil, nativeWidth: Int? = nil, nativeHeight: Int? = nil, hdr: HDRPresentation? = nil) {
+        self.init(imageBox: ImageBox(surface: gpuSurface), isFullResolution: isFullResolution, clipping: clipping,
+                  histogram: histogram, shadows: shadows, highlights: highlights, baselineEV: baselineEV,
+                  metadataEV: metadataEV, asShotWhiteBalance: asShotWhiteBalance,
+                  supportsRawNoiseReduction: supportsRawNoiseReduction, supportsRawDetail: supportsRawDetail,
+                  captureSharpeningReport: captureSharpeningReport, lensInfo: lensInfo,
+                  nativeWidth: nativeWidth, nativeHeight: nativeHeight, hdr: hdr)
     }
 }
 
@@ -449,6 +416,22 @@ extension RenderEngine {
     private final class CancellationProbe: @unchecked Sendable {
         let shouldCancel: () -> Bool
         init(_ shouldCancel: @escaping () -> Bool) { self.shouldCancel = shouldCancel }
+    }
+
+    func withCancellationCallback<T>(_ shouldCancel: (() -> Bool)?, _ body: () throws -> T) rethrows -> T {
+        guard let shouldCancel, let session else {
+            return try body()
+        }
+        let probe = CancellationProbe(shouldCancel)
+        let context = Unmanaged.passUnretained(probe).toOpaque()
+        _ = sony2fuji_session_set_cancellation_callback(session, { pointer in
+            guard let pointer else { return 0 }
+            return Unmanaged<CancellationProbe>.fromOpaque(pointer).takeUnretainedValue().shouldCancel() ? 1 : 0
+        }, context)
+        defer {
+            _ = sony2fuji_session_set_cancellation_callback(session, nil, nil)
+        }
+        return try body()
     }
 
     func predecodeForBatch(_ url: URL, settings: Adjustments, exportFormat: ExportFormat? = nil,

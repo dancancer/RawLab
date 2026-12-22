@@ -29,6 +29,7 @@ namespace sony2fuji {
 struct PostDemosaicCaptureKey {
     BayerDemosaicMethod bayerDemosaic = BayerDemosaicMethod::Legacy;
     bool halfSize = false;
+    bool fastAhdDemosaic = false;
     int rawNoiseReduction = 0;
     int wbMode = 0;
     std::array<float, 4> multipliers{};
@@ -343,6 +344,7 @@ private:
         DcrawWhiteBalanceMode whiteBalance = DcrawWhiteBalanceMode::Camera;
         std::array<float, 4> multipliers{};
         bool halfSize = false;
+        bool fastAhdDemosaic = false;
         int rawNoiseReduction = 0;
         const RAWBayerOverride* replacement = nullptr;
         const HDRCameraProfile* cameraProfile = nullptr;
@@ -372,7 +374,11 @@ private:
         bool metadataReady,
         bool autoWB
     );
-    ErrorCode admitDemosaicMemory(const RAWProcessOptions& options, bool effectiveHalfSize) const;
+    ErrorCode admitDemosaicMemory(
+        const RAWProcessOptions& options,
+        bool effectiveHalfSize,
+        bool fullResSingleDemosaic = false
+    ) const;
     ErrorCode resolveProcessCameraMatrix(
         const RAWProcessOptions& options,
         int channels,
@@ -415,7 +421,8 @@ private:
         const RAWProcessOptions& options,
         DcrawWhiteBalanceMode wbMode,
         const std::array<float, 4>& multipliers,
-        bool effectiveHalfSize
+        bool effectiveHalfSize,
+        bool fastAhdDemosaic = false
     ) const;
     void tryPopulateCaptureCache(
         const PostDemosaicCaptureKey& key,

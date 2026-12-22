@@ -104,7 +104,10 @@ public partial class MainWindow
             if (previewController.View.PhotoMargin != dialog.PhotoMargins)
                 SetPhotoMargin(dialog.PhotoMargins);
             if (documentController.CaptureSharpeningDefaults != dialog.CaptureSharpeningDefaults)
+            {
                 documentController.CaptureSharpeningDefaults = dialog.CaptureSharpeningDefaults;
+                previewController.InvalidateWarmSessionsAndPrefetch();
+            }
             if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
             RefreshAgentUiState();
         }

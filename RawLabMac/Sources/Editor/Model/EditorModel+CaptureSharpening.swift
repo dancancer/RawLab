@@ -7,6 +7,43 @@ extension EditorModel {
         CaptureSharpeningDefaults.load(from: captureSharpeningDefaultsStore).initialSettings
     }
 
+    func observeCaptureSharpeningDefaultsStore() {
+        let hadObserver = captureSharpeningDefaultsObserver != nil
+        if let observer = captureSharpeningDefaultsObserver {
+            NotificationCenter.default.removeObserver(observer)
+            captureSharpeningDefaultsObserver = nil
+        }
+        let previous = lastObservedCaptureSharpeningDefault
+        let current = configuredCaptureSharpeningDefault
+        lastObservedCaptureSharpeningDefault = current
+        if hadObserver && current != previous {
+            invalidateWarmSessionCacheForCaptureSharpeningDefaultsChange()
+        }
+        let store = captureSharpeningDefaultsStore
+        captureSharpeningDefaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: store,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            let handle = {
+                let next = self.configuredCaptureSharpeningDefault
+                guard next != self.lastObservedCaptureSharpeningDefault else { return }
+                self.lastObservedCaptureSharpeningDefault = next
+                self.invalidateWarmSessionCacheForCaptureSharpeningDefaultsChange()
+            }
+            if Thread.isMainThread { handle() }
+            else { DispatchQueue.main.async(execute: handle) }
+        }
+    }
+
+    func invalidateWarmSessionCacheForCaptureSharpeningDefaultsChange() {
+        cancelAdjacentPrefetch()
+        queue.async { [weak self] in
+            self?.clearWarmSessionCache()
+        }
+    }
+
     static func resolveOpenBaselineCaptureSharpening(
         url: URL,
         restored: MacPhotoEditState?,

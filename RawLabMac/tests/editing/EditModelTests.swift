@@ -948,6 +948,64 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
+    static func stage1ResponsivenessChecks(root: URL, input raw: URL) throws {
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("stage1-looks"),
+            editDirectory: root.appendingPathComponent("stage1-edits"),
+            batchDirectory: root.appendingPathComponent("stage1-batch")
+        )
+        model.updatePreviewLongEdge(1000)
+        model.open(raw)
+        try waitForRender(model, "stage1 initial RAW open")
+
+        // 1. Collapsed scopes must not eagerly materialize a GPU surface into a CPU CGImage.
+        if let frame = model.result, frame.gpuSurface != nil {
+            try check(!model.scopesPanelExpanded && !frame.hasMaterializedCGImage,
+                      "collapsed scopes leave GPU surface unmaterialized on main thread")
+        }
+
+        // 2. Non-identity geometry outside geometryDraft must use .interactive pass while dragging.
+        model.settings.setGeometry(.straightenDegrees, to: 2.0)
+        try waitForRender(model, "stage1 non-identity geometry settle")
+        model.setInteracting(true)
+        model.settings.exposure = 0.5
+        let interactiveDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < interactiveDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.status.hasPrefix(L10n.text("交互预览")),
+                  "non-identity geometry outside geometryDraft renders with interactive pass during drag (got \(model.status))")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-drag exact settle")
+
+        // 3. Soft memory-pressure reclaim (releaseEngine: false) preserves warm engine & originalCache.
+        model.reclaimPreviewCaches(releaseEngine: false)
+        let afterSoftReclaim = model.queue.sync {
+            (hasOriginal: model.originalCache != nil, hasEngine: model.engine != nil)
+        }
+        try check(model.exactPreviewCache.totalBytes == 0 && model.completedEditPreview == nil,
+                  "soft memory-pressure reclaim clears secondary preview caches")
+        try check(afterSoftReclaim.hasOriginal && afterSoftReclaim.hasEngine,
+                  "soft memory-pressure reclaim retains warm engine and originalCache")
+
+        // 4. Superseding an in-flight exact WB render with an interactive drag cancels cleanly without error.
+        let asShotTemp = model.settings.asShotWhiteBalance?.temperature ?? 5500
+        model.settings.set(.temperature, to: asShotTemp - 1800)
+        model.launchNextRender()
+        let startedExact = model.workerActive
+        model.setInteracting(true)
+        model.settings.exposure = 0.85
+        let cancelDeadline = Date().addingTimeInterval(30)
+        while (model.workerActive || model.scheduler.hasPending) && Date() < cancelDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(startedExact && model.error == nil && !model.previewOutdated && model.result != nil,
+                  "cancelling superseded exact WB render produces no error and publishes queued interactive frame")
+        model.setInteracting(false)
+        try waitForRender(model, "stage1 post-cancel exact settle")
+        print("PASS: Stage 1 responsiveness checks (collapsed scopes, geometry interactive pass, soft reclaim, exact cancellation)")
+    }
+
     static func analogResetHostChecks(root: URL, source: URL) throws {
         defer { EditorModel.analogAvailabilityOverride = nil }
         for available in [false, true] {
@@ -1367,20 +1425,34 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(probeLock.withLock { syncMainThreadProbeCalls == 0 },
                   "SDR RAW open() must not probe camera HDR synchronously on the main thread")
         var sawResultBeforeNeutral = false
+        var observedResultIDs: [ObjectIdentifier] = []
         let earlyDeadline = Date().addingTimeInterval(30)
         while (uneditedModel.busy || uneditedModel.result == nil) && uneditedModel.error == nil && Date() < earlyDeadline {
-            if uneditedModel.result != nil && uneditedModel.neutral == nil {
-                sawResultBeforeNeutral = true
+            if let r = uneditedModel.result {
+                let rid = ObjectIdentifier(r.storageIdentity)
+                if observedResultIDs.last != rid { observedResultIDs.append(rid) }
+                if uneditedModel.neutral == nil { sawResultBeforeNeutral = true }
             }
             RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+        if let finalResult = uneditedModel.result {
+            let rid = ObjectIdentifier(finalResult.storageIdentity)
+            if observedResultIDs.last != rid { observedResultIDs.append(rid) }
         }
         try check(uneditedModel.error == nil && uneditedModel.result != nil && uneditedModel.neutral != nil,
                   "open-latency 12.6MP unedited RAW must settle cleanly")
         try check(sawResultBeforeNeutral,
                   "opening a RAW must publish result before the 4096px neutral reference finishes")
+        try check(observedResultIDs.count >= 2,
+                  "progressive cold RAW open must publish fast stage-1 preview then upgrade to exact stage-2 (observed \(observedResultIDs.count) frame(s))")
         let uneditedDecodes = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
-        try check(uneditedDecodes == 1,
-                  "opening a >10.67 MP unedited RAW decodes the RAW once across result and 4096px reference (got \(uneditedDecodes))")
+        try check(uneditedDecodes == 2,
+                  "progressive >10.67 MP unedited RAW open decodes stage-1 half-size + stage-2 exact with 0 extra decodes for 4096px reference (got \(uneditedDecodes))")
+        uneditedModel.settings.exposure = 0.25
+        try waitForRender(uneditedModel, "post-open slider edit on unedited RAW")
+        let uneditedDecodesAfterSlider = uneditedModel.queue.sync { uneditedModel.engine?.rawDecodeCount ?? 0 }
+        try check(uneditedDecodesAfterSlider == uneditedDecodes,
+                  "first slider edit after progressive unedited RAW open reuses warm exact cache with 0 extra decodes (got \(uneditedDecodesAfterSlider))")
         try check(probeLock.withLock { asyncBackgroundProbeCalls == 1 } && uneditedModel.sourceSupportsCameraHDR,
                   "SDR RAW open() probes camera HDR asynchronously on a background thread and publishes sourceSupportsCameraHDR")
 
@@ -1397,8 +1469,255 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(geomModel, "open-latency 12.6MP geometry-edited CPU RAW")
         let geomDecodes = geomModel.queue.sync { geomModel.engine?.rawDecodeCount ?? 0 }
         try check(geomDecodes == 1,
-                  "opening a >10.67 MP geometry-edited RAW decodes the RAW once across result, original, and neutral (got \(geomDecodes))")
-        print("PASS: >10.67 MP RAW open publishes result before neutral, performs 1 RAW decode (GPU & CPU+geometry), and probes camera HDR off main thread")
+                  "opening a >10.67 MP geometry-edited RAW skips progressive half-size and decodes exact once (got \(geomDecodes))")
+
+        let editedDir = root.appendingPathComponent("open-perf-edited-wb-lens-edits")
+        let editedStore = try MacEditPersistence(directory: editedDir)
+        var editedSettings = Adjustments()
+        editedSettings.set(.temperature, to: 4370)
+        editedSettings.set(.tint, to: -24)
+        editedSettings.lensCorrection = LensCorrectionSettings(distortion: true, tca: false, autoCrop: true, mode: .automatic, vignetting: false)
+        try editedStore.save(dng, state: MacPhotoEditState(settings: editedSettings, filmID: ""))
+        let editedModel = EditorModel(lookDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-looks"),
+                                      editDirectory: editedDir,
+                                      batchDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-batch"))
+        editedModel.updatePreviewLongEdge(1000)
+        editedModel.open(dng)
+        try waitForRender(editedModel, "open-latency edited WB+lens RAW")
+        let editedInitialState = editedModel.queue.sync {
+            (decodes: editedModel.engine?.rawDecodeCount ?? 0,
+             hasOriginal: editedModel.originalCache != nil,
+             hasGeometryRef: editedModel.geometryReferenceCache != nil)
+        }
+        try check(editedInitialState.decodes == 2,
+                  "opening a custom-WB + lens-corrected RAW isolates neutral reference so activeEngine decodes stage-1 + stage-2 only (got \(editedInitialState.decodes))")
+        try check(!editedInitialState.hasOriginal && editedInitialState.hasGeometryRef,
+                  "opening a lens-corrected RAW defers unused lens-off originalCache while populating geometryReferenceCache")
+        editedModel.settings.exposure = 0.45
+        try waitForRender(editedModel, "post-open slider edit on custom-WB + lens RAW")
+        let decodesAfterSlider = editedModel.queue.sync { editedModel.engine?.rawDecodeCount ?? 0 }
+        try check(decodesAfterSlider == editedInitialState.decodes,
+                  "first slider edit after opening custom-WB + lens RAW reuses warm activeEngine cache with 0 extra decodes (got \(decodesAfterSlider))")
+        editedModel.settings.lensCorrection = nil
+        try waitForRender(editedModel, "disable lens correction lazily populates originalCache")
+        let hasOriginalAfterLensOff = editedModel.queue.sync { editedModel.originalCache != nil }
+        try check(hasOriginalAfterLensOff,
+                  "disabling lens correction lazily populates originalCache")
+        print("PASS: >10.67 MP RAW open publishes progressive stage-1 before exact stage-2 & neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
+    }
+
+    static func warmSessionCacheAndPrefetchChecks(root: URL) throws {
+        let folder = root.appendingPathComponent("warm-prefetch-folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let p1 = folder.appendingPathComponent("01.dng")
+        let p2 = folder.appendingPathComponent("02.dng")
+        let p3 = folder.appendingPathComponent("03.dng")
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 700, to: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1100, to: p2)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 1500, to: p3)
+
+        let editDir = root.appendingPathComponent("warm-prefetch-edits")
+        let store = try MacEditPersistence(directory: editDir)
+        var p2Settings = Adjustments()
+        p2Settings.exposure = 0.35
+        p2Settings.contrast = 1.15
+        try store.save(p2, state: MacPhotoEditState(settings: p2Settings, filmID: ""))
+
+        let model = EditorModel(lookDirectory: root.appendingPathComponent("warm-prefetch-looks"),
+                                editDirectory: editDir,
+                                batchDirectory: root.appendingPathComponent("warm-prefetch-batch"))
+        model.updatePreviewLongEdge(1000)
+        model.updateBrowsingFolderPhotos([p1, p2, p3])
+
+        // 1. Open p1 and wait for idle adjacent prefetch to warm p2.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch open p1")
+        let p1DecodesAfterInitial = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1Bytes = model.result!.image.dataProvider!.data! as Data
+        let prefetchDeadline = Date().addingTimeInterval(30)
+        while model.warmSessionCacheCount < 1 && Date() < prefetchDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(model.warmSessionCacheCount == 1,
+                  "idle adjacent prefetch warms next photo p2 into standby LRU cache (count=\(model.warmSessionCacheCount))")
+
+        // 2. Step forward to p2: hits prefetched warm session with 0 foreground decodes (1 exact decode total).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch open prefetched p2")
+        let p2Decodes = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2Decodes == 1,
+                  "opening prefetched p2 adopts exact prefetched session with 0 foreground decodes (got \(p2Decodes))")
+        try check(abs(model.settings.exposure - 0.35) < 0.001 && abs(model.settings.contrast - 1.15) < 0.001,
+                  "opening prefetched p2 restores saved edits")
+
+        // 3. Step backward to p1: hits parked LRU session with 0 extra decodes and updates browsingDirection to -1.
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch revisit parked p1")
+        let p1DecodesAfterRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        let p1RevisitBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1DecodesAfterRevisit == p1DecodesAfterInitial && p1RevisitBytes == p1Bytes,
+                  "revisiting parked p1 hits LRU warm session with 0 extra decodes and identical pixels")
+        try check(model.browsingDirection == -1,
+                  "stepping backward updates prefetch browsingDirection to -1 (got \(model.browsingDirection))")
+
+        // 4. Open p3 and verify standby cache stays bounded at <= maxStandbyCount (2) with [p2, p1].
+        model.open(p3)
+        try waitForRender(model, "warm-prefetch open p3")
+        try check(model.warmSessionCacheCount <= MacWarmPhotoSessionCache.maxStandbyCount && model.warmSessionCacheCount >= 1,
+                  "standby warm session LRU remains bounded <= \(MacWarmPhotoSessionCache.maxStandbyCount) (got \(model.warmSessionCacheCount))")
+
+        // 4b. Re-opening oldest standby entry p2 while standby is full ([p2, p1]) must take p2 BEFORE parking p3 (0 extra decodes).
+        model.open(p2)
+        try waitForRender(model, "warm-prefetch revisit oldest standby p2 without self-eviction")
+        let p2DecodesAfterFullStandbyRevisit = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
+        try check(p2DecodesAfterFullStandbyRevisit == p2Decodes,
+                  "re-opening oldest standby entry p2 must take before parking outgoing p3 with 0 extra decodes (got \(p2DecodesAfterFullStandbyRevisit) vs \(p2Decodes))")
+
+        // 5. Modify p1 on disk -> stale LRU entry must be evicted and fresh pixels rendered.
+        try FileManager.default.removeItem(at: p1)
+        try writeSyntheticBayerDNG(width: 4096, height: 3072, signal: 2100, to: p1)
+        model.open(p1)
+        try waitForRender(model, "warm-prefetch modified p1 invalidates stale LRU")
+        let p1ModifiedBytes = model.result!.image.dataProvider!.data! as Data
+        try check(p1ModifiedBytes != p1Bytes,
+                  "modifying p1 on disk invalidates stale LRU entry and renders fresh pixels")
+
+        // 6. Memory warning reclaimPreviewCaches(releaseEngine: false) clears all standby LRU entries.
+        try check(model.warmSessionCacheCount > 0, "standby LRU cache is non-empty before reclaim")
+        model.reclaimPreviewCaches(releaseEngine: false)
+        try check(model.warmSessionCacheCount == 0,
+                  "reclaimPreviewCaches(releaseEngine: false) clears standby LRU warm sessions")
+
+        // 7. H4: MacWarmPhotoSession.normalizedSettings preserves raster relative WB edits while normalizing RAW as-shot WB.
+        var rasterWarmA = Adjustments()
+        rasterWarmA.temperature = 7600
+        rasterWarmA.tint = 18
+        var rasterWarmB = Adjustments()
+        rasterWarmB.temperature = 5100
+        rasterWarmB.tint = -14
+        try check(MacWarmPhotoSession.normalizedSettings(rasterWarmA, isRaster: true)
+                    != MacWarmPhotoSession.normalizedSettings(rasterWarmB, isRaster: true),
+                  "H4: raster normalizedSettings distinguishes relative WB edits while in camera WB mode")
+        var rasterWithStaleAsShot = rasterWarmA
+        rasterWithStaleAsShot.resolveWhiteBalance(WhiteBalance(temperature: 5400, tint: 4))
+        rasterWithStaleAsShot.temperature = rasterWarmA.temperature
+        rasterWithStaleAsShot.tint = rasterWarmA.tint
+        try check(MacWarmPhotoSession.normalizedSettings(rasterWarmA, isRaster: true)
+                    == MacWarmPhotoSession.normalizedSettings(rasterWithStaleAsShot, isRaster: true),
+                  "H4: raster normalizedSettings ignores stale asShotWhiteBalance metadata")
+        let rawAsShotUnresolved = Adjustments()
+        var rawAsShotResolved = Adjustments()
+        rawAsShotResolved.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 7))
+        try check(MacWarmPhotoSession.normalizedSettings(rawAsShotUnresolved, isRaster: false)
+                    == MacWarmPhotoSession.normalizedSettings(rawAsShotResolved, isRaster: false),
+                  "H4: RAW normalizedSettings collapses as-shot WB metadata differences")
+        var rawCustomWB = Adjustments()
+        rawCustomWB.set(.temperature, to: 7200)
+        rawCustomWB.whiteBalanceMode = .custom
+        try check(MacWarmPhotoSession.normalizedSettings(rawCustomWB, isRaster: false)
+                    != MacWarmPhotoSession.normalizedSettings(rawAsShotUnresolved, isRaster: false),
+                  "H4: RAW normalizedSettings preserves custom WB edits")
+
+        // 8. Cross-PR Semantic #4: adjacent prefetch aligns with Auto CaptureSharpeningDefaults, preserves captureSharpeningReport, and invalidates on defaults change.
+        let csSuite = "rawlab.test.warm.cs.\(UUID().uuidString)"
+        let csDefaults = UserDefaults(suiteName: csSuite)!
+        defer { csDefaults.removePersistentDomain(forName: csSuite) }
+        CaptureSharpeningDefaults.factoryDefault.save(to: csDefaults)
+        let csModel = EditorModel(lookDirectory: root.appendingPathComponent("warm-cs-looks"),
+                                  editDirectory: root.appendingPathComponent("warm-cs-edits"),
+                                  batchDirectory: root.appendingPathComponent("warm-cs-batch"))
+        csModel.captureSharpeningDefaultsStore = csDefaults
+        csModel.updatePreviewLongEdge(1000)
+        csModel.updateBrowsingFolderPhotos([p1, p3])
+        csModel.open(p1)
+        try waitForRender(csModel, "warm-cs open p1")
+        let csPrefetchDeadline = Date().addingTimeInterval(30)
+        while csModel.warmSessionCacheCount < 1 && Date() < csPrefetchDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(csModel.warmSessionCacheCount == 1, "warm-cs adjacent prefetch warms untouched p3")
+        csModel.open(p3)
+        try waitForRender(csModel, "warm-cs adopt prefetched p3")
+        let csP3Decodes = csModel.queue.sync { csModel.engine?.rawDecodeCount ?? 0 }
+        let csAutoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
+        try check(csP3Decodes == 1,
+                  "Cross-PR #4: prefetched untouched RAW with Auto CS hits warm session with 1 total decode (got \(csP3Decodes))")
+        try check(csModel.settings.captureSharpening == csAutoDefault &&
+                  csModel.openBaselineCaptureSharpening == csAutoDefault &&
+                  csModel.captureSharpeningReport != nil &&
+                  !csModel.isAdjustmentModified(.tool(.captureSharpening)),
+                  "Cross-PR #4: warm exact hit publishes captureSharpeningReport and aligns baseline with Auto CaptureSharpeningDefaults")
+
+        // Changing CaptureSharpeningDefaults invalidates warmSessionCache immediately.
+        try check(csModel.warmSessionCacheCount >= 1, "warm-cs cache holds parked p1 before defaults change")
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 1.25).save(to: csDefaults)
+        try check(csModel.warmSessionCacheCount == 0,
+                  "changing CaptureSharpeningDefaults invalidates warmSessionCache")
+
+        // M4 & M5: CachedFrame.matches checks DCP inputProfile file identity, includeClipping + result.clipping, and baselineCaptureSharpening.
+        let tinyImg = rasterFixtureImage()
+        let baseRendered = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true)
+        let clipRendered = RenderedImage(image: tinyImg, isFullResolution: false, clipping: tinyImg,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true)
+        let testSource = MacReferenceSource(p1, raster: false, hdrFingerprint: nil)
+        let baseWork = EditorModel.RenderWork(
+            file: p1, settings: csModel.settings, source: testSource, lut: nil, edge: 1000,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: true, tileRenderID: UUID(), baselineCaptureSharpening: csAutoDefault
+        )
+        let missingClipFrame = MacWarmPhotoSession.CachedFrame(
+            normalizedSettings: MacWarmPhotoSession.normalizedSettings(csModel.settings, isRaster: false),
+            baselineCaptureSharpening: csAutoDefault, lut: nil, lutIdentity: nil, inputProfileIdentity: nil,
+            edge: 1000, includeClipping: true, result: baseRendered, neutral: baseRendered,
+            originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+        )
+        try check(!missingClipFrame.matches(baseWork),
+                  "M5: CachedFrame.matches rejects includeClipping request when result.clipping is nil")
+        let wrongBaselineFrame = MacWarmPhotoSession.CachedFrame(
+            normalizedSettings: MacWarmPhotoSession.normalizedSettings(csModel.settings, isRaster: false),
+            baselineCaptureSharpening: .v4LegacyDefault, lut: nil, lutIdentity: nil, inputProfileIdentity: nil,
+            edge: 1000, includeClipping: true, result: clipRendered, neutral: baseRendered,
+            originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+        )
+        try check(!wrongBaselineFrame.matches(baseWork),
+                  "CachedFrame.matches rejects frame with mismatched baselineCaptureSharpening")
+
+        // Cross-PR #8 & M1/M6: publishEarlyResult guards captureSharpeningReport on Stage-1 progressive preview,
+        // preserves prior lensInfo when incoming lensInfo is nil, and marks progressive preview interactive/outdated.
+        let prevLens = LensInfo(state: .matched, detectedLens: "FE 35mm", selectedLens: "FE 35mm",
+                                focalLength: 35, appliedDistortion: true, appliedTCA: false,
+                                cropScale: 1.0, candidates: [])
+        let settledReport = CaptureSharpeningReport(requested: true, eligible: true, applied: true,
+                                                    autoSource: .imageOnly, appliedSigma: 0.72, estimatedAutoSigma: 0.72)
+        let stage1Report = CaptureSharpeningReport(requested: true, eligible: true, applied: true,
+                                                   autoSource: .imageOnly, appliedSigma: 1.11, estimatedAutoSigma: 1.11)
+        let settledFrame = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [[1], [1], [1]], shadows: 0, highlights: 0, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true,
+            captureSharpeningReport: settledReport, lensInfo: prevLens)
+        let stage1Frame = RenderedImage(image: tinyImg, isFullResolution: false, clipping: nil,
+            histogram: [], shadows: nil, highlights: nil, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false, supportsRawDetail: true,
+            captureSharpeningReport: stage1Report, lensInfo: nil)
+        csModel.result = settledFrame
+        csModel.captureSharpeningReport = settledReport
+        csModel.previewOutdated = false
+        let earlyWork = csModel.renderWork(file: p3, preview: csModel.settings, edge: 1000, pass: .exact)
+        let earlyReq = csModel.submitScheduledRender(earlyWork, fileID: p3.standardizedFileURL.path, pass: .exact)
+        csModel.workerActive = true
+        csModel.publishEarlyResult(earlyReq, result: stage1Frame, probedCameraHDR: nil, isProgressivePreview: true)
+        csModel.workerActive = false
+        csModel.invalidateScheduledRenders()
+        try check(csModel.captureSharpeningReport == settledReport,
+                  "Cross-PR #8: publishEarlyResult(isProgressivePreview: true) does not overwrite captureSharpeningReport with Stage-1 half-res estimate")
+        try check(csModel.result?.lensInfo == prevLens,
+                  "M1: publishEarlyResult preserves previous lensInfo when incoming frame has nil lensInfo for same photo")
+        try check(csModel.statusState == .interactive(stage1Frame.pixelWidth, stage1Frame.pixelHeight) && csModel.previewOutdated,
+                  "M6: publishEarlyResult(isProgressivePreview: true) reports interactive status and marks previewOutdated until Stage 2 settles")
+        print("PASS: warm LRU session cache, idle adjacent prefetch, stale-file invalidation, memory-warning eviction, H4/M1/M4/M5/M6, and Cross-PR #4/#8")
     }
 
     static func main() throws {
@@ -1455,6 +1774,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try resetTransactionChecks(root: root, source: a, otherSource: b)
         try analogResetHostChecks(root: root, source: a)
         try largeRawOpenLatencyChecks(root: root)
+        try warmSessionCacheAndPrefetchChecks(root: root)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6
@@ -1614,6 +1934,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 .appendingPathComponent("../../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
         if FileManager.default.fileExists(atPath: detailRAW.path) {
             try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+            try autoreleasepool { try stage1ResponsivenessChecks(root: root, input: detailRAW) }
             try autoreleasepool { try captureSharpeningChecks(root: root, input: detailRAW) }
         } else {
             let syntheticBayer = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -1881,7 +2202,28 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             }
 
             let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
-            try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            if let dcpFrameResult = dcpRender, let baseFrameResult = baseRender {
+                let dcpSource = MacReferenceSource(bayerDng, raster: false, hdrFingerprint: nil)
+                let dcpWork = EditorModel.RenderWork(
+                    file: bayerDng, settings: dcpSettings, source: dcpSource, lut: nil, edge: 64,
+                    pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+                    includeClipping: false, tileRenderID: UUID(), baselineCaptureSharpening: .v4LegacyDefault
+                )
+                let dcpCachedFrame = MacWarmPhotoSession.CachedFrame(
+                    normalizedSettings: MacWarmPhotoSession.normalizedSettings(dcpSettings, isRaster: false),
+                    baselineCaptureSharpening: .v4LegacyDefault, lut: nil, lutIdentity: nil,
+                    inputProfileIdentity: MacWarmPhotoSession.dcpInputProfileIdentity(for: dcpSettings, isRaster: false, directory: storeDir),
+                    edge: 64, includeClipping: false, result: dcpFrameResult, neutral: baseFrameResult,
+                    originalSourceSize: nil, probedCameraHDR: nil, probedCameraHDRProcessing: nil
+                )
+                try check(dcpCachedFrame.matches(dcpWork, inputProfileDirectory: storeDir),
+                          "M4: CachedFrame.matches hits while DCP inputProfile file identity is intact")
+                try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+                try check(!dcpCachedFrame.matches(dcpWork, inputProfileDirectory: storeDir),
+                          "M4: CachedFrame.matches rejects warm frame after DCP inputProfile is tampered on disk")
+            } else {
+                try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
+            }
             var tamperDetected = false
             do {
                 _ = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
