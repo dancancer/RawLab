@@ -6,11 +6,27 @@
 
 #include <cstdio>
 
+#include "Generated/AdjustmentFieldSpec.g.h"
+#include "Generated/AgentPolicy.g.h"
+#include "Generated/Catalog.g.h"
+#include "Generated/Strings.g.h"
+#include "Generated/Version.g.h"
 #include "sony2fuji_c.h"
+
+static_assert(rawlab::generated::kAllFields.size() == 120);
+static_assert(rawlab::generated::kTransferFieldIds.size() == 117);
+static_assert(rawlab::generated::kMasterRecipes.size() == 14);
+static_assert(rawlab::generated::kBundledLooks.size() == 24);
+static_assert(rawlab::generated::kBuildNumber >= 1);
+static_assert(rawlab::generated::kNominalMaxPlanSteps >= 1);
+static_assert(rawlab::generated::translate("曝光", rawlab::generated::Locale::En) == "Exposure");
 
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
+    QGuiApplication::setApplicationVersion(
+        QString::fromUtf8(rawlab::generated::kVersion.data(),
+                          static_cast<qsizetype>(rawlab::generated::kVersion.size())));
 
     QCommandLineParser parser;
     parser.addHelpOption();
