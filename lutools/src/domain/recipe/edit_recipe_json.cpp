@@ -941,9 +941,9 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         const auto lpKey = camera.contains("lens_profile_id") ? ".lens_profile_id" : ".lens_profile";
         if (!lpVal.is_null()) {
             config.lensProfileId = optionalText(lpVal, path + lpKey, sessionMode);
-        if (!config.lensProfileId.empty() && ((!sessionMode && config.lensFlags() == 0) || !validProfileId(config.lensProfileId))) {
-            throw std::invalid_argument(path + lpKey + " requires active lens correction and a valid id");
-        }
+            if (!config.lensProfileId.empty() && ((!sessionMode && config.lensFlags() == 0) || !validProfileId(config.lensProfileId))) {
+                throw std::invalid_argument(path + lpKey + " requires active lens correction and a valid id");
+            }
         }
     }
 
@@ -981,17 +981,18 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         config.useAi = boolean(camera, "use_ai", path) != 0;
         if (camera.contains("processing_version")) {
             config.hasProcessingVersion = true;
-            config.processingVersion = static_cast<ProcessingVersion>(
-                integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
+            config.processingVersion = static_cast<ProcessingVersion>(integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
         }
-        const bool hasRawDetail = camera.contains("raw_detail");
+        const bool v4 = config.hasProcessingVersion && usesCaptureSharpening(config.processingVersion), hasRawDetail = camera.contains("raw_detail");
         if (hasRawDetail) {
             const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
             if (detail != "on" && detail != "off") throw std::invalid_argument(path + ".raw_detail must be on or off");
+            if (!v4) throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
             config.rawDetail = (detail == "on");
         }
         config.captureSharpening.enabled = config.rawDetail;
         if (camera.contains("capture_sharpening") && !camera.at("capture_sharpening").is_null()) {
+            if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version 4");
             const auto cs = parseCaptureSharpeningJson(camera.at("capture_sharpening"), path + ".capture_sharpening");
             if (hasRawDetail && config.rawDetail != cs.enabled) throw std::invalid_argument(path + ".capture_sharpening.enabled conflicts with raw_detail");
             config.captureSharpening = cs; config.rawDetail = cs.enabled;

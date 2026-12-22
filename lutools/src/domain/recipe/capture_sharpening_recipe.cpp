@@ -220,43 +220,6 @@ void parseSdrCaptureSharpeningJson(
     }
 }
 
-void parseHdrCamDevCaptureSharpeningJson(
-    const Json& camera,
-    const std::string& path,
-    CanonicalCameraDevelopment& config
-) {
-    const bool hasRawDetail = camera.contains("raw_detail");
-    if (hasRawDetail) {
-        const auto& v = camera.at("raw_detail");
-        if (!v.is_string() || v.get<std::string>().empty()) {
-            throw std::invalid_argument(path + ".raw_detail must be on or off");
-        }
-        const auto detail = v.get<std::string>();
-        if (detail != "on" && detail != "off") {
-            throw std::invalid_argument(path + ".raw_detail must be on or off");
-        }
-        if (!config.hasProcessingVersion || !usesCaptureSharpening(config.processingVersion)) {
-            throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
-        }
-        config.rawDetail = (detail == "on");
-    }
-    config.captureSharpening = CaptureSharpeningConfig{};
-    config.captureSharpening.enabled = config.rawDetail;
-
-    if (camera.contains("capture_sharpening")) {
-        if (!config.hasProcessingVersion || !usesCaptureSharpening(config.processingVersion)) {
-            throw std::invalid_argument(path + ".capture_sharpening requires processing_version 4");
-        }
-        const auto cs = parseCaptureSharpeningJson(
-            camera.at("capture_sharpening"), path + ".capture_sharpening");
-        if (hasRawDetail && config.rawDetail != cs.enabled) {
-            throw std::invalid_argument(path + ".raw_detail conflicts with capture_sharpening.enabled");
-        }
-        config.captureSharpening = cs;
-        config.rawDetail = cs.enabled;
-    }
-}
-
 SerializedCaptureSharpeningDecision validateCaptureSharpeningForSerialization(
     const EditRecipe& recipe
 ) {

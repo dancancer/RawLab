@@ -266,8 +266,8 @@ void testLocalMasksAndSpotHealContracts() {
     };
     {
         tlv::FrameBuilder b(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
-        b.addU32(tlv::Tag::SchemaVersion, 27u);
-        expectRollback(b.build(), "unsupported schema_version 27 must rollback in RFB1");
+        b.addU32(tlv::Tag::SchemaVersion, 28u);
+        expectRollback(b.build(), "unsupported schema_version 28 must rollback in RFB1");
     }
     {
         const uint8_t badBlob[8] = {2, 0, 0, 0, 0, 0, 0, 0};

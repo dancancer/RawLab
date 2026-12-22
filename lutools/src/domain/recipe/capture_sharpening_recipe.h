@@ -58,12 +58,6 @@ void parseSdrCaptureSharpeningJson(
     CanonicalEditState& parsed
 );
 
-void parseHdrCamDevCaptureSharpeningJson(
-    const nlohmann::json& camera,
-    const std::string& path,
-    CanonicalCameraDevelopment& config
-);
-
 struct SerializedCaptureSharpeningDecision {
     CaptureSharpeningConfig effective{};
     bool requiresV27 = false;

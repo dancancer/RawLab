@@ -523,7 +523,8 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
     const bool geometryMatchesSensor = channels == 3 &&
         width == rawProcessor_->imgdata.sizes.iwidth && height == rawProcessor_->imgdata.sizes.iheight;
-    const bool canCache = !effectiveHalfSize && !replacement && supportsCaptureSharpeningSource_ && geometryMatchesSensor;
+    const bool canCache = options.processingVersion >= 4 && !effectiveHalfSize && !replacement &&
+        supportsCaptureSharpeningSource_ && geometryMatchesSensor;
     CaptureClipMask clipMask;
     const bool clipReady = (sharpenSource || canCache) && geometryMatchesSensor &&
         detail::buildSensorClipMask(rawProcessor_->imgdata, width, height, clipMask);
