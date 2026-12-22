@@ -6,6 +6,19 @@ import AppKit
 extension EditorView {
     var photoPane: some View {
         workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                GeometryReader { area in
+                    Color.clear.onChange(of: area.size, initial: true) { _, size in
+                        guard model.result == nil, model.file == nil, size.width > 0, size.height > 0 else { return }
+                        let initialEdge = viewport.previewLongEdge(
+                            canvas: size, displayScale: displayScale,
+                            source: CGSize(width: 6000, height: 4000),
+                            margin: viewing.margins ? 12 : 0
+                        )
+                        model.updatePreviewLongEdge(initialEdge)
+                    }
+                }
+            }
             .background(Color(nsColor: NSColor(white: 0.12, alpha: 1)))
             .overlay(alignment: .topLeading) {
                 if infoMode != .hidden, let photoInformation {

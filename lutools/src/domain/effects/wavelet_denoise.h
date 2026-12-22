@@ -48,12 +48,27 @@ struct WaveletDenoiseDiagnostics {
     float a[3] = {}, b[3] = {};
 };
 
+struct WaveletNoiseSourceView {
+    const RGB* pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    WaveletNoiseSourceView() = default;
+    WaveletNoiseSourceView(std::nullptr_t) noexcept {}
+    WaveletNoiseSourceView(const ImageData* img) noexcept
+        : pixels(img && !img->pixels.empty() ? img->pixels.data() : nullptr),
+          width(img ? img->width : 0),
+          height(img ? img->height : 0) {}
+    WaveletNoiseSourceView(const RGB* data, int w, int h) noexcept
+        : pixels(data), width(w), height(h) {}
+    explicit operator bool() const noexcept { return pixels != nullptr && width > 0 && height > 0; }
+};
+
 class WaveletDenoiseAnalysisCache {
     struct Impl;
     std::unique_ptr<Impl> state;
     friend ErrorCode applyWaveletDenoise(ImageData&, const WaveletDenoiseOptions&,
         WaveletDenoiseDiagnostics*, GpuMode, WaveletDenoiseAnalysisCache*, const std::string&,
-        const ImageData*, ColorSpace, const ImageData*);
+        const ImageData*, ColorSpace, WaveletNoiseSourceView);
     friend ErrorCode prepareWaveletRoiAnalysis(
         int, int, double, const WaveletDenoiseOptions&, const std::string&,
         const std::function<ErrorCode(int, int, int, int, ImageData&)>&,
@@ -75,7 +90,7 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                             WaveletDenoiseDiagnostics* diagnostics = nullptr, GpuMode gpuMode = GpuMode::Off,
                             WaveletDenoiseAnalysisCache* analysis = nullptr, const std::string& sourceKey = {},
                             const ImageData* immutableSource = nullptr, ColorSpace sourceSpace = ColorSpace::sRGB,
-                            const ImageData* noiseSource = nullptr);
+                            WaveletNoiseSourceView noiseSource = nullptr);
 
 using WaveletLinearSrgbRectLoader = std::function<ErrorCode(int x0, int y0, int x1, int y1, ImageData& outLinearSrgb)>;
 

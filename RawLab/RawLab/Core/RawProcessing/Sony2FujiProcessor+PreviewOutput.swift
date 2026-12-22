@@ -589,7 +589,8 @@ extension Sony2FujiProcessor {
             if !isProxy,
                let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil),
                let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
-               (props[kCGImagePropertyDepth] as? NSNumber)?.intValue == 16 {
+               let depth = (props[kCGImagePropertyDepth] as? NSNumber)?.intValue,
+               depth > 8 {
                 hasFullBitDepth = false
             }
             var buffer = try takeBuffer(&native, semantic: .display)

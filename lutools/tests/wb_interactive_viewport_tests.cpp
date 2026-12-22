@@ -361,6 +361,66 @@ void verifyFrontEndV4FitToWindowOptionBAndFinalParity(const std::string& rawPath
         "Final export after Option B preview must match cold Final render");
 }
 
+void verifyFrontEndV4CustomWbFullResOptionBAndCameraExact(const std::string& rawPath) {
+    // 1. FrontEndV4 Camera WB + Preview exposure stays exact (DualAAHDVNG) so fit-to-window matches Final/Native.
+    {
+        Pipeline pipe, coldFinalPipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        coldFinalPipe.setGpuConfig(GpuMode::Auto);
+        for (auto* p : {&pipe, &coldFinalPipe}) {
+            require(p->setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "camExact v4");
+            p->setRawExposureMode(RawExposureMode::Preview);
+            p->setInteractivePreview(false);
+            p->setViewportPreview(true);
+        }
+        auto rp = makeBaseParams(rawPath, 48u, false);
+        OwnedPixelBuffer previewBuf;
+        require(pipe.process(rp, &previewBuf) == RenderStatus::Ok, "camExact initial Camera Preview");
+        require(pipe.rawDecodeCount() == 1, "camExact initial open decodes once");
+
+        auto finalRp = rp;
+        finalRp.intent = RenderIntent::Final;
+        finalRp.longEdge = 64u;
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalRp, &sessionFinal) == RenderStatus::Ok, "camExact Final reuses exact cache");
+        require(pipe.rawDecodeCount() == 1,
+            "FrontEndV4 Camera+Preview open decodes exact once and reuses it for Final");
+        require(coldFinalPipe.process(finalRp, &coldFinal) == RenderStatus::Ok, "camExact cold Final");
+        require(maxByteDiff(sessionFinal, coldFinal) <= 1, "camExact Final matches cold Final");
+    }
+
+    // 2. FrontEndV4 custom Temperature WB + Preview exposure uses full-res Option B even above half-width (< native),
+    //    and upgrades cleanly to exact on Final matching cold Final.
+    {
+        Pipeline pipe, coldFinalPipe;
+        pipe.setGpuConfig(GpuMode::Auto);
+        coldFinalPipe.setGpuConfig(GpuMode::Auto);
+        for (auto* p : {&pipe, &coldFinalPipe}) {
+            require(p->setProcessingVersion(ProcessingVersion::FrontEndV4) == RenderStatus::Ok, "tempOptB v4");
+            p->setRawExposureMode(RawExposureMode::Preview);
+            p->setInteractivePreview(false);
+            p->setViewportPreview(true);
+        }
+        auto rp = makeBaseParams(rawPath, 96u, false);
+        rp.wbMode = RenderWhiteBalanceMode::Temperature;
+        rp.temperature = 4370.0f;
+        rp.tint = -24.0f;
+        OwnedPixelBuffer previewBuf;
+        require(pipe.process(rp, &previewBuf) == RenderStatus::Ok, "tempOptB fit-to-window open");
+        require(pipe.rawDecodeCount() == 1, "tempOptB decodes once");
+
+        auto finalRp = rp;
+        finalRp.intent = RenderIntent::Final;
+        finalRp.longEdge = 96u;
+        OwnedPixelBuffer sessionFinal, coldFinal;
+        require(pipe.process(finalRp, &sessionFinal) == RenderStatus::Ok, "tempOptB Final upgrade");
+        require(pipe.rawDecodeCount() == 2,
+            "FrontEndV4 Temperature+Preview fit-to-window open uses Option B and upgrades to exact on Final");
+        require(coldFinalPipe.process(finalRp, &coldFinal) == RenderStatus::Ok, "tempOptB cold Final");
+        require(maxByteDiff(sessionFinal, coldFinal) <= 1, "tempOptB Final matches cold Final");
+    }
+}
+
 }
 
 int main() {
@@ -373,6 +433,7 @@ int main() {
         verifyHalfSizeToAtmosphereTransition(rawPath);
         verifyWaveletAtmosphereGeometryWbShortcut(rawPath);
         verifyFrontEndV4FitToWindowOptionBAndFinalParity(rawPath);
+        verifyFrontEndV4CustomWbFullResOptionBAndCameraExact(rawPath);
         std::cout << "PASS: interactive+viewport WB transitions preserve GPU/CPU parity, cache invalidation, and settled exactness\n";
         return 0;
     } catch (const std::exception& error) {

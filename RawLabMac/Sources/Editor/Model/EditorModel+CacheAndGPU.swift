@@ -98,6 +98,57 @@ extension EditorModel {
         return created
     }
 
+    func neutralReferenceEngine(
+        for work: RenderWork,
+        activeEngine: RenderEngine,
+        includeLensDifference: Bool
+    ) throws -> RenderEngine {
+        let rawCacheDiffersFromNeutral = !work.settings.usesAsShotWhiteBalance
+            || work.settings.exposureMode != work.settings.neutralSettings.exposureMode
+            || work.settings.rawNoiseReduction != 0
+            || work.settings.activeAIDenoise
+            || (includeLensDifference && work.settings.lensSettings.isEnabled)
+        let isolateNeutral = !work.source.raster
+            && managedEngineID == ObjectIdentifier(activeEngine)
+            && rawCacheDiffersFromNeutral
+        return isolateNeutral ? try RenderEngine(gpuMode: activeEngine.currentGPUMode) : activeEngine
+    }
+
+    func resolveInitialNeutralReferences(
+        work: RenderWork,
+        originalKey: MacNeutralReferenceKey,
+        key: MacNeutralReferenceKey,
+        renderOriginal: Bool,
+        activeEngine: RenderEngine,
+        shouldCancel: @escaping () -> Bool,
+        isSuperseded: () -> Bool
+    ) throws -> RenderedImage?? {
+        originalCache = nil
+        geometryReferenceCache = nil
+        let refEngine = try neutralReferenceEngine(
+            for: work, activeEngine: activeEngine, includeLensDifference: renderOriginal)
+        if renderOriginal {
+            if let original = try refEngine.render(
+                work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false,
+                shouldCancel: shouldCancel
+            ) {
+                originalCache = (originalKey, original)
+            }
+            if key.usesOriginal {
+                return .some(originalCache?.frame)
+            }
+            if isSuperseded() { return nil }
+        }
+        let resolved = try refEngine.render(
+            work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+            referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false,
+            shouldCancel: shouldCancel
+        )
+        if let resolved { geometryReferenceCache = (key, resolved) }
+        return .some(resolved)
+    }
+
     static func directoryByteCount(at directory: URL) -> Int64 {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let enumerator = FileManager.default.enumerator(

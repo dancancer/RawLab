@@ -244,8 +244,7 @@ private:
     int basicFieldSourceWidth_ = 0;
     int basicFieldSourceHeight_ = 0;
     ImageData viewportNoiseSource_;
-    ImageData waveletRawNoiseCopy_;
-    const ImageData* waveletNoiseSource_ = nullptr;
+    WaveletNoiseSourceView waveletNoiseSource_{};
 };
 
 }

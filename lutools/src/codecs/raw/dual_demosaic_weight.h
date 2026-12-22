@@ -63,4 +63,8 @@ using WeightRowSink = std::function<void(int y, const float* weights)>;
 void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& params, int bandRows,
            const BandHook& beforeBand = {}, BlendStats* stats = nullptr, const WeightRowSink& sink = {});
 
+void blendIntoVng(uint16_t (*vngInOut)[4], const uint16_t (*aahd)[4], const CameraView& vngMeta,
+                  const NoiseParams& params, int bandRows, const BandHook& beforeBand = {},
+                  BlendStats* stats = nullptr, const WeightRowSink& sink = {});
+
 }

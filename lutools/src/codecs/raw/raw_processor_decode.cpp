@@ -222,7 +222,7 @@ ErrorCode RAWProcessor::Impl::admitDemosaicMemory(
         const uint64_t decH = halfBuffer
             ? (static_cast<uint64_t>(baseH) + 1u) / 2u
             : static_cast<uint64_t>(baseH);
-        const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize) ? 24ull : 16ull;
+        const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize && !fullResSingleDemosaic) ? 24ull : 16ull;
         try {
             admitSdrMemory(sdrFrameBytes(decW, decH, demosaicBpp));
         } catch (const hdr::Error&) {
@@ -440,13 +440,15 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         return ErrorCode::InvalidFormat;
     }
 
+    const bool fastViewportOnly = detail::viewportFastDemosaicEnabled();
     const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
-    const bool fastViewportAhd = effectiveHalfSize && detail::viewportFastDemosaicEnabled() &&
+    const bool fastViewportAhd = effectiveHalfSize && fastViewportOnly &&
         bayerSource_ && !fujiRotate_ && !replacement && rawProcessor_->imgdata.idata.colors == 3;
-    const bool sharpenSource = options.captureSharpening && (!effectiveHalfSize || fastViewportAhd) && !replacement &&
+    const bool actualHalfSize = effectiveHalfSize && !fastViewportOnly;
+    const bool sharpenSource = options.captureSharpening && !actualHalfSize && !replacement &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
-    const ErrorCode memoryStatus = admitDemosaicMemory(options, effectiveHalfSize, fastViewportAhd);
+    const ErrorCode memoryStatus = admitDemosaicMemory(options, actualHalfSize, fastViewportAhd);
     if (memoryStatus != ErrorCode::Success) return memoryStatus;
 
     int width = 0, height = 0, channels = 0;
@@ -454,7 +456,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     DcrawProcessRequest dcrawRequest;
     dcrawRequest.whiteBalance = wbMode;
     dcrawRequest.multipliers = multipliers;
-    dcrawRequest.halfSize = options.halfSize && !fastViewportAhd;
+    dcrawRequest.halfSize = actualHalfSize;
     dcrawRequest.fastAhdDemosaic = fastViewportAhd;
     dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
     dcrawRequest.replacement = replacement;

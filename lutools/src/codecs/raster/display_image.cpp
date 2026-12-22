@@ -242,6 +242,20 @@ CGAffineTransform displayOrientation(int64_t orientation, CGFloat width, CGFloat
 
 std::atomic<uint64_t> gDisplayImageDecodeCount{0};
 
+bool isHighBitRgbRaster(CFStringRef type, int64_t depth, bool& outTiff16, bool& outHeifHighBit) {
+    const bool heif = equalUTI(type, CFSTR("public.heif")) || equalUTI(type, CFSTR("public.heic"));
+    outHeifHighBit = heif && (depth == 10 || depth == 12);
+    outTiff16 = depth == 16 && equalUTI(type, CFSTR("public.tiff"));
+    return outTiff16 || (depth == 16 && equalUTI(type, CFSTR("public.png"))) || outHeifHighBit;
+}
+
+bool validDecodedRasterBits(size_t decodedBits, size_t expectedBits, int64_t sourceDepth,
+                            bool heifHighBit, bool isPreview) {
+    if (!heifHighBit) return decodedBits == expectedBits;
+    return decodedBits == static_cast<size_t>(sourceDepth) || decodedBits == 16 ||
+        (isPreview && decodedBits == 8);
+}
+
 bool canUseBoundedThumbnailDecode(CFDictionaryRef properties) {
     if (!properties) return false;
     const auto model = static_cast<CFTypeRef>(CFDictionaryGetValue(properties, kCGImagePropertyColorModel));
@@ -333,8 +347,9 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
 
     int64_t depth = 8;
     numberValue(properties.get(), kCGImagePropertyDepth, &depth);
-    const bool tiff16 = depth == 16 && equalUTI(type, CFSTR("public.tiff"));
-    const bool rgb16 = tiff16 || (depth == 16 && equalUTI(type, CFSTR("public.png")));
+    bool tiff16 = false;
+    bool heifHighBit = false;
+    const bool rgb16 = isHighBitRgbRaster(type, depth, tiff16, heifHighBit);
     if (depth != 8 && !rgb16) return sony2fuji::RenderStatus::Unsupported;
     if (tiffPair && (!tiff16 || !hasSigmaTIFFPreview(path, source.get(), properties.get(), width, height)))
         return sony2fuji::RenderStatus::Unsupported;
@@ -352,7 +367,7 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
 
     CFUnique<CGImageRef> image;
     bool orientationAlreadyApplied = false;
-    if (isPreview && !rgb16 && static_cast<uint64_t>(previewEdge) < static_cast<uint64_t>(std::max(width, height)) &&
+    if (isPreview && (!rgb16 || heifHighBit) && static_cast<uint64_t>(previewEdge) < static_cast<uint64_t>(std::max(width, height)) &&
         canUseBoundedThumbnailDecode(properties.get())) {
         const int maxPixelSize = static_cast<int>(previewEdge);
         CFUnique<CFNumberRef> maxSize(CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &maxPixelSize));
@@ -382,7 +397,7 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
         image.reset(CGImageSourceCreateImageAtIndex(source.get(), 0, decodeOptions.get()));
     }
     if (!image) return sony2fuji::RenderStatus::ProcessingError;
-    if (CGImageGetBitsPerComponent(image.get()) != bits ||
+    if (!validDecodedRasterBits(CGImageGetBitsPerComponent(image.get()), bits, depth, heifHighBit, isPreview) ||
         (CGImageGetBitmapInfo(image.get()) & kCGBitmapFloatComponents) != 0) {
         return sony2fuji::RenderStatus::Unsupported;
     }

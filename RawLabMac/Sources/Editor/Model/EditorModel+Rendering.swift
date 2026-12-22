@@ -168,7 +168,7 @@ extension EditorModel {
             defer { if needsCameraHDRProbe { cameraHDRGroup.wait() } }
             do {
                 let sourceReplaced: Bool
-                if let previous = self.originalCache?.key.source,
+                if let previous = self.originalCache?.key.source ?? self.geometryReferenceCache?.key.source,
                    previous.url == work.source.url, previous != work.source {
                     sourceReplaced = true
                 } else {
@@ -204,13 +204,15 @@ extension EditorModel {
                     return
                 }
                 let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.settings.neutralSettings, edge: nil)
-                let needOriginal = self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3
                 let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
+                let requiresOriginal = work.editingGeometry || key.usesOriginal || !work.settings.lensSettings.isEnabled
+                let needOriginal = requiresOriginal && (self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3)
+                let needInitialNeutral = self.originalCache?.key.source != work.source && self.geometryReferenceCache?.key.source != work.source
                 let result: RenderedImage?
                 let neutral: RenderedImage?
                 let origSize: CGSize?
                 let resolvedCameraHDR: HDRSourceInfo??
-                if needOriginal && !work.editingGeometry {
+                if (needOriginal || needInitialNeutral) && !work.editingGeometry {
                     result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
@@ -230,22 +232,15 @@ extension EditorModel {
                         }
                         return
                     }
-                    self.originalCache = nil
-                    self.geometryReferenceCache = nil
-                    if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
-                        self.originalCache = (originalKey, original)
-                    }
-                    if key.usesOriginal {
-                        neutral = self.originalCache?.frame
-                    } else if self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) {
+                    guard let resolvedNeutral = try self.resolveInitialNeutralReferences(
+                        work: work, originalKey: originalKey, key: key, renderOriginal: requiresOriginal,
+                        activeEngine: activeEngine, shouldCancel: shouldCancelRef,
+                        isSuperseded: { self.isRenderRequestSuperseded(request.id, invalidationEpoch: invalidationEpoch) }
+                    ) else {
                         DispatchQueue.main.async { self.finish(request, neutral: nil, result: nil, failure: nil, probedCameraHDR: earlyCameraHDR) }
                         return
-                    } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
-                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
-                        if let neutral { self.geometryReferenceCache = (key, neutral) }
                     }
+                    neutral = resolvedNeutral
                     origSize = self.originalCache.map {
                         CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
                                height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
@@ -254,9 +249,10 @@ extension EditorModel {
                 } else {
                     if needOriginal {
                         self.originalCache = nil
-                        self.geometryReferenceCache = nil
-                        if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                                  referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
+                        if self.geometryReferenceCache?.key.source != work.source { self.geometryReferenceCache = nil }
+                        let origEngine = try self.neutralReferenceEngine(for: work, activeEngine: activeEngine, includeLensDifference: true)
+                        if let original = try origEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                                                                referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef) {
                             self.originalCache = (originalKey, original)
                         }
                     }
@@ -267,8 +263,9 @@ extension EditorModel {
                         neutral = cached.frame
                         self.geometryReferenceCache = (key, cached.frame)
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
-                                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
+                        let geomEngine = try self.neutralReferenceEngine(for: work, activeEngine: activeEngine, includeLensDifference: false)
+                        neutral = try geomEngine.render(work.file, settings: work.settings.neutralGeometrySettings, lut: nil, edge: nil,
+                                                        referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false, shouldCancel: shouldCancelRef)
                         if let neutral { self.geometryReferenceCache = (key, neutral) }
                     }
                     result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,

@@ -431,7 +431,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
     }
     int reqW = 0, reqH = 0;
     return computeRequiredViewportSourceSize(knownW, knownH, reqW, reqH) &&
-        reqW <= knownW / 2 && reqH <= knownH / 2;
+        std::max(reqW, reqH) < std::max(knownW, knownH);
 }
 
 }

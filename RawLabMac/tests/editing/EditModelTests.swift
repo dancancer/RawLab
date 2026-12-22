@@ -1243,7 +1243,40 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let geomDecodes = geomModel.queue.sync { geomModel.engine?.rawDecodeCount ?? 0 }
         try check(geomDecodes == 1,
                   "opening a >10.67 MP geometry-edited RAW decodes the RAW once across result, original, and neutral (got \(geomDecodes))")
-        print("PASS: >10.67 MP RAW open publishes result before neutral, performs 1 RAW decode (GPU & CPU+geometry), and probes camera HDR off main thread")
+
+        let editedDir = root.appendingPathComponent("open-perf-edited-wb-lens-edits")
+        let editedStore = try MacEditPersistence(directory: editedDir)
+        var editedSettings = Adjustments()
+        editedSettings.set(.temperature, to: 4370)
+        editedSettings.set(.tint, to: -24)
+        editedSettings.lensCorrection = LensCorrectionSettings(distortion: true, tca: false, autoCrop: true, mode: .automatic, vignetting: false)
+        try editedStore.save(dng, state: MacPhotoEditState(settings: editedSettings, filmID: ""))
+        let editedModel = EditorModel(lookDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-looks"),
+                                      editDirectory: editedDir,
+                                      batchDirectory: root.appendingPathComponent("open-perf-edited-wb-lens-batch"))
+        editedModel.updatePreviewLongEdge(1000)
+        editedModel.open(dng)
+        try waitForRender(editedModel, "open-latency edited WB+lens RAW")
+        let editedInitialState = editedModel.queue.sync {
+            (decodes: editedModel.engine?.rawDecodeCount ?? 0,
+             hasOriginal: editedModel.originalCache != nil,
+             hasGeometryRef: editedModel.geometryReferenceCache != nil)
+        }
+        try check(editedInitialState.decodes == 1,
+                  "opening a custom-WB + lens-corrected RAW isolates neutral reference so activeEngine decodes once (got \(editedInitialState.decodes))")
+        try check(!editedInitialState.hasOriginal && editedInitialState.hasGeometryRef,
+                  "opening a lens-corrected RAW defers unused lens-off originalCache while populating geometryReferenceCache")
+        editedModel.settings.exposure = 0.45
+        try waitForRender(editedModel, "post-open slider edit on custom-WB + lens RAW")
+        let decodesAfterSlider = editedModel.queue.sync { editedModel.engine?.rawDecodeCount ?? 0 }
+        try check(decodesAfterSlider == 1,
+                  "first slider edit after opening custom-WB + lens RAW reuses warm activeEngine cache with 0 extra decodes (got \(decodesAfterSlider))")
+        editedModel.settings.lensCorrection = nil
+        try waitForRender(editedModel, "disable lens correction lazily populates originalCache")
+        let hasOriginalAfterLensOff = editedModel.queue.sync { editedModel.originalCache != nil }
+        try check(hasOriginalAfterLensOff,
+                  "disabling lens correction lazily populates originalCache")
+        print("PASS: >10.67 MP RAW open publishes result before neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
     }
 
     static func main() throws {

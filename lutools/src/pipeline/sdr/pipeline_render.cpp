@@ -591,8 +591,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             lastGpuFilterOutcome() = {};
             if (local_.inputType == RenderInputType::Raw && !rawCache.rawCache.empty() &&
                 ((c5Wavelet_ && resizedViewportRaw) || (!viewportPreview_ && !fastWavelet_))) {
-                waveletRawNoiseCopy_ = rawCache.rawCache.toImageData();
-                waveletNoiseSource_ = &waveletRawNoiseCopy_;
+                waveletNoiseSource_ = WaveletNoiseSourceView(
+                    rawCache.rawCache.data(), rawCache.rawCache.width, rawCache.rawCache.height);
             }
             auto result = filter(mode);
             checkProcessingCancellation();

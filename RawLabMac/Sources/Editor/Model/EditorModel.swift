@@ -478,6 +478,7 @@ final class EditorModel {
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
+        RenderEngine.warmDefaultLensDatabase()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")

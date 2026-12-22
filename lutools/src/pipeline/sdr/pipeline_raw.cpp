@@ -536,7 +536,7 @@ RenderStatus Pipeline::loadRawImage(
         }
 #endif
         if (preserveExistingOnAbort) invalidateRawDerivedCaches();
-        rawCache_->rawNativeSize = halfSize ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
+        rawCache_->rawNativeSize = (halfSize && !allowViewportHalfSize) ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
         if (rawCache_->rawNativeSize.first > 0 && rawCache_->rawNativeSize.second > 0) {
             rawCache_->probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state_->x3fMode));
             rawCache_->probedHeaderResult = ProbeSizeResult::Probed;
