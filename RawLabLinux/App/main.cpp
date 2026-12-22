@@ -85,7 +85,8 @@ void triggerSimulatedExternalConflict(rawlab::DevelopController* controller) {
         return;
     }
     controller->setAutoSaveTimerEnabled(false);
-    controller->setExposureEv(0.65, false);
+    const double targetDraftEv = std::abs(controller->exposureEv() - 0.65) < 0.01 ? 0.85 : 0.65;
+    controller->setExposureEv(targetDraftEv, false);
 
     sony2fuji_store* store = nullptr;
     const QByteArray dirUtf8 = controller->dataDir().toUtf8();
@@ -281,6 +282,13 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     }
     out.addRoots = parser.values(addRootOpt);
     out.workspaceMode = parser.isSet(modeOpt) ? parser.value(modeOpt).trimmed().toLower() : QString();
+    if (!out.workspaceMode.isEmpty() &&
+        out.workspaceMode != QStringLiteral("editing") &&
+        out.workspaceMode != QStringLiteral("selection") &&
+        out.workspaceMode != QStringLiteral("preview")) {
+        std::fprintf(stderr, "Invalid --workspace-mode value (expected editing, selection, or preview)\n");
+        return 2;
+    }
     if (parser.isSet(extReloadOpt)) {
         out.smokePath = parser.value(extReloadOpt);
         out.waitExternalReload = true;
@@ -368,7 +376,7 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
         }
     }
     if (!opts.smokePath.isEmpty()) {
-        if (controller != nullptr && controller->hasPhoto() && opts.workspaceMode != QStringLiteral("selection")) {
+        if (controller != nullptr && viewport != nullptr && controller->hasPhoto() && opts.workspaceMode != QStringLiteral("selection")) {
             SmokeCaptureConfig cfg;
             cfg.path = opts.smokePath;
             cfg.openProcessing = opts.openProcessing;

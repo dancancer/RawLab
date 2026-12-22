@@ -6,6 +6,7 @@
 #include "WorkspaceFolderModel.h"
 #include "sony2fuji_c.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
@@ -20,6 +21,11 @@ namespace rawlab {
 namespace {
 
 constexpr size_t kThumbnailWorkerThreads = 2u;
+
+int32_t cancelIfShuttingDown(void* userData) {
+    const auto* flag = static_cast<const std::atomic<bool>*>(userData);
+    return (flag != nullptr && flag->load(std::memory_order_acquire)) ? 1 : 0;
+}
 
 void readStatMeta(const QString& path, qint64& outMtimeNs, qint64& outSize) {
     outMtimeNs = 0;
@@ -52,6 +58,16 @@ QImage copyBufferToImage(const sony2fuji_buffer& buf) {
     ).copy();
 }
 
+bool hasVisualEdit(const DarkroomState& st, bool isRaster) {
+    if (!st.isNeutral()) {
+        return true;
+    }
+    return st.params.processingVersion != static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) ||
+           (!isRaster && !st.params.rawDetail) ||
+           (!isRaster && st.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
+           (!isRaster && st.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+}
+
 bool loadSavedEditIfAny(
     const QString& canonicalPath,
     const QString& dataDir,
@@ -61,9 +77,11 @@ bool loadSavedEditIfAny(
     if (dataDir.isEmpty()) {
         return false;
     }
-    EditStoreBridge bridge;
-    bridge.setDataDir(dataDir);
-    return bridge.loadPhotoEdit(canonicalPath, catalog, outState, nullptr);
+    thread_local EditStoreBridge tlBridge;
+    if (tlBridge.dataDir() != dataDir) {
+        tlBridge.setDataDir(dataDir);
+    }
+    return tlBridge.loadPhotoEdit(canonicalPath, catalog, outState, nullptr, true);
 }
 
 QImage renderThumbnailWithSession(
@@ -79,7 +97,7 @@ QImage renderThumbnailWithSession(
     }
     const bool isRaster = (kind == SONY2FUJI_FILE_KIND_RASTER);
     sony2fuji_status commitSt = SONY2FUJI_STATUS_OK;
-    if (savedEdit != nullptr && !savedEdit->isNeutral()) {
+    if (savedEdit != nullptr && hasVisualEdit(*savedEdit, isRaster)) {
         const std::string json = buildCanonicalEditStateJson(*savedEdit, catalog, isRaster, canonicalPath, nullptr);
         commitSt = sony2fuji_apply_params_json(session, json.c_str());
     } else {
@@ -144,6 +162,8 @@ ThumbnailCache::~ThumbnailCache() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         shuttingDown_ = true;
+        shuttingDownAtomic_.store(true, std::memory_order_release);
+        ++generation_;
         queue_.clear();
         inFlightCallbacks_.clear();
     }
@@ -156,9 +176,11 @@ ThumbnailCache::~ThumbnailCache() {
     workers_.clear();
 }
 
-ThumbnailKey ThumbnailCache::makeKey(const QString& photoPath, int editRevision) {
+ThumbnailKey ThumbnailCache::makeKey(const QString& photoPath, int editRevision, const QString& dataDir) {
     ThumbnailKey key{};
     key.canonicalPath = WorkspaceFolderModel::canonicalizePath(photoPath);
+    const QString trimmedDir = dataDir.trimmed();
+    key.dataDir = trimmedDir.isEmpty() ? QString() : QDir(trimmedDir).absolutePath();
     if (!key.canonicalPath.isEmpty()) {
         readStatMeta(key.canonicalPath, key.mtimeNs, key.fileSize);
     }
@@ -166,23 +188,34 @@ ThumbnailKey ThumbnailCache::makeKey(const QString& photoPath, int editRevision)
     return key;
 }
 
-QString ThumbnailCache::keyString(const ThumbnailKey& key) {
-    return QStringLiteral("%1|%2|%3|%4")
-        .arg(key.canonicalPath)
+std::string ThumbnailCache::cacheKeyString(const ThumbnailKey& key) {
+    return QStringLiteral("%1|%2|%3|%4|%5")
+        .arg(key.canonicalPath, key.dataDir)
         .arg(key.mtimeNs)
         .arg(key.fileSize)
-        .arg(key.editRevision);
+        .arg(key.editRevision)
+        .toStdString();
 }
 
-bool ThumbnailCache::lookup(const QString& photoPath, int editRevision, QImage& outImage, ThumbnailKey* outKey) {
-    const ThumbnailKey key = makeKey(photoPath, editRevision);
+std::string ThumbnailCache::inflightKeyString(const std::string& cacheKey, uint64_t gen, uint64_t photoEpoch) {
+    return cacheKey + "#" + std::to_string(gen) + "#" + std::to_string(photoEpoch);
+}
+
+bool ThumbnailCache::lookup(
+    const QString& photoPath,
+    int editRevision,
+    const QString& dataDir,
+    QImage& outImage,
+    ThumbnailKey* outKey
+) {
+    const ThumbnailKey key = makeKey(photoPath, editRevision, dataDir);
     if (outKey != nullptr) {
         *outKey = key;
     }
     if (key.canonicalPath.isEmpty()) {
         return false;
     }
-    const std::string ks = keyString(key).toStdString();
+    const std::string ks = cacheKeyString(key);
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = cacheMap_.find(ks);
     if (it == cacheMap_.end()) {
@@ -200,13 +233,16 @@ void ThumbnailCache::requestThumbnail(
     uint64_t /*requestToken*/,
     ReadyCallback onReady
 ) {
-    const ThumbnailKey key = makeKey(photoPath, editRevision);
+    const ThumbnailKey key = makeKey(photoPath, editRevision, dataDir);
     if (key.canonicalPath.isEmpty() || !QFileInfo::exists(key.canonicalPath)) {
         if (onReady) onReady(key, QImage());
         return;
     }
 
-    const std::string ks = keyString(key).toStdString();
+    const std::string ks = cacheKeyString(key);
+    const std::string canonUtf8 = key.canonicalPath.toStdString();
+    QImage hitImage;
+    bool cacheHit = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (shuttingDown_) {
@@ -215,31 +251,45 @@ void ThumbnailCache::requestThumbnail(
         auto cachedIt = cacheMap_.find(ks);
         if (cachedIt != cacheMap_.end()) {
             lru_.splice(lru_.begin(), lru_, cachedIt->second);
-            const QImage img = cachedIt->second->image;
-            if (onReady) onReady(key, img);
-            return;
-        }
-        ensureWorkersStartedLocked();
+            hitImage = cachedIt->second->image;
+            cacheHit = true;
+        } else {
+            ensureWorkersStartedLocked();
+            const uint64_t gen = generation_;
+            const uint64_t pEpoch = photoEpochs_[canonUtf8];
+            const std::string ifKey = inflightKeyString(ks, gen, pEpoch);
 
-        auto inflightIt = inFlightCallbacks_.find(ks);
-        if (inflightIt != inFlightCallbacks_.end()) {
-            if (onReady) {
-                inflightIt->second.push_back(std::move(onReady));
+            auto inflightIt = inFlightCallbacks_.find(ifKey);
+            if (inflightIt != inFlightCallbacks_.end()) {
+                if (onReady) {
+                    inflightIt->second.push_back(std::move(onReady));
+                }
+                return;
             }
-            return;
-        }
-        std::vector<ReadyCallback> cbs;
-        if (onReady) {
-            cbs.push_back(std::move(onReady));
-        }
-        inFlightCallbacks_.emplace(ks, std::move(cbs));
+            std::vector<ReadyCallback> cbs;
+            if (onReady) {
+                cbs.push_back(std::move(onReady));
+            }
+            inFlightCallbacks_.emplace(ifKey, std::move(cbs));
 
-        // LIFO visible-first priority: push newly visible tiles to front.
-        Job job{};
-        job.key = key;
-        job.dataDir = dataDir;
-        job.generation = generation_.load(std::memory_order_acquire);
-        queue_.push_front(std::move(job));
+            // LIFO visible-first priority with bounded queue cap to prevent scroll thrashing.
+            while (queue_.size() >= kMaxQueuedJobs) {
+                inFlightCallbacks_.erase(queue_.back().inflightKey);
+                queue_.pop_back();
+            }
+            Job job{};
+            job.key = key;
+            job.canonicalUtf8 = canonUtf8;
+            job.cacheKey = ks;
+            job.inflightKey = ifKey;
+            job.generation = gen;
+            job.photoEpoch = pEpoch;
+            queue_.push_front(std::move(job));
+        }
+    }
+    if (cacheHit) {
+        if (onReady) onReady(key, hitImage);
+        return;
     }
     queueCv_.notify_one();
 }
@@ -249,10 +299,20 @@ void ThumbnailCache::invalidatePhoto(const QString& photoPath) {
     if (canon.isEmpty()) {
         return;
     }
+    const std::string canonUtf8 = canon.toStdString();
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto it = lru_.begin(); it != lru_.end();) {
+    ++photoEpochs_[canonUtf8];
+    for (auto it = queue_.begin(); it != queue_.end(); ) {
+        if (it->canonicalUtf8 == canonUtf8) {
+            inFlightCallbacks_.erase(it->inflightKey);
+            it = queue_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = lru_.begin(); it != lru_.end(); ) {
         if (it->key.canonicalPath == canon) {
-            cacheMap_.erase(keyString(it->key).toStdString());
+            cacheMap_.erase(cacheKeyString(it->key));
             it = lru_.erase(it);
         } else {
             ++it;
@@ -261,8 +321,8 @@ void ThumbnailCache::invalidatePhoto(const QString& photoPath) {
 }
 
 void ThumbnailCache::clearAll() {
-    generation_.fetch_add(1u, std::memory_order_acq_rel);
     std::lock_guard<std::mutex> lock(mutex_);
+    ++generation_;
     queue_.clear();
     inFlightCallbacks_.clear();
     cacheMap_.clear();
@@ -296,7 +356,7 @@ void ThumbnailCache::ensureWorkersStartedLocked() {
     }
 }
 
-QImage ThumbnailCache::decodeThumbnail(const ThumbnailKey& key, const QString& dataDir, void* rawSession) {
+QImage ThumbnailCache::decodeThumbnail(const ThumbnailKey& key, void* rawSession) {
     auto* session = static_cast<sony2fuji_session*>(rawSession);
     const QByteArray pathUtf8 = key.canonicalPath.toUtf8();
     sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
@@ -307,9 +367,12 @@ QImage ThumbnailCache::decodeThumbnail(const ThumbnailKey& key, const QString& d
 
     thread_local CatalogRepository tlCatalog;
     DarkroomState savedEdit{};
-    const bool hasSavedEdit = loadSavedEditIfAny(key.canonicalPath, dataDir, tlCatalog, savedEdit) && !savedEdit.isNeutral();
+    const bool isRaster = (kind == SONY2FUJI_FILE_KIND_RASTER);
+    const bool hasSavedEdit =
+        loadSavedEditIfAny(key.canonicalPath, key.dataDir, tlCatalog, savedEdit) &&
+        hasVisualEdit(savedEdit, isRaster);
 
-    if (kind == SONY2FUJI_FILE_KIND_RASTER) {
+    if (isRaster) {
         sony2fuji_buffer previewBuf{};
         const sony2fuji_status st = sony2fuji_load_display_preview(
             pathUtf8.constData(),
@@ -351,10 +414,12 @@ void ThumbnailCache::workerLoop() {
         gpu.struct_size = sizeof(gpu);
         gpu.mode = SONY2FUJI_GPU_OFF;
         (void)sony2fuji_session_set_gpu_config(session, &gpu);
+        (void)sony2fuji_session_set_cancellation_callback(session, &cancelIfShuttingDown, &shuttingDownAtomic_);
     }
 
     while (true) {
         Job job{};
+        bool staleBeforeDecode = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             queueCv_.wait(lock, [this] { return shuttingDown_ || !queue_.empty(); });
@@ -363,51 +428,60 @@ void ThumbnailCache::workerLoop() {
             }
             job = std::move(queue_.front());
             queue_.pop_front();
+            const uint64_t curPhotoEpoch = photoEpochs_[job.canonicalUtf8];
+            staleBeforeDecode = (job.generation != generation_ || job.photoEpoch != curPhotoEpoch);
             ++activeWorkers_;
         }
 
         QImage decoded;
-        if (job.generation == generation_.load(std::memory_order_acquire)) {
-            decoded = decodeThumbnail(job.key, job.dataDir, session);
+        if (!staleBeforeDecode) {
+            decoded = decodeThumbnail(job.key, session);
         }
 
-        const std::string ks = keyString(job.key).toStdString();
         std::vector<ReadyCallback> callbacks;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!shuttingDown_ &&
-                !decoded.isNull() &&
-                job.generation == generation_.load(std::memory_order_acquire)) {
-                auto existing = cacheMap_.find(ks);
-                if (existing != cacheMap_.end()) {
-                    existing->second->image = decoded;
-                    lru_.splice(lru_.begin(), lru_, existing->second);
-                } else {
-                    lru_.push_front(LruEntry{job.key, decoded});
-                    cacheMap_.emplace(ks, lru_.begin());
-                    while (lru_.size() > kMaxCachedEntries) {
-                        const std::string evictKey = keyString(lru_.back().key).toStdString();
-                        cacheMap_.erase(evictKey);
-                        lru_.pop_back();
+            const uint64_t curPhotoEpoch = photoEpochs_[job.canonicalUtf8];
+            const bool stillCurrent = !shuttingDown_ && job.generation == generation_ && job.photoEpoch == curPhotoEpoch;
+            if (stillCurrent) {
+                if (!decoded.isNull()) {
+                    auto existing = cacheMap_.find(job.cacheKey);
+                    if (existing != cacheMap_.end()) {
+                        existing->second->image = decoded;
+                        lru_.splice(lru_.begin(), lru_, existing->second);
+                    } else {
+                        lru_.push_front(LruEntry{job.key, decoded});
+                        cacheMap_.emplace(job.cacheKey, lru_.begin());
+                        while (lru_.size() > kMaxCachedEntries) {
+                            cacheMap_.erase(cacheKeyString(lru_.back().key));
+                            lru_.pop_back();
+                        }
                     }
                 }
-            }
-            auto cbIt = inFlightCallbacks_.find(ks);
-            if (cbIt != inFlightCallbacks_.end()) {
-                callbacks = std::move(cbIt->second);
-                inFlightCallbacks_.erase(cbIt);
-            }
-            if (activeWorkers_ > 0u) {
-                --activeWorkers_;
+                auto cbIt = inFlightCallbacks_.find(job.inflightKey);
+                if (cbIt != inFlightCallbacks_.end()) {
+                    callbacks = std::move(cbIt->second);
+                    inFlightCallbacks_.erase(cbIt);
+                }
+            } else {
+                inFlightCallbacks_.erase(job.inflightKey);
             }
         }
-        idleCv_.notify_all();
 
+        // Run callbacks BEFORE clearing activeWorkers_ so waitForIdle() guarantees delivery completion.
         for (const auto& cb : callbacks) {
             if (cb) {
                 cb(job.key, decoded);
             }
         }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (activeWorkers_ > 0u) {
+                --activeWorkers_;
+            }
+        }
+        idleCv_.notify_all();
     }
 
     if (session != nullptr) {
@@ -423,13 +497,18 @@ ThumbnailItem::ThumbnailItem(QQuickItem* parent)
 
 ThumbnailItem::~ThumbnailItem() = default;
 
+void ThumbnailItem::componentComplete() {
+    QQuickPaintedItem::componentComplete();
+    scheduleLoad(true);
+}
+
 void ThumbnailItem::setSourcePath(const QString& path) {
     if (path == sourcePath_) {
         return;
     }
     sourcePath_ = path;
     emit sourceChanged();
-    scheduleLoad();
+    scheduleLoad(true);
 }
 
 void ThumbnailItem::setEditRevision(int rev) {
@@ -438,7 +517,7 @@ void ThumbnailItem::setEditRevision(int rev) {
     }
     editRevision_ = rev;
     emit sourceChanged();
-    scheduleLoad();
+    scheduleLoad(false);
 }
 
 void ThumbnailItem::setDataDir(const QString& dir) {
@@ -447,10 +526,13 @@ void ThumbnailItem::setDataDir(const QString& dir) {
     }
     dataDir_ = dir;
     emit sourceChanged();
-    scheduleLoad();
+    scheduleLoad(false);
 }
 
-void ThumbnailItem::scheduleLoad() {
+void ThumbnailItem::scheduleLoad(bool clearOnMiss) {
+    if (!isComponentComplete()) {
+        return;
+    }
     const uint64_t token = ++requestToken_;
     if (sourcePath_.isEmpty()) {
         if (!image_.isNull()) {
@@ -462,9 +544,15 @@ void ThumbnailItem::scheduleLoad() {
     }
 
     QImage cached;
-    if (ThumbnailCache::shared().lookup(sourcePath_, editRevision_, cached)) {
+    if (ThumbnailCache::shared().lookup(sourcePath_, editRevision_, dataDir_, cached)) {
         applyLoadedImage(token, cached);
         return;
+    }
+
+    if (clearOnMiss && !image_.isNull()) {
+        image_ = QImage();
+        emit thumbnailStateChanged();
+        update();
     }
 
     QPointer<ThumbnailItem> self(this);
@@ -474,18 +562,17 @@ void ThumbnailItem::scheduleLoad() {
         dataDir_,
         token,
         [self, token](const ThumbnailKey&, const QImage& img) {
-            if (!self) {
-                return;
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [self, token, img] {
+                        if (self) {
+                            self->applyLoadedImage(token, img);
+                        }
+                    },
+                    Qt::QueuedConnection
+                );
             }
-            QMetaObject::invokeMethod(
-                self,
-                [self, token, img] {
-                    if (self) {
-                        self->applyLoadedImage(token, img);
-                    }
-                },
-                Qt::QueuedConnection
-            );
         }
     );
 }

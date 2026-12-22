@@ -315,7 +315,16 @@ private:
     void handleExternalPresetsSignal();
     void evaluateExternalEditsChange();
     void applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced);
-    void handleAsyncSaveCompleted(uint64_t epoch, const QString& photoPath, bool ok, const QString& error);
+    void handleAsyncSaveCompleted(
+        uint64_t epoch,
+        const QString& photoPath,
+        bool ok,
+        bool skipped,
+        const EditWriteStamp& writeStamp,
+        const QString& error,
+        uint64_t savedGeneration,
+        const DarkroomState& stateSnapshot
+    );
     void handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message);
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
@@ -364,6 +373,7 @@ private:
     bool highlightClipped_ = false;
 
     bool dirtySave_ = false;
+    uint64_t editGeneration_ = 0u;
     bool autoSaveTimerEnabled_ = true;
     bool deferredExternalEditsCheck_ = false;
     bool externalReloadBannerVisible_ = false;

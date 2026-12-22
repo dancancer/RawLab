@@ -2,6 +2,7 @@
 #include "Generated/Strings.g.h"
 #include "../Workspace/ThumbnailCache.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
@@ -101,53 +102,71 @@ void DevelopController::scheduleSave(bool interactive) {
         return;
     }
     dirtySave_ = true;
-    if (!interactive && autoSaveTimerEnabled_) {
+    ++editGeneration_;
+    if (!interactive && autoSaveTimerEnabled_ && !externalReloadBannerVisible_) {
         saveTimer_.start();
     }
 }
 
 void DevelopController::enqueueAsyncSaveCurrent() {
     saveTimer_.stop();
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_) {
         return;
     }
     const QString pathSnapshot = currentPath_;
     const DarkroomState stateSnapshot = state_;
     const bool rasterSnapshot = isRasterPhoto_;
+    const uint64_t savedGen = editGeneration_;
     QPointer<DevelopController> self(this);
     editStore_.enqueueSaveAsync(
         pathSnapshot,
         stateSnapshot,
         rasterSnapshot,
-        [self](uint64_t epoch, const QString& savedPath, bool ok, const QString& err) {
-            if (!self) return;
-            QMetaObject::invokeMethod(
-                self,
-                [self, epoch, savedPath, ok, err] {
-                    if (self) {
-                        self->handleAsyncSaveCompleted(epoch, savedPath, ok, err);
-                    }
-                },
-                Qt::QueuedConnection
-            );
+        [self, savedGen, stateSnapshot](
+            uint64_t epoch,
+            const QString& savedPath,
+            bool ok,
+            bool skipped,
+            const EditWriteStamp& writeStamp,
+            const QString& err
+        ) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [self, epoch, savedPath, ok, skipped, writeStamp, err, savedGen, stateSnapshot] {
+                        if (self) {
+                            self->handleAsyncSaveCompleted(
+                                epoch, savedPath, ok, skipped, writeStamp, err, savedGen, stateSnapshot
+                            );
+                        }
+                    },
+                    Qt::QueuedConnection
+                );
+            }
         }
     );
 }
 
 void DevelopController::handleAsyncSaveCompleted(
-    uint64_t epoch,
+    uint64_t /*epoch*/,
     const QString& photoPath,
     bool ok,
-    const QString& error
+    bool skipped,
+    const EditWriteStamp& writeStamp,
+    const QString& error,
+    uint64_t savedGeneration,
+    const DarkroomState& stateSnapshot
 ) {
-    if (storeWatcher_) {
-        storeWatcher_->recordSelfWriteStamp();
+    if (ok && !skipped && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
     }
-    if (epoch >= editStore_.currentSaveEpoch() && photoPath == currentPath_) {
-        dirtySave_ = !ok;
+    if (!skipped && photoPath == currentPath_) {
         if (ok) {
-            lastCommittedState_ = state_;
-            saveStatusText_ = trKey(QStringLiteral("已保存"));
+            lastCommittedState_ = stateSnapshot;
+            if (savedGeneration == editGeneration_) {
+                dirtySave_ = false;
+                saveStatusText_ = trKey(QStringLiteral("已保存"));
+            }
             if (!exporting_ && !exportStatusMessage_.isEmpty()) {
                 exportStatusMessage_.clear();
                 emit exportStateChanged();
@@ -177,15 +196,17 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
         return true;
     }
-    editStore_.bumpSaveEpoch();
+    (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
+    const DarkroomState stateSnapshot = state_;
     QString err;
-    const bool ok = editStore_.savePhotoEdit(currentPath_, state_, isRasterPhoto_, &err);
+    EditWriteStamp writeStamp{};
+    const bool ok = editStore_.savePhotoEdit(currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp);
     dirtySave_ = !ok;
-    if (storeWatcher_) {
-        storeWatcher_->recordSelfWriteStamp();
+    if (ok && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
     }
     if (ok) {
-        lastCommittedState_ = state_;
+        lastCommittedState_ = stateSnapshot;
         saveStatusText_ = trKey(QStringLiteral("已保存"));
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
@@ -202,7 +223,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     if (emitSignals) {
         emit persistenceChanged();
     }
-    if (deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
+    if (emitSignals && deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
         evaluateExternalEditsChange();
     }
     return ok;

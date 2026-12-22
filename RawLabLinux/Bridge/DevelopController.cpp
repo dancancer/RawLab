@@ -91,6 +91,7 @@ void DevelopController::openFile(const QString& path) {
     settleTimer_.stop();
     saveTimer_.stop();
     dirtySave_ = false;
+    ++editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
@@ -182,9 +183,6 @@ void DevelopController::openFile(const QString& path) {
     emit viewChanged();
 
     syncParentFolderForFile(trimmed);
-    if (storeWatcher_) {
-        storeWatcher_->recordSelfWriteStamp();
-    }
     scheduleRender(false);
 }
 
@@ -226,6 +224,7 @@ void DevelopController::clearPhoto() {
     settleTimer_.stop();
     saveTimer_.stop();
     dirtySave_ = false;
+    ++editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();

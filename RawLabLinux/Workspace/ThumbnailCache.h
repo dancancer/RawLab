@@ -13,6 +13,7 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -21,6 +22,7 @@ namespace rawlab {
 
 struct ThumbnailKey {
     QString canonicalPath;
+    QString dataDir;
     qint64 mtimeNs = 0;
     qint64 fileSize = 0;
     int editRevision = 0;
@@ -29,6 +31,7 @@ struct ThumbnailKey {
         return editRevision == other.editRevision &&
                fileSize == other.fileSize &&
                mtimeNs == other.mtimeNs &&
+               dataDir == other.dataDir &&
                canonicalPath == other.canonicalPath;
     }
 };
@@ -39,6 +42,7 @@ public:
 
     static constexpr uint32_t kThumbnailLongEdge = 192u;
     static constexpr size_t kMaxCachedEntries = 256u;
+    static constexpr size_t kMaxQueuedJobs = 128u;
 
     static ThumbnailCache& shared();
 
@@ -48,7 +52,13 @@ public:
     ThumbnailCache(const ThumbnailCache&) = delete;
     ThumbnailCache& operator=(const ThumbnailCache&) = delete;
 
-    bool lookup(const QString& photoPath, int editRevision, QImage& outImage, ThumbnailKey* outKey = nullptr);
+    bool lookup(
+        const QString& photoPath,
+        int editRevision,
+        const QString& dataDir,
+        QImage& outImage,
+        ThumbnailKey* outKey = nullptr
+    );
     void requestThumbnail(
         const QString& photoPath,
         int editRevision,
@@ -63,14 +73,16 @@ public:
     size_t cachedCount() const;
     size_t pendingCount() const;
 
-    static ThumbnailKey makeKey(const QString& photoPath, int editRevision);
+    static ThumbnailKey makeKey(const QString& photoPath, int editRevision, const QString& dataDir = {});
 
 private:
     struct Job {
         ThumbnailKey key;
-        QString dataDir;
+        std::string canonicalUtf8;
+        std::string cacheKey;
+        std::string inflightKey;
         uint64_t generation = 0u;
-        ReadyCallback onReady;
+        uint64_t photoEpoch = 0u;
     };
 
     struct LruEntry {
@@ -80,8 +92,9 @@ private:
 
     void ensureWorkersStartedLocked();
     void workerLoop();
-    static QString keyString(const ThumbnailKey& key);
-    QImage decodeThumbnail(const ThumbnailKey& key, const QString& dataDir, void* rawSession);
+    static std::string cacheKeyString(const ThumbnailKey& key);
+    static std::string inflightKeyString(const std::string& cacheKey, uint64_t gen, uint64_t photoEpoch);
+    QImage decodeThumbnail(const ThumbnailKey& key, void* rawSession);
 
     mutable std::mutex mutex_;
     std::condition_variable queueCv_;
@@ -91,7 +104,9 @@ private:
     std::list<LruEntry> lru_;
     std::unordered_map<std::string, std::list<LruEntry>::iterator> cacheMap_;
     std::unordered_map<std::string, std::vector<ReadyCallback>> inFlightCallbacks_;
-    std::atomic<uint64_t> generation_{1u};
+    std::unordered_map<std::string, uint64_t> photoEpochs_;
+    uint64_t generation_ = 1u;
+    std::atomic<bool> shuttingDownAtomic_{false};
     bool shuttingDown_ = false;
     size_t activeWorkers_ = 0u;
 };
@@ -120,6 +135,7 @@ public:
 
     bool hasThumbnail() const noexcept { return !image_.isNull(); }
 
+    void componentComplete() override;
     void paint(QPainter* painter) override;
 
 signals:
@@ -127,7 +143,7 @@ signals:
     void thumbnailStateChanged();
 
 private:
-    void scheduleLoad();
+    void scheduleLoad(bool clearOnMiss);
     void applyLoadedImage(uint64_t token, const QImage& img);
 
     QString sourcePath_;

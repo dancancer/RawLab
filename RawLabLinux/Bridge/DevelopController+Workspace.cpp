@@ -10,8 +10,12 @@
 namespace rawlab {
 namespace {
 
-bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b) {
-    return a.params == b.params &&
+bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool isRaster) {
+    SdrDevelopParams pa = a.params;
+    SdrDevelopParams pb = b.params;
+    pa.rasterInput = isRaster;
+    pb.rasterInput = isRaster;
+    return pa == pb &&
            a.lookKind == b.lookKind &&
            a.lookId == b.lookId &&
            a.masterRecipeSettingsVersion == b.masterRecipeSettingsVersion &&
@@ -220,7 +224,7 @@ void DevelopController::evaluateExternalEditsChange() {
     }
 
     if (!dirtySave_) {
-        if (!statesEffectivelyEqual(diskState, state_)) {
+        if (!statesEffectivelyEqual(diskState, state_, isRasterPhoto_)) {
             applyExternalStateToEditor(diskState, true);
         } else {
             lastCommittedState_ = diskState;
@@ -230,7 +234,7 @@ void DevelopController::evaluateExternalEditsChange() {
 
     // User has an unsaved local draft: never overwrite it. Stop pending auto-save timer
     // and present the non-blocking conflict banner when disk diverged from last committed state.
-    if (!statesEffectivelyEqual(diskState, lastCommittedState_)) {
+    if (!statesEffectivelyEqual(diskState, lastCommittedState_, isRasterPhoto_)) {
         saveTimer_.stop();
         pendingExternalState_ = diskState;
         hasPendingExternalState_ = true;
@@ -239,13 +243,21 @@ void DevelopController::evaluateExternalEditsChange() {
             externalReloadMessage_ = trKey(QStringLiteral("检测到外部编辑更新"));
             emit externalReloadChanged();
         }
+    } else if (externalReloadBannerVisible_ || hasPendingExternalState_) {
+        hasPendingExternalState_ = false;
+        if (externalReloadBannerVisible_) {
+            externalReloadBannerVisible_ = false;
+            externalReloadMessage_.clear();
+            emit externalReloadChanged();
+        }
     }
 }
 
 void DevelopController::applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced) {
-    editStore_.bumpSaveEpoch();
+    (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     saveTimer_.stop();
     dirtySave_ = false;
+    ++editGeneration_;
     state_ = diskState;
     lastCommittedState_ = diskState;
     hasPendingExternalState_ = false;

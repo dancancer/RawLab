@@ -18,7 +18,7 @@ Item {
         anchors.margins: 14
         visible: root.controller.folderPhotos.length > 0
         clip: true
-        model: root.controller.folderPhotos
+        model: root.visible ? root.controller.folderPhotos : []
         cellWidth: 184
         cellHeight: 162
 

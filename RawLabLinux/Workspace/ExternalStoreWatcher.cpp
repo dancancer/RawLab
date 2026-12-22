@@ -1,7 +1,6 @@
 #include "ExternalStoreWatcher.h"
 
 #include "Bridge/EditStoreBridge.h"
-#include "sony2fuji_c.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -13,9 +12,6 @@
 
 namespace rawlab {
 namespace {
-
-constexpr uint32_t kStoreNotifyDomainEdits = 0u;
-constexpr uint32_t kStoreNotifyDomainPresets = 1u;
 
 void statFileStamp(const QString& path, qint64& outMtimeNs, qint64& outSize) {
     outMtimeNs = 0;
@@ -86,8 +82,8 @@ ExternalStoreWatcher::ExternalStoreWatcher(QObject* parent)
     debounceTimer_.setInterval(60);
     connect(&debounceTimer_, &QTimer::timeout, this, &ExternalStoreWatcher::evaluateChanges);
 
-    // Lightweight fallback timer ensures notifications survive missed inotify inode renames
-    // or newly created Edits/ subdirectories on network/virtual filesystems.
+    // Lightweight read-only fallback poll catches missed inotify inode renames or newly
+    // created Edits/ directories without ever opening SQLite read-write on the GUI thread.
     pollTimer_.setSingleShot(false);
     pollTimer_.setInterval(450);
     connect(&pollTimer_, &QTimer::timeout, this, [this] {
@@ -157,42 +153,40 @@ StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
     }
     const QDir root(dataDir_);
     const QString editsNotify = root.filePath(QStringLiteral("Edits/.edits.notify"));
-    const QString editsDb = root.filePath(QStringLiteral("Edits/edits.db"));
     const QString editsJson = root.filePath(QStringLiteral("Edits/edits.json"));
     const QString presetsNotify = root.filePath(QStringLiteral("Presets/.presets.notify"));
-    const QString presetsDb = root.filePath(QStringLiteral("Presets/presets.db"));
 
     statFileStamp(editsNotify, stamp.editsNotifyMtimeNs, stamp.editsNotifySize);
+    stamp.editsNotifySeq = EditStoreBridge::readNotifyFileSequence(editsNotify);
     stamp.editsJsonSha256 = hashSmallFile(editsJson);
-    statFileStamp(presetsNotify, stamp.presetsNotifyMtimeNs, stamp.presetsNotifySize);
 
-    if (QFileInfo::exists(editsDb) || QFileInfo::exists(presetsDb)) {
-        sony2fuji_store* store = nullptr;
-        const QByteArray dirUtf8 = dataDir_.toUtf8();
-        if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
-            store != nullptr) {
-            if (QFileInfo::exists(editsDb)) {
-                uint64_t seq = 0u;
-                if (sony2fuji_store_notify_sequence(store, kStoreNotifyDomainEdits, &seq) == SONY2FUJI_STATUS_OK) {
-                    stamp.editsNotifySeq = seq;
-                }
-            }
-            if (QFileInfo::exists(presetsDb)) {
-                uint64_t seq = 0u;
-                if (sony2fuji_store_notify_sequence(store, kStoreNotifyDomainPresets, &seq) == SONY2FUJI_STATUS_OK) {
-                    stamp.presetsNotifySeq = seq;
-                }
-            }
-            sony2fuji_store_close(store);
-        }
-    }
+    statFileStamp(presetsNotify, stamp.presetsNotifyMtimeNs, stamp.presetsNotifySize);
+    stamp.presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotify);
     return stamp;
 }
 
-void ExternalStoreWatcher::recordSelfWriteStamp() {
-    lastObserved_ = captureCurrentStamp();
-    hasObserved_ = true;
+void ExternalStoreWatcher::recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256) {
     refreshWatchPaths();
+    const StoreStamp current = captureCurrentStamp();
+    if (!hasObserved_) {
+        lastObserved_ = current;
+        hasObserved_ = true;
+        return;
+    }
+    // Only suppress our own write when no concurrent external edit advanced notify seq or JSON beyond it.
+    const bool seqUninterrupted =
+        (current.editsNotifySeq == selfEditsSeq) &&
+        (selfEditsSeq <= lastObserved_.editsNotifySeq + 1u);
+    const bool jsonUninterrupted =
+        selfJsonSha256.isEmpty() || current.editsJsonSha256 == selfJsonSha256;
+    if (seqUninterrupted && jsonUninterrupted) {
+        lastObserved_.editsNotifySeq = current.editsNotifySeq;
+        lastObserved_.editsNotifyMtimeNs = current.editsNotifyMtimeNs;
+        lastObserved_.editsNotifySize = current.editsNotifySize;
+        lastObserved_.editsJsonSha256 = current.editsJsonSha256;
+    } else {
+        scheduleDebouncedCheck();
+    }
 }
 
 void ExternalStoreWatcher::checkNow() {

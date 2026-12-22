@@ -17,6 +17,12 @@ Rectangle {
     border.width: 1
     border.color: "#f2ce48"
 
+    MouseArea {
+        anchors.fill: parent
+        z: -1
+        acceptedButtons: Qt.AllButtons
+    }
+
     RowLayout {
         id: bannerRow
         anchors.fill: parent

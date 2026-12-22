@@ -38,7 +38,7 @@ public:
     bool isEnabled() const noexcept { return enabled_; }
 
     StoreStamp captureCurrentStamp() const;
-    void recordSelfWriteStamp();
+    void recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256);
     void checkNow();
 
 signals:

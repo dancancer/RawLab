@@ -15,12 +15,38 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#include <sys/stat.h>
 
 namespace rawlab {
 namespace {
 
 constexpr int kMaxTreeDepth = 6;
 constexpr int kMaxChildrenPerNode = 128;
+
+bool isPathSameOrUnder(const QString& path, const QString& ancestor) {
+    if (path == ancestor) {
+        return true;
+    }
+    if (ancestor == QStringLiteral("/")) {
+        return path.startsWith(QLatin1Char('/'));
+    }
+    return path.startsWith(ancestor + QLatin1Char('/'));
+}
+
+qint64 statMtimeNs(const QString& path) {
+    struct stat st{};
+    const QByteArray utf8 = path.toUtf8();
+    if (::stat(utf8.constData(), &st) != 0) {
+        return 0;
+    }
+#if defined(__APPLE__)
+    return static_cast<qint64>(st.st_mtimespec.tv_sec) * 1000000000LL +
+           static_cast<qint64>(st.st_mtimespec.tv_nsec);
+#else
+    return static_cast<qint64>(st.st_mtim.tv_sec) * 1000000000LL +
+           static_cast<qint64>(st.st_mtim.tv_nsec);
+#endif
+}
 
 QString realpathOrClean(const QString& path) {
     const QString trimmed = path.trimmed();
@@ -83,8 +109,9 @@ void WorkspaceFolderModel::loadWorkspace() {
     photoPaths_.clear();
     photoNames_.clear();
 
-    QFile f(workspaceJsonPath());
-    if (f.exists() && f.open(QIODevice::ReadOnly)) {
+    const QString wsPath = workspaceJsonPath();
+    QFile f(wsPath);
+    if (f.exists() && !QFileInfo(wsPath).isSymLink() && f.open(QIODevice::ReadOnly)) {
         QJsonParseError err{};
         const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
         if (err.error == QJsonParseError::NoError && doc.isObject()) {
@@ -181,10 +208,24 @@ bool WorkspaceFolderModel::removeRootFolder(const QString& dirPath) {
         return false;
     }
     rootFolders_.removeAt(idx);
-    expandedPaths_.remove(canon);
+    for (auto it = expandedPaths_.begin(); it != expandedPaths_.end(); ) {
+        if (isPathSameOrUnder(*it, canon)) {
+            bool underRemainingRoot = false;
+            for (const QString& remaining : rootFolders_) {
+                if (isPathSameOrUnder(*it, remaining)) {
+                    underRemainingRoot = true;
+                    break;
+                }
+            }
+            if (!underRemainingRoot) {
+                it = expandedPaths_.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
 
-    const QString prefix = canon + QLatin1Char('/');
-    const bool selectedRemoved = (selectedFolderPath_ == canon) || selectedFolderPath_.startsWith(prefix);
+    const bool selectedRemoved = isPathSameOrUnder(selectedFolderPath_, canon);
     if (selectedRemoved) {
         selectedFolderPath_ = rootFolders_.isEmpty() ? QString() : rootFolders_.constFirst();
         rescanActiveFolder();
@@ -390,7 +431,7 @@ void WorkspaceFolderModel::appendTreeSubtree(
     node.insert(QStringLiteral("name"), name);
     node.insert(QStringLiteral("depth"), depth);
     node.insert(QStringLiteral("isRoot"), isRoot);
-    node.insert(QStringLiteral("hasSubdirs"), !subdirs.isEmpty());
+    node.insert(QStringLiteral("hasSubdirs"), (depth < kMaxTreeDepth) && !subdirs.isEmpty());
     node.insert(QStringLiteral("expanded"), expanded);
     node.insert(QStringLiteral("selected"), dirPath == selectedFolderPath_);
     node.insert(QStringLiteral("photoCount"), countDirectPhotos(dirPath));
@@ -414,7 +455,7 @@ int WorkspaceFolderModel::countDirectPhotos(const QString& dirPath) const {
 QStringList WorkspaceFolderModel::listDirectSubdirs(const QString& dirPath) const {
     QDir dir(dirPath);
     const QFileInfoList subs = dir.entryInfoList(
-        QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable | QDir::NoSymLinks,
         QDir::Name | QDir::IgnoreCase
     );
     QStringList out;
@@ -438,6 +479,7 @@ QSet<QString> WorkspaceFolderModel::queryEditedCanonicalKeys() const {
         return keys;
     }
 
+    bool dbLoaded = false;
     const QString editsDbPath = QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db"));
     if (QFileInfo::exists(editsDbPath)) {
         sony2fuji_store* store = nullptr;
@@ -451,6 +493,7 @@ QSet<QString> WorkspaceFolderModel::queryEditedCanonicalKeys() const {
                     QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
                 );
                 if (doc.isObject()) {
+                    dbLoaded = true;
                     const QJsonObject obj = doc.object();
                     for (const QJsonValue& v : obj.value(QStringLiteral("keys")).toArray()) {
                         const QString k = v.toString();
@@ -474,8 +517,14 @@ QSet<QString> WorkspaceFolderModel::queryEditedCanonicalKeys() const {
     }
 
     const QString editsJson = QDir(dataDir_).filePath(QStringLiteral("Edits/edits.json"));
+    const qint64 jsonMtime = statMtimeNs(editsJson);
+    const qint64 notifyMtime = std::max(
+        statMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify"))),
+        statMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db-wal")))
+    );
+    const bool allowJsonFallback = !dbLoaded || (jsonMtime > notifyMtime);
     QFile jf(editsJson);
-    if (jf.exists() && !QFileInfo(editsJson).isSymLink() && jf.open(QIODevice::ReadOnly)) {
+    if (allowJsonFallback && jf.exists() && !QFileInfo(editsJson).isSymLink() && jf.open(QIODevice::ReadOnly)) {
         QJsonParseError err{};
         const QJsonDocument doc = QJsonDocument::fromJson(jf.readAll(), &err);
         if (err.error == QJsonParseError::NoError && doc.isObject()) {

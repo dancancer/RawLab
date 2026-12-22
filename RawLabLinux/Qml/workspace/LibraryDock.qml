@@ -255,7 +255,7 @@ Rectangle {
                     anchors.fill: parent
                     anchors.margins: 6
                     clip: true
-                    model: root.controller.folderPhotos
+                    model: (root.visible && !root.selectionMode) ? root.controller.folderPhotos : []
                     cellWidth: Math.max(96, Math.floor(width / 2))
                     cellHeight: 92
 

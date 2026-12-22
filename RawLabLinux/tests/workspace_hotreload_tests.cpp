@@ -5,12 +5,14 @@
 #include "../Workspace/WorkspaceFolderModel.h"
 #include "sony2fuji_c.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
@@ -23,11 +25,10 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits.h>
 #include <memory>
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
@@ -77,16 +78,24 @@ bool writeNativeExposureEdit(const QString& dataDir, const QString& photoPath, d
     return st == SONY2FUJI_STATUS_OK;
 }
 
-uint64_t readEditsNotifySeq(const QString& dataDir) {
+bool hardDeleteNativeEdit(const QString& dataDir, const QString& photoPath) {
     sony2fuji_store* store = nullptr;
-    uint64_t seq = 0u;
     const QByteArray dirUtf8 = dataDir.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
-        store != nullptr) {
-        (void)sony2fuji_store_notify_sequence(store, 0, &seq);
-        sony2fuji_store_close(store);
+    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
+        store == nullptr) {
+        return false;
     }
-    return seq;
+    const QString canon = rawlab::WorkspaceFolderModel::canonicalizePath(photoPath);
+    const QByteArray keyUtf8 = canon.toUtf8();
+    const sony2fuji_status st = sony2fuji_edits_delete(store, keyUtf8.constData(), 0, 1);
+    sony2fuji_store_close(store);
+    return st == SONY2FUJI_STATUS_OK;
+}
+
+uint64_t readEditsNotifySeq(const QString& dataDir) {
+    return rawlab::EditStoreBridge::readNotifyFileSequence(
+        QDir(dataDir).filePath(QStringLiteral("Edits/.edits.notify"))
+    );
 }
 
 double qimageMeanLuma(const QImage& img) {
@@ -108,16 +117,51 @@ double frameMeanLuma(const std::shared_ptr<const rawlab::RenderedFrame>& frame) 
     return frame ? qimageMeanLuma(frame->image) : -1.0;
 }
 
-void collectThumbnailItems(QQuickItem* item, QList<rawlab::ThumbnailItem*>& out) {
-    if (item == nullptr) {
+void collectVisibleThumbnailItems(QQuickItem* item, QList<rawlab::ThumbnailItem*>& out) {
+    if (item == nullptr || !item->isVisible()) {
         return;
     }
     if (auto* thumb = qobject_cast<rawlab::ThumbnailItem*>(item)) {
         out.push_back(thumb);
     }
     for (QQuickItem* child : item->childItems()) {
-        collectThumbnailItems(child, out);
+        collectVisibleThumbnailItems(child, out);
     }
+}
+
+int runWalWorkerMode(int argc, char* argv[]) {
+    if (argc < 7) {
+        return 2;
+    }
+    QCoreApplication app(argc, argv);
+    const QString dataDir = QString::fromLocal8Bit(argv[2]);
+    const QString mode = QString::fromLocal8Bit(argv[3]);
+    const QString ownPhoto = QString::fromLocal8Bit(argv[4]);
+    const QString sharedPhoto = QString::fromLocal8Bit(argv[5]);
+    const int idx = std::atoi(argv[6]);
+
+    bool ok = true;
+    if (mode == QStringLiteral("bridge")) {
+        rawlab::EditStoreBridge bridge;
+        bridge.setDataDir(dataDir);
+        for (int iter = 0; iter < 15 && ok; ++iter) {
+            rawlab::DarkroomState st{};
+            st.params.exposureEv = 0.1f * static_cast<float>(idx + 1) + 0.01f * static_cast<float>(iter);
+            ok = bridge.savePhotoEdit(ownPhoto, st, true, nullptr);
+            if (ok && (iter % 3 == 0)) {
+                ok = bridge.savePhotoEdit(sharedPhoto, st, true, nullptr);
+            }
+        }
+    } else {
+        for (int iter = 0; iter < 15 && ok; ++iter) {
+            const double ev = -0.1 * static_cast<double>(idx) - 0.01 * static_cast<double>(iter);
+            ok = writeNativeExposureEdit(dataDir, ownPhoto, ev);
+            if (ok && (iter % 3 == 0)) {
+                ok = writeNativeExposureEdit(dataDir, sharedPhoto, ev);
+            }
+        }
+    }
+    return ok ? 0 : 1;
 }
 
 }  // namespace
@@ -135,6 +179,7 @@ private slots:
 
     void cleanup() {
         rawlab::ThumbnailCache::shared().clearAll();
+        (void)rawlab::ThumbnailCache::shared().waitForIdle(5000);
         qunsetenv("RAWLAB_DATA_DIR");
         testDataDir_.reset();
     }
@@ -144,8 +189,9 @@ private slots:
         QVERIFY(wsDir.isValid());
         const QString rootA = wsDir.filePath(QStringLiteral("rootA"));
         const QString subA = wsDir.filePath(QStringLiteral("rootA/sub1"));
+        const QString deepA = wsDir.filePath(QStringLiteral("rootA/sub1/deep"));
         const QString rootB = wsDir.filePath(QStringLiteral("rootB"));
-        QVERIFY(QDir().mkpath(subA));
+        QVERIFY(QDir().mkpath(deepA));
         QVERIFY(QDir().mkpath(rootB));
 
         const QString rawA = QDir(rootA).filePath(QStringLiteral("sample_a.dng"));
@@ -167,24 +213,23 @@ private slots:
         controller.addWorkspaceFolder(rootA);
         controller.addWorkspaceFolder(rootB);
         controller.toggleWorkspaceFolderExpanded(rootA);
+        controller.toggleWorkspaceFolderExpanded(subA);
 
         const QVariantList nodes = controller.folderTreeNodes();
-        QCOMPARE(nodes.size(), 3);
+        QCOMPARE(nodes.size(), 4);
         QCOMPARE(nodes.at(0).toMap().value(QStringLiteral("depth")).toInt(), 0);
-        QCOMPARE(nodes.at(0).toMap().value(QStringLiteral("expanded")).toBool(), true);
         QCOMPARE(nodes.at(1).toMap().value(QStringLiteral("depth")).toInt(), 1);
-        QCOMPARE(nodes.at(2).toMap().value(QStringLiteral("depth")).toInt(), 0);
+        QCOMPARE(nodes.at(2).toMap().value(QStringLiteral("depth")).toInt(), 2);
+        QCOMPARE(nodes.at(3).toMap().value(QStringLiteral("depth")).toInt(), 0);
 
-        // Verify workspace.json round-trips cleanly across reloads.
         const QString wsJsonPath = QDir(testDataDir_->path()).filePath(QStringLiteral("workspace.json"));
         QVERIFY(QFileInfo::exists(wsJsonPath));
         rawlab::WorkspaceFolderModel reloaded;
         reloaded.setDataDir(testDataDir_->path());
         reloaded.loadWorkspace();
         QCOMPARE(reloaded.rootFolders().size(), 2);
-        QCOMPARE(reloaded.folderTreeNodes().size(), 3);
+        QCOMPARE(reloaded.folderTreeNodes().size(), 4);
 
-        // Verify sidecar detection & edited badge toggle.
         const QVariantList initialPhotos = controller.folderPhotos();
         QCOMPARE(initialPhotos.size(), 2);
         bool sawRawSidecar = false;
@@ -215,7 +260,6 @@ private slots:
         }
         QVERIFY(editedAfterSave);
 
-        // Verify edits.db contains NO workspace/folder tables.
         QFile dbFile(QDir(testDataDir_->path()).filePath(QStringLiteral("Edits/edits.db")));
         QVERIFY(dbFile.exists());
         QVERIFY(dbFile.open(QIODevice::ReadOnly));
@@ -233,8 +277,13 @@ private slots:
             }
         }
 
-        controller.removeWorkspaceFolder(rootB);
-        QCOMPARE(controller.folderTreeNodes().size(), 2);
+        // Removing rootA must prune all descendant expandedPaths_ from workspace.json.
+        controller.removeWorkspaceFolder(rootA);
+        QCOMPARE(controller.folderTreeNodes().size(), 1);
+        QFile wsFile(wsJsonPath);
+        QVERIFY(wsFile.open(QIODevice::ReadOnly));
+        const QJsonDocument wsDoc = QJsonDocument::fromJson(wsFile.readAll());
+        QCOMPARE(wsDoc.object().value(QStringLiteral("expanded")).toArray().size(), 0);
     }
 
     void asyncThumbnailCacheDecodesRawAndRasterOffUiThread() {
@@ -245,22 +294,29 @@ private slots:
         QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), rawPath));
         QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), pngPath));
 
-        QImage rawThumb;
+        QImage neutralRawThumb;
         QImage pngThumb;
         auto& cache = rawlab::ThumbnailCache::shared();
         cache.requestThumbnail(rawPath, 0, testDataDir_->path(), 1u,
-                               [&rawThumb](const rawlab::ThumbnailKey&, const QImage& img) { rawThumb = img; });
+                               [&neutralRawThumb](const rawlab::ThumbnailKey&, const QImage& img) { neutralRawThumb = img; });
         cache.requestThumbnail(pngPath, 0, testDataDir_->path(), 2u,
                                [&pngThumb](const rawlab::ThumbnailKey&, const QImage& img) { pngThumb = img; });
         QVERIFY(cache.waitForIdle(15000));
-        QVERIFY(!rawThumb.isNull());
+        QVERIFY(!neutralRawThumb.isNull());
         QVERIFY(!pngThumb.isNull());
-        QVERIFY(std::max(rawThumb.width(), rawThumb.height()) <= static_cast<int>(rawlab::ThumbnailCache::kThumbnailLongEdge));
-        QVERIFY(std::max(pngThumb.width(), pngThumb.height()) <= static_cast<int>(rawlab::ThumbnailCache::kThumbnailLongEdge));
-        QVERIFY(qimageMeanLuma(rawThumb) > 2.0);
+        QVERIFY(std::max(neutralRawThumb.width(), neutralRawThumb.height()) <=
+                static_cast<int>(rawlab::ThumbnailCache::kThumbnailLongEdge));
+        QVERIFY(std::max(pngThumb.width(), pngThumb.height()) <=
+                static_cast<int>(rawlab::ThumbnailCache::kThumbnailLongEdge));
+        const double neutralLuma = qimageMeanLuma(neutralRawThumb);
+        QVERIFY(neutralLuma > 2.0);
         QVERIFY(qimageMeanLuma(pngThumb) > 2.0);
 
-        // Verify QML ThumbnailItem loads cleanly with zero QML warnings in Selection mode.
+        // Persist +1.8 EV edit on rawPath, clear cache, and verify QML SelectionContactSheet
+        // asynchronously decodes the EDITED thumbnail (not neutral!) via componentComplete + dataDir key.
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), rawPath, 1.8));
+        cache.clearAll();
+
         QQuickStyle::setStyle(QStringLiteral("Basic"));
         QQmlApplicationEngine engine;
         QList<QQmlError> warnings;
@@ -276,11 +332,12 @@ private slots:
         controller->openDirectory(photoDir.path());
         QVERIFY(QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("selection"))));
 
-        QTRY_VERIFY_WITH_TIMEOUT(cache.waitForIdle(2000), 10000);
-        QTRY_VERIFY_WITH_TIMEOUT([window]() {
+        auto thumbsReady = [window, &cache]() {
             (void)window->grabWindow();
+            (void)cache.waitForIdle(500);
+            QCoreApplication::processEvents();
             QList<rawlab::ThumbnailItem*> thumbs;
-            collectThumbnailItems(window->contentItem(), thumbs);
+            collectVisibleThumbnailItems(window->contentItem(), thumbs);
             int ready = 0;
             for (const auto* item : thumbs) {
                 if (item != nullptr && item->hasThumbnail()) {
@@ -288,13 +345,19 @@ private slots:
                 }
             }
             return ready >= 2;
-        }(), 10000);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(thumbsReady(), 15000);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.isEmpty() ? QString() : warnings.first().toString()));
+
+        QImage editedCached;
+        QVERIFY(cache.lookup(rawPath, 1, testDataDir_->path(), editedCached));
+        QVERIFY2(qimageMeanLuma(editedCached) > neutralLuma + 12.0,
+                 "Edited QML ThumbnailItem must render brightened edited pixels, not neutral");
         window->close();
 
         cache.invalidatePhoto(rawPath);
         QImage lookupImg;
-        QVERIFY(!cache.lookup(rawPath, 0, lookupImg));
+        QVERIFY(!cache.lookup(rawPath, 1, testDataDir_->path(), lookupImg));
     }
 
     void sixProcessWalConcurrencyContentionAndNotifySequence() {
@@ -310,53 +373,38 @@ private slots:
         QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), sharedPhoto));
         const QString sharedCanon = rawlab::WorkspaceFolderModel::canonicalizePath(sharedPhoto);
 
-        // Initialize DB in parent so WAL journal exists before concurrent forks.
-        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), sharedCanon, 0.1));
-        const uint64_t seqBefore = readEditsNotifySeq(testDataDir_->path());
-
-        std::vector<pid_t> children;
-        children.reserve(6);
         const QString dataDir = testDataDir_->path();
+        QVERIFY(writeNativeExposureEdit(dataDir, sharedCanon, 0.1));
+        const uint64_t seqBefore = readEditsNotifySeq(dataDir);
+
+        // Launch 6 real isolated OS child processes via QProcess (clean single-threaded address space).
+        const QString exePath = QCoreApplication::applicationFilePath();
+        std::vector<std::unique_ptr<QProcess>> procs;
+        procs.reserve(6);
         for (int p = 0; p < 6; ++p) {
-            const pid_t pid = ::fork();
-            QVERIFY(pid >= 0);
-            if (pid == 0) {
-                bool ok = true;
-                if (p < 3) {
-                    rawlab::EditStoreBridge bridge;
-                    bridge.setDataDir(dataDir);
-                    for (int iter = 0; iter < 15 && ok; ++iter) {
-                        rawlab::DarkroomState st{};
-                        st.params.exposureEv = 0.1f * static_cast<float>(p + 1) + 0.01f * static_cast<float>(iter);
-                        ok = bridge.savePhotoEdit(photos.at(p), st, true, nullptr);
-                        if (ok && (iter % 3 == 0)) {
-                            ok = bridge.savePhotoEdit(sharedCanon, st, true, nullptr);
-                        }
-                    }
-                } else {
-                    for (int iter = 0; iter < 15 && ok; ++iter) {
-                        const double ev = -0.1 * static_cast<double>(p) - 0.01 * static_cast<double>(iter);
-                        ok = writeNativeExposureEdit(dataDir, photos.at(p), ev);
-                        if (ok && (iter % 3 == 0)) {
-                            ok = writeNativeExposureEdit(dataDir, sharedCanon, ev);
-                        }
-                    }
-                }
-                ::_exit(ok ? 0 : 1);
-            }
-            children.push_back(pid);
+            auto proc = std::make_unique<QProcess>();
+            const QString mode = (p < 3) ? QStringLiteral("bridge") : QStringLiteral("native");
+            proc->start(exePath, {
+                QStringLiteral("--wal-worker"),
+                dataDir,
+                mode,
+                photos.at(p),
+                sharedCanon,
+                QString::number(p)
+            });
+            QVERIFY2(proc->waitForStarted(10000), "Failed to start WAL worker process");
+            procs.push_back(std::move(proc));
         }
 
-        for (const pid_t child : children) {
-            int status = 0;
-            QVERIFY(::waitpid(child, &status, 0) == child);
-            QVERIFY2(WIFEXITED(status) && WEXITSTATUS(status) == 0, "Child WAL writer process failed");
+        for (auto& proc : procs) {
+            QVERIFY2(proc->waitForFinished(30000), "WAL worker process timed out");
+            QVERIFY2(proc->exitStatus() == QProcess::NormalExit && proc->exitCode() == 0,
+                     qPrintable(QString::fromUtf8(proc->readAllStandardError())));
         }
 
         const uint64_t seqAfter = readEditsNotifySeq(dataDir);
         QVERIFY2(seqAfter > seqBefore, "Expected .edits.notify sequence to advance under 6-process contention");
 
-        // Verify all 6 distinct keys + shared key exist in native edits.db with zero unusable records.
         sony2fuji_store* store = nullptr;
         const QByteArray dirUtf8 = dataDir.toUtf8();
         QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store), SONY2FUJI_STATUS_OK);
@@ -379,7 +427,6 @@ private slots:
         }
         QVERIFY(keys.contains(sharedCanon));
 
-        // Verify edits.json mirror remained syntactically valid JSON under concurrent writes.
         QFile mirrorFile(QDir(dataDir).filePath(QStringLiteral("Edits/edits.json")));
         QVERIFY(mirrorFile.exists());
         QVERIFY(mirrorFile.open(QIODevice::ReadOnly));
@@ -387,6 +434,66 @@ private slots:
         const QJsonDocument mirrorDoc = QJsonDocument::fromJson(mirrorFile.readAll(), &parseErr);
         QCOMPARE(parseErr.error, QJsonParseError::NoError);
         QVERIFY(mirrorDoc.isObject());
+    }
+
+    void multiPhotoAsyncQueueAndExternalDeleteAndConflictGuard() {
+        QTemporaryDir photoDir;
+        QVERIFY(photoDir.isValid());
+        const QString photoA = photoDir.filePath(QStringLiteral("photo_a.png"));
+        const QString photoB = photoDir.filePath(QStringLiteral("photo_b.png"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), photoA));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), photoB));
+
+        // 1. Multi-photo enqueueSaveAsync must NOT drop photoA when photoB is queued immediately after.
+        rawlab::EditStoreBridge bridge;
+        bridge.setDataDir(testDataDir_->path());
+        rawlab::DarkroomState stA{};
+        stA.params.exposureEv = 1.25f;
+        rawlab::DarkroomState stB{};
+        stB.params.exposureEv = -0.85f;
+        bridge.enqueueSaveAsync(photoA, stA, true);
+        bridge.enqueueSaveAsync(photoB, stB, true);
+        QVERIFY(bridge.drainPendingSaves(5000));
+
+        rawlab::CatalogRepository catalog;
+        rawlab::DarkroomState loadedA{};
+        rawlab::DarkroomState loadedB{};
+        QVERIFY(bridge.loadPhotoEdit(photoA, catalog, loadedA, nullptr, true));
+        QVERIFY(bridge.loadPhotoEdit(photoB, catalog, loadedB, nullptr, true));
+        QVERIFY(std::abs(loadedA.params.exposureEv - 1.25f) < 0.01f);
+        QVERIFY(std::abs(loadedB.params.exposureEv - (-0.85f)) < 0.01f);
+
+        // 2. External hard-delete in edits.db must reset editor & clear isEdited even when stale edits.json remains.
+        rawlab::DevelopController controller;
+        controller.setGpuMode(SONY2FUJI_GPU_OFF);
+        controller.setPreviewLongEdge(256);
+        controller.openFile(photoA);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        QVERIFY(std::abs(controller.exposureEv() - 1.25) < 0.01);
+
+        QVERIFY(hardDeleteNativeEdit(testDataDir_->path(), photoA));
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(controller.exposureEv() - 0.0) < 0.01, 5000);
+        for (const QVariant& item : controller.folderPhotos()) {
+            const QVariantMap row = item.toMap();
+            if (row.value(QStringLiteral("name")).toString() == QStringLiteral("photo_a.png")) {
+                QCOMPARE(row.value(QStringLiteral("isEdited")).toBool(), false);
+            }
+        }
+
+        // 3. Tweaking a slider while conflict banner is visible must NOT auto-save over external edit on disk.
+        controller.setAutoSaveTimerEnabled(false);
+        controller.setExposureEv(0.7, false);
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), photoA, -0.9));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.externalReloadBannerVisible(), 5000);
+
+        controller.setAutoSaveTimerEnabled(true);
+        controller.setContrast(0.3, false);
+        QTest::qWait(450);
+        QVERIFY(controller.externalReloadBannerVisible());
+        rawlab::DarkroomState diskCheck{};
+        QVERIFY(bridge.loadPhotoEdit(photoA, catalog, diskCheck, nullptr, true));
+        QVERIFY2(std::abs(diskCheck.params.exposureEv - (-0.9f)) < 0.01f,
+                 "Slider tweak during unresolved conflict banner must not clobber external disk edit");
     }
 
     void externalStoreWatcherAutoReloadInFlightDrainAndDraftProtection() {
@@ -419,7 +526,6 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(controller.externalReloadBannerVisible(), 5000);
         QVERIFY(std::abs(controller.exposureEv() - 0.9) < 0.01);
 
-        // Keeping local draft dismisses banner and commits local +0.9 EV.
         controller.keepLocalDraftOverExternal();
         QVERIFY(!controller.externalReloadBannerVisible());
         QVERIFY(std::abs(controller.exposureEv() - 0.9) < 0.01);
@@ -433,16 +539,34 @@ private slots:
         QVERIFY(!controller.externalReloadBannerVisible());
         QVERIFY(std::abs(controller.exposureEv() - (-1.1)) < 0.01);
 
-        // Part D: Async save drain completes cleanly without deadlock or stale state resurrection.
+        // Part D: Async save + concurrent newer local edit must preserve newer edit on flush.
         controller.setAutoSaveTimerEnabled(true);
         controller.setExposureEv(0.35, false);
         QVERIFY(controller.drainPendingSaves(5000));
-        QTRY_VERIFY_WITH_TIMEOUT(std::abs(controller.exposureEv() - 0.35) < 0.01, 2000);
+        controller.setExposureEv(1.15, false);
+        QCoreApplication::processEvents();
+        QVERIFY(controller.flushPendingSave());
+
+        rawlab::EditStoreBridge verifyBridge;
+        verifyBridge.setDataDir(testDataDir_->path());
+        rawlab::CatalogRepository catalog;
+        rawlab::DarkroomState persisted{};
+        QVERIFY(verifyBridge.loadPhotoEdit(rawPath, catalog, persisted, nullptr, true));
+        QVERIFY2(std::abs(persisted.params.exposureEv - 1.15f) < 0.01f,
+                 "Newer edit made while async save completion was queued must not be lost");
     }
 
 private:
     std::unique_ptr<QTemporaryDir> testDataDir_;
 };
 
-QTEST_MAIN(WorkspaceHotReloadTests)
+int main(int argc, char* argv[]) {
+    if (argc >= 2 && std::strcmp(argv[1], "--wal-worker") == 0) {
+        return runWalWorkerMode(argc, argv);
+    }
+    QGuiApplication app(argc, argv);
+    WorkspaceHotReloadTests tc;
+    return QTest::qExec(&tc, argc, argv);
+}
+
 #include "workspace_hotreload_tests.moc"

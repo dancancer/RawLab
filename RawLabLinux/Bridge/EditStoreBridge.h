@@ -11,13 +11,28 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_map>
 
 namespace rawlab {
 
+struct EditWriteStamp {
+    uint64_t editsNotifySeq = 0u;
+    QByteArray editsJsonSha256;
+    bool valid = false;
+};
+
 class EditStoreBridge {
 public:
-    using SaveCompleteCallback = std::function<void(uint64_t epoch, const QString& photoPath, bool ok, const QString& error)>;
+    using SaveCompleteCallback = std::function<void(
+        uint64_t epoch,
+        const QString& photoPath,
+        bool ok,
+        bool skipped,
+        const EditWriteStamp& stamp,
+        const QString& error
+    )>;
 
     EditStoreBridge();
     ~EditStoreBridge();
@@ -40,10 +55,12 @@ public:
         const QString& photoPath,
         const DarkroomState& state,
         bool isRaster,
-        QString* errorOut = nullptr
+        QString* errorOut = nullptr,
+        EditWriteStamp* outStamp = nullptr
     );
 
     uint64_t bumpSaveEpoch() noexcept { return latestSaveEpoch_.fetch_add(1u, std::memory_order_acq_rel) + 1u; }
+    uint64_t bumpPhotoSaveEpoch(const QString& photoPath);
     uint64_t currentSaveEpoch() const noexcept { return latestSaveEpoch_.load(std::memory_order_acquire); }
     uint64_t enqueueSaveAsync(
         const QString& photoPath,
@@ -55,10 +72,12 @@ public:
     bool drainPendingSaves(int timeoutMs = 5000);
 
     static QString defaultXdgDataDir();
+    static uint64_t readNotifyFileSequence(const QString& notifyPath);
 
 private:
     struct AsyncSaveTask {
         uint64_t epoch = 0u;
+        std::string canonicalKey;
         QString photoPath;
         DarkroomState state;
         bool isRaster = false;
@@ -91,6 +110,7 @@ private:
     std::condition_variable saveQueueCv_;
     std::condition_variable saveIdleCv_;
     std::deque<AsyncSaveTask> saveQueue_;
+    std::unordered_map<std::string, uint64_t> latestEpochByPhoto_;
     std::thread saveThread_;
     bool saveThreadShuttingDown_ = false;
     size_t activeSaves_ = 0u;
