@@ -14,6 +14,8 @@ mkdir -p "$SHOT_DIR"
 rm -f "$SHOT" "$PHOTO_SHOT" "$LOG" "$PHOTO_LOG"
 
 export LIBGL_ALWAYS_SOFTWARE=1
+export RAWLAB_DATA_DIR="$SHOT_DIR/xdg-data"
+rm -rf "$RAWLAB_DATA_DIR"
 
 echo "running RawLabLinux ctest suite (offscreen)"
 QT_QPA_PLATFORM=offscreen LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir "$BUILD_DIR" --output-on-failure

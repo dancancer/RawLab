@@ -16,10 +16,13 @@ Window {
 
     property alias controller: developController
     property alias viewport: rawViewport
+    property alias inspectorDock: inspectorDock
+    property alias exportDialog: exportDialog
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || inspectorDock.processingPopupOpen
 
     property bool libraryDocked: true
     property bool libraryDrawerOpen: false
@@ -109,27 +112,32 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+O"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: openFolderDialog.open()
     }
     Shortcut {
         sequence: "Ctrl+Shift+O"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: openFileDialog.open()
     }
     Shortcut {
+        sequence: "Ctrl+Shift+E"
+        enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting
+        onActivated: exportDialog.open()
+    }
+    Shortcut {
         sequence: "Ctrl+Alt+L"
-        enabled: !aboutPopup.opened && root.workspaceMode !== "preview"
+        enabled: !root.modalOpen && root.workspaceMode !== "preview"
         onActivated: root.toggleLibrary()
     }
     Shortcut {
         sequence: "Ctrl+Alt+A"
-        enabled: !aboutPopup.opened && root.workspaceMode === "editing" && developController.hasPhoto
+        enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto
         onActivated: root.inspectorVisible = !root.inspectorVisible
     }
     Shortcut {
         sequence: "Ctrl+0"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: {
             if (!developController.fitMode) {
                 developController.toggleFitActual()
@@ -138,7 +146,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+1"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: {
             if (developController.hasPhoto) {
                 developController.setActualSize()
@@ -147,7 +155,7 @@ Window {
     }
     Shortcut {
         sequence: "Z"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: {
             if (developController.hasPhoto) {
                 developController.toggleFitActual()
@@ -156,22 +164,22 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl++"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+="
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+-"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: root.zoomByStep(0.8)
     }
     Shortcut {
         sequence: "I"
-        enabled: !aboutPopup.opened
+        enabled: !root.modalOpen
         onActivated: {
             if (developController.hasPhoto) {
                 root.infoVisible = !root.infoVisible
@@ -197,7 +205,7 @@ Window {
         }
 
         Keys.onPressed: function(event) {
-            if (aboutPopup.opened) {
+            if (root.modalOpen) {
                 return
             }
             if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
@@ -236,6 +244,7 @@ Window {
                 infoVisible: root.infoVisible
                 onOpenFolderRequested: openFolderDialog.open()
                 onOpenFileRequested: openFileDialog.open()
+                onExportRequested: exportDialog.open()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()
                 onToggleInspectorRequested: {
@@ -284,6 +293,7 @@ Window {
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
                 onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
+                onExportRequested: exportDialog.open()
             }
 
             // Row 2: 3-Column WorkspaceBody
@@ -401,117 +411,13 @@ Window {
                             }
                         }
 
-                        // Select mode contact sheet
-                        Item {
+                        // Select mode contact sheet & empty notice
+                        SelectionContactSheet {
                             anchors.fill: parent
-                            visible: root.workspaceMode === "selection" && developController.folderPhotoNames.length > 0
-
-                            GridView {
-                                id: contactSheet
-                                anchors.fill: parent
-                                anchors.margins: 14
-                                clip: true
-                                model: developController.folderPhotoNames
-                                cellWidth: 176
-                                cellHeight: 152
-
-                                delegate: Item {
-                                    required property int index
-                                    required property string modelData
-                                    width: contactSheet.cellWidth
-                                    height: contactSheet.cellHeight
-                                    readonly property bool isCurrent: index === developController.currentFolderIndex
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: 6
-                                        radius: 5
-                                        color: isCurrent ? "#34332d" : (sheetArea.containsMouse ? "#2b2d33" : "#232326")
-                                        border.width: 1
-                                        border.color: isCurrent ? "#f2ce48" : "#36363b"
-
-                                        ColumnLayout {
-                                            anchors.fill: parent
-                                            anchors.margins: 8
-                                            spacing: 6
-
-                                            Rectangle {
-                                                Layout.fillWidth: true
-                                                Layout.fillHeight: true
-                                                radius: 3
-                                                color: "#212124"
-
-                                                EditorIcon {
-                                                    anchors.centerIn: parent
-                                                    width: 28
-                                                    height: 28
-                                                    kind: "Photo"
-                                                    color: isCurrent ? "#f2ce48" : "#848490"
-                                                }
-                                            }
-
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: modelData
-                                                color: isCurrent ? "#f2ce48" : "#eeeef2"
-                                                font.pixelSize: 11
-                                                font.family: "monospace"
-                                                elide: Text.ElideMiddle
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: sheetArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: developController.openFolderPhoto(index)
-                                            onDoubleClicked: {
-                                                developController.openFolderPhoto(index)
-                                                root.setWorkspaceMode("editing")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Empty Selection Mode Notice (when folder has 0 photos or single-file portal restricted)
-                        Column {
-                            objectName: "selectionEmptyNotice"
-                            anchors.centerIn: parent
-                            visible: root.workspaceMode === "selection" && developController.folderPhotoNames.length === 0
-                            spacing: 10
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: developController.trKey("无照片")
-                                color: "#b1b1bc"
-                                font.pixelSize: 14
-                                font.weight: Font.Medium
-                            }
-
-                            Button {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                implicitHeight: 32
-                                leftPadding: 14
-                                rightPadding: 14
-                                focusPolicy: Qt.NoFocus
-                                text: developController.trKey("打开文件夹")
-                                onClicked: openFolderDialog.open()
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: "#252110"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                background: Rectangle {
-                                    radius: 5
-                                    color: parent.hovered ? "#f7da6b" : "#f2ce48"
-                                }
-                            }
+                            visible: root.workspaceMode === "selection"
+                            controller: developController
+                            onOpenFolderRequested: openFolderDialog.open()
+                            onPhotoDoubleClicked: root.setWorkspaceMode("editing")
                         }
 
                         // Empty Welcome View
@@ -681,10 +587,12 @@ Window {
 
                     // Right Inspector Panel (304 px default; locked 280 px < 1180 px)
                     InspectorDock {
+                        id: inspectorDock
                         visible: root.showInspectorDock
                         Layout.preferredWidth: root.effectiveInspectorWidth
                         Layout.fillHeight: true
                         controller: developController
+                        onPopupClosed: keyScope.forceActiveFocus()
 
                         Rectangle {
                             visible: root.compactLayout
@@ -705,6 +613,13 @@ Window {
                 controller: developController
             }
         }
+    }
+
+    ExportDialog {
+        id: exportDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
     }
 
     Popup {

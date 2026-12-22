@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <memory>
 #include <string_view>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
@@ -45,9 +46,23 @@ bool containsCjk(const QString& text) {
 class WorkbenchShellTests : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> isolatedDataDir_;
+
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle(QStringLiteral("Basic"));
+    }
+
+    void init() {
+        isolatedDataDir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(isolatedDataDir_->isValid());
+        qputenv("RAWLAB_DATA_DIR", isolatedDataDir_->path().toUtf8());
+    }
+
+    void cleanupTestCase() {
+        qunsetenv("RAWLAB_DATA_DIR");
+        isolatedDataDir_.reset();
     }
 
     void allQmlTrKeysHaveEnglishAndSixLocaleCoverage() {
@@ -67,22 +82,25 @@ private slots:
         }
         QVERIFY2(keys.size() >= 35, qPrintable(QStringLiteral("Found only %1 QML trKey keys").arg(keys.size())));
 
-        // Verify every single QML trKey translates to non-CJK English via DevelopController::trKey.
+        // Verify every single QML trKey translates cleanly across all 6 supported locales.
         const QLocale saved = QLocale();
-        QLocale::setDefault(QLocale::English);
+        const QList<QLocale> locales = {
+            QLocale::English, QLocale::German, QLocale::French,
+            QLocale::Japanese, QLocale::Spanish, QLocale(QLocale::Chinese, QLocale::SimplifiedChineseScript, QLocale::China)
+        };
         rawlab::DevelopController controller;
-        for (const QString& key : keys) {
-            const std::string utf8 = key.toUtf8().toStdString();
-            const std::string_view enCatalog = rawlab::generated::translate(utf8, rawlab::generated::Locale::En);
-            const QString resolved = (enCatalog != utf8)
-                ? QString::fromUtf8(enCatalog.data(), static_cast<qsizetype>(enCatalog.size()))
-                : controller.trKey(key);
-            QVERIFY2(!resolved.isEmpty(), qPrintable(key));
-            if (containsCjk(key)) {
-                QVERIFY2(
-                    !containsCjk(resolved),
-                    qPrintable(QStringLiteral("Untranslated QML key in English locale: %1 -> %2").arg(key, resolved))
-                );
+        for (const QLocale& loc : locales) {
+            QLocale::setDefault(loc);
+            const bool expectNoCjk = (loc.language() != QLocale::Chinese && loc.language() != QLocale::Japanese);
+            for (const QString& key : keys) {
+                const QString resolved = controller.trKey(key);
+                QVERIFY2(!resolved.isEmpty(), qPrintable(key));
+                if (expectNoCjk && containsCjk(key)) {
+                    QVERIFY2(
+                        !containsCjk(resolved),
+                        qPrintable(QStringLiteral("Untranslated QML key in %1: %2 -> %3").arg(loc.name(), key, resolved))
+                    );
+                }
             }
         }
         QLocale::setDefault(saved);
@@ -282,6 +300,15 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("editing"))));
         QCOMPARE(window->property("workspaceMode").toString(), QStringLiteral("editing"));
         QCOMPARE(window->property("showInspectorDock").toBool(), true);
+
+        // Verify ProcessingPopup is modal (dismisses cleanly without click-through) and ExportDialog has editable longEdgeSpin.
+        auto* processingPopup = inspectorDock->findChild<QObject*>(QStringLiteral("processingPopup"));
+        QVERIFY(processingPopup != nullptr);
+        QCOMPARE(processingPopup->property("modal").toBool(), true);
+        auto* exportDialog = window->property("exportDialog").value<QObject*>();
+        QVERIFY(exportDialog != nullptr);
+        QVERIFY(exportDialog->findChild<QObject*>(QStringLiteral("exportLongEdgeSpin")) != nullptr);
+
         QVERIFY2(qmlWarnings.isEmpty(),
                  qPrintable(qmlWarnings.isEmpty() ? QString() : qmlWarnings.first().toString()));
     }

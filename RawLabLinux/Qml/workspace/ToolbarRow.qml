@@ -24,6 +24,7 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal exportRequested()
 
     implicitHeight: 48
     color: "#303033"
@@ -139,12 +140,23 @@ Rectangle {
                 }
 
                 ToolbarIconButton {
+                    objectName: "exportButton"
+                    visible: !root.compactLayout
+                    iconKind: "Export"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && !root.controller.exporting
+                    active: root.controller.exporting
+                    tooltipText: root.controller.trKey("导出照片") + " (Ctrl+Shift+E)"
+                    onClicked: root.exportRequested()
+                }
+
+                ToolbarIconButton {
                     id: overflowButton
                     objectName: "toolbarOverflowButton"
                     visible: root.compactLayout
                     iconKind: "More"
                     iconSize: 20
-                    active: root.infoVisible
+                    active: root.infoVisible || root.controller.exporting
                     tooltipText: root.controller.trKey("更多")
                     onClicked: overflowMenu.popup(overflowButton, overflowButton.width - overflowMenu.width, overflowButton.height + 4)
                 }
@@ -227,6 +239,18 @@ Rectangle {
             border.width: 1
             border.color: "#444449"
             radius: 5
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto && !root.controller.exporting
+            text: root.controller.trKey("导出照片") + "… (Ctrl+Shift+E)"
+            onTriggered: root.exportRequested()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? "#eeeef2" : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
         }
         MenuItem {
             enabled: root.controller.hasPhoto

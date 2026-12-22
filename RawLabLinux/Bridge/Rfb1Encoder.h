@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -14,6 +15,7 @@ inline constexpr uint16_t kRfb1WireVersion = 1u;
 inline constexpr size_t kRfb1FrameHeaderBytes = 16u;
 inline constexpr size_t kRfb1RecordHeaderBytes = 8u;
 inline constexpr size_t kRfb1MaxFrameBytes = 1024u * 1024u;
+inline constexpr uint8_t kRfb1FlagIsNull = 0x01u;
 
 enum class Rfb1FrameOp : uint16_t {
     FullSnapshot = 0u,
@@ -36,7 +38,14 @@ enum class Rfb1Tag : uint16_t {
     X3fMode = 0x0003u,
     InputPath = 0x0004u,
     RasterInput = 0x0005u,
+    OutputLongEdge = 0x0009u,
+    OutputSharpening = 0x000Au,
+    RawDetail = 0x000Bu,
+    TiffCompression = 0x000Cu,
     ExportColorSpace = 0x000Du,
+
+    LookPath = 0x0100u,
+    LookStrength = 0x0101u,
 
     ExposureEv = 0x0200u,
     ExposureMode = 0x0201u,
@@ -44,6 +53,7 @@ enum class Rfb1Tag : uint16_t {
     Contrast = 0x0203u,
     Highlights = 0x0204u,
     Shadows = 0x0205u,
+    SCurve = 0x0206u,
     ToneBlackPoint = 0x020Du,
     ToneWhitePoint = 0x020Eu,
     ColorVibrance = 0x020Fu,
@@ -58,19 +68,28 @@ struct SdrDevelopParams {
     uint32_t schemaVersion = 7u;
     uint32_t processingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
     uint32_t x3fMode = static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY);
+    uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    bool rawDetail = true;
     bool rasterInput = false;
     uint32_t exportColorSpace = 0u;  // 0 = sRGB for Phase 1 unmanaged viewport
+    uint32_t tiffCompression = static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE);
+    uint32_t outputSharpening = static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF);
+    uint32_t outputLongEdge = 0u;
+
+    std::string lookPath;
+    float lookStrength = 1.0f;  // [0, 2]
 
     float exposureEv = 0.0f;
     float contrast = 0.0f;    // UI delta [-1, +1]; wire Contrast is clamp(1 + contrast, 0, 2)
     float highlights = 0.0f;  // UI delta [-1, +1] (negative recovers/darkens, positive brightens); wire Tag::Highlights is sign-inverted (-highlights)
     float shadows = 0.0f;     // [-1, +1]
+    float sCurve = 0.0f;      // [-1, +1]
     float blackPoint = 0.0f;  // [-1, +1]
     float whitePoint = 0.0f;  // [-1, +1]
     float vibrance = 0.0f;    // [-1, +1]
     float saturation = 0.0f;  // UI delta [-1, +1]; wire Saturation is clamp(1 + saturation, 0, 2)
 
-    uint32_t wbMode = 0u;  // 0 = AsShot (Camera)
+    uint32_t wbMode = 0u;  // 0 = AsShot (Camera) or Raster None; 3 = RAW Temperature; 4 = Raster Relative
     float wbTempKelvin = 6500.0f;
     float wbTint = 0.0f;
 
@@ -88,6 +107,7 @@ public:
     void addI32(Rfb1Tag tag, int32_t value);
     void addF32(Rfb1Tag tag, float value);
     void addUtf8(Rfb1Tag tag, std::string_view value);
+    void addNull(Rfb1Tag tag, Rfb1ValueType valueType);
     void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len);
 
     uint32_t recordCount() const noexcept { return recordCount_; }

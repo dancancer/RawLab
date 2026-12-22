@@ -25,10 +25,18 @@ set_target_properties(rawlab_sony2fuji PROPERTIES
 qt_add_library(rawlab_linux_core STATIC
     Bridge/Rfb1Encoder.h
     Bridge/Rfb1Encoder.cpp
+    Bridge/CatalogModels.h
+    Bridge/CatalogModels.cpp
+    Bridge/CanonicalRecipeBuilder.cpp
+    Bridge/EditStoreBridge.h
+    Bridge/EditStoreBridge.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
+    Bridge/DevelopController+PersistenceExport.cpp
+    Viewport/HistogramItem.h
+    Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
     Viewport/RawViewportItem.cpp
 )
@@ -45,6 +53,13 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/MenuBarRow.qml
         Qml/workspace/ToolbarRow.qml
         Qml/workspace/LibraryDock.qml
+        Qml/workspace/SelectionContactSheet.qml
+        Qml/workspace/LooksPanel.qml
+        Qml/workspace/AnalogPanel.qml
+        Qml/workspace/LightPanel.qml
+        Qml/workspace/ColorPanel.qml
+        Qml/workspace/ProcessingPopup.qml
+        Qml/workspace/ExportDialog.qml
         Qml/workspace/InspectorDock.qml
         Qml/workspace/StatusBarRow.qml
         Qml/workspace/WelcomeView.qml
@@ -79,3 +94,12 @@ target_compile_definitions(workbench_shell_tests PRIVATE
 )
 target_link_libraries(workbench_shell_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME workbench_shell_tests COMMAND workbench_shell_tests)
+
+qt_add_executable(darkroom_export_tests tests/darkroom_export_tests.cpp)
+target_compile_options(darkroom_export_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(darkroom_export_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(darkroom_export_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME darkroom_export_tests COMMAND darkroom_export_tests)

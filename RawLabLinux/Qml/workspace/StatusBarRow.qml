@@ -89,6 +89,19 @@ Rectangle {
         }
 
         Text {
+            objectName: "persistenceStatusLabel"
+            visible: text.length > 0
+            text: root.controller.exportStatusMessage.length > 0
+                  ? root.controller.exportStatusMessage
+                  : root.controller.saveStatusText
+            color: root.controller.exporting ? "#f2ce48" : "#b1b1bc"
+            font.pixelSize: 11
+            elide: Text.ElideRight
+            Layout.maximumWidth: 260
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
             objectName: "backendReadout"
             text: root.controller.backendName
             color: "#b1b1bc"
