@@ -100,7 +100,7 @@ Rectangle {
         ComboBox {
             id: gpuCombo
             objectName: "gpuModeCombo"
-            Layout.preferredWidth: 124
+            Layout.preferredWidth: 142
             Layout.preferredHeight: 26
             focusPolicy: Qt.NoFocus
             model: [
@@ -108,9 +108,19 @@ Rectangle {
                 root.controller.trKey("仅 CPU"),
                 root.controller.trKey("强制 GPU")
             ]
-            currentIndex: root.gpuModeToIndex(root.controller.gpuMode)
+            Component.onCompleted: currentIndex = root.gpuModeToIndex(root.controller.gpuMode)
             onActivated: function(index) {
                 root.controller.setGpuMode(root.indexToGpuMode(index))
+            }
+
+            Connections {
+                target: root.controller
+                function onGpuModeChanged() {
+                    const targetIdx = root.gpuModeToIndex(root.controller.gpuMode)
+                    if (gpuCombo.currentIndex !== targetIdx) {
+                        gpuCombo.currentIndex = targetIdx
+                    }
+                }
             }
 
             contentItem: Text {
@@ -140,7 +150,7 @@ Rectangle {
             }
 
             delegate: ItemDelegate {
-                width: gpuCombo.width
+                width: Math.max(0, gpuCombo.width - 8)
                 height: 28
                 highlighted: gpuCombo.highlightedIndex === index
                 contentItem: Text {

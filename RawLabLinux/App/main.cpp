@@ -149,14 +149,19 @@ int main(int argc, char* argv[]) {
     );
     const QCommandLineOption sizeOpt(
         QStringLiteral("window-size"),
-        QStringLiteral("Override initial window size as WxH (e.g. 1040x740)."),
+        QStringLiteral("Override initial window size as WxH (minimum 1000x680, e.g. 1040x740)."),
         QStringLiteral("WxH")
+    );
+    const QCommandLineOption openDrawerOpt(
+        QStringLiteral("open-drawer"),
+        QStringLiteral("Open the compact library overlay drawer on startup when width < 1180.")
     );
     parser.addOption(smokeOpt);
     parser.addOption(openOpt);
     parser.addOption(exposureOpt);
     parser.addOption(previewEdgeOpt);
     parser.addOption(sizeOpt);
+    parser.addOption(openDrawerOpt);
     parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("Optional photo or folder path to open."));
     parser.process(app);
 
@@ -190,17 +195,20 @@ int main(int argc, char* argv[]) {
     }
 
     if (parser.isSet(sizeOpt)) {
-        const QStringList dims = parser.value(sizeOpt).split(QLatin1Char('x'), Qt::SkipEmptyParts);
+        const QStringList dims = parser.value(sizeOpt).split(QLatin1Char('x'), Qt::SkipEmptyParts, Qt::CaseInsensitive);
         bool okW = false;
         bool okH = false;
-        if (dims.size() == 2) {
-            const int w = dims[0].toInt(&okW);
-            const int h = dims[1].toInt(&okH);
-            if (okW && okH && w >= 640 && h >= 480) {
-                window->setWidth(w);
-                window->setHeight(h);
-            }
+        const int w = (dims.size() == 2) ? dims[0].toInt(&okW) : 0;
+        const int h = (dims.size() == 2) ? dims[1].toInt(&okH) : 0;
+        if (!okW || !okH || w < 1000 || h < 680) {
+            std::fprintf(stderr, "Invalid --window-size value (expected WxH >= 1000x680)\n");
+            return 2;
         }
+        window->setWidth(w);
+        window->setHeight(h);
+    }
+    if (parser.isSet(openDrawerOpt)) {
+        window->setProperty("libraryDrawerOpen", true);
     }
 
     auto* controller = window->property("controller").value<rawlab::DevelopController*>();

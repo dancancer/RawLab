@@ -103,6 +103,7 @@ Item {
 
         Shape {
             anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
             antialiasing: true
             smooth: true
 

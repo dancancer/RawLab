@@ -116,6 +116,7 @@ public:
     Q_INVOKABLE void toggleFitActual();
     Q_INVOKABLE void setActualSize();
     Q_INVOKABLE void setZoomScale(double scale);
+    Q_INVOKABLE void zoomAt(double scale, double anchorX, double anchorY, double viewportWidth, double viewportHeight);
     Q_INVOKABLE void panBy(double dx, double dy);
     Q_INVOKABLE void setComparingBefore(bool comparing);
     Q_INVOKABLE void setCanvasMargin(double margin);
@@ -189,7 +190,7 @@ private:
     double panX_ = 0.0;
     double panY_ = 0.0;
     bool comparingBefore_ = false;
-    double canvasMargin_ = 16.0;
+    double canvasMargin_ = 0.0;
     int previewLongEdge_ = 2048;
 };
 

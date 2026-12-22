@@ -36,8 +36,9 @@ Item {
     opacity: enabled ? 1.0 : 0.4
 
     function formatValue(v) {
-        const prefix = (v > 0.0005 && from < 0) ? "+" : ""
-        const num = Number(v).toFixed(decimals)
+        const clean = Math.abs(v) < 0.0005 ? 0.0 : v
+        const prefix = (clean > 0.0005 && from < 0) ? "+" : ""
+        const num = Number(clean).toFixed(decimals)
         return unit.length > 0 ? (prefix + num + " " + unit) : (prefix + num)
     }
 

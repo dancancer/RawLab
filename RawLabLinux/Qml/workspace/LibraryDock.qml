@@ -70,8 +70,8 @@ Rectangle {
                     spacing: 6
 
                     EditorIcon {
-                        width: 15
-                        height: 15
+                        Layout.preferredWidth: 15
+                        Layout.preferredHeight: 15
                         kind: "Folder"
                         color: "#f2ce48"
                     }

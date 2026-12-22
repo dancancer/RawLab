@@ -13,13 +13,10 @@ Rectangle {
     color: "#272729"
     clip: true
 
+    // Phase 1 (P1-E) exposes only the groups wired to live RFB1 controls (zero dead/empty tabs).
     readonly property var groups: [
-        { id: "looks", labelKey: "外观", modified: false },
         { id: "light", labelKey: "光线", modified: root.controller.lightGroupModified },
-        { id: "color", labelKey: "颜色", modified: root.controller.colorGroupModified },
-        { id: "effects", labelKey: "效果", modified: false },
-        { id: "detail", labelKey: "细节", modified: false },
-        { id: "geometry", labelKey: "几何", modified: false }
+        { id: "color", labelKey: "颜色", modified: root.controller.colorGroupModified }
     ]
 
     ColumnLayout {
@@ -234,27 +231,6 @@ Rectangle {
                         onValueEdited: function(newValue, interactive) {
                             root.controller.setSaturation(newValue / 100.0, interactive)
                         }
-                    }
-                }
-
-                // Other groups scheduled for P1-F
-                Rectangle {
-                    Layout.fillWidth: true
-                    visible: root.activeGroup !== "light" && root.activeGroup !== "color"
-                    implicitHeight: noticeText.implicitHeight + 20
-                    radius: 5
-                    color: "#212124"
-                    border.width: 1
-                    border.color: "#36363b"
-
-                    Text {
-                        id: noticeText
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        text: root.controller.trKey("中性")
-                        color: "#b1b1bc"
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
                     }
                 }
             }

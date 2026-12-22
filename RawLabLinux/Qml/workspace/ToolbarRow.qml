@@ -57,7 +57,8 @@ Rectangle {
                     objectName: "libraryToggleButton"
                     iconKind: "Library"
                     iconSize: 21
-                    active: root.libraryVisible
+                    enabled: root.workspaceMode !== "preview"
+                    active: root.libraryVisible && root.workspaceMode !== "preview"
                     tooltipText: root.controller.trKey("显示或收起文件树") + " (Ctrl+Alt+L)"
                     onClicked: root.toggleLibraryRequested()
                 }
@@ -152,7 +153,8 @@ Rectangle {
                     objectName: "inspectorToggleButton"
                     iconKind: "Inspector"
                     iconSize: 21
-                    active: root.inspectorVisible
+                    enabled: root.workspaceMode === "editing" && root.controller.hasPhoto
+                    active: root.inspectorVisible && root.workspaceMode === "editing" && root.controller.hasPhoto
                     tooltipText: root.controller.trKey("展开调整栏") + " (Ctrl+Alt+A)"
                     onClicked: root.toggleInspectorRequested()
                 }
@@ -178,7 +180,7 @@ Rectangle {
             background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
         }
         MenuItem {
-            text: root.controller.trKey("实际像素 · 100%") + " (Z)"
+            text: root.controller.trKey("实际像素 · 100%") + " (Ctrl+1)"
             onTriggered: root.actualSizeRequested()
             contentItem: Text { text: parent.text; color: "#eeeef2"; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter }
             background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }

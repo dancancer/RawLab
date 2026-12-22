@@ -335,7 +335,12 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
     if (renderStatus != SONY2FUJI_STATUS_OK || outBuf.data == nullptr) {
         sony2fuji_release_buffer(&outBuf);
         if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) {
-            onError_(job.photoEpoch, job.paramEpoch, formatCoreStatus("Render failed", renderStatus));
+            QString errMsg = formatCoreStatus("Render failed", renderStatus);
+            const char* gpuErr = sony2fuji_session_get_gpu_error(session_);
+            if (gpuErr != nullptr && *gpuErr != '\0') {
+                errMsg.append(QStringLiteral(" (%1)").arg(QString::fromUtf8(gpuErr)));
+            }
+            onError_(job.photoEpoch, job.paramEpoch, errMsg);
         }
         return;
     }

@@ -41,6 +41,7 @@ Rectangle {
 
     component DarkMenuItem: MenuItem {
         id: item
+        property bool checkedState: false
         property string shortcutHint: ""
         implicitHeight: 28
         leftPadding: 10
@@ -49,8 +50,8 @@ Rectangle {
             spacing: 12
             Text {
                 Layout.fillWidth: true
-                text: (item.checkable && item.checked ? "✓ " : "") + item.text
-                color: item.enabled ? (item.checkable && item.checked ? "#f2ce48" : "#eeeef2") : "#787882"
+                text: (item.checkedState ? "✓ " : "") + item.text
+                color: item.enabled ? (item.checkedState ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
@@ -161,30 +162,26 @@ Rectangle {
         DarkMenuItem {
             text: root.controller.trKey("文件树")
             shortcutHint: "Ctrl+Alt+L"
-            checkable: true
-            checked: root.libraryVisible
+            checkedState: root.libraryVisible
             onTriggered: root.toggleLibraryRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("调整栏")
             shortcutHint: "Ctrl+Alt+A"
-            checkable: true
-            checked: root.inspectorVisible
+            checkedState: root.inspectorVisible
             onTriggered: root.toggleInspectorRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("照片信息")
             shortcutHint: "I"
-            checkable: true
-            checked: root.infoVisible
+            checkedState: root.infoVisible
             enabled: root.controller.hasPhoto
             onTriggered: root.toggleInfoRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("查看调整前")
             shortcutHint: "\\"
-            checkable: true
-            checked: root.controller.comparingBefore
+            checkedState: root.controller.comparingBefore
             enabled: root.controller.hasPhoto
             onTriggered: root.controller.setComparingBefore(!root.controller.comparingBefore)
         }
@@ -197,7 +194,7 @@ Rectangle {
         }
         DarkMenuItem {
             text: root.controller.trKey("实际像素 · 100%")
-            shortcutHint: "Z"
+            shortcutHint: "Ctrl+1"
             enabled: root.controller.hasPhoto
             onTriggered: root.actualSizeRequested()
         }
@@ -216,8 +213,7 @@ Rectangle {
         DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("照片四周留白")
-            checkable: true
-            checked: root.controller.canvasMargin > 0
+            checkedState: root.controller.canvasMargin > 0
             onTriggered: root.toggleMarginRequested()
         }
     }

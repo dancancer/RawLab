@@ -4,18 +4,21 @@
 #include "sony2fuji_c.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
+#include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include <array>
 #include <string_view>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
@@ -27,10 +30,10 @@ QString fixturePath(const QString& name) {
         .filePath(QStringLiteral("lutools/tests/fixtures/%1").arg(name));
 }
 
-bool containsNonAsciiCjk(std::string_view text) {
-    for (size_t i = 0; i < text.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        if (c >= 0xE3 && c <= 0xEF) {
+bool containsCjk(const QString& text) {
+    for (const QChar ch : text) {
+        const ushort code = ch.unicode();
+        if (code >= 0x4E00 && code <= 0x9FFF) {
             return true;
         }
     }
@@ -47,66 +50,101 @@ private slots:
         QQuickStyle::setStyle(QStringLiteral("Basic"));
     }
 
-    void localizationKeysHaveEnglishTranslations() {
-        static constexpr std::array<std::string_view, 36> kCommonKeys = {{
-            "编辑", "选片", "纯预览", "打开文件夹", "打开照片", "打开 RAW",
-            "添加目录", "文件夹", "照片", "无照片", "文件树", "显示或收起文件树",
-            "调整栏", "展开调整栏", "重置调整", "重置全部调整",
-            "外观", "光线", "颜色", "效果", "细节", "几何",
-            "曝光", "对比度", "高光", "阴影", "饱和度",
-            "当前外观", "中性", "正在显影…",
-            "GPU 自动", "仅 CPU", "强制 GPU",
-            "照片信息", "更多", "关于 RawLab",
-        }};
-        for (const std::string_view key : kCommonKeys) {
-            const std::string_view en =
-                rawlab::generated::translate(key, rawlab::generated::Locale::En);
-            QVERIFY2(!en.empty(), key.data());
-            QVERIFY2(
-                !containsNonAsciiCjk(en),
-                qPrintable(QStringLiteral("Missing English translation in Strings.g.h for key: %1")
-                               .arg(QString::fromUtf8(key.data(), static_cast<qsizetype>(key.size()))))
-            );
+    void allQmlTrKeysHaveEnglishAndSixLocaleCoverage() {
+        const QString qmlRoot = QDir(QStringLiteral(RAWLAB_SOURCE_ROOT))
+                                    .filePath(QStringLiteral("RawLabLinux/Qml"));
+        QRegularExpression rx(QStringLiteral("trKey\\(\"([^\"]+)\"\\)"));
+        QSet<QString> keys;
+        QDirIterator it(qmlRoot, {QStringLiteral("*.qml")}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+            const QString content = QString::fromUtf8(f.readAll());
+            auto matches = rx.globalMatch(content);
+            while (matches.hasNext()) {
+                keys.insert(matches.next().captured(1));
+            }
         }
+        QVERIFY2(keys.size() >= 35, qPrintable(QStringLiteral("Found only %1 QML trKey keys").arg(keys.size())));
+
+        // Verify every single QML trKey translates to non-CJK English via DevelopController::trKey.
+        const QLocale saved = QLocale();
+        QLocale::setDefault(QLocale::English);
+        rawlab::DevelopController controller;
+        for (const QString& key : keys) {
+            const std::string utf8 = key.toUtf8().toStdString();
+            const std::string_view enCatalog = rawlab::generated::translate(utf8, rawlab::generated::Locale::En);
+            const QString resolved = (enCatalog != utf8)
+                ? QString::fromUtf8(enCatalog.data(), static_cast<qsizetype>(enCatalog.size()))
+                : controller.trKey(key);
+            QVERIFY2(!resolved.isEmpty(), qPrintable(key));
+            if (containsCjk(key)) {
+                QVERIFY2(
+                    !containsCjk(resolved),
+                    qPrintable(QStringLiteral("Untranslated QML key in English locale: %1 -> %2").arg(key, resolved))
+                );
+            }
+        }
+        QLocale::setDefault(saved);
     }
 
-    void directoryOpenAndParentAutoMount() {
+    void directoryOpenUncleanPathsAndPhotoSwitchResetParams() {
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
+        QDir baseDir(tempDir.path());
+        QVERIFY(baseDir.mkdir(QStringLiteral("sub")));
+        QVERIFY(baseDir.mkdir(QStringLiteral("empty")));
 
         const QString srcDng = fixturePath(QStringLiteral("bayer-demosaic.dng"));
         QVERIFY(QFile::exists(srcDng));
-        const QString photoA = tempDir.filePath(QStringLiteral("01_alpha.dng"));
-        const QString photoB = tempDir.filePath(QStringLiteral("02_beta.dng"));
-        const QString ignoredTxt = tempDir.filePath(QStringLiteral("notes.txt"));
+        const QString photoA = baseDir.filePath(QStringLiteral("01_alpha.dng"));
+        const QString photoB = baseDir.filePath(QStringLiteral("02_beta.dng"));
         QVERIFY(QFile::copy(srcDng, photoA));
         QVERIFY(QFile::copy(srcDng, photoB));
-        {
-            QFile f(ignoredTxt);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write("ignore");
-        }
 
         rawlab::DevelopController controller;
         controller.setPreviewLongEdge(256);
 
+        // Open via uncleaned relative-style path (`sub/../02_beta.dng`) and verify index matches.
         QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
-        controller.openFile(photoA);
-
-        QCOMPARE(controller.currentFolderPath(), QDir(tempDir.path()).absolutePath());
+        const QString uncleanedB = baseDir.path() + QStringLiteral("/sub/../02_beta.dng");
+        controller.openFile(uncleanedB);
+        QCOMPARE(controller.currentFolderPath(), QDir::cleanPath(baseDir.absolutePath()));
         QCOMPARE(controller.folderPhotoNames(), QStringList({QStringLiteral("01_alpha.dng"), QStringLiteral("02_beta.dng")}));
-        QCOMPARE(controller.currentFolderIndex(), 0);
+        QCOMPARE(controller.currentFolderIndex(), 1);
         QVERIFY(frameSpy.wait(15000));
         QVERIFY(controller.worker().waitForIdle(5000));
 
-        const quint64 epochA = controller.currentPhotoEpoch();
+        // Modify Photo B, then switch to Photo A: edits MUST reset cleanly and not bleed onto Photo A.
+        controller.setExposureEv(1.5, false);
+        controller.setContrast(0.4, false);
+        controller.setSaturation(-0.5, false);
+        QCOMPARE(controller.lightGroupModified(), true);
+        QCOMPARE(controller.colorGroupModified(), true);
+
         frameSpy.clear();
-        controller.openFolderPhoto(1);
-        QCOMPARE(controller.currentFolderIndex(), 1);
-        QCOMPARE(controller.fileName(), QStringLiteral("02_beta.dng"));
-        QVERIFY(controller.currentPhotoEpoch() > epochA);
+        controller.openFolderPhoto(0);
+        QCOMPARE(controller.currentFolderIndex(), 0);
+        QCOMPARE(controller.fileName(), QStringLiteral("01_alpha.dng"));
+        QCOMPARE(controller.exposureEv(), 0.0);
+        QCOMPARE(controller.contrast(), 0.0);
+        QCOMPARE(controller.saturation(), 0.0);
+        QCOMPARE(controller.hasModifiedAdjustments(), false);
         QVERIFY(frameSpy.wait(15000));
         QVERIFY(controller.worker().waitForIdle(5000));
+
+        // Open non-empty directory via openDirectory() and empty directory via openDirectory().
+        frameSpy.clear();
+        controller.openDirectory(baseDir.path());
+        QCOMPARE(controller.currentFolderIndex(), 0);
+        QVERIFY(controller.hasPhoto());
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        controller.openDirectory(baseDir.filePath(QStringLiteral("empty")));
+        QCOMPARE(controller.hasPhoto(), false);
+        QCOMPARE(controller.folderPhotoNames().size(), 0);
+        QCOMPARE(controller.currentFolderIndex(), -1);
     }
 
     void gpuModeSwitchingAndRecovery() {
@@ -128,8 +166,6 @@ private slots:
         QVERIFY(controller.worker().waitForIdle(5000));
         QCOMPARE(controller.backendName(), QStringLiteral("CPU"));
 
-        // Switch to Force GPU: either succeeds on GLES or fails cleanly with an explicit error,
-        // and must always recover cleanly when switched back to CPU / Auto.
         frameSpy.clear();
         errorSpy.clear();
         controller.setGpuMode(static_cast<int>(SONY2FUJI_GPU_FORCE));
@@ -149,7 +185,7 @@ private slots:
         QCOMPARE(controller.backendName(), QStringLiteral("CPU"));
     }
 
-    void qmlWorkbenchTopologyAndResponsiveCollapse() {
+    void qmlWorkbenchTopologyPhotoOpenAndResponsiveCollapse() {
         QQmlApplicationEngine engine;
         QList<QQmlError> qmlWarnings;
         QObject::connect(&engine, &QQmlApplicationEngine::warnings, this,
@@ -174,48 +210,80 @@ private slots:
         auto* statusBar = window->findChild<QQuickItem*>(QStringLiteral("statusBarRow"));
         auto* libraryDock = window->findChild<QQuickItem*>(QStringLiteral("libraryDock"));
         auto* inspectorDock = window->findChild<QQuickItem*>(QStringLiteral("inspectorDock"));
+        auto* gpuCombo = window->findChild<QQuickItem*>(QStringLiteral("gpuModeCombo"));
         QVERIFY(menuBar != nullptr);
         QVERIFY(toolbar != nullptr);
         QVERIFY(statusBar != nullptr);
         QVERIFY(libraryDock != nullptr);
         QVERIFY(inspectorDock != nullptr);
+        QVERIFY(gpuCombo != nullptr);
         QCOMPARE(qRound(menuBar->height()), 28);
         QCOMPARE(qRound(toolbar->height()), 48);
         QCOMPARE(qRound(statusBar->height()), 40);
         QCOMPARE(qRound(libraryDock->width()), 232);
         QCOMPARE(window->property("compactLayout").toBool(), false);
+        QCOMPARE(window->property("showDockedLibrary").toBool(), true);
+        QCOMPARE(window->property("showOverlayLibrary").toBool(), false);
 
+        // Open a real fixture photo and verify right inspector dock & live ParameterRow sync.
         auto* controller = window->property("controller").value<rawlab::DevelopController*>();
         QVERIFY(controller != nullptr);
-        QCOMPARE(controller->lightGroupModified(), false);
-        controller->setExposureEv(1.0, false);
-        QCOMPARE(controller->lightGroupModified(), true);
-        QCOMPARE(controller->hasModifiedAdjustments(), true);
-        controller->resetAdjustments();
-        QCOMPARE(controller->lightGroupModified(), false);
+        controller->setPreviewLongEdge(256);
+        QSignalSpy frameSpy(controller, &rawlab::DevelopController::frameReady);
+        controller->openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller->worker().waitForIdle(5000));
+        QCoreApplication::processEvents();
 
-        // Verify compact breakpoint (< 1180 px): locks inspector to 280 px & switches library to overlay drawer.
+        QCOMPARE(window->property("showInspectorDock").toBool(), true);
+        QCOMPARE(qRound(inspectorDock->width()), 304);
+
+        // Programmatic gpuMode update must keep StatusBar gpuCombo synchronized.
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        QCoreApplication::processEvents();
+        QCOMPARE(gpuCombo->property("currentIndex").toInt(), 1);
+        controller->setGpuMode(static_cast<int>(SONY2FUJI_GPU_AUTO));
+        QCoreApplication::processEvents();
+        QCOMPARE(gpuCombo->property("currentIndex").toInt(), 0);
+
+        // Verify compact breakpoint (< 1180 px): drawer stays CLOSED by default (unobstructed canvas),
+        // inspector locks to 280 px, and explicit toggleLibrary() opens/closes overlay drawer cleanly.
         window->setWidth(1040);
         window->setHeight(740);
         QCoreApplication::processEvents();
         QCOMPARE(window->property("compactLayout").toBool(), true);
         QCOMPARE(qRound(window->property("effectiveInspectorWidth").toReal()), 280);
+        QCOMPARE(qRound(inspectorDock->width()), 280);
         QCOMPARE(window->property("showDockedLibrary").toBool(), false);
-        QCOMPARE(window->property("showOverlayLibrary").toBool(), true);
+        QCOMPARE(window->property("showOverlayLibrary").toBool(), false);
 
-        // Verify Editing -> Selection -> Preview transitions.
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleLibrary"));
+        QCOMPARE(window->property("showOverlayLibrary").toBool(), true);
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleLibrary"));
+        QCOMPARE(window->property("showOverlayLibrary").toBool(), false);
+
+        // Widening back >= 1180 px restores docked library automatically.
+        window->setWidth(1440);
+        window->setHeight(920);
+        QCoreApplication::processEvents();
+        QCOMPARE(window->property("compactLayout").toBool(), false);
+        QCOMPARE(window->property("showDockedLibrary").toBool(), true);
+
+        // Verify Editing -> Selection -> Preview -> Editing mode transitions.
         QVERIFY(QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("selection"))));
         QCOMPARE(window->property("workspaceMode").toString(), QStringLiteral("selection"));
-        QCOMPARE(window->property("inspectorVisible").toBool(), false);
+        QCOMPARE(window->property("showInspectorDock").toBool(), false);
 
         QVERIFY(QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("preview"))));
         QCOMPARE(window->property("workspaceMode").toString(), QStringLiteral("preview"));
-        QCOMPARE(window->property("libraryVisible").toBool(), false);
-        QCOMPARE(window->property("inspectorVisible").toBool(), false);
+        QCOMPARE(window->property("showDockedLibrary").toBool(), false);
+        QCOMPARE(window->property("showInspectorDock").toBool(), false);
 
         QVERIFY(QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("editing"))));
         QCOMPARE(window->property("workspaceMode").toString(), QStringLiteral("editing"));
-        QCOMPARE(window->property("inspectorVisible").toBool(), true);
+        QCOMPARE(window->property("showInspectorDock").toBool(), true);
+        QVERIFY2(qmlWarnings.isEmpty(),
+                 qPrintable(qmlWarnings.isEmpty() ? QString() : qmlWarnings.first().toString()));
     }
 };
 

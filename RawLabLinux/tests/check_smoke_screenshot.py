@@ -87,12 +87,24 @@ def check_photo_region(
     bg_rgb: bytes,
     tol: int,
 ) -> int:
-    # Crop inside the central photo canvas, avoiding the 28 px menu + 48 px toolbar,
-    # 40 px bottom status bar, 232 px left library dock, and 304 px right inspector dock.
-    top = min(height, max(82, int(height * 0.09)))
-    bottom = max(top + 1, height - max(46, int(height * 0.05)))
-    left = min(width, max(240, int(width * 0.18)))
-    right = max(left + 1, width - max(312, int(width * 0.22)))
+    # Crop inside the central photo canvas, adapting cleanly to wide (>=1180 px)
+    # docked 3-column layouts, compact (<1180 px) layouts, and small windows.
+    if height > 140:
+        top = min(height - 1, max(82, int(height * 0.09)))
+        bottom = max(top + 1, min(height, height - max(46, int(height * 0.05))))
+    else:
+        top = 0
+        bottom = height
+
+    if width >= 1180:
+        left = min(width - 1, max(240, int(width * 0.18)))
+        right = max(left + 1, min(width, width - max(312, int(width * 0.22))))
+    elif width >= 600:
+        left = min(width - 1, 16)
+        right = max(left + 1, min(width, width - 290))
+    else:
+        left = 0
+        right = width
 
     total = 0
     non_bg = 0

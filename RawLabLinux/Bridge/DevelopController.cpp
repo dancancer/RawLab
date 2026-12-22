@@ -71,11 +71,17 @@ void DevelopController::openFile(const QString& path) {
         return;
     }
 
+    const bool hadPhoto = hasPhoto_;
     settleTimer_.stop();
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
     neutralRequestEpoch_ = 0u;
+
+    if (hadPhoto && !params_.hasNeutralAdjustments()) {
+        params_ = SdrDevelopParams{};
+        emit adjustmentsChanged();
+    }
 
     if (comparingBefore_) {
         comparingBefore_ = false;
@@ -85,9 +91,14 @@ void DevelopController::openFile(const QString& path) {
         viewport_->clearFrame(photoEpoch_);
     }
 
+    const QFileInfo openInfo(trimmed);
+    const QString normalizedPath = openInfo.exists()
+        ? QDir::cleanPath(openInfo.absoluteFilePath())
+        : trimmed;
+
     hasPhoto_ = true;
-    currentPath_ = trimmed;
-    fileName_ = QFileInfo(trimmed).fileName();
+    currentPath_ = normalizedPath;
+    fileName_ = openInfo.fileName();
     imageWidth_ = 0;
     imageHeight_ = 0;
     frameEpoch_ = 0u;
@@ -188,6 +199,10 @@ void DevelopController::clearPhoto() {
         comparingBefore_ = false;
         emit comparingBeforeChanged();
     }
+    if (!params_.hasNeutralAdjustments()) {
+        params_ = SdrDevelopParams{};
+        emit adjustmentsChanged();
+    }
     if (viewport_) {
         viewport_->clearFrame(photoEpoch_);
     }
@@ -249,17 +264,23 @@ QString DevelopController::trKey(const QString& key) const {
     const auto locale = rawlab::generated::localeFromCode(localeCode);
     const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
     if (locale != rawlab::generated::Locale::ZhHans && translated == utf8Key) {
-        static constexpr std::array<std::pair<std::string_view, std::string_view>, 6> kDesktopChromeFallback = {{
-            {"文件", "File"},
-            {"查看", "View"},
-            {"工具", "Tools"},
-            {"帮助", "Help"},
-            {"退出", "Quit"},
-            {"就绪", "Ready"},
+        struct ChromeEntry {
+            std::string_view zh;
+            std::array<std::string_view, 6> text;
+        };
+        static constexpr std::array<ChromeEntry, 6> kDesktopChromeFallback = {{
+            {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
+            {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
+            {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
+            {"帮助", {"帮助", "Help", "Hilfe", "Aide", "ヘルプ", "Ayuda"}},
+            {"退出", {"退出", "Quit", "Beenden", "Quitter", "終了", "Salir"}},
+            {"就绪", {"就绪", "Ready", "Bereit", "Prêt", "準備完了", "Listo"}},
         }};
-        for (const auto& [zh, en] : kDesktopChromeFallback) {
-            if (zh == utf8Key) {
-                return QString::fromUtf8(en.data(), static_cast<qsizetype>(en.size()));
+        const size_t idx = static_cast<size_t>(locale);
+        for (const auto& entry : kDesktopChromeFallback) {
+            if (entry.zh == utf8Key && idx < entry.text.size()) {
+                const std::string_view loc = entry.text[idx];
+                return QString::fromUtf8(loc.data(), static_cast<qsizetype>(loc.size()));
             }
         }
     }
@@ -269,8 +290,8 @@ QString DevelopController::trKey(const QString& key) const {
 void DevelopController::setExposureEv(double value, bool interactive) {
     const double clean = std::isfinite(value) ? value : 0.0;
     const float clamped = static_cast<float>(std::clamp(clean, exposureMinEv(), exposureMaxEv()));
-    if (std::abs(clamped - params_.exposureEv) < 1e-6f && !interactive) {
-        if (settleTimer_.isActive() && hasPhoto_) {
+    if (std::abs(clamped - params_.exposureEv) < 1e-6f) {
+        if (!interactive && settleTimer_.isActive() && hasPhoto_) {
             scheduleRender(false);
         }
         return;
@@ -284,8 +305,8 @@ void DevelopController::setExposureEv(double value, bool interactive) {
 
 void DevelopController::setContrast(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - params_.contrast) < 1e-6f && !interactive) {
-        if (settleTimer_.isActive() && hasPhoto_) {
+    if (std::abs(clamped - params_.contrast) < 1e-6f) {
+        if (!interactive && settleTimer_.isActive() && hasPhoto_) {
             scheduleRender(false);
         }
         return;
@@ -299,8 +320,8 @@ void DevelopController::setContrast(double value, bool interactive) {
 
 void DevelopController::setHighlights(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - params_.highlights) < 1e-6f && !interactive) {
-        if (settleTimer_.isActive() && hasPhoto_) {
+    if (std::abs(clamped - params_.highlights) < 1e-6f) {
+        if (!interactive && settleTimer_.isActive() && hasPhoto_) {
             scheduleRender(false);
         }
         return;
@@ -314,8 +335,8 @@ void DevelopController::setHighlights(double value, bool interactive) {
 
 void DevelopController::setShadows(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - params_.shadows) < 1e-6f && !interactive) {
-        if (settleTimer_.isActive() && hasPhoto_) {
+    if (std::abs(clamped - params_.shadows) < 1e-6f) {
+        if (!interactive && settleTimer_.isActive() && hasPhoto_) {
             scheduleRender(false);
         }
         return;
@@ -329,8 +350,8 @@ void DevelopController::setShadows(double value, bool interactive) {
 
 void DevelopController::setSaturation(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - params_.saturation) < 1e-6f && !interactive) {
-        if (settleTimer_.isActive() && hasPhoto_) {
+    if (std::abs(clamped - params_.saturation) < 1e-6f) {
+        if (!interactive && settleTimer_.isActive() && hasPhoto_) {
             scheduleRender(false);
         }
         return;
@@ -376,6 +397,34 @@ void DevelopController::setZoomScale(double scale) {
     const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     fitMode_ = false;
     zoomScale_ = clamped;
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::zoomAt(
+    double scale,
+    double anchorX,
+    double anchorY,
+    double viewportWidth,
+    double viewportHeight
+) {
+    const double newScale = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
+    const double fitScale = (viewport_ && viewport_->effectiveFitScale() > 0.0)
+        ? viewport_->effectiveFitScale()
+        : 1.0;
+    const double oldScale = fitMode_ ? fitScale : zoomScale_;
+    const double oldPanX = fitMode_ ? 0.0 : panX_;
+    const double oldPanY = fitMode_ ? 0.0 : panY_;
+    if (oldScale > 1e-6 && viewportWidth > 0.0 && viewportHeight > 0.0 &&
+        std::isfinite(anchorX) && std::isfinite(anchorY)) {
+        const double ratio = newScale / oldScale;
+        const double relX = anchorX - viewportWidth * 0.5;
+        const double relY = anchorY - viewportHeight * 0.5;
+        panX_ = relX - (relX - oldPanX) * ratio;
+        panY_ = relY - (relY - oldPanY) * ratio;
+    }
+    fitMode_ = false;
+    zoomScale_ = newScale;
     syncViewportTransform();
     emit viewChanged();
 }
@@ -455,6 +504,7 @@ void DevelopController::scheduleRender(bool interactive) {
     setBusy(true);
     setErrorMessage({});
 
+    const bool effectiveInteractive = interactive && (previewLongEdge_ > 0);
     DevelopJob job{};
     job.type = DevelopJob::Type::Render;
     job.photoEpoch = photoEpoch_;
@@ -462,11 +512,11 @@ void DevelopController::scheduleRender(bool interactive) {
     job.photoPath = currentPath_.toStdString();
     job.params = params_;
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
-    job.interactive = interactive && (previewLongEdge_ > 0);
+    job.interactive = effectiveInteractive;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     worker_->enqueueRender(std::move(job));
 
-    if (interactive) {
+    if (effectiveInteractive) {
         settleTimer_.start();
     } else {
         settleTimer_.stop();
@@ -477,6 +527,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     if (!hasPhoto_ || !worker_) {
         return;
     }
+    settleTimer_.stop();
     ++paramEpoch_;
     neutralRequestEpoch_ = paramEpoch_;
     setBusy(true);
@@ -583,8 +634,8 @@ void DevelopController::scanDirectoryEntries(const QString& dirPath) {
         QStringLiteral("*.tiff"), QStringLiteral("*.heic"), QStringLiteral("*.heif"),
         QStringLiteral("*.avif"), QStringLiteral("*.webp"),
     };
-    QDir dir(dirPath);
-    const QString absDir = dir.absolutePath();
+    QDir dir(QDir::cleanPath(dirPath));
+    const QString absDir = QDir::cleanPath(dir.absolutePath());
     const QFileInfoList entries = dir.entryInfoList(
         kFilters,
         QDir::Files | QDir::Readable,
@@ -595,7 +646,7 @@ void DevelopController::scanDirectoryEntries(const QString& dirPath) {
     folderPhotoPaths_.reserve(entries.size());
     folderPhotoNames_.reserve(entries.size());
     for (const QFileInfo& entry : entries) {
-        folderPhotoPaths_.push_back(entry.absoluteFilePath());
+        folderPhotoPaths_.push_back(QDir::cleanPath(entry.absoluteFilePath()));
         folderPhotoNames_.push_back(entry.fileName());
     }
     currentFolderPath_ = absDir;
@@ -607,17 +658,25 @@ void DevelopController::scanDirectoryEntries(const QString& dirPath) {
 void DevelopController::syncParentFolderForFile(const QString& filePath) {
     const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
+        if (currentFolderIndex_ != -1) {
+            currentFolderIndex_ = -1;
+            emit folderChanged();
+        }
         return;
     }
-    const QString absFile = info.absoluteFilePath();
-    const QString parentDir = info.absolutePath();
+    const QString absFile = QDir::cleanPath(info.absoluteFilePath());
+    const QString parentDir = QDir::cleanPath(info.absolutePath());
     if (parentDir.isEmpty()) {
         return;
     }
     if (currentFolderPath_ != parentDir || folderPhotoPaths_.isEmpty()) {
         scanDirectoryEntries(parentDir);
     }
-    const int idx = folderPhotoPaths_.indexOf(absFile);
+    int idx = folderPhotoPaths_.indexOf(absFile);
+    if (idx < 0) {
+        scanDirectoryEntries(parentDir);
+        idx = folderPhotoPaths_.indexOf(absFile);
+    }
     if (idx != currentFolderIndex_) {
         currentFolderIndex_ = idx;
         emit folderChanged();

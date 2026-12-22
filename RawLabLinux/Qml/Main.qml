@@ -21,35 +21,58 @@ Window {
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
 
-    property bool libraryVisible: true
+    property bool libraryDocked: true
+    property bool libraryDrawerOpen: false
     property bool inspectorVisible: true
     property bool infoVisible: false
     property real libraryWidth: 232
     property real inspectorWidth: 304
 
-    readonly property bool showDockedLibrary: libraryVisible && workspaceMode !== "preview" && !compactLayout
-    readonly property bool showOverlayLibrary: libraryVisible && workspaceMode !== "preview" && compactLayout
+    onCompactLayoutChanged: {
+        libraryDrawerOpen = false
+    }
+
+    onActiveChanged: {
+        if (!active && keyScope.backslashHeld) {
+            keyScope.backslashHeld = false
+            developController.setComparingBefore(false)
+        }
+    }
+
+    readonly property bool showDockedLibrary: libraryDocked && workspaceMode !== "preview" && !compactLayout
+    readonly property bool showOverlayLibrary: libraryDrawerOpen && workspaceMode !== "preview" && compactLayout
+    readonly property bool libraryVisible: compactLayout ? showOverlayLibrary : showDockedLibrary
     readonly property bool showInspectorDock: inspectorVisible && workspaceMode === "editing" && developController.hasPhoto
     readonly property real effectiveInspectorWidth: compactLayout ? 280 : inspectorWidth
+
+    function toggleLibrary() {
+        if (workspaceMode === "preview") {
+            return
+        }
+        if (compactLayout) {
+            libraryDrawerOpen = !libraryDrawerOpen
+        } else {
+            libraryDocked = !libraryDocked
+        }
+    }
 
     function setWorkspaceMode(mode) {
         if (mode === workspaceMode) {
             return
         }
+        libraryDrawerOpen = false
         if (mode === "preview") {
             if (workspaceMode !== "preview") {
                 lastNonPreviewMode = workspaceMode
             }
             workspaceMode = "preview"
-            libraryVisible = false
-            inspectorVisible = false
         } else if (mode === "selection") {
             workspaceMode = "selection"
-            libraryVisible = true
-            inspectorVisible = false
+            if (!compactLayout) {
+                libraryDocked = true
+            }
         } else {
             workspaceMode = "editing"
-            libraryVisible = !compactLayout
             inspectorVisible = true
         }
     }
@@ -86,22 +109,27 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+O"
+        enabled: !aboutPopup.opened
         onActivated: openFolderDialog.open()
     }
     Shortcut {
         sequence: "Ctrl+Shift+O"
+        enabled: !aboutPopup.opened
         onActivated: openFileDialog.open()
     }
     Shortcut {
         sequence: "Ctrl+Alt+L"
-        onActivated: root.libraryVisible = !root.libraryVisible
+        enabled: !aboutPopup.opened && root.workspaceMode !== "preview"
+        onActivated: root.toggleLibrary()
     }
     Shortcut {
         sequence: "Ctrl+Alt+A"
+        enabled: !aboutPopup.opened && root.workspaceMode === "editing" && developController.hasPhoto
         onActivated: root.inspectorVisible = !root.inspectorVisible
     }
     Shortcut {
         sequence: "Ctrl+0"
+        enabled: !aboutPopup.opened
         onActivated: {
             if (!developController.fitMode) {
                 developController.toggleFitActual()
@@ -110,6 +138,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+1"
+        enabled: !aboutPopup.opened
         onActivated: {
             if (developController.hasPhoto) {
                 developController.setActualSize()
@@ -118,6 +147,7 @@ Window {
     }
     Shortcut {
         sequence: "Z"
+        enabled: !aboutPopup.opened
         onActivated: {
             if (developController.hasPhoto) {
                 developController.toggleFitActual()
@@ -126,33 +156,25 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl++"
+        enabled: !aboutPopup.opened
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+="
+        enabled: !aboutPopup.opened
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+-"
+        enabled: !aboutPopup.opened
         onActivated: root.zoomByStep(0.8)
     }
     Shortcut {
         sequence: "I"
+        enabled: !aboutPopup.opened
         onActivated: {
             if (developController.hasPhoto) {
                 root.infoVisible = !root.infoVisible
-            }
-        }
-    }
-    Shortcut {
-        sequence: "Escape"
-        onActivated: {
-            if (aboutPopup.opened) {
-                aboutPopup.close()
-            } else if (root.workspaceMode === "preview") {
-                root.setWorkspaceMode(root.lastNonPreviewMode)
-            } else if (root.showOverlayLibrary) {
-                root.libraryVisible = false
             }
         }
     }
@@ -165,15 +187,36 @@ Window {
         id: keyScope
         anchors.fill: parent
         focus: true
+        property bool backslashHeld: false
+
+        onActiveFocusChanged: {
+            if (!activeFocus && backslashHeld) {
+                backslashHeld = false
+                developController.setComparingBefore(false)
+            }
+        }
 
         Keys.onPressed: function(event) {
+            if (aboutPopup.opened) {
+                return
+            }
             if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
+                backslashHeld = true
                 developController.setComparingBefore(true)
                 event.accepted = true
+            } else if (event.key === Qt.Key_Escape) {
+                if (root.showOverlayLibrary) {
+                    root.libraryDrawerOpen = false
+                    event.accepted = true
+                } else if (root.workspaceMode === "preview") {
+                    root.setWorkspaceMode(root.lastNonPreviewMode)
+                    event.accepted = true
+                }
             }
         }
         Keys.onReleased: function(event) {
-            if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
+            if (event.key === Qt.Key_Backslash && !event.isAutoRepeat && backslashHeld) {
+                backslashHeld = false
                 developController.setComparingBefore(false)
                 event.accepted = true
             }
@@ -189,13 +232,17 @@ Window {
                 Layout.preferredHeight: 28
                 controller: developController
                 libraryVisible: root.libraryVisible
-                inspectorVisible: root.inspectorVisible
+                inspectorVisible: root.showInspectorDock
                 infoVisible: root.infoVisible
                 onOpenFolderRequested: openFolderDialog.open()
                 onOpenFileRequested: openFileDialog.open()
                 onQuitRequested: Qt.quit()
-                onToggleLibraryRequested: root.libraryVisible = !root.libraryVisible
-                onToggleInspectorRequested: root.inspectorVisible = !root.inspectorVisible
+                onToggleLibraryRequested: root.toggleLibrary()
+                onToggleInspectorRequested: {
+                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
+                        root.inspectorVisible = !root.inspectorVisible
+                    }
+                }
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: {
                     if (!developController.fitMode) {
@@ -220,9 +267,13 @@ Window {
                 infoVisible: root.infoVisible
                 compactLayout: root.compactLayout
                 onOpenFolderRequested: openFolderDialog.open()
-                onToggleLibraryRequested: root.libraryVisible = !root.libraryVisible
+                onToggleLibraryRequested: root.toggleLibrary()
                 onModeSelected: function(mode) { root.setWorkspaceMode(mode) }
-                onToggleInspectorRequested: root.inspectorVisible = !root.inspectorVisible
+                onToggleInspectorRequested: {
+                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
+                        root.inspectorVisible = !root.inspectorVisible
+                    }
+                }
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: {
                     if (!developController.fitMode) {
@@ -337,7 +388,16 @@ Window {
                                     return
                                 }
                                 const factor = event.angleDelta.y > 0 ? 1.12 : (1.0 / 1.12)
-                                root.zoomByStep(factor)
+                                const base = developController.fitMode
+                                             ? (rawViewport.effectiveFitScale > 0 ? rawViewport.effectiveFitScale : 1.0)
+                                             : developController.zoomScale
+                                developController.zoomAt(
+                                    base * factor,
+                                    event.x,
+                                    event.y,
+                                    canvasArea.width,
+                                    canvasArea.height
+                                )
                             }
                         }
 
@@ -416,10 +476,48 @@ Window {
                             }
                         }
 
+                        // Empty Selection Mode Notice (when folder has 0 photos or single-file portal restricted)
+                        Column {
+                            objectName: "selectionEmptyNotice"
+                            anchors.centerIn: parent
+                            visible: root.workspaceMode === "selection" && developController.folderPhotoNames.length === 0
+                            spacing: 10
+
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: developController.trKey("无照片")
+                                color: "#b1b1bc"
+                                font.pixelSize: 14
+                                font.weight: Font.Medium
+                            }
+
+                            Button {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                implicitHeight: 32
+                                leftPadding: 14
+                                rightPadding: 14
+                                focusPolicy: Qt.NoFocus
+                                text: developController.trKey("打开文件夹")
+                                onClicked: openFolderDialog.open()
+                                contentItem: Text {
+                                    text: parent.text
+                                    color: "#252110"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: 5
+                                    color: parent.hovered ? "#f7da6b" : "#f2ce48"
+                                }
+                            }
+                        }
+
                         // Empty Welcome View
                         WelcomeView {
                             anchors.fill: parent
-                            visible: !developController.hasPhoto && developController.errorMessage.length === 0
+                            visible: root.workspaceMode !== "selection" && !developController.hasPhoto && developController.errorMessage.length === 0
                             controller: developController
                             onOpenFolderRequested: openFolderDialog.open()
                             onOpenFileRequested: openFileDialog.open()
@@ -526,7 +624,7 @@ Window {
 
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: root.libraryVisible = false
+                                onClicked: root.libraryDrawerOpen = false
                             }
 
                             LibraryDock {
@@ -614,7 +712,10 @@ Window {
         anchors.centerIn: Overlay.overlay
         width: 360
         modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 18
+        onClosed: keyScope.forceActiveFocus()
         background: Rectangle {
             color: "#292c32"
             border.width: 1
@@ -644,6 +745,7 @@ Window {
             }
             Button {
                 Layout.alignment: Qt.AlignRight
+                focusPolicy: Qt.NoFocus
                 text: developController.trKey("关闭")
                 onClicked: aboutPopup.close()
             }

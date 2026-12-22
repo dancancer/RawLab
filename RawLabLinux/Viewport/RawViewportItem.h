@@ -89,7 +89,7 @@ private:
     bool fitMode_ = true;
     double panX_ = 0.0;
     double panY_ = 0.0;
-    double canvasMargin_ = 16.0;
+    double canvasMargin_ = 0.0;
 
     int imageWidth_ = 0;
     int imageHeight_ = 0;
