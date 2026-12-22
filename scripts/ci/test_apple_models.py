@@ -612,6 +612,80 @@ printf 'END:%s\\n' "$CALLER_ID" >> "$SWIFT_LOG"
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertFalse(lock_dir.exists(), "Stale lock must be reclaimed and cleaned up")
 
+    def test_swiftpm_concurrent_stale_reclaim_serializes_builds_and_isolates_deployment_targets(self):
+        helper = ROOT / "scripts/ci/swiftpm-rawlabkit.sh"
+        dead = subprocess.Popen(["/bin/sh", "-c", "true"])
+        dead.wait(timeout=5)
+        with tempfile.TemporaryDirectory(prefix="rawlab swiftpm race ") as directory:
+            root = Path(directory)
+            tools = root / "bin"
+            tools.mkdir()
+            sdk = root / "MacOSX.sdk"
+            sdk.mkdir()
+            scratch = root / "scratch"
+            bin_dir = root / "bin_out"
+            bin_dir.mkdir()
+            for mod in ("RawLabKit", "RawLabNativeTypes", "RawLabNative"):
+                (bin_dir / f"{mod}.swiftmodule").write_text("mod")
+                (bin_dir / f"lib{mod}.a").write_text("lib")
+            swift_log = root / "swift.log"
+            (tools / "swift").write_text(
+                '#!/bin/bash\nset -eu\n'
+                'if [[ "$*" == *"--show-bin-path"* ]]; then printf "%s\\n" "$FAKE_BIN_DIR"; exit 0; fi\n'
+                'printf "START:%s:%s\\n" "$CALLER_ID" "$*" >> "$SWIFT_LOG"\n'
+                'sleep 0.35\n'
+                'printf "END:%s\\n" "$CALLER_ID" >> "$SWIFT_LOG"\n'
+            )
+            (tools / "swift").chmod(0o755)
+            (tools / "xcrun").write_text(f"#!/bin/sh\necho '{sdk}'\n")
+            (tools / "xcrun").chmod(0o755)
+
+            lock_dir = scratch / "macos-arm64-MacOSX.lock"
+            lock_dir.mkdir(parents=True)
+            (lock_dir / "pid").write_text(f"{dead.pid}\n")
+
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("RAWLAB_SWIFTPM_CACHE", "RAWLAB_SWIFTPM_PREBUILT", "RAWLAB_SWIFTPM_PREBUILT_MACOS",
+                             "MACOSX_DEPLOYMENT_TARGET")
+            }
+            base_env.update({
+                "PATH": f"{tools}:{os.environ['PATH']}",
+                "FAKE_BIN_DIR": str(bin_dir),
+                "SWIFT_LOG": str(swift_log),
+                "RAWLAB_ARCH": "arm64",
+            })
+            cmd = f'export ROOT="{ROOT}" SDK="{sdk}" SCRATCH="{scratch}"; source "{helper}" && rawlabkit_flags link "$SCRATCH" macos 0'
+            p1 = subprocess.Popen(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                  env={**base_env, "CALLER_ID": "B"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            p2 = subprocess.Popen(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                  env={**base_env, "CALLER_ID": "C"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            o1, e1 = p1.communicate(timeout=15)
+            o2, e2 = p2.communicate(timeout=15)
+            self.assertEqual(p1.returncode, 0, o1 + e1)
+            self.assertEqual(p2.returncode, 0, o2 + e2)
+            self.assertFalse(lock_dir.exists())
+            events = [line.split(":")[0] + ":" + line.split(":")[1] for line in swift_log.read_text().splitlines()]
+            self.assertEqual(len(events), 4, events)
+            self.assertEqual(events[0].split(":")[0], "START")
+            self.assertEqual(events[1], "END:" + events[0].split(":")[1], f"Concurrent build overlapped: {events}")
+            self.assertEqual(events[2].split(":")[0], "START")
+            self.assertEqual(events[3], "END:" + events[2].split(":")[1], f"Concurrent build overlapped: {events}")
+
+            # Non-default deployment target must use a separate scratch directory.
+            res15 = subprocess.run(
+                ["/bin/bash", "-euo", "pipefail", "-c",
+                 f'export ROOT="{ROOT}" SDK="{sdk}" SCRATCH="{scratch}"; source "{helper}"; '
+                 'printf "%s\\n%s\\n" '
+                 '"$(_rawlab_swiftpm_scratch_dir "$SCRATCH" macos arm64 "$SDK" 14.0 0)" '
+                 '"$(_rawlab_swiftpm_scratch_dir "$SCRATCH" macos arm64 "$SDK" 15.0 0)"'],
+                env=base_env, capture_output=True, text=True, check=True,
+            )
+            d14, d15 = res15.stdout.splitlines()
+            self.assertNotEqual(d14, d15)
+            self.assertTrue(d14.endswith("/macos-arm64-MacOSX"))
+            self.assertTrue(d15.endswith("/macos-arm64-MacOSX-t15.0"))
+
     def test_sigterm_terminates_child_suites_without_post_exit_sentinels(self):
         with tempfile.TemporaryDirectory(prefix="rawlab sigterm tree ") as directory:
             root = Path(directory)
