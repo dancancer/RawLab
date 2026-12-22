@@ -292,7 +292,8 @@ extension EditorModel {
            let outgoingSource = activeManagedEngineSource {
             if activeManagedLastFrame != nil,
                existing.currentGPUMode == desiredMode,
-               existing.currentAIModelDirectory == aiDir {
+               existing.currentAIModelDirectory == aiDir,
+               MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false) {
                 warmSessionCache.park(MacWarmPhotoSession(
                     source: outgoingSource,
                     engine: existing,
@@ -301,6 +302,9 @@ extension EditorModel {
                     lastFrame: activeManagedLastFrame
                 ))
             } else {
+                if !MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false) {
+                    warmSessionCache.clear()
+                }
                 existing.releaseSurfaceCaches()
             }
             engine = nil
@@ -578,7 +582,9 @@ extension EditorModel {
         if let existing = engine, managedEngineID != ObjectIdentifier(existing) { return }
         guard desiredEngineGPUMode == gpuMode, RenderEngine.resolvedAIModelDirectory == aiDir else { return }
         let raster = RenderEngine.isRasterInput(candidateURL)
-        guard (try? probeHDR(candidateURL, {})) == nil, !isCancelled() else { return }
+        let candidatePixels = raster ? MacWarmPhotoSessionCache.rasterPixelCount(at: candidateURL) : nil
+        guard MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: candidatePixels),
+              (try? probeHDR(candidateURL, {})) == nil, !isCancelled() else { return }
         let candidateSource = MacReferenceSource(candidateURL, raster: raster, hdrFingerprint: nil)
         if activeManagedEngineSource == candidateSource ||
            warmSessionCache.contains(source: candidateSource, gpuMode: gpuMode, aiModelDirectory: aiDir) {

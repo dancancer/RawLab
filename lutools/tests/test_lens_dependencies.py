@@ -196,6 +196,46 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:4], ["lipo", "$binary", "-verify_arch", "$ARCH"])
 
+    def test_prepare_glib_subprojects_patches_libffi_and_updates_wrap(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            glib = root / "glib-src"
+            subprojects = glib / "subprojects"
+            subprojects.mkdir(parents=True)
+            (subprojects / "libffi.wrap").write_text("[wrap-git]\ndirectory=libffi\n", encoding="utf-8")
+            specs = {
+                "pcre2": {"directory": "pcre2-10.44"},
+                "libffi": {"directory": "libffi-3.4.8"},
+                "intl": {"directory": "proxy-libintl"},
+                "zlib": {"directory": "zlib-1.3.1"},
+            }
+            archives = {}
+            for name, spec in specs.items():
+                tar_path = root / f"{name}.tar.gz"
+                src_dir = root / f"stage-{name}" / spec["directory"]
+                src_dir.mkdir(parents=True)
+                (src_dir / "README").write_text(name, encoding="utf-8")
+                with tarfile.open(tar_path, "w:gz") as tf:
+                    tf.add(src_dir, arcname=spec["directory"])
+                archives[name] = tar_path
+            for patch_name, target_dir in (("pcre2_patch", "pcre2-10.44"),
+                                           ("libffi_patch", "libffi-3.4.8"),
+                                           ("zlib_patch", "zlib-1.3.1")):
+                zip_path = root / f"{patch_name}.zip"
+                with zipfile.ZipFile(zip_path, "w") as zf:
+                    zf.writestr(f"{target_dir}/meson.build", f"# {patch_name}\n")
+                archives[patch_name] = zip_path
+
+            BUILDER.prepare_glib_subprojects(glib, specs, archives)
+
+            self.assertTrue((subprojects / "libffi-3.4.8" / "meson.build").is_file())
+            wrap_text = (subprojects / "libffi.wrap").read_text(encoding="utf-8")
+            self.assertIn("[wrap-file]", wrap_text)
+            self.assertIn("directory = libffi-3.4.8", wrap_text)
+            self.assertIn("libffi = ffi_dep", wrap_text)
+            self.assertIn("-Dlibffi:tests=false", BUILDER.glib_options("android"))
+
 
 if __name__ == "__main__":
     unittest.main()
