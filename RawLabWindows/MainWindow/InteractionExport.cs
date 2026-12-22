@@ -429,6 +429,7 @@ public partial class MainWindow
         if (!SaveEdits()) return false;
         var nextPath = ordered[nextIndex];
         var thumb = workspaceController.BrowsedFolder?.Photos.FirstOrDefault(p => StringComparer.OrdinalIgnoreCase.Equals(p.Path, nextPath))?.Thumbnail;
+        previewController.UpdateBrowsingFolderOrder(ordered);
         OpenFile(nextPath, thumb);
         return true;
     }

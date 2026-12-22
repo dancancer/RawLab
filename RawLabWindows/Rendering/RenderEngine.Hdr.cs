@@ -165,7 +165,7 @@ internal sealed partial class RenderEngine
                 baseline,
                 calibrated ? ((double)temperature, (double)tint) : null,
                 LastBackend,
-                raster || normalX3f ? null : ReadLens(path),
+                raster || normalX3f || !statistics ? null : ReadLens(path),
                 checked((int)nativeWidth),
                 checked((int)nativeHeight),
                 fallbackReason: fallbackReason,

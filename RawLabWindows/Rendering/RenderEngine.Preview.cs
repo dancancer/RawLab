@@ -6,7 +6,7 @@ namespace RawLab.Windows;
 
 internal sealed partial class RenderEngine
 {
-    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null)
+    public PreviewFrame RenderPreview(string path, Adjustments settings, string? lut, int edge, bool interactive, bool compare, bool clipping, Action? renderStarted = null, Func<bool>? shouldCancel = null, bool progressiveStage1 = false)
     {
         if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
         ValidateHDRRender(settings);
@@ -53,7 +53,7 @@ internal sealed partial class RenderEngine
                 ReleaseDisplayResourceIfUnreferenced(oldOriginal?.Frame.DisplayResource);
             }
 
-            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, inputProfileDegraded, renderStarted, shouldCancel);
+            return RenderPreviewCore(path, settings, lut, edge, interactive, compare, clipping, cacheKey, referenceKey, inputProfileDegraded, renderStarted, shouldCancel, progressiveStage1);
         }
         finally
         {
@@ -150,8 +150,17 @@ internal sealed partial class RenderEngine
         (NeutralReferenceKey Reference, int GpuMode, int? ProRAWDecodeVersion) referenceKey,
         bool inputProfileDegraded,
         Action? renderStarted,
-        Func<bool>? shouldCancel)
+        Func<bool>? shouldCancel,
+        bool progressiveStage1)
     {
+        if (progressiveStage1)
+        {
+            if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
+            renderStarted?.Invoke();
+            var fastResult = Render(path, settings, lut, edge, interactive: true, statistics: false, clipping: false, viewportPreview: true)!;
+            ReplaceInteractiveDisplayResource(fastResult.DisplayResource as DxgiDisplayResource);
+            return new PreviewFrame(fastResult, fastResult, inputProfileDegraded);
+        }
         PreviewFrame? cached = null;
         if (!settings.ActiveAIDenoise && !inputProfileDegraded)
         {
@@ -176,7 +185,7 @@ internal sealed partial class RenderEngine
         if (compare && neutral == null)
         {
             if (shouldCancel?.Invoke() == true) throw new OperationCanceledException();
-            neutral = Render(path, NeutralReference.Settings(path, settings), null, edge, clipping: false, viewportPreview: true)!;
+            neutral = RenderNeutralReference(path, settings, edge, shouldCancel);
             if (neutral.Histogram.Length == 768)
             {
                 var oldOriginal = original;
@@ -196,6 +205,54 @@ internal sealed partial class RenderEngine
             ReplaceInteractiveDisplayResource(result.DisplayResource as DxgiDisplayResource);
         }
         return WithClippingMask(frame, clipping, shouldCancel);
+    }
+
+    internal static bool RawCacheDiffersFromNeutral(string path, Adjustments settings, Adjustments neutralSettings)
+    {
+        if (PhotoInput.IsRaster(path) || settings.IsHDREditing) return false;
+        var recipeTintOffset = settings.MasterRecipeID != null &&
+            settings[Parameter.Tint] * settings[Parameter.Strength] != 0;
+        return !settings.CameraWhiteBalance ||
+            recipeTintOffset ||
+            settings.ExposureMode != neutralSettings.ExposureMode ||
+            settings.ActiveAIDenoise;
+    }
+
+    private RenderedImage RenderNeutralReference(string path, Adjustments settings, int edge, Func<bool>? shouldCancel)
+    {
+        var neutralSettings = NeutralReference.Settings(path, settings);
+        if (!RawCacheDiffersFromNeutral(path, settings, neutralSettings))
+            return Render(path, neutralSettings, null, edge, clipping: false, viewportPreview: true)!;
+        // Isolate neutral decode onto an ephemeral engine so custom-WB / exposure-mode / AI-denoise
+        // renders do not evict the active engine's decoded RAW cache; disable DXGI surface ownership
+        // so neutral stays valid after neutralEngine is disposed.
+        using var neutralEngine = new RenderEngine(
+            gpuMode: gpuMode,
+            lensDatabase: lensDatabase,
+            statisticsAnalyzer: statisticsAnalyzer,
+            aiModelDirectory: aiModelDirectory,
+            aiCacheDirectory: aiCacheDirectory,
+            aiBackend: aiBackendOverride,
+            aiDeviceID: aiDeviceID,
+            aiDiagnostics: aiDiagnosticStore,
+            appPaths: appPaths);
+        return neutralEngine.RenderNeutralIsolated(path, neutralSettings, edge, shouldCancel);
+    }
+
+    private RenderedImage RenderNeutralIsolated(string path, Adjustments neutralSettings, int edge, Func<bool>? shouldCancel)
+    {
+        var (previousCallback, previousHandle, ticketHandle) = PushPreviewCancellation(shouldCancel);
+        try
+        {
+            if (shouldCancel != null)
+                Native.Check(Native.sony2fuji_session_set_cancellation_callback(session, cancellationCallback,
+                    GCHandle.ToIntPtr(ticketHandle)), session);
+            return Render(path, neutralSettings, null, edge, interactive: false, statistics: true, clipping: false, viewportPreview: true, allowSurface: false)!;
+        }
+        finally
+        {
+            PopPreviewCancellation(shouldCancel, previousCallback, previousHandle, ticketHandle);
+        }
     }
 
     private static PreviewFrame WithClippingMask(PreviewFrame preview, bool clipping, Func<bool>? shouldCancel)

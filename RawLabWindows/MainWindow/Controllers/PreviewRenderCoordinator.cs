@@ -43,7 +43,7 @@ internal readonly record struct ViewingFrameDisplays(
     RenderedImage? ShownForHistogram,
     bool NeedSharpenMaskRefresh);
 
-internal sealed class PreviewRenderCoordinator : IDisposable
+internal sealed partial class PreviewRenderCoordinator : IDisposable
 {
     internal sealed record Host(
         Func<string?> GetFile,
@@ -293,8 +293,14 @@ internal sealed class PreviewRenderCoordinator : IDisposable
 
     internal void DisposeEngine()
     {
-        engine?.Dispose();
-        engine = null;
+        CancelAdjacentPrefetch();
+        lock (nativeRenderGate)
+        {
+            engine?.Dispose();
+            engine = null;
+            activeWarmSession = null;
+            warmSessions.Clear();
+        }
     }
 
     internal RenderEngine EnsureReferenceEngine(
@@ -823,7 +829,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     {
         var file = host.GetFile();
         if (!host.IsReady() || file == null || host.IsClosing()) return;
-        if (host.IsExporting()) { previewDeferred = true; return; }
+        if (host.IsExporting()) { CancelAdjacentPrefetch(); previewDeferred = true; return; }
         host.ReconcileAI();
         var settings = host.GetSettings();
         if (settings.ActiveAIDenoise && !host.IsAIResultReady())
@@ -874,6 +880,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             host.RefreshViewingFrames();
         }
         var quiet = viewportOnly && host.GetExactReady() && !scheduler.Busy && !proxy && !host.IsTransformActive();
+        CancelAdjacentPrefetch(unlessMatchingPath: initialPreview && !host.IsInteracting() ? file : null);
         scheduler.Submit(new(
             file,
             previewSettings,
@@ -914,6 +921,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         var modelDirectory = host.ResolveAIModelDirectory();
         OriginalIdentity? beforeRenderSource = null, afterRenderSource = null;
         var workerLookAvailable = true;
+        var usedWarmExactHit = false;
+        var wasProgressiveStage1 = false;
         var current = false;
         try
         {
@@ -931,20 +940,26 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                 var w = ticket.Value;
                 Func<bool> shouldCancel = () =>
                     host.IsClosing() ||
-                    (!w.Interactive && ticket.Id != scheduler.Revision) ||
+                    ((!w.Interactive || w.Refine) && ticket.Id != scheduler.Revision) ||
                     host.GetOpenRevision() != w.OpenRevision;
                 if (w.Probe is { } probe)
                 {
-                    var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                    var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
-                    hslSample = activeEngine.SampleHsl(w.File, w.Settings, probeLut, w.Edge, w.Interactive, probe.Revision, probe.Point.X, probe.Point.Y);
+                    lock (nativeRenderGate)
+                    {
+                        var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
+                        var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
+                        hslSample = activeEngine.SampleHsl(w.File, w.Settings, probeLut, w.Edge, w.Interactive, probe.Revision, probe.Point.X, probe.Point.Y);
+                    }
                     return ((RenderedImage?)null, (RenderedImage?)null);
                 }
                 if (w.WbProbe is { } wbProbe)
                 {
-                    var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                    var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
-                    wbSample = activeEngine.SampleWhiteBalance(w.File, w.Settings, probeLut, w.Edge, wbProbe.Point.X, wbProbe.Point.Y);
+                    lock (nativeRenderGate)
+                    {
+                        var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
+                        var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
+                        wbSample = activeEngine.SampleWhiteBalance(w.File, w.Settings, probeLut, w.Edge, wbProbe.Point.X, wbProbe.Point.Y);
+                    }
                     return ((RenderedImage?)null, (RenderedImage?)null);
                 }
                 beforeRenderSource = ViewSourceState.TryReadIdentity(w.File);
@@ -969,29 +984,16 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         }
                         catch { }
                     }
-                    PreviewFrame RenderWithLut(string? lutToRender)
-                    {
-                        if (RenderPreviewHook != null)
-                            return RenderPreviewHook(w.File, w.Settings, lutToRender, w.Edge, w.Interactive, w.Compare, renderStarted);
-                        var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                        return activeEngine.RenderPreview(w.File, w.Settings, lutToRender, w.Edge, w.Interactive, w.Compare, clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel);
-                    }
-                    PreviewFrame frame;
-                    try
-                    {
-                        frame = RenderWithLut(effectiveLut);
-                    }
-                    catch (FileNotFoundException) when (!w.Settings.IsHDREditing && effectiveLut != null && !File.Exists(effectiveLut))
-                    {
-                        workerLookAvailable = false;
+                    var execution = ExecutePreviewRenderWork(
+                        w, beforeRenderSource, effectiveLut, effectiveDegraded, workerLookAvailable,
+                        appPaths, modelDirectory, aiDiagnostics, w.AIIdentity?.DeviceID ?? "",
+                        renderStarted, shouldCancel);
+                    workerLookAvailable = execution.WorkerLookAvailable;
+                    usedWarmExactHit = execution.UsedWarmExactHit;
+                    wasProgressiveStage1 = execution.WasProgressiveStage1;
+                    if (!workerLookAvailable || execution.InputProfileDegraded)
                         thumbnailResources = null;
-                        frame = RenderWithLut(null);
-                    }
-                    if (frame.InputProfileDegraded)
-                    {
-                        thumbnailResources = null;
-                    }
-                    return (frame.Neutral, frame.Result);
+                    return (execution.Neutral, execution.Result);
                 }
                 finally
                 {
@@ -1122,7 +1124,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                                 rendered.NativeWidth > 0 ? rendered.NativeWidth : rendered.PixelWidth,
                                 rendered.NativeHeight > 0 ? rendered.NativeHeight : rendered.PixelHeight));
                         renderedGpuMode = work.GpuMode;
-                        if (work.Compare)
+                        if (work.Compare && !wasProgressiveStage1)
                         {
                             neutralResult = neutral;
                             neutralRevision = currentOpenRevision;
@@ -1157,10 +1159,11 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         renderedGpuMode = previousGpuMode;
                         throw;
                     }
+                    var effectiveWork = usedWarmExactHit ? work with { Interactive = false, Refine = false } : work;
                     var frameDegraded = !work.Settings.IsHDREditing &&
                         (work.LookDegraded || !workerLookAvailable || (host.GetSettings().RequiresLutFile && currentLut == null) || !lookAvailability.IsAvailable(false, currentLut));
                     lookDegraded = frameDegraded;
-                    var exact = current && !work.Interactive && !host.IsTransformActive();
+                    var exact = current && !effectiveWork.Interactive && !host.IsTransformActive();
                     host.SetExactReady(exact);
                     if (frameDegraded)
                     {
@@ -1173,13 +1176,13 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     }
                     if (host.IsTransformActive())
                     {
-                        host.SetTransformPreviewReady(current && !work.Interactive);
+                        host.SetTransformPreviewReady(current && !effectiveWork.Interactive);
                         if (host.GetTransformTool() == TransformTool.Geometry)
                             host.SetGeometryCanvasSize(rendered.NativeWidth, rendered.NativeHeight);
                         host.RefreshCropDraft();
                     }
                     var isSettledFrame = !WillScheduleNextPreview(
-                        work, current, failure, currentFile, host.IsInteracting(),
+                        effectiveWork, current, failure, currentFile, host.IsInteracting(),
                         host.IsPreviewResizeEnabled(), host.IsSyncing(), host.IsClosing(),
                         host.IsExporting(), host.GetCanvasPreviewLongEdge());
                     if (frameDegraded)
@@ -1188,7 +1191,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     }
                     else
                     {
-                        Func<string> cleanPreviewStatus = () => $"{(work.Interactive ? Loc.Text("交互预览") : work.Edge == 0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.PixelWidth} × {rendered.PixelHeight} · {Path.GetFileName(work.File)}";
+                        Func<string> cleanPreviewStatus = () => $"{(effectiveWork.Interactive ? Loc.Text("交互预览") : effectiveWork.Edge == 0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.PixelWidth} × {rendered.PixelHeight} · {Path.GetFileName(work.File)}";
                         var status = host.DeliverRenderNotices(work.OpenRevision, host.GetEditRevision(), isSettledFrame, cleanPreviewStatus);
                         host.SetStatus(status, false);
                     }
@@ -1196,13 +1199,15 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     if (exact) host.RecordExactPreviewBreadcrumb(rendered);
                     host.RefreshControls();
                     UpdatePreviewSize(host.GetCanvasPreviewLongEdge(), host, host.CancelCanvasProbeInputs);
+                    if (exact && isSettledFrame && failure == null)
+                        MaybeScheduleAdjacentPrefetch(effectiveWork, host, appPaths, modelDirectory, aiDiagnostics, thumbnailAIDevice);
                 }
                 else if (current && !previewDeferred && !aiRunning && !host.GetRenderFailed())
                 {
                     ApplyMainPreviewFailure(null, host);
                 }
             }
-            if (current && work.Refine && failure == null && !host.GetRenderFailed() &&
+            if (current && work.Refine && !usedWarmExactHit && failure == null && !host.GetRenderFailed() &&
                 work.File == host.GetFile() && !host.IsInteracting())
                 Schedule(host);
         }
@@ -1333,6 +1338,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     public void Dispose()
     {
         disposed = true;
+        CancelAdjacentPrefetch();
         ClearReferenceView(evictCache: false);
         DisposeReferenceEngine();
         DisposeSourceWatches();
