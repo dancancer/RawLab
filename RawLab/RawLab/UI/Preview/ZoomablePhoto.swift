@@ -48,6 +48,7 @@ struct ZoomablePhoto: UIViewRepresentable {
     var referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
     var referenceInspectionPoint: CGPoint? = nil
     var onReferenceInspectionPointChange: ((CGPoint) -> Void)? = nil
+    var onActualZoomChange: ((CGFloat, CGFloat) -> Void)? = nil
 
     init(image: UIImage?, surface: IOSurfaceFrame? = nil, referenceImage: UIImage?, referenceSurface: IOSurfaceFrame? = nil, label: String,
          viewing: Binding<PhotoViewingState>, viewport: Binding<PhotoViewport>,
@@ -73,7 +74,8 @@ struct ZoomablePhoto: UIViewRepresentable {
          isReferenceComparison: Bool = false,
          referenceInspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
          referenceInspectionPoint: CGPoint? = nil,
-         onReferenceInspectionPointChange: ((CGPoint) -> Void)? = nil) {
+         onReferenceInspectionPointChange: ((CGPoint) -> Void)? = nil,
+         onActualZoomChange: ((CGFloat, CGFloat) -> Void)? = nil) {
         self.image = image
         self.surface = surface
         self.referenceImage = referenceImage
@@ -109,6 +111,7 @@ struct ZoomablePhoto: UIViewRepresentable {
         self.referenceInspectionAnchors = referenceInspectionAnchors
         self.referenceInspectionPoint = referenceInspectionPoint
         self.onReferenceInspectionPointChange = onReferenceInspectionPointChange
+        self.onActualZoomChange = onActualZoomChange
     }
 
     init(image: UIImage, referenceImage: UIImage, label: String, onPreviewSizeChange: ((Int) -> Void)? = nil,
@@ -129,6 +132,7 @@ struct ZoomablePhoto: UIViewRepresentable {
         view.onDetailRequest = onDetailRequest
         view.onInspectionPointChange = onInspectionPointChange
         view.onReferenceInspectionPointChange = onReferenceInspectionPointChange
+        view.onActualZoomChange = onActualZoomChange
         view.configure(image: image, surface: surface, reference: referenceImage, referenceSurface: referenceSurface, label: label, state: viewing,
                        viewport: viewport, displayScale: displayScale, overlayAvoidanceRect: overlayAvoidanceRect,
                        isDraft: isDraft, interactionEnabled: interactionEnabled, hslTarget: hslTarget, hslTargetPoint: hslTargetPoint,

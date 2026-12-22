@@ -301,6 +301,7 @@ extension RawEditorViewModel {
                             previewLongEdge: targetEdge,
                             processing: renderSettings.processing,
                             rawDetail: renderSettings.rawDetail,
+                            captureSharpening: renderSettings.captureSharpening,
                             proRAWDecodeVersion: renderSettings.proRAWDecodeVersion,
                             cancelled: { false }
                         )
@@ -465,6 +466,7 @@ extension RawEditorViewModel {
                             previewLongEdge: targetEdge,
                             processing: refSettings.processing,
                             rawDetail: refSettings.rawDetail,
+                            captureSharpening: refSettings.captureSharpening,
                             proRAWDecodeVersion: refSettings.proRAWDecodeVersion,
                             cancelled: { false }
                         )

@@ -16,7 +16,7 @@ public extension Adjustments {
 public enum EditorToolSelection: Hashable, Codable, Sendable {
     case adjustment(AdjustmentKind)
     case film, recipe, lens, geometry
-    case pointColor, selectiveColor, bwMixer, cameraCalibration, halation, bloom
+    case pointColor, selectiveColor, bwMixer, cameraCalibration, halation, bloom, captureSharpening
     case hdrPeakLimit, hdrSDRExposure, hdrSDRContrast, hdrSDRSaturation
 
     public var hdrRenditionKeyPath: WritableKeyPath<HDRRenditionSettings, Double>? {
@@ -34,7 +34,7 @@ public enum EditorToolSelection: Hashable, Codable, Sendable {
         case .film: return .film; case .recipe: return .recipe; case .lens: return .lens; case .geometry: return .geometry
         case .pointColor: return .pointColor; case .selectiveColor: return .selectiveColor
         case .bwMixer: return .bwMixer; case .cameraCalibration: return .cameraCalibration
-        case .halation: return .halation; case .bloom: return .bloom
+        case .halation: return .halation; case .bloom: return .bloom; case .captureSharpening: return .captureSharpening
         case .hdrPeakLimit: return .hdrPeakLimit; case .hdrSDRExposure: return .hdrSDRExposure
         case .hdrSDRContrast: return .hdrSDRContrast; case .hdrSDRSaturation: return .hdrSDRSaturation
         case .adjustment(.temperature), .adjustment(.tint): return .whiteBalance
@@ -73,6 +73,8 @@ public enum EditorAdjustmentScope: Equatable {
 
 public struct EditorAdjustmentContext: Sendable {
     public let isRaw: Bool
+    public let isX3f: Bool
+    public let isCameraRawHDR: Bool
     public let defaultExposureMode: ExposureMode
     public var cameraTemperature: Double?
     public var cameraTint: Double?
@@ -80,19 +82,30 @@ public struct EditorAdjustmentContext: Sendable {
     public let requireCameraWhiteBalanceForColorReset: Bool
     /// 没有注册 Analog 引擎时为 false：Analog 参数不再让“外观”组或整体判定为已修改（数据本身保留不动）。
     public var analogAvailable: Bool
+    /// 新建 v4 RAW 的默认捕获锐化配置（用于判断是否已修改及复位目标，不改动已保存记录）。
+    public var defaultCaptureSharpening: CaptureSharpeningSettings
+
+    public var supportsCaptureSharpeningInSDR: Bool { isRaw && !isX3f }
+    public var supportsCaptureSharpeningInHDR: Bool { isRaw && !isX3f && isCameraRawHDR }
 
     public init(isRaw: Bool, defaultExposureMode: ExposureMode, cameraTemperature: Double? = nil,
                 cameraTint: Double? = nil, neutralFilmID: String? = nil, requireCameraWhiteBalanceForColorReset: Bool = true,
-                analogAvailable: Bool) {
+                analogAvailable: Bool, defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
+                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
         self.analogAvailable = analogAvailable
-        self.isRaw = isRaw; self.defaultExposureMode = defaultExposureMode
+        self.defaultCaptureSharpening = defaultCaptureSharpening
+        self.isRaw = isRaw; self.isX3f = isX3f; self.isCameraRawHDR = isCameraRawHDR
+        self.defaultExposureMode = defaultExposureMode
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint
         self.neutralFilmID = neutralFilmID; self.requireCameraWhiteBalanceForColorReset = requireCameraWhiteBalanceForColorReset
     }
 
-    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool) {
+    public init(isRaw: Bool, defaultExposureMode: ExposureMode, neutralFilmID: String, analogAvailable: Bool,
+                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault,
+                isX3f: Bool = false, isCameraRawHDR: Bool = false) {
         self.init(isRaw: isRaw, defaultExposureMode: defaultExposureMode, neutralFilmID: neutralFilmID,
-                  requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable)
+                  requireCameraWhiteBalanceForColorReset: false, analogAvailable: analogAvailable,
+                  defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3f, isCameraRawHDR: isCameraRawHDR)
     }
 }
 
@@ -114,7 +127,7 @@ public enum EditorAdjustmentRules {
         (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl),
                   .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]),
         (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom]),
-        (.detail, [.adjustment(.noiseReduction), .adjustment(.sharpening)]),
+        (.detail, [.captureSharpening, .adjustment(.noiseReduction), .adjustment(.sharpening)]),
         (.geometry, [.geometry, .lens]),
         (.hdrRendition, [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
     ]
@@ -143,7 +156,7 @@ public enum EditorAdjustmentRules {
 
     public static func isModified(scope: EditorResetScope, snapshot: PhotoEditState, context: EditorAdjustmentContext) -> Bool {
         let settings = snapshot.settings
-        if settings.isHDREditing { return resettingHDR(scope, settings: settings) != settings }
+        if settings.isHDREditing { return resettingHDR(scope, settings: settings, context: context) != settings }
         let hasFilm = context.neutralFilmID.map { snapshot.filmID != $0 } ?? (snapshot.filmID != nil || settings.hasLook)
         switch scope {
         case .tool(let tool):
@@ -170,6 +183,8 @@ public enum EditorAdjustmentRules {
                 return !settings.filmOpticsSettings.isHalationDefault
             case .bloom:
                 return !settings.filmOpticsSettings.isBloomDefault
+            case .captureSharpening:
+                return context.supportsCaptureSharpeningInSDR && settings.processing == .v4 && settings.captureSharpening != context.defaultCaptureSharpening
             case .sharpening:
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
@@ -217,8 +232,8 @@ public enum EditorAdjustmentRules {
 
     public static func prepareReset(_ scope: EditorAdjustmentScope, snapshot: PhotoEditState, context: EditorAdjustmentContext) -> EditorAdjustmentResetResult {
         if snapshot.settings.isHDREditing {
-            guard snapshot.settings.hdr?.isValid == true else { return .blocked(.invalidInput) }
-            let candidate = resettingHDR(scope.resetScope, settings: snapshot.settings)
+            guard snapshot.settings.hdr?.isValid == true, snapshot.settings.captureSharpening.isValid else { return .blocked(.invalidInput) }
+            let candidate = resettingHDR(scope.resetScope, settings: snapshot.settings, context: context)
             return candidate == snapshot.settings ? .unchanged :
                 .candidate(snapshot.replacing(settings: candidate, preservingFilmID: snapshot.filmID), requiresConfirmation: requiresConfirmation(scope))
         }
@@ -275,7 +290,7 @@ public enum EditorAdjustmentRules {
         do {
             try snapshot.settings.validateResetValues()
             if snapshot.settings.isHDREditing {
-                result.settings = resettingHDR(scope, settings: snapshot.settings)
+                result.settings = resettingHDR(scope, settings: snapshot.settings, context: context)
                 return result == snapshot ? .unchanged : .candidate(result)
             }
             if case .hslColor(let channel) = scope, !(0..<8).contains(channel) { throw EditorResetBlockedReason.invalidHSLChannel }
@@ -370,11 +385,14 @@ public enum EditorAdjustmentRules {
             }
             if context.requireCameraWhiteBalanceForColorReset {
                 var neutral = self.defaults(context)
-                neutral.processing = settings.processing; neutral.rawDetail = settings.rawDetail; neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
+                neutral.processing = settings.processing
+                neutral.captureSharpening = (context.supportsCaptureSharpeningInSDR && settings.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
+                neutral.inputProfile = settings.inputProfile; neutral.x3fMode = settings.x3fMode
                 neutral.hdr = settings.hdr; neutral.proRAWDecodeVersion = settings.proRAWDecodeVersion
                 return keepingAnalog(neutral)
             }
             result.resetAll(); result.exposureMode = context.defaultExposureMode
+            if context.supportsCaptureSharpeningInSDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
             return keepingAnalog(context.isRaw ? result : result.resolvedForRaster)
         case .tool(let tool):
             switch tool {
@@ -404,6 +422,8 @@ public enum EditorAdjustmentRules {
                 var optics = result.filmOpticsSettings
                 optics.resetBloom()
                 result.filmOptics = optics.isDefault ? nil : optics
+            case .captureSharpening:
+                result.captureSharpening = (context.supportsCaptureSharpeningInSDR && result.processing == .v4) ? context.defaultCaptureSharpening : .v4LegacyDefault
             case .sharpening:
                 result.sharpening = defaults.sharpening
                 result.sharpenV2 = nil
@@ -436,14 +456,18 @@ public enum EditorAdjustmentRules {
         return result
     }
 
-    private static func resettingHDR(_ scope: EditorResetScope, settings: Adjustments) -> Adjustments {
+    private static func resettingHDR(_ scope: EditorResetScope, settings: Adjustments, context: EditorAdjustmentContext) -> Adjustments {
         var result = settings
         guard result.isHDREditing else { return result }
         switch scope {
-        case .all: result.hdr?.reset(); result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
+        case .all:
+            result.hdr?.reset(); result.hdrCameraAIEnabled = false; result.aiDenoiseMode = .fast
+            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .group(.looks), .tool(.film): result.hdr?.lookSettings = HDRLookSettings()
         case .group(.hdrRendition): result.hdr?.renditionSettings = HDRRenditionSettings()
-        case .group(let group): for tool in group.tools { result = resettingHDR(.tool(tool), settings: result) }
+        case .group(let group): for tool in group.tools { result = resettingHDR(.tool(tool), settings: result, context: context) }
+        case .tool(.captureSharpening):
+            if context.supportsCaptureSharpeningInHDR && result.processing == .v4 { result.captureSharpening = context.defaultCaptureSharpening }
         case .tool(.geometry): result.setGeometrySettings(GeometrySettings())
         case .tool(.whiteBalance): result.hdr?.temperature = 6500; result.hdr?.tint = 0
         case .tool(.toneCurve): result.set(.toneCurve, to: 0); result.editingCurveSettings = ToneCurveSettings()
@@ -559,6 +583,11 @@ public enum EditorAdjustmentRules {
         case .bloom:
             let amt = settings.filmOpticsSettings.bloomAmount
             return amt > 0 ? String(format: "+%.0f", locale: posix, amt) : L10n.text("自定义")
+        case .captureSharpening:
+            let cs = settings.captureSharpening
+            if !cs.enabled { return L10n.text("停用") }
+            if cs.radiusMode == .auto { return L10n.text("自动") }
+            return String(format: "%.2f px", locale: posix, cs.radius)
         case .denoise:
             if !settings.isHDREditing && settings.aiDenoiseEnabled {
                 return "AI \(Int(settings.aiDenoiseStrength.rounded()))%"
@@ -624,6 +653,40 @@ public extension EditorAdjustmentRules {
             sourceSupportsRawDetail: sourceSupportsRawDetail,
             isCameraRawHDR: isCameraRawHDR
         ) && !settings.activeAIDenoise && !locked
+    }
+
+    static func showsCaptureSharpeningControls(
+        isRawSource: Bool,
+        isX3fSource: Bool,
+        settings: Adjustments,
+        sourceSupportsCaptureSharpening: Bool = true,
+        isCameraRawHDR: Bool = false
+    ) -> Bool {
+        showsRawDetailToggle(
+            isRawSource: isRawSource,
+            isX3fSource: isX3fSource,
+            settings: settings,
+            sourceSupportsRawDetail: sourceSupportsCaptureSharpening,
+            isCameraRawHDR: isCameraRawHDR
+        )
+    }
+
+    static func canEditCaptureSharpening(
+        isRawSource: Bool,
+        isX3fSource: Bool,
+        settings: Adjustments,
+        locked: Bool,
+        sourceSupportsCaptureSharpening: Bool = true,
+        isCameraRawHDR: Bool = false
+    ) -> Bool {
+        canToggleRawDetail(
+            isRawSource: isRawSource,
+            isX3fSource: isX3fSource,
+            settings: settings,
+            locked: locked,
+            sourceSupportsRawDetail: sourceSupportsCaptureSharpening,
+            isCameraRawHDR: isCameraRawHDR
+        )
     }
 
     /// WP4 相机输入配置仅对 SDR 普通三色 RAW（Bayer/X-Trans）且处理版本 v4 显示；

@@ -105,6 +105,10 @@
     <init>(int, java.lang.String, java.lang.String, boolean, boolean, float, boolean);
     <fields>;
 }
+-keep class com.rawlab.android.engine.NativeCaptureSharpeningReport {
+    <init>(boolean, boolean, boolean, int, int, int, long, float, float, float, float, float, float, float, float);
+    <fields>;
+}
 -keep class com.rawlab.android.engine.NativeLensInspection {
     <init>(boolean, boolean, boolean);
     <fields>;

@@ -26,6 +26,8 @@ for source in \
     domain/color/lut_preview_comparison \
     domain/color/dcp_compiler \
     domain/color/dcp_look \
+    domain/recipe/capture_sharpening_recipe \
+    domain/store/gui_store_capture_sharpening \
     domain/store/edit_store_android_props \
     domain/store/edit_store_sqlite_raii \
     domain/store/edit_store_legacy_canon \

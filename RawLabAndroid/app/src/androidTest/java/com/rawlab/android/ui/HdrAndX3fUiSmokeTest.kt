@@ -98,20 +98,21 @@ class HdrAndX3fUiSmokeTest {
 
             compose.openWorkbenchMenuItem("processing-settings")
             compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
-            compose.onNodeWithTag("processing.rawDetail").performScrollTo().assertIsOn()
-            compose.onNodeWithTag("processing.rawDetail.caption").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("processing.captureSharpening.status").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("processing.captureSharpening.edit").performScrollTo().performClick()
+            compose.onNodeWithTag("captureSharpening.enabled").performScrollTo().assertIsOn().performClick()
+            compose.waitUntil(30_000) { !model.state.value.visibleEdits.rawDetail && !model.state.value.rendering }
+            compose.applyWorkbenchDraft(model)
+            assertFalse(model.state.value.edits.rawDetail)
 
-            compose.onNodeWithTag("processing.rawDetail").performScrollTo().performClick()
-            compose.waitUntil(30_000) { !model.state.value.edits.rawDetail && !model.state.value.rendering }
-            compose.onNodeWithTag("processing.rawDetail").assertIsOff()
-
+            compose.openWorkbenchMenuItem("processing-settings")
             compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
             compose.waitUntil(30_000) {
                 model.state.value.edits.processing == ProcessingIdentity.V3 &&
                     model.state.value.edits.rawDetail &&
                     !model.state.value.rendering
             }
-            compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+            compose.onNodeWithTag("processing.captureSharpening.status").assertDoesNotExist()
 
             compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
             compose.waitUntilEditorReady(model)
@@ -174,22 +175,24 @@ class HdrAndX3fUiSmokeTest {
             assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
             assertTrue(model.state.value.edits.rawDetail)
             compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
-            compose.onNodeWithTag("processing.rawDetail").performScrollTo().assertIsOn()
-            compose.onNodeWithTag("processing.rawDetail.caption").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("processing.captureSharpening.status").performScrollTo().assertIsDisplayed()
             captureIfRequested("1-cam-hdr-v4-on.png")
 
-            compose.onNodeWithTag("processing.rawDetail").performScrollTo().performClick()
-            compose.waitUntil(30_000) { !model.state.value.edits.rawDetail && !model.state.value.rendering }
-            compose.onNodeWithTag("processing.rawDetail").assertIsOff()
+            compose.onNodeWithTag("processing.captureSharpening.edit").performScrollTo().performClick()
+            compose.onNodeWithTag("captureSharpening.enabled").performScrollTo().assertIsOn().performClick()
+            compose.waitUntil(30_000) { !model.state.value.visibleEdits.rawDetail && !model.state.value.rendering }
+            compose.applyWorkbenchDraft(model)
+            assertFalse(model.state.value.edits.rawDetail)
             captureIfRequested("2-cam-hdr-v4-off.png")
 
+            compose.openWorkbenchMenuItem("processing-settings")
             compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
             compose.waitUntil(30_000) {
                 model.state.value.edits.processing == ProcessingIdentity.V3 &&
                     model.state.value.edits.rawDetail &&
                     !model.state.value.rendering
             }
-            compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+            compose.onNodeWithTag("processing.captureSharpening.status").assertDoesNotExist()
             captureIfRequested("3-cam-hdr-v3.png")
 
             compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
@@ -216,7 +219,7 @@ class HdrAndX3fUiSmokeTest {
                         compose.waitUntil(30_000) { model.state.value.edits.isHDREditing && !model.state.value.rendering }
                     }
                     compose.onNodeWithTag("processing.version.4").assertDoesNotExist()
-                    compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
+                    compose.onNodeWithTag("processing.captureSharpening.status").assertDoesNotExist()
                     captureIfRequested("4-non-cam-hdr-hidden.png")
                 } finally {
                     EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(gainMap).toString()))

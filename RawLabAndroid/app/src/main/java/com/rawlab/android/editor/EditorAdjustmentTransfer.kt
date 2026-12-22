@@ -47,6 +47,24 @@ internal val EditorState.adjustmentTransferFields: Set<AdjustmentField> get() = 
     edits.isHDREditing, photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW == false } == true,
     com.rawlab.android.engine.AnalogBridge.isAvailable())
 
+internal fun canTransferCaptureSharpening(
+    isHDREditing: Boolean,
+    isRaw: Boolean,
+    isX3f: Boolean,
+    supportsRawDetail: Boolean,
+    processingVersion: Int,
+    isProRAW: Boolean = false,
+): Boolean = !isHDREditing && isRaw && !isX3f && !isProRAW && supportsRawDetail && processingVersion == 4
+
+internal val EditorState.canTransferCaptureSharpening: Boolean get() = canTransferCaptureSharpening(
+    isHDREditing = edits.isHDREditing,
+    isRaw = photo?.inputKind == PhotoInputKind.RAW,
+    isX3f = photo?.isX3f == true,
+    supportsRawDetail = preview?.supportsRawDetail == true,
+    processingVersion = edits.processing.version,
+    isProRAW = photo?.hdrSource?.isProRAW == true,
+)
+
 internal interface AdjustmentPreflightProbe {
     fun preflightImportSpace(uris: Iterable<Uri>)
     fun validateHdrMetadata(file: File, source: HDRSourceInfo, settings: EditSettings): HDRSourceInfo
@@ -178,7 +196,8 @@ internal class EditorAdjustmentPreparation(
                     val isX3f = photo.isX3f
                     val saved = store.readState(identity, isX3f)
                     val targetDefaults = saved.settings ?: photo.defaultEditSettings()
-                    val neutral = EditSettings(processing = targetDefaults.processing, rawDetail = targetDefaults.rawDetail, inputProfile = targetDefaults.inputProfile, x3fMode = targetDefaults.x3fMode)
+                    val cs = targetDefaults.effectiveCaptureSharpening
+                    val neutral = EditSettings(processing = targetDefaults.processing, rawDetail = cs.enabled, inputProfile = targetDefaults.inputProfile, x3fMode = targetDefaults.x3fMode, captureSharpening = cs)
                     val database by lazy { lensDatabaseProvider() }
                     if (saved.settings?.isHDREditing == true) {
                         val source = photo.hdrSource ?: throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.source")
@@ -233,7 +252,9 @@ internal class EditorAdjustmentPreparation(
                                 throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "target lens calibration unavailable")
                         },
                         cameraWhiteBalanceProvider = wbProvider,
-                        analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable())
+                        analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
+                        supportsCaptureSharpening = photo.inputKind == PhotoInputKind.RAW && !photo.isX3f &&
+                            photo.hdrSource?.isProRAW != true && photo.hdrSource?.supportsRawDetail != false)
                     AdjustmentTransferTarget(identity, displayName,
                         targetDefaults, transferContext,
                         isCurrent = { work.isCurrent(identity.value) }, validateSource = validate,

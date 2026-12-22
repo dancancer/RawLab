@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"Caché borrada."</string>
     <string name="settings_cache_reassurance">"Borrar la caché nunca elimina las fotos originales, los ajustes, los preajustes ni los looks importados."</string>
     <string name="settings_camera_transfer_cache">"Caché de transferencia de cámara"</string>
+    <string name="settings_capture_sharpening_default_enabled">"Activar por defecto"</string>
+    <string name="settings_capture_sharpening_description">"Enfoque RAW inicial aplicado al abrir fotos RAW sin editar. Los ajustes guardados no se modifican."</string>
+    <string name="settings_capture_sharpening_fixed_radius">"Radio fijo"</string>
+    <string name="settings_capture_sharpening_initial_radius">"Radio inicial"</string>
+    <string name="settings_capture_sharpening_mode_auto">"Automático"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"Valor fijo"</string>
+    <string name="settings_capture_sharpening_section">"Enfoque de captura (Nuevos RAW)"</string>
     <string name="settings_clear_cache">"Borrar caché"</string>
     <string name="settings_clear_local_copies">"Borrar copias locales"</string>
     <string name="settings_edited_thumbnail_cache">"Caché de miniaturas editadas"</string>

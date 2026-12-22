@@ -87,20 +87,22 @@ final class ProcessingV4Tests: XCTestCase {
         XCTAssertFalse(settings.rawDetail, "staying on v4 keeps the choice")
     }
 
-    func testResetAllAndNeutralSettingsKeepRawDetail() {
+    func testResetAllAndNeutralSettingsResetCaptureSharpening() {
         var settings = Adjustments()
         settings.rawDetail = false
         settings.exposure = 1
+        XCTAssertTrue(settings.neutralSettings.rawDetail)
+        XCTAssertTrue(settings.neutralGeometrySettings.rawDetail)
+        XCTAssertFalse(settings.isDefault)
         settings.resetAll()
-        XCTAssertFalse(settings.rawDetail)
+        XCTAssertTrue(settings.rawDetail)
+        XCTAssertEqual(settings.captureSharpening, .v4LegacyDefault)
         XCTAssertEqual(settings.processing, .v4)
         XCTAssertEqual(settings.exposure, 0)
-        XCTAssertFalse(settings.neutralSettings.rawDetail)
-        XCTAssertFalse(settings.neutralGeometrySettings.rawDetail)
         XCTAssertTrue(settings.isDefault)
     }
 
-    func testResetAllWithCameraWhiteBalanceKeepsRawDetail() throws {
+    func testResetAllWithCameraWhiteBalanceResetsCaptureSharpeningToContextDefault() throws {
         var settings = Adjustments()
         settings.rawDetail = false
         settings.exposure = 1
@@ -114,7 +116,8 @@ final class ProcessingV4Tests: XCTestCase {
         }
         XCTAssertEqual(reset.settings.exposure, 0)
         XCTAssertEqual(reset.settings.processing, .v4)
-        XCTAssertFalse(reset.settings.rawDetail)
+        XCTAssertEqual(reset.settings.captureSharpening, context.defaultCaptureSharpening)
+        XCTAssertEqual(EditorAdjustmentRules.prepareReset(scope: .all, snapshot: reset, context: context), .unchanged)
     }
 
     func testStoredRawDetailFalseWithV3RepairsToOn() throws {

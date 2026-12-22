@@ -2,6 +2,7 @@
 #include "backends/gpu/common/compute_denoise.h"
 #include "backends/gpu/common/denoise.h"
 #include "backends/gpu/common/filter_buffer_pool.h"
+#include "base/processing_cancellation.h"
 #include "backends/gpu/metal/metal_denoise_shader.h"
 #include "backends/gpu/common/metal_library_loader.h"
 
@@ -18,11 +19,36 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+namespace sony2fuji::metal_detail {
+struct CaptureSharpeningPipelines {
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    id<MTLComputePipelineState> loadLuma = nil;
+    id<MTLComputePipelineState> blurH = nil;
+    id<MTLComputePipelineState> blurV = nil;
+    id<MTLComputePipelineState> maskGrad = nil;
+    id<MTLComputePipelineState> maskApplyGuard = nil;
+    id<MTLComputePipelineState> dualRatioSplit = nil;
+    id<MTLComputePipelineState> mul = nil;
+    id<MTLComputePipelineState> applyGain = nil;
+    id<MTLComputePipelineState> sumMaskRows = nil;
+    id<MTLBuffer> (*unwrapBuffer)(FilterBuffer&) = nullptr;
+};
+
+bool runMetalCaptureSharpeningBands(
+    const CaptureSharpeningPipelines& pipes,
+    FilterDevice& allocator,
+    const CaptureSharpeningGpuRequest& request,
+    CaptureSharpeningGpuResult* result);
+}
+
 namespace {
 
 enum Kernel {
     SwtRows, SwtColumns, EnergyRows, Threshold, IswtColumns, IswtRows,
-    Products, MeanRows, MeanColumns, Coefficients, Reconstruct, KernelCount
+    Products, MeanRows, MeanColumns, Coefficients, Reconstruct,
+    CsLoadLuma, CsBlurH, CsBlurV, CsMaskGrad, CsMaskApplyGuard,
+    CsDualRatioSplit, CsMul, CsApplyGain, CsSumMaskRows, KernelCount
 };
 
 struct PipelineSet {
@@ -48,7 +74,9 @@ PipelineSet buildPipelines(id<MTLDevice> device, id<MTLCommandQueue> queue) {
     const char* names[] = {
         "swtRows", "swtColumns", "waveletEnergyRows", "waveletThreshold",
         "iswtColumns", "iswtRows", "guideProducts", "guideMeanRows", "guideMeanColumns",
-        "guideCoefficients", "guideReconstruct"
+        "guideCoefficients", "guideReconstruct",
+        "csLoadLuma", "csBlurH", "csBlurV", "csMaskGrad", "csMaskApplyGuard",
+        "csDualRatioSplit", "csMul", "csApplyGain", "csSumMaskRows"
     };
     for (int i = 0; i < KernelCount; ++i) {
         set.pipelines[i] = sony2fuji::makeMetalComputePipeline(
@@ -342,6 +370,27 @@ public:
         return ok;
     }
 
+    bool runCaptureSharpening(const sony2fuji::CaptureSharpeningGpuRequest& request,
+                              sony2fuji::CaptureSharpeningGpuResult* result) {
+        if (!ready()) return recordInitFailure();
+        sony2fuji::metal_detail::CaptureSharpeningPipelines csPipes;
+        csPipes.device = pipes_.device;
+        csPipes.queue = queue_;
+        csPipes.loadLuma = pipes_.pipelines[CsLoadLuma];
+        csPipes.blurH = pipes_.pipelines[CsBlurH];
+        csPipes.blurV = pipes_.pipelines[CsBlurV];
+        csPipes.maskGrad = pipes_.pipelines[CsMaskGrad];
+        csPipes.maskApplyGuard = pipes_.pipelines[CsMaskApplyGuard];
+        csPipes.dualRatioSplit = pipes_.pipelines[CsDualRatioSplit];
+        csPipes.mul = pipes_.pipelines[CsMul];
+        csPipes.applyGain = pipes_.pipelines[CsApplyGain];
+        csPipes.sumMaskRows = pipes_.pipelines[CsSumMaskRows];
+        csPipes.unwrapBuffer = &unwrapMtlBuffer;
+        const bool ok = sony2fuji::metal_detail::runMetalCaptureSharpeningBands(csPipes, *this, request, result);
+        trimPool();
+        return ok;
+    }
+
 private:
     bool recordInitFailure() const {
         if (!pipes_.device) {
@@ -398,6 +447,44 @@ bool tryRunMetalGuidedFilter(FilterDevice& device, const float* guide, const flo
         return metalDev->runGuided(guide, input, width, height, radius, epsilon, output);
     }
     return computeGuidedFilter(device, guide, input, width, height, radius, epsilon, output);
+}
+
+bool tryRunMetalCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
+                                  CaptureSharpeningGpuResult* result) {
+    if (auto* metalDev = dynamic_cast<MetalFilterDevice*>(&device)) {
+        return metalDev->runCaptureSharpening(request, result);
+    }
+    return computeCaptureSharpening(device, request, result);
+}
+
+bool metalCaptureSharpening(const CaptureSharpeningGpuRequest& request, CaptureSharpeningGpuResult* result) {
+    @try {
+        @autoreleasepool {
+            try {
+                if (auto* scoped = ScopedFilterContext::current()) {
+                    return ensureScopedDevice(*scoped).runCaptureSharpening(request, result);
+                }
+                auto& st = standaloneState();
+                std::lock_guard<std::mutex> lock(st.mutex);
+                if (!st.device) st.device = std::make_unique<MetalFilterDevice>(nullptr, nullptr);
+                return st.device->runCaptureSharpening(request, result);
+            } catch (const ProcessingCancelled&) {
+                throw;
+            } catch (const std::bad_alloc&) {
+                throw;
+            } catch (const GpuCapabilityLimitError& error) {
+                lastGpuFilterOutcome() = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
+                return false;
+            } catch (const std::exception& error) {
+                lastGpuFilterOutcome() = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError, error.what()};
+                return false;
+            } catch (...) {
+                return false;
+            }
+        }
+    } @catch (NSException*) {
+        return false;
+    }
 }
 
 bool metalWaveletFilter(const float* input, int width, int height,

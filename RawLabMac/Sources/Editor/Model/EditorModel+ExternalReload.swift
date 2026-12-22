@@ -101,7 +101,7 @@ extension EditorModel {
         guard let currentIdentity = try? OriginalFileIdentity(file), currentIdentity == diskRecord.identity else { return }
 
         let targetState = try? diskRecord.state ?? MacPhotoEditState(
-            settings: RenderEngine.defaultSettings(for: file, sourceIsHDR: sourceIsHDR),
+            settings: defaultSettingsForOpenPhoto(file),
             filmID: ""
         )
 
@@ -168,7 +168,7 @@ extension EditorModel {
         guard outcome.status == .applied || outcome.status == .unchanged else { return }
 
         guard let targetState = try? diskRecord.state ?? MacPhotoEditState(
-            settings: RenderEngine.defaultSettings(for: file, sourceIsHDR: sourceIsHDR),
+            settings: defaultSettingsForOpenPhoto(file),
             filmID: ""
         ) else { return }
 

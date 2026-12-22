@@ -37,6 +37,7 @@ extension RawEditorViewModel {
         let orientation: CGImagePropertyOrientation?
         let rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
         let supportsRawDetail: Bool
+        let captureSharpeningReport: CaptureSharpeningReport?
         let lensInfo: LensInfo?
     }
 
@@ -49,13 +50,14 @@ extension RawEditorViewModel {
     }
 
     func buildRawPreviewBase(url: URL, geometry: GeometrySettings = GeometrySettings(),
-                             processing: ProcessingIdentity = .current, rawDetail: Bool = true, x3fMode: X3fMode = .normal,
+                             processing: ProcessingIdentity = .current, rawDetail: Bool = true,
+                             captureSharpening: CaptureSharpeningSettings? = nil, x3fMode: X3fMode = .normal,
                              inputProfile: CameraInputProfileSettings? = nil,
                              lens: LensCorrectionSettings = LensCorrectionSettings(),
                              cancelled: () -> Bool = { false }) throws -> RawPreviewBase {
         var neutral = RawSettings.default
         neutral.processing = processing
-        neutral.rawDetail = rawDetail
+        neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
         neutral.x3fMode = x3fMode
         neutral.inputProfile = inputProfile
         neutral.geometry = geometry
@@ -82,6 +84,7 @@ extension RawEditorViewModel {
             orientation: comparison.orientation,
             rawWhiteBalance: comparison.rawWhiteBalance,
             supportsRawDetail: comparison.supportsRawDetail,
+            captureSharpeningReport: comparison.captureSharpeningReport,
             lensInfo: comparison.lensInfo
         )
     }
@@ -202,10 +205,12 @@ extension RawEditorViewModel {
                         _ = try self.editPersistence?.unverifiedAssetEdit(for: resolvedIdentity)
                     }
                     if cancellation.isCancelled { throw CancellationError() }
-                    let state = record?.state
+                    let state = record?.state; let openCSDefaults = CaptureSharpeningDefaults.load()
                     var restoredSettings = try state?.settings ?? self.processor.defaultSettings(
-                        for: inputURL, isRaw: source.isRaw, x3fModeOverride: x3fModeOverride)
+                        for: inputURL, isRaw: source.isRaw, x3fModeOverride: x3fModeOverride, captureSharpeningDefaults: openCSDefaults)
                     if let x3fModeOverride { restoredSettings.x3fMode = x3fModeOverride }
+                    let openedCSDefault = Self.openedCaptureSharpeningDefault(isRaw: source.isRaw, isX3f: isX3f, hasSavedEdit: state != nil, settings: restoredSettings, defaults: openCSDefaults)
+                    let openBaselineCS = Self.resolvedOpenBaselineCaptureSharpening(isRaw: source.isRaw, isX3f: isX3f, savedState: state, openedDefault: openedCSDefault, settings: restoredSettings)
                     attemptedX3fMode = restoredSettings.x3fMode
                     context["restoredEdits"] = String(state != nil)
                     context["mode"] = restoredSettings.isHDREditing ? "hdr" : "sdr"
@@ -244,13 +249,14 @@ extension RawEditorViewModel {
                         if let hdr=restoredSettings.hdr,restoredSettings.isHDREditing {
                             let edited=try self.processor.processHDR(url:localURL,settings:hdr.previewSettings(),
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
-                                rawDetail:restoredSettings.rawDetail,
+                                rawDetail:restoredSettings.rawDetail, captureSharpening:restoredSettings.captureSharpening,
                                 cancelled:{ cancellation.isCancelled })
+                            let hdrCaptureSharpeningReport = self.processor.getCaptureSharpeningReport()
                             if cancellation.isCancelled { throw CancellationError() }
                             let neutral = hdr.neutralGeometrySettings
                             let original=try self.processor.processHDR(url:localURL,settings:neutral,
                                 previewLongEdge:Int(self.previewMaxDimension), processing:restoredSettings.processing,
-                                rawDetail:restoredSettings.rawDetail,
+                                rawDetail:openBaselineCS.enabled, captureSharpening:openBaselineCS,
                                 cancelled:{ cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let presentation=try HDRPresentation(edited), reference=try HDRPresentation(original)
@@ -268,7 +274,7 @@ extension RawEditorViewModel {
                                 self.histogram=nil; self.baseHistogram=nil
                                 self.basePreviewGeometry=hdr.geometry; self.basePreviewProcessing=restoredSettings.processing
                                 self.rawWhiteBalance=nil
-                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true)
+                                self.rawSourceSupportsDetail = cameraHDR && (hdrInfo?.isCameraRAW == true && hdrInfo?.supportsRawDetail == true); self.captureSharpeningReport = hdrCaptureSharpeningReport; self.settingsState.openedCaptureSharpeningDefault = openedCSDefault; self.openBaselineCaptureSharpening = openBaselineCS
                                 self.lensInfo=nil
                                 self.nativeImageSize=CGSize(width:edited.outputNativeWidth,height:edited.outputNativeHeight)
                                 self.hasImage=true; self.isBusy=false; self.sourceRevision=UUID()
@@ -282,12 +288,12 @@ extension RawEditorViewModel {
                                 onSettingsRestored?(restoredSettings); self.importedPhotoRevision = UUID(); onImported?()
                             }
                         } else if sourceKind == .raw {
-                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: restoredSettings.rawDetail, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
+                            let rawBase = try self.buildRawPreviewBase(url: localURL, geometry: restoredSettings.geometrySettings, processing: restoredSettings.processing, rawDetail: openBaselineCS.enabled, captureSharpening: openBaselineCS, x3fMode: restoredSettings.x3fMode, inputProfile: restoredSettings.inputProfile, lens: restoredSettings.lensSettings, cancelled: { cancellation.isCancelled })
                             if cancellation.isCancelled { throw CancellationError() }
                             let lutURL = self.lutURL(for: restoredSettings)
                             var comparisonNeutral = RawSettings.default
                             comparisonNeutral.processing = restoredSettings.processing
-                            comparisonNeutral.rawDetail = restoredSettings.rawDetail
+                            comparisonNeutral.captureSharpening = openBaselineCS
                             comparisonNeutral.x3fMode = restoredSettings.x3fMode
                             comparisonNeutral.inputProfile = restoredSettings.inputProfile
                             comparisonNeutral.setGeometrySettings(restoredSettings.geometrySettings)
@@ -295,11 +301,9 @@ extension RawEditorViewModel {
                             let previewResult: Sony2FujiProcessor.ProcessResult
                             if restoredSettings == comparisonNeutral && lutURL == nil {
                                 previewResult = Sony2FujiProcessor.ProcessResult(
-                                    buffer: rawBase.buffer,
-                                    orientation: rawBase.orientation,
-                                    rawWhiteBalance: rawBase.rawWhiteBalance,
-                                    lensInfo: rawBase.lensInfo,
-                                    supportsRawDetail: rawBase.supportsRawDetail
+                                    buffer: rawBase.buffer, orientation: rawBase.orientation,
+                                    rawWhiteBalance: rawBase.rawWhiteBalance, lensInfo: rawBase.lensInfo,
+                                    supportsRawDetail: rawBase.supportsRawDetail, captureSharpeningReport: rawBase.captureSharpeningReport
                                 )
                             } else {
                                 previewResult = try self.processor.processRaw(
@@ -342,7 +346,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = previewResult.rawWhiteBalance ?? rawBase.rawWhiteBalance
-                                self.rawSourceSupportsDetail = previewResult.supportsRawDetail
+                                self.rawSourceSupportsDetail = previewResult.supportsRawDetail; self.captureSharpeningReport = previewResult.captureSharpeningReport ?? rawBase.captureSharpeningReport; self.settingsState.openedCaptureSharpeningDefault = openedCSDefault; self.openBaselineCaptureSharpening = openBaselineCS
                                 self.lensInfo = previewResult.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = previewResult.buffer.nativeSize
@@ -412,7 +416,7 @@ extension RawEditorViewModel {
                                 self.basePreviewGeometry = restoredSettings.geometrySettings
                                 self.basePreviewProcessing = restoredSettings.processing
                                 self.rawWhiteBalance = nil
-                                self.rawSourceSupportsDetail = false
+                                self.rawSourceSupportsDetail = false; self.captureSharpeningReport = nil; self.settingsState.openedCaptureSharpeningDefault = .v4LegacyDefault; self.openBaselineCaptureSharpening = .v4LegacyDefault
                                 self.lensInfo = adjustedBuffer.lensInfo
                                 self.previewImage = adjustedImage
                                 self.nativeImageSize = adjustedBuffer.nativeSize

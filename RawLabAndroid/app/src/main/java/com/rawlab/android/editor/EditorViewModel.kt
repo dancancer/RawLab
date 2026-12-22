@@ -86,6 +86,7 @@ class EditorViewModel internal constructor(
 
     private val _sharpenMaskOverlay = MutableStateFlow<Bitmap?>(null)
     val sharpenMaskOverlay: StateFlow<Bitmap?> = _sharpenMaskOverlay.asStateFlow()
+    val captureSharpeningMaskPreview: StateFlow<Boolean> get() = captureSharpeningHolder.maskPreviewActive
     private var sharpenMaskActive = false
     private var sharpenMaskRadius = 1.0f
     private var sharpenMaskMasking = 0f
@@ -189,6 +190,7 @@ class EditorViewModel internal constructor(
         session = session,
         onSnapshotDeleted = { snapshotId -> referenceHolder.onSnapshotDeleted(snapshotId) },
     )
+    private val captureSharpeningHolder = EditorCaptureSharpeningStateHolder(session, scope) { _sharpenMaskOverlay.value = it }
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
@@ -559,11 +561,8 @@ class EditorViewModel internal constructor(
     }
 
     fun clearSharpenMaskPreviewCache() {
-        sharpenMaskEpoch += 1L
-        sharpenMaskActive = false
-        sharpenMaskJob?.cancel()
-        sharpenMaskJob = null
-        _sharpenMaskOverlay.value = null
+        sharpenMaskEpoch += 1L; sharpenMaskActive = false; sharpenMaskJob?.cancel(); sharpenMaskJob = null
+        captureSharpeningHolder.clear(); _sharpenMaskOverlay.value = null
     }
 
     fun clearLocalMaskOverlayCache(releaseProcessor: Boolean = false) {
@@ -717,16 +716,13 @@ class EditorViewModel internal constructor(
     }
 
     fun setSharpenMaskPreview(active: Boolean, radius: Float, masking: Float) {
-        sharpenMaskRadius = radius
-        sharpenMaskMasking = masking
-        if (!active) {
-            clearSharpenMaskPreviewCache()
-            return
-        }
-        if (!sharpenMaskActive) {
-            sharpenMaskActive = true
-        }
-        refreshSharpenMaskPreview()
+        sharpenMaskRadius = radius; sharpenMaskMasking = masking
+        if (!active) { clearSharpenMaskPreviewCache(); return }
+        captureSharpeningHolder.clear(); sharpenMaskActive = true; refreshSharpenMaskPreview()
+    }
+    fun setCaptureSharpeningMaskPreview(active: Boolean) {
+        if (active) { sharpenMaskEpoch += 1L; sharpenMaskActive = false; sharpenMaskJob?.cancel(); sharpenMaskJob = null }
+        captureSharpeningHolder.setMaskPreview(active)
     }
 
     fun updateSharpenMaskSettings(radius: Float, masking: Float) {

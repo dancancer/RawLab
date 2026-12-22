@@ -195,7 +195,8 @@ internal class EditorDraftStateHolder(
             error = if (retainDegraded) current.error else null,
         )
         session.actions.submitRender(
-            Work.Preview(photo, edits, interactive, session.gpuMode(), edge = interactiveEdge(1600, interactive), draft = true),
+            Work.Preview(photo, edits, interactive, session.gpuMode(), edge = interactiveEdge(1600, interactive),
+                draft = true, baselineCaptureSharpening = current.baselineCaptureSharpening),
         )
     }
 
@@ -270,7 +271,8 @@ internal class EditorDraftStateHolder(
                     error = if (retainDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
                     saveState = saved.state, saveError = saved.formatMessage(strings),
                 )
-                val renderRev = session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(), edge = session.previewLongEdge))
+                val renderRev = session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(),
+                    edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening))
                 durablePreview = EditorDurablePreview(photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, edits)
                 completed(true)
             }
@@ -309,7 +311,8 @@ internal class EditorDraftStateHolder(
         session.actions.clearDeferredMigrationPreview()
         session.previewLongEdge = requestedPreviewLongEdge
         mutable.value = current.copy(rendering = true, exact = false, error = if (current.lookDegraded) current.error else null)
-        val renderRev = session.actions.submitRender(Work.Preview(photo, current.edits, false, session.gpuMode(), edge = session.previewLongEdge))
+        val renderRev = session.actions.submitRender(Work.Preview(photo, current.edits, false, session.gpuMode(),
+            edge = session.previewLongEdge, baselineCaptureSharpening = current.baselineCaptureSharpening))
         navigationPreview = EditorDurablePreview(
             photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, current.edits,
         )
@@ -370,8 +373,15 @@ internal class EditorDraftStateHolder(
         val photo = current.photo ?: return null
         val shot = current.preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
             ?.let { AsShotWhiteBalance(it.temperature, it.tint) }
-        val context = EditorResetContext(photo.inputKind, EditSettings().effectiveFor(photo.inputKind), shot, resetRecipeIds,
-            com.rawlab.android.engine.AnalogBridge.isAvailable())
+        val defaults = EditSettings().effectiveFor(photo.inputKind).let { base ->
+            if (photo.inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
+                !photo.isX3f && photo.hdrSource?.isProRAW != true
+            ) base.withCaptureSharpening(current.defaultCaptureSharpening) else base
+        }
+        val context = EditorResetContext(photo.inputKind, defaults, shot, resetRecipeIds,
+            com.rawlab.android.engine.AnalogBridge.isAvailable(),
+            isX3f = photo.isX3f, isProRAW = photo.hdrSource?.isProRAW == true,
+            isCameraRawHDR = photo.isCameraRawHDR && photo.hdrSource?.isProRAW != true)
         return EditorResetSession(
             photo.identity, photo.file.absolutePath, session.sourceRevision, session.editRevision,
             current.edits, current.draft, draftRevision, context,

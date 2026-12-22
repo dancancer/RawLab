@@ -123,7 +123,8 @@ extension EditorModel {
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
                           previewScope: scope, includeClipping: clippingOverlayEnabled,
-                          tileRenderID: detailTileRenderID)
+                          tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening,
+                          sourceIsProRAW: rawHDRSource?.isProRAW ?? false)
     }
 
     func setClippingOverlayEnabled(_ enabled: Bool) {
@@ -181,7 +182,7 @@ extension EditorModel {
                 let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
                 if work.settings.isHDREditing {
                     self.originalCache = nil
-                    let neutralSettings = work.settings.neutralGeometrySettings
+                    let neutralSettings = work.effectiveNeutralGeometrySettings
                     let neutralEdge = work.edge ?? 2000
                     let key = MacNeutralReferenceKey(source: work.source, settings: neutralSettings, edge: neutralEdge)
                     let neutral: RenderedImage?
@@ -200,9 +201,9 @@ extension EditorModel {
                     DispatchQueue.main.async { self.finish(request,neutral:neutral,result:result,failure:nil,probedCameraHDR:hdrProbe) }
                     return
                 }
-                let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.settings.neutralSettings, edge: nil)
+                let originalKey = MacNeutralReferenceKey(source: work.source, settings: work.effectiveNeutralSettings, edge: nil)
                 let needOriginal = self.originalCache?.key != originalKey || self.originalCache?.frame.histogram.count != 3
-                let key = MacNeutralReferenceKey(source: work.source, settings: work.settings, edge: nil)
+                let key = MacNeutralReferenceKey(source: work.source, settings: work.effectiveNeutralGeometrySettings, edge: nil)
                 let result: RenderedImage?
                 let neutral: RenderedImage?
                 let origSize: CGSize?
@@ -228,7 +229,7 @@ extension EditorModel {
                     }
                     self.originalCache = nil
                     self.geometryReferenceCache = nil
-                    if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                    if let original = try activeEngine.render(work.file, settings: work.effectiveNeutralSettings, lut: nil, edge: nil,
                                                               referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
                                                               includeClipping: false) {
                         self.originalCache = (originalKey, original)
@@ -241,7 +242,7 @@ extension EditorModel {
                         }
                         return
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
+                        neutral = try activeEngine.render(work.file, settings: work.effectiveNeutralGeometrySettings,
                                                           lut: nil, edge: nil,
                                                           referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
                                                           includeClipping: false)
@@ -256,7 +257,7 @@ extension EditorModel {
                     if needOriginal {
                         self.originalCache = nil
                         self.geometryReferenceCache = nil
-                        if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
+                        if let original = try activeEngine.render(work.file, settings: work.effectiveNeutralSettings, lut: nil, edge: nil,
                                                                   referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
                                                                   includeClipping: false) {
                             self.originalCache = (originalKey, original)
@@ -269,7 +270,7 @@ extension EditorModel {
                         neutral = cached.frame
                         self.geometryReferenceCache = (key, cached.frame)
                     } else {
-                        neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
+                        neutral = try activeEngine.render(work.file, settings: work.effectiveNeutralGeometrySettings,
                                                           lut: nil, edge: nil,
                                                           referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
                                                           includeClipping: false)
@@ -324,6 +325,7 @@ extension EditorModel {
             )
         }
         rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+        captureSharpeningReport = request.value.source.raster ? nil : result.captureSharpeningReport
         if !request.value.settings.isHDREditing {
             updatingMetadata = true
             settings.resolveWhiteBalance(result.asShotWhiteBalance)
@@ -426,6 +428,7 @@ extension EditorModel {
                     clearSaveStatusLater()
                 }
                 rawSourceSupportsDetail = request.value.source.raster ? false : result.supportsRawDetail
+                captureSharpeningReport = request.value.source.raster ? nil : result.captureSharpeningReport
                 if !request.value.settings.isHDREditing {
                     updatingMetadata = true
                     settings.resolveWhiteBalance(result.asShotWhiteBalance)

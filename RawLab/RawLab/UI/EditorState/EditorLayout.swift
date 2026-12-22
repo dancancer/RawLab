@@ -10,7 +10,9 @@ extension ContentView {
         EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: settings.isHDREditing)
     }
     var mobileEditorTools: [EditorToolSelection] {
-        EditorLayoutPolicy.mobileEditorTools(for: selectedGroup)
+        let tools = EditorLayoutPolicy.mobileEditorTools(for: selectedGroup)
+        guard selectedGroup == .detail else { return tools }
+        return coordinator.showsCaptureSharpeningToolEntry ? tools : tools.filter { $0 != .captureSharpening }
     }
 
     var editorToolHeight: CGFloat {

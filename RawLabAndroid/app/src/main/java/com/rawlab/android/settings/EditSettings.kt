@@ -80,6 +80,7 @@ data class EditSettings(
     val filmEmulsionJson: String? = null,
     val localMasks: LocalMaskStackSettings = LocalMaskStackSettings(),
     val spotHeal: SpotHealSettings = SpotHealSettings(),
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail),
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields
@@ -105,7 +106,22 @@ data class EditSettings(
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
         require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
+        require(captureSharpening.isValid())
     }
+    val effectiveCaptureSharpening: CaptureSharpeningSettings
+        get() = when {
+            captureSharpening.enabled == rawDetail -> captureSharpening
+            !rawDetail && captureSharpening.isLegacyV4Default() -> captureSharpening.copy(enabled = false)
+            else -> captureSharpening
+        }
+
+    fun withCaptureSharpening(next: CaptureSharpeningSettings): EditSettings {
+        val clean = next.canonicalZeros()
+        return copy(rawDetail = clean.enabled, captureSharpening = clean)
+    }
+
+    fun withRawDetail(enabled: Boolean): EditSettings =
+        withCaptureSharpening(effectiveCaptureSharpening.copy(enabled = enabled))
     val isHDREditing get() = hdr?.mode == HDRMode.HDR
     val hasLook get() = !isHDREditing && (film != "neutral" || recipeID != null)
     val requiresLutFile: Boolean
@@ -118,14 +134,22 @@ data class EditSettings(
     }
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
-    else EditSettings(film = film, processing = processing, rawDetail = rawDetail, inputProfile = inputProfile,
-        x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion)
+    else {
+        val keepOff = processing.version == 4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
+        val cs = CaptureSharpeningSettings(enabled = !keepOff)
+        EditSettings(film = film, processing = processing, rawDetail = cs.enabled, inputProfile = inputProfile,
+            x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion, captureSharpening = cs)
+    }
 
-    fun selectProcessing(identity: ProcessingIdentity): EditSettings = copy(
-        processing = identity,
-        rawDetail = if (identity.version == 4) rawDetail else true,
-        inputProfile = if (identity.version == 4) inputProfile else null,
-    )
+    fun selectProcessing(identity: ProcessingIdentity): EditSettings {
+        val cs = if (identity.version == 4) effectiveCaptureSharpening else CaptureSharpeningSettings()
+        return copy(
+            processing = identity,
+            rawDetail = cs.enabled,
+            captureSharpening = cs,
+            inputProfile = if (identity.version == 4) inputProfile else null,
+        )
+    }
 
     fun selectProcessingVersion(version: Int): EditSettings = selectProcessing(ProcessingIdentity(version = version))
 

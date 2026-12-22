@@ -18,9 +18,7 @@ extension EditorModel {
             return .blocked(.geometryDraftRequired)
         }
         guard invalidGeometryDraftInputs.isEmpty else { return .blocked(.invalidDraftInputs) }
-        let context = MacEditorAdjustmentContext(isRaw: !RenderEngine.isRasterInput(file),
-                                              defaultExposureMode: RenderEngine.isRasterInput(file) ? .sensor : Adjustments().exposureMode, neutralFilmID: "",
-                                              analogAvailable: adjustmentAnalogAvailable)
+        let context = adjustmentContext
         let original = editState(settings: settings)
         var snapshot = original
         if let draft = geometryDraft {

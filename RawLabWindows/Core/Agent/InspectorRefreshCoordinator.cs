@@ -77,6 +77,7 @@ internal sealed class InspectorModificationCache
     private readonly Dictionary<EditorAdjustmentTool, bool> toolStates = new();
     private SavedEdit? cachedEdit;
     private bool cachedHdrEditing;
+    private CaptureSharpeningSettings? cachedBaselineCaptureSharpening;
     private bool populated;
     private long fullComputeCount;
     private long dragPartialComputeCount;
@@ -94,15 +95,17 @@ internal sealed class InspectorModificationCache
         EditorAdjustmentTool activeTool,
         out IReadOnlyDictionary<EditorAdjustmentGroup, bool> groups,
         out IReadOnlyDictionary<EditorAdjustmentTool, bool> tools,
-        Func<EditorResetScope, SavedEdit, bool>? evaluate = null)
+        Func<EditorResetScope, SavedEdit, bool>? evaluate = null,
+        CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        evaluate ??= SafeIsModified;
+        evaluate ??= (scope, target) => SafeIsModified(scope, target, baselineCaptureSharpening);
         if (edit == null)
         {
             foreach (var group in AllGroups) groupStates[group] = false;
             foreach (var tool in AllTools) toolStates[tool] = false;
             cachedEdit = null;
             cachedHdrEditing = isHdrEditing;
+            cachedBaselineCaptureSharpening = baselineCaptureSharpening;
             populated = true;
             groups = groupStates;
             tools = toolStates;
@@ -111,9 +114,9 @@ internal sealed class InspectorModificationCache
 
         if (interacting)
         {
-            if (!populated)
+            if (!populated || cachedBaselineCaptureSharpening != baselineCaptureSharpening)
             {
-                PopulateAll(edit, isHdrEditing, evaluate);
+                PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, evaluate);
                 Interlocked.Increment(ref fullComputeCount);
             }
             else
@@ -129,7 +132,8 @@ internal sealed class InspectorModificationCache
             return InspectorRefreshScope.DragFastPath;
         }
 
-        if (populated && cachedEdit != null && cachedHdrEditing == isHdrEditing && SavedEdit.Same(cachedEdit, edit))
+        if (populated && cachedEdit != null && cachedHdrEditing == isHdrEditing &&
+            cachedBaselineCaptureSharpening == baselineCaptureSharpening && SavedEdit.Same(cachedEdit, edit))
         {
             Interlocked.Increment(ref cacheHitCount);
             groups = groupStates;
@@ -137,7 +141,7 @@ internal sealed class InspectorModificationCache
             return InspectorRefreshScope.Full;
         }
 
-        PopulateAll(edit, isHdrEditing, evaluate);
+        PopulateAll(edit, isHdrEditing, baselineCaptureSharpening, evaluate);
         Interlocked.Increment(ref fullComputeCount);
         groups = groupStates;
         tools = toolStates;
@@ -150,9 +154,10 @@ internal sealed class InspectorModificationCache
     {
         populated = false;
         cachedEdit = null;
+        cachedBaselineCaptureSharpening = null;
     }
 
-    private void PopulateAll(SavedEdit edit, bool isHdrEditing, Func<EditorResetScope, SavedEdit, bool> evaluate)
+    private void PopulateAll(SavedEdit edit, bool isHdrEditing, CaptureSharpeningSettings? baselineCaptureSharpening, Func<EditorResetScope, SavedEdit, bool> evaluate)
     {
         foreach (var group in AllGroups)
             groupStates[group] = evaluate(new(EditorResetKind.Group, Group: group), edit);
@@ -160,12 +165,13 @@ internal sealed class InspectorModificationCache
             toolStates[tool] = evaluate(new(EditorResetKind.Tool, Tool: tool), edit);
         cachedEdit = edit.Copy();
         cachedHdrEditing = isHdrEditing;
+        cachedBaselineCaptureSharpening = baselineCaptureSharpening;
         populated = true;
     }
 
-    private static bool SafeIsModified(EditorResetScope scope, SavedEdit edit)
+    private static bool SafeIsModified(EditorResetScope scope, SavedEdit edit, CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        try { return EditorAdjustmentRules.IsModified(scope, edit); }
+        try { return EditorAdjustmentRules.IsModified(scope, edit, baselineCaptureSharpening: baselineCaptureSharpening); }
         catch (ArgumentException) { return false; }
         catch (InvalidDataException) { return false; }
     }

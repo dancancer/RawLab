@@ -311,6 +311,7 @@ internal static class AbiLayoutChecks
             }),
         new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
         new("sony2fuji_agent_skin_source", typeof(Native.AgentSkinSource), "SONY2FUJI_AGENT_SKIN_"),
+        new("sony2fuji_capture_sharpening_auto_source", typeof(CaptureSharpeningAutoSource), "SONY2FUJI_CAPTURE_SHARPENING_AUTO_"),
         new("sony2fuji_file_kind", typeof(Native.FileKind), "SONY2FUJI_FILE_KIND_"),
         new("sony2fuji_file_container", typeof(Native.FileContainer), "SONY2FUJI_FILE_CONTAINER_"),
     };
@@ -804,6 +805,28 @@ internal static class AbiLayoutChecks
                 ["p99_error"] = nameof(Native.ProcessingMigrationResult.P99Error),
                 ["worst_tile_rmse"] = nameof(Native.ProcessingMigrationResult.WorstTileRmse),
                 ["detail_rmse"] = nameof(Native.ProcessingMigrationResult.DetailRmse),
+            }),
+        ["sony2fuji_capture_sharpening_report_v1"] = new(
+            typeof(Native.CaptureSharpeningReportV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.CaptureSharpeningReportV1.Version),
+                ["struct_size"] = nameof(Native.CaptureSharpeningReportV1.StructSize),
+                ["requested"] = nameof(Native.CaptureSharpeningReportV1.Requested),
+                ["eligible"] = nameof(Native.CaptureSharpeningReportV1.Eligible),
+                ["applied"] = nameof(Native.CaptureSharpeningReportV1.Applied),
+                ["auto_source"] = nameof(Native.CaptureSharpeningReportV1.AutoSource),
+                ["noise_tiles"] = nameof(Native.CaptureSharpeningReportV1.NoiseTiles),
+                ["iterations"] = nameof(Native.CaptureSharpeningReportV1.Iterations),
+                ["clipped_pixels"] = nameof(Native.CaptureSharpeningReportV1.ClippedPixels),
+                ["applied_sigma"] = nameof(Native.CaptureSharpeningReportV1.AppliedSigma),
+                ["estimated_auto_sigma"] = nameof(Native.CaptureSharpeningReportV1.EstimatedAutoSigma),
+                ["diffraction_sigma"] = nameof(Native.CaptureSharpeningReportV1.DiffractionSigma),
+                ["image_sigma"] = nameof(Native.CaptureSharpeningReportV1.ImageSigma),
+                ["pixel_pitch_um"] = nameof(Native.CaptureSharpeningReportV1.PixelPitchUm),
+                ["aperture"] = nameof(Native.CaptureSharpeningReportV1.Aperture),
+                ["corner_boost"] = nameof(Native.CaptureSharpeningReportV1.CornerBoost),
+                ["mean_mask"] = nameof(Native.CaptureSharpeningReportV1.MeanMask),
             }),
         ["sony2fuji_hdr_diagnostic_v1"] = new(
             typeof(Native.HDRDiagnostic),

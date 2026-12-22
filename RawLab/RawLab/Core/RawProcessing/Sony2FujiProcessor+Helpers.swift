@@ -51,9 +51,11 @@ extension Sony2FujiProcessor {
         url.path.withCString { sony2fuji_is_normal_x3f($0, settings.x3fMode.core) != 0 }
     }
 
-    func defaultSettings(for url: URL, isRaw: Bool, x3fModeOverride: X3fMode? = nil) throws -> RawSettings {
-        try RawSettings.sourceDefaults(for: url, isRaw: isRaw, sourceIsHDR: HDRSourceInfo.probe(url) != nil,
+    func defaultSettings(for url: URL, isRaw: Bool, x3fModeOverride: X3fMode? = nil, captureSharpeningDefaults: CaptureSharpeningDefaults = .load()) throws -> RawSettings {
+        var settings = try RawSettings.sourceDefaults(for: url, isRaw: isRaw, sourceIsHDR: HDRSourceInfo.probe(url) != nil,
             x3fDefaultMode: { try x3fModeOverride ?? self.x3fDefaultMode(for: $0) })
+        applyDefaultCaptureSharpening(&settings, url: url, isRaw: isRaw, defaults: captureSharpeningDefaults)
+        return settings
     }
 
     func x3fDefaultMode(for url: URL) throws -> X3fMode {
@@ -82,6 +84,7 @@ extension Sony2FujiProcessor {
             return L10n.text("无效的色彩调整参数")
         case .invalidSharpenV2:
             return L10n.text("无效的锐化参数")
+        case .invalidCaptureSharpening: return L10n.text("无效的捕获锐化参数")
         case .invalidFilmOptics:
             return L10n.text("无效的光学效果参数")
         case .invalidOpticalDiffusion:

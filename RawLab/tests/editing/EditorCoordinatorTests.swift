@@ -12,7 +12,7 @@ enum Sony2FujiProcessor {
     }
 }
 
-final class RawEditorViewModel {
+final class RawEditorViewModel: EditorResetSourceCapabilities {
     enum SourceKind: Equatable { case raw, raster }
     enum EditSaveState: Equatable { case idle, failed(String) }
 
@@ -31,6 +31,9 @@ final class RawEditorViewModel {
     var editSaveState: EditSaveState = .idle
     var pendingSettings: RawSettings?
     var adjustmentAnalogAvailable = true
+    var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var sourceIsX3f = false
+    var isCameraRawHDR = false
 
     func cancelQueuedSettingsSave() { pendingSettings = nil }
     func persistEditCandidate(_ candidate: PhotoEditState, source: EditorEditSource) -> Bool { true }
@@ -59,6 +62,11 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isX3fSource = false
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
+    var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    var captureSharpeningReport: CaptureSharpeningReport? = nil
+    var captureSharpeningMaskPreviewActive = false
+    var captureSharpeningMaskSetCalls: [(active: Bool, settings: RawSettings)] = []
+    var clearCaptureSharpeningMaskCount = 0
     var sourceIdentity: PhotoIdentity? = PhotoIdentity(resourceIdentifier: "coord-test-photo", contentIdentifier: "coord-bytes")
     var statusMessage: String?
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? = (5500, 0, true)
@@ -145,7 +153,8 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         let source = EditorEditSource(file: .externallyManaged(URL(fileURLWithPath: "/tmp/coord.arw")), identity: sourceIdentity, revision: sourceRevision)
         let committed = PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true,
+                                              defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3fSource, isCameraRawHDR: isCameraRawHDR)
         let snap = EditorEditSnapshot(source: source, editRevision: revision, committed: committed, draft: draft,
                                       context: context, whiteBalance: nil)
         return PreparedEditorDraft(original: snap, candidate: committed.replacing(settings: projected, preservingFilmID: committed.filmID))
@@ -182,7 +191,8 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
         }
         let snapshot = PhotoEditState(settings: draft.isActive ? draft.projecting(on: settings) : settings, updatedAt: Date(timeIntervalSince1970: 0))
         let context = EditorAdjustmentContext(isRaw: isRawSource, defaultExposureMode: RawSettings.default.exposureMode,
-                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true)
+                                              cameraTemperature: cameraWhiteBalance?.temperature, cameraTint: cameraWhiteBalance?.tint, analogAvailable: true,
+                                              defaultCaptureSharpening: defaultCaptureSharpening, isX3f: isX3fSource, isCameraRawHDR: isCameraRawHDR)
         switch EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: context) {
         case .unchanged: return .unchanged
         case .blocked(let reason): return .blocked(.adjustment(reason))
@@ -208,6 +218,16 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     func closeQuickPresets() {
         quickPresetsVisible = false
         closeQuickPresetsCount += 1
+    }
+
+    func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings) {
+        captureSharpeningMaskPreviewActive = active
+        captureSharpeningMaskSetCalls.append((active, settings))
+    }
+
+    func clearCaptureSharpeningMaskPreviewCache() {
+        captureSharpeningMaskPreviewActive = false
+        clearCaptureSharpeningMaskCount += 1
     }
 
     func applyPresetToCurrentPhoto(_ preset: AdjustmentPreset, settings: RawSettings) {
@@ -284,6 +304,7 @@ struct EditorCoordinatorTests {
         testLocalMasksAndSpotHealWorkspaces()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
+        testCaptureSharpeningV2ControlsAndLifecycle()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1334,5 +1355,125 @@ struct EditorCoordinatorTests {
         backend.isRasterSource = true
         check(!coordinator.showsCameraInputProfileControls, "Raster photo hides camera input profile controls")
         print("PASS: iOS EditorCoordinator camera input profile controls, visibility, locking, and lifecycle")
+    }
+
+    static func testCaptureSharpeningV2ControlsAndLifecycle() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-cs-v2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = true
+        let autoDefault = CaptureSharpeningDefaults(enabled: true, radiusMode: .auto, fixedRadiusPx: 0.80).initialSettings
+        backend.defaultCaptureSharpening = autoDefault
+        var fresh = RawSettings.default
+        fresh.captureSharpening = autoDefault
+        coordinator.settings = fresh
+        check(!coordinator.resetModified(.tool(.captureSharpening)),
+              "Brand-new unedited RAW matching global Capture Sharpening default is not marked modified")
+        check(coordinator.showsCaptureSharpeningToolEntry && coordinator.showsCaptureSharpeningControls && coordinator.canEditCaptureSharpening,
+              "v4 Bayer/X-Trans RAW exposes editable Capture Sharpening v2")
+
+        coordinator.showingProcessingContext = true
+        coordinator.jumpToCaptureSharpeningTool()
+        check(!coordinator.showingProcessingContext &&
+              coordinator.selectedGroup == .detail &&
+              coordinator.currentEditorTool == .captureSharpening &&
+              coordinator.isEditorDraftActive,
+              "jumpToCaptureSharpeningTool dismisses processing sheet and opens Detail -> Capture Sharpening draft")
+        check(coordinator.canEditCaptureSharpening,
+              "Capture Sharpening controls remain editable inside the Capture Sharpening tool draft")
+
+        backend.setCaptureSharpeningMaskPreview(true, settings: coordinator.workingSettings)
+        coordinator.updateCaptureSharpening { cs in
+            cs.radiusMode = .manual
+            cs.radius = 1.15
+            cs.thresholdMode = .manual
+            cs.threshold = 35
+            cs.iterations = 5
+            cs.antiRinging = false
+            cs.cornerBoost = 0.20
+        }
+        check(coordinator.workingSettings.captureSharpening.radius == 1.15 &&
+              coordinator.workingSettings.captureSharpening.threshold == 35 &&
+              coordinator.workingSettings.captureSharpening.iterations == 5 &&
+              !coordinator.workingSettings.captureSharpening.antiRinging &&
+              abs(coordinator.workingSettings.captureSharpening.cornerBoost - 0.20) < 1e-6,
+              "updateCaptureSharpening mutates draft CaptureSharpeningSettings cleanly")
+        check(backend.captureSharpeningMaskSetCalls.last?.active == true &&
+              backend.captureSharpeningMaskSetCalls.last?.settings.captureSharpening.radius == 1.15,
+              "Updating Capture Sharpening refreshes active mask preview")
+
+        coordinator.updateCanvasZoom(scale: 0.35, fitScale: 0.35)
+        check(coordinator.isBelowActualSizeForCaptureSharpening,
+              "Fit zoom below 100% activates 1:1 zoom suggestion banner")
+        coordinator.zoomToActualSizeForCaptureSharpening()
+        check(abs(coordinator.photoViewport.relativeScale - (1.0 / 0.35)) < 1e-4,
+              "zoomToActualSizeForCaptureSharpening sets viewport relativeScale to 1:1 actual pixels")
+        coordinator.updateCanvasZoom(scale: 1.0, fitScale: 0.35)
+        check(!coordinator.isBelowActualSizeForCaptureSharpening,
+              "1:1 zoom hides zoom suggestion banner")
+
+        let clearsBeforeExit = backend.clearCaptureSharpeningMaskCount
+        coordinator.cancelEditorDraft()
+        check(!backend.captureSharpeningMaskPreviewActive &&
+              backend.clearCaptureSharpeningMaskCount > clearsBeforeExit,
+              "Leaving Capture Sharpening tool auto-clears mask preview")
+
+        coordinator.selectProcessingVersion(.v3)
+        check(coordinator.showsCaptureSharpeningToolEntry && !coordinator.showsCaptureSharpeningControls && !coordinator.canEditCaptureSharpening,
+              "v3 Bayer RAW keeps tool entry visible for v4 upgrade banner while hiding v4 controls")
+        coordinator.selectEditorTool(.captureSharpening)
+        coordinator.switchProcessingToV4ForCaptureSharpening()
+        check(coordinator.settings.processing == .v4 &&
+              coordinator.currentEditorTool == .captureSharpening &&
+              coordinator.showsCaptureSharpeningControls &&
+              coordinator.canEditCaptureSharpening,
+              "switchProcessingToV4ForCaptureSharpening upgrades to v4 and keeps Capture Sharpening active")
+        coordinator.cancelEditorDraft()
+
+        coordinator.settings.aiDenoiseEnabled = true
+        check(coordinator.showsCaptureSharpeningControls && !coordinator.canEditCaptureSharpening,
+              "Active AI denoise disables Capture Sharpening controls")
+        coordinator.settings.aiDenoiseEnabled = false
+
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        backend.isCameraRawHDR = true
+        coordinator.selectEditorTool(.captureSharpening)
+        coordinator.normalizeHDRNavigation(isHDREditing: true)
+        check(coordinator.currentEditorTool == .captureSharpening && coordinator.canEditCaptureSharpening,
+              "Camera RAW HDR v4 preserves and allows Capture Sharpening navigation")
+        coordinator.cancelEditorDraft()
+
+        backend.isCameraRawHDR = false
+        check(!coordinator.showsCaptureSharpeningToolEntry && !coordinator.showsCaptureSharpeningControls &&
+              !coordinator.resetModified(.tool(.captureSharpening)),
+              "Non-Camera-RAW HDR hides Capture Sharpening and excludes it from HDR modification/reset")
+        coordinator.settings.hdr = nil
+
+        backend.isX3fSource = true
+        check(!coordinator.showsCaptureSharpeningToolEntry && !coordinator.resetModified(.tool(.captureSharpening)),
+              "X3F hides Capture Sharpening and excludes it from modification/reset")
+        backend.isX3fSource = false
+
+        backend.rawSourceSupportsDetail = false
+        check(!coordinator.showsCaptureSharpeningToolEntry, "Unsupported CFA hides Capture Sharpening")
+        backend.rawSourceSupportsDetail = true
+
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        check(!coordinator.showsCaptureSharpeningToolEntry, "Raster source hides Capture Sharpening")
+
+        backend.isRawSource = true
+        backend.isRasterSource = false
+        backend.setCaptureSharpeningMaskPreview(true, settings: coordinator.settings)
+        coordinator.resetForNewSource()
+        check(!backend.captureSharpeningMaskPreviewActive && coordinator.canvasState.canvasZoomScale == 0,
+              "Photo switch clears Capture Sharpening mask preview and cached canvas zoom")
+        print("PASS: iOS EditorCoordinator Capture Sharpening v2 controls, zoom, jump, HDR, and lifecycle")
     }
 }

@@ -196,6 +196,7 @@ if(NOT IOS AND NOT ANDROID)
             src/backends/gpu/gles/gles_photo_resident.cpp
             src/backends/gpu/gles/gles_photo_dispatch.cpp
             src/backends/gpu/gles/gles_denoise.cpp src/backends/gpu/common/compute_denoise.cpp
+            src/backends/gpu/common/capture_sharpening_gpu.cpp
             src/backends/gpu/common/denoise.cpp src/backends/gpu/common/eaw_gpu.cpp src/backends/gpu/common/eaw_gpu_dispatch.cpp src/backends/gpu/gles/gles_lut.cpp src/backends/gpu/common/lut_gpu.cpp
             src/pipeline/sdr/chroma_denoise.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
             src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp

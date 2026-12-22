@@ -158,7 +158,8 @@ internal class EditorLookStateHolder(
             mutable.value = mutable.value.copy(saveState = saved.state, saveError = saved.message)
             session.incrementEditRevision()
             session.actions.clearDurablePreview()
-            session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(), edge = session.previewLongEdge))
+            session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(),
+                edge = session.previewLongEdge, baselineCaptureSharpening = mutable.value.baselineCaptureSharpening))
         }
     }
 

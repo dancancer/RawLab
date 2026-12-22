@@ -8,10 +8,13 @@
 #include "platform/sdr_memory_admission.h"
 
 #include "codecs/raster/image_header_probe.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
 #include "base/parsed_resource_cache.h"
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
 #include "codecs/raw/x3f_processor.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 #include "sony2fuji/camera_input_profile.h"
 
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -56,6 +59,9 @@ std::string sha256HexFromArray(const std::array<uint8_t, 32>& digest) {
     return hash::detail::formatDigest(digest.data(), digest.size());
 }
 
+} // namespace
+
+namespace detail {
 RenderStatus resolvePipelineInputProfile(
     const CanonicalInputProfile& spec,
     const std::string& rawPath,
@@ -178,6 +184,9 @@ RenderStatus resolvePipelineInputProfile(
     outError = "Unsupported camera input profile source";
     return RenderStatus::InvalidArgument;
 }
+} // namespace detail
+
+namespace {
 
 std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
     if (!spec.active()) return {};
@@ -193,6 +202,44 @@ std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
     return key;
 }
 
+bool shouldKeepFullResForCaptureSharpening(
+    bool captureSharpeningActive,
+    const CaptureSharpeningConfig& config,
+    const PipelineRawCache& rawCache,
+    const std::string& fileKey
+) noexcept {
+    if (captureSharpeningActive && !config.isLegacyV4Default()) {
+        return true;
+    }
+    return rawCache.rawProcessor &&
+           rawCache.processorKey == fileKey &&
+           rawCache.rawProcessor->hasWarmCaptureSharpeningCache();
+}
+
+ErrorCode runRawProcessWithScopes(
+    RAWProcessor& processor,
+    RAWProcessOptions& options,
+    GpuMode gpuMode,
+    PipelineRuntimeState* runtime,
+    PipelineRawCache& rawCache,
+    ImageData& decoded
+) {
+    if (gpuMode != GpuMode::Off) {
+        options.captureSharpeningGpuFn = &gpuCaptureSharpening;
+        options.captureSharpeningForceGpu = (gpuMode == GpuMode::Force);
+    }
+    std::unique_ptr<ScopedFilterContext> localFilterScope;
+    if (gpuMode != GpuMode::Off && !ScopedFilterContext::current() && runtime) {
+        if (!runtime->filterContext) {
+            runtime->filterContext = std::make_unique<FilterExecutionContext>();
+        }
+        localFilterScope = std::make_unique<ScopedFilterContext>(runtime->filterContext.get());
+    }
+    PreviewExposureCacheScope previewCacheScope(&rawCache.previewExposureCache);
+    DemosaicCounterScope demosaicCounterScope(&rawCache.demosaicCount);
+    return processor.process(options, decoded);
+}
+
 }
 
 uint64_t Pipeline::rawDecodeCount() const noexcept {
@@ -201,6 +248,10 @@ uint64_t Pipeline::rawDecodeCount() const noexcept {
 
 uint64_t Pipeline::demosaicCount() const noexcept {
     return rawCache_->demosaicCount;
+}
+
+bool Pipeline::hasWarmCaptureSharpeningCache() const noexcept {
+    return rawCache_ && rawCache_->rawProcessor && rawCache_->rawProcessor->hasWarmCaptureSharpeningCache();
 }
 
 uint64_t Pipeline::previewAnchorEstimateCount() const noexcept {
@@ -232,6 +283,32 @@ RenderStatus Pipeline::getRawSourceInfo(RawCfaKind& cfaKind, uint32_t& capabilit
     if (rawCache_->rawCaptureSharpeningSupported) capabilities |= (1u << 1);
     if (rawCache_->rawDualDemosaicSupported) capabilities |= (1u << 2);
     return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::getCaptureSharpeningReport(RAWCaptureSharpeningReport& outReport) const {
+    outReport = {};
+    if (rawCache_->hasHdrCaptureSharpeningReport) {
+        outReport = rawCache_->hdrCaptureSharpeningReport;
+        return RenderStatus::Ok;
+    }
+    if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
+    if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
+    if (rawCache_->rawKey.empty() || !rawCache_->hasCaptureSharpeningReport) return RenderStatus::InvalidArgument;
+    outReport = rawCache_->lastCaptureSharpeningReport;
+    return RenderStatus::Ok;
+}
+
+void Pipeline::setHdrCaptureSharpeningReport(const RAWCaptureSharpeningReport* report) noexcept {
+    if (!rawCache_) return;
+    if (report) {
+        rawCache_->hdrCaptureSharpeningReport = *report;
+        rawCache_->hasHdrCaptureSharpeningReport = true;
+    } else {
+        rawCache_->hdrCaptureSharpeningReport = {};
+        rawCache_->hasHdrCaptureSharpeningReport = false;
+        rawCache_->lastCaptureSharpeningReport = {};
+        rawCache_->hasCaptureSharpeningReport = false;
+    }
 }
 
 RenderStatus Pipeline::getRawExposure(float& baselineEv, float& metadataEv) const {
@@ -283,6 +360,7 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     options.lensCorrection = state_->lensCorrection;
     options.x3fMode = state_->x3fMode;
     options.captureSharpening = captureSharpeningActive();
+    options.captureSharpeningConfig = state_->captureSharpening;
     if (state_->inputProfile.active()) {
         options.inputProfileOptions.hueSatMap = state_->inputProfile.hueSatMap;
         options.inputProfileOptions.lookTable = state_->inputProfile.lookTable;
@@ -327,7 +405,8 @@ bool Pipeline::buildRawCacheWbKeys(
     outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey;
     const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
-        ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey + (captureSharpening ? ":detail-v1" : "");
+        ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
+        captureSharpeningCacheSuffix(captureSharpening, state_->captureSharpening);
     return true;
 }
 
@@ -373,7 +452,7 @@ RenderStatus Pipeline::loadRawImage(
             return RenderStatus::Unsupported;
         }
         std::string profileErr;
-        const RenderStatus profStatus = resolvePipelineInputProfile(
+        const RenderStatus profStatus = detail::resolvePipelineInputProfile(
             state_->inputProfile, params.inputPath, resolvedInputProfile, profileErr);
         if (profStatus != RenderStatus::Ok) {
             fieldCaches_->x3fError = std::move(profileErr);
@@ -397,7 +476,10 @@ RenderStatus Pipeline::loadRawImage(
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
     const std::string exactKey = key + ":exact";
-    const bool halfSize = interactive && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
+    const bool keepFullResCs = shouldKeepFullResForCaptureSharpening(
+        captureSharpeningActive(), state_->captureSharpening, *rawCache_, fileKey);
+    const bool halfSize = interactive && !keepFullResCs &&
+        (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
@@ -494,9 +576,7 @@ RenderStatus Pipeline::loadRawImage(
         ImageData decoded;
         ErrorCode result;
         try {
-            PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
-            DemosaicCounterScope demosaicCounterScope(&rawCache_->demosaicCount);
-            result = processor.process(options, decoded);
+            result = runRawProcessWithScopes(processor, options, gpuConfig_.mode, runtime_.get(), *rawCache_, decoded);
         } catch (...) {
             rawCache_->rawProcessor.reset();
             rawCache_->processorKey.clear();
@@ -551,6 +631,9 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->rawCfaKind = processor.getCfaKind();
         rawCache_->rawCaptureSharpeningSupported = processor.supportsCaptureSharpeningSource();
         rawCache_->rawDualDemosaicSupported = processor.supportsDualDemosaicSource();
+        rawCache_->lastCaptureSharpeningReport = processor.getCaptureSharpeningReport();
+        rawCache_->hasCaptureSharpeningReport = true;
+        rawCache_->hasHdrCaptureSharpeningReport = false;
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
         rawCache_->rawFocal35mm = processor.getFocalLength35mm();

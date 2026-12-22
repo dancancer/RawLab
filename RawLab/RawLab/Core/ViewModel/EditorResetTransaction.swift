@@ -45,10 +45,13 @@ struct EditorEditSnapshot: Equatable {
         lhs.source == rhs.source && lhs.editRevision == rhs.editRevision &&
         lhs.committed == rhs.committed && lhs.draft == rhs.draft && lhs.whiteBalance == rhs.whiteBalance &&
         lhs.context.isRaw == rhs.context.isRaw &&
+        lhs.context.isX3f == rhs.context.isX3f &&
+        lhs.context.isCameraRawHDR == rhs.context.isCameraRawHDR &&
         lhs.context.defaultExposureMode == rhs.context.defaultExposureMode &&
         lhs.context.cameraTemperature == rhs.context.cameraTemperature &&
         lhs.context.cameraTint == rhs.context.cameraTint &&
-        lhs.context.analogAvailable == rhs.context.analogAvailable
+        lhs.context.analogAvailable == rhs.context.analogAvailable &&
+        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening
     }
 }
 
@@ -125,6 +128,11 @@ struct PersistedEditorSettings {
     let settings: RawSettings
 }
 
+protocol EditorResetSourceCapabilities {
+    var sourceIsX3f: Bool { get }
+    var isCameraRawHDR: Bool { get }
+}
+
 extension RawEditorViewModel {
     var editorEditSource: EditorEditSource? {
         guard let sourceFile, let sourceIdentity, sourceKind != nil, activeImportRevision == nil else { return nil }
@@ -145,11 +153,15 @@ extension RawEditorViewModel {
 
     func editSnapshot(settings: RawSettings, revision: UUID, draft: EditorDraftSnapshot) -> EditorEditSnapshot? {
         guard !isBusy, hasImage, let source = editorEditSource else { return nil }
+        let caps = (self as Any) as? any EditorResetSourceCapabilities
         let context = EditorAdjustmentContext(isRaw: sourceKind == .raw,
                                              defaultExposureMode: RawSettings.default.exposureMode,
                                              cameraTemperature: rawWhiteBalance?.isCalibrated == true ? rawWhiteBalance?.temperature : nil,
                                              cameraTint: rawWhiteBalance?.isCalibrated == true ? rawWhiteBalance?.tint : nil,
-                                             analogAvailable: adjustmentAnalogAvailable)
+                                             analogAvailable: adjustmentAnalogAvailable,
+                                             defaultCaptureSharpening: defaultCaptureSharpening,
+                                             isX3f: caps?.sourceIsX3f ?? false,
+                                             isCameraRawHDR: caps?.isCameraRawHDR ?? false)
         return EditorEditSnapshot(source: source, editRevision: revision,
                                   committed: currentEditState(settings: settings), draft: draft,
                                   context: context, whiteBalance: rawWhiteBalance)

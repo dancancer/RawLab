@@ -73,9 +73,11 @@ extension EditorModel {
         return MacAdjustmentTransferContext(identifier: url.resolvingSymlinksInPath().standardizedFileURL.path, isRaw: !RenderEngine.isRasterInput(url),
             sourceIsHDR: sourceIsHDR ?? (file == url ? self.sourceIsHDR : ((try? probeHDRSource(url, {})) != nil)),
             sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
+            sourceIsX3f: RenderEngine.isX3fInput(url),
             availableLookIDs: availableAdjustmentLooks,
             defaultExposureMode: RenderEngine.isRasterInput(url) ? .sensor : .preview,
-            hasUncommittedDraft: file == url && (geometryDraft != nil || dirty), analogAvailable: adjustmentAnalogAvailable)
+            hasUncommittedDraft: file == url && (geometryDraft != nil || dirty), analogAvailable: adjustmentAnalogAvailable,
+            defaultCaptureSharpening: file == url ? openBaselineCaptureSharpening : configuredCaptureSharpeningDefault)
     }
 
     var canExportAdjustmentTransfer: Bool {
@@ -202,6 +204,9 @@ extension EditorModel {
         let looks = availableAdjustmentLooks, photos = batchSelectionPhotos
         let store = editStore, probeHDRSource = probeHDRSource, tracker = aiModelAccessTracker
         let gpuMode = desiredEngineGPUMode, analogAvailable = adjustmentAnalogAvailable
+        let defaultCaptureSharpening = configuredCaptureSharpeningDefault
+        let activeBaselineCaptureSharpening = openBaselineCaptureSharpening
+        let defaultsStore = captureSharpeningDefaultsStore
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
             for url in urls {
@@ -212,12 +217,16 @@ extension EditorModel {
                 let collectionPhoto = collection ? photos.values.first { $0.url.path == path } : nil
                 let sourceIsHDR = Result { path == activePath ? activeHDR : try probeHDRSource(url, {}) != nil }
                 let raster = RenderEngine.isRasterInput(url)
+                let x3f = RenderEngine.isX3fInput(url)
                 let raw = activeFile == url ? activeRaw : try? probeRAW(url)
+                let targetBaselineCS = path == activePath ? activeBaselineCaptureSharpening : defaultCaptureSharpening
                 var context = MacAdjustmentTransferContext(identifier: path, isRaw: !raster,
                     sourceIsHDR: (try? sourceIsHDR.get()) ?? false,
                     sourceSupportsCameraHDR: raw != nil, sourceIsBayerHDR: raw?.isCameraRAW == true,
+                    sourceIsX3f: x3f,
                     availableLookIDs: looks, defaultExposureMode: raster ? .sensor : .preview,
-                    hasUncommittedDraft: activeFile == url && activeDraft, analogAvailable: analogAvailable)
+                    hasUncommittedDraft: activeFile == url && activeDraft, analogAvailable: analogAvailable,
+                    defaultCaptureSharpening: targetBaselineCS)
                 if context.sourceIsBayerHDR {
                     context.validateHDRCameraRequest = { candidate in
                         guard try HDRSourceInfo.probeRAW(url)?.isCameraRAW == true else {
@@ -230,7 +239,7 @@ extension EditorModel {
                 }
                 context.validateLensRequest = { lens in
                     guard lens.distortion || lens.tca || lens.vignetting else { return }
-                    var request = try store?.state(for: url)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get())
+                    var request = try store?.state(for: url)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
                     request.lensCorrection = lens
                     let frame = try tracker.withReader {
                         try RenderEngine(gpuMode: gpuMode).render(url, settings: request, lut: nil, edge: 256)
@@ -269,7 +278,11 @@ extension EditorModel {
                         hydrated.settings.resolveRawNoiseReductionSupport(frame.supportsRawNoiseReduction)
                         return hydrated
                     }, resolveDefaultState: {
-                        try MacPhotoEditState(settings: RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get()), filmID: "")
+                        var defaultSettings = try RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
+                        if path == activePath && !raster && !x3f && defaultSettings.processing == .v4 {
+                            defaultSettings.captureSharpening = activeBaselineCaptureSharpening
+                        }
+                        return MacPhotoEditState(settings: defaultSettings, filmID: "")
                     }))
             }
             return targets

@@ -1235,6 +1235,65 @@ class EditRecipeSchema(unittest.TestCase):
         analog_in_22["edits"]["optical_diffusion"] = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0}
         self.assertEqual(self.normalize(analog_in_22)["schema_version"], 21)
 
+    def test_v27_capture_sharpening_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 27
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        doc["edits"]["capture_sharpening"] = {
+            "enabled": True,
+            "radius_mode": "manual",
+            "radius": 1.1,
+            "threshold_mode": "manual",
+            "threshold": 35.0,
+            "iterations": 5,
+            "anti_ringing": False,
+            "corner_boost": 0.25,
+        }
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 27)
+        self.assertNotIn("raw_detail", normalized)
+        self.assertEqual(normalized["edits"]["capture_sharpening"]["radius_mode"], "manual")
+        self.assertEqual(normalized["edits"]["capture_sharpening"]["iterations"], 5)
+        self.assertEqual(self.normalize(normalized), normalized)
+
+        validator = None
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v27.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        simple_off = copy.deepcopy(doc)
+        simple_off["edits"]["capture_sharpening"] = {"enabled": False}
+        norm_off = self.normalize(simple_off)
+        self.assertEqual(norm_off["schema_version"], 23)
+        self.assertEqual(norm_off["raw_detail"], "off")
+        self.assertNotIn("capture_sharpening", norm_off["edits"])
+
+        conflict = copy.deepcopy(doc)
+        conflict["raw_detail"] = "off"
+        self.reject(conflict, "capture_sharpening")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(conflict))
+
+        v3_bad = copy.deepcopy(doc)
+        v3_bad["processing"]["version"] = 3
+        self.reject(v3_bad, "capture_sharpening")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(v3_bad))
+
+        raster_bad = copy.deepcopy(doc)
+        raster_bad["input"]["type"] = "raster"
+        raster_bad["edits"]["exposure"]["mode"] = "sensor"
+        self.reject(raster_bad, "capture_sharpening")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(raster_bad))
+
+        old_schema = copy.deepcopy(doc)
+        old_schema["schema_version"] = 26
+        self.reject(old_schema, "capture_sharpening")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

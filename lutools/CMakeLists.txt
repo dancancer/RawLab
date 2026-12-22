@@ -103,6 +103,8 @@ set(CORE_SOURCES
     src/backends/cpu_hwy/photo_color_hwy.cpp
     src/codecs/raw/raw_processor.cpp
     src/codecs/raw/raw_processor_decode.cpp
+    src/codecs/raw/raw_processor_capture_cache.cpp
+    src/codecs/raw/raw_processor_capture_mask.cpp
     src/codecs/raw/raw_processor_roi.cpp
     src/codecs/raw/raw_processor_metadata.cpp
     src/codecs/raw/file_path.cpp
@@ -119,6 +121,7 @@ set(CORE_SOURCES
     src/base/luma_noise_model.cpp
     src/domain/effects/noise_model.cpp
     src/codecs/raw/capture_sharpening.cpp
+    src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
@@ -160,6 +163,7 @@ set(CORE_SOURCES
     src/base/pinned_source_file.cpp
     src/base/atomic_output_transaction.cpp
     src/domain/recipe/render_params.cpp
+    src/domain/recipe/capture_sharpening_recipe.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
@@ -175,6 +179,7 @@ set(CORE_SOURCES
     src/domain/store/edit_store_sqlite_edits.cpp
     src/domain/store/edit_store_gui_bridge.cpp
     src/domain/store/gui_store.cpp
+    src/domain/store/gui_store_capture_sharpening.cpp
     src/domain/store/gui_store_validation.cpp
     src/domain/store/gui_store_macos.cpp
     src/domain/store/gui_store_windows.cpp
@@ -197,6 +202,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
     src/pipeline/sdr/pipeline_raw.cpp
+    src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
@@ -244,6 +250,7 @@ set(CORE_SOURCES
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp
     src/backends/gpu/common/compute_denoise.cpp
+    src/backends/gpu/common/capture_sharpening_gpu.cpp
     src/backends/gpu/common/eaw_gpu.cpp
     src/backends/gpu/common/eaw_gpu_dispatch.cpp
     src/backends/gpu/common/hdr_gpu.cpp
@@ -352,6 +359,7 @@ if(SONY2FUJI_ENABLE_GPU)
             src/backends/gpu/metal/metal_photo_surface.mm
             src/backends/gpu/metal/metal_stats.mm
             src/backends/gpu/metal/metal_denoise.mm
+            src/backends/gpu/metal/metal_capture_sharpening.mm
             src/backends/gpu/metal/metal_eaw.mm
             src/backends/gpu/metal/metal_sharpen.mm
             src/backends/gpu/metal/metal_hdr.mm

@@ -155,6 +155,92 @@ extension EditorCoordinator {
         settings = next
     }
 
+    var showsCaptureSharpeningToolEntry: Bool {
+        backend?.isRawSource == true &&
+            backend?.isX3fSource != true &&
+            backend?.rawSourceSupportsDetail == true &&
+            (!settings.isHDREditing || backend?.isCameraRawHDR == true)
+    }
+
+    var showsCaptureSharpeningControls: Bool {
+        EditorAdjustmentRules.showsCaptureSharpeningControls(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: workingSettings,
+            sourceSupportsCaptureSharpening: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
+        )
+    }
+
+    var canEditCaptureSharpening: Bool {
+        EditorAdjustmentRules.canEditCaptureSharpening(
+            isRawSource: backend?.isRawSource == true,
+            isX3fSource: backend?.isX3fSource == true,
+            settings: workingSettings,
+            locked: editorBusy || (isEditorDraftActive && currentEditorTool != .captureSharpening),
+            sourceSupportsCaptureSharpening: backend?.rawSourceSupportsDetail == true,
+            isCameraRawHDR: backend?.isCameraRawHDR == true
+        )
+    }
+
+    var isBelowActualSizeForCaptureSharpening: Bool {
+        canvasState.canvasFitScale > 0 &&
+            canvasState.canvasFitScale < 0.995 &&
+            canvasState.canvasZoomScale < 0.995
+    }
+
+    func updateCanvasZoom(scale: CGFloat, fitScale: CGFloat) {
+        guard scale.isFinite, scale > 0, fitScale.isFinite, fitScale > 0 else { return }
+        if abs(canvasState.canvasZoomScale - scale) >= 0.001 {
+            canvasState.canvasZoomScale = scale
+        }
+        if abs(canvasState.canvasFitScale - fitScale) >= 0.001 {
+            canvasState.canvasFitScale = fitScale
+        }
+    }
+
+    func updateCaptureSharpening(_ mutate: (inout CaptureSharpeningSettings) -> Void) {
+        guard canEditCaptureSharpening else { return }
+        var next = workingSettings
+        mutate(&next.captureSharpening)
+        guard next.captureSharpening.isValid, next.captureSharpening != workingSettings.captureSharpening else { return }
+        workingSettings = next
+        if backend?.captureSharpeningMaskPreviewActive == true {
+            backend?.setCaptureSharpeningMaskPreview(true, settings: workingSettings)
+        }
+    }
+
+    func zoomToActualSizeForCaptureSharpening() {
+        guard canvasState.canvasFitScale > 0 else { return }
+        let targetRelativeScale = max(1.0, 1.0 / canvasState.canvasFitScale)
+        photoViewport = PhotoViewport(relativeScale: targetRelativeScale, focus: photoViewport.focus)
+    }
+
+    func jumpToCaptureSharpeningTool() {
+        showingProcessingContext = false
+        guard showsCaptureSharpeningToolEntry else { return }
+        localGroupSelected = false
+        selectedGroup = .detail
+        selectEditorTool(.captureSharpening)
+    }
+
+    func switchProcessingToV4ForCaptureSharpening() {
+        guard showsProcessingVersionPicker, !editorBusy, settings.processing != .v4 else { return }
+        let reopenCaptureSharpening = isEditorDraftActive && currentEditorTool == .captureSharpening
+        if reopenCaptureSharpening {
+            guard !isEditorDraftChanged else { return }
+            discardEditorDraft()
+        } else if isEditorDraftActive {
+            return
+        }
+        var next = settings
+        next.processing = .v4
+        settings = next
+        if reopenCaptureSharpening {
+            activateEditorTool(.captureSharpening)
+        }
+    }
+
     func selectEmbeddedMatrixInputProfile() {
         guard canEditCameraInputProfile, settings.inputProfile != nil else { return }
         var next = settings

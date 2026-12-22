@@ -14,7 +14,8 @@ public sealed record MasterRecipePreviewKey(
     GeometrySettings Geometry,
     LensSettings Lens,
     bool RawDetail = true,
-    CameraInputProfileSettings? InputProfile = null);
+    CameraInputProfileSettings? InputProfile = null,
+    CaptureSharpeningSettings? CaptureSharpening = null);
 
 public static class MasterRecipePreviewPlanner
 {
@@ -44,8 +45,9 @@ public static class MasterRecipePreviewPlanner
             RawNoiseReduction: 0.0,
             Geometry: settings.Geometry ?? new GeometrySettings(),
             Lens: isRaw ? (settings.Lens ?? new LensSettings()) : new LensSettings(),
-            RawDetail: isRaw && processing.Version == 4 ? (settings.RawDetail ?? true) : true,
-            InputProfile: isRaw && processing.Version == 4 ? settings.EffectiveInputProfile : null);
+            RawDetail: isRaw && processing.Version == 4 ? settings.EffectiveRawDetail : true,
+            InputProfile: isRaw && processing.Version == 4 ? settings.EffectiveInputProfile : null,
+            CaptureSharpening: isRaw && processing.Version == 4 ? settings.EffectiveCaptureSharpening : CaptureSharpeningSettings.Default);
     }
 
     public static MasterRecipePreviewKey? MakeKey(string? sourceId, Adjustments settings, bool isRaw)
@@ -70,7 +72,8 @@ public static class MasterRecipePreviewPlanner
             Geometry: settings.Geometry,
             Lens: isRaw ? settings.Lens : new LensSettings(),
             RawDetail: isRaw && processing.Version == 4 ? settings.RawDetail : true,
-            InputProfile: isRaw && processing.Version == 4 ? settings.InputProfile : null);
+            InputProfile: isRaw && processing.Version == 4 ? settings.InputProfile : null,
+            CaptureSharpening: isRaw && processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default);
     }
 
     /// <summary>

@@ -147,7 +147,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
@@ -191,6 +191,12 @@ class AgentCommands(unittest.TestCase):
                 self.assertEqual(x3f["modes"], ["legacy", "normal-v1"])
                 self.assertEqual(result["result"]["raw_detail"], {
                     "recipe_min_version": 23, "processing_version": 4, "modes": ["on", "off"], "default": "on"})
+                self.assertEqual(result["result"]["capture_sharpening"], {
+                    "recipe_min_version": 27, "processing_version": 4,
+                    "radius_modes": ["v4_legacy", "auto", "manual"], "radius_range": [0.4, 1.5],
+                    "threshold_modes": ["auto", "manual"], "threshold_range": [0.0, 100.0],
+                    "iterations_range": [1, 10], "anti_ringing_default": True,
+                    "corner_boost_range": [0.0, 0.5], "mask_preview": True, "report": True})
                 self.assertEqual(result["result"]["tiff_export"], {
                     "recipe_min_version": 24, "bits_per_component": 16,
                     "compressions": ["deflate", "lzw"],

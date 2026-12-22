@@ -127,6 +127,7 @@ internal static class PhotoInput
             else { prepared.ResolveWhiteBalance(null); prepared.ResetWhiteBalance(); }
         }
         prepared.InputProfile = null;
+        prepared.CaptureSharpening = CaptureSharpeningSettings.Default;
         prepared.Lens = new(
             Distortion: false,
             Tca: false,
@@ -165,9 +166,21 @@ internal static class PhotoInput
         return mode;
     }
 
-    internal static Adjustments PrepareDefaultSettings(string path)
+    internal static Adjustments ApplyDefaultCaptureSharpening(string path, Adjustments value, CaptureSharpeningDefaults? captureSharpeningDefaults)
     {
-        var prepared = PrepareInputSettings(path, new Adjustments());
+        if (captureSharpeningDefaults == null || IsRaster(path) || IsX3f(path))
+            return value;
+        var prepared = value.Clone();
+        prepared.CaptureSharpening = captureSharpeningDefaults.ToNewRawSettings();
+        return prepared;
+    }
+
+    internal static Adjustments PrepareDefaultSettings(string path) =>
+        PrepareDefaultSettings(path, null);
+
+    internal static Adjustments PrepareDefaultSettings(string path, CaptureSharpeningDefaults? captureSharpeningDefaults)
+    {
+        var prepared = ApplyDefaultCaptureSharpening(path, PrepareInputSettings(path, new Adjustments()), captureSharpeningDefaults);
         if (IsX3f(path)) prepared.X3fMode = X3fDefaultMode(path);
         return PrepareHDRInputSettings(path, prepared);
     }
@@ -182,10 +195,11 @@ internal static class PhotoInput
     internal static Adjustments PrepareBatchSettings(string source,string target,Adjustments value,Func<string,X3fMode>? resolveX3fMode = null)
     {
         if (IsRaster(target)) {
-            if ((value.AIDenoiseEnabled && !value.IsHDREditing) || value.InputProfile != null) {
+            if ((value.AIDenoiseEnabled && !value.IsHDREditing) || value.InputProfile != null || !value.CaptureSharpening.IsLegacyV4Default) {
                 var raster = value.Clone();
                 if (!value.IsHDREditing) raster.AIDenoiseEnabled = false;
                 raster.InputProfile = null;
+                raster.CaptureSharpening = CaptureSharpeningSettings.Default;
                 return raster;
             }
             return value;
@@ -202,6 +216,7 @@ internal static class PhotoInput
             var mode = (resolveX3fMode ?? CreateBatchX3fModeResolver())(target);
             prepared.SelectX3fMode(mode);
             prepared.InputProfile = null;
+            prepared.CaptureSharpening = CaptureSharpeningSettings.Default;
         }
         return prepared;
     }

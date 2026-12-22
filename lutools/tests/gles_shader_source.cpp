@@ -98,6 +98,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path dir = argv[1];
     bool ok = writeFile(dir / "filter_body.glsl", std::string(sony2fuji::kFilmOpticsSharedShaderBody) + filterShaderBody());
+    ok = writeFile(dir / "capture_sharpening_body.glsl", captureSharpeningShaderBody()) && ok;
     std::string manifest;
     for (const Program& program : programs()) {
         ok = writeFile(dir / (program.name + ".comp"), program.source) && ok;

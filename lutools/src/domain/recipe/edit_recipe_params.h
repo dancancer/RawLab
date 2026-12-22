@@ -72,6 +72,7 @@ struct CanonicalCameraDevelopment {
     bool hasProcessingVersion = false;
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
 
     uint32_t lensFlags() const noexcept {
         uint32_t flags = (lensDistortion ? kHdrCameraLensDistortion : 0u) |
@@ -141,6 +142,7 @@ struct CanonicalSdrRecipe {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;
@@ -215,6 +217,7 @@ struct CanonicalEditState {
     ProcessingVersion processingVersion = ProcessingVersion::Legacy;
     X3fMode x3fMode = X3fMode::Legacy;
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     std::string inputPath;
     bool rasterInput = false;
     std::string outputPath;

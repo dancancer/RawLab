@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"キャッシュを消去しました。"</string>
     <string name="settings_cache_reassurance">"キャッシュを消去しても、元の写真、編集パラメータ、プリセット、読み込み済みのルックは削除されません。"</string>
     <string name="settings_camera_transfer_cache">"カメラ転送キャッシュ"</string>
+    <string name="settings_capture_sharpening_default_enabled">"既定で有効にする"</string>
+    <string name="settings_capture_sharpening_description">"未編集の RAW 写真を開くときに適用される初期 RAW フロントエンドシャープです。保存済みの編集は変更されません。"</string>
+    <string name="settings_capture_sharpening_fixed_radius">"固定半径"</string>
+    <string name="settings_capture_sharpening_initial_radius">"初期半径"</string>
+    <string name="settings_capture_sharpening_mode_auto">"自動"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"固定値"</string>
+    <string name="settings_capture_sharpening_section">"キャプチャシャープ（新規 RAW）"</string>
     <string name="settings_clear_cache">"キャッシュを消去"</string>
     <string name="settings_clear_local_copies">"読み込みコピーを消去"</string>
     <string name="settings_edited_thumbnail_cache">"編集済みサムネイルキャッシュ"</string>

@@ -511,6 +511,7 @@ public partial class MainWindow
     internal void ReclaimPreviewCaches()
     {
         ClearReferenceView(evictCache: true);
+        ClearCaptureSharpeningMaskPreview(refresh: true, evictWorker: true);
         canvasController.ClearFocusPointCache();
         ClearScopesCache();
         AnalogBridge.TrimMemory();

@@ -5,6 +5,7 @@ import android.hardware.HardwareBuffer
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.photo.HDRSourceInfo
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRSettings
 import java.io.File
@@ -87,7 +88,7 @@ internal object NativeHDRBridge {
     fun decodeCameraRaw(processor: Long, file: File, info: HDRSourceInfo, edge: Int,
         cancellationGeneration: Long = -1L, camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
         profileDirectory: File? = null, progress: HDRProgressListener? = null,
-        rawDetail: Boolean = true): NativeHDRImage {
+        rawDetail: Boolean = true, captureSharpening: CaptureSharpeningSettings? = null): NativeHDRImage {
         require(info.isCameraRaw) { "Camera RAW HDR decode requires a camera RAW source" }
         require(!info.isProRAW || camera.isDefault) { "Camera development requires an ordinary Bayer RAW" }
         require(edge in 0..65535)
@@ -97,6 +98,7 @@ internal object NativeHDRBridge {
             processingVersion = info.cameraProcessingVersion,
             profileDirectory = profileDirectory,
             rawDetail = rawDetail,
+            captureSharpening = captureSharpening,
         )
         val handle = nativeDecodeCameraRaw(processor, file.absolutePath, edge, cancellationGeneration,
             info.isProRAW, requireNotNull(file.parentFile).absolutePath, editStateJson, progress)
@@ -166,7 +168,7 @@ internal object NativeHDRBridge {
     fun renderCameraRawRoi(session: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long, lookDirectory: File?, profileDirectory: File?,
-        rawDetail: Boolean = true): NativeHDRRoiImage {
+        rawDetail: Boolean = true, captureSharpening: CaptureSharpeningSettings? = null): NativeHDRRoiImage {
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
         MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
@@ -176,6 +178,7 @@ internal object NativeHDRBridge {
             profileDirectory = profileDirectory,
             cameraProcessingVersion = info.cameraProcessingVersion,
             cameraRawDetail = rawDetail,
+            cameraCaptureSharpening = captureSharpening,
         )
         val pair = checkNotNull(nativeRenderCameraRawRoi(session, file.absolutePath, json, clampedEdge,
             x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))

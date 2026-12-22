@@ -1,4 +1,5 @@
 #include "domain/store/gui_store_internal.h"
+#include "domain/store/gui_store_capture_sharpening.h"
 
 #include <array>
 
@@ -361,31 +362,17 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             mergedSettings.at("Processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("Processing").at("version").get<int>();
         }
-        if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
-            mergedSettings.erase("RawDetail");
-        }
         if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
             mergedSettings.erase("InputProfile");
         }
-        if (adj.rawDetail.has_value()) {
-            if (*adj.rawDetail) mergedSettings.erase("RawDetail");
-            else mergedSettings["RawDetail"] = false;
-        }
-        if (mergedSettings.contains("RawDetail") && mergedSettings.at("RawDetail") == false && newProcVer != 4) {
-            if (adj.rawDetail.has_value()) {
-                throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
-            }
-            mergedSettings.erase("RawDetail");
-        }
+        mergeStoreCaptureSharpening(adj, oldProcVer, newProcVer, mergedSettings, true);
         if (ctx.hasMigrationMap && explicitProc && oldProcVer != newProcVer) {
             clearMigration = true;
         }
 
         finalRecord["Settings"] = std::move(mergedSettings);
     } else {
-        if (adj.rawDetail.has_value() && !*adj.rawDetail && adj.procVer != 4) {
-            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
-        }
+        validateNewStoreCaptureSharpening(adj);
         Json settings = {
             {"Values", Json::array({
                 adj.strength,
@@ -431,9 +418,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
             {"AIDenoiseEnabled", adj.aiDenoiseEnabled},
             {"MasterRecipeSettingsVersion", adj.masterRecipeSettingsVersion},
         };
-        if (adj.rawDetail.has_value() && !*adj.rawDetail) {
-            settings["RawDetail"] = false;
-        }
+        applyNewStoreCaptureSharpening(adj, settings, true);
         if (adj.aiDenoiseBlend.has_value() && *adj.aiDenoiseBlend != 100.0) {
             settings["AIDenoiseBlend"] = *adj.aiDenoiseBlend;
         }

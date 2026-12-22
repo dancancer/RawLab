@@ -1,4 +1,5 @@
 #include "domain/recipe/edit_recipe_internal.h"
+#include "domain/recipe/capture_sharpening_recipe.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -90,7 +91,8 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.schemaVersion = schemaVersion;
     sdr.processingVersion = processingVersion;
     sdr.x3fMode = x3fMode;
-    sdr.rawDetail = rawDetail;
+    sdr.captureSharpening = resolveEffectiveCaptureSharpening(rawDetail, captureSharpening);
+    sdr.rawDetail = sdr.captureSharpening.enabled;
     sdr.inputPath = inputPath;
     sdr.rasterInput = rasterInput;
     sdr.outputPath = outputPath;
@@ -237,7 +239,8 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
         const ProcessingVersion pv = dev.hasProcessingVersion ? dev.processingVersion : defaultProcessingVersion;
         spec.processingVersion = pv;
         spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(pv);
-        spec.rawDetail = dev.rawDetail;
+        spec.captureSharpening = resolveEffectiveCaptureSharpening(dev.rawDetail, dev.captureSharpening);
+        spec.rawDetail = spec.captureSharpening.enabled;
         spec.hasDevelopment = true;
         spec.whiteBalance = static_cast<uint32_t>(dev.whiteBalance);
         spec.exposureReference = static_cast<uint32_t>(dev.exposureReference);
@@ -260,10 +263,12 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
     } else if (!isHdr) {
         spec.processingVersion = processingVersion;
         spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion);
-        spec.rawDetail = rawDetail;
+        spec.captureSharpening = resolveEffectiveCaptureSharpening(rawDetail, captureSharpening);
+        spec.rawDetail = spec.captureSharpening.enabled;
     } else {
         spec.processingVersion = defaultProcessingVersion;
         spec.legacySonyCrop = sony2fuji::usesLegacySonyCrop(defaultProcessingVersion);
+        spec.captureSharpening = {};
         spec.rawDetail = true;
     }
     return spec;

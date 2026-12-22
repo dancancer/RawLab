@@ -6,6 +6,8 @@ rawlab_ios_host_init
 rawlab_ios_make_temp_dir OUT rawlab-ios-snapshot-reference
 
 for source in \
+    domain/recipe/capture_sharpening_recipe \
+    domain/store/gui_store_capture_sharpening \
     domain/store/edit_store_android_props \
     domain/store/edit_store_sqlite_raii \
     domain/store/edit_store_legacy_canon \

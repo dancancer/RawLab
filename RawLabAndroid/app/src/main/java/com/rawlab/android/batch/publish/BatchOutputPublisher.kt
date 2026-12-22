@@ -99,11 +99,11 @@ internal class BatchOutputPublisher(
                 ) {
                     decodedHdr = if (hdrInfo.isCameraRaw) {
                         val (decProc, decGen) = obtainDecodeProcessor()
-                        val rawDetail = if (!hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
+                        val cs = if (!hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                         decProc.decodeHDRCamera(
                             target.sourceFile, hdrInfo, 0, decGen,
                             requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory,
-                            rawDetail = rawDetail,
+                            rawDetail = cs.enabled, captureSharpening = cs,
                         )
                     } else {
                         try {
@@ -165,11 +165,11 @@ internal class BatchOutputPublisher(
                         includeSerialNumbers = job.includeSerialNumbersFor(target))
                     return temporary
                 }
-                val rawDetail = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.rawDetail else true
+                val cs = if (hdrInfo.isCameraRaw && !hdrInfo.isProRAW && hdrInfo.cameraProcessingVersion == 4) settings.effectiveCaptureSharpening else com.rawlab.android.settings.CaptureSharpeningSettings()
                 val canStreamRaster = format == com.rawlab.android.format.ExportFormat.HDR_JPEG && !hdrInfo.isCameraRaw && !hdrInfo.isProRAW
                 try {
                     val source = prepared.hdrSource ?: if (hdrInfo.isCameraRaw) processor.decodeHDRCamera(target.sourceFile, hdrInfo, 0, generation,
-                        requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = rawDetail)
+                        requireNotNull(settings.hdr).cameraSettings, storage.hdrCameraProfileDirectory, rawDetail = cs.enabled, captureSharpening = cs)
                         else NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, processor.sessionHandle(), generation)
                     val rendered = try {
                         processor.setGpuMode(NativeProcessor.CPU)

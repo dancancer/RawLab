@@ -155,6 +155,7 @@ private fun RawLabApp(
     val state by model.state.collectAsStateWithLifecycle()
     val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
     val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
+    val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
     val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
     val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
     val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
@@ -353,9 +354,10 @@ private fun RawLabApp(
                     completed(accepted)
                 }
             },
-            sharpenMaskOverlay = sharpenMaskOverlay,
+            sharpenMaskOverlay = sharpenMaskOverlay, captureSharpeningMaskActive = captureSharpeningMaskActive,
             onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
+            onCaptureSharpeningMaskPreviewChange = model::setCaptureSharpeningMaskPreview,
             localMaskOverlay = localMaskOverlay,
             maskColorEyedropperEnabled = maskColorEyedropper,
             onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,

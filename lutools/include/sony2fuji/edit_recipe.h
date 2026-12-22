@@ -4,6 +4,7 @@
 
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
+#include "sony2fuji/raw_processor.h"
 #include <optional>
 #include <string>
 #include <vector>
@@ -315,8 +316,9 @@ struct EditRecipe {
     uint32_t schemaVersion = 1;
     sony2fuji_processing_version processingVersion = SONY2FUJI_PROCESSING_LEGACY;
     sony2fuji_x3f_mode x3fMode = SONY2FUJI_X3F_LEGACY;
-    // 配方根字段 raw_detail（schema 23）：v4 RAW 细节优化，缺省开；关只对处理版本 4 的 RAW 合法。
+    // 配方根字段 raw_detail（schema 23）与 edits.capture_sharpening（schema 27）：v4 RAW 捕获锐化。
     bool rawDetail = true;
+    CaptureSharpeningConfig captureSharpening{};
     std::string inputPath;
     bool rasterInput = false;
     // HDR 配方使用独立的相对白平衡和处理版本。

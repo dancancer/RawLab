@@ -1,4 +1,4 @@
-# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..26`)
+# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..27`)
 
 Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/edit-json-v<N>.schema.json`), session state JSON (`CanonicalEditState`), binary TLV params (`RFB1`), and `sony2fuji` CLI agent interfaces.
 
@@ -23,7 +23,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 
 ---
 
-## 2. Schema Version Matrix (`1..26`)
+## 2. Schema Version Matrix (`1..27`)
 
 ### 2.1 SDR Schemas
 
@@ -44,6 +44,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `24` | `1..4` | Same root as `23` | Adds `output.format: "tiff"\|"tif"`, `output.tiff_compression: "deflate"\|"zip"\|"lzw"`, `output.color_space: "srgb"\|"display_p3"\|"adobe_rgb"\|"prophoto_rgb"` |
 | `25` | `1..4` | + `edits.input_profile` | Scene-linear DCP / DNG embedded camera profile calibration (`raw` v4, non-`normal-v1`) |
 | `26` | `1..4` | + `film_emulsion.output_mode`, `negative_scan` | Film negative scan inversion controls (`output_mode: "print"\|"negative_scan"`) |
+| `27` | `1..4` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4 only) |
 
 ### 2.2 HDR Schemas (`rawlab_hdr`)
 
@@ -61,7 +62,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `16` | `9` | `FreeY` | Adds `tone.curve.parametric`, `color_grading` v2 (`global`, `blending`, `balance`), `output.output_sharpening` |
 | `19` | `10` | `Free` | Relaxes HDR tone & channel curve endpoints (`x` and `y` free) |
 
-Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v26.schema.json`.
+Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v27.schema.json`.
 
 ---
 
@@ -88,7 +89,7 @@ For SDR `schema_version >= 5`:
 
 ---
 
-## 4. Field Group Summary (SDR `v17..v26`)
+## 4. Field Group Summary (SDR `v17..v27`)
 
 | Object Path | Key Fields & Domains |
 | :--- | :--- |
@@ -108,6 +109,7 @@ For SDR `schema_version >= 5`:
 | `edits.local_masks` | (`v22+`) `layers[]` (radial/linear/brush/luminance/color masks + local adjustments + free `tone_curve`) |
 | `edits.spot_heal` | (`v22+`) `items[]` (circle/brush spot heal/clone patches within point budgets) |
 | `edits.input_profile` | (`v25+`, v4 RAW only) `source` (`dcp_file\|dng_embedded`), `path`, `sha256`, `dng_profile_index`, toggles (`hue_sat_map`, `look_table`, `tone_curve`); see [`camera-input-profile.md`](camera-input-profile.md) |
+| `edits.capture_sharpening` | (`v27+`, v4 RAW only) `enabled`, `radius_mode` (`v4_legacy\|auto\|manual`), `radius` `[0.4, 1.5]`, `threshold_mode` (`auto\|manual`), `threshold` `[0, 100]`, `iterations` `1..10`, `anti_ringing`, `corner_boost` `[0.0, 0.5]` |
 | `output` | `path`, `format` (`jpeg\|png\|dng\|tiff\|tif`), `jpeg_quality` (`1..100`), `size` (`native`\|`limit_long_edge`+`long_edge`), `output_sharpening` (`off\|low\|standard\|high`), `tiff_compression` (`v24+`: `deflate\|zip\|lzw`), `color_space` (`v24+`: `srgb\|display_p3\|adobe_rgb\|prophoto_rgb`; DNG requires `srgb`) |
 
 ---
@@ -116,7 +118,7 @@ For SDR `schema_version >= 5`:
 
 - **Session state JSON** (`sony2fuji_apply_params_json`): Parses with `RecipeParseMode::SessionState`, where `schema_version`, `input`, and `output` are optional, and SDR sessions additionally permit `master_recipe`, `ai_denoise_blend` (`[0, 1]`), and `ai_denoise_mode` (`"fast" | "quality"`) at `edits` or root (never both).
 - **Binary TLV wire format** (`sony2fuji_apply_params_binary`): Uses magic `"RFB1"` (version `1`, little-endian `{tag:u16, len:u32, payload}` in [`params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h)):
-  - `0x0001..0x0014`: Header, IO, and recipe metadata (`SchemaVersion`..`ExportColorSpace`, including `RawDetail` `0x000B`, `TiffCompression` `0x000C`, `ExportColorSpace` `0x000D`, and `InputProfile*` `0x000E..0x0014`).
+  - `0x0001..0x0019`: Header, IO, and recipe metadata (`SchemaVersion`..`ExportColorSpace`, including `RawDetail` `0x000B`, `TiffCompression` `0x000C`, `ExportColorSpace` `0x000D`, `InputProfile*` `0x000E..0x0014`, and `CaptureSharpening*` `0x0015..0x0019`).
   - `0x0100..0x0107`: Looks (`LookPath` `0x0100`, `LookStrength` `0x0101`) and `MasterRecipe*` (`0x0102..0x0107`).
   - `0x0200..0x020F`: Light, exposure, contrast, highlights/shadows, tone/channel curves, `ParametricCurve`, and `ColorVibrance`.
   - `0x0300..0x033B`: White balance, saturation, Color Grading, HSL, Calibration, `PointColor`, `SelectiveColor`, and B&W mixer.
@@ -124,7 +126,7 @@ For SDR `schema_version >= 5`:
   - `0x0500..0x0509`: Sharpening, `SharpenV2`, denoise (`raw_nr`/`chroma`/`wavelet`), and AI denoise (`AiDenoiseBlend` `0x0508`, `AiDenoiseMode` `0x0509`).
   - `0x0600..0x0618`: Geometry (`Crop*`, orientation, flips, straighten, perspective), lens correction, and defringe.
   - `0x0700..0x070E`: HDR settings (`HdrProcessingVersion`..`HdrBaseColor`, with `0x070D = HdrOutputEnabled`).
-  - `0x0800..0x080F`: HDR `camera_development` (`HdrCamDev*`).
+  - `0x0800..0x0814`: HDR `camera_development` (`HdrCamDev*`, including `HdrCamDevCaptureSharpening*` `0x0810..0x0814`).
   - `0x0900..0x091F`: Reserved for Analog extension.
   - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only).
 

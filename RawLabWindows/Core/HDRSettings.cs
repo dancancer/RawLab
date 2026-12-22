@@ -319,15 +319,7 @@ public sealed record HDRSettings
             ["exposure"] = new { ev = Exposure },
             ["white_balance"] = new { mode = "relative", relative_temperature = Temperature, relative_tint = Tint },
             ["tone"] = toneObj,
-            ["geometry"] = new
-            {
-                crop = new { x = Geometry.CropX, y = Geometry.CropY, width = Geometry.CropWidth, height = Geometry.CropHeight },
-                quarter_turns = Geometry.QuarterTurns,
-                flip_horizontal = Geometry.FlipHorizontal,
-                flip_vertical = Geometry.FlipVertical,
-                straighten_degrees = Geometry.StraightenDegrees,
-                perspective = new { horizontal = Geometry.PerspectiveHorizontal, vertical = Geometry.PerspectiveVertical }
-            }
+            ["geometry"] = ToCanonicalGeometryObject(Geometry)
         };
 
         if (effectiveVersion >= 3)
@@ -416,15 +408,31 @@ public sealed record HDRSettings
         return JsonSerializer.Serialize(state, CanonicalStateJsonOptions);
     }
 
+    private static object ToCanonicalGeometryObject(GeometrySettings geometry) => new
+    {
+        crop = new { x = geometry.CropX, y = geometry.CropY, width = geometry.CropWidth, height = geometry.CropHeight },
+        quarter_turns = geometry.QuarterTurns,
+        flip_horizontal = geometry.FlipHorizontal,
+        flip_vertical = geometry.FlipVertical,
+        straighten_degrees = geometry.StraightenDegrees,
+        perspective = new { horizontal = geometry.PerspectiveHorizontal, vertical = geometry.PerspectiveVertical }
+    };
+
     internal static string ToCameraDevelopmentEditStateJson(
         int processingVersion,
         HDRCameraDevelopmentSettings? development,
         bool useAi,
         string? cameraProfileDirectory = null,
-        bool rawDetail = true)
+        bool rawDetail = true,
+        CaptureSharpeningSettings? captureSharpening = null,
+        GeometrySettings? geometry = null)
     {
         var camera = development ?? new();
         var clampedVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveCs = clampedVersion == 4
+            ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening)
+            : CaptureSharpeningSettings.Default;
+        effectiveCs.Validate();
         var cameraDev = new
         {
             version = 1,
@@ -443,9 +451,14 @@ public sealed record HDRSettings
                 : null,
             use_ai = useAi,
             processing_version = clampedVersion,
-            raw_detail = clampedVersion == 4 && !rawDetail ? "off" : null
+            raw_detail = clampedVersion == 4 && effectiveCs.IsLegacyV4SimpleOff ? "off" : null,
+            capture_sharpening = clampedVersion == 4 && effectiveCs.RequiresSchemaV27 ? effectiveCs.ToCanonicalPayloadObject() : null
         };
-        return JsonSerializer.Serialize(new { camera_development = cameraDev }, CanonicalStateJsonOptions);
+        if (geometry == null)
+            return JsonSerializer.Serialize(new { camera_development = cameraDev }, CanonicalStateJsonOptions);
+        return JsonSerializer.Serialize(
+            new { camera_development = cameraDev, edits = new { geometry = ToCanonicalGeometryObject(geometry) } },
+            CanonicalStateJsonOptions);
     }
 
     public static HDRSettings Enabling(HDRSettings? stored, HDRSettings initial, bool sourceIsHDR)

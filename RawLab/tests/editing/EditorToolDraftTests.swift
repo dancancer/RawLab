@@ -362,6 +362,49 @@ import SwiftUI
         dump(transferEditor.body, to: &transferDump)
         try check(transferDump.contains("local_masks") && transferDump.contains("spot_heal"),
                   "IOSAdjustmentScopeEditor with allowMasksAndHeal: true renders masks/heal toggles")
+        try check(!transferDump.contains("capture_sharpening"),
+                  "IOSAdjustmentScopeEditor defaults allowCaptureSharpening to false and omits capture_sharpening toggle")
+
+        var includeCS = false
+        let csBinding = Binding(get: { includeCS }, set: { includeCS = $0 })
+        let csEditor = IOSAdjustmentScopeEditor(
+            scope: scopeBinding,
+            fields: fieldsBinding,
+            includeMasks: masksBinding,
+            includeHeal: healBinding,
+            includeCaptureSharpening: csBinding,
+            preview: .success(masksOnlyPayload),
+            lookName: { _, _ in nil },
+            errorMessage: { $0.localizedDescription },
+            allowMasksAndHeal: true,
+            allowCaptureSharpening: true
+        )
+        var csDump = ""
+        dump(csEditor.body, to: &csDump)
+        try check(csDump.contains("capture_sharpening"),
+                  "IOSAdjustmentScopeEditor with allowCaptureSharpening: true renders capture_sharpening toggle")
+
+        var csOriginal = RawSettings.default
+        csOriginal.exposure = 0.75
+        var csDraft = EditorToolDraft(tool: .captureSharpening, original: csOriginal)
+        var csRequested = csOriginal
+        csRequested.exposure = 2.0
+        csRequested.captureSharpening = CaptureSharpeningSettings(
+            enabled: true,
+            radiusMode: .manual,
+            radius: 1.05,
+            thresholdMode: .manual,
+            threshold: 42,
+            iterations: 4,
+            antiRinging: false,
+            cornerBoost: 0.15
+        )
+        csDraft.update(csRequested)
+        var csCommitted = csOriginal
+        csCommitted.exposure = 1.25
+        let csProjected = csDraft.projecting(on: csCommitted)
+        try check(csProjected.captureSharpening == csRequested.captureSharpening && csProjected.exposure == 1.25,
+                  "Capture Sharpening draft projects only captureSharpening and preserves unrelated exposure")
     }
 
     static func checkPresent<T>(_ value: T?, _ message: String) throws -> T {

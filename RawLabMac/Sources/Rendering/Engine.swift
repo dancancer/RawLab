@@ -287,6 +287,7 @@ final class RenderEngine {
                         asShotWhiteBalance: cameraWhiteBalance,
                         supportsRawNoiseReduction: noiseReductionSupported == 1,
                         supportsRawDetail: rawDetailSupported,
+                        captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
                         lensInfo: raster ? nil : lensInfo(for: url),
                         nativeWidth: Int(nativeWidth),
                         nativeHeight: Int(nativeHeight)
@@ -393,6 +394,7 @@ final class RenderEngine {
             shadows: statistics?.shadows, highlights: statistics?.highlights,
             baselineEV: Double(baseline), metadataEV: Double(metadata), asShotWhiteBalance: cameraWhiteBalance,
             supportsRawNoiseReduction: noiseReductionSupported == 1, supportsRawDetail: rawDetailSupported,
+            captureSharpeningReport: queryCaptureSharpeningReport(isRaster: raster),
             lensInfo: raster ? nil : lensInfo(for: url),
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
     }

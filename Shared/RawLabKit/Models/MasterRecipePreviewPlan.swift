@@ -7,8 +7,9 @@ public struct MasterRecipePreviewKey: Equatable {
     public let customTemperature: Double?
     public let exposureMode: ExposureMode
     public let processing: ProcessingIdentity
-    /// RAW 细节优化改变解码基线，缩略图需随之重渲染。
-    public let rawDetail: Bool
+    /// RAW 捕获锐化改变解码基线，缩略图需随之重渲染。
+    public let captureSharpening: CaptureSharpeningSettings
+    public var rawDetail: Bool { captureSharpening.enabled }
     /// WP4 相机输入配置改变 RAW 色彩解码基线，缩略图需随之重渲染。
     public let inputProfile: CameraInputProfileSettings?
     public let x3fMode: X3fMode
@@ -22,6 +23,7 @@ public struct MasterRecipePreviewKey: Equatable {
         exposureMode: ExposureMode,
         processing: ProcessingIdentity,
         rawDetail: Bool = true,
+        captureSharpening: CaptureSharpeningSettings? = nil,
         inputProfile: CameraInputProfileSettings? = nil,
         x3fMode: X3fMode,
         rawNoiseReduction: Double,
@@ -32,7 +34,7 @@ public struct MasterRecipePreviewKey: Equatable {
         self.customTemperature = customTemperature
         self.exposureMode = exposureMode
         self.processing = processing
-        self.rawDetail = rawDetail
+        self.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
         self.inputProfile = inputProfile
         self.x3fMode = x3fMode
         self.rawNoiseReduction = rawNoiseReduction
@@ -60,6 +62,7 @@ public enum MasterRecipePreviewPlan {
             exposureMode: isRaw ? settings.exposureMode : .sensor,
             processing: settings.processing,
             rawDetail: isRaw ? settings.rawDetail : true,
+            captureSharpening: isRaw ? settings.captureSharpening.normalized(forProcessingVersion: settings.processing.version) : .v4LegacyDefault,
             inputProfile: isRaw ? settings.inputProfile : nil,
             x3fMode: isRaw ? settings.x3fMode : .legacy,
             rawNoiseReduction: isRaw ? settings.rawNoiseReduction : 0,

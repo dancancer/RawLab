@@ -147,6 +147,9 @@ extension EditorCoordinator {
         if !localMasksSelected {
             maskOverlayVisible = false
         }
+        if selection != .standard(.captureSharpening) {
+            backend?.clearCaptureSharpeningMaskPreviewCache()
+        }
         pointColorEyedropperEnabled = false
 
         switch selection {
@@ -176,7 +179,8 @@ extension EditorCoordinator {
                 selectedHDRRenditionTool = standard
                 selectedColorScienceTool = nil
             } else if standard == .pointColor || standard == .selectiveColor || standard == .bwMixer ||
-                        standard == .cameraCalibration || standard == .halation || standard == .bloom {
+                        standard == .cameraCalibration || standard == .halation || standard == .bloom ||
+                        standard == .captureSharpening {
                 selectedAdjustment = nil
                 selectedHDRRenditionTool = nil
                 selectedColorScienceTool = standard
@@ -234,6 +238,7 @@ extension EditorCoordinator {
         toolState.maskCanvasSession = nil
         choosingMasterRecipe = false
         pointColorEyedropperEnabled = false
+        backend?.clearCaptureSharpeningMaskPreviewCache()
         geometryDraft = nil
         lensDraft = nil
         backend?.hasAdjustmentDraft = false
@@ -295,6 +300,7 @@ extension EditorCoordinator {
         maskActiveSpotPoint = nil
         toolState.maskCanvasSession = nil
         backend?.discardDraftSaveFailure(settings: settings)
+        backend?.clearCaptureSharpeningMaskPreviewCache()
         cancelRulerFocus()
     }
 
@@ -440,6 +446,9 @@ extension EditorCoordinator {
         photoViewing.sourceChanged()
         referenceView.resetForPhotoSwitch()
         photoViewport = PhotoViewport()
+        canvasState.canvasZoomScale = 0
+        canvasState.canvasFitScale = 0
+        backend?.clearCaptureSharpeningMaskPreviewCache()
         inspection.resetForNewSource()
         clearFocusPointCache()
         pendingFileImport = false

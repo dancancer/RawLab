@@ -138,13 +138,14 @@ public struct Adjustments: Equatable, Codable {
     public var processing = ProcessingIdentity.current {
         didSet {
             if processing.version != 4 {
-                rawDetail = true
+                captureSharpening = .v4LegacyDefault
                 inputProfile = nil
             }
         }
     }
-    /// RAW 细节优化（处理 v4 的捕获锐化）。属于处理身份：不随复位、复制粘贴或预设改变，只在关闭时落盘。
-    public var rawDetail = true
+    /// 捕获锐化（处理 v4 的 RAW 前端去卷积）。
+    public var captureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    public var rawDetail: Bool { get { captureSharpening.enabled } set { captureSharpening.enabled = newValue } }
     /// WP4 相机输入配置（外部 `.dcp` 或 DNG 内嵌配置）。属于处理身份：仅对 v4 普通 RAW 有效，默认 nil 时不落盘。
     public var inputProfile: CameraInputProfileSettings? = nil
     public var x3fMode = X3fMode.normal
@@ -312,7 +313,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var neutralSettings: Adjustments {
         if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; n.aiDenoiseMode = .fast; return n }
-        var n = Adjustments(); n.processing = processing; n.rawDetail = rawDetail; n.inputProfile = inputProfile; n.x3fMode = x3fMode; return n
+        var n = Adjustments(); n.processing = processing; n.inputProfile = inputProfile; n.x3fMode = x3fMode; return n
     }
     public var neutralGeometrySettings: Adjustments {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)
@@ -572,7 +573,7 @@ public struct Adjustments: Equatable, Codable {
             cameraCalibration = nil; pointColor = nil; selectiveColor = nil; bwMixer = nil
         }
         if group == .tone { toneCurveConfig = nil }
-        if group == .detail { aiDenoiseEnabled = false; aiDenoiseStrength = 100.0; aiDenoiseMode = .fast; sharpenV2 = nil }
+        if group == .detail { captureSharpening = .v4LegacyDefault; aiDenoiseEnabled = false; aiDenoiseStrength = 100.0; aiDenoiseMode = .fast; sharpenV2 = nil }
         if group == .effects { photoEffects = nil; atmosphere = nil; filmOptics = nil }
         if group == .lens { lensCorrection = nil }
         if group == .geometry { geometry = nil }
@@ -589,7 +590,7 @@ public struct Adjustments: Equatable, Codable {
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
                 && selectiveColorSettings.isDefault && bwMixerSettings.isDefault))
-            && (group != .detail || (!isDenoiseEnabled && aiDenoiseStrength == 100.0 && aiDenoiseMode == .fast && sharpenV2Settings.isDefault))
+            && (group != .detail || (captureSharpening.isLegacyV4Default && !isDenoiseEnabled && aiDenoiseStrength == 100.0 && aiDenoiseMode == .fast && sharpenV2Settings.isDefault))
             && (group != .effects || (effectSettings == PhotoEffectsSettings() && atmosphereSettings.isIdentity && filmOpticsSettings.isDefault))
             && (group != .film || masterRecipeID == nil) && (group != .lens || lensSettings == LensCorrectionSettings())
             && (group != .geometry || geometrySettings.isIdentity)
@@ -624,9 +625,8 @@ public struct Adjustments: Equatable, Codable {
     public mutating func resetAll() {
         if isHDREditing { hdr?.reset(); hdrCameraAIEnabled = false; aiDenoiseMode = .fast; return }
         let (h, hAI, d, p, x, c, n) = (hdr, hdrCameraAI, proRAWDecodeVersion, processing, x3fMode, asShotWhiteBalance, supportsRawNoiseReduction)
-        let detail = rawDetail
         let profile = inputProfile
-        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; rawDetail = detail; inputProfile = profile; x3fMode = x
+        self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; inputProfile = profile; x3fMode = x
         resolveWhiteBalance(c); resolveRawNoiseReductionSupport(n)
     }
     public var isDefault: Bool {
@@ -641,7 +641,7 @@ public struct Adjustments: Equatable, Codable {
             state.whiteBalanceMode = .asShot; state.resolveWhiteBalance(nil); state.temperature = 6500; state.tint = 0
         }
         state.rawNoiseReduction = 0; state.aiDenoiseEnabled = false
-        state.inputProfile = nil
+        state.captureSharpening = .v4LegacyDefault; state.inputProfile = nil
         state.lensCorrection = state.lensCorrection?.defringeOnly
         return state
     }
@@ -660,7 +660,7 @@ public struct Adjustments: Equatable, Codable {
               hslSettings.isValid, geometrySettings.isValid, atmosphereSettings.isValid, gradingSettings.isValid, curveSettings.isValid,
               calibrationSettings.isValid, pointColorSettings.isValid, selectiveColorSettings.isValid, bwMixerSettings.isValid,
               sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid,
-              localMaskSettings.isValid, spotHealSettings.isValid else {
+              localMaskSettings.isValid, spotHealSettings.isValid, captureSharpening.isValid else {
             throw EditorResetBlockedReason.invalidSnapshot("effects/hsl/geometry")
         }
         if let lens = lensCorrection {
@@ -744,7 +744,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, inputProfile, x3fMode, hdr, proRAWDecodeVersion
+        case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, captureSharpening, inputProfile, x3fMode, hdr, proRAWDecodeVersion
         case exposureMode, exposure, temperature, tint, whiteBalanceMode, asShotWhiteBalance, strength, contrast, highlights, shadows
         case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, aiDenoiseMode, hdrCameraAI
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
@@ -761,7 +761,9 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(toneCurveConfig, forKey: .toneCurveConfig); try c.encodeIfPresent(colorGrading, forKey: .colorGrading)
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
-        if !rawDetail { try c.encode(false, forKey: .rawDetail) }
+        if processing.version == 4, !captureSharpening.isLegacyV4Default {
+            if captureSharpening.isLegacyV4SimpleOff { try c.encode(false, forKey: .rawDetail) } else { try c.encode(captureSharpening, forKey: .captureSharpening) }
+        }
         if processing.version == 4, let ip = inputProfile, ip.isValid {
             try c.encode(ip, forKey: .inputProfile)
         }
@@ -830,7 +832,8 @@ public struct Adjustments: Equatable, Codable {
         processing = v.contains(.processing) ? try v.decode(ProcessingIdentity.self, forKey: .processing) : .legacy
         x3fMode = v.contains(.x3fMode) ? try v.decode(X3fMode.self, forKey: .x3fMode) : .legacy
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
-        rawDetail = processing.version != 4 || storedRawDetail != false
+        let storedCS = try v.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
+        captureSharpening = try CaptureSharpeningSettings.resolveDecoded(processingVersion: processing.version, storedRawDetail: storedRawDetail, storedSettings: storedCS, container: v, key: .captureSharpening)
         if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
             inputProfile = decodedIP
         } else {

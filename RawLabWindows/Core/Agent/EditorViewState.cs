@@ -2,17 +2,34 @@ namespace RawLab.Windows;
 
 internal static class NeutralReference
 {
-    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true,CameraInputProfileSettings? inputProfile=null)=>
-        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing && reference.RawDetail==rawDetail && reference.InputProfile==inputProfile && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
+    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true,CameraInputProfileSettings? inputProfile=null,CaptureSharpeningSettings? captureSharpening=null)=>
+        reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing &&
+        CaptureSharpeningSettings.ResolveEffective(reference.RawDetail, reference.CaptureSharpening) == CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening) &&
+        reference.InputProfile==inputProfile && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
     internal static HDRCameraDevelopmentSettings? HDRCameraSettings(HDRSettings? settings)
     {
         var camera = settings?.CameraSettings;
         return camera == null ? null : new(LensDistortion:camera.LensDistortion,LensTca:camera.LensTca,LensVignetting:camera.LensVignetting,
             LensAutoCrop:camera.LensAutoCrop,LensProfile:camera.LensProfile);
     }
-    internal static Adjustments Settings(string path,Adjustments committed)
+    internal static CaptureSharpeningSettings ResolveNeutralCaptureSharpening(
+        string? path,
+        Adjustments committed,
+        CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, RawDetail = committed.RawDetail, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
+        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || committed.Processing.Version != 4)
+            return CaptureSharpeningSettings.Default;
+        if (baselineCaptureSharpening is { } baseline)
+            return baseline;
+        return EditorAdjustmentRules.IsCaptureSharpeningBaseline(committed.CaptureSharpening)
+            ? committed.CaptureSharpening
+            : CaptureSharpeningSettings.AutoDefault;
+    }
+
+    internal static Adjustments Settings(string path,Adjustments committed,CaptureSharpeningSettings? baselineCaptureSharpening=null)
+    {
+        var neutralCs = ResolveNeutralCaptureSharpening(path, committed, baselineCaptureSharpening);
+        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = neutralCs, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {
             result.HDR = hdr.Reset() with { Mode = hdr.Mode,
@@ -101,4 +118,4 @@ internal static class PhotoViewProjection
 }
 
 internal sealed record NeutralReferenceKey(OriginalIdentity Source,bool Raster,ProcessingIdentity Processing,
-    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true,CameraInputProfileSettings? InputProfile=null);
+    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true,CameraInputProfileSettings? InputProfile=null,CaptureSharpeningSettings? CaptureSharpening=null);

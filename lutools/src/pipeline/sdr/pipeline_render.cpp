@@ -472,6 +472,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     caches.lastRenderRendered = true;
     caches.lastRenderWasRaw = local_.inputType == RenderInputType::Raw;
     caches.lastRenderWasNormalX3f = normalX3f_;
+    rawCache.hasHdrCaptureSharpeningReport = false;
     status = ensureLinear(image_, colorSpace_, &isLinear_);
     if (status != RenderStatus::Ok) return status;
     if (local_.inputType == RenderInputType::DisplayBuffer && state.hasDisplayLensMetadata) {

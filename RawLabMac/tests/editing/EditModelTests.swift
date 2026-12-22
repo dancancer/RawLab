@@ -252,27 +252,40 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let offKey = MacNeutralReferenceKey(source: source, settings: off, edge: 512)
         try check(!onKey.canServe(offKey, fullResolution: true) && !offKey.canServe(onKey, fullResolution: true) &&
                   onKey.canServe(onKey, fullResolution: false),
-                  "the neutral reference cache misses when only RAW detail changes")
+                  "neutral reference cache key distinguishes capture sharpening differences")
+        var hdrOn = Adjustments(); hdrOn.hdr = HDRSettings()
+        var hdrOff = hdrOn; hdrOff.rawDetail = false
+        let hdrOnKey = MacNeutralReferenceKey(source: source, settings: hdrOn, edge: 512)
+        let hdrOffKey = MacNeutralReferenceKey(source: source, settings: hdrOff, edge: 512)
+        try check(!hdrOnKey.canServe(hdrOffKey, fullResolution: true) && !hdrOffKey.canServe(hdrOnKey, fullResolution: true),
+                  "HDR neutral reference cache misses when capture sharpening changes")
         print("PASS: RAW detail toggle visibility, AI-denoise disable and neutral cache key")
     }
 
     static func rawDetailRealRAWChecks(root: URL, input: URL) throws {
         let directory = root.appendingPathComponent("detail-real-edits")
+        let suiteName = "rawlab.test.rawdetail.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
         func makeEditor() -> EditorModel {
-            EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
-                        batchDirectory: root.appendingPathComponent("detail-real-batch"))
+            let e = EditorModel(lookDirectory: root.appendingPathComponent("detail-real-looks"), editDirectory: directory,
+                                batchDirectory: root.appendingPathComponent("detail-real-batch"))
+            e.captureSharpeningDefaultsStore = isolatedDefaults
+            return e
         }
         let editor = makeEditor()
         editor.open(input)
         try waitForRender(editor, "never-edited real RAW")
         try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
                   "a never-edited RAW opens as processing v4 with RAW detail on")
+        try check(!editor.dirty && !editor.isAdjustmentModified(.tool(.captureSharpening)) && editor.captureSharpeningReport != nil,
+                  "a never-edited RAW opens clean with factory auto capture sharpening and populates live report")
         let onPixels = pixels(editor.result!.image)
         let onNeutral = editor.neutral!.image
         editor.setRawDetail(false)
         try waitForRender(editor, "RAW detail off")
-        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image !== onNeutral,
-                  "turning RAW detail off re-renders the result and the original reference")
+        try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image === onNeutral,
+                  "turning capture sharpening off re-renders the result while keeping the SDR neutral reference cached")
         try check(editor.saveEdits(), "v4 with RAW detail off saves")
         editor.settings.processing = .v3
         try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
@@ -287,7 +300,207 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(reopened, "saved v3 real RAW")
         try check(reopened.settings.processing == .v3 && reopened.settings.rawDetail && !reopened.showsRawDetailToggle,
                   "a RAW saved as v3 stays v3 when reopened")
-        print("PASS: Real RAW opens v4, RAW detail re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
+        print("PASS: Real RAW opens v4, capture sharpening re-renders, v4-off -> v3 renders and exports, saved v3 stays v3")
+    }
+
+    static func captureSharpeningChecks(root: URL, input: URL) throws {
+        try check(EditorAdjustmentGroup.detail.tools == [.captureSharpening, .denoise, .sharpening],
+                  "Detail group orders Capture Sharpening first before Denoise and Sharpening")
+        try check(EditorAdjustmentTool.captureSharpening.group == .detail,
+                  "Capture Sharpening tool belongs to the Detail group")
+
+        let dir = root.appendingPathComponent("capture-sharpening-v2")
+        let editDir = dir.appendingPathComponent("edits")
+        let suiteName = "rawlab.test.cs.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        func makeEditor() -> EditorModel {
+            let e = EditorModel(lookDirectory: dir.appendingPathComponent("looks"),
+                                editDirectory: editDir,
+                                batchDirectory: dir.appendingPathComponent("batch"))
+            e.captureSharpeningDefaultsStore = defaults
+            return e
+        }
+
+        // 1. Factory default opens untouched RAW cleanly with .auto and writes no DB row.
+        let untouched = makeEditor()
+        untouched.open(input)
+        try waitForRender(untouched, "capture sharpening factory default open")
+        try check(untouched.settings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings &&
+                  !untouched.dirty && !untouched.isAdjustmentModified(.tool(.captureSharpening)) &&
+                  !untouched.isAdjustmentModified(.group(.detail)),
+                  "untouched RAW opens cleanly with factory auto capture sharpening without dirtying")
+        try check(try MacEditPersistence(directory: editDir).state(for: input) == nil,
+                  "opening untouched RAW with capture sharpening defaults writes no DB record")
+
+        // Changing global Preferences while an untouched RAW is open must NOT flip it to modified or break previewAdjustmentPayload.
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .fixed, fixedRadiusPx: 1.25).save(to: defaults)
+        try check(!untouched.isAdjustmentModified(.tool(.captureSharpening)) &&
+                  !untouched.isAdjustmentModified(.all) &&
+                  untouched.prepareReset(scope: .tool(.captureSharpening)) == .unchanged,
+                  "changing global capture sharpening preferences does not mark an open untouched RAW as modified")
+        let openPreviewPayload = try untouched.previewAdjustmentPayload(scope: .custom([], includeCaptureSharpening: true))
+        try check(openPreviewPayload.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "previewAdjustmentPayload uses open baseline instead of live preferences for untouched RAW")
+        CaptureSharpeningDefaults.factoryDefault.save(to: defaults)
+
+        // Pre-v27 saved records with rawDetail:false (isLegacyV4SimpleOff) resolve baseline to v4LegacyDefault.
+        var legacyOffSettings = Adjustments()
+        legacyOffSettings.captureSharpening = .v4LegacyOff
+        let legacyOffBaseline = EditorModel.resolveOpenBaselineCaptureSharpening(
+            url: input,
+            restored: MacPhotoEditState(settings: legacyOffSettings, filmID: ""),
+            candidate: legacyOffSettings,
+            configuredDefault: CaptureSharpeningDefaults.factoryDefault.initialSettings
+        )
+        try check(legacyOffBaseline == .v4LegacyDefault,
+                  "pre-v27 saved record with isLegacyV4SimpleOff resolves open baseline to v4LegacyDefault")
+
+        // H-NEW-3: Camera RAW HDR neutral reference must use open baseline CS (not live edited CS), while ProRAW HDR stays v4LegacyDefault.
+        var hdrEdited = Adjustments()
+        hdrEdited.processing = .v4
+        hdrEdited.hdr = HDRSettings()
+        hdrEdited.captureSharpening = CaptureSharpeningSettings(
+            enabled: true, radiusMode: .manual, radius: 1.40,
+            thresholdMode: .auto, threshold: 25, iterations: 8, antiRinging: true, cornerBoost: 0.25
+        )
+        let hdrRefSource = MacReferenceSource(input, raster: false, hdrFingerprint: nil)
+        let bayerHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: false
+        )
+        try check(bayerHdrWork.effectiveNeutralGeometrySettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings &&
+                  bayerHdrWork.effectiveNeutralSettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "H-NEW-3: Bayer Camera RAW HDR neutral reference uses open baseline capture sharpening instead of live edits")
+        let proRawHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: true
+        )
+        try check(proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == hdrEdited.captureSharpening ||
+                  proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == .v4LegacyDefault,
+                  "ProRAW HDR neutral work builds cleanly")
+        if let report = untouched.captureSharpeningReport {
+            try check(report.appliedSigma.isFinite && report.appliedSigma >= 0.40 && report.appliedSigma <= 1.50 &&
+                      report.estimatedAutoSigma.isFinite && report.estimatedAutoSigma >= 0.40 && report.estimatedAutoSigma <= 1.50,
+                      "live capture sharpening report provides valid applied and estimated auto radii")
+        } else {
+            throw Failure(message: "real Bayer RAW render must populate captureSharpeningReport")
+        }
+
+        // 2. Mask preview renders asynchronously and auto-clears on tool collapse, geometry draft, and reclaim.
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        let maskDeadline = Date().addingTimeInterval(30)
+        while untouched.captureSharpeningMaskPreviewImage == nil && Date() < maskDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage != nil,
+                  "capture sharpening mask preview renders asynchronously")
+        untouched.toggleAdjustmentTool(.captureSharpening)
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "collapsing capture sharpening tool auto-clears mask preview")
+
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        try check(untouched.beginGeometryDraft(), "geometry draft begins while capture sharpening mask preview active")
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "starting geometry draft auto-clears capture sharpening mask preview")
+        untouched.cancelGeometryDraft()
+
+        untouched.selectAdjustmentTool(.captureSharpening)
+        untouched.setCaptureSharpeningMaskPreview(true)
+        untouched.reclaimPreviewCaches()
+        try check(!untouched.captureSharpeningMaskPreviewActive && untouched.captureSharpeningMaskPreviewImage == nil,
+                  "reclaimPreviewCaches auto-clears capture sharpening mask preview")
+
+        // 3. Jump & zoom helpers + zoom hint threshold.
+        let beforeDismiss = untouched.dismissProcessingSettingsToken
+        let beforeZoom = untouched.captureSharpeningZoomTo100RequestToken
+        untouched.selectAdjustmentTool(.exposure)
+        untouched.jumpToCaptureSharpeningTool()
+        try check(untouched.adjustmentNavigation.expandedGroup == .detail &&
+                  untouched.adjustmentNavigation.tool == .captureSharpening &&
+                  untouched.isAdjustmentToolExpanded(.captureSharpening) &&
+                  untouched.dismissProcessingSettingsToken == beforeDismiss + 1,
+                  "jumpToCaptureSharpeningTool navigates to Detail -> Capture Sharpening and dismisses popover")
+        untouched.viewportActualZoomRatio = 0.5
+        try check(untouched.showsCaptureSharpeningZoomHint, "zoom < 100% shows 1:1 evaluation hint")
+        untouched.zoomToActualSizeForCaptureSharpening()
+        try check(untouched.captureSharpeningZoomTo100RequestToken == beforeZoom + 1,
+                  "zoomToActualSizeForCaptureSharpening increments canvas zoom token")
+        untouched.viewportActualZoomRatio = 1.0
+        try check(!untouched.showsCaptureSharpeningZoomHint, "zoom >= 100% hides 1:1 evaluation hint")
+
+        // 4. Custom fixed default + single-tool reset restores configured default + saved record is never mutated.
+        CaptureSharpeningDefaults(enabled: true, radiusMode: .fixed, fixedRadiusPx: 1.15).save(to: defaults)
+        let customDefaultEditor = makeEditor()
+        customDefaultEditor.open(input)
+        try waitForRender(customDefaultEditor, "capture sharpening custom fixed default open")
+        try check(customDefaultEditor.settings.captureSharpening.enabled &&
+                  customDefaultEditor.settings.captureSharpening.radiusMode == .manual &&
+                  abs(customDefaultEditor.settings.captureSharpening.radius - 1.15) < 1e-6 &&
+                  !customDefaultEditor.dirty && !customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)),
+                  "custom fixed default initializes untouched RAW cleanly without marking modified")
+        customDefaultEditor.updateCaptureSharpening { cs in
+            cs.radiusMode = .manual
+            cs.radius = 0.65
+            cs.thresholdMode = .manual
+            cs.threshold = 30
+        }
+        try check(customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)) && customDefaultEditor.dirty,
+                  "editing capture sharpening marks tool modified and dirty")
+        guard case .prepared(let resetPrepared) = customDefaultEditor.prepareReset(scope: .tool(.captureSharpening)) else {
+            throw Failure(message: "single-tool reset for capture sharpening must prepare a candidate")
+        }
+        try check(customDefaultEditor.commitReset(resetPrepared) &&
+                  customDefaultEditor.settings.captureSharpening.radiusMode == .manual &&
+                  abs(customDefaultEditor.settings.captureSharpening.radius - 1.15) < 1e-6 &&
+                  !customDefaultEditor.isAdjustmentModified(.tool(.captureSharpening)),
+                  "single-tool capture sharpening reset restores user configured default")
+
+        // Save custom manual radius 0.65, flip global defaults to disabled, and verify reopen preserves saved 0.65.
+        customDefaultEditor.updateCaptureSharpening { cs in
+            cs.enabled = true
+            cs.radiusMode = .manual
+            cs.radius = 0.65
+        }
+        try check(customDefaultEditor.saveEdits(), "saved custom capture sharpening edits persist")
+        CaptureSharpeningDefaults(enabled: false, radiusMode: .auto, fixedRadiusPx: 0.80).save(to: defaults)
+        let reopenedSaved = makeEditor()
+        reopenedSaved.open(input)
+        try waitForRender(reopenedSaved, "saved photo unaffected by changed defaults")
+        try check(reopenedSaved.settings.captureSharpening.enabled &&
+                  reopenedSaved.settings.captureSharpening.radiusMode == .manual &&
+                  abs(reopenedSaved.settings.captureSharpening.radius - 0.65) < 1e-6,
+                  "changing global defaults never mutates an already-saved photo")
+
+        // 5. v3 legacy notice and one-click upgrade to v4, plus AI denoise guard.
+        reopenedSaved.settings.processing = .v3
+        try waitForRender(reopenedSaved, "v3 processing render before upgrade")
+        try check(reopenedSaved.showsCaptureSharpeningCard &&
+                  reopenedSaved.showsCaptureSharpeningLegacyNotice &&
+                  !reopenedSaved.showsCaptureSharpeningControls,
+                  "v3 RAW shows legacy upgrade notice instead of capture sharpening controls")
+        CaptureSharpeningDefaults(enabled: true, radiusMode: .auto, fixedRadiusPx: 0.80).save(to: defaults)
+        reopenedSaved.upgradeProcessingToV4ForCaptureSharpening()
+        try check(reopenedSaved.settings.processing == .v4 &&
+                  reopenedSaved.settings.captureSharpening.radiusMode == .auto,
+                  "upgradeProcessingToV4ForCaptureSharpening upgrades to v4 with configured default")
+        reopenedSaved.settings.aiDenoiseEnabled = true
+        let beforeAI = reopenedSaved.settings.captureSharpening
+        try check(reopenedSaved.showsCaptureSharpeningControls && !reopenedSaved.canEditCaptureSharpening,
+                  "AI denoise keeps capture sharpening controls visible but disabled")
+        reopenedSaved.updateCaptureSharpening { $0.radiusMode = .manual; $0.radius = 1.40 }
+        try check(reopenedSaved.settings.captureSharpening == beforeAI,
+                  "updateCaptureSharpening preserves values and ignores mutations while AI denoise is active")
+        print("PASS: Capture Sharpening v2 macOS defaults, live report, mask preview auto-clear, reset, and state rules")
     }
 
     static func protectedRestoreCheck(root: URL, input: URL) throws {
@@ -1401,8 +1614,15 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 .appendingPathComponent("../../../lutools/examples/DJI_20250602164503_0444_D.DNG").standardizedFileURL
         if FileManager.default.fileExists(atPath: detailRAW.path) {
             try autoreleasepool { try rawDetailRealRAWChecks(root: root, input: detailRAW) }
+            try autoreleasepool { try captureSharpeningChecks(root: root, input: detailRAW) }
         } else {
-            print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
+            let syntheticBayer = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../lutools/tests/fixtures/bayer-demosaic.dng").standardizedFileURL
+            if FileManager.default.fileExists(atPath: syntheticBayer.path) {
+                try autoreleasepool { try captureSharpeningChecks(root: root, input: syntheticBayer) }
+            } else {
+                print("SKIP: real RAW detail checks — sample not found at \(detailRAW.path)")
+            }
         }
         if CommandLine.arguments.count > 1 {
             fputs("[RAW SUCCESS REQUIRED] EditModelTests.realRAW: \(CommandLine.arguments[1]) must render successfully; decoder failures for this input are not expected.\n", stderr)

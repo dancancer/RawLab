@@ -1,4 +1,5 @@
 #include "domain/store/gui_store_internal.h"
+#include "domain/store/gui_store_capture_sharpening.h"
 
 #include <array>
 #include <unordered_map>
@@ -180,9 +181,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
-    if (adj.rawDetail.has_value() && !*adj.rawDetail) {
-        settings["rawDetail"] = false;
-    }
+    applyNewStoreCaptureSharpening(adj, settings, false);
 
     static const std::unordered_map<std::string, std::string> kKeyMap = {
         {"processing_version", "processing"},
@@ -353,7 +352,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                 mergedSettings.erase("displayChromaDenoise");
             }
             for (const auto& [k, v] : newState.at("settings").items()) {
-                if (k == "chromaNoiseReduction" || k == "toneControls" || k == "atmosphere") {
+                if (k == "chromaNoiseReduction" || k == "toneControls" || k == "atmosphere" ||
+                    k == "rawDetail" || k == "captureSharpening") {
                     continue;
                 }
                 if (explicitKeys.count(k) || !mergedSettings.contains(k)) {
@@ -441,22 +441,10 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             mergedSettings.at("processing").at("version").is_number_integer()) {
             newProcVer = mergedSettings.at("processing").at("version").get<int>();
         }
-        if ((!oldProcVer.has_value() || *oldProcVer != 4) && !adj.rawDetail.has_value()) {
-            mergedSettings.erase("rawDetail");
-        }
         if (!oldProcVer.has_value() || *oldProcVer != 4 || newProcVer != 4) {
             mergedSettings.erase("inputProfile");
         }
-        if (adj.rawDetail.has_value()) {
-            if (*adj.rawDetail) mergedSettings.erase("rawDetail");
-            else mergedSettings["rawDetail"] = false;
-        }
-        if (mergedSettings.contains("rawDetail") && mergedSettings.at("rawDetail") == false && newProcVer != 4) {
-            if (adj.rawDetail.has_value()) {
-                throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
-            }
-            mergedSettings.erase("rawDetail");
-        }
+        mergeStoreCaptureSharpening(adj, oldProcVer, newProcVer, mergedSettings, false);
         if (ctx.hasMigrationMap && explicitKeys.count("processing") && oldProcVer != newProcVer) {
             clearMigration = true;
         }
@@ -485,9 +473,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         finalRecord["state"] = finalState;
         outFinalState = std::move(finalState);
     } else {
-        if (adj.rawDetail.has_value() && !*adj.rawDetail && adj.procVer != 4) {
-            throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
-        }
+        validateNewStoreCaptureSharpening(adj);
         outFinalState = newState;
         finalRecord = {{"identity", identityJson}, {"state", outFinalState}};
         if (ctx.hasMigrationMap && explicitKeys.count("processing")) {

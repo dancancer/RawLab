@@ -56,6 +56,7 @@ extension EditorModel {
         AgentProbeSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        clearCaptureSharpeningMaskPreviewCache()
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
         clearMasterRecipePreviews()
@@ -183,6 +184,7 @@ extension EditorModel {
         }
         sharpenMaskPreviewActive = active
         if active {
+            if captureSharpeningMaskPreviewActive { setCaptureSharpeningMaskPreview(false) }
             refreshSharpenMaskPreviewIfNeeded()
         } else {
             sharpenMaskRequestEpoch &+= 1

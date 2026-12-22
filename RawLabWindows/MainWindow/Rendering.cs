@@ -120,7 +120,8 @@ public partial class MainWindow
         },
         AcceptWbProbeResult: AcceptWbProbe,
         MarkEdited: MarkEdited,
-        PrepareAdjustmentCommand: PrepareAdjustmentCommand);
+        PrepareAdjustmentCommand: PrepareAdjustmentCommand,
+        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening);
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
@@ -311,30 +312,6 @@ public partial class MainWindow
         };
         if (documentController.Settings.Processing == next) return;
         documentController.Settings.Processing = next;
-        MarkEdited();
-        RefreshControls();
-        Schedule();
-    }
-
-    private void RawDetailClicked(object sender, RoutedEventArgs e)
-    {
-        if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
-            canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
-            documentController.File == null) return;
-        var isRaw = PhotoInput.IsRaw(documentController.File);
-        var isX3f = PhotoInput.IsX3f(documentController.File);
-        var isCameraRawHDR = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
-        var sourceSupportsRawDetail = documentController.Settings.IsHDREditing
-            ? (previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false, SupportsRawDetail: true })
-            : (previewController.Result?.SupportsRawDetail ?? false);
-        if (!EditorAdjustmentRules.CanToggleRawDetail(isRaw, isX3f, documentController.Settings, locked: false, sourceSupportsRawDetail, isCameraRawHDR))
-        {
-            RefreshControls();
-            return;
-        }
-        var next = RawDetailCheck.IsChecked == true;
-        if (documentController.Settings.RawDetail == next) return;
-        documentController.Settings.RawDetail = next;
         MarkEdited();
         RefreshControls();
         Schedule();

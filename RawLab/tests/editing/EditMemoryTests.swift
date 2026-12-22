@@ -369,7 +369,7 @@ extension EditMemoryTests {
             (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl),
                       .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]),
             (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom]),
-            (.detail, [.adjustment(.noiseReduction), .adjustment(.sharpening)]),
+            (.detail, [.captureSharpening, .adjustment(.noiseReduction), .adjustment(.sharpening)]),
             (.geometry, [.geometry, .lens]),
             (.hdrRendition, [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
         ]
@@ -389,7 +389,7 @@ extension EditMemoryTests {
         let expectedVisible = Set(AdjustmentKind.toolCases.map(EditorToolSelection.adjustment) + [
             EditorToolSelection.film, .recipe, .geometry, .lens,
             .pointColor, .selectiveColor, .bwMixer, .cameraCalibration,
-            .halation, .bloom,
+            .halation, .bloom, .captureSharpening,
             .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation
         ])
         check(visibleTools.count == Set(visibleTools).count && Set(visibleTools) == expectedVisible,

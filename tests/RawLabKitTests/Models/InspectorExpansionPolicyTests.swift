@@ -118,6 +118,7 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.bloom, navigation: &nav, isHDREditing: false))
         _ = state.toggleGroup(.detail, navigation: &nav, isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.denoise, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.sharpening, navigation: &nav, isHDREditing: false))
 
         XCTAssertEqual(state.orderedExpandedGroups(visibleGroups: EditorAdjustmentGroup.visibleGroups(isHDREditing: false), navigation: nav),
@@ -133,6 +134,7 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.isToolExpanded(.grain, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.halation, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.bloom, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.captureSharpening, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.denoise, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.sharpening, navigation: nav))
 
@@ -179,7 +181,7 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         state.suspendForModal(navigation: nav)
         state.restoreFromModalAndEnsureGroup(.detail, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(state.expandedGroups, [.light, .color, .effects, .detail])
-        XCTAssertTrue(state.expandedTools.contains(.denoise))
+        XCTAssertTrue(state.expandedTools.contains(.captureSharpening))
         XCTAssertEqual(nav.expandedGroup, .detail)
     }
 

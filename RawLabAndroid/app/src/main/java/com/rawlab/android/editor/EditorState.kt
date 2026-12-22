@@ -11,6 +11,7 @@ import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.R
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LookChoice
 import com.rawlab.android.settings.PhotoIdentity
@@ -124,6 +125,8 @@ data class EditorState(
     val inputProfileMissing: Boolean = false,
     val inputProfileError: String? = null,
     val importingInputProfile: Boolean = false,
+    val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+    val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
@@ -222,11 +225,14 @@ internal object EditorStateReducer {
 
 internal fun EditorState.resetContext(): EditorResetContext = EditorResetContext(
     photo?.inputKind ?: com.rawlab.android.format.PhotoInputKind.RAW,
-    EditSettings(),
+    EditSettings().withCaptureSharpening(defaultCaptureSharpening),
     preview?.takeIf { it.temperature.isFinite() && it.tint.isFinite() }
         ?.let { AsShotWhiteBalance(it.temperature, it.tint) },
     edits.recipeID?.let(::setOf) ?: emptySet(),
     com.rawlab.android.engine.AnalogBridge.isAvailable(),
+    isX3f = photo?.isX3f == true,
+    isProRAW = photo?.hdrSource?.isProRAW == true,
+    isCameraRawHDR = photo?.let { it.isCameraRawHDR && it.hdrSource?.isProRAW != true } == true,
 )
 
 internal sealed interface ExportSubmission {

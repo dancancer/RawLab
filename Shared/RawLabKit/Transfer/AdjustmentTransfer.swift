@@ -17,6 +17,9 @@ public enum AdjustmentTransfer {
             return try capture(scope: scope, snapshot: committed, context: context)
         }
         var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        if context.isRaw && !context.sourceIsX3f && defaults.processing == .v4 {
+            defaults.captureSharpening = context.defaultCaptureSharpening
+        }
         if context.sourceIsHDR { defaults.hdr = HDRSettings() }
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
@@ -27,6 +30,7 @@ public enum AdjustmentTransfer {
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,
               snapshot.settings.localMaskSettings == saved.settings.localMaskSettings,
               snapshot.settings.spotHealSettings == saved.settings.spotHealSettings,
+              snapshot.settings.captureSharpening == saved.settings.captureSharpening,
               values(snapshot, context: context) == values(saved, context: context) else { throw AdjustmentTransferError.draftRequiresPreflight }
         return try capture(scope: scope, snapshot: saved, context: context)
     }
@@ -67,12 +71,19 @@ public enum AdjustmentTransfer {
         } else {
             capturedHeal = nil
         }
+        let capturedCaptureSharpening: CaptureSharpeningSettings?
+        if scope.includeCaptureSharpening && context.isRaw && !context.sourceIsX3f && s.processing == .v4 {
+            capturedCaptureSharpening = (scope.kind == .modified && s.captureSharpening == context.defaultCaptureSharpening) ? nil : s.captureSharpening
+        } else {
+            capturedCaptureSharpening = nil
+        }
         let recipe = s.masterRecipeID.map { AdjustmentRecipeContext(id: $0, strength: s.recipeScale, settingsVersion: s.recipeSettingsVersion) }
         return try AdjustmentTransferPayload(source: .init(identifier: context.identifier, isRaw: context.isRaw,
                                                            processingVersion: s.processing.version, recipe: recipe),
                                              values: original.filter { selected.contains(Field(rawValue: $0.key)!) },
                                              localMasks: capturedMasks,
-                                             spotHeal: capturedHeal)
+                                             spotHeal: capturedHeal,
+                                             captureSharpening: capturedCaptureSharpening)
     }
 
     public static func prepare(payload: AdjustmentTransferPayload, target: PhotoEditState,
@@ -80,22 +91,7 @@ public enum AdjustmentTransfer {
         guard !context.hasUncommittedDraft else { throw AdjustmentTransferError.draftRequiresPreflight }
         try payload.validate()
         if target.settings.isHDREditing {
-            if payload.localMasks != nil || payload.spotHeal != nil {
-                throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
-            }
-            guard supportsHDRTransfer(context) else { throw AdjustmentTransferError.incompatible("hdr.source") }
-            var result = target
-            let hdr = try HDRAdjustmentTransfer.prepare(payload: payload, target: target.settings.hdr!, cameraRAW: context.sourceIsBayerHDR)
-            guard hdr.lookSettings.assetIsAvailable() else { throw AdjustmentTransferError.missingLook(hdr.lookSettings.name ?? "HDR LUT") }
-            result.settings.hdr = hdr
-            if payload.fields.contains(.hdrCameraDevelopment) {
-                guard let validateHDR = context.validateHDRCameraRequest else { throw AdjustmentTransferError.incompatible("hdr.camera_development") }
-                if !context.storesLookOnSettings {
-                    if hdr.cameraDevelopmentSettings.fbddLevel != 0 { result.settings.hdrCameraAIEnabled = false }
-                    var dev = result.settings; dev.hdrCameraAIEnabled = false; try validateHDR(dev)
-                } else { try validateHDR(result.settings) }
-            }
-            return result
+            return try prepareHDRTarget(payload: payload, target: target, context: context)
         }
         if payload.source.isHDR { return try prepare(payload: HDRAdjustmentTransfer.legacyPayload(payload), target: target, context: context) }
         if payload.source.processingVersion != target.settings.processing.version { context.transferNotices?(.retainedTargetProcessingVersion) }
@@ -198,6 +194,7 @@ public enum AdjustmentTransfer {
         if let sc = refinements[.selectiveColor]?.selectiveColorSettings { resultSettings.selectiveColorSettings = sc }
         if let masks = payload.localMasks { resultSettings.localMaskSettings = masks }
         if let heal = payload.spotHeal { resultSettings.spotHealSettings = heal }
+        if let cs = payload.captureSharpening, context.isRaw && !context.sourceIsX3f && resultSettings.processing == .v4 { resultSettings.captureSharpening = cs }
         try validate(resultSettings)
         let actual = effectiveNumbers(resultSettings, context: context)
         for field in before.keys where field != .strength {
@@ -211,13 +208,37 @@ public enum AdjustmentTransfer {
             && resultSettings.waveletNoiseReduction == target.settings.waveletNoiseReduction
             && resultSettings.chromaNoiseReduction == target.settings.chromaNoiseReduction
             && resultSettings.localMaskSettings == target.settings.localMaskSettings
-            && resultSettings.spotHealSettings == target.settings.spotHealSettings { return target }
+            && resultSettings.spotHealSettings == target.settings.spotHealSettings
+            && resultSettings.captureSharpening == target.settings.captureSharpening { return target }
         return candidate
     }
 
     public static func validate(_ settings: Adjustments) throws {
         do { try settings.validateResetValues() } catch { throw AdjustmentTransferError.unrepresentable("native range") }
         if let id = settings.masterRecipeID, MasterRecipe.recipe(for: id) == nil { throw AdjustmentTransferError.missingLook("recipe:\(id)") }
+    }
+    private static func prepareHDRTarget(payload: AdjustmentTransferPayload, target: PhotoEditState, context: AdjustmentTransferContext) throws -> PhotoEditState {
+        if payload.localMasks != nil || payload.spotHeal != nil {
+            throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
+        }
+        guard supportsHDRTransfer(context) else { throw AdjustmentTransferError.incompatible("hdr.source") }
+        let canApplyCaptureSharpening = context.isRaw && context.sourceIsBayerHDR && !context.sourceIsX3f && target.settings.processing == .v4
+        if payload.captureSharpening != nil && !canApplyCaptureSharpening && payload.values.isEmpty {
+            throw AdjustmentTransferError.incompatible("capture_sharpening")
+        }
+        var result = target
+        let hdr = try HDRAdjustmentTransfer.prepare(payload: payload, target: target.settings.hdr!, cameraRAW: context.sourceIsBayerHDR)
+        guard hdr.lookSettings.assetIsAvailable() else { throw AdjustmentTransferError.missingLook(hdr.lookSettings.name ?? "HDR LUT") }
+        result.settings.hdr = hdr
+        if let cs = payload.captureSharpening, canApplyCaptureSharpening { result.settings.captureSharpening = cs }
+        if payload.fields.contains(.hdrCameraDevelopment) {
+            guard let validateHDR = context.validateHDRCameraRequest else { throw AdjustmentTransferError.incompatible("hdr.camera_development") }
+            if !context.storesLookOnSettings {
+                if hdr.cameraDevelopmentSettings.fbddLevel != 0 { result.settings.hdrCameraAIEnabled = false }
+                var dev = result.settings; dev.hdrCameraAIEnabled = false; try validateHDR(dev)
+            } else { try validateHDR(result.settings) }
+        }
+        return result
     }
     private static func supportsHDRTransfer(_ context: AdjustmentTransferContext) -> Bool {
         (!context.isRaw && context.sourceIsHDR) || (context.isRaw && context.sourceSupportsCameraHDR)

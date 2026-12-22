@@ -37,6 +37,7 @@ extension HDRImage {
                            includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                            session: OpaquePointer,
                            rawDetail: Bool = true,
+                           captureSharpening: CaptureSharpeningSettings? = nil,
                            cancelled: () -> Bool = { false },
                            progress: ((Double) -> Void)? = nil) throws -> sony2fuji_hdr_stream_result_v1 {
         var options = try makeRenderOptions(intent: SONY2FUJI_INTENT_FINAL, longEdge: longEdge)
@@ -48,6 +49,7 @@ extension HDRImage {
                 url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                 session: session, camera: settings.cameraDevelopmentSettings,
                 rawDetail: rawDetail,
+                captureSharpening: captureSharpening,
                 deferSdr: !info.isProRAW,
                 progress: progress.map { report in { report($0 * decodeWeight) } },
                 cancelled: predicate

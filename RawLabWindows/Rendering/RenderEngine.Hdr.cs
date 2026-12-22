@@ -138,6 +138,7 @@ internal sealed partial class RenderEngine
             if (!raster) Native.Check(Native.sony2fuji_session_get_raw_exposure(session, out baseline, out _), session);
             var calibrated = !raster && Native.sony2fuji_session_get_effective_raw_white_balance(session, out temperature, out tint) == 0;
             var supportsRawDetail = !raster && QueryRawSupportsDetail(session);
+            var captureSharpeningReport = !raster ? QueryCaptureSharpeningReport(session) : null;
             var normalX3f = !raster && Native.sony2fuji_is_normal_x3f(path, settings.X3fMode) != 0;
             var count = (double)targetWidth * targetHeight;
             var fallbackReason = LastFallbackReason;
@@ -169,7 +170,8 @@ internal sealed partial class RenderEngine
                 checked((int)nativeHeight),
                 fallbackReason: fallbackReason,
                 gpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
-                supportsRawDetail: supportsRawDetail);
+                supportsRawDetail: supportsRawDetail,
+                captureSharpeningReport: captureSharpeningReport);
             return true;
         }
         catch
@@ -298,9 +300,11 @@ internal sealed partial class RenderEngine
         {
             image = pair.SDRBitmap;
         }
+        var captureSharpeningReport = info.IsCameraRaw && !info.IsProRAW ? QueryCaptureSharpeningReport(session) : null;
         return new(image, clippingMask, histogram, shadows, highlights, 0, null, LastBackend,
             NativeWidth: checked((int)pair.OutputNativeWidth), NativeHeight: checked((int)pair.OutputNativeHeight), HDR: pair,
-            SupportsRawDetail: info.IsCameraRaw && !info.IsProRAW && info.SupportsRawDetail);
+            SupportsRawDetail: info.IsCameraRaw && !info.IsProRAW && info.SupportsRawDetail,
+            CaptureSharpeningReport: captureSharpeningReport);
     }
 
     private RenderedImage? RenderHDRAsSDR(string path, Adjustments settings, string? lut, int edge, string? output,

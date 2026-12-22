@@ -162,7 +162,8 @@ inline void publishPair(
     float sdrHeadroom,
     uint32_t headroomKind,
     hdr::ExportSourceMetadata meta,
-    sony2fuji_hdr_image_pair_v1* result
+    sony2fuji_hdr_image_pair_v1* result,
+    const RAWCaptureSharpeningReport* captureSharpeningReport = nullptr
 ) {
     auto record = std::make_shared<hdr::OwnedPairRecord>();
     record->pixels = std::move(pixels);
@@ -170,6 +171,10 @@ inline void publishPair(
     record->sdrContentHeadroom = sdrHeadroom;
     record->sourceHeadroomKind = headroomKind;
     record->meta = std::move(meta);
+    if (captureSharpeningReport) {
+        record->hasCaptureSharpeningReport = true;
+        record->captureSharpeningReport = *captureSharpeningReport;
+    }
     auto fillView = [](ImageData& img, float h) {
         static_assert(sizeof(RGB) == 12);
         auto b = initialized<sony2fuji_hdr_buffer_v1>();

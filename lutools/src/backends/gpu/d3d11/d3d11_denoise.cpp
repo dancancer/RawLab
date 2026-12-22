@@ -36,6 +36,7 @@ class Device final : public FilterDevice {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11ComputeShader> shader;
+    ComPtr<ID3D11ComputeShader> captureShader;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11Buffer> staging;
     size_t stagingBytes = 0;
@@ -146,7 +147,19 @@ public:
         auto& b = static_cast<Buffer&>((other ? *other : *dummy).underlying());
         auto& c = static_cast<Buffer&>(output.underlying());
         auto& d = static_cast<Buffer&>((second ? *second : *dummy).underlying());
-        context->CSSetShader(shader.Get(), nullptr, 0);
+        ID3D11ComputeShader* activeShader = shader.Get();
+        if (params.stage >= static_cast<uint32_t>(FilterStage::CaptureGaussH)) {
+            if (!captureShader) {
+                const std::string csSource = std::string(d3d11FilterFloatShaderPrefix()) + captureSharpeningShaderBody() +
+                    "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { captureSharpeningPixel(baseIndex + id.x); }\n";
+                const auto bytecode = compileD3D11Shader(
+                    "RawLab capture sharpening", csSource, "main", "cs_5_0",
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+                checked(device->CreateComputeShader(bytecode.data(), bytecode.size(), nullptr, &captureShader));
+            }
+            activeShader = captureShader.Get();
+        }
+        context->CSSetShader(activeShader, nullptr, 0);
         auto cb = constants.Get(); context->CSSetConstantBuffers(0, 1, &cb);
         ID3D11ShaderResourceView* views[] = {a.srv.Get(), b.srv.Get()};
         ID3D11UnorderedAccessView* outputs[] = {c.uav.Get(), second ? d.uav.Get() : nullptr};

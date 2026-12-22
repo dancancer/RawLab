@@ -215,6 +215,7 @@ enum class AdjustmentField(val id: String) {
 sealed interface AdjustmentScope {
     val includeMasks: Boolean get() = false
     val includeHeal: Boolean get() = false
+    val includeCaptureSharpening: Boolean get() = false
 
     data object All : AdjustmentScope
     data object Modified : AdjustmentScope
@@ -222,10 +223,12 @@ sealed interface AdjustmentScope {
         val fields: Set<AdjustmentField>,
         override val includeMasks: Boolean = false,
         override val includeHeal: Boolean = false,
+        override val includeCaptureSharpening: Boolean = false,
     ) : AdjustmentScope
     data class Full(
         val modifiedOnly: Boolean,
         override val includeMasks: Boolean = false,
         override val includeHeal: Boolean = false,
+        override val includeCaptureSharpening: Boolean = false,
     ) : AdjustmentScope
 }

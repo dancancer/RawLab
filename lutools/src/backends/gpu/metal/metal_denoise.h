@@ -17,5 +17,9 @@ bool tryRunMetalWaveletFilter(FilterDevice& device, const float* input, int widt
                               const WaveletFilterSettings& settings, float* output);
 bool tryRunMetalGuidedFilter(FilterDevice& device, const float* guide, const float* input, int width, int height,
                              int radius, float epsilon, float* output);
+bool metalCaptureSharpening(const CaptureSharpeningGpuRequest& request,
+                            CaptureSharpeningGpuResult* result = nullptr);
+bool tryRunMetalCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
+                                  CaptureSharpeningGpuResult* result = nullptr);
 
 }

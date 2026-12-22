@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 
 extension ContentView {
     func supportsHDR(_ tool: EditorToolSelection) -> Bool {
-        if tool == .film || tool == .geometry || tool.hdrRenditionKeyPath != nil { return true }
+        if tool == .film || tool == .geometry || tool.hdrRenditionKeyPath != nil || (tool == .captureSharpening && viewModel.isCameraRawHDR && viewModel.rawSourceSupportsDetail) { return true }
         if case .adjustment(let kind)=tool {
             return kind.hdrKeyPath != nil || kind == .hsl || kind == .colorGrading || kind == .vignette || kind == .grain
         }

@@ -30,6 +30,7 @@ internal sealed class AppPaths
     internal string InspectorPreferencesPath => Path.Combine(Root, "inspector-preferences.json");
     internal string ScopesPreferencesPath => Path.Combine(Root, "scopes-preferences.json");
     internal string ExportPreferencesPath => Path.Combine(Root, "export-preferences.json");
+    internal string CaptureSharpeningPreferencesPath => Path.Combine(Root, "capture-sharpening-preferences.json");
     internal string LanguagePreferencePath => Path.Combine(Root, "language.txt");
     internal string FoldersPath => Path.Combine(Root, "folders.json");
     internal string RecentLooksPath => Path.Combine(Root, "recent-looks.json");
