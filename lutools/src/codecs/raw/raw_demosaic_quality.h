@@ -20,4 +20,24 @@ inline bool captureSharpeningSource(bool bayerSource, bool xTrans, bool fujiSupe
     return (bayerSource || xTrans) && !fujiSuperCcd;
 }
 
+inline thread_local bool gViewportFastDemosaic = false;
+
+class ViewportFastDemosaicScope {
+    bool previous_;
+public:
+    explicit ViewportFastDemosaicScope(bool enabled) noexcept
+        : previous_(gViewportFastDemosaic) {
+        gViewportFastDemosaic = enabled;
+    }
+    ~ViewportFastDemosaicScope() noexcept {
+        gViewportFastDemosaic = previous_;
+    }
+    ViewportFastDemosaicScope(const ViewportFastDemosaicScope&) = delete;
+    ViewportFastDemosaicScope& operator=(const ViewportFastDemosaicScope&) = delete;
+};
+
+inline bool viewportFastDemosaicEnabled() noexcept {
+    return gViewportFastDemosaic;
+}
+
 }

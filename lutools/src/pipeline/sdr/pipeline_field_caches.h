@@ -182,6 +182,9 @@ private:
     RenderStatus preflightAndResolveSource();
     RenderStatus loadLookAndAdmitGpu();
     RenderStatus prepareWorkingPixelsAndFieldCaches();
+    bool computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const;
+    bool computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const;
+    bool canUseViewportHalfSizeRaw() const;
     void ensureCpuBasicToneField();
     std::optional<RenderStatus> dispatchGpuOrCpuStages();
     RenderStatus finalizeAndWriteOutput(

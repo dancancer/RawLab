@@ -492,7 +492,8 @@ private:
         bool* isLinear,
         bool copyImage = true,
         bool applyAI = true,
-        bool forceFullResolution = false
+        bool forceFullResolution = false,
+        bool allowViewportHalfSize = false
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
 

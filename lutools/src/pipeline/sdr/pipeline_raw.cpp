@@ -11,6 +11,7 @@
 #include "base/parsed_resource_cache.h"
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
+#include "codecs/raw/raw_demosaic_quality.h"
 #include "codecs/raw/x3f_processor.h"
 #include "sony2fuji/camera_input_profile.h"
 
@@ -354,13 +355,12 @@ RenderStatus Pipeline::loadRawImage(
     bool* isLinear,
     bool copyImage,
     bool applyAI,
-    bool forceFullResolution
+    bool forceFullResolution,
+    bool allowViewportHalfSize
 ) {
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
-    if (!buildRawCacheWbKeys(params, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) {
-        return RenderStatus::IoError;
-    }
+    if (!buildRawCacheWbKeys(params, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) return RenderStatus::IoError;
     const bool useAI = applyAI && aiEnabled();
     const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
     auto wbOptions = rawWhiteBalanceOptions(params);
@@ -397,11 +397,11 @@ RenderStatus Pipeline::loadRawImage(
         }
         wbOptions.inputProfile = resolvedInputProfile.get();
     }
-    const bool interactive = !forceFullResolution && !normalX3f && !useAI && viewportCache_->interactivePreview &&
-        state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 && !state_->photoEffects.active() &&
-        params.intent == RenderIntent::Preview &&
-        (params.outputTarget == RenderOutputTarget::Buffer ||
-         params.outputTarget == RenderOutputTarget::GpuSurface) &&
+    const bool allowHalfSize = !forceFullResolution && !normalX3f && !useAI &&
+        (viewportCache_->interactivePreview || allowViewportHalfSize) &&
+        state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 &&
+        (allowViewportHalfSize || !state_->photoEffects.active()) && params.intent == RenderIntent::Preview &&
+        (params.outputTarget == RenderOutputTarget::Buffer || params.outputTarget == RenderOutputTarget::GpuSurface) &&
         !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera);
     std::string key = wbBaseKey + ":" + std::to_string(static_cast<int>(params.wbMode));
     for (float multiplier : params.wbMul) key += ":" + std::to_string(multiplier);
@@ -413,7 +413,7 @@ RenderStatus Pipeline::loadRawImage(
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
     const std::string exactKey = key + ":exact";
-    const bool halfSize = interactive && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
+    const bool halfSize = allowHalfSize && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
@@ -508,6 +508,7 @@ RenderStatus Pipeline::loadRawImage(
         try {
             PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
             DemosaicCounterScope demosaicCounterScope(&rawCache_->demosaicCount);
+            detail::ViewportFastDemosaicScope fastDemosaicScope(allowViewportHalfSize && halfSize);
             result = processor.process(options, decoded);
         } catch (...) {
             rawCache_->rawProcessor.reset();
@@ -534,9 +535,7 @@ RenderStatus Pipeline::loadRawImage(
             prepared.reset();
         }
 #endif
-        if (preserveExistingOnAbort) {
-            invalidateRawDerivedCaches();
-        }
+        if (preserveExistingOnAbort) invalidateRawDerivedCaches();
         rawCache_->rawNativeSize = halfSize ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
         if (rawCache_->rawNativeSize.first > 0 && rawCache_->rawNativeSize.second > 0) {
             rawCache_->probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state_->x3fMode));

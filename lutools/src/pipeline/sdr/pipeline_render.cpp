@@ -330,11 +330,12 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     const bool geometryActive = features_.geometry;
 
     RenderStatus status = RenderStatus::Ok;
+    bool hasWaveletWbMatrix = false;
+    ColorConverter::Matrix3x3 waveletWbMatrix{};
     if (local_.inputType == RenderInputType::Raw) {
         bool wbMatrixShortcutUsed = false;
         if (viewport.interactivePreview && viewportPreview_ && previewToBuffer_ &&
-            !waveletActive && !roiActive_ && !normalX3f_ && !useAI_ &&
-            !((geometryActive || atmosphereActive) && std::pair{rawCache.rawCache.width, rawCache.rawCache.height} != rawCache.rawNativeSize) &&
+            !roiActive_ && !normalX3f_ && !useAI_ &&
             !rawCache.rawDisplayReferred && !rawCache.rawCache.empty() && rawCache.rawCacheWbValid &&
             (rawCache.rawProcessor || rawCache.hasCachedRawWb) &&
             local_.wbMode != RenderWhiteBalanceMode::Auto &&
@@ -342,78 +343,35 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
             const bool keysOk = pipeline_.buildRawCacheWbKeys(local_, baseSourceKey, fileKey, wbBaseKey, previewExposureKey);
             const bool cachedHalfSize = std::pair{rawCache.rawCache.width, rawCache.rawCache.height} != rawCache.rawNativeSize;
-            previewExposureKey += cachedHalfSize ? ":half" : ":full";
+            const std::string fullPreviewExposureKey = previewExposureKey + ":full";
+            const std::string halfPreviewExposureKey = previewExposureKey + ":half";
             const bool exposureOk = state.rawExposureMode != RawExposureMode::Preview ||
                 (rawCache.rawCacheAnchoredPreview &&
                  (local_.wbMode == RenderWhiteBalanceMode::Camera || local_.wbMode == RenderWhiteBalanceMode::Temperature) &&
-                 rawCache.previewExposureKey == previewExposureKey);
+                 (rawCache.previewExposureKey == fullPreviewExposureKey ||
+                  rawCache.previewExposureKey == halfPreviewExposureKey));
             if (keysOk && wbBaseKey == rawCache.rawCacheWbBaseKey && exposureOk) {
-                bool sizeOk = std::pair{rawCache.rawCache.width, rawCache.rawCache.height} == rawCache.rawNativeSize;
+                bool sizeOk = !cachedHalfSize;
                 if (!sizeOk) {
-                    uint32_t reqW = 0, reqH = 0;
-                    const RenderStatus szStatus = computeTargetSize(local_,
-                        static_cast<uint32_t>(rawCache.rawNativeSize.first),
-                        static_cast<uint32_t>(rawCache.rawNativeSize.second), &reqW, &reqH);
-                    sizeOk = szStatus == RenderStatus::Ok &&
-                        reqW <= static_cast<uint32_t>(rawCache.rawCache.width) &&
-                        reqH <= static_cast<uint32_t>(rawCache.rawCache.height);
+                    int reqW = 0, reqH = 0;
+                    sizeOk = computeRequiredViewportSourceSize(
+                        rawCache.rawNativeSize.first, rawCache.rawNativeSize.second, reqW, reqH) &&
+                        reqW <= rawCache.rawCache.width && reqH <= rawCache.rawCache.height;
                 }
                 if (sizeOk) {
-                    float targetMul[3]{};
-                    bool hasTarget = false;
-                    if (local_.wbMode == RenderWhiteBalanceMode::Camera) {
-                        std::copy_n(rawCache.rawCacheAsShotWbMul.data(), 3, targetMul);
-                        hasTarget = true;
-                    } else if (local_.wbMode == RenderWhiteBalanceMode::Temperature) {
-                        hasTarget = rawCache.computeCachedTemperatureWhiteBalanceMultipliers(
-                            local_.temperature, local_.tint, targetMul);
-                    } else if (local_.wbMode == RenderWhiteBalanceMode::Custom &&
-                               std::isfinite(local_.wbMul[0]) && local_.wbMul[0] > 0.0f &&
-                               std::isfinite(local_.wbMul[1]) && local_.wbMul[1] > 0.0f &&
-                               std::isfinite(local_.wbMul[2]) && local_.wbMul[2] > 0.0f) {
-                        targetMul[0] = local_.wbMul[0] / local_.wbMul[1];
-                        targetMul[1] = 1.0f;
-                        targetMul[2] = local_.wbMul[2] / local_.wbMul[1];
-                        hasTarget = true;
-                    }
-                    if (hasTarget) {
-                        float ratio[3]{};
-                        bool validRatio = true;
-                        for (int c = 0; c < 3; ++c) {
-                            ratio[c] = targetMul[c] / rawCache.rawCacheAppliedWbMul[c];
-                            if (!std::isfinite(ratio[c]) || ratio[c] <= 0.0f) {
-                                validRatio = false;
-                                break;
-                            }
-                        }
-                        if (validRatio) {
-                            if (std::abs(ratio[0] - 1.0f) > 1e-6f || std::abs(ratio[2] - 1.0f) > 1e-6f) {
-                                ColorConverter::Matrix3x3 M;
-                                for (int r = 0; r < 3; ++r)
-                                    for (int c = 0; c < 3; ++c)
-                                        M[r][c] = rawCache.rawCacheCamToSrgb[r][c];
-                                const auto M_inv = ColorConverter::invertMatrix(M);
-                                const ColorConverter::Matrix3x3 D{{
-                                    {ratio[0], 0.0f, 0.0f},
-                                    {0.0f, ratio[1], 0.0f},
-                                    {0.0f, 0.0f, ratio[2]}
-                                }};
-                                const auto W = ColorConverter::multiplyMatrices(M, ColorConverter::multiplyMatrices(D, M_inv));
-                                const auto B = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
-                                const auto T = ColorConverter::multiplyMatrices(W, B);
-                                bool finiteT = true;
-                                for (const auto& row : T)
-                                    for (float v : row)
-                                        if (!std::isfinite(v)) finiteT = false;
-                                if (finiteT) {
-                                    local_.hasCustomToSrgb = true;
-                                    local_.customToSrgb = T;
-                                    wbMatrixShortcutUsed = true;
-                                }
+                    bool hasMatrix = false;
+                    ColorConverter::Matrix3x3 mat{};
+                    if (computeWbShortcutMatrix(hasMatrix, mat)) {
+                        if (hasMatrix) {
+                            if (waveletActive) {
+                                hasWaveletWbMatrix = true;
+                                waveletWbMatrix = mat;
                             } else {
-                                wbMatrixShortcutUsed = true;
+                                local_.hasCustomToSrgb = true;
+                                local_.customToSrgb = mat;
                             }
                         }
+                        wbMatrixShortcutUsed = true;
                     }
                 }
             }
@@ -426,16 +384,18 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             caches.lensReport = caches.rawLensReport;
             status = RenderStatus::Ok;
         } else {
-            const bool forceFullRes = geometryActive || atmosphereActive ||
-                (basicToneActive && !(viewport.interactivePreview && viewportPreview_));
-            status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true, forceFullRes);
+            const bool allowViewportHalf = canUseViewportHalfSizeRaw();
+            const bool forceFullRes = !allowViewportHalf &&
+                (geometryActive || atmosphereActive ||
+                 (basicToneActive && !(viewport.interactivePreview && viewportPreview_)));
+            status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true,
+                forceFullRes, allowViewportHalf);
             if (status == RenderStatus::Ok && viewportPreview_ &&
                 std::pair{image_.width, image_.height} != rawCache.rawNativeSize) {
-                const auto [sourceWidth, sourceHeight] = rawCache.rawNativeSize;
-                uint32_t width = 0, height = 0;
-                status = computeTargetSize(local_, static_cast<uint32_t>(sourceWidth), static_cast<uint32_t>(sourceHeight), &width, &height);
-                if (status == RenderStatus::Ok && (width > uint32_t(image_.width) || height > uint32_t(image_.height))) {
-                    status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true, true);
+                int reqW = 0, reqH = 0;
+                if (!computeRequiredViewportSourceSize(rawCache.rawNativeSize.first, rawCache.rawNativeSize.second, reqW, reqH) ||
+                    reqW > image_.width || reqH > image_.height) {
+                    status = pipeline_.loadRawImage(local_, image_, &colorSpace_, &isLinear_, false, true, true, false);
                 }
             }
             if (status == RenderStatus::Ok && !viewportPreview_ && (!gpuPipeline_ || waveletActive)) {
@@ -485,10 +445,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     pipeline_.syncSourceIdentityKey(
         pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
 
-    atmosphereSourceWidth_ = image_.width;
-    atmosphereSourceHeight_ = image_.height;
     const auto [canvasWidth, canvasHeight] = viewportPreview_ && local_.inputType == RenderInputType::Raw
         ? rawCache.rawNativeSize : std::pair{image_.width, image_.height};
+    atmosphereSourceWidth_ = canvasWidth;
+    atmosphereSourceHeight_ = canvasHeight;
     const auto native = geometryOutputSize(canvasWidth, canvasHeight, state.geometry);
     nativeWidth_ = static_cast<uint32_t>(native.first);
     nativeHeight_ = static_cast<uint32_t>(native.second);
@@ -500,6 +460,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     if (status != RenderStatus::Ok) return status;
 
     bool resizedViewportRaw = false;
+    bool deferredWaveletRawCopy = false;
     if (viewportPreview_) {
         uint32_t width = targetWidth_, height = targetHeight_;
         if (neighborhoodActive && width >= nativeWidth_ && height >= nativeHeight_) {
@@ -538,6 +499,11 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                         image_.height = viewport.viewportRawCache.height;
                         image_.pixels.clear();
                         gpuSourceIsViewportRaw_ = true;
+                    } else if (waveletActive) {
+                        image_.width = viewport.viewportRawCache.width;
+                        image_.height = viewport.viewportRawCache.height;
+                        image_.pixels.clear();
+                        deferredWaveletRawCopy = true;
                     } else {
                         image_ = viewport.viewportRawCache.toImageData();
                     }
@@ -556,6 +522,11 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
                     image_.height = rawCache.rawCache.height;
                     image_.pixels.clear();
                     gpuSourceIsFullRaw_ = true;
+                } else if (waveletActive) {
+                    image_.width = rawCache.rawCache.width;
+                    image_.height = rawCache.rawCache.height;
+                    image_.pixels.clear();
+                    deferredWaveletRawCopy = true;
                 } else {
                     image_ = rawCache.rawCache.toImageData();
                 }
@@ -568,12 +539,19 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
 
     if (waveletActive) {
         checkProcessingCancellation();
+        auto materializeDeferredWaveletRaw = [&]() {
+            if (!deferredWaveletRawCopy) return;
+            image_ = resizedViewportRaw ? viewport.viewportRawCache.toImageData() : rawCache.rawCache.toImageData();
+            deferredWaveletRawCopy = false;
+        };
         if (fastWavelet_) {
             uint32_t width = 0, height = 0;
             status = computeTargetSize(local_, static_cast<uint32_t>(image_.width), static_cast<uint32_t>(image_.height), &width, &height);
             if (status != RenderStatus::Ok) return status;
-            if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height))
+            if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height)) {
+                materializeDeferredWaveletRaw();
                 image_ = resizeBilinear(image_, width, height);
+            }
         }
         const bool cacheable = local_.inputType == RenderInputType::Raw && (!fastWavelet_ || viewportPreview_);
         uint32_t baselineBits = 0;
@@ -587,8 +565,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             : (cpuAnalysis_ && entry && entry->matches(state.waveletDenoise, GpuMode::Off) && entry->cpuExecuted);
         if (cacheHit) {
             image_ = entry->image;
+            deferredWaveletRawCopy = false;
             ++caches.waveletCache.diagnostics.outputHits;
         } else {
+            materializeDeferredWaveletRaw();
             const bool preserveCachedOutput = cpuAnalysis_ && cachedMatches;
             if (entry && !preserveCachedOutput) {
                 entry->image = {};
@@ -654,6 +634,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             if (runtime) runtime->releaseGpuSourceCaches();
         }
         colorSpace_ = ColorSpace::sRGB;
+        if (hasWaveletWbMatrix) {
+            local_.hasCustomToSrgb = true;
+            local_.customToSrgb = waveletWbMatrix;
+        }
     }
 
     local_.lut = lut_;

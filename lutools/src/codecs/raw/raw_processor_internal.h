@@ -261,6 +261,7 @@ private:
         DcrawWhiteBalanceMode whiteBalance = DcrawWhiteBalanceMode::Camera;
         std::array<float, 4> multipliers{};
         bool halfSize = false;
+        bool fastAhdDemosaic = false;
         int rawNoiseReduction = 0;
         const RAWBayerOverride* replacement = nullptr;
         const HDRCameraProfile* cameraProfile = nullptr;
@@ -290,7 +291,11 @@ private:
         bool metadataReady,
         bool autoWB
     );
-    ErrorCode admitDemosaicMemory(const RAWProcessOptions& options, bool effectiveHalfSize) const;
+    ErrorCode admitDemosaicMemory(
+        const RAWProcessOptions& options,
+        bool effectiveHalfSize,
+        bool fullResSingleDemosaic = false
+    ) const;
     ErrorCode resolveProcessCameraMatrix(
         const RAWProcessOptions& options,
         int channels,
