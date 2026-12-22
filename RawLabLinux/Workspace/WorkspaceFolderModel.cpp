@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
-#include <sys/stat.h>
 
 namespace rawlab {
 namespace {
@@ -31,21 +30,6 @@ bool isPathSameOrUnder(const QString& path, const QString& ancestor) {
         return path.startsWith(QLatin1Char('/'));
     }
     return path.startsWith(ancestor + QLatin1Char('/'));
-}
-
-qint64 statMtimeNs(const QString& path) {
-    struct stat st{};
-    const QByteArray utf8 = path.toUtf8();
-    if (::stat(utf8.constData(), &st) != 0) {
-        return 0;
-    }
-#if defined(__APPLE__)
-    return static_cast<qint64>(st.st_mtimespec.tv_sec) * 1000000000LL +
-           static_cast<qint64>(st.st_mtimespec.tv_nsec);
-#else
-    return static_cast<qint64>(st.st_mtim.tv_sec) * 1000000000LL +
-           static_cast<qint64>(st.st_mtim.tv_nsec);
-#endif
 }
 
 QString realpathOrClean(const QString& path) {
@@ -257,11 +241,11 @@ bool WorkspaceFolderModel::selectFolder(const QString& dirPath) {
     }
     bool underExistingRoot = false;
     for (const QString& root : rootFolders_) {
-        if (canon == root || canon.startsWith(root + QLatin1Char('/'))) {
+        if (isPathSameOrUnder(canon, root)) {
             underExistingRoot = true;
             // Expand ancestor chain under root so selected subfolder stays visible.
             QString cur = QFileInfo(canon).absolutePath();
-            while (!cur.isEmpty() && (cur == root || cur.startsWith(root + QLatin1Char('/')))) {
+            while (!cur.isEmpty() && isPathSameOrUnder(cur, root)) {
                 expandedPaths_.insert(cur);
                 if (cur == root) break;
                 const QString parent = QFileInfo(cur).absolutePath();
@@ -517,12 +501,7 @@ QSet<QString> WorkspaceFolderModel::queryEditedCanonicalKeys() const {
     }
 
     const QString editsJson = QDir(dataDir_).filePath(QStringLiteral("Edits/edits.json"));
-    const qint64 jsonMtime = statMtimeNs(editsJson);
-    const qint64 notifyMtime = std::max(
-        statMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify"))),
-        statMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db-wal")))
-    );
-    const bool allowJsonFallback = !dbLoaded || (jsonMtime > notifyMtime);
+    const bool allowJsonFallback = !dbLoaded;
     QFile jf(editsJson);
     if (allowJsonFallback && jf.exists() && !QFileInfo(editsJson).isSymLink() && jf.open(QIODevice::ReadOnly)) {
         QJsonParseError err{};

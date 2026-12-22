@@ -22,21 +22,6 @@
 namespace rawlab {
 namespace {
 
-qint64 fileMtimeNs(const QString& path) {
-    struct stat st{};
-    const QByteArray utf8 = path.toUtf8();
-    if (::stat(utf8.constData(), &st) != 0) {
-        return 0;
-    }
-#if defined(__APPLE__)
-    return static_cast<qint64>(st.st_mtimespec.tv_sec) * 1000000000LL +
-           static_cast<qint64>(st.st_mtimespec.tv_nsec);
-#else
-    return static_cast<qint64>(st.st_mtim.tv_sec) * 1000000000LL +
-           static_cast<qint64>(st.st_mtim.tv_nsec);
-#endif
-}
-
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
 inline constexpr int kJsonMirrorMaxRecords = 128;
 
@@ -629,19 +614,11 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
-    const qint64 jsonMtime = fileMtimeNs(jsonPath);
-    const qint64 notifyMtime = std::max(
-        fileMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify"))),
-        fileMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db-wal")))
-    );
-    const bool nativeIsNewer = notifyMtime >= jsonMtime;
-    const bool pickNative = foundNative && (preferNativeDb || !foundOnDisk || nativeIsNewer);
-
     QJsonObject chosenRecord;
-    if (pickNative) {
+    if (foundNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
         const QString rawSlice = unk.value(QStringLiteral("raw_bridge_slice")).toString();
-        if (!rawSlice.isEmpty() && !preferNativeDb && !nativeIsNewer) {
+        if (!rawSlice.isEmpty() && !preferNativeDb) {
             const QJsonDocument sliceDoc = QJsonDocument::fromJson(rawSlice.toUtf8());
             if (sliceDoc.isObject()) {
                 chosenRecord = sliceDoc.object();
@@ -650,7 +627,7 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
-    } else if (foundOnDisk && !(dbOpened && (preferNativeDb || nativeIsNewer))) {
+    } else if (foundOnDisk && !dbOpened) {
         chosenRecord = diskRecord;
     } else {
         return false;

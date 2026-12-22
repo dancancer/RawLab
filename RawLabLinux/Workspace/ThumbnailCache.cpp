@@ -300,33 +300,39 @@ void ThumbnailCache::invalidatePhoto(const QString& photoPath) {
         return;
     }
     const std::string canonUtf8 = canon.toStdString();
-    std::lock_guard<std::mutex> lock(mutex_);
-    ++photoEpochs_[canonUtf8];
-    for (auto it = queue_.begin(); it != queue_.end(); ) {
-        if (it->canonicalUtf8 == canonUtf8) {
-            inFlightCallbacks_.erase(it->inflightKey);
-            it = queue_.erase(it);
-        } else {
-            ++it;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++photoEpochs_[canonUtf8];
+        for (auto it = queue_.begin(); it != queue_.end(); ) {
+            if (it->canonicalUtf8 == canonUtf8) {
+                inFlightCallbacks_.erase(it->inflightKey);
+                it = queue_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = lru_.begin(); it != lru_.end(); ) {
+            if (it->key.canonicalPath == canon) {
+                cacheMap_.erase(cacheKeyString(it->key));
+                it = lru_.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
-    for (auto it = lru_.begin(); it != lru_.end(); ) {
-        if (it->key.canonicalPath == canon) {
-            cacheMap_.erase(cacheKeyString(it->key));
-            it = lru_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    idleCv_.notify_all();
 }
 
 void ThumbnailCache::clearAll() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    ++generation_;
-    queue_.clear();
-    inFlightCallbacks_.clear();
-    cacheMap_.clear();
-    lru_.clear();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++generation_;
+        queue_.clear();
+        inFlightCallbacks_.clear();
+        cacheMap_.clear();
+        lru_.clear();
+    }
+    idleCv_.notify_all();
 }
 
 bool ThumbnailCache::waitForIdle(int timeoutMs) {

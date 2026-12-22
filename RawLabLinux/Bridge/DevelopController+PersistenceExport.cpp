@@ -116,13 +116,14 @@ void DevelopController::enqueueAsyncSaveCurrent() {
     const QString pathSnapshot = currentPath_;
     const DarkroomState stateSnapshot = state_;
     const bool rasterSnapshot = isRasterPhoto_;
+    const uint64_t savedPhotoEpoch = photoEpoch_;
     const uint64_t savedGen = editGeneration_;
     QPointer<DevelopController> self(this);
     editStore_.enqueueSaveAsync(
         pathSnapshot,
         stateSnapshot,
         rasterSnapshot,
-        [self, savedGen, stateSnapshot](
+        [self, savedPhotoEpoch, savedGen, stateSnapshot](
             uint64_t epoch,
             const QString& savedPath,
             bool ok,
@@ -133,10 +134,10 @@ void DevelopController::enqueueAsyncSaveCurrent() {
             if (auto* app = QCoreApplication::instance()) {
                 QMetaObject::invokeMethod(
                     app,
-                    [self, epoch, savedPath, ok, skipped, writeStamp, err, savedGen, stateSnapshot] {
+                    [self, epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot] {
                         if (self) {
                             self->handleAsyncSaveCompleted(
-                                epoch, savedPath, ok, skipped, writeStamp, err, savedGen, stateSnapshot
+                                epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot
                             );
                         }
                     },
@@ -154,15 +155,20 @@ void DevelopController::handleAsyncSaveCompleted(
     bool skipped,
     const EditWriteStamp& writeStamp,
     const QString& error,
+    uint64_t savedPhotoEpoch,
     uint64_t savedGeneration,
     const DarkroomState& stateSnapshot
 ) {
     if (ok && !skipped && writeStamp.valid && storeWatcher_) {
         storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
     }
-    if (!skipped && photoPath == currentPath_) {
+    if (!skipped &&
+        savedPhotoEpoch == photoEpoch_ &&
+        photoPath == currentPath_ &&
+        savedGeneration >= lastCommittedGeneration_) {
         if (ok) {
             lastCommittedState_ = stateSnapshot;
+            lastCommittedGeneration_ = savedGeneration;
             if (savedGeneration == editGeneration_) {
                 dirtySave_ = false;
                 saveStatusText_ = trKey(QStringLiteral("已保存"));
@@ -207,6 +213,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     }
     if (ok) {
         lastCommittedState_ = stateSnapshot;
+        lastCommittedGeneration_ = editGeneration_;
         saveStatusText_ = trKey(QStringLiteral("已保存"));
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();

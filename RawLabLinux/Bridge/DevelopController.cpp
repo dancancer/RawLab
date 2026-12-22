@@ -92,6 +92,7 @@ void DevelopController::openFile(const QString& path) {
     saveTimer_.stop();
     dirtySave_ = false;
     ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
@@ -225,6 +226,7 @@ void DevelopController::clearPhoto() {
     saveTimer_.stop();
     dirtySave_ = false;
     ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
@@ -753,6 +755,7 @@ void DevelopController::resetAdjustments() {
     if (hasPhoto_) {
         scheduleRender(false);
         dirtySave_ = true;
+        ++editGeneration_;
         (void)flushPendingSave();
     }
 }

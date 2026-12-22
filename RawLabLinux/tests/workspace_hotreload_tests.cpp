@@ -480,6 +480,34 @@ private slots:
             }
         }
 
+        // 2b. Saving sibling photoB (rewriting edits.json AFTER .edits.notify) must NEVER resurrect
+        // hard-deleted photoA badge or roll back photoB/CLI edits on fresh bridge/model restart!
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), photoB, 2.0));
+        rawlab::DarkroomState stSibling{};
+        stSibling.params.exposureEv = 0.5f;
+        const QString photoC = photoDir.filePath(QStringLiteral("photo_c.png"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), photoC));
+        QVERIFY(bridge.savePhotoEdit(photoC, stSibling, true));
+
+        rawlab::WorkspaceFolderModel freshModel;
+        freshModel.setDataDir(testDataDir_->path());
+        freshModel.selectFolder(photoDir.path());
+        for (const QVariant& item : freshModel.folderPhotos()) {
+            const QVariantMap row = item.toMap();
+            if (row.value(QStringLiteral("name")).toString() == QStringLiteral("photo_a.png")) {
+                QCOMPARE(row.value(QStringLiteral("isEdited")).toBool(), false);
+            }
+        }
+        rawlab::EditStoreBridge freshBridge;
+        freshBridge.setDataDir(testDataDir_->path());
+        rawlab::DarkroomState checkDeletedA{};
+        QVERIFY2(!freshBridge.loadPhotoEdit(photoA, catalog, checkDeletedA, nullptr, false),
+                 "Sibling save rewriting edits.json must not resurrect hard-deleted photoA");
+        rawlab::DarkroomState checkCliB{};
+        QVERIFY(freshBridge.loadPhotoEdit(photoB, catalog, checkCliB, nullptr, false));
+        QVERIFY2(std::abs(checkCliB.params.exposureEv - 2.0f) < 0.01f,
+                 "Sibling save rewriting edits.json must not roll back CLI edit on photoB");
+
         // 3. Tweaking a slider while conflict banner is visible must NOT auto-save over external edit on disk.
         controller.setAutoSaveTimerEnabled(false);
         controller.setExposureEv(0.7, false);

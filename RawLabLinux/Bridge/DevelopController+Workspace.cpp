@@ -258,6 +258,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     saveTimer_.stop();
     dirtySave_ = false;
     ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
     state_ = diskState;
     lastCommittedState_ = diskState;
     hasPendingExternalState_ = false;

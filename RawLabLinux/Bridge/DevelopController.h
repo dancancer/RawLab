@@ -322,6 +322,7 @@ private:
         bool skipped,
         const EditWriteStamp& writeStamp,
         const QString& error,
+        uint64_t savedPhotoEpoch,
         uint64_t savedGeneration,
         const DarkroomState& stateSnapshot
     );
@@ -374,6 +375,7 @@ private:
 
     bool dirtySave_ = false;
     uint64_t editGeneration_ = 0u;
+    uint64_t lastCommittedGeneration_ = 0u;
     bool autoSaveTimerEnabled_ = true;
     bool deferredExternalEditsCheck_ = false;
     bool externalReloadBannerVisible_ = false;

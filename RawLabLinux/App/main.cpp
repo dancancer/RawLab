@@ -401,6 +401,10 @@ int main(int argc, char* argv[]) {
         QString::fromUtf8(rawlab::generated::kVersion.data(),
                           static_cast<qsizetype>(rawlab::generated::kVersion.size())));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [] {
+        rawlab::ThumbnailCache::shared().clearAll();
+        (void)rawlab::ThumbnailCache::shared().waitForIdle(2000);
+    });
 
     StartupOptions opts;
     if (const int parseRc = parseStartupOptions(app, opts); parseRc != 0) {
