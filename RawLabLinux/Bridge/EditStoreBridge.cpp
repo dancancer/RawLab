@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <limits.h>
@@ -20,6 +21,21 @@
 
 namespace rawlab {
 namespace {
+
+qint64 fileMtimeNs(const QString& path) {
+    struct stat st{};
+    const QByteArray utf8 = path.toUtf8();
+    if (::stat(utf8.constData(), &st) != 0) {
+        return 0;
+    }
+#if defined(__APPLE__)
+    return static_cast<qint64>(st.st_mtimespec.tv_sec) * 1000000000LL +
+           static_cast<qint64>(st.st_mtimespec.tv_nsec);
+#else
+    return static_cast<qint64>(st.st_mtim.tv_sec) * 1000000000LL +
+           static_cast<qint64>(st.st_mtim.tv_nsec);
+#endif
+}
 
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
 inline constexpr int kJsonMirrorMaxRecords = 128;
@@ -385,6 +401,17 @@ QJsonObject buildMergedMacRecord(
 
 EditStoreBridge::EditStoreBridge() : dataDir_(defaultXdgDataDir()) {}
 
+EditStoreBridge::~EditStoreBridge() {
+    {
+        std::lock_guard<std::mutex> lock(saveQueueMutex_);
+        saveThreadShuttingDown_ = true;
+    }
+    saveQueueCv_.notify_all();
+    if (saveThread_.joinable()) {
+        saveThread_.join();
+    }
+}
+
 QString EditStoreBridge::defaultXdgDataDir() {
     if (const char* envDir = std::getenv("RAWLAB_DATA_DIR"); envDir != nullptr && *envDir != '\0') {
         return QDir::cleanPath(QString::fromUtf8(envDir));
@@ -400,6 +427,8 @@ QString EditStoreBridge::defaultXdgDataDir() {
 }
 
 void EditStoreBridge::setDataDir(const QString& dirPath) {
+    (void)drainPendingSaves(5000);
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const QString trimmed = dirPath.trimmed();
     const QString cleaned = trimmed.isEmpty() ? defaultXdgDataDir() : QDir(trimmed).absolutePath();
     if (cleaned != dataDir_) {
@@ -543,8 +572,10 @@ bool EditStoreBridge::loadPhotoEdit(
     const QString& photoPath,
     const CatalogRepository& catalog,
     DarkroomState& outState,
-    QString* errorOut
+    QString* errorOut,
+    bool preferNativeDb
 ) {
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     outState = DarkroomState{};
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
@@ -589,14 +620,19 @@ bool EditStoreBridge::loadPhotoEdit(
         sony2fuji_store_close(store);
     }
 
+    const qint64 jsonMtime = fileMtimeNs(jsonPath);
+    const qint64 notifyMtime = std::max(
+        fileMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify"))),
+        fileMtimeNs(QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db-wal")))
+    );
+    const bool nativeIsNewer = foundNative && (notifyMtime > jsonMtime);
+    const bool pickNative = foundNative && (preferNativeDb || !foundOnDisk || nativeIsNewer);
+
     QJsonObject chosenRecord;
-    if (foundOnDisk) {
-        chosenRecord = diskRecord;
-    } else if (foundNative) {
-        // Prefer raw_bridge_slice when present because it retains exact wrapper & unknown keys.
+    if (pickNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
         const QString rawSlice = unk.value(QStringLiteral("raw_bridge_slice")).toString();
-        if (!rawSlice.isEmpty()) {
+        if (!rawSlice.isEmpty() && !preferNativeDb && !nativeIsNewer) {
             const QJsonDocument sliceDoc = QJsonDocument::fromJson(rawSlice.toUtf8());
             if (sliceDoc.isObject()) {
                 chosenRecord = sliceDoc.object();
@@ -605,6 +641,8 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
+    } else if (foundOnDisk) {
+        chosenRecord = diskRecord;
     } else {
         return false;
     }
@@ -624,6 +662,7 @@ bool EditStoreBridge::savePhotoEdit(
     bool isRaster,
     QString* errorOut
 ) {
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
         return false;

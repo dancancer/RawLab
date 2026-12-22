@@ -100,6 +100,12 @@ Window {
         onAccepted: developController.openDirectoryUrl(selectedFolder)
     }
 
+    FolderDialog {
+        id: addFolderDialog
+        title: developController.trKey("添加目录")
+        onAccepted: developController.addWorkspaceFolderUrl(selectedFolder)
+    }
+
     FileDialog {
         id: openFileDialog
         title: developController.trKey("打开照片")
@@ -314,6 +320,7 @@ Window {
                         controller: developController
                         selectionMode: root.workspaceMode === "selection"
                         onOpenFolderRequested: openFolderDialog.open()
+                        onAddFolderRequested: addFolderDialog.open()
                     }
 
                     // 5 px draggable left splitter
@@ -476,6 +483,16 @@ Window {
                             }
                         }
 
+                        // Non-blocking external edit conflict banner
+                        ExternalReloadBanner {
+                            id: externalReloadBanner
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: errorBanner.visible ? (errorBanner.height + 26) : 16
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: 10
+                            controller: developController
+                        }
+
                         // CanvasErrorBanner
                         Rectangle {
                             id: errorBanner
@@ -542,6 +559,7 @@ Window {
                                 controller: developController
                                 selectionMode: root.workspaceMode === "selection"
                                 onOpenFolderRequested: openFolderDialog.open()
+                                onAddFolderRequested: addFolderDialog.open()
 
                                 Rectangle {
                                     anchors.right: parent.right

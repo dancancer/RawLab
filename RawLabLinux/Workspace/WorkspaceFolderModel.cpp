@@ -1,0 +1,505 @@
+#include "WorkspaceFolderModel.h"
+
+#include "Bridge/EditStoreBridge.h"
+#include "sony2fuji_c.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <climits>
+#include <cstdlib>
+
+namespace rawlab {
+namespace {
+
+constexpr int kMaxTreeDepth = 6;
+constexpr int kMaxChildrenPerNode = 128;
+
+QString realpathOrClean(const QString& path) {
+    const QString trimmed = path.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    const QByteArray utf8 = trimmed.toUtf8();
+    char resolved[PATH_MAX];
+    if (::realpath(utf8.constData(), resolved) != nullptr) {
+        return QDir::cleanPath(QString::fromUtf8(resolved));
+    }
+    const QFileInfo fi(trimmed);
+    return QDir::cleanPath(fi.absoluteFilePath());
+}
+
+}  // namespace
+
+WorkspaceFolderModel::WorkspaceFolderModel()
+    : dataDir_(EditStoreBridge::defaultXdgDataDir()) {}
+
+QString WorkspaceFolderModel::canonicalizePath(const QString& path) {
+    return realpathOrClean(path);
+}
+
+const QStringList& WorkspaceFolderModel::supportedPhotoFilters() {
+    static const QStringList kFilters = {
+        QStringLiteral("*.arw"), QStringLiteral("*.dng"), QStringLiteral("*.cr3"),
+        QStringLiteral("*.cr2"), QStringLiteral("*.nef"), QStringLiteral("*.nrw"),
+        QStringLiteral("*.raf"), QStringLiteral("*.orf"), QStringLiteral("*.rw2"),
+        QStringLiteral("*.pef"), QStringLiteral("*.srw"), QStringLiteral("*.3fr"),
+        QStringLiteral("*.iiq"), QStringLiteral("*.fff"), QStringLiteral("*.x3f"),
+        QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.png"),
+        QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.heic"),
+        QStringLiteral("*.heif"), QStringLiteral("*.avif"), QStringLiteral("*.webp"),
+    };
+    return kFilters;
+}
+
+void WorkspaceFolderModel::setDataDir(const QString& dataDir) {
+    const QString trimmed = dataDir.trimmed();
+    dataDir_ = trimmed.isEmpty()
+        ? EditStoreBridge::defaultXdgDataDir()
+        : QDir(trimmed).absolutePath();
+    editedKeys_ = queryEditedCanonicalKeys();
+    for (auto& entry : entries_) {
+        entry.isEdited = editedKeys_.contains(entry.canonicalPath);
+    }
+}
+
+QString WorkspaceFolderModel::workspaceJsonPath() const {
+    return QDir(dataDir_).filePath(QStringLiteral("workspace.json"));
+}
+
+void WorkspaceFolderModel::loadWorkspace() {
+    rootFolders_.clear();
+    expandedPaths_.clear();
+    selectedFolderPath_.clear();
+    selectedFolderName_.clear();
+    entries_.clear();
+    photoPaths_.clear();
+    photoNames_.clear();
+
+    QFile f(workspaceJsonPath());
+    if (f.exists() && f.open(QIODevice::ReadOnly)) {
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error == QJsonParseError::NoError && doc.isObject()) {
+            const QJsonObject root = doc.object();
+            const QJsonArray roots = root.value(QStringLiteral("roots")).toArray();
+            for (const QJsonValue& val : roots) {
+                const QString canon = canonicalizePath(val.toString());
+                if (!canon.isEmpty() && QFileInfo(canon).isDir() && !rootFolders_.contains(canon)) {
+                    rootFolders_.push_back(canon);
+                }
+            }
+            const QJsonArray expanded = root.value(QStringLiteral("expanded")).toArray();
+            for (const QJsonValue& val : expanded) {
+                const QString canon = canonicalizePath(val.toString());
+                if (!canon.isEmpty() && QFileInfo(canon).isDir()) {
+                    expandedPaths_.insert(canon);
+                }
+            }
+            const QString lastSel = canonicalizePath(root.value(QStringLiteral("selected")).toString());
+            if (!lastSel.isEmpty() && QFileInfo(lastSel).isDir()) {
+                selectedFolderPath_ = lastSel;
+            }
+        }
+    }
+
+    if (selectedFolderPath_.isEmpty() && !rootFolders_.isEmpty()) {
+        selectedFolderPath_ = rootFolders_.constFirst();
+    }
+    editedKeys_ = queryEditedCanonicalKeys();
+    if (!selectedFolderPath_.isEmpty()) {
+        rescanActiveFolder();
+    }
+    rebuildTreeNodes();
+}
+
+bool WorkspaceFolderModel::saveWorkspace() const {
+    if (dataDir_.isEmpty()) {
+        return false;
+    }
+    const QString path = workspaceJsonPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    if (QFileInfo(path).isSymLink()) {
+        return false;
+    }
+
+    QJsonArray rootsArr;
+    for (const QString& r : rootFolders_) {
+        rootsArr.append(r);
+    }
+    QStringList expandedSorted(expandedPaths_.begin(), expandedPaths_.end());
+    std::sort(expandedSorted.begin(), expandedSorted.end());
+    QJsonArray expandedArr;
+    for (const QString& e : expandedSorted) {
+        expandedArr.append(e);
+    }
+
+    QJsonObject obj;
+    obj.insert(QStringLiteral("version"), 1);
+    obj.insert(QStringLiteral("roots"), rootsArr);
+    obj.insert(QStringLiteral("expanded"), expandedArr);
+    obj.insert(QStringLiteral("selected"), selectedFolderPath_);
+
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    QSaveFile save(path);
+    if (!save.open(QIODevice::WriteOnly | QIODevice::Truncate) || save.write(bytes) != bytes.size()) {
+        return false;
+    }
+    return save.commit();
+}
+
+bool WorkspaceFolderModel::addRootFolder(const QString& dirPath) {
+    const QString canon = canonicalizePath(dirPath);
+    if (canon.isEmpty() || !QFileInfo(canon).isDir()) {
+        return false;
+    }
+    bool added = false;
+    if (!rootFolders_.contains(canon)) {
+        rootFolders_.push_back(canon);
+        added = true;
+    }
+    if (selectedFolderPath_.isEmpty()) {
+        selectedFolderPath_ = canon;
+        rescanActiveFolder();
+    }
+    rebuildTreeNodes();
+    (void)saveWorkspace();
+    return added;
+}
+
+bool WorkspaceFolderModel::removeRootFolder(const QString& dirPath) {
+    const QString canon = canonicalizePath(dirPath);
+    const int idx = rootFolders_.indexOf(canon);
+    if (idx < 0) {
+        return false;
+    }
+    rootFolders_.removeAt(idx);
+    expandedPaths_.remove(canon);
+
+    const QString prefix = canon + QLatin1Char('/');
+    const bool selectedRemoved = (selectedFolderPath_ == canon) || selectedFolderPath_.startsWith(prefix);
+    if (selectedRemoved) {
+        selectedFolderPath_ = rootFolders_.isEmpty() ? QString() : rootFolders_.constFirst();
+        rescanActiveFolder();
+    }
+    rebuildTreeNodes();
+    (void)saveWorkspace();
+    return true;
+}
+
+bool WorkspaceFolderModel::toggleFolderExpanded(const QString& dirPath) {
+    const QString canon = canonicalizePath(dirPath);
+    if (canon.isEmpty() || !QFileInfo(canon).isDir()) {
+        return false;
+    }
+    if (expandedPaths_.contains(canon)) {
+        expandedPaths_.remove(canon);
+    } else {
+        expandedPaths_.insert(canon);
+    }
+    rebuildTreeNodes();
+    (void)saveWorkspace();
+    return true;
+}
+
+bool WorkspaceFolderModel::selectFolder(const QString& dirPath) {
+    const QString canon = canonicalizePath(dirPath);
+    if (canon.isEmpty() || !QFileInfo(canon).isDir()) {
+        return false;
+    }
+    bool underExistingRoot = false;
+    for (const QString& root : rootFolders_) {
+        if (canon == root || canon.startsWith(root + QLatin1Char('/'))) {
+            underExistingRoot = true;
+            // Expand ancestor chain under root so selected subfolder stays visible.
+            QString cur = QFileInfo(canon).absolutePath();
+            while (!cur.isEmpty() && (cur == root || cur.startsWith(root + QLatin1Char('/')))) {
+                expandedPaths_.insert(cur);
+                if (cur == root) break;
+                const QString parent = QFileInfo(cur).absolutePath();
+                if (parent == cur) break;
+                cur = parent;
+            }
+            break;
+        }
+    }
+    if (!underExistingRoot) {
+        rootFolders_.push_back(canon);
+    }
+    selectedFolderPath_ = canon;
+    rescanActiveFolder();
+    rebuildTreeNodes();
+    (void)saveWorkspace();
+    return true;
+}
+
+bool WorkspaceFolderModel::ensureParentFolderTracked(const QString& filePath) {
+    const QFileInfo fi(filePath);
+    if (!fi.exists() || !fi.isFile()) {
+        return false;
+    }
+    const QString parent = canonicalizePath(fi.absolutePath());
+    if (parent.isEmpty()) {
+        return false;
+    }
+    if (selectedFolderPath_ == parent && !entries_.isEmpty()) {
+        return false;
+    }
+    return selectFolder(parent);
+}
+
+bool WorkspaceFolderModel::refreshEditedState() {
+    const QSet<QString> nextEdited = queryEditedCanonicalKeys();
+    bool changed = (nextEdited != editedKeys_);
+    editedKeys_ = nextEdited;
+    for (auto& entry : entries_) {
+        const bool editedNow = editedKeys_.contains(entry.canonicalPath);
+        if (entry.isEdited != editedNow) {
+            entry.isEdited = editedNow;
+            entry.editRevision = revisions_.value(entry.canonicalPath, 0) + 1;
+            revisions_.insert(entry.canonicalPath, entry.editRevision);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool WorkspaceFolderModel::bumpPhotoRevision(const QString& photoPath) {
+    const QString canon = canonicalizePath(photoPath);
+    if (canon.isEmpty()) {
+        return false;
+    }
+    const int nextRev = revisions_.value(canon, 0) + 1;
+    revisions_.insert(canon, nextRev);
+    editedKeys_ = queryEditedCanonicalKeys();
+    bool matched = false;
+    for (auto& entry : entries_) {
+        if (entry.canonicalPath == canon) {
+            entry.editRevision = nextRev;
+            entry.isEdited = editedKeys_.contains(canon);
+            matched = true;
+            break;
+        }
+    }
+    return matched;
+}
+
+void WorkspaceFolderModel::rescanActiveFolder() {
+    entries_.clear();
+    photoPaths_.clear();
+    photoNames_.clear();
+
+    if (selectedFolderPath_.isEmpty() || !QFileInfo(selectedFolderPath_).isDir()) {
+        selectedFolderName_.clear();
+        return;
+    }
+
+    QDir dir(selectedFolderPath_);
+    selectedFolderName_ = dir.dirName().isEmpty() ? selectedFolderPath_ : dir.dirName();
+    const QFileInfoList files = dir.entryInfoList(
+        supportedPhotoFilters(),
+        QDir::Files | QDir::Readable,
+        QDir::Name | QDir::IgnoreCase
+    );
+    editedKeys_ = queryEditedCanonicalKeys();
+
+    entries_.reserve(files.size());
+    photoPaths_.reserve(files.size());
+    photoNames_.reserve(files.size());
+    for (const QFileInfo& fi : files) {
+        WorkspacePhotoEntry e;
+        e.path = QDir::cleanPath(fi.absoluteFilePath());
+        e.canonicalPath = canonicalizePath(e.path);
+        e.name = fi.fileName();
+        e.isEdited = editedKeys_.contains(e.canonicalPath);
+        e.hasSidecar = detectSidecarXmp(e.path);
+        e.editRevision = revisions_.value(e.canonicalPath, e.isEdited ? 1 : 0);
+        photoPaths_.push_back(e.path);
+        photoNames_.push_back(e.name);
+        entries_.push_back(std::move(e));
+    }
+}
+
+QVariantList WorkspaceFolderModel::folderPhotos() const {
+    QVariantList out;
+    out.reserve(entries_.size());
+    for (int i = 0; i < entries_.size(); ++i) {
+        const WorkspacePhotoEntry& e = entries_.at(i);
+        QVariantMap row;
+        row.insert(QStringLiteral("index"), i);
+        row.insert(QStringLiteral("path"), e.path);
+        row.insert(QStringLiteral("canonicalPath"), e.canonicalPath);
+        row.insert(QStringLiteral("name"), e.name);
+        row.insert(QStringLiteral("isEdited"), e.isEdited);
+        row.insert(QStringLiteral("hasSidecar"), e.hasSidecar);
+        row.insert(QStringLiteral("editRevision"), e.editRevision);
+        out.push_back(row);
+    }
+    return out;
+}
+
+int WorkspaceFolderModel::indexOfPhoto(const QString& filePath) const {
+    const QString canon = canonicalizePath(filePath);
+    if (canon.isEmpty()) {
+        return -1;
+    }
+    for (int i = 0; i < entries_.size(); ++i) {
+        if (entries_.at(i).canonicalPath == canon || entries_.at(i).path == filePath) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void WorkspaceFolderModel::rebuildTreeNodes() {
+    treeNodes_.clear();
+    QSet<QString> visited;
+    for (const QString& root : rootFolders_) {
+        if (!QFileInfo(root).isDir()) {
+            continue;
+        }
+        appendTreeSubtree(root, 0, true, visited);
+    }
+}
+
+void WorkspaceFolderModel::appendTreeSubtree(
+    const QString& dirPath,
+    int depth,
+    bool isRoot,
+    QSet<QString>& visited
+) {
+    if (depth > kMaxTreeDepth || visited.contains(dirPath)) {
+        return;
+    }
+    visited.insert(dirPath);
+
+    const QDir dir(dirPath);
+    const QString name = dir.dirName().isEmpty() ? dirPath : dir.dirName();
+    const QStringList subdirs = listDirectSubdirs(dirPath);
+    const bool expanded = expandedPaths_.contains(dirPath);
+
+    QVariantMap node;
+    node.insert(QStringLiteral("path"), dirPath);
+    node.insert(QStringLiteral("name"), name);
+    node.insert(QStringLiteral("depth"), depth);
+    node.insert(QStringLiteral("isRoot"), isRoot);
+    node.insert(QStringLiteral("hasSubdirs"), !subdirs.isEmpty());
+    node.insert(QStringLiteral("expanded"), expanded);
+    node.insert(QStringLiteral("selected"), dirPath == selectedFolderPath_);
+    node.insert(QStringLiteral("photoCount"), countDirectPhotos(dirPath));
+    treeNodes_.push_back(node);
+
+    if (expanded) {
+        for (const QString& child : subdirs) {
+            appendTreeSubtree(child, depth + 1, false, visited);
+        }
+    }
+}
+
+int WorkspaceFolderModel::countDirectPhotos(const QString& dirPath) const {
+    if (dirPath == selectedFolderPath_) {
+        return entries_.size();
+    }
+    QDir dir(dirPath);
+    return static_cast<int>(dir.entryList(supportedPhotoFilters(), QDir::Files | QDir::Readable).size());
+}
+
+QStringList WorkspaceFolderModel::listDirectSubdirs(const QString& dirPath) const {
+    QDir dir(dirPath);
+    const QFileInfoList subs = dir.entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
+        QDir::Name | QDir::IgnoreCase
+    );
+    QStringList out;
+    out.reserve(std::min<int>(subs.size(), kMaxChildrenPerNode));
+    for (const QFileInfo& fi : subs) {
+        if (fi.isSymLink() || fi.fileName().startsWith(QLatin1Char('.'))) {
+            continue;
+        }
+        out.push_back(canonicalizePath(fi.absoluteFilePath()));
+        if (out.size() >= kMaxChildrenPerNode) {
+            break;
+        }
+    }
+    return out;
+}
+
+QSet<QString> WorkspaceFolderModel::queryEditedCanonicalKeys() const {
+    QSet<QString> keys;
+    QSet<QString> tombstones;
+    if (dataDir_.isEmpty()) {
+        return keys;
+    }
+
+    const QString editsDbPath = QDir(dataDir_).filePath(QStringLiteral("Edits/edits.db"));
+    if (QFileInfo::exists(editsDbPath)) {
+        sony2fuji_store* store = nullptr;
+        const QByteArray dirUtf8 = dataDir_.toUtf8();
+        if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
+            store != nullptr) {
+            sony2fuji_blob blob{};
+            if (sony2fuji_edits_list(store, &blob) == SONY2FUJI_STATUS_OK &&
+                blob.data != nullptr && blob.size_bytes > 0u) {
+                const QJsonDocument doc = QJsonDocument::fromJson(
+                    QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+                );
+                if (doc.isObject()) {
+                    const QJsonObject obj = doc.object();
+                    for (const QJsonValue& v : obj.value(QStringLiteral("keys")).toArray()) {
+                        const QString k = v.toString();
+                        if (!k.isEmpty()) {
+                            keys.insert(QDir::cleanPath(k));
+                        }
+                    }
+                    for (const QString& listKey : {QStringLiteral("deleted"), QStringLiteral("unusable")}) {
+                        for (const QJsonValue& v : obj.value(listKey).toArray()) {
+                            const QString k = v.toString();
+                            if (!k.isEmpty()) {
+                                tombstones.insert(QDir::cleanPath(k));
+                            }
+                        }
+                    }
+                }
+            }
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(store);
+        }
+    }
+
+    const QString editsJson = QDir(dataDir_).filePath(QStringLiteral("Edits/edits.json"));
+    QFile jf(editsJson);
+    if (jf.exists() && !QFileInfo(editsJson).isSymLink() && jf.open(QIODevice::ReadOnly)) {
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(jf.readAll(), &err);
+        if (err.error == QJsonParseError::NoError && doc.isObject()) {
+            const QJsonObject recs = doc.object().value(QStringLiteral("records")).toObject();
+            for (auto it = recs.constBegin(); it != recs.constEnd(); ++it) {
+                const QString k = QDir::cleanPath(it.key());
+                if (!k.isEmpty() && !tombstones.contains(k)) {
+                    keys.insert(k);
+                }
+            }
+        }
+    }
+    return keys;
+}
+
+bool WorkspaceFolderModel::detectSidecarXmp(const QString& photoPath) {
+    const QFileInfo fi(photoPath);
+    const QDir dir = fi.absoluteDir();
+    const QString sidecarBase = dir.filePath(fi.completeBaseName() + QStringLiteral(".xmp"));
+    if (QFileInfo::exists(sidecarBase) || QFileInfo::exists(dir.filePath(fi.completeBaseName() + QStringLiteral(".XMP")))) {
+        return true;
+    }
+    const QString sidecarFull = photoPath + QStringLiteral(".xmp");
+    return QFileInfo::exists(sidecarFull) || QFileInfo::exists(photoPath + QStringLiteral(".XMP"));
+}
+
+}  // namespace rawlab

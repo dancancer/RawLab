@@ -5,13 +5,17 @@
 #include "Generated/Strings.g.h"
 #include "Generated/Version.g.h"
 #include "Viewport/RawViewportItem.h"
+#include "Workspace/ThumbnailCache.h"
 #include "sony2fuji_c.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickStyle>
@@ -53,28 +57,83 @@ bool parseIntOption(const QCommandLineParser& parser, const QCommandLineOption& 
     return true;
 }
 
-void wireEmptySmokeCapture(QQuickWindow* window, const QString& path) {
-    // Queue grabWindow after frameSwapped to avoid re-entering the render loop.
+void grabWindowOnNextSwap(QQuickWindow* window, const QString& path, bool waitThumbs) {
+    auto doGrab = [window, path] {
+        QObject::connect(
+            window, &QQuickWindow::frameSwapped, window,
+            [window, path] {
+                const QImage frame = window->grabWindow();
+                QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
+            },
+            static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection)
+        );
+        window->update();
+    };
+    if (waitThumbs) {
+        QTimer::singleShot(150, window, [window, doGrab] {
+            (void)rawlab::ThumbnailCache::shared().waitForIdle(15000);
+            QCoreApplication::processEvents();
+            QTimer::singleShot(120, window, doGrab);
+        });
+    } else {
+        doGrab();
+    }
+}
+
+void triggerSimulatedExternalConflict(rawlab::DevelopController* controller) {
+    if (controller == nullptr || !controller->hasPhoto()) {
+        return;
+    }
+    controller->setAutoSaveTimerEnabled(false);
+    controller->setExposureEv(0.65, false);
+
+    sony2fuji_store* store = nullptr;
+    const QByteArray dirUtf8 = controller->dataDir().toUtf8();
+    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
+        store == nullptr) {
+        return;
+    }
+    QJsonObject settings;
+    settings.insert(QStringLiteral("exposure"), -0.5);
+    QJsonObject state;
+    state.insert(QStringLiteral("settings"), settings);
+    QJsonObject record;
+    record.insert(QStringLiteral("state"), state);
+    const QString canonical = rawlab::WorkspaceFolderModel::canonicalizePath(controller->currentPath());
+    const QByteArray keyUtf8 = canonical.toUtf8();
+    const QByteArray payload = QJsonDocument(record).toJson(QJsonDocument::Compact);
+    (void)sony2fuji_edits_upsert(store, keyUtf8.constData(), payload.constData());
+    sony2fuji_store_close(store);
+    controller->checkExternalStoreNow();
+}
+
+void wireEmptySmokeCapture(QQuickWindow* window, const QString& path, bool waitThumbs) {
     QObject::connect(
         window, &QQuickWindow::frameSwapped, window,
-        [window, path] {
-            const QImage frame = window->grabWindow();
-            QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
-        },
+        [window, path, waitThumbs] { grabWindowOnNextSwap(window, path, waitThumbs); },
         static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection)
     );
 }
+
+struct SmokeCaptureConfig {
+    QString path;
+    bool openProcessing = false;
+    bool openExport = false;
+    bool waitThumbs = false;
+    bool simulateConflict = false;
+    bool waitExternalReload = false;
+};
 
 void wirePhotoSmokeCapture(
     QQuickWindow* window,
     rawlab::DevelopController* controller,
     rawlab::RawViewportItem* viewport,
-    const QString& path,
-    bool openProcessing,
-    bool openExport
+    const SmokeCaptureConfig& cfg
 ) {
     const quint64 targetPhotoEpoch = controller->currentPhotoEpoch();
     const quint64 targetParamEpoch = controller->currentParamEpoch();
+    auto initialSettled = std::make_shared<bool>(false);
+    auto initialParamEpoch = std::make_shared<quint64>(targetParamEpoch);
     auto captured = std::make_shared<bool>(false);
 
     QTimer::singleShot(60000, window, [captured] {
@@ -97,38 +156,44 @@ void wirePhotoSmokeCapture(
 
     QObject::connect(
         viewport, &rawlab::RawViewportItem::frameUploaded, window,
-        [window, path, targetPhotoEpoch, targetParamEpoch, captured, openProcessing, openExport](
+        [window, controller, cfg, targetPhotoEpoch, targetParamEpoch, initialSettled, initialParamEpoch, captured](
             quint64 photoEpoch, quint64 paramEpoch, bool interactive
         ) {
             if (*captured || interactive || photoEpoch != targetPhotoEpoch || paramEpoch < targetParamEpoch) {
                 return;
             }
+            if (cfg.waitExternalReload) {
+                if (!*initialSettled) {
+                    *initialSettled = true;
+                    *initialParamEpoch = paramEpoch;
+                    std::printf("READY_FOR_EXTERNAL_EDIT\n");
+                    std::fflush(stdout);
+                    return;
+                }
+                if (paramEpoch <= *initialParamEpoch) {
+                    return;
+                }
+            }
             *captured = true;
-            auto grabOnNextSwap = [window, path] {
-                QObject::connect(
-                    window, &QQuickWindow::frameSwapped, window,
-                    [window, path] {
-                        const QImage frame = window->grabWindow();
-                        QCoreApplication::exit(!frame.isNull() && frame.save(path) ? 0 : 1);
-                    },
-                    static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection)
-                );
-                window->update();
-            };
-            if (openProcessing || openExport) {
-                if (openProcessing) {
-                    if (QObject* inspector = window->property("inspectorDock").value<QObject*>()) {
-                        (void)QMetaObject::invokeMethod(inspector, "openProcessingPopup");
-                    }
+            if (cfg.simulateConflict) {
+                triggerSimulatedExternalConflict(controller);
+            }
+            if (cfg.openProcessing) {
+                if (QObject* inspector = window->property("inspectorDock").value<QObject*>()) {
+                    (void)QMetaObject::invokeMethod(inspector, "openProcessingPopup");
                 }
-                if (openExport) {
-                    if (QObject* dialog = window->property("exportDialog").value<QObject*>()) {
-                        (void)QMetaObject::invokeMethod(dialog, "open");
-                    }
+            }
+            if (cfg.openExport) {
+                if (QObject* dialog = window->property("exportDialog").value<QObject*>()) {
+                    (void)QMetaObject::invokeMethod(dialog, "open");
                 }
-                QTimer::singleShot(120, window, grabOnNextSwap);
+            }
+            if (cfg.openProcessing || cfg.openExport || cfg.simulateConflict) {
+                QTimer::singleShot(140, window, [window, cfg] {
+                    grabWindowOnNextSwap(window, cfg.path, cfg.waitThumbs);
+                });
             } else {
-                grabOnNextSwap();
+                grabWindowOnNextSwap(window, cfg.path, cfg.waitThumbs);
             }
         }
     );
@@ -137,6 +202,8 @@ void wirePhotoSmokeCapture(
 struct StartupOptions {
     QString smokePath;
     QString openPath;
+    QStringList addRoots;
+    QString workspaceMode;
     QString inspectorTab;
     QString lookId;
     QString masterRecipeId;
@@ -149,23 +216,32 @@ struct StartupOptions {
     bool openDrawer = false;
     bool openProcessing = false;
     bool openExport = false;
+    bool waitThumbs = false;
+    bool simulateConflict = false;
+    bool waitExternalReload = false;
 };
 
 int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption smokeOpt(QStringLiteral("smoke"), QStringLiteral("Save the rendered frame to <png> and exit."), QStringLiteral("png"));
+    const QCommandLineOption smokeOpt(QStringLiteral("smoke"), QStringLiteral("Save rendered frame to <png> and exit."), QStringLiteral("png"));
     const QCommandLineOption openOpt(QStringLiteral("open"), QStringLiteral("Open <photo-or-folder> on startup."), QStringLiteral("path"));
+    const QCommandLineOption addRootOpt(QStringLiteral("add-root"), QStringLiteral("Add a workspace root folder on startup."), QStringLiteral("dir"));
+    const QCommandLineOption modeOpt(QStringLiteral("workspace-mode"), QStringLiteral("Initial mode: editing, selection, or preview."), QStringLiteral("mode"));
     const QCommandLineOption exposureOpt(QStringLiteral("exposure-ev"), QStringLiteral("Initial exposure adjustment in EV."), QStringLiteral("ev"));
-    const QCommandLineOption previewEdgeOpt(QStringLiteral("preview-edge"), QStringLiteral("Preview long edge in pixels (default 2048; 0 = native)."), QStringLiteral("px"));
-    const QCommandLineOption sizeOpt(QStringLiteral("window-size"), QStringLiteral("Override initial window size as WxH (minimum 1000x680, e.g. 1040x740)."), QStringLiteral("WxH"));
-    const QCommandLineOption openDrawerOpt(QStringLiteral("open-drawer"), QStringLiteral("Open the compact library overlay drawer on startup when width < 1180."));
+    const QCommandLineOption previewEdgeOpt(QStringLiteral("preview-edge"), QStringLiteral("Preview long edge in pixels (0 = native)."), QStringLiteral("px"));
+    const QCommandLineOption sizeOpt(QStringLiteral("window-size"), QStringLiteral("Override window size as WxH (>= 1000x680)."), QStringLiteral("WxH"));
+    const QCommandLineOption openDrawerOpt(QStringLiteral("open-drawer"), QStringLiteral("Open compact library overlay drawer on startup."));
     const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, or color."), QStringLiteral("tab"));
     const QCommandLineOption lookOpt(QStringLiteral("look"), QStringLiteral("Apply a bundled look id on startup."), QStringLiteral("id"));
     const QCommandLineOption recipeOpt(QStringLiteral("master-recipe"), QStringLiteral("Apply a master recipe id on startup."), QStringLiteral("id"));
-    const QCommandLineOption openProcessingOpt(QStringLiteral("open-processing"), QStringLiteral("Open the processing settings popup on startup."));
-    const QCommandLineOption openExportOpt(QStringLiteral("open-export"), QStringLiteral("Open the export dialog on startup."));
-    for (const auto& opt : {smokeOpt, openOpt, exposureOpt, previewEdgeOpt, sizeOpt, openDrawerOpt, tabOpt, lookOpt, recipeOpt, openProcessingOpt, openExportOpt}) {
+    const QCommandLineOption openProcessingOpt(QStringLiteral("open-processing"), QStringLiteral("Open processing settings popup on startup."));
+    const QCommandLineOption openExportOpt(QStringLiteral("open-export"), QStringLiteral("Open export dialog on startup."));
+    const QCommandLineOption waitThumbsOpt(QStringLiteral("wait-thumbs"), QStringLiteral("Wait for background thumbnails before --smoke capture."));
+    const QCommandLineOption conflictOpt(QStringLiteral("simulate-external-conflict"), QStringLiteral("Simulate an unsaved draft vs external edit conflict."));
+    const QCommandLineOption extReloadOpt(QStringLiteral("smoke-after-external-reload"), QStringLiteral("Print READY_FOR_EXTERNAL_EDIT and capture after external reload."), QStringLiteral("png"));
+    for (const auto& opt : {smokeOpt, openOpt, addRootOpt, modeOpt, exposureOpt, previewEdgeOpt, sizeOpt, openDrawerOpt,
+                            tabOpt, lookOpt, recipeOpt, openProcessingOpt, openExportOpt, waitThumbsOpt, conflictOpt, extReloadOpt}) {
         parser.addOption(opt);
     }
     parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("Optional photo or folder path to open."));
@@ -203,13 +279,22 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     } else if (!parser.positionalArguments().isEmpty()) {
         out.openPath = parser.positionalArguments().constFirst().trimmed();
     }
-    out.smokePath = parser.isSet(smokeOpt) ? parser.value(smokeOpt) : QString();
+    out.addRoots = parser.values(addRootOpt);
+    out.workspaceMode = parser.isSet(modeOpt) ? parser.value(modeOpt).trimmed().toLower() : QString();
+    if (parser.isSet(extReloadOpt)) {
+        out.smokePath = parser.value(extReloadOpt);
+        out.waitExternalReload = true;
+    } else if (parser.isSet(smokeOpt)) {
+        out.smokePath = parser.value(smokeOpt);
+    }
     out.inspectorTab = parser.isSet(tabOpt) ? parser.value(tabOpt).trimmed().toLower() : QString();
     out.lookId = parser.isSet(lookOpt) ? parser.value(lookOpt).trimmed() : QString();
     out.masterRecipeId = parser.isSet(recipeOpt) ? parser.value(recipeOpt).trimmed() : QString();
     out.openDrawer = parser.isSet(openDrawerOpt);
     out.openProcessing = parser.isSet(openProcessingOpt);
     out.openExport = parser.isSet(openExportOpt);
+    out.waitThumbs = parser.isSet(waitThumbsOpt) || out.workspaceMode == QStringLiteral("selection");
+    out.simulateConflict = parser.isSet(conflictOpt);
     return 0;
 }
 
@@ -234,6 +319,11 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
     if (controller != nullptr && opts.hasPreviewEdge) {
         controller->setPreviewLongEdge(opts.previewEdge);
     }
+    if (controller != nullptr) {
+        for (const QString& rootDir : opts.addRoots) {
+            controller->addWorkspaceFolder(rootDir);
+        }
+    }
     if (!opts.openPath.isEmpty()) {
         if (controller == nullptr || viewport == nullptr) {
             std::fprintf(stderr, "Failed to resolve DevelopController or RawViewportItem from Main.qml\n");
@@ -255,6 +345,13 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
     } else if (controller != nullptr && opts.hasExposure) {
         controller->setExposureEv(opts.exposureEv, false);
     }
+
+    if (opts.workspaceMode == QStringLiteral("selection") ||
+        opts.workspaceMode == QStringLiteral("preview") ||
+        opts.workspaceMode == QStringLiteral("editing")) {
+        (void)QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, opts.workspaceMode));
+    }
+
     const bool deferredSmokePopup = !opts.smokePath.isEmpty() && controller != nullptr && controller->hasPhoto();
     if (!deferredSmokePopup && opts.openProcessing) {
         if (QObject* inspector = window->property("inspectorDock").value<QObject*>()) {
@@ -271,12 +368,17 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
         }
     }
     if (!opts.smokePath.isEmpty()) {
-        if (controller != nullptr && controller->hasPhoto()) {
-            wirePhotoSmokeCapture(
-                window, controller, viewport, opts.smokePath, opts.openProcessing, opts.openExport
-            );
+        if (controller != nullptr && controller->hasPhoto() && opts.workspaceMode != QStringLiteral("selection")) {
+            SmokeCaptureConfig cfg;
+            cfg.path = opts.smokePath;
+            cfg.openProcessing = opts.openProcessing;
+            cfg.openExport = opts.openExport;
+            cfg.waitThumbs = opts.waitThumbs;
+            cfg.simulateConflict = opts.simulateConflict;
+            cfg.waitExternalReload = opts.waitExternalReload;
+            wirePhotoSmokeCapture(window, controller, viewport, cfg);
         } else {
-            wireEmptySmokeCapture(window, opts.smokePath);
+            wireEmptySmokeCapture(window, opts.smokePath, opts.waitThumbs);
         }
     }
     return true;
