@@ -1,0 +1,314 @@
+#include "DevelopController.h"
+
+#include "../Workspace/ThumbnailCache.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+#include <cmath>
+
+namespace rawlab {
+namespace {
+
+bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool isRaster) {
+    SdrDevelopParams pa = a.params;
+    SdrDevelopParams pb = b.params;
+    pa.rasterInput = isRaster;
+    pb.rasterInput = isRaster;
+    return pa == pb &&
+           a.lookKind == b.lookKind &&
+           a.lookId == b.lookId &&
+           a.masterRecipeSettingsVersion == b.masterRecipeSettingsVersion &&
+           a.opticalDiffusion.toJson(false) == b.opticalDiffusion.toJson(false) &&
+           a.filmEmulsion.toJson(false) == b.filmEmulsion.toJson(false);
+}
+
+}  // namespace
+
+void DevelopController::initWorkspaceAndWatcher() {
+    workspaceModel_.setDataDir(editStore_.dataDir());
+    workspaceModel_.loadWorkspace();
+    storeWatcher_ = std::make_unique<ExternalStoreWatcher>(this);
+    storeWatcher_->setDataDir(editStore_.dataDir());
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalEditsChanged,
+            this, &DevelopController::handleExternalEditsSignal);
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalPresetsChanged,
+            this, &DevelopController::handleExternalPresetsSignal);
+    syncFolderViewFieldsFromWorkspace();
+}
+
+void DevelopController::syncFolderViewFieldsFromWorkspace() {
+    currentFolderPath_ = workspaceModel_.selectedFolderPath();
+    currentFolderName_ = workspaceModel_.selectedFolderName();
+    folderPhotoPaths_ = workspaceModel_.photoPaths();
+    folderPhotoNames_ = workspaceModel_.photoNames();
+    currentFolderIndex_ = hasPhoto_ ? workspaceModel_.indexOfPhoto(currentPath_) : -1;
+}
+
+void DevelopController::openDirectory(const QString& dirPath) {
+    const QString trimmed = dirPath.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+    const QFileInfo info(trimmed);
+    if (!info.exists() || !info.isDir()) {
+        return;
+    }
+    (void)workspaceModel_.addRootFolder(info.absoluteFilePath());
+    (void)workspaceModel_.selectFolder(info.absoluteFilePath());
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+
+    if (!folderPhotoPaths_.isEmpty()) {
+        openFolderPhoto(0);
+    } else {
+        clearPhoto();
+        currentFolderIndex_ = -1;
+        emit folderChanged();
+    }
+}
+
+void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
+    if (dirUrl.isLocalFile()) {
+        openDirectory(dirUrl.toLocalFile());
+    } else if (dirUrl.isValid()) {
+        openDirectory(dirUrl.toString());
+    }
+}
+
+void DevelopController::openFolderPhoto(int index) {
+    if (index < 0 || index >= folderPhotoPaths_.size()) {
+        return;
+    }
+    currentFolderIndex_ = index;
+    emit folderChanged();
+    openFile(folderPhotoPaths_.at(index));
+}
+
+void DevelopController::addWorkspaceFolder(const QString& dirPath) {
+    const QString trimmed = dirPath.trimmed();
+    if (trimmed.isEmpty() || !QFileInfo(trimmed).isDir()) {
+        return;
+    }
+    const bool wasEmpty = workspaceModel_.selectedFolderPath().isEmpty();
+    (void)workspaceModel_.addRootFolder(trimmed);
+    if (wasEmpty) {
+        (void)workspaceModel_.selectFolder(trimmed);
+    }
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+    if (wasEmpty && !hasPhoto_ && !folderPhotoPaths_.isEmpty()) {
+        openFolderPhoto(0);
+    }
+}
+
+void DevelopController::addWorkspaceFolderUrl(const QUrl& dirUrl) {
+    if (dirUrl.isLocalFile()) {
+        addWorkspaceFolder(dirUrl.toLocalFile());
+    } else if (dirUrl.isValid()) {
+        addWorkspaceFolder(dirUrl.toString());
+    }
+}
+
+void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
+    if (!workspaceModel_.removeRootFolder(dirPath)) {
+        return;
+    }
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+}
+
+void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
+    if (!workspaceModel_.selectFolder(dirPath)) {
+        return;
+    }
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+    if (!folderPhotoPaths_.isEmpty() && currentFolderIndex_ < 0) {
+        openFolderPhoto(0);
+    }
+}
+
+void DevelopController::toggleWorkspaceFolderExpanded(const QString& dirPath) {
+    if (!workspaceModel_.toggleFolderExpanded(dirPath)) {
+        return;
+    }
+    emit folderChanged();
+}
+
+void DevelopController::scanDirectoryEntries(const QString& dirPath) {
+    (void)workspaceModel_.selectFolder(dirPath);
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+}
+
+void DevelopController::syncParentFolderForFile(const QString& filePath) {
+    const QFileInfo info(filePath);
+    if (!info.exists() || !info.isFile()) {
+        if (currentFolderIndex_ != -1) {
+            currentFolderIndex_ = -1;
+            emit folderChanged();
+        }
+        return;
+    }
+    (void)workspaceModel_.ensureParentFolderTracked(filePath);
+    syncFolderViewFieldsFromWorkspace();
+    if (currentFolderIndex_ < 0) {
+        workspaceModel_.rescanActiveFolder();
+        syncFolderViewFieldsFromWorkspace();
+    }
+    emit folderChanged();
+}
+
+bool DevelopController::drainPendingSaves(int timeoutMs) {
+    if (saveTimer_.isActive()) {
+        saveTimer_.stop();
+        if (dirtySave_ && hasPhoto_ && !currentPath_.isEmpty()) {
+            enqueueAsyncSaveCurrent();
+        }
+    }
+    return editStore_.drainPendingSaves(timeoutMs);
+}
+
+void DevelopController::checkExternalStoreNow() {
+    if (storeWatcher_) {
+        storeWatcher_->checkNow();
+    }
+}
+
+void DevelopController::setAutoSaveTimerEnabled(bool enabled) {
+    autoSaveTimerEnabled_ = enabled;
+    if (!enabled) {
+        saveTimer_.stop();
+    }
+}
+
+void DevelopController::handleExternalEditsSignal() {
+    if (editStore_.inFlightSaveCount() > 0u) {
+        // Drain in-flight async saves before inspecting disk state so we never
+        // race our own commit or resurrect a pre-save snapshot.
+        deferredExternalEditsCheck_ = true;
+        return;
+    }
+    evaluateExternalEditsChange();
+}
+
+void DevelopController::handleExternalPresetsSignal() {
+    catalog_.reload();
+    emit catalogChanged();
+}
+
+void DevelopController::evaluateExternalEditsChange() {
+    deferredExternalEditsCheck_ = false;
+    if (workspaceModel_.refreshEditedState()) {
+        emit folderChanged();
+    }
+
+    if (!hasPhoto_ || currentPath_.isEmpty()) {
+        return;
+    }
+
+    DarkroomState diskState{};
+    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, diskState, nullptr, true);
+    if (!loaded) {
+        diskState = DarkroomState{};
+        if (!isRasterPhoto_ && hasAsShotWb_) {
+            diskState.params.wbTempKelvin = asShotTempKelvin_;
+            diskState.params.wbTint = asShotTint_;
+        }
+    } else if (!isRasterPhoto_ && hasAsShotWb_ &&
+               diskState.params.wbMode == 0u &&
+               diskState.lookKind != QStringLiteral("recipe")) {
+        diskState.params.wbTempKelvin = asShotTempKelvin_;
+        diskState.params.wbTint = asShotTint_;
+    }
+
+    if (!dirtySave_) {
+        if (!statesEffectivelyEqual(diskState, state_, isRasterPhoto_)) {
+            applyExternalStateToEditor(diskState, true);
+        } else {
+            lastCommittedState_ = diskState;
+        }
+        return;
+    }
+
+    // User has an unsaved local draft: never overwrite it. Stop pending auto-save timer
+    // and present the non-blocking conflict banner when disk diverged from last committed state.
+    if (!statesEffectivelyEqual(diskState, lastCommittedState_, isRasterPhoto_)) {
+        saveTimer_.stop();
+        pendingExternalState_ = diskState;
+        hasPendingExternalState_ = true;
+        if (!externalReloadBannerVisible_) {
+            externalReloadBannerVisible_ = true;
+            externalReloadMessage_ = trKey(QStringLiteral("检测到外部编辑更新"));
+            emit externalReloadChanged();
+        }
+    } else if (externalReloadBannerVisible_ || hasPendingExternalState_) {
+        hasPendingExternalState_ = false;
+        if (externalReloadBannerVisible_) {
+            externalReloadBannerVisible_ = false;
+            externalReloadMessage_.clear();
+            emit externalReloadChanged();
+        }
+    }
+}
+
+void DevelopController::applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced) {
+    (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
+    saveTimer_.stop();
+    dirtySave_ = false;
+    ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
+    state_ = diskState;
+    lastCommittedState_ = diskState;
+    hasPendingExternalState_ = false;
+    if (externalReloadBannerVisible_) {
+        externalReloadBannerVisible_ = false;
+        externalReloadMessage_.clear();
+        emit externalReloadChanged();
+    }
+
+    ThumbnailCache::shared().invalidatePhoto(currentPath_);
+    (void)workspaceModel_.bumpPhotoRevision(currentPath_);
+    syncFolderViewFieldsFromWorkspace();
+    emit folderChanged();
+
+    if (notifySynced) {
+        saveStatusText_ = trKey(QStringLiteral("已同步外部编辑"));
+        if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+            exportStatusMessage_.clear();
+            emit exportStateChanged();
+        }
+        emit persistenceChanged();
+    }
+
+    emit adjustmentsChanged();
+    scheduleRender(false);
+}
+
+void DevelopController::acceptExternalReload() {
+    if (!hasPendingExternalState_) {
+        if (externalReloadBannerVisible_) {
+            externalReloadBannerVisible_ = false;
+            externalReloadMessage_.clear();
+            emit externalReloadChanged();
+        }
+        return;
+    }
+    const DarkroomState next = pendingExternalState_;
+    applyExternalStateToEditor(next, true);
+}
+
+void DevelopController::keepLocalDraftOverExternal() {
+    hasPendingExternalState_ = false;
+    if (externalReloadBannerVisible_) {
+        externalReloadBannerVisible_ = false;
+        externalReloadMessage_.clear();
+        emit externalReloadChanged();
+    }
+    if (dirtySave_ && hasPhoto_) {
+        (void)flushPendingSave();
+    }
+}
+
+}  // namespace rawlab

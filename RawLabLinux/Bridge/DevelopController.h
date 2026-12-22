@@ -5,6 +5,8 @@
 #include "EditStoreBridge.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
+#include "../Workspace/ExternalStoreWatcher.h"
+#include "../Workspace/WorkspaceFolderModel.h"
 
 #include <QObject>
 #include <QPointer>
@@ -45,7 +47,12 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString currentFolderPath READ currentFolderPath NOTIFY folderChanged)
     Q_PROPERTY(QString currentFolderName READ currentFolderName NOTIFY folderChanged)
     Q_PROPERTY(QStringList folderPhotoNames READ folderPhotoNames NOTIFY folderChanged)
+    Q_PROPERTY(QVariantList folderTreeNodes READ folderTreeNodes NOTIFY folderChanged)
+    Q_PROPERTY(QVariantList folderPhotos READ folderPhotos NOTIFY folderChanged)
     Q_PROPERTY(int currentFolderIndex READ currentFolderIndex NOTIFY folderChanged)
+    Q_PROPERTY(QString dataDir READ dataDir NOTIFY persistenceChanged)
+    Q_PROPERTY(bool externalReloadBannerVisible READ externalReloadBannerVisible NOTIFY externalReloadChanged)
+    Q_PROPERTY(QString externalReloadMessage READ externalReloadMessage NOTIFY externalReloadChanged)
 
     Q_PROPERTY(double exposureEv READ exposureEv NOTIFY adjustmentsChanged)
     Q_PROPERTY(double exposureMinEv READ exposureMinEv CONSTANT)
@@ -127,7 +134,12 @@ public:
     QString currentFolderPath() const { return currentFolderPath_; }
     QString currentFolderName() const { return currentFolderName_; }
     QStringList folderPhotoNames() const { return folderPhotoNames_; }
+    QVariantList folderTreeNodes() const { return workspaceModel_.folderTreeNodes(); }
+    QVariantList folderPhotos() const { return workspaceModel_.folderPhotos(); }
     int currentFolderIndex() const noexcept { return currentFolderIndex_; }
+    QString dataDir() const { return editStore_.dataDir(); }
+    bool externalReloadBannerVisible() const noexcept { return externalReloadBannerVisible_; }
+    QString externalReloadMessage() const { return externalReloadMessage_; }
 
     double exposureEv() const noexcept { return state_.params.exposureEv; }
     double exposureMinEv() const noexcept;
@@ -189,6 +201,13 @@ public:
     Q_INVOKABLE void openDirectory(const QString& dirPath);
     Q_INVOKABLE void openDirectoryUrl(const QUrl& dirUrl);
     Q_INVOKABLE void openFolderPhoto(int index);
+    Q_INVOKABLE void addWorkspaceFolder(const QString& dirPath);
+    Q_INVOKABLE void addWorkspaceFolderUrl(const QUrl& dirUrl);
+    Q_INVOKABLE void removeWorkspaceFolder(const QString& dirPath);
+    Q_INVOKABLE void selectWorkspaceFolder(const QString& dirPath);
+    Q_INVOKABLE void toggleWorkspaceFolderExpanded(const QString& dirPath);
+    Q_INVOKABLE void acceptExternalReload();
+    Q_INVOKABLE void keepLocalDraftOverExternal();
     Q_INVOKABLE void clearPhoto();
     Q_INVOKABLE void setGpuMode(int mode);
 
@@ -256,11 +275,16 @@ public:
     DevelopWorker& worker() noexcept { return *worker_; }
     const DarkroomState& darkroomState() const noexcept { return state_; }
     const CatalogRepository& catalog() const noexcept { return catalog_; }
+    const WorkspaceFolderModel& workspaceModel() const noexcept { return workspaceModel_; }
     std::shared_ptr<const RenderedFrame> latestFrame() const noexcept { return latestEditedFrame_; }
+    bool drainPendingSaves(int timeoutMs = 5000);
+    void checkExternalStoreNow();
+    void setAutoSaveTimerEnabled(bool enabled);
 
 signals:
     void photoStateChanged();
     void folderChanged();
+    void externalReloadChanged();
     void gpuModeChanged();
     void busyChanged();
     void errorMessageChanged();
@@ -283,7 +307,25 @@ private:
     void scheduleRender(bool interactive);
     void scheduleNeutralCompareRender();
     void scheduleSave(bool interactive);
+    void enqueueAsyncSaveCurrent();
     bool flushPendingSaveInternal(bool emitSignals);
+    void initWorkspaceAndWatcher();
+    void syncFolderViewFieldsFromWorkspace();
+    void handleExternalEditsSignal();
+    void handleExternalPresetsSignal();
+    void evaluateExternalEditsChange();
+    void applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced);
+    void handleAsyncSaveCompleted(
+        uint64_t epoch,
+        const QString& photoPath,
+        bool ok,
+        bool skipped,
+        const EditWriteStamp& writeStamp,
+        const QString& error,
+        uint64_t savedPhotoEpoch,
+        uint64_t savedGeneration,
+        const DarkroomState& stateSnapshot
+    );
     void handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message);
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
@@ -302,6 +344,8 @@ private:
     QTimer saveTimer_;
     CatalogRepository catalog_;
     EditStoreBridge editStore_;
+    WorkspaceFolderModel workspaceModel_;
+    std::unique_ptr<ExternalStoreWatcher> storeWatcher_;
 
     bool hasPhoto_ = false;
     bool isRasterPhoto_ = false;
@@ -330,6 +374,15 @@ private:
     bool highlightClipped_ = false;
 
     bool dirtySave_ = false;
+    uint64_t editGeneration_ = 0u;
+    uint64_t lastCommittedGeneration_ = 0u;
+    bool autoSaveTimerEnabled_ = true;
+    bool deferredExternalEditsCheck_ = false;
+    bool externalReloadBannerVisible_ = false;
+    QString externalReloadMessage_;
+    DarkroomState lastCommittedState_{};
+    DarkroomState pendingExternalState_{};
+    bool hasPendingExternalState_ = false;
     QString saveStatusText_;
     bool exporting_ = false;
     uint32_t pendingExports_ = 0u;

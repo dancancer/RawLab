@@ -25,8 +25,10 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     saveTimer_.setSingleShot(true);
     saveTimer_.setInterval(250);
     connect(&saveTimer_, &QTimer::timeout, this, [this] {
-        (void)flushPendingSave();
+        enqueueAsyncSaveCurrent();
     });
+
+    initWorkspaceAndWatcher();
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -61,6 +63,9 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
 DevelopController::~DevelopController() {
     settleTimer_.stop();
     saveTimer_.stop();
+    if (storeWatcher_) {
+        storeWatcher_->setEnabled(false);
+    }
     worker_.reset();
     (void)flushPendingSaveInternal(false);
 }
@@ -86,6 +91,8 @@ void DevelopController::openFile(const QString& path) {
     settleTimer_.stop();
     saveTimer_.stop();
     dirtySave_ = false;
+    ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
@@ -119,10 +126,23 @@ void DevelopController::openFile(const QString& path) {
                                 editStore_.loadPhotoEdit(normalizedPath, catalog_, loadedState);
     if (loadedFromDisk) {
         state_ = std::move(loadedState);
+        lastCommittedState_ = state_;
         emit adjustmentsChanged();
     } else if (hadPhoto) {
         state_ = DarkroomState{};
+        lastCommittedState_ = state_;
         emit adjustmentsChanged();
+    } else {
+        lastCommittedState_ = DarkroomState{};
+        if (!state_.isNeutral()) {
+            dirtySave_ = true;
+        }
+    }
+    hasPendingExternalState_ = false;
+    if (externalReloadBannerVisible_) {
+        externalReloadBannerVisible_ = false;
+        externalReloadMessage_.clear();
+        emit externalReloadChanged();
     }
 
     if (comparingBefore_) {
@@ -184,42 +204,6 @@ void DevelopController::openUrl(const QUrl& url) {
     }
 }
 
-void DevelopController::openDirectory(const QString& dirPath) {
-    const QString trimmed = dirPath.trimmed();
-    if (trimmed.isEmpty()) {
-        return;
-    }
-    const QFileInfo info(trimmed);
-    if (!info.exists() || !info.isDir()) {
-        return;
-    }
-    scanDirectoryEntries(info.absoluteFilePath());
-    if (!folderPhotoPaths_.isEmpty()) {
-        openFolderPhoto(0);
-    } else {
-        clearPhoto();
-        currentFolderIndex_ = -1;
-        emit folderChanged();
-    }
-}
-
-void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
-    if (dirUrl.isLocalFile()) {
-        openDirectory(dirUrl.toLocalFile());
-    } else if (dirUrl.isValid()) {
-        openDirectory(dirUrl.toString());
-    }
-}
-
-void DevelopController::openFolderPhoto(int index) {
-    if (index < 0 || index >= folderPhotoPaths_.size()) {
-        return;
-    }
-    currentFolderIndex_ = index;
-    emit folderChanged();
-    openFile(folderPhotoPaths_.at(index));
-}
-
 void DevelopController::setGpuMode(int mode) {
     const int clamped = std::clamp(
         mode,
@@ -241,6 +225,8 @@ void DevelopController::clearPhoto() {
     settleTimer_.stop();
     saveTimer_.stop();
     dirtySave_ = false;
+    ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
@@ -256,6 +242,13 @@ void DevelopController::clearPhoto() {
     if (!state_.isNeutral() || !state_.preservedSettings.isEmpty() || !state_.preservedWrapper.isEmpty()) {
         state_ = DarkroomState{};
         emit adjustmentsChanged();
+    }
+    lastCommittedState_ = DarkroomState{};
+    hasPendingExternalState_ = false;
+    if (externalReloadBannerVisible_) {
+        externalReloadBannerVisible_ = false;
+        externalReloadMessage_.clear();
+        emit externalReloadChanged();
     }
     if (viewport_) {
         viewport_->clearFrame(photoEpoch_);
@@ -762,6 +755,7 @@ void DevelopController::resetAdjustments() {
     if (hasPhoto_) {
         scheduleRender(false);
         dirtySave_ = true;
+        ++editGeneration_;
         (void)flushPendingSave();
     }
 }

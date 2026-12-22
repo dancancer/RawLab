@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <limits.h>
@@ -385,6 +386,17 @@ QJsonObject buildMergedMacRecord(
 
 EditStoreBridge::EditStoreBridge() : dataDir_(defaultXdgDataDir()) {}
 
+EditStoreBridge::~EditStoreBridge() {
+    {
+        std::lock_guard<std::mutex> lock(saveQueueMutex_);
+        saveThreadShuttingDown_ = true;
+    }
+    saveQueueCv_.notify_all();
+    if (saveThread_.joinable()) {
+        saveThread_.join();
+    }
+}
+
 QString EditStoreBridge::defaultXdgDataDir() {
     if (const char* envDir = std::getenv("RAWLAB_DATA_DIR"); envDir != nullptr && *envDir != '\0') {
         return QDir::cleanPath(QString::fromUtf8(envDir));
@@ -400,6 +412,8 @@ QString EditStoreBridge::defaultXdgDataDir() {
 }
 
 void EditStoreBridge::setDataDir(const QString& dirPath) {
+    (void)drainPendingSaves(5000);
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const QString trimmed = dirPath.trimmed();
     const QString cleaned = trimmed.isEmpty() ? defaultXdgDataDir() : QDir(trimmed).absolutePath();
     if (cleaned != dataDir_) {
@@ -543,8 +557,10 @@ bool EditStoreBridge::loadPhotoEdit(
     const QString& photoPath,
     const CatalogRepository& catalog,
     DarkroomState& outState,
-    QString* errorOut
+    QString* errorOut,
+    bool preferNativeDb
 ) {
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     outState = DarkroomState{};
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
@@ -566,37 +582,43 @@ bool EditStoreBridge::loadPhotoEdit(
 
     QJsonObject nativeRecord;
     bool foundNative = false;
+    bool dbOpened = false;
+    bool nativeTombstone = false;
     sony2fuji_store* store = nullptr;
     const QByteArray dirUtf8 = dataDir_.toUtf8();
     if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
         store != nullptr) {
+        dbOpened = true;
         int32_t found = 0;
         sony2fuji_blob blob{};
         const QByteArray keyUtf8 = id.path.toUtf8();
-        const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 0, &found, &blob);
+        const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 1, &found, &blob);
         if (st == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr && blob.size_bytes > 0u) {
             const QJsonDocument doc = QJsonDocument::fromJson(
                 QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
             );
-            if (doc.isObject() &&
-                !doc.object().value(QStringLiteral("is_unusable")).toBool(false) &&
-                !doc.object().value(QStringLiteral("deleted_tombstone")).toBool(false)) {
-                nativeRecord = doc.object();
-                foundNative = true;
+            if (doc.isObject()) {
+                if (doc.object().value(QStringLiteral("deleted_tombstone")).toBool(false)) {
+                    nativeTombstone = true;
+                } else if (!doc.object().value(QStringLiteral("is_unusable")).toBool(false)) {
+                    nativeRecord = doc.object();
+                    foundNative = true;
+                }
             }
         }
         sony2fuji_release_blob(&blob);
         sony2fuji_store_close(store);
     }
 
+    if (nativeTombstone) {
+        return false;
+    }
+
     QJsonObject chosenRecord;
-    if (foundOnDisk) {
-        chosenRecord = diskRecord;
-    } else if (foundNative) {
-        // Prefer raw_bridge_slice when present because it retains exact wrapper & unknown keys.
+    if (foundNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
         const QString rawSlice = unk.value(QStringLiteral("raw_bridge_slice")).toString();
-        if (!rawSlice.isEmpty()) {
+        if (!rawSlice.isEmpty() && !preferNativeDb) {
             const QJsonDocument sliceDoc = QJsonDocument::fromJson(rawSlice.toUtf8());
             if (sliceDoc.isObject()) {
                 chosenRecord = sliceDoc.object();
@@ -605,6 +627,8 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
+    } else if (foundOnDisk && !dbOpened) {
+        chosenRecord = diskRecord;
     } else {
         return false;
     }
@@ -622,8 +646,13 @@ bool EditStoreBridge::savePhotoEdit(
     const QString& photoPath,
     const DarkroomState& state,
     bool isRaster,
-    QString* errorOut
+    QString* errorOut,
+    EditWriteStamp* outStamp
 ) {
+    if (outStamp != nullptr) {
+        *outStamp = EditWriteStamp{};
+    }
+    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
         return false;
@@ -683,7 +712,14 @@ bool EditStoreBridge::savePhotoEdit(
         return false;
     }
 
-    return mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
+    const uint64_t postSeq = readNotifyFileSequence(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify")));
+    const bool mergedOk = mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
+    if (mergedOk && outStamp != nullptr) {
+        outStamp->editsNotifySeq = postSeq;
+        outStamp->editsJsonSha256 = lastWrittenJsonSha256_;
+        outStamp->valid = true;
+    }
+    return mergedOk;
 }
 
 }  // namespace rawlab

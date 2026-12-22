@@ -30,15 +30,23 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditStoreBridge.h
     Bridge/EditStoreBridge.cpp
+    Bridge/EditStoreBridge+Async.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
     Bridge/DevelopController+PersistenceExport.cpp
+    Bridge/DevelopController+Workspace.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
     Viewport/RawViewportItem.cpp
+    Workspace/WorkspaceFolderModel.h
+    Workspace/WorkspaceFolderModel.cpp
+    Workspace/ThumbnailCache.h
+    Workspace/ThumbnailCache.cpp
+    Workspace/ExternalStoreWatcher.h
+    Workspace/ExternalStoreWatcher.cpp
 )
 qt_add_qml_module(rawlab_linux_core
     URI RawLabLinux
@@ -60,6 +68,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/ColorPanel.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
+        Qml/workspace/ExternalReloadBanner.qml
         Qml/workspace/InspectorDock.qml
         Qml/workspace/StatusBarRow.qml
         Qml/workspace/WelcomeView.qml
@@ -68,6 +77,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
 target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
 target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji)
@@ -103,3 +113,12 @@ target_compile_definitions(darkroom_export_tests PRIVATE
 )
 target_link_libraries(darkroom_export_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME darkroom_export_tests COMMAND darkroom_export_tests)
+
+qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
+target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(workspace_hotreload_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(workspace_hotreload_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME workspace_hotreload_tests COMMAND workspace_hotreload_tests)

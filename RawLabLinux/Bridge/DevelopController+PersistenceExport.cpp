@@ -1,9 +1,13 @@
 #include "DevelopController.h"
 #include "Generated/Strings.g.h"
+#include "../Workspace/ThumbnailCache.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
+#include <QMetaObject>
+#include <QPointer>
 
 #include <algorithm>
 #include <array>
@@ -25,7 +29,7 @@ QString DevelopController::trKey(const QString& key) const {
             std::string_view zh;
             std::array<std::string_view, 6> text;
         };
-        static constexpr std::array<ChromeEntry, 37> kDesktopChromeFallback = {{
+        static constexpr std::array<ChromeEntry, 42> kDesktopChromeFallback = {{
             {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
             {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
             {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
@@ -63,6 +67,11 @@ QString DevelopController::trKey(const QString& key) const {
             {"胶片颗粒", {"胶片颗粒", "Film Grain", "Filmkorn", "Grain argentique", "フィルム粒子", "Grano de película"}},
             {"自动白平衡", {"自动白平衡", "Auto WB", "Auto-WB", "Balance auto", "オート WB", "Balance automático"}},
             {"导出完成", {"导出完成", "Exported", "Exportiert", "Exporté", "書き出し完了", "Exportado"}},
+            {"移除目录", {"移除目录", "Remove Folder", "Ordner entfernen", "Retirer le dossier", "フォルダを削除", "Quitar carpeta"}},
+            {"检测到外部编辑更新", {"检测到外部编辑更新", "External edit update detected", "Externe Bearbeitung erkannt", "Modification externe détectée", "外部での編集更新を検出しました", "Actualización de edición externa detectada"}},
+            {"加载外部修改", {"加载外部修改", "Load External Edit", "Externe Änderung laden", "Charger la modification", "外部変更を読み込む", "Cargar cambio externo"}},
+            {"保留当前草稿", {"保留当前草稿", "Keep Local Draft", "Entwurf behalten", "Conserver le brouillon", "ローカル下書きを保持", "Conservar borrador"}},
+            {"已同步外部编辑", {"已同步外部编辑", "Synced external edit", "Externe Bearbeitung synchronisiert", "Modification externe synchronisée", "外部編集を同期しました", "Edición externa sincronizada"}},
         }};
         const size_t idx = static_cast<size_t>(locale);
         for (const auto& entry : kDesktopChromeFallback) {
@@ -76,7 +85,16 @@ QString DevelopController::trKey(const QString& key) const {
 }
 
 void DevelopController::setDataDir(const QString& dirPath) {
+    (void)editStore_.drainPendingSaves(5000);
     editStore_.setDataDir(dirPath);
+    workspaceModel_.setDataDir(editStore_.dataDir());
+    workspaceModel_.loadWorkspace();
+    syncFolderViewFieldsFromWorkspace();
+    if (storeWatcher_) {
+        storeWatcher_->setDataDir(editStore_.dataDir());
+    }
+    emit persistenceChanged();
+    emit folderChanged();
 }
 
 void DevelopController::scheduleSave(bool interactive) {
@@ -84,8 +102,93 @@ void DevelopController::scheduleSave(bool interactive) {
         return;
     }
     dirtySave_ = true;
-    if (!interactive) {
+    ++editGeneration_;
+    if (!interactive && autoSaveTimerEnabled_ && !externalReloadBannerVisible_) {
         saveTimer_.start();
+    }
+}
+
+void DevelopController::enqueueAsyncSaveCurrent() {
+    saveTimer_.stop();
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_) {
+        return;
+    }
+    const QString pathSnapshot = currentPath_;
+    const DarkroomState stateSnapshot = state_;
+    const bool rasterSnapshot = isRasterPhoto_;
+    const uint64_t savedPhotoEpoch = photoEpoch_;
+    const uint64_t savedGen = editGeneration_;
+    QPointer<DevelopController> self(this);
+    editStore_.enqueueSaveAsync(
+        pathSnapshot,
+        stateSnapshot,
+        rasterSnapshot,
+        [self, savedPhotoEpoch, savedGen, stateSnapshot](
+            uint64_t epoch,
+            const QString& savedPath,
+            bool ok,
+            bool skipped,
+            const EditWriteStamp& writeStamp,
+            const QString& err
+        ) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [self, epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot] {
+                        if (self) {
+                            self->handleAsyncSaveCompleted(
+                                epoch, savedPath, ok, skipped, writeStamp, err, savedPhotoEpoch, savedGen, stateSnapshot
+                            );
+                        }
+                    },
+                    Qt::QueuedConnection
+                );
+            }
+        }
+    );
+}
+
+void DevelopController::handleAsyncSaveCompleted(
+    uint64_t /*epoch*/,
+    const QString& photoPath,
+    bool ok,
+    bool skipped,
+    const EditWriteStamp& writeStamp,
+    const QString& error,
+    uint64_t savedPhotoEpoch,
+    uint64_t savedGeneration,
+    const DarkroomState& stateSnapshot
+) {
+    if (ok && !skipped && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+    }
+    if (!skipped &&
+        savedPhotoEpoch == photoEpoch_ &&
+        photoPath == currentPath_ &&
+        savedGeneration >= lastCommittedGeneration_) {
+        if (ok) {
+            lastCommittedState_ = stateSnapshot;
+            lastCommittedGeneration_ = savedGeneration;
+            if (savedGeneration == editGeneration_) {
+                dirtySave_ = false;
+                saveStatusText_ = trKey(QStringLiteral("已保存"));
+            }
+            if (!exporting_ && !exportStatusMessage_.isEmpty()) {
+                exportStatusMessage_.clear();
+                emit exportStateChanged();
+            }
+            ThumbnailCache::shared().invalidatePhoto(photoPath);
+            if (workspaceModel_.bumpPhotoRevision(photoPath)) {
+                syncFolderViewFieldsFromWorkspace();
+                emit folderChanged();
+            }
+        } else if (!error.isEmpty()) {
+            saveStatusText_ = error;
+        }
+        emit persistenceChanged();
+    }
+    if (deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
+        evaluateExternalEditsChange();
     }
 }
 
@@ -95,23 +198,40 @@ bool DevelopController::flushPendingSave() {
 
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
+    (void)editStore_.drainPendingSaves(5000);
     if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) {
         return true;
     }
+    (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
+    const DarkroomState stateSnapshot = state_;
     QString err;
-    const bool ok = editStore_.savePhotoEdit(currentPath_, state_, isRasterPhoto_, &err);
+    EditWriteStamp writeStamp{};
+    const bool ok = editStore_.savePhotoEdit(currentPath_, stateSnapshot, isRasterPhoto_, &err, &writeStamp);
     dirtySave_ = !ok;
+    if (ok && writeStamp.valid && storeWatcher_) {
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+    }
     if (ok) {
+        lastCommittedState_ = stateSnapshot;
+        lastCommittedGeneration_ = editGeneration_;
         saveStatusText_ = trKey(QStringLiteral("已保存"));
         if (!exporting_ && !exportStatusMessage_.isEmpty()) {
             exportStatusMessage_.clear();
             if (emitSignals) emit exportStateChanged();
+        }
+        ThumbnailCache::shared().invalidatePhoto(currentPath_);
+        if (workspaceModel_.bumpPhotoRevision(currentPath_)) {
+            syncFolderViewFieldsFromWorkspace();
+            if (emitSignals) emit folderChanged();
         }
     } else if (!err.isEmpty()) {
         saveStatusText_ = err;
     }
     if (emitSignals) {
         emit persistenceChanged();
+    }
+    if (emitSignals && deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
+        evaluateExternalEditsChange();
     }
     return ok;
 }
@@ -541,64 +661,6 @@ void DevelopController::syncViewportTransform() {
     viewport_->setPanX(panX_);
     viewport_->setPanY(panY_);
     viewport_->setCanvasMargin(canvasMargin_);
-}
-
-void DevelopController::scanDirectoryEntries(const QString& dirPath) {
-    static const QStringList kFilters = {
-        QStringLiteral("*.arw"), QStringLiteral("*.dng"), QStringLiteral("*.cr3"),
-        QStringLiteral("*.cr2"), QStringLiteral("*.nef"), QStringLiteral("*.raf"),
-        QStringLiteral("*.orf"), QStringLiteral("*.rw2"), QStringLiteral("*.pef"),
-        QStringLiteral("*.srw"), QStringLiteral("*.3fr"), QStringLiteral("*.iiq"),
-        QStringLiteral("*.fff"), QStringLiteral("*.x3f"), QStringLiteral("*.jpg"),
-        QStringLiteral("*.jpeg"), QStringLiteral("*.png"), QStringLiteral("*.tif"),
-        QStringLiteral("*.tiff"), QStringLiteral("*.heic"), QStringLiteral("*.heif"),
-        QStringLiteral("*.avif"), QStringLiteral("*.webp"),
-    };
-    QDir dir(QDir::cleanPath(dirPath));
-    const QString absDir = QDir::cleanPath(dir.absolutePath());
-    const QFileInfoList entries = dir.entryInfoList(
-        kFilters,
-        QDir::Files | QDir::Readable,
-        QDir::Name | QDir::IgnoreCase
-    );
-    folderPhotoPaths_.clear();
-    folderPhotoNames_.clear();
-    folderPhotoPaths_.reserve(entries.size());
-    folderPhotoNames_.reserve(entries.size());
-    for (const QFileInfo& entry : entries) {
-        folderPhotoPaths_.push_back(QDir::cleanPath(entry.absoluteFilePath()));
-        folderPhotoNames_.push_back(entry.fileName());
-    }
-    currentFolderPath_ = absDir;
-    currentFolderName_ = dir.dirName().isEmpty() ? absDir : dir.dirName();
-    currentFolderIndex_ = folderPhotoPaths_.isEmpty() ? -1 : 0;
-    emit folderChanged();
-}
-
-void DevelopController::syncParentFolderForFile(const QString& filePath) {
-    const QFileInfo info(filePath);
-    if (!info.exists() || !info.isFile()) {
-        if (currentFolderIndex_ != -1) {
-            currentFolderIndex_ = -1;
-            emit folderChanged();
-        }
-        return;
-    }
-    const QString absFile = QDir::cleanPath(info.absoluteFilePath());
-    const QString parentDir = QDir::cleanPath(info.absolutePath());
-    if (parentDir.isEmpty()) return;
-    if (currentFolderPath_ != parentDir || folderPhotoPaths_.isEmpty()) {
-        scanDirectoryEntries(parentDir);
-    }
-    int idx = folderPhotoPaths_.indexOf(absFile);
-    if (idx < 0) {
-        scanDirectoryEntries(parentDir);
-        idx = folderPhotoPaths_.indexOf(absFile);
-    }
-    if (idx != currentFolderIndex_) {
-        currentFolderIndex_ = idx;
-        emit folderChanged();
-    }
 }
 
 }  // namespace rawlab
