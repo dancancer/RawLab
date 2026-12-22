@@ -132,6 +132,7 @@ Item {
                 property: "value"
                 value: root.value
                 when: !slider.pressed
+                restoreMode: Binding.RestoreNone
             }
 
             onMoved: {

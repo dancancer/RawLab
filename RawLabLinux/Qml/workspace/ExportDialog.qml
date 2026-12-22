@@ -698,7 +698,6 @@ Popup {
                         const parsed = Number(longEdgeSpin.valueFromText(longEdgeSpin.contentItem.text, longEdgeSpin.locale))
                         if (isFinite(parsed)) {
                             const clamped = Math.max(longEdgeSpin.from, Math.min(longEdgeSpin.to, Math.round(parsed)))
-                            longEdgeSpin.value = clamped
                             root.longEdgePx = clamped
                         }
                     }
