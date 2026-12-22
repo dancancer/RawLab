@@ -563,6 +563,55 @@ printf 'END:%s\\n' "$CALLER_ID" >> "$SWIFT_LOG"
                             if proc is not None:
                                 proc.communicate()
 
+    def test_swiftpm_stale_lock_from_dead_pid_is_reclaimed_without_hanging(self):
+        helper = ROOT / "scripts/ci/swiftpm-rawlabkit.sh"
+        dead = subprocess.Popen(["/bin/sh", "-c", "true"])
+        dead.wait(timeout=5)
+        dead_pid = dead.pid
+        for fn_call in (
+            'rawlabkit_flags link "$SCRATCH" macos 0',
+            'rawlabnative_flags link "$SCRATCH" macos 0 all',
+        ):
+            with self.subTest(fn_call=fn_call), tempfile.TemporaryDirectory(prefix="rawlab swiftpm stale ") as directory:
+                root = Path(directory)
+                tools = root / "bin"
+                tools.mkdir()
+                sdk = root / "MacOSX.sdk"
+                sdk.mkdir()
+                scratch = root / "scratch"
+                bin_dir = root / "bin_out"
+                bin_dir.mkdir()
+                for mod in ("RawLabKit", "RawLabNativeTypes", "RawLabNative"):
+                    (bin_dir / f"{mod}.swiftmodule").write_text("mod")
+                    (bin_dir / f"lib{mod}.a").write_text("lib")
+                (tools / "swift").write_text(
+                    '#!/bin/bash\nif [[ "$*" == *"--show-bin-path"* ]]; then printf "%s\\n" "$FAKE_BIN_DIR"; fi\n'
+                )
+                (tools / "swift").chmod(0o755)
+                (tools / "xcrun").write_text(f"#!/bin/sh\necho '{sdk}'\n")
+                (tools / "xcrun").chmod(0o755)
+
+                lock_dir = scratch / "macos-arm64-MacOSX.lock"
+                lock_dir.mkdir(parents=True)
+                (lock_dir / "pid").write_text(f"{dead_pid}\n")
+
+                base_env = {
+                    k: v for k, v in os.environ.items()
+                    if k not in ("RAWLAB_SWIFTPM_CACHE", "RAWLAB_SWIFTPM_PREBUILT", "RAWLAB_SWIFTPM_PREBUILT_MACOS")
+                }
+                base_env.update({
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "FAKE_BIN_DIR": str(bin_dir),
+                    "RAWLAB_ARCH": "arm64",
+                })
+                res = subprocess.run(
+                    ["/bin/bash", "-euo", "pipefail", "-c",
+                     f'export ROOT="{ROOT}" SDK="{sdk}" SCRATCH="{scratch}"; source "{helper}" && {fn_call}'],
+                    env=base_env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertFalse(lock_dir.exists(), "Stale lock must be reclaimed and cleaned up")
+
     def test_sigterm_terminates_child_suites_without_post_exit_sentinels(self):
         with tempfile.TemporaryDirectory(prefix="rawlab sigterm tree ") as directory:
             root = Path(directory)

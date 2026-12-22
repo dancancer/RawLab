@@ -100,7 +100,7 @@ LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
 LOCAL_ROUTED_JOBS = {
     ("automatic", "models"): frozenset({"macos", "ios", "windows", "linux"}),
-    ("automatic", "full"): frozenset({"macos", "linux"}),
+    ("automatic", "full"): frozenset({"macos", "ios", "linux"}),
     **{("manual", checks): frozenset({"linux"}) for checks in ("models", "build", "native", "full")},
 }
 LOCAL_ROUTABLE_GROUPS = frozenset(LOCAL_ROUTED_JOBS)

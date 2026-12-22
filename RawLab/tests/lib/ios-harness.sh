@@ -55,6 +55,10 @@ rawlab_ios_host_init() {
     SDK="$RAWLAB_IOS_HOST_SDK"
     RAWLAB_IOS_HOST_TARGET="$(rawlab_mac_target)"
     export RAWLAB_IOS_HOST_SDK RAWLAB_IOS_HOST_TARGET
+    if [ -z "${RAWLAB_SWIFTPM_CACHE+x}" ] && [ -d "$RAWLAB_IOS_HOST_SDK" ] && [ -w "$ROOT" ]; then
+        RAWLAB_SWIFTPM_CACHE="$ROOT/.cache/tmp/swiftpm-rawlabkit"
+        export RAWLAB_SWIFTPM_CACHE
+    fi
     source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
 }
 
@@ -72,6 +76,10 @@ rawlab_ios_sim_init() {
     RAWLAB_IOS_SIM_TARGET="${RAWLAB_SIMULATOR_ARCH:-$(uname -m)}-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-18.0}-simulator"
     TARGET="$RAWLAB_IOS_SIM_TARGET"
     export RAWLAB_IOS_SIM_SDK RAWLAB_IOS_SIM_TARGET
+    if [ -z "${RAWLAB_SWIFTPM_CACHE+x}" ] && [ -d "$RAWLAB_IOS_SIM_SDK" ] && [ -w "$ROOT" ]; then
+        RAWLAB_SWIFTPM_CACHE="$ROOT/.cache/tmp/swiftpm-rawlabkit"
+        export RAWLAB_SWIFTPM_CACHE
+    fi
     source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
 }
 
