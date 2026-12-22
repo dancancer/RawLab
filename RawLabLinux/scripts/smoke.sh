@@ -31,7 +31,7 @@ fi
 
 timeout -k 10 120 "${launcher[@]}" "$BUILD_DIR/rawlab" --smoke "$SHOT" | tee "$LOG"
 grep -q '^libsony2fuji request ABI v' "$LOG"
-python3 "$ROOT/RawLabLinux/tests/check_smoke_screenshot.py" "$SHOT" --background 1c1c1e --min-coverage 0.85
+python3 "$ROOT/RawLabLinux/tests/check_smoke_screenshot.py" "$SHOT" --background 1c1c1e --min-coverage 0.65 --max-bright-ratio 0.04
 
 timeout -k 10 120 "${launcher[@]}" "$BUILD_DIR/rawlab" \
     --open "$ROOT/lutools/tests/fixtures/bayer-demosaic.dng" \

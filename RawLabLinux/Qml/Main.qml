@@ -6,26 +6,79 @@ import RawLabLinux
 
 Window {
     id: root
-    width: 1280
-    height: 800
-    minimumWidth: 950
-    minimumHeight: 620
+    width: 1440
+    height: 920
+    minimumWidth: 1000
+    minimumHeight: 680
     visible: true
     title: developController.hasPhoto ? ("RawLab — " + developController.fileName) : "RawLab"
-    color: "#1c1c1e"
+    color: "#181a1e"
 
     property alias controller: developController
     property alias viewport: rawViewport
+
+    property string workspaceMode: "editing"   // editing | selection | preview
+    property string lastNonPreviewMode: "editing"
+    readonly property bool compactLayout: width < 1180
+
+    property bool libraryVisible: true
+    property bool inspectorVisible: true
+    property bool infoVisible: false
+    property real libraryWidth: 232
+    property real inspectorWidth: 304
+
+    readonly property bool showDockedLibrary: libraryVisible && workspaceMode !== "preview" && !compactLayout
+    readonly property bool showOverlayLibrary: libraryVisible && workspaceMode !== "preview" && compactLayout
+    readonly property bool showInspectorDock: inspectorVisible && workspaceMode === "editing" && developController.hasPhoto
+    readonly property real effectiveInspectorWidth: compactLayout ? 280 : inspectorWidth
+
+    function setWorkspaceMode(mode) {
+        if (mode === workspaceMode) {
+            return
+        }
+        if (mode === "preview") {
+            if (workspaceMode !== "preview") {
+                lastNonPreviewMode = workspaceMode
+            }
+            workspaceMode = "preview"
+            libraryVisible = false
+            inspectorVisible = false
+        } else if (mode === "selection") {
+            workspaceMode = "selection"
+            libraryVisible = true
+            inspectorVisible = false
+        } else {
+            workspaceMode = "editing"
+            libraryVisible = !compactLayout
+            inspectorVisible = true
+        }
+    }
+
+    function zoomByStep(multiplier) {
+        if (!developController.hasPhoto) {
+            return
+        }
+        const base = developController.fitMode
+                     ? (rawViewport.effectiveFitScale > 0 ? rawViewport.effectiveFitScale : 1.0)
+                     : developController.zoomScale
+        developController.setZoomScale(base * multiplier)
+    }
 
     DevelopController {
         id: developController
     }
 
+    FolderDialog {
+        id: openFolderDialog
+        title: developController.trKey("打开文件夹")
+        onAccepted: developController.openDirectoryUrl(selectedFolder)
+    }
+
     FileDialog {
-        id: openDialog
+        id: openFileDialog
         title: developController.trKey("打开照片")
         nameFilters: [
-            "Photos (*.arw *.dng *.cr3 *.cr2 *.nef *.raf *.orf *.rw2 *.pef *.x3f *.jpg *.jpeg *.png *.tif *.tiff)",
+            "Photos (*.arw *.dng *.cr3 *.cr2 *.nef *.raf *.orf *.rw2 *.pef *.srw *.x3f *.jpg *.jpeg *.png *.tif *.tiff *.heic *.heif *.avif *.webp)",
             "All Files (*)"
         ]
         onAccepted: developController.openUrl(selectedFile)
@@ -33,9 +86,20 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+O"
-        onActivated: openDialog.open()
+        onActivated: openFolderDialog.open()
     }
-
+    Shortcut {
+        sequence: "Ctrl+Shift+O"
+        onActivated: openFileDialog.open()
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+L"
+        onActivated: root.libraryVisible = !root.libraryVisible
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+A"
+        onActivated: root.inspectorVisible = !root.inspectorVisible
+    }
     Shortcut {
         sequence: "Ctrl+0"
         onActivated: {
@@ -44,7 +108,6 @@ Window {
             }
         }
     }
-
     Shortcut {
         sequence: "Ctrl+1"
         onActivated: {
@@ -53,30 +116,49 @@ Window {
             }
         }
     }
-
-    component ChromeButton: Button {
-        id: btn
-        property bool active: false
-        implicitHeight: 28
-        leftPadding: 10
-        rightPadding: 10
-        focusPolicy: Qt.NoFocus
-        font.pixelSize: 12
-        contentItem: Text {
-            text: btn.text
-            font: btn.font
-            color: btn.active ? "#252110" : (btn.enabled ? "#eeeef2" : "#787882")
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+    Shortcut {
+        sequence: "Z"
+        onActivated: {
+            if (developController.hasPhoto) {
+                developController.toggleFitActual()
+            }
         }
-        background: Rectangle {
-            radius: 5
-            color: btn.active
-                   ? "#f2ce48"
-                   : (btn.down ? "#3c3c40" : (btn.hovered ? "#38383c" : "#303033"))
-            border.width: 1
-            border.color: btn.active ? "#f2ce48" : "#444449"
+    }
+    Shortcut {
+        sequence: "Ctrl++"
+        onActivated: root.zoomByStep(1.25)
+    }
+    Shortcut {
+        sequence: "Ctrl+="
+        onActivated: root.zoomByStep(1.25)
+    }
+    Shortcut {
+        sequence: "Ctrl+-"
+        onActivated: root.zoomByStep(0.8)
+    }
+    Shortcut {
+        sequence: "I"
+        onActivated: {
+            if (developController.hasPhoto) {
+                root.infoVisible = !root.infoVisible
+            }
         }
+    }
+    Shortcut {
+        sequence: "Escape"
+        onActivated: {
+            if (aboutPopup.opened) {
+                aboutPopup.close()
+            } else if (root.workspaceMode === "preview") {
+                root.setWorkspaceMode(root.lastNonPreviewMode)
+            } else if (root.showOverlayLibrary) {
+                root.libraryVisible = false
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Q"
+        onActivated: Qt.quit()
     }
 
     Item {
@@ -101,237 +183,469 @@ Window {
             anchors.fill: parent
             spacing: 0
 
-            // 44 px top toolbar (#272729 + 1 px bottom hairline #444449)
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 44
-                color: "#272729"
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 8
-
-                    ChromeButton {
-                        text: developController.trKey("打开照片") + "…"
-                        onClicked: openDialog.open()
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: developController.hasPhoto ? developController.fileName : developController.trKey("未选择")
-                        color: developController.hasPhoto ? "#eeeef2" : "#b9b9c3"
-                        font.pixelSize: 13
-                        elide: Text.ElideMiddle
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    ChromeButton {
-                        text: developController.trKey("对比") + " (\\)"
-                        enabled: developController.hasPhoto
-                        active: developController.comparingBefore
-                        onClicked: developController.setComparingBefore(!developController.comparingBefore)
-                    }
-
-                    ChromeButton {
-                        text: developController.fitMode ? developController.trKey("适合窗口") : developController.trKey("1:1")
-                        enabled: developController.hasPhoto
-                        active: !developController.fitMode
-                        onClicked: developController.toggleFitActual()
-                    }
-
-                    ChromeButton {
-                        text: developController.trKey("照片四周留白")
-                        active: developController.canvasMargin > 0
-                        onClicked: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
-                    }
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: "#444449"
-                }
-            }
-
-            // Central dark photo canvas (#1c1c1e)
-            Rectangle {
-                id: canvasArea
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: "#1c1c1e"
-                clip: true
-
-                RawViewportItem {
-                    id: rawViewport
-                    anchors.fill: parent
-                    Component.onCompleted: developController.attachViewport(rawViewport)
-                }
-
-                MouseArea {
-                    id: panArea
-                    anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
-                    property real lastX: 0
-                    property real lastY: 0
-
-                    onPressed: function(mouse) {
-                        keyScope.forceActiveFocus()
-                        lastX = mouse.x
-                        lastY = mouse.y
-                    }
-                    onPositionChanged: function(mouse) {
-                        if (pressed && !developController.fitMode) {
-                            developController.panBy(mouse.x - lastX, mouse.y - lastY)
-                            lastX = mouse.x
-                            lastY = mouse.y
-                        }
-                    }
-                    onDoubleClicked: {
-                        if (developController.hasPhoto) {
-                            developController.toggleFitActual()
-                        }
-                    }
-                }
-
-                WheelHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    onWheel: function(event) {
-                        if (!developController.hasPhoto || event.angleDelta.y === 0) {
-                            return
-                        }
-                        const factor = event.angleDelta.y > 0 ? 1.12 : (1.0 / 1.12)
-                        const base = developController.fitMode
-                                     ? (rawViewport.effectiveFitScale > 0 ? rawViewport.effectiveFitScale : 1.0)
-                                     : developController.zoomScale
-                        developController.setZoomScale(base * factor)
-                    }
-                }
-
-                DropArea {
-                    id: fileDropArea
-                    anchors.fill: parent
-                    keys: ["text/uri-list"]
-                    onDropped: function(drop) {
-                        if (drop.hasUrls && drop.urls.length > 0) {
-                            developController.openUrl(drop.urls[0])
-                        }
-                    }
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    color: "transparent"
-                    border.width: fileDropArea.containsDrag ? 1 : 0
-                    border.color: "#f2ce48"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    visible: !developController.hasPhoto && developController.errorMessage.length === 0
-                    text: developController.trKey("打开 RAW 照片") + " (Ctrl+O)"
-                    color: "#b9b9c3"
-                    font.pixelSize: 13
-                }
-
-                // CanvasErrorBanner (#ffb09b soft error)
-                Rectangle {
-                    id: errorBanner
-                    visible: developController.errorMessage.length > 0
-                    anchors.top: parent.top
-                    anchors.topMargin: 16
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(parent.width - 32, errorText.implicitWidth + 28)
-                    height: errorText.implicitHeight + 16
-                    radius: 8
-                    color: "#24272d"
-                    border.width: 1
-                    border.color: "#ffb09b"
-
-                    Text {
-                        id: errorText
-                        anchors.centerIn: parent
-                        width: Math.min(implicitWidth, canvasArea.width - 60)
-                        text: developController.errorMessage
-                        color: "#ffb09b"
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-                }
-            }
-
-            // 28 px bottom status bar (#212124 + 1 px top hairline #444449)
-            Rectangle {
+            // Row 0: 28 px Menu Bar
+            MenuBarRow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
-                color: "#212124"
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: 1
-                    color: "#444449"
+                controller: developController
+                libraryVisible: root.libraryVisible
+                inspectorVisible: root.inspectorVisible
+                infoVisible: root.infoVisible
+                onOpenFolderRequested: openFolderDialog.open()
+                onOpenFileRequested: openFileDialog.open()
+                onQuitRequested: Qt.quit()
+                onToggleLibraryRequested: root.libraryVisible = !root.libraryVisible
+                onToggleInspectorRequested: root.inspectorVisible = !root.inspectorVisible
+                onToggleInfoRequested: root.infoVisible = !root.infoVisible
+                onFitRequested: {
+                    if (!developController.fitMode) {
+                        developController.toggleFitActual()
+                    }
                 }
+                onActualSizeRequested: developController.setActualSize()
+                onZoomInRequested: root.zoomByStep(1.25)
+                onZoomOutRequested: root.zoomByStep(0.8)
+                onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
+                onAboutRequested: aboutPopup.open()
+            }
+
+            // Row 1: 48 px 3-Zone Centered Vector Icon Toolbar
+            ToolbarRow {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 48
+                controller: developController
+                workspaceMode: root.workspaceMode
+                libraryVisible: root.libraryVisible
+                inspectorVisible: root.inspectorVisible
+                infoVisible: root.infoVisible
+                compactLayout: root.compactLayout
+                onOpenFolderRequested: openFolderDialog.open()
+                onToggleLibraryRequested: root.libraryVisible = !root.libraryVisible
+                onModeSelected: function(mode) { root.setWorkspaceMode(mode) }
+                onToggleInspectorRequested: root.inspectorVisible = !root.inspectorVisible
+                onToggleInfoRequested: root.infoVisible = !root.infoVisible
+                onFitRequested: {
+                    if (!developController.fitMode) {
+                        developController.toggleFitActual()
+                    }
+                }
+                onActualSizeRequested: developController.setActualSize()
+                onZoomInRequested: root.zoomByStep(1.25)
+                onZoomOutRequested: root.zoomByStep(0.8)
+                onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
+            }
+
+            // Row 2: 3-Column WorkspaceBody
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 16
+                    spacing: 0
 
-                    Text {
-                        text: (developController.imageWidth > 0 && developController.imageHeight > 0)
-                              ? (developController.imageWidth + " × " + developController.imageHeight)
-                              : "—"
-                        color: "#b9b9c3"
-                        font.family: "monospace"
-                        font.pixelSize: 11
+                    // Docked Left Library Panel (>= 1180 px)
+                    LibraryDock {
+                        visible: root.showDockedLibrary
+                        Layout.preferredWidth: root.libraryWidth
+                        Layout.fillHeight: true
+                        controller: developController
+                        selectionMode: root.workspaceMode === "selection"
+                        onOpenFolderRequested: openFolderDialog.open()
                     }
 
-                    Text {
-                        text: developController.backendName
-                        color: "#b9b9c3"
-                        font.family: "monospace"
-                        font.pixelSize: 11
-                    }
-
-                    Text {
-                        text: developController.fitMode
-                              ? developController.trKey("适合窗口")
-                              : (Math.round(developController.zoomScale * 100) + "%")
-                        color: "#b9b9c3"
-                        font.family: "monospace"
-                        font.pixelSize: 11
-                    }
-
+                    // 5 px draggable left splitter
                     Item {
-                        Layout.fillWidth: true
-                    }
-
-                    RowLayout {
-                        visible: developController.busy
-                        spacing: 6
+                        visible: root.showDockedLibrary
+                        Layout.preferredWidth: 5
+                        Layout.fillHeight: true
 
                         Rectangle {
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: "#f2ce48"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 1
+                            height: parent.height
+                            color: "#444449"
                         }
 
-                        Text {
-                            text: developController.trKey("正在显影…")
-                            color: "#f2ce48"
-                            font.family: "monospace"
-                            font.pixelSize: 11
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.SizeHorCursor
+                            property real startX: 0
+                            property real startWidth: 232
+                            onPressed: function(mouse) {
+                                startX = mapToItem(root.contentItem, mouse.x, 0).x
+                                startWidth = root.libraryWidth
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed) {
+                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
+                                    root.libraryWidth = Math.max(200, Math.min(288, startWidth + (curX - startX)))
+                                }
+                            }
+                        }
+                    }
+
+                    // Center Canvas / Selection / Welcome Area
+                    Rectangle {
+                        id: canvasArea
+                        objectName: "editorCanvasArea"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: "#1c1c1e"
+                        clip: true
+
+                        RawViewportItem {
+                            id: rawViewport
+                            anchors.fill: parent
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection"
+                            Component.onCompleted: developController.attachViewport(rawViewport)
+                        }
+
+                        MouseArea {
+                            id: panArea
+                            anchors.fill: parent
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection"
+                            acceptedButtons: Qt.LeftButton
+                            property real lastX: 0
+                            property real lastY: 0
+
+                            onPressed: function(mouse) {
+                                keyScope.forceActiveFocus()
+                                lastX = mouse.x
+                                lastY = mouse.y
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed && !developController.fitMode) {
+                                    developController.panBy(mouse.x - lastX, mouse.y - lastY)
+                                    lastX = mouse.x
+                                    lastY = mouse.y
+                                }
+                            }
+                            onDoubleClicked: {
+                                if (developController.hasPhoto) {
+                                    developController.toggleFitActual()
+                                }
+                            }
+                        }
+
+                        WheelHandler {
+                            enabled: developController.hasPhoto && root.workspaceMode !== "selection"
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: function(event) {
+                                if (!developController.hasPhoto || event.angleDelta.y === 0) {
+                                    return
+                                }
+                                const factor = event.angleDelta.y > 0 ? 1.12 : (1.0 / 1.12)
+                                root.zoomByStep(factor)
+                            }
+                        }
+
+                        // Select mode contact sheet
+                        Item {
+                            anchors.fill: parent
+                            visible: root.workspaceMode === "selection" && developController.folderPhotoNames.length > 0
+
+                            GridView {
+                                id: contactSheet
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                clip: true
+                                model: developController.folderPhotoNames
+                                cellWidth: 176
+                                cellHeight: 152
+
+                                delegate: Item {
+                                    required property int index
+                                    required property string modelData
+                                    width: contactSheet.cellWidth
+                                    height: contactSheet.cellHeight
+                                    readonly property bool isCurrent: index === developController.currentFolderIndex
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 6
+                                        radius: 5
+                                        color: isCurrent ? "#34332d" : (sheetArea.containsMouse ? "#2b2d33" : "#232326")
+                                        border.width: 1
+                                        border.color: isCurrent ? "#f2ce48" : "#36363b"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            spacing: 6
+
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                radius: 3
+                                                color: "#212124"
+
+                                                EditorIcon {
+                                                    anchors.centerIn: parent
+                                                    width: 28
+                                                    height: 28
+                                                    kind: "Photo"
+                                                    color: isCurrent ? "#f2ce48" : "#848490"
+                                                }
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData
+                                                color: isCurrent ? "#f2ce48" : "#eeeef2"
+                                                font.pixelSize: 11
+                                                font.family: "monospace"
+                                                elide: Text.ElideMiddle
+                                                horizontalAlignment: Text.AlignHCenter
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: sheetArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: developController.openFolderPhoto(index)
+                                            onDoubleClicked: {
+                                                developController.openFolderPhoto(index)
+                                                root.setWorkspaceMode("editing")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Empty Welcome View
+                        WelcomeView {
+                            anchors.fill: parent
+                            visible: !developController.hasPhoto && developController.errorMessage.length === 0
+                            controller: developController
+                            onOpenFolderRequested: openFolderDialog.open()
+                            onOpenFileRequested: openFileDialog.open()
+                        }
+
+                        // Floating Photo Info Overlay (I)
+                        Rectangle {
+                            objectName: "photoInfoOverlay"
+                            visible: root.infoVisible && developController.hasPhoto && root.workspaceMode !== "selection"
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.margins: 14
+                            width: Math.min(360, parent.width - 28)
+                            height: infoCol.implicitHeight + 20
+                            radius: 5
+                            color: "#d923252a"
+                            border.width: 1
+                            border.color: "#444449"
+
+                            Column {
+                                id: infoCol
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 4
+
+                                Text {
+                                    width: parent.width
+                                    text: developController.fileName
+                                    color: "#eeeef2"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: developController.currentPath
+                                    color: "#b1b1bc"
+                                    font.family: "monospace"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    text: (developController.imageWidth > 0 && developController.imageHeight > 0)
+                                          ? (developController.imageWidth + " × " + developController.imageHeight + " · " + developController.backendName)
+                                          : developController.backendName
+                                    color: "#eeeef2"
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+
+                        // CanvasErrorBanner
+                        Rectangle {
+                            id: errorBanner
+                            visible: developController.errorMessage.length > 0
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 16
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Math.min(parent.width - 32, errorText.implicitWidth + 28)
+                            height: errorText.implicitHeight + 16
+                            radius: 8
+                            color: "#d923252a"
+                            border.width: 1
+                            border.color: "#ffb09b"
+
+                            Text {
+                                id: errorText
+                                anchors.centerIn: parent
+                                width: Math.min(implicitWidth, canvasArea.width - 60)
+                                text: developController.errorMessage
+                                color: "#ffb09b"
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        // Drag & Drop File or Folder
+                        DropArea {
+                            id: fileDropArea
+                            anchors.fill: parent
+                            keys: ["text/uri-list"]
+                            onDropped: function(drop) {
+                                if (drop.hasUrls && drop.urls.length > 0) {
+                                    developController.openUrl(drop.urls[0])
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "transparent"
+                            border.width: fileDropArea.containsDrag ? 1 : 0
+                            border.color: "#f2ce48"
+                        }
+
+                        // Compact (< 1180 px) Overlay Library Drawer (covers canvas only, not right inspector)
+                        Rectangle {
+                            visible: root.showOverlayLibrary
+                            anchors.fill: parent
+                            color: "#8c23252a"
+                            z: 20
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.libraryVisible = false
+                            }
+
+                            LibraryDock {
+                                objectName: "libraryOverlayDrawer"
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                width: 264
+                                controller: developController
+                                selectionMode: root.workspaceMode === "selection"
+                                onOpenFolderRequested: openFolderDialog.open()
+
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 1
+                                    color: "#444449"
+                                }
+                            }
+                        }
+                    }
+
+                    // 5 px draggable right splitter
+                    Item {
+                        visible: root.showInspectorDock && !root.compactLayout
+                        Layout.preferredWidth: 5
+                        Layout.fillHeight: true
+
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 1
+                            height: parent.height
+                            color: "#444449"
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.SizeHorCursor
+                            property real startX: 0
+                            property real startWidth: 304
+                            onPressed: function(mouse) {
+                                startX = mapToItem(root.contentItem, mouse.x, 0).x
+                                startWidth = root.inspectorWidth
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed) {
+                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
+                                    root.inspectorWidth = Math.max(280, Math.min(360, startWidth - (curX - startX)))
+                                }
+                            }
+                        }
+                    }
+
+                    // Right Inspector Panel (304 px default; locked 280 px < 1180 px)
+                    InspectorDock {
+                        visible: root.showInspectorDock
+                        Layout.preferredWidth: root.effectiveInspectorWidth
+                        Layout.fillHeight: true
+                        controller: developController
+
+                        Rectangle {
+                            visible: root.compactLayout
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 1
+                            color: "#444449"
                         }
                     }
                 }
+            }
+
+            // Row 3: 40 px Bottom Status Bar
+            StatusBarRow {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                controller: developController
+            }
+        }
+    }
+
+    Popup {
+        id: aboutPopup
+        anchors.centerIn: Overlay.overlay
+        width: 360
+        modal: true
+        padding: 18
+        background: Rectangle {
+            color: "#292c32"
+            border.width: 1
+            border.color: "#444449"
+            radius: 6
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                text: developController.trKey("关于 RawLab")
+                color: "#eeeef2"
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+            }
+            Text {
+                text: "RawLab Linux " + developController.appVersion
+                color: "#f2ce48"
+                font.family: "monospace"
+                font.pixelSize: 12
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "Qt 6.8 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
+                color: "#b1b1bc"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            Button {
+                Layout.alignment: Qt.AlignRight
+                text: developController.trKey("关闭")
+                onClicked: aboutPopup.close()
             }
         }
     }

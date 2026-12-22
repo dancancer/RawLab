@@ -87,11 +87,12 @@ def check_photo_region(
     bg_rgb: bytes,
     tol: int,
 ) -> int:
-    # Crop inside the central photo canvas, avoiding the 44 px top toolbar and 28 px status bar.
-    top = min(height, max(56, int(height * 0.08)))
-    bottom = max(top + 1, height - max(40, int(height * 0.06)))
-    left = min(width, max(20, int(width * 0.02)))
-    right = max(left + 1, width - max(20, int(width * 0.02)))
+    # Crop inside the central photo canvas, avoiding the 28 px menu + 48 px toolbar,
+    # 40 px bottom status bar, 232 px left library dock, and 304 px right inspector dock.
+    top = min(height, max(82, int(height * 0.09)))
+    bottom = max(top + 1, height - max(46, int(height * 0.05)))
+    left = min(width, max(240, int(width * 0.18)))
+    right = max(left + 1, width - max(312, int(width * 0.22)))
 
     total = 0
     non_bg = 0
@@ -150,6 +151,12 @@ def main() -> int:
     parser.add_argument("--tolerance", type=int, default=2, help="per-channel tolerance in 8-bit steps")
     parser.add_argument("--min-coverage", type=float, default=0.99)
     parser.add_argument(
+        "--max-bright-ratio",
+        type=float,
+        default=1.0,
+        help="maximum allowed fraction of bright pixels (max channel > 96) in empty darkroom checks",
+    )
+    parser.add_argument(
         "--expect-photo",
         action="store_true",
         help="verify the central viewport contains non-uniform opaque photo pixels distinct from --background",
@@ -166,18 +173,34 @@ def main() -> int:
     if args.expect_photo:
         return check_photo_region(width, height, channels, pixels, expected, tol)
 
-    matching = sum(
-        1
-        for i in range(0, len(pixels), channels)
-        if abs(pixels[i] - expected[0]) <= tol
-        and abs(pixels[i + 1] - expected[1]) <= tol
-        and abs(pixels[i + 2] - expected[2]) <= tol
-        and (channels == 3 or pixels[i + 3] >= 255 - tol)
+    matching = 0
+    bright = 0
+    for i in range(0, len(pixels), channels):
+        r, g, b = pixels[i], pixels[i + 1], pixels[i + 2]
+        if (
+            abs(r - expected[0]) <= tol
+            and abs(g - expected[1]) <= tol
+            and abs(b - expected[2]) <= tol
+            and (channels == 3 or pixels[i + 3] >= 255 - tol)
+        ):
+            matching += 1
+        if max(r, g, b) > 96:
+            bright += 1
+    total_px = width * height
+    coverage = matching / total_px if total_px else 0.0
+    bright_ratio = bright / total_px if total_px else 0.0
+    print(
+        f"smoke screenshot {width}x{height}: {coverage:.2%} of pixels within {tol} of #{args.background}, "
+        f"{bright_ratio:.2%} bright (>96)"
     )
-    coverage = matching / (width * height) if width and height else 0.0
-    print(f"smoke screenshot {width}x{height}: {coverage:.2%} of pixels within {tol} of #{args.background}")
     if coverage < args.min_coverage:
         print(f"expected at least {args.min_coverage:.0%} canvas-coloured pixels", file=sys.stderr)
+        return 1
+    if bright_ratio > args.max_bright_ratio:
+        print(
+            f"expected at most {args.max_bright_ratio:.0%} bright pixels in darkroom shell, got {bright_ratio:.2%}",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

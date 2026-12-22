@@ -1,14 +1,18 @@
 #include "DevelopController.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/Strings.g.h"
+#include "Generated/Version.g.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QLocale>
 #include <QMetaObject>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace rawlab {
 
@@ -100,14 +104,76 @@ void DevelopController::openFile(const QString& path) {
     emit frameInfoChanged();
     emit viewChanged();
 
+    syncParentFolderForFile(trimmed);
     scheduleRender(false);
 }
 
 void DevelopController::openUrl(const QUrl& url) {
+    QString target;
     if (url.isLocalFile()) {
-        openFile(url.toLocalFile());
+        target = url.toLocalFile();
     } else if (url.isValid()) {
-        openFile(url.toString());
+        target = url.toString();
+    }
+    if (target.isEmpty()) {
+        return;
+    }
+    if (QFileInfo(target).isDir()) {
+        openDirectory(target);
+    } else {
+        openFile(target);
+    }
+}
+
+void DevelopController::openDirectory(const QString& dirPath) {
+    const QString trimmed = dirPath.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+    const QFileInfo info(trimmed);
+    if (!info.exists() || !info.isDir()) {
+        return;
+    }
+    scanDirectoryEntries(info.absoluteFilePath());
+    if (!folderPhotoPaths_.isEmpty()) {
+        openFolderPhoto(0);
+    } else {
+        clearPhoto();
+        currentFolderIndex_ = -1;
+        emit folderChanged();
+    }
+}
+
+void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
+    if (dirUrl.isLocalFile()) {
+        openDirectory(dirUrl.toLocalFile());
+    } else if (dirUrl.isValid()) {
+        openDirectory(dirUrl.toString());
+    }
+}
+
+void DevelopController::openFolderPhoto(int index) {
+    if (index < 0 || index >= folderPhotoPaths_.size()) {
+        return;
+    }
+    currentFolderIndex_ = index;
+    emit folderChanged();
+    openFile(folderPhotoPaths_.at(index));
+}
+
+void DevelopController::setGpuMode(int mode) {
+    const int clamped = std::clamp(
+        mode,
+        static_cast<int>(SONY2FUJI_GPU_OFF),
+        static_cast<int>(SONY2FUJI_GPU_FORCE)
+    );
+    if (clamped == gpuMode_) {
+        return;
+    }
+    gpuMode_ = clamped;
+    emit gpuModeChanged();
+    if (hasPhoto_) {
+        scheduleRender(false);
     }
 }
 
@@ -156,11 +222,47 @@ double DevelopController::exposureMaxEv() const noexcept {
     return *field->model.max;
 }
 
+QString DevelopController::appVersion() const {
+    return QString::fromUtf8(
+        rawlab::generated::kInformationalVersion.data(),
+        static_cast<qsizetype>(rawlab::generated::kInformationalVersion.size())
+    );
+}
+
+bool DevelopController::lightGroupModified() const noexcept {
+    return std::abs(params_.exposureEv) > 1e-4f ||
+           std::abs(params_.contrast) > 1e-4f ||
+           std::abs(params_.highlights) > 1e-4f ||
+           std::abs(params_.shadows) > 1e-4f;
+}
+
+bool DevelopController::colorGroupModified() const noexcept {
+    return std::abs(params_.saturation) > 1e-4f ||
+           params_.wbMode != 0 ||
+           std::abs(params_.wbTempKelvin - 6500.0f) > 1e-2f ||
+           std::abs(params_.wbTint) > 1e-3f;
+}
+
 QString DevelopController::trKey(const QString& key) const {
     const std::string utf8Key = key.toUtf8().toStdString();
     const std::string localeCode = QLocale::system().name().toStdString();
     const auto locale = rawlab::generated::localeFromCode(localeCode);
     const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
+    if (locale != rawlab::generated::Locale::ZhHans && translated == utf8Key) {
+        static constexpr std::array<std::pair<std::string_view, std::string_view>, 6> kDesktopChromeFallback = {{
+            {"文件", "File"},
+            {"查看", "View"},
+            {"工具", "Tools"},
+            {"帮助", "Help"},
+            {"退出", "Quit"},
+            {"就绪", "Ready"},
+        }};
+        for (const auto& [zh, en] : kDesktopChromeFallback) {
+            if (zh == utf8Key) {
+                return QString::fromUtf8(en.data(), static_cast<qsizetype>(en.size()));
+            }
+        }
+    }
     return QString::fromUtf8(translated.data(), static_cast<qsizetype>(translated.size()));
 }
 
@@ -168,6 +270,9 @@ void DevelopController::setExposureEv(double value, bool interactive) {
     const double clean = std::isfinite(value) ? value : 0.0;
     const float clamped = static_cast<float>(std::clamp(clean, exposureMinEv(), exposureMaxEv()));
     if (std::abs(clamped - params_.exposureEv) < 1e-6f && !interactive) {
+        if (settleTimer_.isActive() && hasPhoto_) {
+            scheduleRender(false);
+        }
         return;
     }
     params_.exposureEv = clamped;
@@ -180,6 +285,9 @@ void DevelopController::setExposureEv(double value, bool interactive) {
 void DevelopController::setContrast(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
     if (std::abs(clamped - params_.contrast) < 1e-6f && !interactive) {
+        if (settleTimer_.isActive() && hasPhoto_) {
+            scheduleRender(false);
+        }
         return;
     }
     params_.contrast = clamped;
@@ -192,6 +300,9 @@ void DevelopController::setContrast(double value, bool interactive) {
 void DevelopController::setHighlights(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
     if (std::abs(clamped - params_.highlights) < 1e-6f && !interactive) {
+        if (settleTimer_.isActive() && hasPhoto_) {
+            scheduleRender(false);
+        }
         return;
     }
     params_.highlights = clamped;
@@ -204,6 +315,9 @@ void DevelopController::setHighlights(double value, bool interactive) {
 void DevelopController::setShadows(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
     if (std::abs(clamped - params_.shadows) < 1e-6f && !interactive) {
+        if (settleTimer_.isActive() && hasPhoto_) {
+            scheduleRender(false);
+        }
         return;
     }
     params_.shadows = clamped;
@@ -216,6 +330,9 @@ void DevelopController::setShadows(double value, bool interactive) {
 void DevelopController::setSaturation(double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
     if (std::abs(clamped - params_.saturation) < 1e-6f && !interactive) {
+        if (settleTimer_.isActive() && hasPhoto_) {
+            scheduleRender(false);
+        }
         return;
     }
     params_.saturation = clamped;
@@ -346,6 +463,7 @@ void DevelopController::scheduleRender(bool interactive) {
     job.params = params_;
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = interactive && (previewLongEdge_ > 0);
+    job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     worker_->enqueueRender(std::move(job));
 
     if (interactive) {
@@ -371,6 +489,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     job.params = SdrDevelopParams{};
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = false;
+    job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     worker_->enqueueRender(std::move(job));
 }
 
@@ -451,6 +570,58 @@ void DevelopController::syncViewportTransform() {
     viewport_->setPanX(panX_);
     viewport_->setPanY(panY_);
     viewport_->setCanvasMargin(canvasMargin_);
+}
+
+void DevelopController::scanDirectoryEntries(const QString& dirPath) {
+    static const QStringList kFilters = {
+        QStringLiteral("*.arw"), QStringLiteral("*.dng"), QStringLiteral("*.cr3"),
+        QStringLiteral("*.cr2"), QStringLiteral("*.nef"), QStringLiteral("*.raf"),
+        QStringLiteral("*.orf"), QStringLiteral("*.rw2"), QStringLiteral("*.pef"),
+        QStringLiteral("*.srw"), QStringLiteral("*.3fr"), QStringLiteral("*.iiq"),
+        QStringLiteral("*.fff"), QStringLiteral("*.x3f"), QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"), QStringLiteral("*.png"), QStringLiteral("*.tif"),
+        QStringLiteral("*.tiff"), QStringLiteral("*.heic"), QStringLiteral("*.heif"),
+        QStringLiteral("*.avif"), QStringLiteral("*.webp"),
+    };
+    QDir dir(dirPath);
+    const QString absDir = dir.absolutePath();
+    const QFileInfoList entries = dir.entryInfoList(
+        kFilters,
+        QDir::Files | QDir::Readable,
+        QDir::Name | QDir::IgnoreCase
+    );
+    folderPhotoPaths_.clear();
+    folderPhotoNames_.clear();
+    folderPhotoPaths_.reserve(entries.size());
+    folderPhotoNames_.reserve(entries.size());
+    for (const QFileInfo& entry : entries) {
+        folderPhotoPaths_.push_back(entry.absoluteFilePath());
+        folderPhotoNames_.push_back(entry.fileName());
+    }
+    currentFolderPath_ = absDir;
+    currentFolderName_ = dir.dirName().isEmpty() ? absDir : dir.dirName();
+    currentFolderIndex_ = folderPhotoPaths_.isEmpty() ? -1 : 0;
+    emit folderChanged();
+}
+
+void DevelopController::syncParentFolderForFile(const QString& filePath) {
+    const QFileInfo info(filePath);
+    if (!info.exists() || !info.isFile()) {
+        return;
+    }
+    const QString absFile = info.absoluteFilePath();
+    const QString parentDir = info.absolutePath();
+    if (parentDir.isEmpty()) {
+        return;
+    }
+    if (currentFolderPath_ != parentDir || folderPhotoPaths_.isEmpty()) {
+        scanDirectoryEntries(parentDir);
+    }
+    const int idx = folderPhotoPaths_.indexOf(absFile);
+    if (idx != currentFolderIndex_) {
+        currentFolderIndex_ = idx;
+        emit folderChanged();
+    }
 }
 
 }  // namespace rawlab

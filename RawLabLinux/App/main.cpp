@@ -9,6 +9,7 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QQmlApplicationEngine>
@@ -133,8 +134,8 @@ int main(int argc, char* argv[]) {
     );
     const QCommandLineOption openOpt(
         QStringLiteral("open"),
-        QStringLiteral("Open <photo> on startup."),
-        QStringLiteral("photo")
+        QStringLiteral("Open <photo-or-folder> on startup."),
+        QStringLiteral("path")
     );
     const QCommandLineOption exposureOpt(
         QStringLiteral("exposure-ev"),
@@ -146,10 +147,17 @@ int main(int argc, char* argv[]) {
         QStringLiteral("Preview long edge in pixels (default 2048; 0 = native)."),
         QStringLiteral("px")
     );
+    const QCommandLineOption sizeOpt(
+        QStringLiteral("window-size"),
+        QStringLiteral("Override initial window size as WxH (e.g. 1040x740)."),
+        QStringLiteral("WxH")
+    );
     parser.addOption(smokeOpt);
     parser.addOption(openOpt);
     parser.addOption(exposureOpt);
     parser.addOption(previewEdgeOpt);
+    parser.addOption(sizeOpt);
+    parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("Optional photo or folder path to open."));
     parser.process(app);
 
     double initialExposure = 0.0;
@@ -181,6 +189,20 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    if (parser.isSet(sizeOpt)) {
+        const QStringList dims = parser.value(sizeOpt).split(QLatin1Char('x'), Qt::SkipEmptyParts);
+        bool okW = false;
+        bool okH = false;
+        if (dims.size() == 2) {
+            const int w = dims[0].toInt(&okW);
+            const int h = dims[1].toInt(&okH);
+            if (okW && okH && w >= 640 && h >= 480) {
+                window->setWidth(w);
+                window->setHeight(h);
+            }
+        }
+    }
+
     auto* controller = window->property("controller").value<rawlab::DevelopController*>();
     auto* viewport = window->property("viewport").value<rawlab::RawViewportItem*>();
 
@@ -193,22 +215,31 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const bool hasOpen = parser.isSet(openOpt);
-    if (hasOpen) {
-        const QString openPath = parser.value(openOpt).trimmed();
+    QString openPath;
+    if (parser.isSet(openOpt)) {
+        openPath = parser.value(openOpt).trimmed();
         if (openPath.isEmpty()) {
-            std::fprintf(stderr, "Empty --open photo path\n");
+            std::fprintf(stderr, "Empty --open path\n");
             return 1;
         }
+    } else if (!parser.positionalArguments().isEmpty()) {
+        openPath = parser.positionalArguments().constFirst().trimmed();
+    }
+
+    if (!openPath.isEmpty()) {
         if (controller == nullptr || viewport == nullptr) {
             std::fprintf(stderr, "Failed to resolve DevelopController or RawViewportItem from Main.qml\n");
             return 1;
         }
-        controller->openFile(openPath);
+        if (QFileInfo(openPath).isDir()) {
+            controller->openDirectory(openPath);
+        } else {
+            controller->openFile(openPath);
+        }
     }
 
     if (parser.isSet(smokeOpt)) {
-        if (hasOpen) {
+        if (controller != nullptr && controller->hasPhoto()) {
             wirePhotoSmokeCapture(window, controller, viewport, parser.value(smokeOpt));
         } else {
             wireEmptySmokeCapture(window, parser.value(smokeOpt));

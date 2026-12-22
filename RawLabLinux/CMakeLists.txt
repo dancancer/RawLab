@@ -36,7 +36,18 @@ qt_add_qml_module(rawlab_linux_core
     URI RawLabLinux
     VERSION 1.0
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/RawLabLinux"
-    QML_FILES Qml/Main.qml
+    QML_FILES
+        Qml/Main.qml
+        Qml/controls/EditorIcon.qml
+        Qml/controls/ToolbarIconButton.qml
+        Qml/controls/WorkspaceModeButton.qml
+        Qml/controls/ParameterRow.qml
+        Qml/workspace/MenuBarRow.qml
+        Qml/workspace/ToolbarRow.qml
+        Qml/workspace/LibraryDock.qml
+        Qml/workspace/InspectorDock.qml
+        Qml/workspace/StatusBarRow.qml
+        Qml/workspace/WelcomeView.qml
 )
 target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -59,3 +70,12 @@ target_compile_definitions(develop_viewport_tests PRIVATE
 )
 target_link_libraries(develop_viewport_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME develop_viewport_tests COMMAND develop_viewport_tests)
+
+qt_add_executable(workbench_shell_tests tests/workbench_shell_tests.cpp)
+target_compile_options(workbench_shell_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(workbench_shell_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(workbench_shell_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME workbench_shell_tests COMMAND workbench_shell_tests)

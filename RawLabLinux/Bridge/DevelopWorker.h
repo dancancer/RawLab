@@ -40,6 +40,7 @@ struct DevelopJob {
     SdrDevelopParams params{};
     uint32_t previewLongEdge = 2048u;  // 0 = native FINAL render
     bool interactive = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 };
 
 class DevelopWorker {
@@ -82,6 +83,7 @@ private:
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
+    sony2fuji_gpu_mode configuredGpuMode_ = SONY2FUJI_GPU_AUTO;
     SessionCommitTracker commitTracker_;
 
     sony2fuji_buffer cachedRaster_{};

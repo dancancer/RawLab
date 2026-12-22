@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
@@ -27,8 +28,15 @@ class DevelopController : public QObject {
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameInfoChanged)
     Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameInfoChanged)
     Q_PROPERTY(QString backendName READ backendName NOTIFY frameInfoChanged)
+    Q_PROPERTY(int gpuMode READ gpuMode WRITE setGpuMode NOTIFY gpuModeChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(quint64 frameEpoch READ frameEpoch NOTIFY frameInfoChanged)
     Q_PROPERTY(quint64 settledEpoch READ settledEpoch NOTIFY frameInfoChanged)
+
+    Q_PROPERTY(QString currentFolderPath READ currentFolderPath NOTIFY folderChanged)
+    Q_PROPERTY(QString currentFolderName READ currentFolderName NOTIFY folderChanged)
+    Q_PROPERTY(QStringList folderPhotoNames READ folderPhotoNames NOTIFY folderChanged)
+    Q_PROPERTY(int currentFolderIndex READ currentFolderIndex NOTIFY folderChanged)
 
     Q_PROPERTY(double exposureEv READ exposureEv NOTIFY adjustmentsChanged)
     Q_PROPERTY(double exposureMinEv READ exposureMinEv CONSTANT)
@@ -37,6 +45,9 @@ class DevelopController : public QObject {
     Q_PROPERTY(double highlights READ highlights NOTIFY adjustmentsChanged)
     Q_PROPERTY(double shadows READ shadows NOTIFY adjustmentsChanged)
     Q_PROPERTY(double saturation READ saturation NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool hasModifiedAdjustments READ hasModifiedAdjustments NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool lightGroupModified READ lightGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool colorGroupModified READ colorGroupModified NOTIFY adjustmentsChanged)
 
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
@@ -58,8 +69,15 @@ public:
     int imageWidth() const noexcept { return imageWidth_; }
     int imageHeight() const noexcept { return imageHeight_; }
     QString backendName() const { return backendName_; }
+    int gpuMode() const noexcept { return gpuMode_; }
+    QString appVersion() const;
     quint64 frameEpoch() const noexcept { return frameEpoch_; }
     quint64 settledEpoch() const noexcept { return settledEpoch_; }
+
+    QString currentFolderPath() const { return currentFolderPath_; }
+    QString currentFolderName() const { return currentFolderName_; }
+    QStringList folderPhotoNames() const { return folderPhotoNames_; }
+    int currentFolderIndex() const noexcept { return currentFolderIndex_; }
 
     double exposureEv() const noexcept { return params_.exposureEv; }
     double exposureMinEv() const noexcept;
@@ -68,6 +86,9 @@ public:
     double highlights() const noexcept { return params_.highlights; }
     double shadows() const noexcept { return params_.shadows; }
     double saturation() const noexcept { return params_.saturation; }
+    bool hasModifiedAdjustments() const noexcept { return !params_.hasNeutralAdjustments(); }
+    bool lightGroupModified() const noexcept;
+    bool colorGroupModified() const noexcept;
 
     double zoomScale() const noexcept { return zoomScale_; }
     bool fitMode() const noexcept { return fitMode_; }
@@ -79,7 +100,11 @@ public:
 
     Q_INVOKABLE void openFile(const QString& path);
     Q_INVOKABLE void openUrl(const QUrl& url);
+    Q_INVOKABLE void openDirectory(const QString& dirPath);
+    Q_INVOKABLE void openDirectoryUrl(const QUrl& dirUrl);
+    Q_INVOKABLE void openFolderPhoto(int index);
     Q_INVOKABLE void clearPhoto();
+    Q_INVOKABLE void setGpuMode(int mode);
 
     Q_INVOKABLE void setExposureEv(double value, bool interactive = false);
     Q_INVOKABLE void setContrast(double value, bool interactive = false);
@@ -105,6 +130,8 @@ public:
 
 signals:
     void photoStateChanged();
+    void folderChanged();
+    void gpuModeChanged();
     void busyChanged();
     void errorMessageChanged();
     void frameInfoChanged();
@@ -125,6 +152,8 @@ private:
     void setBusy(bool value);
     void setErrorMessage(const QString& message);
     void syncViewportTransform();
+    void scanDirectoryEntries(const QString& dirPath);
+    void syncParentFolderForFile(const QString& filePath);
 
     std::unique_ptr<DevelopWorker> worker_;
     QPointer<RawViewportItem> viewport_;
@@ -133,11 +162,17 @@ private:
     bool hasPhoto_ = false;
     QString currentPath_;
     QString fileName_;
+    QString currentFolderPath_;
+    QString currentFolderName_;
+    QStringList folderPhotoPaths_;
+    QStringList folderPhotoNames_;
+    int currentFolderIndex_ = -1;
     bool busy_ = false;
     QString errorMessage_;
     int imageWidth_ = 0;
     int imageHeight_ = 0;
     QString backendName_ = QStringLiteral("CPU");
+    int gpuMode_ = static_cast<int>(SONY2FUJI_GPU_AUTO);
 
     uint64_t photoEpoch_ = 0u;
     uint64_t paramEpoch_ = 0u;

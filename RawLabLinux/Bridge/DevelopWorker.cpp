@@ -144,6 +144,7 @@ bool DevelopWorker::createConfiguredSession() {
     gpu.struct_size = sizeof(gpu);
     gpu.mode = SONY2FUJI_GPU_AUTO;
     (void)sony2fuji_session_set_gpu_config(session_, &gpu);
+    configuredGpuMode_ = SONY2FUJI_GPU_AUTO;
 
     if (!lensDbPath_.empty()) {
         (void)sony2fuji_session_set_lens_database(session_, lensDbPath_.c_str());
@@ -250,6 +251,21 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
             onError_(job.photoEpoch, job.paramEpoch, loadError);
         }
         return;
+    }
+
+    if (job.gpuMode != configuredGpuMode_) {
+        sony2fuji_gpu_config gpu{};
+        gpu.version = SONY2FUJI_GPU_CONFIG_VERSION;
+        gpu.struct_size = sizeof(gpu);
+        gpu.mode = job.gpuMode;
+        const sony2fuji_status gpuStatus = sony2fuji_session_set_gpu_config(session_, &gpu);
+        if (gpuStatus != SONY2FUJI_STATUS_OK) {
+            if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) {
+                onError_(job.photoEpoch, job.paramEpoch, formatCoreStatus("GPU configuration failed", gpuStatus));
+            }
+            return;
+        }
+        configuredGpuMode_ = job.gpuMode;
     }
 
     SdrDevelopParams commitParams = job.params;
