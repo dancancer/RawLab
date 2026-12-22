@@ -532,7 +532,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
         try check(!model.busy && model.error == nil && model.result != nil && model.neutral != nil,
-                  label + ": EditorModel raster render completes")
+                  label + ": EditorModel raster render completes (busy=\(model.busy) error=\(String(describing: model.error)) result=\(model.result != nil) neutral=\(model.neutral != nil))")
     }
 
     static func waitForFailure(_ model: EditorModel, _ label: String) throws {
@@ -627,65 +627,83 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             return editor
         }
 
-        let aboveCap = fixtureRoot.appendingPathComponent("above-cap.png")
-        try writeFlatPNG(width: 6144, height: 1536, to: aboveCap)
-        let footprintBeforeOpen = memoryFootprintMB()
-        let over = model()
-        let peak = try peakFootprintMB {
-            over.open(aboveCap)
-            try waitForRender(over, "above-cap reference open")
+        let releaseModel: (EditorModel) -> Void = { m in
+            m.reclaimPreviewCaches(releaseEngine: true)
+            m.queue.sync {}
+            malloc_zone_pressure_relief(nil, 0)
         }
-        let footprintAfterOpen = memoryFootprintMB()
-        let neutralOver = over.neutral!
-        print(String(format: "[Q8] above-cap open footprint %.1f MB -> %.1f MB, peak %.1f MB (neutral %dx%d)",
-                     footprintBeforeOpen, footprintAfterOpen, peak, neutralOver.image.width, neutralOver.image.height))
+        try autoreleasepool {
+            let aboveCap = fixtureRoot.appendingPathComponent("above-cap.png")
+            try writeFlatPNG(width: 6144, height: 1536, to: aboveCap)
+            let footprintBeforeOpen = memoryFootprintMB()
+            let over = model()
+            let peak = try peakFootprintMB {
+                over.open(aboveCap)
+                try waitForRender(over, "above-cap reference open")
+            }
+            let footprintAfterOpen = memoryFootprintMB()
+            let neutralOver = over.neutral!
+            print(String(format: "[Q8] above-cap open footprint %.1f MB -> %.1f MB, peak %.1f MB (neutral %dx%d)",
+                         footprintBeforeOpen, footprintAfterOpen, peak, neutralOver.image.width, neutralOver.image.height))
 
-        try check(neutralOver.image.width == 4096 && neutralOver.image.height == 1024,
-                  "over-cap neutral reference is downsampled to the long-edge cap")
-        try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
-        try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
-                  "full-resolution mode keeps the base preview bounded beside a capped reference")
-        let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
-        try check(over.exactPreviewCache.totalBytes == expectedCharge,
-                  "the exact-preview budget charges the reference frame at its capped size")
+            try check(neutralOver.image.width == 4096 && neutralOver.image.height == 1024,
+                      "over-cap neutral reference is downsampled to the long-edge cap")
+            try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
+            try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
+                      "full-resolution mode keeps the base preview bounded beside a capped reference")
+            let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
+            try check(over.exactPreviewCache.totalBytes == expectedCharge,
+                      "the exact-preview budget charges the reference frame at its capped size")
 
-        over.fullResolution = false
-        over.updatePreviewLongEdge(1280)
-        try waitForRender(over, "above-cap pane-edge pass")
-        let paneResult = over.result!
-        try check(over.neutral!.image === neutralOver.image,
-                  "a pane-size pass reuses the same shared reference frame object")
-        try check(over.exactPreviewCache.totalBytes
-                      == expectedCharge + MacExactPreviewCache.bytes(paneResult),
-                  "the shared reference frame is charged once while both pane entries stay cached")
-
-        let giant = fixtureRoot.appendingPathComponent("giant-63mp.png")
-        try writeFlatPNG(width: 8192, height: 7680, to: giant)
-        let giantModel = model()
-        let giantPeak = try peakFootprintMB {
-            giantModel.open(giant)
-            try waitForRender(giantModel, "63MP reference open")
+            over.fullResolution = false
+            over.updatePreviewLongEdge(1280)
+            try waitForRender(over, "above-cap pane-edge pass")
+            let paneResult = over.result!
+            try check(over.neutral!.image === neutralOver.image,
+                      "a pane-size pass reuses the same shared reference frame object")
+            try check(over.exactPreviewCache.totalBytes
+                          == expectedCharge + MacExactPreviewCache.bytes(paneResult),
+                      "the shared reference frame is charged once while both pane entries stay cached")
+            releaseModel(over)
         }
-        let giantNeutral = giantModel.neutral!
-        print(String(format: "[Q8] 63MP-class open peak %.1f MB (neutral %dx%d)",
-                     giantPeak, giantNeutral.image.width, giantNeutral.image.height))
-        try check(giantNeutral.image.width == 4096 && giantNeutral.image.height == 3840,
-                  "a 63MP-class neutral reference is capped to the long edge")
 
-        let atCap = fixtureRoot.appendingPathComponent("at-cap.png")
-        try writeFlatPNG(width: 4096, height: 1024, to: atCap)
-        let at = model()
-        at.open(atCap)
-        try waitForRender(at, "at-cap reference open")
-        try check(at.neutral!.image.width == 4096 && at.neutral!.image.height == 1024 && at.neutral!.isFullResolution,
-                  "a reference at exactly the long-edge cap stays native and is never enlarged")
-        let capPlusOne = fixtureRoot.appendingPathComponent("cap-plus-one.png")
-        try writeFlatPNG(width: 4097, height: 2048, to: capPlusOne)
-        let edge = model()
-        edge.open(capPlusOne)
-        try waitForRender(edge, "cap-plus-one reference open")
-        try check(edge.neutral!.image.width == 4096 && edge.neutral!.image.height == 2048 && !edge.neutral!.isFullResolution,
-                  "one pixel above the cap downsamples the reference to exactly the cap")
+        try autoreleasepool {
+            let giant = fixtureRoot.appendingPathComponent("giant-63mp.png")
+            try writeFlatPNG(width: 8192, height: 7680, to: giant)
+            let giantModel = model()
+            let giantPeak = try peakFootprintMB {
+                giantModel.open(giant)
+                try waitForRender(giantModel, "63MP reference open")
+            }
+            let giantNeutral = giantModel.neutral!
+            print(String(format: "[Q8] 63MP-class open peak %.1f MB (neutral %dx%d)",
+                         giantPeak, giantNeutral.image.width, giantNeutral.image.height))
+            try check(giantNeutral.image.width == 4096 && giantNeutral.image.height == 3840,
+                      "a 63MP-class neutral reference is capped to the long edge")
+            releaseModel(giantModel)
+        }
+
+        try autoreleasepool {
+            let atCap = fixtureRoot.appendingPathComponent("at-cap.png")
+            try writeFlatPNG(width: 4096, height: 1024, to: atCap)
+            let at = model()
+            at.open(atCap)
+            try waitForRender(at, "at-cap reference open")
+            try check(at.neutral!.image.width == 4096 && at.neutral!.image.height == 1024 && at.neutral!.isFullResolution,
+                      "a reference at exactly the long-edge cap stays native and is never enlarged")
+            releaseModel(at)
+        }
+
+        try autoreleasepool {
+            let capPlusOne = fixtureRoot.appendingPathComponent("cap-plus-one.png")
+            try writeFlatPNG(width: 4097, height: 2048, to: capPlusOne)
+            let edge = model()
+            edge.open(capPlusOne)
+            try waitForRender(edge, "cap-plus-one reference open")
+            try check(edge.neutral!.image.width == 4096 && edge.neutral!.image.height == 2048 && !edge.neutral!.isFullResolution,
+                      "one pixel above the cap downsamples the reference to exactly the cap")
+            releaseModel(edge)
+        }
         try check(MacReferenceFramePolicy.longEdgeCap == 4096,
                   "the reference cap matches the budget derivation in MacReferenceFramePolicy")
         print("PASS: Over-cap neutral reference is capped to the long edge and charged at the capped size (Q8/M3)")
@@ -1503,6 +1521,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let hasOriginalAfterLensOff = editedModel.queue.sync { editedModel.originalCache != nil }
         try check(hasOriginalAfterLensOff,
                   "disabling lens correction lazily populates originalCache")
+        for m in [uneditedModel, geomModel, editedModel] { m.reclaimPreviewCaches(releaseEngine: true); m.queue.sync {} }
         print("PASS: >10.67 MP RAW open publishes progressive stage-1 before exact stage-2 & neutral, preserves warm activeEngine cache on custom-WB+lens opens, and probes camera HDR off main thread")
     }
 
@@ -1587,6 +1606,17 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         model.reclaimPreviewCaches(releaseEngine: false)
         try check(model.warmSessionCacheCount == 0,
                   "reclaimPreviewCaches(releaseEngine: false) clears standby LRU warm sessions")
+
+        // 6b. Memory headroom guard prevents background prefetch / standby parking from starving low-RAM machines.
+        let gib: UInt64 = 1024 * 1024 * 1024
+        try check(MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 400 * 1024 * 1024, physicalMemoryBytes: 8 * gib),
+                  "warm session prefetch runs when headroom on 8 GiB Mac is healthy")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 63_000_000, footprintBytes: 1200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch skips oversized 63 MP raster when headroom on 7 GiB host is below 2.5 GiB")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: true, candidatePixels: 24_000_000, footprintBytes: 2200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "warm session prefetch backs off before approaching lutools admission limit")
+        try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false, footprintBytes: 2600 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
+                  "standby warm session parking releases instead of accumulating when headroom is tight")
 
         // 7. H4: MacWarmPhotoSession.normalizedSettings preserves raster relative WB edits while normalizing RAW as-shot WB.
         var rasterWarmA = Adjustments()
@@ -1717,6 +1747,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   "M1: publishEarlyResult preserves previous lensInfo when incoming frame has nil lensInfo for same photo")
         try check(csModel.statusState == .interactive(stage1Frame.pixelWidth, stage1Frame.pixelHeight) && csModel.previewOutdated,
                   "M6: publishEarlyResult(isProgressivePreview: true) reports interactive status and marks previewOutdated until Stage 2 settles")
+        for m in [model, csModel] { m.reclaimPreviewCaches(releaseEngine: true); m.queue.sync {} }
         print("PASS: warm LRU session cache, idle adjacent prefetch, stale-file invalidation, memory-warning eviction, H4/M1/M4/M5/M6, and Cross-PR #4/#8")
     }
 
@@ -1773,8 +1804,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         x3f.file = nil
         try resetTransactionChecks(root: root, source: a, otherSource: b)
         try analogResetHostChecks(root: root, source: a)
-        try largeRawOpenLatencyChecks(root: root)
-        try warmSessionCacheAndPrefetchChecks(root: root)
+        try autoreleasepool { try largeRawOpenLatencyChecks(root: root) }
+        try autoreleasepool { try warmSessionCacheAndPrefetchChecks(root: root) }
+        malloc_zone_pressure_relief(nil, 0)
         let selection = model()
         selection.settings.exposure = 2
         selection.settings.shadows = -0.6

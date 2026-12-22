@@ -1,7 +1,9 @@
 import RawLabKit
 import RawLabNative
 import CoreGraphics
+import Darwin
 import Foundation
+import ImageIO
 
 extension EditorModel {
     var gpuModePreference: MacGPUModePreference {
@@ -83,6 +85,7 @@ extension EditorModel {
                 }
             }
             HDRSourceCache.shared.clear()
+            malloc_zone_pressure_relief(nil, 0)
         }
     }
 
@@ -344,5 +347,53 @@ struct MacExactPreviewCache {
     static func bytes(_ frame: RenderedImage) -> Int {
         let mask = frame.clipping.map { $0.bytesPerRow * $0.height } ?? 0
         return frame.estimatedByteCount + mask + (frame.hdr?.image.byteCount ?? 0)
+    }
+}
+
+extension MacWarmPhotoSessionCache {
+    static let prefetchMinHeadroomBytes: UInt64 = 1536 * 1024 * 1024
+    static let parkMinHeadroomBytes: UInt64 = 1024 * 1024 * 1024
+    static let oversizedRasterPrefetchPixels: UInt64 = 40_000_000
+    static let oversizedRasterMinHeadroomBytes: UInt64 = 2560 * 1024 * 1024
+
+    static func processFootprintBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    static func hasHeadroom(
+        forPrefetch: Bool,
+        candidatePixels: UInt64? = nil,
+        footprintBytes: UInt64 = processFootprintBytes(),
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Bool {
+        let admissionLimit = physicalMemoryBytes / 2
+        guard footprintBytes < admissionLimit else { return false }
+        let headroom = admissionLimit - footprintBytes
+        if forPrefetch {
+            if headroom < max(prefetchMinHeadroomBytes, admissionLimit / 2) { return false }
+            if let pixels = candidatePixels, pixels > oversizedRasterPrefetchPixels,
+               headroom < oversizedRasterMinHeadroomBytes {
+                return false
+            }
+            return true
+        }
+        return headroom >= max(parkMinHeadroomBytes, admissionLimit / 3)
+    }
+
+    static func rasterPixelCount(at url: URL) -> UInt64? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.uint64Value,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.uint64Value,
+              w > 0, h > 0 else { return nil }
+        let (product, overflow) = w.multipliedReportingOverflow(by: h)
+        return overflow ? UInt64.max : product
     }
 }
