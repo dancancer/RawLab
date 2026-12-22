@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <numeric>
 #include <vector>
 
@@ -224,7 +225,21 @@ double percentileMs(std::vector<double> samples, double p) {
 class DevelopViewportTests : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> testDataDir_;
+
 private slots:
+    void init() {
+        testDataDir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(testDataDir_->isValid());
+        qputenv("RAWLAB_DATA_DIR", testDataDir_->path().toUtf8());
+    }
+
+    void cleanupTestCase() {
+        qunsetenv("RAWLAB_DATA_DIR");
+        testDataDir_.reset();
+    }
+
     void testRfb1EncodingAndIncrementalPatch();
     void testCooperativeCancellationAndLatestWins();
     void testStaleEpochRejection();

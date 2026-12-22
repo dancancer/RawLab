@@ -1,0 +1,669 @@
+#include "../Bridge/CatalogModels.h"
+#include "../Bridge/DevelopController.h"
+#include "../Bridge/EditStoreBridge.h"
+#include "../Viewport/HistogramItem.h"
+#include "analog_extension.h"
+#include "sony2fuji_c.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocale>
+#include <QQmlApplicationEngine>
+#include <QQmlError>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <cmath>
+#include <cstring>
+#include <limits.h>
+#include <string>
+#include <sys/stat.h>
+
+Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
+
+namespace {
+
+QString fixturePath(const QString& name) {
+    return QDir(QStringLiteral(RAWLAB_SOURCE_ROOT))
+        .filePath(QStringLiteral("lutools/tests/fixtures/%1").arg(name));
+}
+
+QJsonObject buildPosixIdentity(const QString& filePath) {
+    char resolved[PATH_MAX];
+    const QByteArray utf8 = filePath.toUtf8();
+    const char* canonical = ::realpath(utf8.constData(), resolved);
+    struct stat st {};
+    ::stat(canonical != nullptr ? canonical : utf8.constData(), &st);
+    const double modCf = static_cast<double>(static_cast<int64_t>(st.st_mtim.tv_sec) - 978307200LL) +
+                         (static_cast<double>(st.st_mtim.tv_nsec) / 1e9);
+    QJsonObject obj;
+    obj.insert(QStringLiteral("fileNumber"), static_cast<qint64>(st.st_ino));
+    obj.insert(QStringLiteral("modified"), modCf);
+    obj.insert(QStringLiteral("path"), QString::fromUtf8(canonical != nullptr ? canonical : utf8.constData()));
+    obj.insert(QStringLiteral("size"), static_cast<qint64>(st.st_size));
+    return obj;
+}
+
+double weightedHistogramMean(const std::array<uint32_t, 768>& bins) {
+    double weighted = 0.0;
+    double total = 0.0;
+    for (int ch = 0; ch < 3; ++ch) {
+        const size_t offset = static_cast<size_t>(ch) * 256u;
+        for (int b = 0; b < 256; ++b) {
+            const double count = static_cast<double>(bins[offset + static_cast<size_t>(b)]);
+            weighted += count * static_cast<double>(b);
+            total += count;
+        }
+    }
+    return total > 0.0 ? (weighted / total) : 0.0;
+}
+
+double imageMeanAbsDiff(const QImage& a, const QImage& b) {
+    if (a.size() != b.size() || a.isNull() || b.isNull()) return -1.0;
+    const QImage ra = a.convertToFormat(QImage::Format_RGBA8888);
+    const QImage rb = b.convertToFormat(QImage::Format_RGBA8888);
+    double sum = 0.0;
+    const qsizetype pixels = static_cast<qsizetype>(ra.width()) * static_cast<qsizetype>(ra.height());
+    for (int row = 0; row < ra.height(); ++row) {
+        const uchar* pa = ra.constScanLine(row);
+        const uchar* pb = rb.constScanLine(row);
+        for (int col = 0; col < ra.width(); ++col) {
+            const int base = col * 4;
+            sum += std::abs(static_cast<int>(pa[base]) - static_cast<int>(pb[base]));
+            sum += std::abs(static_cast<int>(pa[base + 1]) - static_cast<int>(pb[base + 1]));
+            sum += std::abs(static_cast<int>(pa[base + 2]) - static_cast<int>(pb[base + 2]));
+        }
+    }
+    return pixels > 0 ? sum / (static_cast<double>(pixels) * 3.0) : 0.0;
+}
+
+struct MockAnalogState {
+    int diffusionCalls = 0;
+    int filmCalls = 0;
+    std::string lastDiffusionJson;
+    std::string lastFilmJson;
+};
+
+int32_t mockAnalogQueryCatalog(void* /*ctx*/, char** outJson) {
+    const char* catalog =
+        "{\"diffusion\":[{\"family\":\"Shadow-Retaining Mist\",\"preset\":\"Light 1/4\",\"scales\":3,\"tier\":\"pro\"}],"
+        "\"stocks\":[{\"name\":\"Portra 160\",\"system\":\"C-41\",\"default_print\":\"auto\"}],"
+        "\"prints\":[\"auto\",\"Kodak 2383\"],\"formats\":[\"35mm\",\"120\"]}";
+    const size_t n = std::strlen(catalog);
+    *outJson = static_cast<char*>(std::malloc(n + 1u));
+    std::memcpy(*outJson, catalog, n + 1u);
+    return RAWLAB_ANALOG_OK;
+}
+
+void mockAnalogFree(char* ptr) {
+    std::free(ptr);
+}
+
+int32_t mockAnalogReady(void* /*ctx*/) {
+    return 1;
+}
+
+int32_t mockAnalogHalo(void* /*ctx*/, const rawlab_analog_halo_query_v1* /*q*/, int32_t* outHalo) {
+    *outHalo = 0;
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t mockRunDiffusionCpu(
+    void* ctx,
+    const rawlab_analog_linear_view_v1* image,
+    const rawlab_analog_diffusion_exec_v1* exec
+) {
+    auto* st = static_cast<MockAnalogState*>(ctx);
+    st->diffusionCalls += 1;
+    if (exec != nullptr && exec->params_json != nullptr) {
+        st->lastDiffusionJson = exec->params_json;
+    }
+    if (image != nullptr && image->rgb != nullptr && image->width > 0 && image->height > 0) {
+        const size_t n = static_cast<size_t>(image->width) * static_cast<size_t>(image->height) * 3u;
+        for (size_t i = 0; i < n; ++i) {
+            image->rgb[i] = image->rgb[i] * 1.04f;
+        }
+    }
+    return RAWLAB_ANALOG_OK;
+}
+
+int32_t mockRunFilmCpu(
+    void* ctx,
+    const rawlab_analog_linear_view_v1* linearIn,
+    const rawlab_analog_linear_view_v1* displayOut,
+    const rawlab_analog_film_exec_v1* exec
+) {
+    auto* st = static_cast<MockAnalogState*>(ctx);
+    st->filmCalls += 1;
+    if (exec != nullptr && exec->params_json != nullptr) {
+        st->lastFilmJson = exec->params_json;
+    }
+    if (linearIn != nullptr && displayOut != nullptr && linearIn->rgb != nullptr && displayOut->rgb != nullptr) {
+        const size_t pixels = static_cast<size_t>(linearIn->width) * static_cast<size_t>(linearIn->height);
+        for (size_t i = 0; i < pixels; ++i) {
+            const float r = std::clamp(linearIn->rgb[i * 3u] * 0.92f + 0.04f, 0.0f, 1.0f);
+            const float g = std::clamp(linearIn->rgb[i * 3u + 1u] * 0.88f + 0.03f, 0.0f, 1.0f);
+            const float b = std::clamp(linearIn->rgb[i * 3u + 2u] * 0.82f + 0.02f, 0.0f, 1.0f);
+            displayOut->rgb[i * 3u] = r;
+            displayOut->rgb[i * 3u + 1u] = g;
+            displayOut->rgb[i * 3u + 2u] = b;
+        }
+    }
+    return RAWLAB_ANALOG_OK;
+}
+
+struct ScopedAnalogUnregister {
+    ~ScopedAnalogUnregister() { sony2fuji_unregister_analog_extension(); }
+};
+
+bool hasTiff16BitsPerSample(const QByteArray& bytes) {
+    if (bytes.size() < 16) return false;
+    const bool le = (bytes[0] == 'I' && bytes[1] == 'I');
+    const bool be = (bytes[0] == 'M' && bytes[1] == 'M');
+    if (!le && !be) return false;
+    auto readU16 = [&](int off) -> uint16_t {
+        const auto b0 = static_cast<uint8_t>(bytes[off]);
+        const auto b1 = static_cast<uint8_t>(bytes[off + 1]);
+        return le ? static_cast<uint16_t>(b0 | (b1 << 8)) : static_cast<uint16_t>((b0 << 8) | b1);
+    };
+    auto readU32 = [&](int off) -> uint32_t {
+        const auto b0 = static_cast<uint8_t>(bytes[off]);
+        const auto b1 = static_cast<uint8_t>(bytes[off + 1]);
+        const auto b2 = static_cast<uint8_t>(bytes[off + 2]);
+        const auto b3 = static_cast<uint8_t>(bytes[off + 3]);
+        return le
+            ? (uint32_t(b0) | (uint32_t(b1) << 8) | (uint32_t(b2) << 16) | (uint32_t(b3) << 24))
+            : ((uint32_t(b0) << 24) | (uint32_t(b1) << 16) | (uint32_t(b2) << 8) | uint32_t(b3));
+    };
+    if (readU16(2) != 42u) return false;
+    const uint32_t ifdOffset = readU32(4);
+    if (ifdOffset + 2u > static_cast<uint32_t>(bytes.size())) return false;
+    const uint16_t count = readU16(static_cast<int>(ifdOffset));
+    for (uint16_t i = 0; i < count; ++i) {
+        const uint32_t entryOff = ifdOffset + 2u + static_cast<uint32_t>(i) * 12u;
+        if (entryOff + 12u > static_cast<uint32_t>(bytes.size())) break;
+        const uint16_t tag = readU16(static_cast<int>(entryOff));
+        if (tag == 258u) {  // BitsPerSample
+            const uint32_t valCount = readU32(static_cast<int>(entryOff + 4u));
+            const uint32_t valOrOff = readU32(static_cast<int>(entryOff + 8u));
+            if (valCount == 1u) {
+                return readU16(static_cast<int>(entryOff + 8u)) == 16u;
+            }
+            if (valOrOff + 6u <= static_cast<uint32_t>(bytes.size())) {
+                return readU16(static_cast<int>(valOrOff)) == 16u &&
+                       readU16(static_cast<int>(valOrOff + 2u)) == 16u &&
+                       readU16(static_cast<int>(valOrOff + 4u)) == 16u;
+            }
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+class DarkroomExportTests : public QObject {
+    Q_OBJECT
+
+private:
+    std::unique_ptr<QTemporaryDir> testDataDir_;
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+        qputenv("RAWLAB_ASSETS_ROOT", QByteArray(RAWLAB_SOURCE_ROOT));
+    }
+
+    void init() {
+        testDataDir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(testDataDir_->isValid());
+        qputenv("RAWLAB_DATA_DIR", testDataDir_->path().toUtf8());
+    }
+
+    void cleanupTestCase() {
+        qunsetenv("RAWLAB_DATA_DIR");
+        testDataDir_.reset();
+    }
+
+    void editsJsonReadModifyMergePreservesUnknownFields() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = QDir(tempDir.path()).filePath(QStringLiteral("xdg-data"));
+        const QString editsDir = QDir(dataDir).filePath(QStringLiteral("Edits"));
+        QVERIFY(QDir().mkpath(editsDir));
+
+        const QString srcDng = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFile::exists(srcDng));
+        const QString photoPath = QDir(tempDir.path()).filePath(QStringLiteral("sample_preserve.dng"));
+        QVERIFY(QFile::copy(srcDng, photoPath));
+
+        const QJsonObject idObj = buildPosixIdentity(photoPath);
+        const QString canonicalKey = idObj.value(QStringLiteral("path")).toString();
+
+        // Seed edits.json with unknown root keys, sibling photo record, unknown wrapper, unknown state, and orthogonal settings.
+        QJsonObject settings;
+        settings.insert(QStringLiteral("processing"), QJsonObject{{QStringLiteral("family"), QStringLiteral("rawlab")}, {QStringLiteral("quality"), QStringLiteral("standard")}, {QStringLiteral("version"), 4}});
+        settings.insert(QStringLiteral("exposure"), 0.35);
+        settings.insert(QStringLiteral("futureSplineV99"), QJsonArray{0.1, 0.5, 0.9});
+        settings.insert(QStringLiteral("localMasks"), QJsonObject{{QStringLiteral("version"), 1}, {QStringLiteral("masks"), QJsonArray{}}});
+
+        QJsonObject stateObj;
+        stateObj.insert(QStringLiteral("filmID"), QString());
+        stateObj.insert(QStringLiteral("masterRecipeID"), QJsonValue::Null);
+        stateObj.insert(QStringLiteral("futureStateTag"), 42);
+        stateObj.insert(QStringLiteral("settings"), settings);
+
+        QJsonObject targetRec;
+        targetRec.insert(QStringLiteral("identity"), idObj);
+        targetRec.insert(QStringLiteral("state"), stateObj);
+        targetRec.insert(QStringLiteral("wrapperExtra"), QStringLiteral("keep-wrapper"));
+
+        QJsonObject siblingRec;
+        siblingRec.insert(QStringLiteral("identity"), QJsonObject{{QStringLiteral("path"), QStringLiteral("/tmp/untouched-sibling.arw")}});
+        siblingRec.insert(QStringLiteral("state"), QJsonObject{{QStringLiteral("filmID"), QString()}, {QStringLiteral("settings"), QJsonObject{{QStringLiteral("exposure"), 1.25}}}});
+
+        QJsonObject records;
+        records.insert(canonicalKey, targetRec);
+        records.insert(QStringLiteral("/tmp/untouched-sibling.arw"), siblingRec);
+
+        QJsonObject rootJson;
+        rootJson.insert(QStringLiteral("version"), 1);
+        rootJson.insert(QStringLiteral("customRootMeta"), QJsonObject{{QStringLiteral("versionTag"), QStringLiteral("future-99")}, {QStringLiteral("keep"), true}});
+        rootJson.insert(QStringLiteral("records"), records);
+
+        const QString editsJsonPath = QDir(editsDir).filePath(QStringLiteral("edits.json"));
+        {
+            QFile f(editsJsonPath);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(QJsonDocument(rootJson).toJson(QJsonDocument::Indented));
+        }
+
+        // Open photo in DevelopController -> must load existing 0.35 EV.
+        rawlab::DevelopController controller;
+        controller.setDataDir(dataDir);
+        controller.setPreviewLongEdge(128);
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(photoPath);
+        QVERIFY(std::abs(controller.exposureEv() - 0.35) < 1e-5);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        // Modify P1-F parameters and save.
+        controller.setExposureEv(0.85, false);
+        controller.setSCurve(0.25, false);
+        controller.setWhitePoint(0.15, false);
+        controller.setBlackPoint(-0.10, false);
+        controller.setVibrance(0.20, false);
+        controller.setWbTempKelvin(5400.0, false);
+        controller.setWbTint(8.0, false);
+        if (controller.lutAssetsAvailable()) {
+            controller.applyBundledLook(QStringLiteral("RawLab_look_portra_400_sRGB_v1"));
+            controller.setLookStrength(0.80, false);
+        }
+        QVERIFY(controller.flushPendingSave());
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        // Re-open in a brand new controller -> verify full persistence round-trip.
+        rawlab::DevelopController reloadController;
+        reloadController.setDataDir(dataDir);
+        reloadController.setPreviewLongEdge(128);
+        reloadController.openFile(photoPath);
+        QVERIFY(std::abs(reloadController.exposureEv() - 0.85) < 1e-4);
+        QVERIFY(std::abs(reloadController.sCurve() - 0.25) < 1e-4);
+        QVERIFY(std::abs(reloadController.whitePoint() - 0.15) < 1e-4);
+        QVERIFY(std::abs(reloadController.blackPoint() - (-0.10)) < 1e-4);
+        QVERIFY(std::abs(reloadController.vibrance() - 0.20) < 1e-4);
+        QCOMPARE(reloadController.wbMode(), static_cast<int>(SONY2FUJI_WB_TEMPERATURE));
+        QVERIFY(std::abs(reloadController.wbTempKelvin() - 5400.0) < 1e-2);
+        QVERIFY(std::abs(reloadController.wbTint() - 8.0) < 1e-2);
+        if (reloadController.lutAssetsAvailable()) {
+            QCOMPARE(reloadController.lookKind(), QStringLiteral("builtin"));
+            QCOMPARE(reloadController.lookId(), QStringLiteral("RawLab_look_portra_400_sRGB_v1"));
+            QVERIFY(std::abs(reloadController.lookStrength() - 0.80) < 1e-4);
+        }
+        QVERIFY(reloadController.worker().waitForIdle(5000));
+
+        // Verify edits.json retained ALL unknown/orthogonal fields intact!
+        QFile afterFile(editsJsonPath);
+        QVERIFY(afterFile.open(QIODevice::ReadOnly));
+        const QJsonObject afterRoot = QJsonDocument::fromJson(afterFile.readAll()).object();
+        QCOMPARE(afterRoot.value(QStringLiteral("customRootMeta")).toObject().value(QStringLiteral("versionTag")).toString(),
+                 QStringLiteral("future-99"));
+        const QJsonObject afterRecords = afterRoot.value(QStringLiteral("records")).toObject();
+        QVERIFY(afterRecords.contains(QStringLiteral("/tmp/untouched-sibling.arw")));
+        const QJsonObject afterTarget = afterRecords.value(canonicalKey).toObject();
+        QCOMPARE(afterTarget.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrapper"));
+        const QJsonObject afterState = afterTarget.value(QStringLiteral("state")).toObject();
+        QCOMPARE(afterState.value(QStringLiteral("futureStateTag")).toInt(), 42);
+        const QJsonObject afterSettings = afterState.value(QStringLiteral("settings")).toObject();
+        QCOMPARE(afterSettings.value(QStringLiteral("futureSplineV99")).toArray().size(), 3);
+        QVERIFY(afterSettings.value(QStringLiteral("localMasks")).isObject());
+        QVERIFY(std::abs(afterSettings.value(QStringLiteral("exposure")).toDouble() - 0.85) < 1e-4);
+
+        // Resetting P1-F adjustments must NOT delete the record when orthogonal/unknown fields exist.
+        reloadController.resetAdjustments();
+        QVERIFY(reloadController.worker().waitForIdle(5000));
+        QFile afterResetFile(editsJsonPath);
+        QVERIFY(afterResetFile.open(QIODevice::ReadOnly));
+        const QJsonObject resetRec = QJsonDocument::fromJson(afterResetFile.readAll()).object()
+            .value(QStringLiteral("records")).toObject().value(canonicalKey).toObject();
+        QCOMPARE(resetRec.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrapper"));
+        QVERIFY(resetRec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject().contains(QStringLiteral("futureSplineV99")));
+    }
+
+    void deterministicLocaleTrKeyWorksAcrossLocales() {
+        const QLocale saved = QLocale();
+        rawlab::DevelopController controller;
+
+        QLocale::setDefault(QLocale::English);
+        QCOMPARE(controller.trKey(QStringLiteral("曝光")), QStringLiteral("Exposure"));
+        QCOMPARE(controller.trKey(QStringLiteral("RGB 直方图")), QStringLiteral("RGB Histogram"));
+        QCOMPARE(controller.trKey(QStringLiteral("导出照片")), QStringLiteral("Export Photo"));
+
+        QLocale::setDefault(QLocale::Japanese);
+        QCOMPARE(controller.trKey(QStringLiteral("导出照片")), QStringLiteral("写真を書き出す"));
+
+        QLocale::setDefault(saved);
+    }
+
+    void histogramComputedByCoreShiftsWithExposure() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(256);
+        rawlab::HistogramItem histItem;
+        controller.attachHistogram(&histItem);
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY(histItem.hasData());
+
+        frameSpy.clear();
+        controller.setExposureEv(-2.0, false);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const auto darkFrame = controller.latestFrame();
+        QVERIFY(darkFrame != nullptr && darkFrame->hasHistogram);
+        const double darkMean = weightedHistogramMean(darkFrame->rgbBins);
+
+        frameSpy.clear();
+        controller.setExposureEv(2.5, false);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const auto brightFrame = controller.latestFrame();
+        QVERIFY(brightFrame != nullptr && brightFrame->hasHistogram);
+        const double brightMean = weightedHistogramMean(brightFrame->rgbBins);
+
+        QVERIFY2(
+            brightMean > darkMean + 25.0,
+            qPrintable(QStringLiteral("Expected bright histogram mean (%1) > dark (%2) + 25").arg(brightMean).arg(darkMean))
+        );
+    }
+
+    void looksMasterRecipesAndProcessingSettingsRenderCleanly() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(256);
+        QCOMPARE(controller.bundledLooks().size(), 24);
+        QCOMPARE(controller.masterRecipes().size(), 14);
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        const QString dng = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        controller.openFile(dng);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const QImage neutralImg = controller.latestFrame()->image;
+        QVERIFY(!neutralImg.isNull());
+
+        // Apply Master Recipe v5 at 100% and 50% strength and validate generated CanonicalEditState JSON.
+        frameSpy.clear();
+        controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+        QCOMPARE(controller.lookKind(), QStringLiteral("recipe"));
+        QCOMPARE(controller.lookId(), QStringLiteral("hamada_daylight_v2"));
+        const std::string recipeJson = rawlab::buildCanonicalEditStateJson(
+            controller.darkroomState(), controller.catalog(), false, dng, nullptr
+        );
+        sony2fuji_session* tmpSession = nullptr;
+        QCOMPARE(sony2fuji_session_create(&tmpSession), SONY2FUJI_STATUS_OK);
+        QVERIFY(tmpSession != nullptr);
+        QCOMPARE(sony2fuji_apply_params_json(tmpSession, recipeJson.c_str()), SONY2FUJI_STATUS_OK);
+        QCOMPARE(sony2fuji_session_destroy(tmpSession), SONY2FUJI_STATUS_OK);
+
+        // Also validate a standalone CLI RecipeFile export JSON (schema v24 with output) via sony2fuji_edit_recipe_validate_json.
+        rawlab::DarkroomState exportState{};
+        exportState.params.exposureEv = 0.5f;
+        rawlab::ExportOptions exportOpts{};
+        exportOpts.outputPath = QDir(tempDir.path()).filePath(QStringLiteral("validate_only.tif"));
+        exportOpts.format = rawlab::ExportOptions::Format::Tiff16;
+        exportOpts.colorSpace = static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_DISPLAY_P3);
+        const std::string cliRecipeJson = rawlab::buildCanonicalEditStateJson(
+            exportState, controller.catalog(), false, dng, &exportOpts
+        );
+        sony2fuji_blob errBlob{};
+        const sony2fuji_status valSt = sony2fuji_edit_recipe_validate_json(cliRecipeJson.c_str(), &errBlob);
+        const QString errMsg = (errBlob.data != nullptr && errBlob.size_bytes > 0u)
+            ? QString::fromUtf8(static_cast<const char*>(errBlob.data), static_cast<qsizetype>(errBlob.size_bytes))
+            : QString();
+        sony2fuji_release_blob(&errBlob);
+        QVERIFY2(valSt == SONY2FUJI_STATUS_OK, qPrintable(errMsg));
+
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const QImage recipe100 = controller.latestFrame()->image;
+        QVERIFY(imageMeanAbsDiff(neutralImg, recipe100) > 3.0);
+
+        frameSpy.clear();
+        controller.setLookStrength(0.5, false);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const QImage recipe50 = controller.latestFrame()->image;
+        QVERIFY(imageMeanAbsDiff(recipe100, recipe50) > 1.5);
+
+        // Apply Bundled Look when LUT assets are hydrated.
+        if (controller.lutAssetsAvailable()) {
+            frameSpy.clear();
+            controller.applyBundledLook(QStringLiteral("RawLab_look_2383_sRGB_v1"));
+            QCOMPARE(controller.lookKind(), QStringLiteral("builtin"));
+            QVERIFY(frameSpy.wait(15000));
+            QVERIFY(controller.worker().waitForIdle(5000));
+            QVERIFY(imageMeanAbsDiff(neutralImg, controller.latestFrame()->image) > 2.0);
+        }
+
+        // Toggle processing v4 -> v3 -> v4 & rawDetail off -> on cleanly.
+        controller.setNeutralLook();
+        QVERIFY(controller.worker().waitForIdle(5000));
+        frameSpy.clear();
+        controller.setRawDetail(false);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY(controller.errorMessage().isEmpty());
+
+        frameSpy.clear();
+        controller.setProcessingVersion(3);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QCOMPARE(controller.processingSummaryText(), QStringLiteral("RawLab v3"));
+    }
+
+    void analogV26DynamicExtensionLifecycleAndNegativeScan() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        ScopedAnalogUnregister guard;
+
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(128);
+        QCOMPARE(controller.analogAvailable(), false);
+
+        MockAnalogState mockState{};
+        rawlab_analog_v1 provider{};
+        provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        provider.struct_size = sizeof(provider);
+        provider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+        provider.context = &mockState;
+        provider.query_catalog_json = &mockAnalogQueryCatalog;
+        provider.free_string = &mockAnalogFree;
+        provider.query_ready = &mockAnalogReady;
+        provider.run_diffusion_cpu = &mockRunDiffusionCpu;
+        provider.run_film_cpu = &mockRunFilmCpu;
+        provider.query_roi_halo_px = &mockAnalogHalo;
+        QCOMPARE(sony2fuji_register_analog_extension(&provider), RAWLAB_ANALOG_OK);
+
+        controller.refreshAnalogAvailability();
+        QCOMPARE(controller.analogAvailable(), true);
+        QVERIFY(!controller.analogCatalog().isEmpty());
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        frameSpy.clear();
+        controller.updateAnalogOpticalDiffusion(QVariantMap{{QStringLiteral("enabled"), true}, {QStringLiteral("intensity"), 1.25}}, false);
+        controller.updateAnalogFilmEmulsion(
+            QVariantMap{
+                {QStringLiteral("enabled"), true},
+                {QStringLiteral("stock"), QStringLiteral("Portra 160")},
+                {QStringLiteral("output_mode"), QStringLiteral("negative_scan")},
+                {QStringLiteral("negative_scan"), QVariantMap{{QStringLiteral("exposure_ev"), 0.5}, {QStringLiteral("contrast"), 1.2}}}
+            },
+            false
+        );
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY(controller.errorMessage().isEmpty());
+        QVERIFY(mockState.diffusionCalls >= 1);
+        QVERIFY(mockState.filmCalls >= 1);
+        QVERIFY(mockState.lastFilmJson.find("negative_scan") != std::string::npos);
+
+        QVERIFY(controller.flushPendingSave());
+        rawlab::DevelopController reloaded;
+        reloaded.setDataDir(tempDir.path());
+        reloaded.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QCOMPARE(reloaded.analogFilm().value(QStringLiteral("enabled")).toBool(), true);
+        QCOMPARE(reloaded.analogFilm().value(QStringLiteral("output_mode")).toString(), QStringLiteral("negative_scan"));
+        QVERIFY(reloaded.worker().waitForIdle(5000));
+    }
+
+    void jpegEstimateAndAsyncWideGamutExportSucceed() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(256);
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        frameSpy.clear();
+        controller.setExposureEv(0.45, false);
+        controller.setContrast(0.15, false);
+        controller.setVibrance(0.20, false);
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+
+        const QVariantMap est = controller.estimateJpegSize(
+            92,
+            static_cast<int>(SONY2FUJI_EXPORT_COLOR_DISPLAY_P3),
+            0
+        );
+        QCOMPARE(est.value(QStringLiteral("valid")).toBool(), true);
+        const quint64 estBytes = est.value(QStringLiteral("estimatedBytes")).toULongLong();
+        const quint64 minBytes = est.value(QStringLiteral("minBytes")).toULongLong();
+        const quint64 maxBytes = est.value(QStringLiteral("maxBytes")).toULongLong();
+        QVERIFY(estBytes > 0u);
+        QVERIFY(minBytes <= estBytes && estBytes <= maxBytes);
+
+        // 1. Export JPEG (Display P3, Q92, Standard output sharpening)
+        const QString jpgOut = QDir(tempDir.path()).filePath(QStringLiteral("out_p3.jpg"));
+        QSignalSpy exportSpy(&controller, &rawlab::DevelopController::exportFinished);
+        controller.startExport(
+            jpgOut,
+            0,
+            static_cast<int>(SONY2FUJI_EXPORT_COLOR_DISPLAY_P3),
+            92,
+            static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE),
+            0,
+            static_cast<int>(SONY2FUJI_OUTPUT_SHARPENING_STANDARD),
+            false,
+            false
+        );
+        QVERIFY(exportSpy.wait(30000));
+        QCOMPARE(exportSpy.first().at(0).toBool(), true);
+        QFile jpgFile(jpgOut);
+        QVERIFY(jpgFile.open(QIODevice::ReadOnly));
+        const QByteArray jpgBytes = jpgFile.readAll();
+        QVERIFY(jpgBytes.size() > 1024);
+        QCOMPARE(static_cast<uint8_t>(jpgBytes[0]), uint8_t(0xFF));
+        QCOMPARE(static_cast<uint8_t>(jpgBytes[1]), uint8_t(0xD8));
+
+        // Verify exported JPEG decodes cleanly through lutools raster decoder.
+        sony2fuji_buffer decodedJpg{};
+        QCOMPARE(sony2fuji_load_display_image(jpgOut.toUtf8().constData(), &decodedJpg), SONY2FUJI_STATUS_OK);
+        QVERIFY(decodedJpg.width > 0u && decodedJpg.height > 0u);
+        sony2fuji_release_buffer(&decodedJpg);
+
+        // 2. Export 16-bit TIFF (ProPhoto RGB, Deflate)
+        const QString tifDeflateOut = QDir(tempDir.path()).filePath(QStringLiteral("out_prophoto_deflate.tif"));
+        exportSpy.clear();
+        controller.startExport(
+            tifDeflateOut,
+            1,
+            static_cast<int>(SONY2FUJI_EXPORT_COLOR_PROPHOTO_RGB),
+            92,
+            static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE),
+            0,
+            static_cast<int>(SONY2FUJI_OUTPUT_SHARPENING_OFF),
+            false,
+            false
+        );
+        QVERIFY(exportSpy.wait(30000));
+        QCOMPARE(exportSpy.first().at(0).toBool(), true);
+        QFile tifFile(tifDeflateOut);
+        QVERIFY(tifFile.open(QIODevice::ReadOnly));
+        const QByteArray tifBytes = tifFile.readAll();
+        QVERIFY(tifBytes.size() > 2048);
+        QVERIFY2(hasTiff16BitsPerSample(tifBytes), "Expected 16-bit TIFF BitsPerSample == 16");
+
+        // 3. Export 16-bit TIFF (Display P3, LZW)
+        const QString tifLzwOut = QDir(tempDir.path()).filePath(QStringLiteral("out_p3_lzw.tif"));
+        exportSpy.clear();
+        controller.startExport(
+            tifLzwOut,
+            1,
+            static_cast<int>(SONY2FUJI_EXPORT_COLOR_DISPLAY_P3),
+            92,
+            static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_LZW),
+            0,
+            static_cast<int>(SONY2FUJI_OUTPUT_SHARPENING_OFF),
+            false,
+            false
+        );
+        QVERIFY(exportSpy.wait(30000));
+        QCOMPARE(exportSpy.first().at(0).toBool(), true);
+        QFile tifLzwFile(tifLzwOut);
+        QVERIFY(tifLzwFile.open(QIODevice::ReadOnly));
+        QVERIFY(hasTiff16BitsPerSample(tifLzwFile.readAll()));
+    }
+};
+
+QTEST_MAIN(DarkroomExportTests)
+#include "darkroom_export_tests.moc"

@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <memory>
 #include <string_view>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
@@ -45,9 +46,23 @@ bool containsCjk(const QString& text) {
 class WorkbenchShellTests : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> isolatedDataDir_;
+
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle(QStringLiteral("Basic"));
+    }
+
+    void init() {
+        isolatedDataDir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(isolatedDataDir_->isValid());
+        qputenv("RAWLAB_DATA_DIR", isolatedDataDir_->path().toUtf8());
+    }
+
+    void cleanupTestCase() {
+        qunsetenv("RAWLAB_DATA_DIR");
+        isolatedDataDir_.reset();
     }
 
     void allQmlTrKeysHaveEnglishAndSixLocaleCoverage() {

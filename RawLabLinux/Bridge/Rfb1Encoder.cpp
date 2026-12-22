@@ -7,6 +7,10 @@
 namespace rawlab {
 namespace {
 
+inline constexpr uint32_t kWireWbModeAsShot = 0u;
+inline constexpr uint32_t kWireWbModeCustom = 3u;
+inline constexpr uint32_t kWireWbModeRasterRelative = 4u;
+
 inline void writeU16LE(std::vector<uint8_t>& dst, uint16_t v) {
     dst.push_back(static_cast<uint8_t>(v & 0xFFu));
     dst.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
@@ -26,6 +30,11 @@ inline float normalizeZero(float v) noexcept {
 inline float clampWireUnit(float v) noexcept {
     if (!std::isfinite(v)) return 0.0f;
     return normalizeZero(std::clamp(v, -1.0f, 1.0f));
+}
+
+inline float clampWireLookStrength(float v) noexcept {
+    if (!std::isfinite(v)) return 1.0f;
+    return normalizeZero(std::clamp(v, 0.0f, 2.0f));
 }
 
 inline float toWireMultiplier(float delta) noexcept {
@@ -54,9 +63,13 @@ inline float clampWireTint(float tint) noexcept {
 }
 
 inline uint32_t wireExposureMode(const SdrDevelopParams& p) noexcept {
-    return p.rasterInput
-        ? static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)
-        : static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    if (p.rasterInput) {
+        return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
+    }
+    if (p.exposureMode <= static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)) {
+        return p.exposureMode;
+    }
+    return static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
 }
 
 inline bool floatBitsEqual(float a, float b) noexcept {
@@ -69,40 +82,82 @@ inline bool floatBitsEqual(float a, float b) noexcept {
     return ua == ub;
 }
 
+inline bool effectiveRawDetailOff(const SdrDevelopParams& p) noexcept {
+    return !p.rawDetail && !p.rasterInput &&
+           p.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
+}
+
 SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     SdrDevelopParams out = raw;
+    out.processingVersion = std::clamp(
+        raw.processingVersion,
+        static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY),
+        static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)
+    );
+    out.exposureMode = wireExposureMode(out);
+    out.lookStrength = out.lookPath.empty() ? 1.0f : clampWireLookStrength(raw.lookStrength);
     out.exposureEv = clampWireExposure(raw.exposureEv);
     out.contrast = clampWireUnit(raw.contrast);
     out.highlights = clampWireUnit(raw.highlights);
     out.shadows = clampWireUnit(raw.shadows);
+    out.sCurve = clampWireUnit(raw.sCurve);
     out.blackPoint = clampWireUnit(raw.blackPoint);
     out.whitePoint = clampWireUnit(raw.whitePoint);
     out.vibrance = clampWireUnit(raw.vibrance);
     out.saturation = clampWireUnit(raw.saturation);
-    if (out.wbMode == 0u) {
-        // Mirror lutools decodeEditStateBinaryFrame: Camera (AsShot) always resets temp/tint to neutral.
-        out.wbTempKelvin = 6500.0f;
-        out.wbTint = 0.0f;
-    } else {
+    if (out.rasterInput) {
+        const float t = clampWireTemp(raw.wbTempKelvin);
+        const float ti = clampWireTint(raw.wbTint);
+        if (std::abs(t - 6500.0f) > 1e-3f || std::abs(ti) > 1e-3f) {
+            out.wbMode = kWireWbModeRasterRelative;
+            out.wbTempKelvin = t;
+            out.wbTint = ti;
+        } else {
+            out.wbMode = kWireWbModeAsShot;
+            out.wbTempKelvin = 6500.0f;
+            out.wbTint = 0.0f;
+        }
+    } else if (out.wbMode == kWireWbModeCustom) {
         out.wbTempKelvin = clampWireTemp(raw.wbTempKelvin);
         out.wbTint = clampWireTint(raw.wbTint);
+    } else {
+        out.wbMode = kWireWbModeAsShot;
+        out.wbTempKelvin = 6500.0f;
+        out.wbTint = 0.0f;
     }
     return out;
+}
+
+uint32_t effectiveSchemaVersion(const SdrDevelopParams& p) noexcept {
+    if (p.exportColorSpace != 0u ||
+        p.tiffCompression != static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE)) {
+        return std::max<uint32_t>(p.schemaVersion, 24u);
+    }
+    if (effectiveRawDetailOff(p)) {
+        return std::max<uint32_t>(p.schemaVersion, 23u);
+    }
+    if (p.wbMode == kWireWbModeRasterRelative ||
+        p.outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF)) {
+        return std::max<uint32_t>(p.schemaVersion, 17u);
+    }
+    return p.schemaVersion;
 }
 
 }  // namespace
 
 bool SdrDevelopParams::hasNeutralAdjustments() const noexcept {
     const SdrDevelopParams n = normalizeParams(*this);
-    return n.exposureEv == 0.0f &&
+    return n.lookPath.empty() &&
+           n.exposureEv == 0.0f &&
            n.contrast == 0.0f &&
            n.highlights == 0.0f &&
            n.shadows == 0.0f &&
+           n.sCurve == 0.0f &&
            n.blackPoint == 0.0f &&
            n.whitePoint == 0.0f &&
            n.vibrance == 0.0f &&
            n.saturation == 0.0f &&
-           n.wbMode == 0u &&
+           n.wbMode == kWireWbModeAsShot &&
            n.wbTempKelvin == 6500.0f &&
            n.wbTint == 0.0f;
 }
@@ -110,15 +165,23 @@ bool SdrDevelopParams::hasNeutralAdjustments() const noexcept {
 bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept {
     const SdrDevelopParams a = normalizeParams(*this);
     const SdrDevelopParams b = normalizeParams(other);
-    return a.schemaVersion == b.schemaVersion &&
+    return effectiveSchemaVersion(a) == effectiveSchemaVersion(b) &&
            a.processingVersion == b.processingVersion &&
            a.x3fMode == b.x3fMode &&
+           a.exposureMode == b.exposureMode &&
+           a.rawDetail == b.rawDetail &&
            a.rasterInput == b.rasterInput &&
            a.exportColorSpace == b.exportColorSpace &&
+           a.tiffCompression == b.tiffCompression &&
+           a.outputSharpening == b.outputSharpening &&
+           a.outputLongEdge == b.outputLongEdge &&
+           a.lookPath == b.lookPath &&
+           floatBitsEqual(a.lookStrength, b.lookStrength) &&
            floatBitsEqual(a.exposureEv, b.exposureEv) &&
            floatBitsEqual(a.contrast, b.contrast) &&
            floatBitsEqual(a.highlights, b.highlights) &&
            floatBitsEqual(a.shadows, b.shadows) &&
+           floatBitsEqual(a.sCurve, b.sCurve) &&
            floatBitsEqual(a.blackPoint, b.blackPoint) &&
            floatBitsEqual(a.whitePoint, b.whitePoint) &&
            floatBitsEqual(a.vibrance, b.vibrance) &&
@@ -198,6 +261,10 @@ void Rfb1FrameBuilder::addUtf8(Rfb1Tag tag, std::string_view value) {
     );
 }
 
+void Rfb1FrameBuilder::addNull(Rfb1Tag tag, Rfb1ValueType valueType) {
+    addRawRecord(static_cast<uint16_t>(tag), static_cast<uint8_t>(valueType), kRfb1FlagIsNull, nullptr, 0u);
+}
+
 std::vector<uint8_t> Rfb1FrameBuilder::build() const {
     std::vector<uint8_t> out;
     out.reserve(kRfb1FrameHeaderBytes + payload_.size());
@@ -214,18 +281,36 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     const SdrDevelopParams p = normalizeParams(params);
     Rfb1FrameBuilder fb(Rfb1FrameOp::FullSnapshot);
 
-    fb.addU32(Rfb1Tag::SchemaVersion, p.schemaVersion);
+    fb.addU32(Rfb1Tag::SchemaVersion, effectiveSchemaVersion(p));
     fb.addU32(Rfb1Tag::ProcessingVersion, p.processingVersion);
     fb.addU32(Rfb1Tag::X3fMode, p.x3fMode);
+    if (effectiveRawDetailOff(p)) {
+        fb.addU32(Rfb1Tag::RawDetail, 0u);
+    }
     fb.addBool(Rfb1Tag::RasterInput, p.rasterInput);
-    fb.addU32(Rfb1Tag::ExportColorSpace, p.exportColorSpace);
+    fb.addU32(Rfb1Tag::OutputLongEdge, p.outputLongEdge);
+    fb.addU32(Rfb1Tag::OutputSharpening, p.outputSharpening);
+    if (p.tiffCompression != static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE)) {
+        fb.addU32(Rfb1Tag::TiffCompression, p.tiffCompression);
+    }
+    if (p.exportColorSpace != 0u) {
+        fb.addU32(Rfb1Tag::ExportColorSpace, p.exportColorSpace);
+    }
 
-    fb.addU32(Rfb1Tag::ExposureMode, wireExposureMode(p));
+    if (p.lookPath.empty()) {
+        fb.addNull(Rfb1Tag::LookPath, Rfb1ValueType::Utf8);
+    } else {
+        fb.addUtf8(Rfb1Tag::LookPath, p.lookPath);
+    }
+    fb.addF32(Rfb1Tag::LookStrength, p.lookStrength);
+
+    fb.addU32(Rfb1Tag::ExposureMode, p.exposureMode);
     fb.addF32(Rfb1Tag::Brightness, 1.0f);
     fb.addF32(Rfb1Tag::ExposureEv, p.exposureEv);
     fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(p.contrast));
     fb.addF32(Rfb1Tag::Highlights, toWireHighlights(p.highlights));
     fb.addF32(Rfb1Tag::Shadows, p.shadows);
+    fb.addF32(Rfb1Tag::SCurve, p.sCurve);
     fb.addF32(Rfb1Tag::ToneBlackPoint, p.blackPoint);
     fb.addF32(Rfb1Tag::ToneWhitePoint, p.whitePoint);
     fb.addF32(Rfb1Tag::ColorVibrance, p.vibrance);
@@ -247,19 +332,32 @@ std::vector<uint8_t> encodeIncrementalPatch(
     const SdrDevelopParams b = normalizeParams(next);
     Rfb1FrameBuilder fb(Rfb1FrameOp::IncrementalPatch);
 
-    if (a.schemaVersion != b.schemaVersion) fb.addU32(Rfb1Tag::SchemaVersion, b.schemaVersion);
+    if (effectiveSchemaVersion(a) != effectiveSchemaVersion(b)) {
+        fb.addU32(Rfb1Tag::SchemaVersion, effectiveSchemaVersion(b));
+    }
     if (a.processingVersion != b.processingVersion) fb.addU32(Rfb1Tag::ProcessingVersion, b.processingVersion);
     if (a.x3fMode != b.x3fMode) fb.addU32(Rfb1Tag::X3fMode, b.x3fMode);
-    if (a.rasterInput != b.rasterInput) {
-        fb.addBool(Rfb1Tag::RasterInput, b.rasterInput);
-        fb.addU32(Rfb1Tag::ExposureMode, wireExposureMode(b));
-    }
+    if (a.rasterInput != b.rasterInput) fb.addBool(Rfb1Tag::RasterInput, b.rasterInput);
+    if (a.exposureMode != b.exposureMode) fb.addU32(Rfb1Tag::ExposureMode, b.exposureMode);
+    if (a.outputLongEdge != b.outputLongEdge) fb.addU32(Rfb1Tag::OutputLongEdge, b.outputLongEdge);
+    if (a.outputSharpening != b.outputSharpening) fb.addU32(Rfb1Tag::OutputSharpening, b.outputSharpening);
+    if (a.tiffCompression != b.tiffCompression) fb.addU32(Rfb1Tag::TiffCompression, b.tiffCompression);
     if (a.exportColorSpace != b.exportColorSpace) fb.addU32(Rfb1Tag::ExportColorSpace, b.exportColorSpace);
+
+    if (a.lookPath != b.lookPath) {
+        if (b.lookPath.empty()) {
+            fb.addNull(Rfb1Tag::LookPath, Rfb1ValueType::Utf8);
+        } else {
+            fb.addUtf8(Rfb1Tag::LookPath, b.lookPath);
+        }
+    }
+    if (!floatBitsEqual(a.lookStrength, b.lookStrength)) fb.addF32(Rfb1Tag::LookStrength, b.lookStrength);
 
     if (!floatBitsEqual(a.exposureEv, b.exposureEv)) fb.addF32(Rfb1Tag::ExposureEv, b.exposureEv);
     if (!floatBitsEqual(a.contrast, b.contrast)) fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(b.contrast));
     if (!floatBitsEqual(a.highlights, b.highlights)) fb.addF32(Rfb1Tag::Highlights, toWireHighlights(b.highlights));
     if (!floatBitsEqual(a.shadows, b.shadows)) fb.addF32(Rfb1Tag::Shadows, b.shadows);
+    if (!floatBitsEqual(a.sCurve, b.sCurve)) fb.addF32(Rfb1Tag::SCurve, b.sCurve);
     if (!floatBitsEqual(a.blackPoint, b.blackPoint)) fb.addF32(Rfb1Tag::ToneBlackPoint, b.blackPoint);
     if (!floatBitsEqual(a.whitePoint, b.whitePoint)) fb.addF32(Rfb1Tag::ToneWhitePoint, b.whitePoint);
     if (!floatBitsEqual(a.vibrance, b.vibrance)) fb.addF32(Rfb1Tag::ColorVibrance, b.vibrance);
@@ -283,13 +381,21 @@ sony2fuji_status SessionCommitTracker::commit(sony2fuji_session* session, const 
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     const SdrDevelopParams normalized = normalizeParams(desired);
-    if (!hasCommitted_) {
+    const bool needsFullSnapshot =
+        !hasCommitted_ ||
+        effectiveRawDetailOff(committed_) != effectiveRawDetailOff(normalized) ||
+        committed_.exportColorSpace != normalized.exportColorSpace ||
+        committed_.tiffCompression != normalized.tiffCompression;
+
+    if (needsFullSnapshot) {
         const std::vector<uint8_t> frame = encodeFullSnapshot(normalized);
         const sony2fuji_status status = sony2fuji_apply_params_binary(session, frame.data(), frame.size());
         if (status == SONY2FUJI_STATUS_OK) {
             committed_ = normalized;
             hasCommitted_ = true;
             ++fullSnapshotCount_;
+        } else {
+            invalidate();
         }
         return status;
     }

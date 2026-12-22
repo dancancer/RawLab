@@ -14,6 +14,7 @@ Rectangle {
 
     signal openFolderRequested()
     signal openFileRequested()
+    signal exportRequested()
     signal quitRequested()
     signal toggleLibraryRequested()
     signal toggleInspectorRequested()
@@ -139,6 +140,13 @@ Rectangle {
             text: root.controller.trKey("打开照片") + "…"
             shortcutHint: "Ctrl+Shift+O"
             onTriggered: root.openFileRequested()
+        }
+        DarkSeparator {}
+        DarkMenuItem {
+            text: root.controller.trKey("导出照片") + "…"
+            shortcutHint: "Ctrl+Shift+E"
+            enabled: root.controller.hasPhoto && !root.controller.exporting
+            onTriggered: root.exportRequested()
         }
         DarkSeparator {}
         DarkMenuItem {
