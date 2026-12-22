@@ -96,6 +96,24 @@ struct DualNoiseKey {
     }
 };
 
+struct FocalPlaneExif {
+    double xRes = 0.0;
+    double yRes = 0.0;
+    uint16_t unit = 0;
+    bool fromExifIfd = false;
+};
+
+void captureFocalPlaneExif(void* context, int tag, int type, int len, unsigned int ord, void* ifpRaw, INT64);
+
+struct FocalPlaneExifScope {
+    LibRaw& raw;
+    FocalPlaneExifScope(LibRaw& r, FocalPlaneExif& dst) : raw(r) {
+        dst = {};
+        raw.set_exifparser_handler(&captureFocalPlaneExif, &dst);
+    }
+    ~FocalPlaneExifScope() { raw.set_exifparser_handler(nullptr, nullptr); }
+};
+
 class SensorSaturation {
 public:
     explicit SensorSaturation(const libraw_data_t& data)
@@ -304,6 +322,7 @@ private:
     );
     ErrorCode applyProcessCaptureSharpening(
         bool sharpen,
+        const CaptureSharpeningConfig& config,
         int width,
         int height,
         int channels,
@@ -413,6 +432,9 @@ private:
     bool supportsCaptureSharpeningSource_ = false;
     bool supportsDualDemosaicSource_ = false;
     RAWCaptureSharpeningReport lastCaptureSharpening_;
+    FocalPlaneExif focalPlaneExif_{};
+    float resolvedPixelPitchUm_ = 0.0f;
+    float exifAperture_ = 0.0f;
     RAWDualDemosaicReport lastDualDemosaic_;
     RAWInputProfileReport lastInputProfile_;
     ProfileCompatibilitySnapshot profileSourceSnapshot_;

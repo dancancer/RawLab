@@ -1,5 +1,6 @@
 #include "codecs/raw/raw_processor_internal.h"
 #include "codecs/raw/capture_sharpening.h"
+#include "codecs/raw/capture_sharpening_psf.h"
 #include "codecs/raw/raw_demosaic_quality.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
@@ -127,6 +128,7 @@ ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& op
         return ErrorCode::InvalidFormat;
     if (!std::isfinite(options.exposure) || !std::isfinite(options.brightness) ||
         options.brightness <= 0 || std::abs(options.exposure) > 20) return ErrorCode::InvalidFormat;
+    if (!options.captureSharpeningConfig.isValid()) return ErrorCode::InvalidFormat;
     if (options.x3fMode != X3fMode::Legacy && options.x3fMode != X3fMode::Normal) return ErrorCode::InvalidFormat;
     const auto* cameraProfile = options.hdrCameraProfile;
     if (cameraProfile && (!options.outputLinear || !supportsHDRCameraProfile(*cameraProfile)))
@@ -291,6 +293,7 @@ ErrorCode RAWProcessor::Impl::resolveProcessCameraMatrix(
 
 ErrorCode RAWProcessor::Impl::applyProcessCaptureSharpening(
     bool sharpen,
+    const CaptureSharpeningConfig& config,
     int width,
     int height,
     int channels,
@@ -302,14 +305,40 @@ ErrorCode RAWProcessor::Impl::applyProcessCaptureSharpening(
     float cameraToRgb[3][4]{};
     for (int dst = 0; dst < 3; ++dst)
         for (int c = 0; c < 3; ++c) cameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
+
+    lastCaptureSharpening_.pixelPitchUm = resolvedPixelPitchUm_;
+    lastCaptureSharpening_.aperture = exifAperture_;
+
+    CaptureSharpeningParams params;
     CaptureSharpeningStats stats;
-    const ErrorCode sharpened = applyCaptureSharpening(rawProcessor_->imgdata.image, width, height, channels,
-        cameraToRgb, &clipMask, CaptureSharpeningParams{}, &stats);
+    ErrorCode sharpened = ErrorCode::Success;
+    if (config.radiusMode == CaptureSharpeningRadiusMode::Auto) {
+        const auto noise = estimateCaptureSharpeningNoise(rawProcessor_->imgdata.image, width, height, cameraToRgb);
+        const CaptureSharpeningExifHint exifHint{exifAperture_, resolvedPixelPitchUm_, xTransSource_};
+        const auto estimate = estimateCaptureSharpeningPsf(
+            rawProcessor_->imgdata.image, width, height, cameraToRgb, &clipMask, noise, exifHint);
+        lastCaptureSharpening_.estimatedAutoSigma = estimate.sigma;
+        lastCaptureSharpening_.diffractionSigma = estimate.diffractionSigma;
+        lastCaptureSharpening_.imageSigma = estimate.imageSigma;
+        lastCaptureSharpening_.autoSource = estimate.source;
+        params = resolveCaptureSharpeningParams(config, &estimate);
+        sharpened = applyCaptureSharpening(
+            rawProcessor_->imgdata.image, width, height, channels, cameraToRgb, &clipMask, params, &stats, &noise);
+    } else {
+        params = resolveCaptureSharpeningParams(config, nullptr);
+        sharpened = applyCaptureSharpening(
+            rawProcessor_->imgdata.image, width, height, channels, cameraToRgb, &clipMask, params, &stats, nullptr);
+    }
     if (sharpened != ErrorCode::Success) return sharpened;
     lastCaptureSharpening_.applied = stats.applied;
     lastCaptureSharpening_.noiseTiles = stats.noiseTiles;
     lastCaptureSharpening_.clippedPixels = stats.clippedPixels;
     lastCaptureSharpening_.meanMask = stats.meanMask;
+    if (stats.applied) {
+        lastCaptureSharpening_.appliedSigma = params.sigma;
+        lastCaptureSharpening_.cornerBoost = params.cornerBoost;
+        lastCaptureSharpening_.iterations = params.iterations;
+    }
     clipMask = {};
     return ErrorCode::Success;
 }
@@ -399,8 +428,9 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
 ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageData& output) {
     RawCancellationScope cancellationScope(*rawProcessor_);
     output = {};
+    const bool sharpenRequested = options.captureSharpening && options.captureSharpeningConfig.enabled;
     lastCaptureSharpening_ = {};
-    lastCaptureSharpening_.requested = options.captureSharpening;
+    lastCaptureSharpening_.requested = sharpenRequested;
     lastDualDemosaic_ = {};
     lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
     lastInputProfile_ = {};
@@ -436,7 +466,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     }
 
     const bool effectiveHalfSize = options.halfSize && options.rawNoiseReduction == 0;
-    const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
+    const bool sharpenSource = sharpenRequested && !effectiveHalfSize && !replacement &&
         detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
     const ErrorCode memoryStatus = admitDemosaicMemory(options, effectiveHalfSize);
@@ -485,7 +515,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     if (!std::isfinite(gain) || gain <= 0) return ErrorCode::InvalidFormat;
 
     const ErrorCode sharpenStatus = applyProcessCaptureSharpening(
-        sharpen, width, height, channels, cameraMatrix, scale, clipMask);
+        sharpen, options.captureSharpeningConfig, width, height, channels, cameraMatrix, scale, clipMask);
     if (sharpenStatus != ErrorCode::Success) return sharpenStatus;
 
     return renderProcessedOutput(

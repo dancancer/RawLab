@@ -119,6 +119,7 @@ set(CORE_SOURCES
     src/base/luma_noise_model.cpp
     src/domain/effects/noise_model.cpp
     src/codecs/raw/capture_sharpening.cpp
+    src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp

@@ -263,6 +263,9 @@ void RAWProcessor::Impl::invalidateState() {
     supportsCaptureSharpeningSource_ = false;
     supportsDualDemosaicSource_ = false;
     lastCaptureSharpening_ = {};
+    focalPlaneExif_ = {};
+    resolvedPixelPitchUm_ = 0.0f;
+    exifAperture_ = 0.0f;
     lastDualDemosaic_ = {};
     lastDualRun_ = {};
     dualNoise_.clear();
