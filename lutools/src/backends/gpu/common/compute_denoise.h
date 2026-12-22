@@ -1,9 +1,11 @@
 #pragma once
 
 #include "backends/gpu/common/denoise.h"
+#include "sony2fuji/raw_processor.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace sony2fuji {
 
@@ -11,7 +13,8 @@ enum class FilterStage : uint32_t {
     SwtRows, SwtColumns, EnergyRows, Threshold, IswtColumns, IswtRows,
     GuideProducts, MeanRows, MeanColumns, GuideCoefficients, GuideReconstruct,
     PhotoEffects, Detail,
-    FilmOpticsDownsample, FilmOpticsBlurH, FilmOpticsBlurV, FilmOpticsComposite
+    FilmOpticsDownsample, FilmOpticsBlurH, FilmOpticsBlurV, FilmOpticsComposite,
+    CaptureGaussV, CaptureMaskAndOps, CaptureGainAndSum
 };
 
 struct FilterParams {
@@ -92,6 +95,17 @@ bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseRedu
 bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
                        const FilmOpticsField* precomputedField = nullptr,
                        const SubRectMap& roiMap = {}, bool unbounded = false);
+int captureSharpeningHaloRows(float sigma, float cornerBoost, int iterations, int clipGuardRadius) noexcept;
+size_t countCaptureClipRows(const uint8_t* clipBits, size_t clipRowBytes, int width, int height,
+                            std::vector<uint8_t>& outRowHasClip);
+void buildCaptureClipGuardBand(const uint8_t* clipBits, size_t clipRowBytes, int width, int height,
+                               const std::vector<uint8_t>& rowHasClip, int clipGuardRadius,
+                               int firstRow, int lastRow,
+                               std::vector<uint8_t>& dilatedScratch,
+                               std::vector<float>& outGuard);
+bool validateCaptureSharpeningGpuRequest(const CaptureSharpeningGpuRequest& request) noexcept;
+bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
+                              CaptureSharpeningGpuResult* result = nullptr);
 
 bool gpuWaveletFilter(FilterDevice& device, const float* input, int width, int height,
                       const WaveletFilterSettings& settings, float* output);
@@ -104,5 +118,7 @@ bool gpuDetailFilter(FilterDevice& device, ImageData& image, float noiseReductio
 bool gpuFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
                    const FilmOpticsField* precomputedField = nullptr,
                    const SubRectMap& roiMap = {}, bool unbounded = false);
+bool gpuCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
+                          CaptureSharpeningGpuResult* result = nullptr);
 
 }

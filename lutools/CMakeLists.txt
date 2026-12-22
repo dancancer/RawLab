@@ -103,6 +103,7 @@ set(CORE_SOURCES
     src/backends/cpu_hwy/photo_color_hwy.cpp
     src/codecs/raw/raw_processor.cpp
     src/codecs/raw/raw_processor_decode.cpp
+    src/codecs/raw/raw_processor_capture_cache.cpp
     src/codecs/raw/raw_processor_capture_mask.cpp
     src/codecs/raw/raw_processor_roi.cpp
     src/codecs/raw/raw_processor_metadata.cpp
@@ -249,6 +250,7 @@ set(CORE_SOURCES
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp
     src/backends/gpu/common/compute_denoise.cpp
+    src/backends/gpu/common/capture_sharpening_gpu.cpp
     src/backends/gpu/common/eaw_gpu.cpp
     src/backends/gpu/common/eaw_gpu_dispatch.cpp
     src/backends/gpu/common/hdr_gpu.cpp
@@ -357,6 +359,7 @@ if(SONY2FUJI_ENABLE_GPU)
             src/backends/gpu/metal/metal_photo_surface.mm
             src/backends/gpu/metal/metal_stats.mm
             src/backends/gpu/metal/metal_denoise.mm
+            src/backends/gpu/metal/metal_capture_sharpening.mm
             src/backends/gpu/metal/metal_eaw.mm
             src/backends/gpu/metal/metal_sharpen.mm
             src/backends/gpu/metal/metal_hdr.mm

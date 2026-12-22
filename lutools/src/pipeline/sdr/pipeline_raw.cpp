@@ -8,6 +8,8 @@
 #include "platform/sdr_memory_admission.h"
 
 #include "codecs/raster/image_header_probe.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
 #include "base/parsed_resource_cache.h"
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
@@ -194,6 +196,44 @@ std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
     return key;
 }
 
+bool shouldKeepFullResForCaptureSharpening(
+    bool captureSharpeningActive,
+    const CaptureSharpeningConfig& config,
+    const PipelineRawCache& rawCache,
+    const std::string& fileKey
+) noexcept {
+    if (captureSharpeningActive && !config.isLegacyV4Default()) {
+        return true;
+    }
+    return rawCache.rawProcessor &&
+           rawCache.processorKey == fileKey &&
+           rawCache.rawProcessor->hasWarmCaptureSharpeningCache();
+}
+
+ErrorCode runRawProcessWithScopes(
+    RAWProcessor& processor,
+    RAWProcessOptions& options,
+    GpuMode gpuMode,
+    PipelineRuntimeState* runtime,
+    PipelineRawCache& rawCache,
+    ImageData& decoded
+) {
+    if (gpuMode != GpuMode::Off) {
+        options.captureSharpeningGpuFn = &gpuCaptureSharpening;
+        options.captureSharpeningForceGpu = (gpuMode == GpuMode::Force);
+    }
+    std::unique_ptr<ScopedFilterContext> localFilterScope;
+    if (gpuMode != GpuMode::Off && !ScopedFilterContext::current() && runtime) {
+        if (!runtime->filterContext) {
+            runtime->filterContext = std::make_unique<FilterExecutionContext>();
+        }
+        localFilterScope = std::make_unique<ScopedFilterContext>(runtime->filterContext.get());
+    }
+    PreviewExposureCacheScope previewCacheScope(&rawCache.previewExposureCache);
+    DemosaicCounterScope demosaicCounterScope(&rawCache.demosaicCount);
+    return processor.process(options, decoded);
+}
+
 }
 
 uint64_t Pipeline::rawDecodeCount() const noexcept {
@@ -202,6 +242,10 @@ uint64_t Pipeline::rawDecodeCount() const noexcept {
 
 uint64_t Pipeline::demosaicCount() const noexcept {
     return rawCache_->demosaicCount;
+}
+
+bool Pipeline::hasWarmCaptureSharpeningCache() const noexcept {
+    return rawCache_ && rawCache_->rawProcessor && rawCache_->rawProcessor->hasWarmCaptureSharpeningCache();
 }
 
 uint64_t Pipeline::previewAnchorEstimateCount() const noexcept {
@@ -409,7 +453,10 @@ RenderStatus Pipeline::loadRawImage(
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
         key += ":" + std::to_string(params.temperature) + ":" + std::to_string(params.tint);
     const std::string exactKey = key + ":exact";
-    const bool halfSize = interactive && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
+    const bool keepFullResCs = shouldKeepFullResForCaptureSharpening(
+        captureSharpeningActive(), state_->captureSharpening, *rawCache_, fileKey);
+    const bool halfSize = interactive && !keepFullResCs &&
+        (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
     if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
@@ -506,9 +553,7 @@ RenderStatus Pipeline::loadRawImage(
         ImageData decoded;
         ErrorCode result;
         try {
-            PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
-            DemosaicCounterScope demosaicCounterScope(&rawCache_->demosaicCount);
-            result = processor.process(options, decoded);
+            result = runRawProcessWithScopes(processor, options, gpuConfig_.mode, runtime_.get(), *rawCache_, decoded);
         } catch (...) {
             rawCache_->rawProcessor.reset();
             rawCache_->processorKey.clear();

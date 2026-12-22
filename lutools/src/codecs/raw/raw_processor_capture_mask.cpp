@@ -13,44 +13,6 @@
 namespace sony2fuji {
 namespace {
 
-ErrorCode buildMaskCameraToRgb(
-    const libraw_data_t& data,
-    const RAWProcessOptions& options,
-    float green,
-    float outCameraToRgb[3][4]
-) {
-    const float scale = 1.0f / (65535.0f * green);
-    float profileMatrix[3][4]{};
-    const float (*cameraMatrix)[4] = data.color.rgb_cam;
-    if (options.hdrCameraProfile) {
-        for (int row = 0; row < 3; ++row) {
-            std::copy(options.hdrCameraProfile->balancedToSrgb[row].begin(),
-                      options.hdrCameraProfile->balancedToSrgb[row].end(), profileMatrix[row]);
-        }
-        cameraMatrix = profileMatrix;
-    } else if (options.inputProfile &&
-               std::isfinite(data.color.pre_mul[0]) && std::isfinite(data.color.pre_mul[2]) &&
-               data.color.pre_mul[0] > 0.0f && data.color.pre_mul[2] > 0.0f) {
-        const std::array<double, 3> cameraNeutral{
-            static_cast<double>(green) / static_cast<double>(data.color.pre_mul[0]),
-            1.0,
-            static_cast<double>(green) / static_cast<double>(data.color.pre_mul[2])};
-        const auto resolved = resolveInputTransform(*options.inputProfile, cameraNeutral, options.inputProfileOptions);
-        if (!resolved) return ErrorCode::InvalidFormat;
-        for (int row = 0; row < 3; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                profileMatrix[row][col] = static_cast<float>(resolved->cameraBalancedToLinearSrgb[row * 3 + col]);
-            }
-        }
-        cameraMatrix = profileMatrix;
-    }
-    for (int dst = 0; dst < 3; ++dst) {
-        for (int c = 0; c < 3; ++c) outCameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
-        outCameraToRgb[dst][3] = 0.0f;
-    }
-    return ErrorCode::Success;
-}
-
 void mapOrientedToSensor(int ox, int oy, int width, int height, int flip, int& outCol, int& outRow) noexcept {
     int row = oy;
     int col = ox;
@@ -90,7 +52,226 @@ void unflipMaskRgba(
     }
 }
 
+void computeSensorRoiBounds(
+    int orientedRoiX0,
+    int orientedRoiY0,
+    int orientedRoiX1,
+    int orientedRoiY1,
+    int width,
+    int height,
+    int flip,
+    int& sensorX0,
+    int& sensorY0,
+    int& sensorW,
+    int& sensorH
+) noexcept {
+    const std::array<std::pair<int, int>, 4> corners{{
+        {orientedRoiX0, orientedRoiY0}, {orientedRoiX1 - 1, orientedRoiY0},
+        {orientedRoiX0, orientedRoiY1 - 1}, {orientedRoiX1 - 1, orientedRoiY1 - 1},
+    }};
+    int minCol = width, minRow = height, maxCol = -1, maxRow = -1;
+    for (const auto& [cx, cy] : corners) {
+        int sc = 0, sr = 0;
+        mapOrientedToSensor(cx, cy, width, height, flip, sc, sr);
+        minCol = std::min(minCol, sc); minRow = std::min(minRow, sr);
+        maxCol = std::max(maxCol, sc); maxRow = std::max(maxRow, sr);
+    }
+    sensorX0 = std::clamp(minCol, 0, width - 1);
+    sensorY0 = std::clamp(minRow, 0, height - 1);
+    sensorW = std::clamp(maxCol + 1, sensorX0 + 1, width) - sensorX0;
+    sensorH = std::clamp(maxRow + 1, sensorY0 + 1, height) - sensorY0;
+}
+
+void scaleCameraMatrix(const float (*cameraMatrix)[4], float green, float outCameraToRgb[3][4]) noexcept {
+    const float scale = 1.0f / (65535.0f * green);
+    for (int dst = 0; dst < 3; ++dst) {
+        for (int c = 0; c < 3; ++c) outCameraToRgb[dst][c] = cameraMatrix[dst][c] * scale;
+        outCameraToRgb[dst][3] = 0.0f;
+    }
+}
+
 } // namespace
+
+ErrorCode RAWProcessor::Impl::renderMaskPreviewFromCache(
+    const CaptureSharpeningParams& csParams,
+    int orientedRoiX0,
+    int orientedRoiY0,
+    int orientedRoiX1,
+    int orientedRoiY1,
+    std::vector<uint8_t>& outOrientedRgba8,
+    int& outWidth,
+    int& outHeight
+) {
+    const int width = captureCache_.width, height = captureCache_.height;
+    const int channels = captureCache_.channels, flip = captureCache_.flip;
+    const int roiW = orientedRoiX1 - orientedRoiX0;
+    const int roiH = orientedRoiY1 - orientedRoiY0;
+    const int outNativeW = (flip & 4) ? height : width;
+    const int outNativeH = (flip & 4) ? width : height;
+    if (orientedRoiX1 > outNativeW || orientedRoiY1 > outNativeH) return ErrorCode::InvalidFormat;
+
+    float cameraToRgb[3][4]{};
+    scaleCameraMatrix(captureCache_.cameraMatrix, captureCache_.green, cameraToRgb);
+    if (!captureCache_.hasNoiseFit) {
+        captureCache_.noiseFit = estimateCaptureSharpeningNoisePacked(
+            captureCache_.packedRgb16.data(), width, height, cameraToRgb);
+        captureCache_.hasNoiseFit = true;
+    }
+
+    int sensorX0 = 0, sensorY0 = 0, sensorW = 0, sensorH = 0;
+    computeSensorRoiBounds(orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
+                           width, height, flip, sensorX0, sensorY0, sensorW, sensorH);
+    std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);
+    const ErrorCode maskStatus = sony2fuji::renderCaptureSharpeningMaskPreviewPacked(
+        captureCache_.packedRgb16.data(), width, height, channels, cameraToRgb, &captureCache_.clipMask,
+        csParams, &captureCache_.noiseFit, sensorX0, sensorY0, sensorW, sensorH, sensorRgba.data());
+    if (maskStatus != ErrorCode::Success) return maskStatus;
+
+    if (flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 && sensorW == roiW && sensorH == roiH) {
+        outOrientedRgba8 = std::move(sensorRgba);
+    } else {
+        unflipMaskRgba(sensorRgba, sensorX0, sensorY0, sensorW, width, height, flip,
+                       orientedRoiX0, orientedRoiY0, roiW, roiH, outOrientedRgba8);
+    }
+    outWidth = roiW;
+    outHeight = roiH;
+    return ErrorCode::Success;
+}
+
+ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
+    const RAWProcessOptions& maskOptions,
+    DcrawWhiteBalanceMode wbMode,
+    const std::array<float, 4>& multipliers,
+    const PostDemosaicCaptureKey& cacheKey,
+    const CaptureSharpeningParams& csParams,
+    int orientedRoiX0,
+    int orientedRoiY0,
+    int orientedRoiX1,
+    int orientedRoiY1,
+    std::vector<uint8_t>& outOrientedRgba8,
+    int& outWidth,
+    int& outHeight
+) {
+    captureCache_.reset();
+    const ErrorCode memoryStatus = admitDemosaicMemory(maskOptions, false);
+    if (memoryStatus != ErrorCode::Success) return memoryStatus;
+
+    const DualDemosaicRun savedDualRun = lastDualRun_;
+    const RAWDualDemosaicReport savedDualReport = lastDualDemosaic_;
+    const RAWInputProfileReport savedInputReport = lastInputProfile_;
+    const bool savedDemosaicValid = lastDemosaicMatrixValid_;
+    const auto savedDemosaicRgbCam = lastDemosaicRgbCam_;
+    const auto savedDemosaicWb = lastDemosaicWbUsed_;
+    const bool savedCalValid = lastCalibrationValid_;
+    const auto savedRgbCam = lastRgbCam_;
+    const auto savedWb = lastWbUsed_;
+    const bool savedCamSrgbValid = cameraToSrgbValid_;
+    const auto savedCamSrgb = cameraToSrgb_;
+    const bool savedAppliedWbValid = lastAppliedWbValid_;
+    const auto savedAppliedWb = lastAppliedWbMul_;
+    auto restoreSavedReports = [&]() {
+        lastDualRun_ = savedDualRun;
+        lastDualDemosaic_ = savedDualReport;
+        lastInputProfile_ = savedInputReport;
+        lastDemosaicMatrixValid_ = savedDemosaicValid;
+        lastDemosaicRgbCam_ = savedDemosaicRgbCam;
+        lastDemosaicWbUsed_ = savedDemosaicWb;
+        lastCalibrationValid_ = savedCalValid;
+        lastRgbCam_ = savedRgbCam;
+        lastWbUsed_ = savedWb;
+        cameraToSrgbValid_ = savedCamSrgbValid;
+        cameraToSrgb_ = savedCamSrgb;
+        lastAppliedWbValid_ = savedAppliedWbValid;
+        lastAppliedWbMul_ = savedAppliedWb;
+    };
+
+    int width = 0, height = 0, channels = 0;
+    float green = 0.0f;
+    DcrawProcessRequest dcrawRequest;
+    dcrawRequest.whiteBalance = wbMode;
+    dcrawRequest.multipliers = multipliers;
+    dcrawRequest.halfSize = false;
+    dcrawRequest.rawNoiseReduction = maskOptions.rawNoiseReduction;
+    dcrawRequest.cameraProfile = maskOptions.hdrCameraProfile;
+    const ErrorCode runResult = runDcrawProcess(maskOptions, dcrawRequest, width, height, channels, green);
+    if (runResult != ErrorCode::Success) {
+        restoreSavedReports();
+        return runResult;
+    }
+
+    struct ImageGuard {
+        LibRaw* raw;
+        ~ImageGuard() { raw->free_image(); }
+    } imageGuard{rawProcessor_.get()};
+
+    auto& data = rawProcessor_->imgdata;
+    if (channels != 3 || width != data.sizes.iwidth || height != data.sizes.iheight) {
+        restoreSavedReports();
+        return ErrorCode::Unsupported;
+    }
+    const int flip = data.sizes.flip;
+    const int roiW = orientedRoiX1 - orientedRoiX0;
+    const int roiH = orientedRoiY1 - orientedRoiY0;
+    const int outNativeW = (flip & 4) ? height : width;
+    const int outNativeH = (flip & 4) ? width : height;
+    if (orientedRoiX1 > outNativeW || orientedRoiY1 > outNativeH) {
+        restoreSavedReports();
+        return ErrorCode::InvalidFormat;
+    }
+
+    CaptureClipMask clipMask;
+    if (!detail::buildSensorClipMask(data, width, height, clipMask)) {
+        restoreSavedReports();
+        return ErrorCode::Unsupported;
+    }
+
+    lastDualDemosaic_ = {};
+    lastDualDemosaic_.requested = maskOptions.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
+    reportDualDemosaic();
+    lastInputProfile_ = {};
+    lastInputProfile_.requested = maskOptions.inputProfile != nullptr;
+    float profileMatrix[3][4]{};
+    const float (*cameraMatrix)[4] = nullptr;
+    std::optional<ResolvedInputTransform> resolvedInput;
+    const ErrorCode matErr = resolveProcessCameraMatrix(
+        maskOptions, channels, green, maskOptions.hdrCameraProfile, maskOptions.inputProfile, nullptr,
+        profileMatrix, cameraMatrix, resolvedInput);
+    if (matErr != ErrorCode::Success) {
+        restoreSavedReports();
+        return matErr;
+    }
+
+    tryPopulateCaptureCache(cacheKey, data.image, width, height, channels, flip,
+                            green, cameraMatrix, resolvedInput, clipMask);
+    restoreSavedReports();
+
+    float cameraToRgb[3][4]{};
+    scaleCameraMatrix(cameraMatrix, green, cameraToRgb);
+    const auto noise = estimateCaptureSharpeningNoise(data.image, width, height, cameraToRgb);
+    if (captureCache_.valid) {
+        captureCache_.noiseFit = noise;
+        captureCache_.hasNoiseFit = true;
+    }
+
+    int sensorX0 = 0, sensorY0 = 0, sensorW = 0, sensorH = 0;
+    computeSensorRoiBounds(orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
+                           width, height, flip, sensorX0, sensorY0, sensorW, sensorH);
+    std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);
+    const ErrorCode maskStatus = sony2fuji::renderCaptureSharpeningMaskPreview(
+        data.image, width, height, channels, cameraToRgb, &clipMask, csParams, &noise,
+        sensorX0, sensorY0, sensorW, sensorH, sensorRgba.data());
+    if (maskStatus != ErrorCode::Success) return maskStatus;
+
+    if (flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 && sensorW == roiW && sensorH == roiH) {
+        outOrientedRgba8 = std::move(sensorRgba);
+    } else {
+        unflipMaskRgba(sensorRgba, sensorX0, sensorY0, sensorW, width, height, flip,
+                       orientedRoiX0, orientedRoiY0, roiW, roiH, outOrientedRgba8);
+    }
+    outWidth = roiW;
+    outHeight = roiH;
+    return ErrorCode::Success;
+}
 
 ErrorCode RAWProcessor::Impl::renderCaptureSharpeningMaskPreview(
     const RAWProcessOptions& options,
@@ -126,78 +307,20 @@ ErrorCode RAWProcessor::Impl::renderCaptureSharpeningMaskPreview(
         maskOptions, maskOptions.hdrCameraProfile, maskOptions.inputProfile, wbMode, multipliers.data());
     if (wbStatus != ErrorCode::Success) return wbStatus;
 
-    const ErrorCode memoryStatus = admitDemosaicMemory(maskOptions, false);
-    if (memoryStatus != ErrorCode::Success) return memoryStatus;
-
-    const DualDemosaicRun savedDualRun = lastDualRun_;
-    int width = 0, height = 0, channels = 0;
-    float green = 0.0f;
-    DcrawProcessRequest dcrawRequest;
-    dcrawRequest.whiteBalance = wbMode;
-    dcrawRequest.multipliers = multipliers;
-    dcrawRequest.halfSize = false;
-    dcrawRequest.rawNoiseReduction = maskOptions.rawNoiseReduction;
-    dcrawRequest.cameraProfile = maskOptions.hdrCameraProfile;
-    const ErrorCode runResult = runDcrawProcess(maskOptions, dcrawRequest, width, height, channels, green);
-    lastDualRun_ = savedDualRun;
-    if (runResult != ErrorCode::Success) return runResult;
-
-    struct ImageGuard {
-        LibRaw* raw;
-        ~ImageGuard() { raw->free_image(); }
-    } imageGuard{rawProcessor_.get()};
-
-    auto& data = rawProcessor_->imgdata;
-    if (channels != 3 || width != data.sizes.iwidth || height != data.sizes.iheight) return ErrorCode::Unsupported;
-    const int flip = data.sizes.flip;
-    const int outNativeW = (flip & 4) ? height : width;
-    const int outNativeH = (flip & 4) ? width : height;
-    if (orientedRoiX1 > outNativeW || orientedRoiY1 > outNativeH) return ErrorCode::InvalidFormat;
-
-    CaptureClipMask clipMask;
-    if (!detail::buildSensorClipMask(data, width, height, clipMask)) return ErrorCode::Unsupported;
-
-    float cameraToRgb[3][4]{};
-    const ErrorCode matErr = buildMaskCameraToRgb(data, maskOptions, green, cameraToRgb);
-    if (matErr != ErrorCode::Success) return matErr;
-
-    const std::array<std::pair<int, int>, 4> corners{{
-        {orientedRoiX0, orientedRoiY0}, {orientedRoiX1 - 1, orientedRoiY0},
-        {orientedRoiX0, orientedRoiY1 - 1}, {orientedRoiX1 - 1, orientedRoiY1 - 1},
-    }};
-    int minCol = width, minRow = height, maxCol = -1, maxRow = -1;
-    for (const auto& [cx, cy] : corners) {
-        int sc = 0, sr = 0;
-        mapOrientedToSensor(cx, cy, width, height, flip, sc, sr);
-        minCol = std::min(minCol, sc); minRow = std::min(minRow, sr);
-        maxCol = std::max(maxCol, sc); maxRow = std::max(maxRow, sr);
-    }
-    const int sensorX0 = std::clamp(minCol, 0, width - 1);
-    const int sensorY0 = std::clamp(minRow, 0, height - 1);
-    const int sensorW = std::clamp(maxCol + 1, sensorX0 + 1, width) - sensorX0;
-    const int sensorH = std::clamp(maxRow + 1, sensorY0 + 1, height) - sensorY0;
-
     CaptureSharpeningConfig previewCfg = maskOptions.captureSharpeningConfig;
     previewCfg.enabled = true;
     const CaptureSharpeningParams csParams = resolveCaptureSharpeningParams(previewCfg, nullptr);
+    const PostDemosaicCaptureKey cacheKey = makePostDemosaicCaptureKey(maskOptions, wbMode, multipliers, false);
 
-    std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);
-    const ErrorCode maskStatus = sony2fuji::renderCaptureSharpeningMaskPreview(
-        data.image, width, height, channels, cameraToRgb, &clipMask, csParams, nullptr,
-        sensorX0, sensorY0, sensorW, sensorH, sensorRgba.data());
-    if (maskStatus != ErrorCode::Success) return maskStatus;
-
-    const int roiW = orientedRoiX1 - orientedRoiX0;
-    const int roiH = orientedRoiY1 - orientedRoiY0;
-    if (flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 && sensorW == roiW && sensorH == roiH) {
-        outOrientedRgba8 = std::move(sensorRgba);
-    } else {
-        unflipMaskRgba(sensorRgba, sensorX0, sensorY0, sensorW, width, height, flip,
-                       orientedRoiX0, orientedRoiY0, roiW, roiH, outOrientedRgba8);
+    if (captureCache_.valid && captureCache_.key == cacheKey && !captureCache_.packedRgb16.empty()) {
+        return renderMaskPreviewFromCache(
+            csParams, orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
+            outOrientedRgba8, outWidth, outHeight);
     }
-    outWidth = roiW;
-    outHeight = roiH;
-    return ErrorCode::Success;
+    return renderMaskPreviewColdDecode(
+        maskOptions, wbMode, multipliers, cacheKey, csParams,
+        orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
+        outOrientedRgba8, outWidth, outHeight);
 }
 
 } // namespace sony2fuji

@@ -155,7 +155,7 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
     });
 }
 
-bool validateInputs(const uint16_t (*image)[4], int width, int height, int channels,
+bool validateInputs(const void* image, int width, int height, int channels,
                     const float cameraToRgb[3][4], const CaptureClipMask* clip,
                     const CaptureSharpeningParams& params) {
     if (!image || width <= 0 || height <= 0 || channels != 3 || !cameraToRgb) return false;
@@ -178,9 +178,10 @@ bool validateInputs(const uint16_t (*image)[4], int width, int height, int chann
 
 class Stage {
 public:
-    Stage(const uint16_t (*image)[4], int width, int height, const float cameraToRgb[3][4], const CaptureClipMask* clip,
+    Stage(const uint16_t (*image)[4], const uint16_t* packedRgb3, int width, int height,
+          const float cameraToRgb[3][4], const CaptureClipMask* clip,
           const CaptureSharpeningParams& params, const noise_model::LumaNoiseFit& noise)
-        : image_(image), width_(width), height_(height), clip_(clip), params_(params), noise_(noise),
+        : image_(image), packedRgb3_(packedRgb3), width_(width), height_(height), clip_(clip), params_(params), noise_(noise),
           psf_(gaussianKernel(params.sigma)),
           psfCorner_(params.cornerBoost > kCornerBoostThreshold ? gaussianKernel(params.sigma + params.cornerBoost) : std::vector<float>{}),
           g1_(gaussianKernel(1.f)), response_(detailNoiseResponse(g1_)),
@@ -216,10 +217,18 @@ public:
         if (rows > copiedRows) {
             parallelRowRanges(rows - copiedRows, width_, [&](int a, int b) {
                 for (int r = a + copiedRows; r < b + copiedRows; ++r) {
-                    const uint16_t (*pixels)[4] = image_ + size_t(first + r) * size_t(width_);
                     float* out = luma_.row(r);
-                    for (int x = 0; x < width_; ++x)
-                        out[x] = std::max(0.f, weights_[0] * pixels[x][0] + weights_[1] * pixels[x][1] + weights_[2] * pixels[x][2]);
+                    if (packedRgb3_) {
+                        const uint16_t* pixels = packedRgb3_ + size_t(first + r) * size_t(width_) * 3u;
+                        for (int x = 0; x < width_; ++x) {
+                            const size_t base = size_t(x) * 3u;
+                            out[x] = std::max(0.f, weights_[0] * pixels[base] + weights_[1] * pixels[base + 1u] + weights_[2] * pixels[base + 2u]);
+                        }
+                    } else {
+                        const uint16_t (*pixels)[4] = image_ + size_t(first + r) * size_t(width_);
+                        for (int x = 0; x < width_; ++x)
+                            out[x] = std::max(0.f, weights_[0] * pixels[x][0] + weights_[1] * pixels[x][1] + weights_[2] * pixels[x][2]);
+                    }
                 }
             });
         }
@@ -472,6 +481,7 @@ private:
     }
 
     const uint16_t (*image_)[4];
+    const uint16_t* packedRgb3_ = nullptr;
     int width_, height_;
     const CaptureClipMask* clip_;
     CaptureSharpeningParams params_;
@@ -511,10 +521,35 @@ noise_model::LumaNoiseFit estimateCaptureSharpeningNoise(
     }, ProcessingVersion::FrontEndV4);
 }
 
+noise_model::LumaNoiseFit estimateCaptureSharpeningNoisePacked(
+    const uint16_t* packedRgb3,
+    int width,
+    int height,
+    const float cameraToRgb[3][4]) {
+    return noise_model::estimateLumaNoise(width, height, [&](int x0, int y0, float* patch) {
+        for (int py = 0; py < 64; ++py) {
+            const uint16_t* pixels = packedRgb3 + (size_t(y0 + py) * size_t(width) + size_t(x0)) * 3u;
+            float* out = patch + size_t(py) * 64 * 3;
+            for (int px = 0; px < 64; ++px) {
+                const size_t base = size_t(px) * 3u;
+                for (int d = 0; d < 3; ++d) {
+                    out[px * 3 + d] = cameraToRgb[d][0] * pixels[base] +
+                                      cameraToRgb[d][1] * pixels[base + 1u] +
+                                      cameraToRgb[d][2] * pixels[base + 2u];
+                }
+            }
+        }
+        return true;
+    }, ProcessingVersion::FrontEndV4);
+}
+
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
                                  const CaptureSharpeningParams& params, CaptureSharpeningStats* stats,
-                                 const noise_model::LumaNoiseFit* precomputedNoise) {
+                                 const noise_model::LumaNoiseFit* precomputedNoise,
+                                 CaptureSharpeningGpuFn gpuFn,
+                                 void* gpuContext,
+                                 bool forceGpu) {
     if (stats) *stats = {};
     if (!validateInputs(image, width, height, channels, cameraToRgb, clip, params)) return ErrorCode::InvalidFormat;
     if (params.iterations == 0) return ErrorCode::Success;
@@ -530,7 +565,47 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     }
     if (!noise.available) return ErrorCode::Success;
 
-    Stage stage(image, width, height, cameraToRgb, clip, params, noise);
+    if (gpuFn) {
+        CaptureSharpeningGpuRequest gpuReq{};
+        gpuReq.image = image;
+        gpuReq.width = width;
+        gpuReq.height = height;
+        for (int c = 0; c < 3; ++c) {
+            gpuReq.lumaWeights[c] = 0.0f;
+            for (int d = 0; d < 3; ++d) gpuReq.lumaWeights[c] += kLuma[d] * cameraToRgb[d][c];
+        }
+        if (clip && !clip->bits.empty()) {
+            gpuReq.clipBits = clip->bits.data();
+            gpuReq.clipRowBytes = clip->rowBytes;
+        }
+        gpuReq.sigma = params.sigma;
+        gpuReq.iterations = params.iterations;
+        gpuReq.maskLow = params.maskLow;
+        gpuReq.maskHigh = params.maskHigh;
+        gpuReq.rangeTolerance = params.rangeTolerance;
+        gpuReq.clipGuardRadius = params.clipGuardRadius;
+        gpuReq.bandRows = params.bandRows;
+        gpuReq.cornerBoost = params.cornerBoost;
+        gpuReq.noiseA = noise.a;
+        gpuReq.noiseB = noise.b;
+        gpuReq.detailNoiseResponse = detailNoiseResponse(gaussianKernel(1.f));
+        gpuReq.collectStats = (stats != nullptr);
+        CaptureSharpeningGpuResult gpuRes{};
+        if (gpuFn(gpuReq, &gpuRes, gpuContext)) {
+            if (stats) {
+                stats->applied = gpuRes.applied;
+                stats->bands = gpuRes.bands;
+                stats->clippedPixels = gpuRes.clippedPixels;
+                stats->meanMask = gpuRes.meanMask;
+            }
+            return ErrorCode::Success;
+        }
+        if (forceGpu) {
+            return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
+        }
+    }
+
+    Stage stage(image, nullptr, width, height, cameraToRgb, clip, params, noise);
     stage.countClipped();
     const int bandRows = stage.bandRows();
     std::vector<double> maskSums(size_t(height), 0);
@@ -564,8 +639,10 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     return ErrorCode::Success;
 }
 
-ErrorCode renderCaptureSharpeningMaskPreview(
+namespace {
+ErrorCode renderMaskPreviewImpl(
     const uint16_t (*image)[4],
+    const uint16_t* packedRgb3,
     int width,
     int height,
     int channels,
@@ -578,7 +655,8 @@ ErrorCode renderCaptureSharpeningMaskPreview(
     int roiW,
     int roiH,
     uint8_t* outRgba8) {
-    if (!outRgba8 || !validateInputs(image, width, height, channels, cameraToRgb, clip, params)) {
+    const void* srcPtr = packedRgb3 ? static_cast<const void*>(packedRgb3) : static_cast<const void*>(image);
+    if (!outRgba8 || !validateInputs(srcPtr, width, height, channels, cameraToRgb, clip, params)) {
         return ErrorCode::InvalidFormat;
     }
     if (roiX < 0 || roiY < 0 || roiW <= 0 || roiH <= 0 || roiX + roiW > width || roiY + roiH > height) {
@@ -587,7 +665,9 @@ ErrorCode renderCaptureSharpeningMaskPreview(
 
     const noise_model::LumaNoiseFit noise = precomputedNoise
         ? *precomputedNoise
-        : estimateCaptureSharpeningNoise(image, width, height, cameraToRgb);
+        : (packedRgb3
+               ? estimateCaptureSharpeningNoisePacked(packedRgb3, width, height, cameraToRgb)
+               : estimateCaptureSharpeningNoise(image, width, height, cameraToRgb));
     if (!noise.available) {
         const size_t pixelCount = size_t(roiW) * size_t(roiH);
         for (size_t i = 0; i < pixelCount; ++i) {
@@ -602,7 +682,7 @@ ErrorCode renderCaptureSharpeningMaskPreview(
     CaptureSharpeningParams maskParams = params;
     maskParams.cornerBoost = 0.0f;
     maskParams.iterations = std::max(1, maskParams.iterations);
-    Stage stage(image, width, height, cameraToRgb, clip, maskParams, noise);
+    Stage stage(image, packedRgb3, width, height, cameraToRgb, clip, maskParams, noise);
     stage.countClipped();
     const int bandRows = stage.bandRows();
     const int maskHalo = std::max(32, params.clipGuardRadius + 8);
@@ -617,6 +697,43 @@ ErrorCode renderCaptureSharpeningMaskPreview(
         stage.writeMaskPreview(first, bandStart, bandEnd, hasGuard, roiX, roiY, roiW, outRgba8);
     }
     return ErrorCode::Success;
+}
+} // namespace
+
+ErrorCode renderCaptureSharpeningMaskPreview(
+    const uint16_t (*image)[4],
+    int width,
+    int height,
+    int channels,
+    const float cameraToRgb[3][4],
+    const CaptureClipMask* clip,
+    const CaptureSharpeningParams& params,
+    const noise_model::LumaNoiseFit* precomputedNoise,
+    int roiX,
+    int roiY,
+    int roiW,
+    int roiH,
+    uint8_t* outRgba8) {
+    return renderMaskPreviewImpl(image, nullptr, width, height, channels, cameraToRgb, clip, params,
+                                 precomputedNoise, roiX, roiY, roiW, roiH, outRgba8);
+}
+
+ErrorCode renderCaptureSharpeningMaskPreviewPacked(
+    const uint16_t* packedRgb3,
+    int width,
+    int height,
+    int channels,
+    const float cameraToRgb[3][4],
+    const CaptureClipMask* clip,
+    const CaptureSharpeningParams& params,
+    const noise_model::LumaNoiseFit* precomputedNoise,
+    int roiX,
+    int roiY,
+    int roiW,
+    int roiH,
+    uint8_t* outRgba8) {
+    return renderMaskPreviewImpl(nullptr, packedRgb3, width, height, channels, cameraToRgb, clip, params,
+                                 precomputedNoise, roiX, roiY, roiW, roiH, outRgba8);
 }
 
 }

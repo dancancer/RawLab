@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "native_gpu_test_support.h"
 #include "raw_quality_scenes.h"
 
 #include "domain/recipe/capture_sharpening_recipe.h"
@@ -211,6 +212,21 @@ struct Session {
         SessionLease lease;
         requirePass(SessionLease::acquire(handle, lease), "session lease");
         return lease.constRaw()->pipeline.previewAnchorEstimateCount();
+    }
+    uint64_t demosaicCount() const {
+        SessionLease lease;
+        requirePass(SessionLease::acquire(handle, lease), "session lease");
+        return lease.constRaw()->pipeline.demosaicCount();
+    }
+    bool hasWarmCaptureSharpeningCache() const {
+        SessionLease lease;
+        requirePass(SessionLease::acquire(handle, lease), "session lease");
+        return lease.constRaw()->pipeline.hasWarmCaptureSharpeningCache();
+    }
+    void releaseCaches() {
+        SessionLease lease;
+        requirePass(SessionLease::acquire(handle, lease), "session lease");
+        lease.raw()->pipeline.releaseCaches();
     }
     CanonicalEditState committed() const {
         SessionLease lease;
@@ -884,6 +900,218 @@ void captureSharpeningSessionReportAndMaskPreview(const std::string& rawPath, co
                 "mask preview returns UNSUPPORTED for v3 session");
 }
 
+std::vector<uint8_t> renderWithIntent(Session& session, const std::string& path,
+                                      bool temperature, sony2fuji_intent intent,
+                                      sony2fuji_size_mode sizeMode = SONY2FUJI_SIZE_NATIVE,
+                                      uint32_t targetW = 0, uint32_t targetH = 0) {
+    sony2fuji_request request{};
+    request.version = SONY2FUJI_REQUEST_VERSION;
+    request.struct_size = sizeof(request);
+    request.input_type = SONY2FUJI_INPUT_RAW;
+    request.input_path = path.c_str();
+    request.temperature = temperature ? 5200 : 6500;
+    request.tint = temperature ? 3 : 0;
+    request.brightness = request.contrast = request.saturation = 1;
+    request.wb_mode = temperature ? SONY2FUJI_WB_TEMPERATURE : SONY2FUJI_WB_CAMERA;
+    request.intent = intent;
+    request.size_mode = sizeMode;
+    request.target_width = targetW;
+    request.target_height = targetH;
+    request.output_target = SONY2FUJI_TARGET_BUFFER;
+    request.output_format = SONY2FUJI_OUTPUT_RGB8;
+    sony2fuji_buffer buffer{};
+    requirePass(sony2fuji_process(session.handle, &request, &buffer) == SONY2FUJI_STATUS_OK, "renderWithIntent");
+    const auto* bytes = static_cast<const uint8_t*>(buffer.data);
+    std::vector<uint8_t> pixels(bytes, bytes + buffer.size_bytes);
+    sony2fuji_release_buffer(&buffer);
+    return pixels;
+}
+
+void postDemosaicCacheDecouplesCaptureSharpening(const std::string& rawPath, const std::string& rawPath2) {
+    Session session;
+    Json base = {
+        {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+        {"edits", {
+            {"exposure", {{"mode", "preview"}}},
+            {"white_balance", {{"mode", "camera"}}}
+        }}
+    };
+    requirePass(sony2fuji_apply_params(session.handle, base.dump().c_str()) == SONY2FUJI_STATUS_OK, "base v4");
+    const auto onPixels = render(session, rawPath, false);
+    const uint64_t d0 = session.demosaicCount();
+    requirePass(d0 == 1 && session.hasWarmCaptureSharpeningCache(),
+                "initial full-res v4 RAW render runs 1 demosaic and warms post-demosaic cache");
+
+    // 1. Toggle raw_detail off and back on: 0 new demosaics.
+    Json offState = base;
+    offState["raw_detail"] = "off";
+    requirePass(sony2fuji_apply_params(session.handle, offState.dump().c_str()) == SONY2FUJI_STATUS_OK, "off");
+    const auto offPixels = render(session, rawPath, false);
+    requirePass(session.demosaicCount() == d0, "toggling raw_detail off incurs 0 re-demosaics");
+    requirePass(offPixels != onPixels, "raw_detail off produces unsharpened pixels");
+
+    requirePass(sony2fuji_apply_params(session.handle, base.dump().c_str()) == SONY2FUJI_STATUS_OK, "on");
+    const auto onAgain = render(session, rawPath, false);
+    requirePass(session.demosaicCount() == d0, "toggling raw_detail back on incurs 0 re-demosaics");
+    requirePass(onAgain == onPixels, "toggling back on matches initial render bit-for-bit");
+
+    // 2. Sweep every Capture Sharpening v2 knob: 0 new demosaics across all adjustments.
+    const std::vector<Json> variants = {
+        {{"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15}, {"threshold_mode", "auto"}, {"threshold", 50.0}, {"iterations", 3}, {"anti_ringing", true}, {"corner_boost", 0.0}},
+        {{"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15}, {"threshold_mode", "manual"}, {"threshold", 15.0}, {"iterations", 3}, {"anti_ringing", true}, {"corner_boost", 0.0}},
+        {{"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15}, {"threshold_mode", "manual"}, {"threshold", 15.0}, {"iterations", 6}, {"anti_ringing", true}, {"corner_boost", 0.0}},
+        {{"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15}, {"threshold_mode", "manual"}, {"threshold", 15.0}, {"iterations", 6}, {"anti_ringing", false}, {"corner_boost", 0.0}},
+        {{"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.15}, {"threshold_mode", "manual"}, {"threshold", 15.0}, {"iterations", 6}, {"anti_ringing", false}, {"corner_boost", 0.30}},
+        {{"enabled", true}, {"radius_mode", "auto"}, {"radius", 0.80}, {"threshold_mode", "auto"}, {"threshold", 50.0}, {"iterations", 4}, {"anti_ringing", true}, {"corner_boost", 0.15}},
+    };
+    std::vector<uint8_t> lastCustomPixels;
+    for (const auto& cs : variants) {
+        Json st = base;
+        st["edits"]["capture_sharpening"] = cs;
+        requirePass(sony2fuji_apply_params(session.handle, st.dump().c_str()) == SONY2FUJI_STATUS_OK, "cs variant");
+        lastCustomPixels = render(session, rawPath, false);
+        requirePass(session.demosaicCount() == d0,
+                    "changing capture_sharpening params incurs 0 re-demosaics: " + cs.dump());
+    }
+    // Cached custom render must match a fresh cold session bit-for-bit.
+    {
+        Session cold;
+        Json st = base;
+        st["edits"]["capture_sharpening"] = variants.back();
+        requirePass(sony2fuji_apply_params(cold.handle, st.dump().c_str()) == SONY2FUJI_STATUS_OK, "cold apply");
+        const auto coldPixels = render(cold, rawPath, false);
+        requirePass(coldPixels == lastCustomPixels, "cached custom capture_sharpening matches cold session bit-for-bit");
+    }
+
+    // 3. Mask preview reuses cached post-demosaic data: 0 re-demosaics and byte-exact match with cold session.
+    auto captureMask = [&](Session& s, float threshold) {
+        Json st = base;
+        st["edits"]["capture_sharpening"] = {
+            {"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.0},
+            {"threshold_mode", "manual"}, {"threshold", threshold},
+            {"iterations", 3}, {"anti_ringing", true}, {"corner_boost", 0.0}
+        };
+        requirePass(sony2fuji_apply_params(s.handle, st.dump().c_str()) == SONY2FUJI_STATUS_OK, "mask state");
+        sony2fuji_buffer buf{};
+        const auto t0 = std::chrono::steady_clock::now();
+        requirePass(sony2fuji_session_render_capture_sharpening_mask_preview(
+                        s.handle, rawPath.c_str(), 0.0f, 0.0f, 1.0f, 1.0f, 256, &buf) == SONY2FUJI_STATUS_OK,
+                    "mask preview");
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const auto* bytes = static_cast<const uint8_t*>(buf.data);
+        std::vector<uint8_t> out(bytes, bytes + buf.size_bytes);
+        sony2fuji_release_buffer(&buf);
+        return std::pair{std::move(out), ms};
+    };
+    const auto [warmMaskLow, warmLowMs] = captureMask(session, 10.0f);
+    const auto [warmMaskHigh, warmHighMs] = captureMask(session, 85.0f);
+    requirePass(session.demosaicCount() == d0, "warm mask previews incur 0 re-demosaics");
+    requirePass(warmMaskLow != warmMaskHigh, "warm mask previews respond to threshold changes");
+    {
+        Session coldMask;
+        const auto [coldLow, coldMs] = captureMask(coldMask, 10.0f);
+        requirePass(coldLow == warmMaskLow, "warm mask preview matches cold mask preview byte-for-byte");
+        requirePass(coldMask.demosaicCount() == 1, "first cold mask preview runs 1 demosaic");
+        const auto [coldHigh, cold2Ms] = captureMask(coldMask, 85.0f);
+        requirePass(coldHigh == warmMaskHigh && coldMask.demosaicCount() == 1,
+                    "second mask preview on same session hits cache with 0 re-demosaics");
+        std::cout << "Post-demosaic cache mask preview: cold=" << coldMs << "ms, warm="
+                  << warmLowMs << "ms / " << warmHighMs << "ms / " << cold2Ms << "ms, demosaicDelta=0\n";
+    }
+
+    // 4. Changing white balance (a pre-sharpen demosaic dependency) invalidates cache and re-demosaics.
+    Json tempState = base;
+    tempState["edits"]["white_balance"] = {{"mode", "temperature"}, {"temperature_kelvin", 5200}, {"tint", 3}};
+    requirePass(sony2fuji_apply_params(session.handle, tempState.dump().c_str()) == SONY2FUJI_STATUS_OK, "temp wb");
+    (void)render(session, rawPath, true);
+    const uint64_t dAfterWb = session.demosaicCount();
+    requirePass(dAfterWb > d0, "changing WB invalidates post-demosaic cache and re-demosaics");
+
+    // 5. releaseCaches() drops cached post-demosaic memory cleanly.
+    requirePass(session.hasWarmCaptureSharpeningCache(), "cache is warm after WB render");
+    session.releaseCaches();
+    requirePass(!session.hasWarmCaptureSharpeningCache(), "releaseCaches() releases post-demosaic capture cache");
+
+    // 6. Switching to a second RAW photo replaces cached processor cleanly.
+    requirePass(sony2fuji_apply_params(session.handle, base.dump().c_str()) == SONY2FUJI_STATUS_OK, "photo2 base");
+    const auto photo2Pixels = render(session, rawPath2, false);
+    requirePass(photo2Pixels != onPixels && session.hasWarmCaptureSharpeningCache(),
+                "switching to second RAW photo produces distinct pixels and warms new cache");
+    const uint64_t dPhoto2 = session.demosaicCount();
+    requirePass(sony2fuji_apply_params(session.handle, offState.dump().c_str()) == SONY2FUJI_STATUS_OK, "photo2 off");
+    const auto photo2Off = render(session, rawPath2, false);
+    requirePass(photo2Off != photo2Pixels && session.demosaicCount() == dPhoto2,
+                "toggling raw_detail on second RAW photo incurs 0 re-demosaics");
+
+    // 7. Also verify GPU_AUTO path keeps 0 re-demosaics on the same RAW photo when native GPU is available.
+    if (rawlabtest::nativeGpuAvailable()) {
+        Session gpuSession;
+        sony2fuji_gpu_config gpuAuto{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpuAuto), SONY2FUJI_GPU_AUTO};
+        requirePass(sony2fuji_session_set_gpu_config(gpuSession.handle, &gpuAuto) == SONY2FUJI_STATUS_OK, "GPU auto");
+        requirePass(sony2fuji_apply_params(gpuSession.handle, base.dump().c_str()) == SONY2FUJI_STATUS_OK, "gpu base");
+        const auto gpuOn = render(gpuSession, rawPath, false);
+        const uint64_t gd0 = gpuSession.demosaicCount();
+        requirePass(gd0 == 1 && gpuSession.hasWarmCaptureSharpeningCache(), "GPU_AUTO warms post-demosaic cache");
+        Json customGpu = base;
+        customGpu["edits"]["capture_sharpening"] = variants[4];
+        requirePass(sony2fuji_apply_params(gpuSession.handle, customGpu.dump().c_str()) == SONY2FUJI_STATUS_OK, "gpu custom");
+        const auto gpuCustom = render(gpuSession, rawPath, false);
+        requirePass(gpuSession.demosaicCount() == gd0 && gpuCustom != gpuOn,
+                    "GPU_AUTO custom capture_sharpening incurs 0 re-demosaics and alters pixels");
+    }
+}
+
+void interactivePreviewCaptureSharpeningNotSkipped(const std::string& rawPath) {
+    // Use exposure.mode="sensor" + interactive_preview=1 + intent=PREVIEW so pipeline's interactive
+    // halfSize path is active unless guarded by our Capture Sharpening fix.
+    Json sensorBase = {
+        {"processing", {{"family", "rawlab"}, {"version", 4}, {"quality", "standard"}}},
+        {"edits", {
+            {"exposure", {{"mode", "sensor"}}},
+            {"white_balance", {{"mode", "camera"}}}
+        }}
+    };
+
+    // Case A: cold session with customized Capture Sharpening must NOT downgrade to halfSize.
+    Session coldInteractive;
+    requirePass(sony2fuji_session_set_interactive_preview(coldInteractive.handle, 1) == SONY2FUJI_STATUS_OK, "interactive on");
+    Json customCs = sensorBase;
+    customCs["edits"]["capture_sharpening"] = {
+        {"enabled", true}, {"radius_mode", "manual"}, {"radius", 1.10},
+        {"threshold_mode", "manual"}, {"threshold", 20.0},
+        {"iterations", 5}, {"anti_ringing", true}, {"corner_boost", 0.25}
+    };
+    requirePass(sony2fuji_apply_params(coldInteractive.handle, customCs.dump().c_str()) == SONY2FUJI_STATUS_OK, "custom cs");
+    const auto interactiveCustom = renderWithIntent(coldInteractive, rawPath, false, SONY2FUJI_INTENT_PREVIEW);
+    sony2fuji_capture_sharpening_report_v1 report{};
+    report.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    report.struct_size = sizeof(report);
+    requirePass(sony2fuji_session_get_capture_sharpening_report(coldInteractive.handle, &report) == SONY2FUJI_STATUS_OK &&
+                report.applied == 1u && report.iterations == 5 &&
+                std::abs(report.applied_sigma - 1.10f) < 1e-4f,
+                "interactive preview with customized capture_sharpening does not downgrade to halfSize");
+
+    // Case B: warm cache + interactive preview toggling back to legacy default / off incurs 0 demosaics and applies real pixels.
+    const uint64_t dWarm = coldInteractive.demosaicCount();
+    requirePass(coldInteractive.hasWarmCaptureSharpeningCache(), "interactive custom render warmed post-demosaic cache");
+    requirePass(sony2fuji_apply_params(coldInteractive.handle, sensorBase.dump().c_str()) == SONY2FUJI_STATUS_OK, "legacy default");
+    const auto interactiveLegacyOn = renderWithIntent(coldInteractive, rawPath, false, SONY2FUJI_INTENT_PREVIEW);
+    report = {};
+    report.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
+    report.struct_size = sizeof(report);
+    requirePass(sony2fuji_session_get_capture_sharpening_report(coldInteractive.handle, &report) == SONY2FUJI_STATUS_OK &&
+                report.applied == 1u && coldInteractive.demosaicCount() == dWarm,
+                "warm-cache interactive preview with legacy v4 default keeps full-res sharpening with 0 re-demosaics");
+
+    Json sensorOff = sensorBase;
+    sensorOff["raw_detail"] = "off";
+    requirePass(sony2fuji_apply_params(coldInteractive.handle, sensorOff.dump().c_str()) == SONY2FUJI_STATUS_OK, "off interactive");
+    const auto interactiveOff = renderWithIntent(coldInteractive, rawPath, false, SONY2FUJI_INTENT_PREVIEW);
+    requirePass(coldInteractive.demosaicCount() == dWarm, "warm-cache interactive preview toggle off incurs 0 re-demosaics");
+    requirePass(interactiveLegacyOn != interactiveOff && interactiveCustom != interactiveOff,
+                "interactive preview displays real capture-sharpened pixels distinct from off");
+}
+
 }
 
 int main() {
@@ -906,12 +1134,17 @@ int main() {
         const auto path = dir.path / "texture.dng";
         const auto scene = q::noisyCfaScene(q::detail::naturalTexture(), 9911);
         q::writeCfaDng(path, q::mosaicRggb(scene, q::kAsShotNeutral), scene.width, scene.height);
+        const auto path2 = dir.path / "texture2.dng";
+        const auto scene2 = q::noisyCfaScene(q::detail::naturalTexture(), 4242);
+        q::writeCfaDng(path2, q::mosaicRggb(scene2, q::kAsShotNeutral), scene2.width, scene2.height);
         const auto pngPath = dir.path / "raster.png";
         ImageData rasterImg(16, 16);
         requirePass(ImageEncoder::savePNG(rasterImg, pngPath.u8string()) == ErrorCode::Success, "write raster png");
         sessionToggle(path.u8string());
         hdrSessionAndRoiToggle(path.u8string());
         captureSharpeningSessionReportAndMaskPreview(path.u8string(), pngPath.u8string());
+        postDemosaicCacheDecouplesCaptureSharpening(path.u8string(), path2.u8string());
+        interactivePreviewCaptureSharpeningNotSkipped(path.u8string());
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

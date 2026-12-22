@@ -189,6 +189,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
 | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
 | `lutools/src/backends/cpu_hwy/simd_hwy.h` | `lutools/src/backends/cpu_hwy/simd_hwy.h` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
+| `lutools/src/backends/gpu/common/capture_sharpening_gpu.cpp` | `lutools/src/backends/gpu/common/capture_sharpening_gpu.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/compute_denoise.cpp` | `lutools/src/backends/gpu/common/compute_denoise.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/compute_denoise.h` | `lutools/src/backends/gpu/common/compute_denoise.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
 | `lutools/src/backends/gpu/common/compute_denoise_shader.h` | `lutools/src/backends/gpu/common/compute_denoise_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
@@ -273,6 +274,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/gles/gles_program_cache.h` | `lutools/src/backends/gpu/gles/gles_program_cache.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
 | `lutools/src/backends/gpu/gles/gles_recovery.h` | `lutools/src/backends/gpu/gles/gles_recovery.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_capture_sharpening.mm` | `lutools/src/backends/gpu/metal/metal_capture_sharpening.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/backends/gpu/metal/metal_denoise.h` | `lutools/src/backends/gpu/metal/metal_denoise.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/backends/gpu/metal/metal_denoise.mm` | `lutools/src/backends/gpu/metal/metal_denoise.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
@@ -406,6 +408,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/raw_demosaic_quality.h` | `lutools/src/codecs/raw/raw_demosaic_quality.h` | Layer 3 (`codecs`) | RAW demosaic quality enum |
 | `lutools/src/codecs/raw/raw_focal_length.h` | `lutools/src/codecs/raw/raw_focal_length.h` | Layer 3 (`codecs`) | RAW focal length metadata extractor |
 | `lutools/src/codecs/raw/raw_processor.cpp` | `lutools/src/codecs/raw/raw_processor.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK RAW decoder (post-demosaic hooks split in PR-6A) |
+| `lutools/src/codecs/raw/raw_processor_capture_cache.cpp` | `lutools/src/codecs/raw/raw_processor_capture_cache.cpp` | Layer 3 (`codecs`) | Post-demosaic pre-sharpen capture cache & replay |
 | `lutools/src/codecs/raw/raw_processor_capture_mask.cpp` | `lutools/src/codecs/raw/raw_processor_capture_mask.cpp` | Layer 3 (`codecs`) | Capture sharpening mask preview helper |
 | `lutools/src/codecs/raw/raw_processor_decode.cpp` | `lutools/src/codecs/raw/raw_processor_decode.cpp` | Layer 3 (`codecs`) | M2a split: LibRaw/DNG decode & pixel conversion |
 | `lutools/src/codecs/raw/raw_processor_dual.h` | `lutools/src/codecs/raw/raw_processor_dual.h` | Layer 3 (`codecs`) | Dual-demosaic helper header |

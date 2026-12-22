@@ -1,5 +1,6 @@
 #include "pipeline/hdr/hdr_pipeline.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "codecs/raw/capture_sharpening_psf.h"
 #include "sony2fuji/pixel_limits.h"
 
 #include "domain/hdr/hdr_look.h"
@@ -615,7 +616,8 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     raw.bayerDemosaic = v4FrontEnd ? BayerDemosaicMethod::DualAAHDVNG : BayerDemosaicMethod::Legacy;
     raw.captureSharpening = v4FrontEnd && effCs.enabled && !spec.useAi;
     raw.captureSharpeningConfig = effCs;
-    raw.halfSize = useHalfSizePreview && raw.rawNoiseReduction == 0 && !spec.useAi;
+    raw.halfSize = useHalfSizePreview && raw.rawNoiseReduction == 0 && !spec.useAi &&
+        !(raw.captureSharpening && !effCs.isLegacyV4Default());
 
     const auto filePath = std::filesystem::u8path(file);
     const auto before = stampCameraRawFile(filePath);
@@ -642,17 +644,9 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
             raw.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG &&
             processor.supportsDualDemosaicSource()
             ? developedPixels * 8 : 0;
-        uint64_t captureSharpeningBytes = 0;
-        if (raw.captureSharpening && !raw.halfSize && processor.supportsCameraHDRCaptureSharpening()) {
-            const uint64_t clipMaskBytes = ((uint64_t(width) + 7u) / 8u) * uint64_t(height);
-            constexpr uint64_t kCaptureHalo = 32u;
-            const int fitBand = int((40.0 * 1024.0 * 1024.0) / (20.0 * double(width))) - int(2u * kCaptureHalo);
-            const uint64_t bandRows = uint64_t(std::clamp(fitBand, 64, 256));
-            const uint64_t totalBandRows = std::min(uint64_t(height), bandRows + 2u * kCaptureHalo);
-            const uint64_t bandFloatPlanes = totalBandRows * uint64_t(width) * 20u + kCaptureHalo * uint64_t(width) * 4u;
-            const uint64_t dilatedGuardBytes = (totalBandRows + 6u) * uint64_t(width) * 4u;
-            captureSharpeningBytes = clipMaskBytes + bandFloatPlanes + dilatedGuardBytes;
-        }
+        const uint64_t captureSharpeningBytes =
+            (raw.captureSharpening && !raw.halfSize && processor.supportsCameraHDRCaptureSharpening())
+            ? estimateCaptureSharpeningWorkBytes(width, height, effCs) : 0;
         const uint64_t demosaicPhasePeak = developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy + dualDemosaicCopy;
         const uint64_t sharpenPhasePeak = developedPixels * 12 + captureSharpeningBytes;
         admitMemory(before.size + sensorPixels * 4 + std::max(demosaicPhasePeak, sharpenPhasePeak));

@@ -167,6 +167,40 @@ struct RAWBayerOverride {
     float blend = 1.0f;
 };
 
+struct CaptureSharpeningGpuRequest {
+    uint16_t (*image)[4] = nullptr;
+    int width = 0;
+    int height = 0;
+    float lumaWeights[3]{};
+    const uint8_t* clipBits = nullptr;
+    size_t clipRowBytes = 0;
+    float sigma = 0.8f;
+    int iterations = 3;
+    float maskLow = 2.0f;
+    float maskHigh = 4.0f;
+    float rangeTolerance = 0.0f;
+    int clipGuardRadius = 3;
+    int bandRows = 0;
+    float cornerBoost = 0.0f;
+    float noiseA = 0.0f;
+    float noiseB = 0.0f;
+    float detailNoiseResponse = 0.0f;
+    bool collectStats = false;
+};
+
+struct CaptureSharpeningGpuResult {
+    bool applied = false;
+    ErrorCode errorCode = ErrorCode::ProcessingError;
+    double meanMask = 0.0;
+    int bands = 0;
+    size_t clippedPixels = 0;
+};
+
+using CaptureSharpeningGpuFn = bool (*)(
+    const CaptureSharpeningGpuRequest& request,
+    CaptureSharpeningGpuResult* result,
+    void* context);
+
 /**
  * @brief RAW 处理选项
  */
@@ -204,6 +238,9 @@ struct RAWProcessOptions {
     // 调用方只在 v4 时打开。
     bool captureSharpening = false;
     CaptureSharpeningConfig captureSharpeningConfig{};
+    CaptureSharpeningGpuFn captureSharpeningGpuFn = nullptr;
+    void* captureSharpeningGpuContext = nullptr;
+    bool captureSharpeningForceGpu = false;
 
     RAWProcessOptions()
         : useAutoWhiteBalance(false)
@@ -326,6 +363,8 @@ public:
         std::vector<uint8_t>& outOrientedRgba8,
         int& outWidth,
         int& outHeight);
+    void releaseCaptureSharpeningCache() noexcept;
+    bool hasWarmCaptureSharpeningCache() const noexcept;
     // Estimates scene/preview-matched baseline EV via camera-WB demosaic without building a full ImageData.
     // Uses half-size Bayer demosaic only when options.halfSize is true and rawNoiseReduction == 0;
     // otherwise (including any FBDD level > 0) runs a full-size decode, so switching FBDD under custom WB

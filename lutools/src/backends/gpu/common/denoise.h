@@ -5,6 +5,7 @@
 #include "domain/geometry/photo_geometry.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include "sony2fuji/processing_version.h"
+#include "sony2fuji/raw_processor.h"
 #include <algorithm>
 
 namespace sony2fuji {
@@ -42,6 +43,9 @@ bool gpuDetailFilter(ImageData& image, float noiseReduction, float sharpening, b
 bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
                    const FilmOpticsField* precomputedField = nullptr,
                    const SubRectMap& roiMap = {}, bool unbounded = false);
+bool gpuCaptureSharpening(const CaptureSharpeningGpuRequest& request,
+                          CaptureSharpeningGpuResult* result = nullptr,
+                          void* context = nullptr);
 
 void releaseIdleStandaloneFilterBuffers() noexcept;
 

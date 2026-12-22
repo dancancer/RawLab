@@ -233,6 +233,7 @@ public:
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
     uint64_t demosaicCount() const noexcept;
+    bool hasWarmCaptureSharpeningCache() const noexcept;
     uint64_t previewAnchorEstimateCount() const noexcept;
     void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;

@@ -1,5 +1,6 @@
 #include "pipeline/sdr/pipeline.h"
 
+#include "base/demosaic_counter.h"
 #include "codecs/raster/file_detect.h"
 #include "domain/geometry/photo_geometry.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
@@ -180,7 +181,13 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
             if (loaded != ErrorCode::Success) {
                 return loaded == ErrorCode::InvalidFormat ? RenderStatus::Unsupported : mapMaskPreviewError(loaded);
             }
-            processor = localProcessor.get();
+            if (!aiEnabled() && rawCache_ && !rawCache_->rawProcessor) {
+                rawCache_->rawProcessor = std::move(localProcessor);
+                rawCache_->processorKey = baseSourceKey;
+                processor = rawCache_->rawProcessor.get();
+            } else {
+                processor = localProcessor.get();
+            }
         }
         if (!processor->supportsCaptureSharpeningSource()) return RenderStatus::Unsupported;
 
@@ -216,9 +223,13 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
 
         std::vector<uint8_t> orientedRgba;
         int orientedW = 0, orientedH = 0;
-        const ErrorCode maskErr = processor->renderCaptureSharpeningMaskPreview(
-            rawOpts, orientedSubRect.x0, orientedSubRect.y0, orientedSubRect.x1, orientedSubRect.y1,
-            orientedRgba, orientedW, orientedH);
+        ErrorCode maskErr = ErrorCode::ProcessingError;
+        {
+            DemosaicCounterScope demosaicScope(rawCache_ ? &rawCache_->demosaicCount : nullptr);
+            maskErr = processor->renderCaptureSharpeningMaskPreview(
+                rawOpts, orientedSubRect.x0, orientedSubRect.y0, orientedSubRect.x1, orientedSubRect.y1,
+                orientedRgba, orientedW, orientedH);
+        }
         if (maskErr != ErrorCode::Success) return mapMaskPreviewError(maskErr);
 
         return packMaskPreviewOutput(

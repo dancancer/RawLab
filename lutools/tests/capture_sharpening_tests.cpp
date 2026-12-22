@@ -1,7 +1,9 @@
 #include "codecs/raw/capture_sharpening.h"
 #include "codecs/raw/capture_sharpening_psf.h"
+#include "backends/gpu/common/denoise.h"
 #include "base/cpu_executor.h"
 #include "base/processing_cancellation.h"
+#include "native_gpu_test_support.h"
 #include "raw_frontend_quality_metrics.h"
 #include <algorithm>
 #include <chrono>
@@ -725,6 +727,226 @@ void simdMatchesScalarAndBenchmarks() {
     }
 }
 
+uint8_t linear16ToSrgb8(uint16_t v) {
+    const float lin = static_cast<float>(v) / 65535.0f;
+    const float s = (lin <= 0.0031308f) ? (12.92f * lin) : (1.055f * std::pow(lin, 1.0f / 2.4f) - 0.055f);
+    return static_cast<uint8_t>(std::clamp(std::lround(s * 255.0f), 0L, 255L));
+}
+
+bool mockFailingGpuFn(const CaptureSharpeningGpuRequest&, CaptureSharpeningGpuResult* res, void*) {
+    if (res) {
+        *res = {};
+        res->errorCode = ErrorCode::Unsupported;
+    }
+    return false;
+}
+
+void gpuFallbackAndForceSemantics() {
+    const Image src = texture(256, 256, 131);
+    Image cpuRef = src;
+    const auto preNoise = estimateCaptureSharpeningNoise(src.pixels(), src.width, src.height, kIdentity);
+    CaptureSharpeningParams params;
+    require(applyCaptureSharpening(cpuRef.pixels(), cpuRef.width, cpuRef.height, 3, kIdentity, nullptr, params,
+                                   nullptr, &preNoise) == ErrorCode::Success, "cpu ref");
+
+    Image autoFallback = src;
+    require(applyCaptureSharpening(autoFallback.pixels(), autoFallback.width, autoFallback.height, 3, kIdentity, nullptr,
+                                   params, nullptr, &preNoise, &mockFailingGpuFn, nullptr, false) == ErrorCode::Success,
+            "GPU_AUTO must fall back cleanly to CPU when GPU hook fails");
+    require(autoFallback.data == cpuRef.data, "GPU_AUTO CPU fallback must match CPU reference bit-for-bit");
+
+    Image forcedFail = src;
+    require(applyCaptureSharpening(forcedFail.pixels(), forcedFail.width, forcedFail.height, 3, kIdentity, nullptr,
+                                   params, nullptr, &preNoise, &mockFailingGpuFn, nullptr, true) == ErrorCode::Unsupported,
+            "GPU_FORCE must return GPU error code cleanly when GPU hook fails");
+    require(forcedFail.data == src.data, "GPU_FORCE failure must leave input pixels untouched");
+}
+
+void gpuParityAndBenchmark() {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+    if (!rawlabtest::nativeGpuAvailable()) {
+        std::cout << "SKIP GPU capture sharpening parity/benchmark: native GPU unavailable\n";
+        return;
+    }
+
+    // 1. Parity across cornerBoost {0.0, 0.30}, antiRinging {true, false}, and active CaptureClipMask.
+    Image src = texture(320, 256, 149);
+    CaptureClipMask clip;
+    clip.reset(src.width, src.height);
+    for (int y = 0; y < src.height; ++y) {
+        for (int x = 0; x < src.width; ++x) {
+            const double dx = double(x) - 160.0, dy = double(y) - 128.0;
+            if (dx * dx + dy * dy < 36.0 * 36.0) {
+                src.setLinear(x, y, 1.0, 1.0, 1.0);
+                clip.set(x, y);
+            }
+        }
+    }
+    const auto preNoise = estimateCaptureSharpeningNoise(src.pixels(), src.width, src.height, kIdentity);
+
+    for (float boost : {0.0f, 0.30f}) {
+        for (bool antiRinging : {true, false}) {
+            CaptureSharpeningParams params;
+            params.sigma = 0.85f;
+            params.iterations = 4;
+            params.cornerBoost = boost;
+            params.rangeTolerance = antiRinging ? 0.0f : 0.15f;
+
+            Image cpuImg = src, gpuImg = src;
+            CaptureSharpeningStats cpuStats{}, gpuStats{};
+            require(applyCaptureSharpening(cpuImg.pixels(), cpuImg.width, cpuImg.height, 3, kIdentity, &clip,
+                                           params, &cpuStats, &preNoise) == ErrorCode::Success, "cpu parity run");
+            require(applyCaptureSharpening(gpuImg.pixels(), gpuImg.width, gpuImg.height, 3, kIdentity, &clip,
+                                           params, &gpuStats, &preNoise, &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success,
+                    "gpu parity run");
+            require(gpuStats.applied && gpuStats.clippedPixels == cpuStats.clippedPixels,
+                    "gpu stats applied and clippedPixels match cpu");
+            require(std::abs(gpuStats.meanMask - cpuStats.meanMask) < 1e-4,
+                    "gpu meanMask matches cpu within 1e-4");
+
+            int maxDiff16 = 0;
+            int maxDiffSrgb8 = 0;
+            size_t guarded = 0;
+            for (int y = 0; y < src.height; ++y) {
+                for (int x = 0; x < src.width; ++x) {
+                    bool nearClip = false;
+                    for (int dy = -3; dy <= 3 && !nearClip; ++dy) {
+                        for (int dx = -3; dx <= 3 && !nearClip; ++dx) {
+                            const int xx = x + dx, yy = y + dy;
+                            nearClip = dx * dx + dy * dy <= 9 && xx >= 0 && yy >= 0 &&
+                                       xx < src.width && yy < src.height && clip.test(xx, yy);
+                        }
+                    }
+                    for (int c = 0; c < 3; ++c) {
+                        const uint16_t sVal = src.at(x, y, c);
+                        const uint16_t cVal = cpuImg.at(x, y, c);
+                        const uint16_t gVal = gpuImg.at(x, y, c);
+                        if (nearClip) {
+                            require(gVal == sVal, "GPU modified pixel inside 3 px clip-guard neighborhood");
+                        }
+                        maxDiff16 = std::max(maxDiff16, std::abs(int(cVal) - int(gVal)));
+                        maxDiffSrgb8 = std::max(maxDiffSrgb8, std::abs(int(linear16ToSrgb8(cVal)) - int(linear16ToSrgb8(gVal))));
+                    }
+                    if (nearClip) ++guarded;
+                }
+            }
+            std::cout << "GPU vs CPU parity (320x256, cornerBoost=" << boost
+                      << ", antiRinging=" << (antiRinging ? "true" : "false")
+                      << "): maxDiff16=" << maxDiff16 << " u16, maxDiffSrgb8=" << maxDiffSrgb8
+                      << " DN, meanMaskDiff=" << std::abs(gpuStats.meanMask - cpuStats.meanMask)
+                      << ", guardedPx=" << guarded << "\n";
+            require(guarded > 4000, "clip-guard region populated");
+            require(maxDiffSrgb8 <= 2 && maxDiff16 <= 4,
+                    "GPU vs CPU diff exceeded tolerance (maxDiffSrgb8=" + std::to_string(maxDiffSrgb8) +
+                    ", maxDiff16=" + std::to_string(maxDiff16) + ")");
+        }
+    }
+
+    // 2. Multi-band consistency on GPU (single band vs 33 vs 64 rows).
+    {
+        CaptureSharpeningParams params;
+        params.sigma = 0.85f;
+        params.iterations = 4;
+        params.cornerBoost = 0.30f;
+        params.bandRows = 4096;
+        Image fullGpu = src;
+        CaptureSharpeningStats fullStats{};
+        require(applyCaptureSharpening(fullGpu.pixels(), fullGpu.width, fullGpu.height, 3, kIdentity, &clip,
+                                       params, &fullStats, &preNoise, &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success,
+                "gpu full band");
+        require(fullStats.bands == 1, "gpu full band count == 1");
+        for (int rows : {33, 64}) {
+            Image bandedGpu = src;
+            params.bandRows = rows;
+            CaptureSharpeningStats s{};
+            require(applyCaptureSharpening(bandedGpu.pixels(), bandedGpu.width, bandedGpu.height, 3, kIdentity, &clip,
+                                           params, &s, &preNoise, &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success,
+                    "gpu banded run");
+            require(s.bands == (src.height + rows - 1) / rows, "gpu band count matches requested bandRows");
+            int maxBandDiff = 0;
+            for (size_t i = 0; i < fullGpu.data.size(); ++i) {
+                maxBandDiff = std::max(maxBandDiff, std::abs(int(fullGpu.data[i]) - int(bandedGpu.data[i])));
+            }
+            std::cout << "GPU multi-band consistency (bandRows=" << rows << ", bands=" << s.bands
+                      << "): maxDiff16=" << maxBandDiff << " u16\n";
+            require(maxBandDiff == 0, "GPU multi-band output drifted from single-band GPU output");
+        }
+    }
+
+    // 3. Invalid GPU request rejection leaves input untouched.
+    {
+        CaptureSharpeningGpuRequest bad{};
+        bad.image = src.pixels();
+        bad.width = src.width;
+        bad.height = src.height;
+        bad.sigma = 0.0f;
+        bad.iterations = 3;
+        CaptureSharpeningGpuResult badRes{};
+        require(!gpuCaptureSharpening(bad, &badRes), "invalid sigma rejected by gpuCaptureSharpening");
+    }
+
+    // 4. Live wall-clock benchmark: Metal/native GPU vs CPU Highway SIMD on 2048x1536 and 4096x3072.
+    for (const auto [bw, bh] : std::vector<std::pair<int, int>>{{2048, 1536}, {4096, 3072}}) {
+        const Image benchSrc = texture(bw, bh, 191 + uint64_t(bw));
+        CaptureClipMask benchClip;
+        benchClip.reset(bw, bh);
+        for (int y = bh / 2 - 40; y < bh / 2 + 40; ++y) {
+            for (int x = bw / 2 - 40; x < bw / 2 + 40; ++x) benchClip.set(x, y);
+        }
+        const auto benchNoise = estimateCaptureSharpeningNoise(benchSrc.pixels(), bw, bh, kIdentity);
+
+        for (float boost : {0.0f, 0.30f}) {
+            CaptureSharpeningParams p;
+            p.sigma = 0.85f;
+            p.iterations = 3;
+            p.cornerBoost = boost;
+            p.useSimd = true;
+
+            // Warm-up 1 run each.
+            Image warmCpu = benchSrc, warmGpu = benchSrc;
+            require(applyCaptureSharpening(warmCpu.pixels(), bw, bh, 3, kIdentity, &benchClip, p, nullptr, &benchNoise) == ErrorCode::Success, "warm cpu");
+            require(applyCaptureSharpening(warmGpu.pixels(), bw, bh, 3, kIdentity, &benchClip, p, nullptr, &benchNoise,
+                                           &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success, "warm gpu");
+
+            constexpr int kRuns = 5;
+            std::vector<double> cpuMs, gpuMs;
+            Image lastCpu = benchSrc, lastGpu = benchSrc;
+            for (int r = 0; r < kRuns; ++r) {
+                lastCpu = benchSrc;
+                const auto t0 = std::chrono::steady_clock::now();
+                require(applyCaptureSharpening(lastCpu.pixels(), bw, bh, 3, kIdentity, &benchClip, p, nullptr, &benchNoise) == ErrorCode::Success, "bench cpu");
+                cpuMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+
+                lastGpu = benchSrc;
+                const auto t1 = std::chrono::steady_clock::now();
+                require(applyCaptureSharpening(lastGpu.pixels(), bw, bh, 3, kIdentity, &benchClip, p, nullptr, &benchNoise,
+                                               &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success, "bench gpu");
+                gpuMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count());
+            }
+
+            int maxDiff16 = 0, maxDiffSrgb8 = 0;
+            for (size_t i = 0; i < lastCpu.data.size(); i += 4) {
+                for (int c = 0; c < 3; ++c) {
+                    const uint16_t a = lastCpu.data[i + c], b = lastGpu.data[i + c];
+                    maxDiff16 = std::max(maxDiff16, std::abs(int(a) - int(b)));
+                    maxDiffSrgb8 = std::max(maxDiffSrgb8, std::abs(int(linear16ToSrgb8(a)) - int(linear16ToSrgb8(b))));
+                }
+            }
+            std::sort(cpuMs.begin(), cpuMs.end());
+            std::sort(gpuMs.begin(), gpuMs.end());
+            const double medCpu = cpuMs[kRuns / 2], medGpu = gpuMs[kRuns / 2];
+            std::cout << "GPU vs CPU benchmark (" << bw << "x" << bh << ", cornerBoost=" << boost
+                      << ", " << kRuns << " interleaved runs): CPU_SIMD p50=" << medCpu << "ms ["
+                      << cpuMs.front() << ".." << cpuMs.back() << "], GPU p50=" << medGpu << "ms ["
+                      << gpuMs.front() << ".." << gpuMs.back() << "], speedup="
+                      << (medCpu / std::max(medGpu, 1e-6)) << "x, maxDiff16=" << maxDiff16
+                      << " u16, maxDiffSrgb8=" << maxDiffSrgb8 << " DN\n";
+            require(maxDiffSrgb8 <= 2 && maxDiff16 <= 4, "benchmark parity exceeded tolerance");
+        }
+    }
+#endif
+}
+
 }
 
 int main() {
@@ -745,6 +967,8 @@ int main() {
         antiRingingToggleAffectsEdgeClamping();
         maskPreviewHighlightsEdgesFlatsAndClipGuard();
         simdMatchesScalarAndBenchmarks();
+        gpuFallbackAndForceSemantics();
+        gpuParityAndBenchmark();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << "\n";
         return 1;
