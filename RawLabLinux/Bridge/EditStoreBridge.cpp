@@ -137,6 +137,7 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("toneControls"), QStringLiteral("opticalDiffusion"), QStringLiteral("filmEmulsion"),
         QStringLiteral("masterRecipeID"), QStringLiteral("masterRecipeSettingsVersion"),
         QStringLiteral("supportsRawNoiseReduction"), QStringLiteral("settingsVersion"),
+        QStringLiteral("lutID"), QStringLiteral("lutStrength"),
         QStringLiteral("sharpening"), QStringLiteral("sharpenV2"), QStringLiteral("rawNoiseReduction"),
         QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
         QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"),
@@ -332,6 +333,8 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("supportsRawNoiseReduction"), !isRaster);
     settings.insert(QStringLiteral("masterRecipeSettingsVersion"), state.masterRecipeSettingsVersion);
     settings.remove(QStringLiteral("settingsVersion"));
+    settings.remove(QStringLiteral("lutID"));
+    settings.remove(QStringLiteral("lutStrength"));
 
     if (std::abs(state.params.blackPoint) > 1e-6f ||
         std::abs(state.params.whitePoint) > 1e-6f ||

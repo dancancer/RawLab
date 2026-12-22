@@ -31,7 +31,7 @@ bool DevelopController::supportsCaptureSharpening() const noexcept {
 }
 
 bool DevelopController::captureSharpeningModified() const noexcept {
-    if (isRasterPhoto_ || isX3fPhoto_ || state_.params.processingVersion != 4u) {
+    if (!supportsCaptureSharpening() || state_.params.processingVersion != 4u) {
         return false;
     }
     return state_.params.captureSharpening != openBaselineCaptureSharpening_;
@@ -81,6 +81,9 @@ QString DevelopController::captureSharpeningAutoCaption() const {
 }
 
 void DevelopController::setCaptureSharpeningEnabled(bool enabled) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     if (state_.params.captureSharpening.enabled == enabled && state_.params.rawDetail == enabled) {
         return;
     }
@@ -93,6 +96,9 @@ void DevelopController::setCaptureSharpeningEnabled(bool enabled) {
 }
 
 void DevelopController::setCaptureSharpeningRadiusMode(const QString& mode) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     CaptureSharpeningRadiusMode next = CaptureSharpeningRadiusMode::V4Legacy;
     if (mode == QStringLiteral("auto")) {
         next = CaptureSharpeningRadiusMode::Auto;
@@ -116,6 +122,9 @@ void DevelopController::setCaptureSharpeningRadiusMode(const QString& mode) {
 }
 
 void DevelopController::setCaptureSharpeningRadius(double radius, bool interactive) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     const double clamped = std::clamp(
         std::isfinite(radius) ? radius : CaptureSharpeningSettings::kDefaultRadius,
         CaptureSharpeningSettings::kRadiusMin,
@@ -132,6 +141,9 @@ void DevelopController::setCaptureSharpeningRadius(double radius, bool interacti
 }
 
 void DevelopController::setCaptureSharpeningThresholdMode(const QString& mode) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     const CaptureSharpeningThresholdMode next = (mode == QStringLiteral("manual"))
         ? CaptureSharpeningThresholdMode::Manual
         : CaptureSharpeningThresholdMode::Auto;
@@ -143,6 +155,9 @@ void DevelopController::setCaptureSharpeningThresholdMode(const QString& mode) {
 }
 
 void DevelopController::setCaptureSharpeningThreshold(double threshold, bool interactive) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     const double clamped = std::clamp(
         std::isfinite(threshold) ? threshold : CaptureSharpeningSettings::kDefaultThreshold,
         CaptureSharpeningSettings::kThresholdMin,
@@ -159,6 +174,9 @@ void DevelopController::setCaptureSharpeningThreshold(double threshold, bool int
 }
 
 void DevelopController::setCaptureSharpeningIterations(int iterations, bool interactive) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     const int clamped = std::clamp(
         iterations,
         CaptureSharpeningSettings::kIterationsMin,
@@ -173,6 +191,9 @@ void DevelopController::setCaptureSharpeningIterations(int iterations, bool inte
 }
 
 void DevelopController::setCaptureSharpeningAntiRinging(bool enabled) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     if (enabled == state_.params.captureSharpening.antiRinging) {
         return;
     }
@@ -181,6 +202,9 @@ void DevelopController::setCaptureSharpeningAntiRinging(bool enabled) {
 }
 
 void DevelopController::setCaptureSharpeningCornerBoost(double boost, bool interactive) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+        return;
+    }
     const double clamped = std::clamp(
         std::isfinite(boost) ? boost : CaptureSharpeningSettings::kDefaultCornerBoost,
         CaptureSharpeningSettings::kCornerBoostMin,
@@ -210,7 +234,7 @@ void DevelopController::resetCaptureSharpening() {
 }
 
 void DevelopController::upgradeToV4ForCaptureSharpening() {
-    if (isRasterPhoto_ || isX3fPhoto_ || state_.params.processingVersion == 4u) {
+    if (!supportsCaptureSharpening() || state_.params.processingVersion == 4u) {
         return;
     }
     state_.params.processingVersion = 4u;
@@ -272,6 +296,9 @@ void DevelopController::setSharpenMaskPreview(bool active) {
 void DevelopController::clearDetailRoiOverlay() {
     detailRoiTimer_.stop();
     ++overlayEpoch_;
+    if (worker_) {
+        worker_->cancelOverlays(overlayEpoch_);
+    }
     if (viewport_) {
         viewport_->clearDetailRoi();
     }
@@ -297,15 +324,18 @@ void DevelopController::requestDetailRoiNow() {
     const uint32_t baseLongEdge = static_cast<uint32_t>(std::max(imageWidth_, imageHeight_));
     const uint32_t nativeLongEdge = std::max(nativeWidth_, nativeHeight_);
     if (baseLongEdge == 0u || nativeLongEdge <= baseLongEdge) {
+        clearDetailRoiOverlay();
         return;
     }
     const double displayedLongEdge = static_cast<double>(nativeLongEdge) * zoomScale_;
     if (displayedLongEdge <= static_cast<double>(baseLongEdge) * 1.02) {
+        clearDetailRoiOverlay();
         return;
     }
 
     const QRectF normRect = viewport_->visibleNormalizedRect(0.20);
     if (normRect.isEmpty() || normRect.width() < 1e-4 || normRect.height() < 1e-4) {
+        clearDetailRoiOverlay();
         return;
     }
 
@@ -350,6 +380,9 @@ void DevelopController::clearMaskPreviews(bool restoreViewport) {
     sharpenMaskPreviewActive_ = false;
     maskPreviewFrame_.reset();
     ++overlayEpoch_;
+    if (worker_) {
+        worker_->cancelOverlays(overlayEpoch_);
+    }
     if (hadMask) {
         emit maskPreviewChanged();
     }

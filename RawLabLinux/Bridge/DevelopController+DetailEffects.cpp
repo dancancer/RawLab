@@ -14,13 +14,38 @@ bool isFiniteClampedEqual(float cur, double nextVal, float lo, float hi, float& 
 
 }  // namespace
 
-bool DevelopController::detailGroupModified() const noexcept {
-    return captureSharpeningModified() ||
-           state_.params.sharpening > 1e-4f ||
-           !state_.params.sharpenV2.isDefault() ||
-           state_.params.rawNoiseReduction != 0 ||
+bool DevelopController::sharpeningModified() const noexcept {
+    return state_.params.sharpening > 1e-4f || !state_.params.sharpenV2.isDefault();
+}
+
+bool DevelopController::denoiseModified() const noexcept {
+    return state_.params.rawNoiseReduction != 0 ||
            state_.params.chromaDenoise != 0 ||
            !state_.params.waveletDenoise.isDefault();
+}
+
+bool DevelopController::atmosphereModified() const noexcept {
+    return !state_.params.effects.isAtmosphereDefault();
+}
+
+bool DevelopController::vignetteModified() const noexcept {
+    return !state_.params.effects.isVignetteDefault();
+}
+
+bool DevelopController::grainModified() const noexcept {
+    return !state_.params.effects.isGrainDefault();
+}
+
+bool DevelopController::halationModified() const noexcept {
+    return !state_.params.effects.isHalationDefault();
+}
+
+bool DevelopController::bloomModified() const noexcept {
+    return !state_.params.effects.isBloomDefault();
+}
+
+bool DevelopController::detailGroupModified() const noexcept {
+    return captureSharpeningModified() || sharpeningModified() || denoiseModified();
 }
 
 bool DevelopController::effectsGroupModified() const noexcept {
@@ -29,8 +54,8 @@ bool DevelopController::effectsGroupModified() const noexcept {
 
 void DevelopController::applyDetailEffectsMutation(
     bool interactive,
-    bool refreshCaptureMask,
-    bool refreshSharpenMask
+    bool /*refreshCaptureMask*/,
+    bool /*refreshSharpenMask*/
 ) {
     emit adjustmentsChanged();
     if (!hasPhoto_) {
@@ -38,12 +63,6 @@ void DevelopController::applyDetailEffectsMutation(
     }
     scheduleRender(interactive);
     scheduleSave(interactive);
-    if ((refreshCaptureMask && captureSharpeningMaskPreviewActive_) ||
-        (refreshSharpenMask && sharpenMaskPreviewActive_)) {
-        if (!interactive) {
-            scheduleActiveMaskPreview();
-        }
-    }
 }
 
 void DevelopController::setSharpening(double amount, bool interactive) {

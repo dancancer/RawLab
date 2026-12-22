@@ -672,6 +672,9 @@ void DevelopController::setProcessingVersion(int version) {
         state_.params.captureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
         state_.params.rawDetail = true;
         clearMaskPreviews(true);
+    } else if (supportsCaptureSharpening()) {
+        state_.params.captureSharpening = openBaselineCaptureSharpening_;
+        state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
     emit adjustmentsChanged();
     if (hasPhoto_) {

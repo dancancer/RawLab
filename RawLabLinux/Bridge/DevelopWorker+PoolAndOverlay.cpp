@@ -221,7 +221,8 @@ bool DevelopWorker::ensurePhotoLoaded(
         return true;
     }
 
-    if (loadedKind_ == SONY2FUJI_FILE_KIND_RAW && session_ != nullptr && loadedStamp_.valid) {
+    if (loadedKind_ == SONY2FUJI_FILE_KIND_RAW && session_ != nullptr && loadedStamp_.valid &&
+        loadedPath_ != effectivePath) {
         parkActiveIntoWarmPool();
     }
     resetPhotoState(false);
@@ -311,8 +312,8 @@ void DevelopWorker::processDetailRoiJob(const DevelopJob& job) {
     sony2fuji_viewport_roi roi{};
     roi.struct_size = sizeof(roi);
     roi.enabled = 1u;
-    roi.norm_x0 = std::clamp(job.roiNormX0, 0.0, 1.0);
-    roi.norm_y0 = std::clamp(job.roiNormY0, 0.0, 1.0);
+    roi.norm_x0 = std::clamp(job.roiNormX0, 0.0, 0.9999);
+    roi.norm_y0 = std::clamp(job.roiNormY0, 0.0, 0.9999);
     roi.norm_x1 = std::clamp(job.roiNormX1, roi.norm_x0 + 1e-4, 1.0);
     roi.norm_y1 = std::clamp(job.roiNormY1, roi.norm_y0 + 1e-4, 1.0);
     roi.max_output_long_edge = std::clamp(job.roiMaxLongEdge, 128u, 4096u);
@@ -437,6 +438,7 @@ void DevelopWorker::processCaptureSharpeningMaskJob(const DevelopJob& job) {
     frame->image = std::move(img);
     frame->photoEpoch = job.photoEpoch;
     frame->paramEpoch = job.paramEpoch;
+    frame->overlayEpoch = job.overlayEpoch;
     frame->isMaskPreview = true;
     frame->isRaster = false;
     frame->isX3f = false;
@@ -528,6 +530,7 @@ void DevelopWorker::processSharpenMaskJob(const DevelopJob& job) {
     frame->image = std::move(img);
     frame->photoEpoch = job.photoEpoch;
     frame->paramEpoch = job.paramEpoch;
+    frame->overlayEpoch = job.overlayEpoch;
     frame->isMaskPreview = true;
     frame->isRaster = (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER);
     frame->isX3f = loadedIsX3f_;
@@ -645,6 +648,14 @@ void DevelopWorker::processPrefetchJob(const PrefetchJob& job) {
         slot.nativeHeight = fp.oriented_source_height;
     }
 
+    for (auto it = warmStandby_.begin(); it != warmStandby_.end(); ) {
+        if (it->stamp.canonicalPath == stamp.canonicalPath) {
+            destroyWarmSlot(*it);
+            it = warmStandby_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     warmStandby_.push_front(std::move(slot));
     while (warmStandby_.size() > kMaxWarmStandbySessions) {
         destroyWarmSlot(warmStandby_.back());

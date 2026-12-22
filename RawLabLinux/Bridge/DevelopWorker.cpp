@@ -240,6 +240,14 @@ void DevelopWorker::enqueueMaskPreview(DevelopJob job) {
     queueCv_.notify_one();
 }
 
+void DevelopWorker::cancelOverlays(uint64_t newOverlayEpoch) {
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    if (newOverlayEpoch > latestOverlayEpoch_.load(std::memory_order_relaxed)) {
+        latestOverlayEpoch_.store(newOverlayEpoch, std::memory_order_release);
+    }
+    pendingOverlayJob_.reset();
+}
+
 void DevelopWorker::enqueuePrefetch(PrefetchJob job) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
@@ -401,8 +409,8 @@ void DevelopWorker::populateSessionMetadataOnFrame(RenderedFrame& frame, bool is
                 loadedHasRawCapabilities_ = true;
             }
         }
-        // PR #1057: suppress half-res Stage-1 Capture Sharpening report; publish on settled exact pass.
-        if (!isStage1Pass && !loadedIsX3f_) {
+        // PR #1057: suppress half-res Capture Sharpening report on Stage-1 and interactive drags.
+        if (!isStage1Pass && !frame.interactive && !loadedIsX3f_) {
             sony2fuji_capture_sharpening_report_v1 csRep{};
             csRep.version = SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION;
             csRep.struct_size = sizeof(csRep);
@@ -532,6 +540,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         frame->paramEpoch = job.paramEpoch;
         frame->interactive = isStage1Pass || job.interactive;
         frame->isProgressiveStage1 = isStage1Pass;
+        frame->isNeutralCompare = job.isNeutralCompare;
         populateSessionMetadataOnFrame(*frame, isStage1Pass);
 
         if (isStage1Pass) {

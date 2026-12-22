@@ -113,7 +113,7 @@ Popup {
 
                 DarkSwitch {
                     objectName: "rawDetailSwitch"
-                    checked: root.controller.captureSharpeningEnabled
+                    checkedState: root.controller.captureSharpeningEnabled
                     onToggled: root.controller.setCaptureSharpeningEnabled(checked)
                 }
             }

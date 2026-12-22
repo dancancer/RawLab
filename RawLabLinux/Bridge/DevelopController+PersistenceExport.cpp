@@ -483,7 +483,14 @@ void DevelopController::setPreviewLongEdge(int edge) {
 }
 
 void DevelopController::attachViewport(RawViewportItem* viewport) {
+    if (viewport_ && viewport_ != viewport) {
+        disconnect(viewport_, &RawViewportItem::effectiveFitScaleChanged, this, &DevelopController::viewChanged);
+    }
     viewport_ = viewport;
+    if (viewport_) {
+        connect(viewport_, &RawViewportItem::effectiveFitScaleChanged,
+                this, &DevelopController::viewChanged, Qt::UniqueConnection);
+    }
     syncViewportTransform();
     if (viewport_ && hasPhoto_) {
         const auto& active = (comparingBefore_ && neutralFrame_) ? neutralFrame_ : latestEditedFrame_;
@@ -533,7 +540,6 @@ void DevelopController::scheduleNeutralCompareRender() {
     }
     settleTimer_.stop();
     clearDetailRoiOverlay();
-    ++paramEpoch_;
     neutralRequestEpoch_ = paramEpoch_;
     setBusy(true);
 
@@ -541,6 +547,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     job.type = DevelopJob::Type::Render;
     job.photoEpoch = photoEpoch_;
     job.paramEpoch = paramEpoch_;
+    job.isNeutralCompare = true;
     job.photoPath = currentPath_.toStdString();
     job.params = SdrDevelopParams{};
     job.params.processingVersion = state_.params.processingVersion;
@@ -563,7 +570,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     }
     if (frame->isMaskPreview) {
         if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
-            frame->paramEpoch == paramEpoch_) {
+            frame->paramEpoch == paramEpoch_ &&
+            frame->overlayEpoch == overlayEpoch_) {
             maskPreviewFrame_ = frame;
             if (!comparingBefore_ && viewport_) {
                 viewport_->clearDetailRoi();
@@ -573,7 +581,24 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         }
         return;
     }
+    if (frame->isNeutralCompare) {
+        neutralFrame_ = frame;
+        neutralRequestEpoch_ = 0u;
+        setBusy(false);
+        if (comparingBefore_) {
+            if (viewport_) {
+                viewport_->submitFrame(neutralFrame_, true);
+            }
+            syncHistogramFromFrame(neutralFrame_);
+        }
+        emit frameInfoChanged();
+        emit frameReady(frame->photoEpoch, frame->paramEpoch, false);
+        return;
+    }
     if (frame->isProgressiveStage1) {
+        if (frame->paramEpoch < frameEpoch_) {
+            return;
+        }
         if (!comparingBefore_ && viewport_) {
             viewport_->submitFrame(frame, false);
         }

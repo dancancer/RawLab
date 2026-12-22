@@ -240,6 +240,38 @@ private slots:
         QCOMPARE(loaded.params.chromaDenoise, 1);
         QCOMPARE(loaded.params.rawNoiseReduction, 1);
 
+        // Verify Master Recipe + resetAtmosphere/resetGrain does not re-inject recipe effects into canonical JSON.
+        rawlab::DarkroomState recipeResetState{};
+        recipeResetState.lookKind = QStringLiteral("recipe");
+        recipeResetState.lookId = QStringLiteral("hamada_daylight_v2");
+        recipeResetState.masterRecipeSettingsVersion = 5;
+        const std::string resetRecipeJson = rawlab::buildCanonicalEditStateJson(
+            recipeResetState, catalog, false, dngPath, nullptr
+        );
+        const QJsonObject resetRecipeObj = QJsonDocument::fromJson(
+            QByteArray(resetRecipeJson.data(), static_cast<qsizetype>(resetRecipeJson.size()))
+        ).object();
+        QVERIFY(!resetRecipeObj.value(QStringLiteral("edits")).toObject().contains(QStringLiteral("effects")));
+
+        // Verify Canonical V2 record containing lutID + sharpening round-trips without LegacyIOSV1 100x corruption.
+        {
+            QTemporaryDir v2Dir;
+            QVERIFY(v2Dir.isValid());
+            rawlab::EditStoreBridge v2Store;
+            v2Store.setDataDir(v2Dir.path());
+            rawlab::DarkroomState v2Rec{};
+            v2Rec.params.sharpening = 0.65f;
+            v2Rec.preservedSettings.insert(QStringLiteral("lutID"), QStringLiteral("RawLab_look_2383_sRGB_v1"));
+            v2Rec.preservedSettings.insert(QStringLiteral("lutStrength"), 1.0);
+            QString v2Err;
+            QVERIFY2(v2Store.savePhotoEdit(dngPath, v2Rec, false, &v2Err), qPrintable(v2Err));
+            rawlab::DarkroomState v2Reloaded{};
+            QVERIFY(v2Store.loadPhotoEdit(dngPath, catalog, v2Reloaded));
+            QVERIFY(std::abs(v2Reloaded.params.sharpening - 0.65f) < 1e-3f);
+            QVERIFY(!v2Reloaded.preservedSettings.contains(QStringLiteral("lutID")));
+            QVERIFY(!v2Reloaded.preservedSettings.contains(QStringLiteral("lutStrength")));
+        }
+
         // 4. capture_sharpening_defaults.json new-RAW default without polluting edits.db.
         QTemporaryDir cleanDataDir;
         QVERIFY(cleanDataDir.isValid());
@@ -303,21 +335,42 @@ private slots:
         ctrl.setCaptureSharpeningMaskPreview(true);
         QVERIFY(ctrl.captureSharpeningMaskPreviewActive());
         QTRY_VERIFY_WITH_TIMEOUT(viewport.submittedFrame() != nullptr && viewport.submittedFrame()->isMaskPreview, 10000);
-        QVERIFY(!viewport.submittedFrame()->image.isNull());
-        QVERIFY(imageMeanAbsDiff(viewport.submittedFrame()->image, editedImg) > 2.0);
+        const QImage csMaskImg = viewport.submittedFrame()->image;
+        QVERIFY(!csMaskImg.isNull());
+        QVERIFY(imageMeanAbsDiff(csMaskImg, editedImg) > 2.0);
 
-        // Switch to Sharpen v2 mask preview.
+        // Switch to Sharpen v2 mask preview (must wait for new paramEpoch, not stale CS mask!).
         ctrl.setSharpenV2Masking(45.0, false);
+        const uint64_t sharpenMaskEpoch = ctrl.currentParamEpoch();
         ctrl.setSharpenMaskPreview(true);
         QVERIFY(ctrl.sharpenMaskPreviewActive());
         QVERIFY(!ctrl.captureSharpeningMaskPreviewActive());
-        QTRY_VERIFY_WITH_TIMEOUT(viewport.submittedFrame() != nullptr && viewport.submittedFrame()->isMaskPreview, 10000);
-        QVERIFY(!viewport.submittedFrame()->image.isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            viewport.submittedFrame() != nullptr &&
+            viewport.submittedFrame()->isMaskPreview &&
+            viewport.submittedFrame()->paramEpoch == sharpenMaskEpoch,
+            10000
+        );
+        const QImage sharpenMaskImg = viewport.submittedFrame()->image;
+        QVERIFY(!sharpenMaskImg.isNull());
+        QVERIFY(imageMeanAbsDiff(sharpenMaskImg, editedImg) > 2.0);
+        QVERIFY(imageMeanAbsDiff(sharpenMaskImg, csMaskImg) > 1.0);
 
         // Turn off mask preview -> restores edited image.
         ctrl.setSharpenMaskPreview(false);
         QVERIFY(!ctrl.sharpenMaskPreviewActive());
         QVERIFY(viewport.submittedFrame() != nullptr && !viewport.submittedFrame()->isMaskPreview);
+
+        // v4 -> v3 -> v4 must restore baseline Capture Sharpening without marking it modified.
+        ctrl.resetAdjustments();
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() == ctrl.currentParamEpoch(), 15000);
+        QVERIFY(!ctrl.captureSharpeningModified());
+        ctrl.setProcessingVersion(3);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() == ctrl.currentParamEpoch(), 15000);
+        QVERIFY(!ctrl.captureSharpeningModified());
+        ctrl.setProcessingVersion(4);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() == ctrl.currentParamEpoch(), 15000);
+        QVERIFY(!ctrl.captureSharpeningModified());
     }
 
     void testDetailEffectsPixelDeltasAndCliParity() {
@@ -492,6 +545,20 @@ private slots:
         ctrl.requestDetailRoiNow();
         QTRY_VERIFY_WITH_TIMEOUT(viewport.hasDetailRoi(), 10000);
         QCOMPARE(viewport.detailRoiParamEpoch(), ctrl.currentParamEpoch());
+
+        // Before compare + release must NOT break subsequent 1:1 DetailRoi (epoch parity).
+        ctrl.setComparingBefore(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 10000);
+        QVERIFY(!viewport.hasDetailRoi());
+        ctrl.setComparingBefore(false);
+        ctrl.requestDetailRoiNow();
+        QTRY_VERIFY_WITH_TIMEOUT(viewport.hasDetailRoi(), 10000);
+        QCOMPARE(viewport.detailRoiParamEpoch(), ctrl.currentParamEpoch());
+
+        // Zooming out below 1:1 threshold (while still fitMode==false) must clear stale ROI.
+        ctrl.setZoomScale(0.20);
+        ctrl.requestDetailRoiNow();
+        QVERIFY(!viewport.hasDetailRoi());
 
         // 2. RAW 1:1 ROI + external edits.db hot-reload invalidation.
         const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));

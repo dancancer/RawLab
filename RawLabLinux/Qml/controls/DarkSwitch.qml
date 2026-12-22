@@ -3,10 +3,20 @@ import QtQuick.Controls
 
 Switch {
     id: control
+    property bool checkedState: false
     implicitWidth: 34
     implicitHeight: 18
     padding: 0
     focusPolicy: Qt.NoFocus
+
+    Component.onCompleted: checked = checkedState
+
+    Binding {
+        target: control
+        property: "checked"
+        value: control.checkedState
+        restoreMode: Binding.RestoreNone
+    }
 
     indicator: Rectangle {
         implicitWidth: 34

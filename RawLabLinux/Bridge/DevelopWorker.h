@@ -27,9 +27,11 @@ struct RenderedFrame {
     QImage image;
     uint64_t photoEpoch = 0u;
     uint64_t paramEpoch = 0u;
+    uint64_t overlayEpoch = 0u;
     bool interactive = false;
     bool isProgressiveStage1 = false;
     bool isMaskPreview = false;
+    bool isNeutralCompare = false;
     int backend = static_cast<int>(SONY2FUJI_BACKEND_CPU);
     std::array<uint32_t, 768> rgbBins{};
     uint32_t shadowClipPixels = 0u;
@@ -79,6 +81,7 @@ struct DevelopJob {
     uint32_t previewLongEdge = 2048u;  // 0 = native FINAL render
     bool interactive = false;
     bool allowProgressiveStage1 = false;
+    bool isNeutralCompare = false;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 
     // Optional normalized ROI / mask preview parameters.
@@ -141,6 +144,7 @@ public:
     void enqueueClear(uint64_t photoEpoch);
     void enqueueDetailRoi(DevelopJob job);
     void enqueueMaskPreview(DevelopJob job);
+    void cancelOverlays(uint64_t newOverlayEpoch);
     void enqueuePrefetch(PrefetchJob job);
     void cancelPrefetch();
     void enqueueExport(ExportJob job);

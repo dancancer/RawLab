@@ -24,7 +24,7 @@ ColumnLayout {
         radius: 6
         color: "#212124"
         border.width: 1
-        border.color: (root.controller.sharpening > 0.001) ? "#55f2ce48" : "#36363b"
+        border.color: root.controller.sharpeningModified ? "#55f2ce48" : "#36363b"
 
         ColumnLayout {
             id: sharpenCol
@@ -39,12 +39,12 @@ ColumnLayout {
                     Layout.preferredWidth: 14
                     Layout.preferredHeight: 14
                     kind: "Sharpening"
-                    color: root.controller.sharpening > 0.001 ? "#f2ce48" : "#b1b1bc"
+                    color: root.controller.sharpeningModified ? "#f2ce48" : "#b1b1bc"
                 }
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey("创意锐化")
-                    color: root.controller.sharpening > 0.001 ? "#f2ce48" : "#eeeef2"
+                    color: root.controller.sharpeningModified ? "#f2ce48" : "#eeeef2"
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                 }
@@ -54,7 +54,7 @@ ColumnLayout {
                     implicitHeight: 22
                     iconKind: "Reset"
                     iconSize: 13
-                    enabled: root.controller.hasPhoto && (root.controller.sharpening > 0.001 || root.controller.sharpenV2Masking > 0.01)
+                    enabled: root.controller.hasPhoto && root.controller.sharpeningModified
                     tooltipText: root.controller.trKey("重置锐化")
                     onClicked: root.controller.resetSharpening()
                 }
@@ -173,7 +173,7 @@ ColumnLayout {
         radius: 6
         color: "#212124"
         border.width: 1
-        border.color: (root.controller.waveletEnabled || root.controller.chromaDenoise > 0 || root.controller.rawNoiseReduction > 0) ? "#55f2ce48" : "#36363b"
+        border.color: root.controller.denoiseModified ? "#55f2ce48" : "#36363b"
 
         ColumnLayout {
             id: denoiseCol
@@ -188,12 +188,12 @@ ColumnLayout {
                     Layout.preferredWidth: 14
                     Layout.preferredHeight: 14
                     kind: "Denoise"
-                    color: root.controller.waveletEnabled ? "#f2ce48" : "#b1b1bc"
+                    color: root.controller.denoiseModified ? "#f2ce48" : "#b1b1bc"
                 }
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey("降噪")
-                    color: root.controller.waveletEnabled ? "#f2ce48" : "#eeeef2"
+                    color: root.controller.denoiseModified ? "#f2ce48" : "#eeeef2"
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                 }
@@ -203,13 +203,13 @@ ColumnLayout {
                     implicitHeight: 22
                     iconKind: "Reset"
                     iconSize: 13
-                    enabled: root.controller.hasPhoto && (root.controller.waveletEnabled || root.controller.chromaDenoise > 0 || root.controller.rawNoiseReduction > 0)
+                    enabled: root.controller.hasPhoto && root.controller.denoiseModified
                     tooltipText: root.controller.trKey("重置降噪")
                     onClicked: root.controller.resetDenoise()
                 }
                 DarkSwitch {
                     objectName: "waveletEnabledSwitch"
-                    checked: root.controller.waveletEnabled
+                    checkedState: root.controller.waveletEnabled
                     enabled: root.controller.hasPhoto
                     onToggled: root.controller.setWaveletEnabled(checked)
                 }

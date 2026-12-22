@@ -147,6 +147,13 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool colorGroupModified READ colorGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool detailGroupModified READ detailGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool effectsGroupModified READ effectsGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool sharpeningModified READ sharpeningModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool denoiseModified READ denoiseModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool atmosphereModified READ atmosphereModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool vignetteModified READ vignetteModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool grainModified READ grainModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool halationModified READ halationModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool bloomModified READ bloomModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(double actualZoomRatio READ actualZoomRatio NOTIFY viewChanged)
 
     Q_PROPERTY(bool histogramCollapsed READ histogramCollapsed WRITE setHistogramCollapsed NOTIFY histogramUiChanged)
@@ -237,6 +244,13 @@ public:
     bool colorGroupModified() const noexcept;
     bool detailGroupModified() const noexcept;
     bool effectsGroupModified() const noexcept;
+    bool sharpeningModified() const noexcept;
+    bool denoiseModified() const noexcept;
+    bool atmosphereModified() const noexcept;
+    bool vignetteModified() const noexcept;
+    bool grainModified() const noexcept;
+    bool halationModified() const noexcept;
+    bool bloomModified() const noexcept;
     double actualZoomRatio() const noexcept;
 
     bool supportsRawNoiseReduction() const noexcept;

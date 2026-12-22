@@ -148,37 +148,21 @@ QJsonObject buildEffectsPayload(
     const double refScale = (hasRecipe && effectiveRecipeVer >= 4) ? scale : 1.0;
     const double v5Scale = (hasRecipe && effectiveRecipeVer >= 5) ? scale : 1.0;
 
-    const QJsonObject rawRecipe = hasRecipe ? recipe->rawRecipe : QJsonObject{};
-    const QJsonObject atm = rawRecipe.value(QStringLiteral("atmosphere")).toObject();
-    const QJsonObject gr = rawRecipe.value(QStringLiteral("grain")).toObject();
-    const QJsonObject fo = rawRecipe.value(QStringLiteral("filmOptics")).toObject();
-
-    const bool useRecipeAtm = hasRecipe && u.isAtmosphereDefault() && !atm.isEmpty();
-    const bool useRecipeGrain = hasRecipe && u.isGrainDefault() && !gr.isEmpty();
-    const bool useRecipeOptics = hasRecipe && u.isFilmOpticsDefault() && !fo.isEmpty();
-
-    const double clarityPct = useRecipeAtm ? atm.value(QStringLiteral("clarity")).toDouble(0.0) : static_cast<double>(u.clarity);
-    const double dehazePct = useRecipeAtm ? atm.value(QStringLiteral("dehaze")).toDouble(0.0) : static_cast<double>(u.dehaze);
-    const double texturePct = useRecipeAtm ? atm.value(QStringLiteral("texture")).toDouble(0.0) : static_cast<double>(u.texture);
-
-    const double grainAmt = useRecipeGrain ? gr.value(QStringLiteral("amount")).toDouble(0.0) : static_cast<double>(u.grainAmount);
-    const double grainSize = useRecipeGrain ? gr.value(QStringLiteral("size")).toDouble(25.0) : static_cast<double>(u.grainSize);
-    const double grainRough = useRecipeGrain ? gr.value(QStringLiteral("roughness")).toDouble(50.0) : static_cast<double>(u.grainRoughness);
-    const QString gtc = useRecipeGrain
-        ? readStr(gr, QStringLiteral("toneCurve"), QStringLiteral("legacy"))
-        : EffectsState::grainToneCurveWireValue(u.grainToneCurve);
-    const QString gfp = useRecipeGrain
-        ? readStr(gr, QStringLiteral("formatPreset"), QStringLiteral("custom"))
-        : EffectsState::grainFormatPresetWireValue(u.grainFormatPreset);
-
-    const double halAmt = (useRecipeOptics ? fo.value(QStringLiteral("halationAmount")).toDouble(0.0) : static_cast<double>(u.halationAmount)) * v5Scale;
-    const double halThresh = useRecipeOptics ? fo.value(QStringLiteral("halationThreshold")).toDouble(75.0) : static_cast<double>(u.halationThreshold);
-    const double halRadius = useRecipeOptics ? fo.value(QStringLiteral("halationRadius")).toDouble(35.0) : static_cast<double>(u.halationRadius);
-    const double halHue = useRecipeOptics ? fo.value(QStringLiteral("halationHue")).toDouble(0.0) : static_cast<double>(u.halationHue);
-
-    const double bloomAmt = (useRecipeOptics ? fo.value(QStringLiteral("bloomAmount")).toDouble(0.0) : static_cast<double>(u.bloomAmount)) * v5Scale;
-    const double bloomThresh = useRecipeOptics ? fo.value(QStringLiteral("bloomThreshold")).toDouble(70.0) : static_cast<double>(u.bloomThreshold);
-    const double bloomRadius = useRecipeOptics ? fo.value(QStringLiteral("bloomRadius")).toDouble(40.0) : static_cast<double>(u.bloomRadius);
+    const double clarityPct = static_cast<double>(u.clarity);
+    const double dehazePct = static_cast<double>(u.dehaze);
+    const double texturePct = static_cast<double>(u.texture);
+    const double grainAmt = static_cast<double>(u.grainAmount);
+    const double grainSize = static_cast<double>(u.grainSize);
+    const double grainRough = static_cast<double>(u.grainRoughness);
+    const QString gtc = EffectsState::grainToneCurveWireValue(u.grainToneCurve);
+    const QString gfp = EffectsState::grainFormatPresetWireValue(u.grainFormatPreset);
+    const double halAmt = static_cast<double>(u.halationAmount) * v5Scale;
+    const double halThresh = static_cast<double>(u.halationThreshold);
+    const double halRadius = static_cast<double>(u.halationRadius);
+    const double halHue = static_cast<double>(u.halationHue);
+    const double bloomAmt = static_cast<double>(u.bloomAmount) * v5Scale;
+    const double bloomThresh = static_cast<double>(u.bloomThreshold);
+    const double bloomRadius = static_cast<double>(u.bloomRadius);
 
     QJsonObject fx;
     fx.insert(QStringLiteral("vignette_amount"), static_cast<double>(u.vignetteAmount));
@@ -196,8 +180,7 @@ QJsonObject buildEffectsPayload(
     if (gtc != QStringLiteral("legacy")) fx.insert(QStringLiteral("grain_tone_curve"), gtc);
     if (gfp != QStringLiteral("custom")) fx.insert(QStringLiteral("grain_format_preset"), gfp);
 
-    const bool hasHalation = std::abs(halAmt) > 1e-9 || std::abs(halThresh - 75.0) > 1e-9 ||
-                             std::abs(halRadius - 35.0) > 1e-9 || std::abs(halHue) > 1e-9;
+    const bool hasHalation = !u.isHalationDefault();
     if (hasHalation) {
         QJsonObject hal;
         hal.insert(QStringLiteral("amount"), clampFinite(halAmt, 0.0, 100.0, 0.0));
@@ -206,8 +189,7 @@ QJsonObject buildEffectsPayload(
         hal.insert(QStringLiteral("hue"), clampFinite(halHue, -100.0, 100.0, 0.0));
         fx.insert(QStringLiteral("halation"), hal);
     }
-    const bool hasBloom = std::abs(bloomAmt) > 1e-9 || std::abs(bloomThresh - 70.0) > 1e-9 ||
-                          std::abs(bloomRadius - 40.0) > 1e-9;
+    const bool hasBloom = !u.isBloomDefault();
     if (hasBloom) {
         QJsonObject bl;
         bl.insert(QStringLiteral("amount"), clampFinite(bloomAmt, 0.0, 100.0, 0.0));
@@ -390,11 +372,7 @@ void appendDetailDenoiseAndEffects(
     denoise.insert(QStringLiteral("wavelet"), wavObj);
     edits.insert(QStringLiteral("denoise"), denoise);
 
-    const bool hasRecipeFx = recipe != nullptr &&
-        (recipe->rawRecipe.value(QStringLiteral("atmosphere")).isObject() ||
-         recipe->rawRecipe.value(QStringLiteral("filmOptics")).isObject() ||
-         recipe->rawRecipe.value(QStringLiteral("grain")).isObject());
-    if (!p.effects.isDefault() || hasRecipeFx) {
+    if (!p.effects.isDefault()) {
         edits.insert(QStringLiteral("effects"), buildEffectsPayload(p.effects, recipe, effectiveRecipeVer, scale));
     }
     if (hasCsV27) {

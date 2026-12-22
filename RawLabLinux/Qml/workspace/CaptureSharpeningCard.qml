@@ -89,7 +89,7 @@ Rectangle {
 
             DarkSwitch {
                 objectName: "captureSharpeningSwitch"
-                checked: root.controller.captureSharpeningEnabled
+                checkedState: root.csIsV4 && root.controller.captureSharpeningEnabled
                 enabled: root.controller.hasPhoto && root.csIsV4
                 onToggled: root.controller.setCaptureSharpeningEnabled(checked)
             }
@@ -226,7 +226,7 @@ Rectangle {
 
                 DarkSwitch {
                     objectName: "csAutoRadiusSwitch"
-                    checked: root.csRadiusAuto
+                    checkedState: root.csRadiusAuto
                     onToggled: root.controller.setCaptureSharpeningRadiusMode(checked ? "auto" : "manual")
                 }
             }
@@ -289,7 +289,7 @@ Rectangle {
 
                 DarkSwitch {
                     objectName: "csAutoThresholdSwitch"
-                    checked: root.csThresholdAuto
+                    checkedState: root.csThresholdAuto
                     onToggled: root.controller.setCaptureSharpeningThresholdMode(checked ? "auto" : "manual")
                 }
             }
@@ -420,7 +420,7 @@ Rectangle {
                     }
                     DarkSwitch {
                         objectName: "csAntiRingingSwitch"
-                        checked: root.controller.captureSharpeningAntiRinging
+                        checkedState: root.controller.captureSharpeningAntiRinging
                         onToggled: root.controller.setCaptureSharpeningAntiRinging(checked)
                     }
                 }

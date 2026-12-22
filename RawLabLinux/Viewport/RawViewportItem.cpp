@@ -27,6 +27,7 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
     int newImgH = 0;
     int newLogW = 0;
     int newLogH = 0;
+    bool roiInvalidated = false;
     {
         std::lock_guard<std::mutex> lock(frameMutex_);
         if (frame->photoEpoch < minAcceptedPhotoEpoch_) {
@@ -50,14 +51,17 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
         frameDirty_ = true;
         clearPending_ = false;
         // Any new base frame with a different photo or param epoch invalidates stale 1:1 ROI tiles (PR #1045).
-        if (displayedRoi_ &&
-            (displayedRoi_->photoEpoch != pendingFrame_->photoEpoch ||
-             displayedRoi_->paramEpoch != pendingFrame_->paramEpoch ||
-             pendingFrame_->isMaskPreview)) {
+        auto roiMismatches = [&](const std::shared_ptr<const DetailRoiFrame>& r) {
+            return r && (r->photoEpoch != pendingFrame_->photoEpoch ||
+                         r->paramEpoch != pendingFrame_->paramEpoch ||
+                         pendingFrame_->isMaskPreview);
+        };
+        if (roiMismatches(displayedRoi_) || roiMismatches(pendingRoi_)) {
             pendingRoi_.reset();
             displayedRoi_.reset();
             roiDirty_ = false;
             roiClearPending_ = true;
+            roiInvalidated = true;
         }
     }
 
@@ -72,6 +76,11 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
         if (metaChanged) {
             emit frameMetadataChanged();
             emit effectiveFitScaleChanged();
+        }
+        if (roiInvalidated && (hasDetailRoi_ || detailRoiParamEpoch_ != 0u)) {
+            hasDetailRoi_ = false;
+            detailRoiParamEpoch_ = 0u;
+            emit detailRoiChanged();
         }
         update();
     } else {
@@ -355,7 +364,11 @@ void RawViewportItem::notifyUploadedOnGuiThread(
 void RawViewportItem::notifyRoiUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch) {
     {
         std::lock_guard<std::mutex> lock(frameMutex_);
-        if (photoEpoch < minAcceptedPhotoEpoch_) {
+        if (photoEpoch < minAcceptedPhotoEpoch_ || roiClearPending_) {
+            return;
+        }
+        const auto& activeRoi = pendingRoi_ ? pendingRoi_ : displayedRoi_;
+        if (!activeRoi || activeRoi->photoEpoch != photoEpoch || activeRoi->paramEpoch != paramEpoch) {
             return;
         }
     }

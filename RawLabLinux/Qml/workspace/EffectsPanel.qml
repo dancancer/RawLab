@@ -10,13 +10,14 @@ ColumnLayout {
     required property var controller
     spacing: 12
 
-    readonly property bool atmosphereModified: Math.abs(root.controller.texture) > 0.01 ||
-                                               Math.abs(root.controller.clarity) > 0.01 ||
-                                               Math.abs(root.controller.dehaze) > 0.01
-    readonly property bool vignetteModified: Math.abs(root.controller.vignetteAmount) > 0.01
-    readonly property bool grainModified: root.controller.grainAmount > 0.01
-    readonly property bool halationModified: root.controller.halationAmount > 0.01
-    readonly property bool bloomModified: root.controller.bloomAmount > 0.01
+    readonly property bool atmosphereModified: root.controller.atmosphereModified
+    readonly property bool vignetteModified: root.controller.vignetteModified
+    readonly property bool vignetteActive: Math.abs(root.controller.vignetteAmount) > 0.01
+    readonly property bool grainModified: root.controller.grainModified
+    readonly property bool halationModified: root.controller.halationModified
+    readonly property bool halationActive: root.controller.halationAmount > 0.01
+    readonly property bool bloomModified: root.controller.bloomModified
+    readonly property bool bloomActive: root.controller.bloomAmount > 0.01
 
     // 1. Atmosphere (Texture / Clarity / Dehaze)
     Rectangle {
@@ -182,7 +183,7 @@ ColumnLayout {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.vignetteModified
+                visible: root.vignetteActive
                 spacing: 8
 
                 ParameterRow {
@@ -484,7 +485,7 @@ ColumnLayout {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.halationModified
+                visible: root.halationActive
                 spacing: 8
 
                 ParameterRow {
@@ -593,7 +594,7 @@ ColumnLayout {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.bloomModified
+                visible: root.bloomActive
                 spacing: 8
 
                 ParameterRow {
