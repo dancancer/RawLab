@@ -380,51 +380,52 @@ extension RenderEngine {
             return nil
         }
         let clampedEdge = max(64, min(4096, maxOutputLongEdge))
-        let effectiveSettings: Adjustments
-        let useBinary: Bool
-        if settings.isHDREditing {
-            guard let hdr = settings.hdr, hdr.isValid else { return nil }
-            var sdrMirror = Adjustments()
-            sdrMirror.processing = .v4
-            sdrMirror.captureSharpening = settings.captureSharpening
-            sdrMirror.setGeometrySettings(settings.geometrySettings)
-            let cam = hdr.cameraDevelopmentSettings
-            sdrMirror.rawNoiseReduction = Double(cam.fbddLevel)
-            sdrMirror.whiteBalanceMode = cam.whiteBalance == .asShot ? .camera : .custom
-            sdrMirror.temperature = cam.temperature
-            sdrMirror.tint = cam.tint
-            effectiveSettings = sdrMirror
-            useBinary = false
-        } else {
-            effectiveSettings = settings
-            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
-            useBinary = interactive && !hasAnalog
-        }
         let applyStatus: sony2fuji_status
-        if useBinary {
-            let snapshot = try encodeSessionSnapshot(
-                effectiveSettings,
-                isRaster: false,
-                lut: lut,
-                includeDenoise: true,
-                aiDenoiseBlend: 1.0
+        if settings.isHDREditing {
+            guard var hdr = settings.hdr, hdr.isValid else { return nil }
+            hdr.geometry = settings.geometrySettings
+            let camera = hdr.cameraDevelopmentSettings
+            let profileURL = try camera.cameraProfile.map { try HDRCameraProfileAssetStore.url(for: $0) }
+            let snapshot = try RFB1Snapshot.hdr(
+                hdr,
+                inputType: "raw",
+                camera: camera,
+                cameraProfileURL: profileURL,
+                cameraProcessingVersion: settings.processing.version,
+                useCameraAI: settings.hdrCameraAIEnabled,
+                cameraRawDetail: settings.rawDetail,
+                cameraCaptureSharpening: settings.captureSharpening
             )
             applyStatus = paramChannel.apply(snapshot) { ptr, count in
                 sony2fuji_apply_params_binary(session, ptr, count)
             }
         } else {
-            let json = try encodeSessionState(
-                effectiveSettings,
-                isRaster: false,
-                lut: lut,
-                includeDenoise: true,
-                aiDenoiseBlend: 1.0
-            )
-            paramChannel.invalidate()
-            applyStatus = json.withCString { sony2fuji_apply_params_json(session, $0) }
+            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            if interactive && !hasAnalog {
+                let snapshot = try encodeSessionSnapshot(
+                    settings,
+                    isRaster: false,
+                    lut: lut,
+                    includeDenoise: true,
+                    aiDenoiseBlend: 1.0
+                )
+                applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+            } else {
+                let json = try encodeSessionState(
+                    settings,
+                    isRaster: false,
+                    lut: lut,
+                    includeDenoise: true,
+                    aiDenoiseBlend: 1.0
+                )
+                paramChannel.invalidate()
+                applyStatus = json.withCString { sony2fuji_apply_params_json(session, $0) }
+            }
         }
         guard applyStatus == SONY2FUJI_STATUS_OK else {
-            throw makeProcessingError(applyStatus, url: url, settings: effectiveSettings, lut: lut, output: nil)
+            throw makeProcessingError(applyStatus, url: url, settings: settings, lut: lut, output: nil)
         }
         let x0 = Float(max(0, min(1, normalizedRect.minX)))
         let y0 = Float(max(0, min(1, normalizedRect.minY)))
@@ -439,7 +440,7 @@ extension RenderEngine {
         }
         if status == SONY2FUJI_STATUS_UNSUPPORTED { return nil }
         guard status == SONY2FUJI_STATUS_OK else {
-            throw makeProcessingError(status, url: url, settings: effectiveSettings, lut: lut, output: nil)
+            throw makeProcessingError(status, url: url, settings: settings, lut: lut, output: nil)
         }
         return try Self.wrapRGBABuffer(&buffer)
     }

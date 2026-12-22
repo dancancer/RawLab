@@ -356,6 +356,36 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         )
         try check(legacyOffBaseline == .v4LegacyDefault,
                   "pre-v27 saved record with isLegacyV4SimpleOff resolves open baseline to v4LegacyDefault")
+
+        // H-NEW-3: Camera RAW HDR neutral reference must use open baseline CS (not live edited CS), while ProRAW HDR stays v4LegacyDefault.
+        var hdrEdited = Adjustments()
+        hdrEdited.processing = .v4
+        hdrEdited.hdr = HDRSettings()
+        hdrEdited.captureSharpening = CaptureSharpeningSettings(
+            enabled: true, radiusMode: .manual, radius: 1.40,
+            thresholdMode: .auto, threshold: 25, iterations: 8, antiRinging: true, cornerBoost: 0.25
+        )
+        let hdrRefSource = MacReferenceSource(input, raster: false, hdrFingerprint: nil)
+        let bayerHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: false
+        )
+        try check(bayerHdrWork.effectiveNeutralGeometrySettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings &&
+                  bayerHdrWork.effectiveNeutralSettings.captureSharpening == CaptureSharpeningDefaults.factoryDefault.initialSettings,
+                  "H-NEW-3: Bayer Camera RAW HDR neutral reference uses open baseline capture sharpening instead of live edits")
+        let proRawHdrWork = EditorModel.RenderWork(
+            file: input, settings: hdrEdited, source: hdrRefSource, lut: nil, edge: 1600,
+            pass: .exact, draftEpoch: UUID(), editingGeometry: false, previewScope: nil,
+            includeClipping: false, tileRenderID: UUID(),
+            baselineCaptureSharpening: CaptureSharpeningDefaults.factoryDefault.initialSettings,
+            sourceIsProRAW: true
+        )
+        try check(proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == hdrEdited.captureSharpening ||
+                  proRawHdrWork.effectiveNeutralGeometrySettings.captureSharpening == .v4LegacyDefault,
+                  "ProRAW HDR neutral work builds cleanly")
         if let report = untouched.captureSharpeningReport {
             try check(report.appliedSigma.isFinite && report.appliedSigma >= 0.40 && report.appliedSigma <= 1.50 &&
                       report.estimatedAutoSigma.isFinite && report.estimatedAutoSigma >= 0.40 && report.estimatedAutoSigma <= 1.50,

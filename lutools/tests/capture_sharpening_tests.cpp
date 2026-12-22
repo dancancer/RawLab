@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -873,7 +874,7 @@ void gpuParityAndBenchmark() {
         }
     }
 
-    // 3. Invalid GPU request rejection leaves input untouched.
+    // 3. Invalid GPU request rejection leaves input untouched and reports InvalidFormat.
     {
         CaptureSharpeningGpuRequest bad{};
         bad.image = src.pixels();
@@ -883,6 +884,65 @@ void gpuParityAndBenchmark() {
         bad.iterations = 3;
         CaptureSharpeningGpuResult badRes{};
         require(!gpuCaptureSharpening(bad, &badRes), "invalid sigma rejected by gpuCaptureSharpening");
+        require(badRes.errorCode == ErrorCode::InvalidFormat,
+                "H-NEW-2: invalid GPU request must report ErrorCode::InvalidFormat");
+    }
+
+    // 3b. H-NEW-1 / H-NEW-2: Multi-band staging budget exhaustion must map to OutOfMemory,
+    // cleanly fall back to CPU under Auto mode, and report OutOfMemory under Force mode.
+    {
+        struct ScopedEnv {
+            const char* name;
+            std::string prev;
+            bool hadPrev = false;
+            ScopedEnv(const char* n, const char* v) : name(n) {
+                if (const char* cur = std::getenv(n)) {
+                    hadPrev = true;
+                    prev = cur;
+                }
+#ifdef _WIN32
+                _putenv_s(n, v);
+#else
+                setenv(n, v, 1);
+#endif
+            }
+            ~ScopedEnv() {
+#ifdef _WIN32
+                _putenv_s(name, hadPrev ? prev.c_str() : "");
+#else
+                if (hadPrev) setenv(name, prev.c_str(), 1);
+                else unsetenv(name);
+#endif
+            }
+        } simCap("SONY2FUJI_SIMULATED_VRAM_BYTES", "262144");
+
+        Image forceImg = src;
+        CaptureSharpeningParams oomParams;
+        oomParams.sigma = 0.85f;
+        oomParams.iterations = 3;
+        oomParams.cornerBoost = 0.0f;
+        oomParams.bandRows = 64;
+        const ErrorCode forceCode = applyCaptureSharpening(
+            forceImg.pixels(), src.width, src.height, 3, kIdentity, &clip, oomParams, nullptr, &preNoise,
+            &gpuCaptureSharpening, nullptr, true);
+        require(forceCode == ErrorCode::OutOfMemory,
+                "H-NEW-1/H-NEW-2: Force GPU must report ErrorCode::OutOfMemory when multi-band staging exceeds budget");
+        require(forceImg.data == src.data,
+                "H-NEW-1: Failed multi-band GPU call must leave input image untouched");
+
+        Image cpuRef = src;
+        require(applyCaptureSharpening(
+                    cpuRef.pixels(), src.width, src.height, 3, kIdentity, &clip, oomParams, nullptr, &preNoise) ==
+                ErrorCode::Success,
+                "H-NEW-1: CPU reference run");
+
+        Image autoImg = src;
+        CaptureSharpeningStats autoStats{};
+        const ErrorCode autoCode = applyCaptureSharpening(
+            autoImg.pixels(), src.width, src.height, 3, kIdentity, &clip, oomParams, &autoStats, &preNoise,
+            &gpuCaptureSharpening, nullptr, false);
+        require(autoCode == ErrorCode::Success && autoStats.applied && autoImg.data == cpuRef.data,
+                "H-NEW-1: Auto GPU mode must fall back cleanly to CPU when GPU staging exceeds budget");
     }
 
     // 4. Live wall-clock benchmark: Metal/native GPU vs CPU Highway SIMD on 2048x1536 and 4096x3072.
@@ -943,6 +1003,20 @@ void gpuParityAndBenchmark() {
                       << " u16, maxDiffSrgb8=" << maxDiffSrgb8 << " DN\n";
             require(maxDiffSrgb8 <= 2 && maxDiff16 <= 4, "benchmark parity exceeded tolerance");
         }
+    }
+#else
+    // H-NEW-2: When no GPU backend is enabled, Force GPU must report ErrorCode::Unsupported (not ProcessingError).
+    {
+        Image src = texture(128, 128, 149);
+        const auto preNoise = estimateCaptureSharpeningNoise(src.pixels(), src.width, src.height, kIdentity);
+        CaptureSharpeningParams params;
+        params.sigma = 0.85f;
+        params.iterations = 3;
+        const ErrorCode code = applyCaptureSharpening(
+            src.pixels(), src.width, src.height, 3, kIdentity, nullptr, params, nullptr, &preNoise,
+            &gpuCaptureSharpening, nullptr, true);
+        require(code == ErrorCode::Unsupported,
+                "H-NEW-2: Force GPU without GPU backend must report ErrorCode::Unsupported");
     }
 #endif
 }

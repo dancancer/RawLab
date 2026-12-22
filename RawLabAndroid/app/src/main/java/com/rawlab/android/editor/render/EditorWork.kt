@@ -175,7 +175,16 @@ internal fun resolveOpenBaselineCaptureSharpening(
     if (photo.inputKind != PhotoInputKind.RAW || photo.isX3f || photo.hdrSource?.isProRAW == true) {
         return CaptureSharpeningSettings()
     }
-    return (savedSettings?.effectiveCaptureSharpening ?: defaultCaptureSharpening).canonicalZeros()
+    if (savedSettings != null) {
+        if (savedSettings.processing.version != 4) {
+            return CaptureSharpeningSettings()
+        }
+        val savedCs = savedSettings.effectiveCaptureSharpening
+        if (savedCs.isLegacyV4Default() || savedCs.isLegacyV4SimpleOff()) {
+            return CaptureSharpeningSettings()
+        }
+    }
+    return defaultCaptureSharpening.canonicalZeros()
 }
 
 internal fun Work.canFinishPreviewBefore(next: Work): Boolean =

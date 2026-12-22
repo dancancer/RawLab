@@ -71,7 +71,7 @@ MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bo
         }
         return ctx;
     }
-    if (state.hasCommittedEditState && state.committedEditState.rasterInput) {
+    if ((state.hasCommittedEditState && state.committedEditState.rasterInput) || aiEnabled) {
         ctx.supported = false;
         return ctx;
     }

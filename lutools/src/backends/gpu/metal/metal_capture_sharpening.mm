@@ -373,6 +373,59 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
     return true;
 }
 
+CaptureSharpenParams buildMetalCaptureBaseParams(const CaptureSharpeningGpuRequest& request) noexcept {
+    CaptureSharpenParams p{};
+    p.width = static_cast<uint32_t>(request.width);
+    p.lumaW0 = request.lumaWeights[0];
+    p.lumaW1 = request.lumaWeights[1];
+    p.lumaW2 = request.lumaWeights[2];
+    p.noiseA = request.noiseA;
+    p.noiseB = request.noiseB;
+    p.detailNoiseResponse = request.detailNoiseResponse;
+    p.maskLow = request.maskLow;
+    p.maskHigh = request.maskHigh;
+    p.rangeTolerance = request.rangeTolerance;
+    p.cx = 0.5f * static_cast<float>(request.width - 1);
+    p.cy = 0.5f * static_cast<float>(request.height - 1);
+    p.invRmax = 1.0f / std::max(1e-6f, std::hypot(p.cx, p.cy));
+    return p;
+}
+
+bool allocateMetalCaptureStaging(int width, int height,
+                                 std::vector<std::array<uint16_t, 4>>& stagedRgb,
+                                 CaptureSharpeningGpuResult* result) noexcept {
+    const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+    const uint64_t stagedBytes = pixelCount * 8u;
+#if TARGET_OS_IPHONE
+    uint64_t maxStagedBytes = 64ull * 1024ull * 1024ull;
+    const uint64_t avail = iosProcessAvailableMemoryBytes();
+    if (avail > 0u) maxStagedBytes = std::min(maxStagedBytes, avail / 4u);
+#else
+    uint64_t maxStagedBytes = 256ull * 1024ull * 1024ull;
+#endif
+    const uint64_t simVram = simulatedVramBytes();
+    if (simVram > 0u) maxStagedBytes = std::min(maxStagedBytes, simVram / 2u);
+    if (stagedBytes > maxStagedBytes) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+            "Metal capture sharpening multi-band staging exceeds memory budget"
+        };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
+    }
+    try {
+        stagedRgb.resize(static_cast<size_t>(pixelCount));
+        return true;
+    } catch (const std::bad_alloc&) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+            "Failed to allocate Metal capture sharpening staging buffer"
+        };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
+    }
+}
+
 } // namespace
 
 bool runMetalCaptureSharpeningBands(
@@ -380,8 +433,21 @@ bool runMetalCaptureSharpeningBands(
     FilterDevice& allocator,
     const CaptureSharpeningGpuRequest& request,
     CaptureSharpeningGpuResult* result) {
-    if (result) *result = {};
-    if (!validateCaptureSharpeningGpuRequest(request) || !pipes.device || !pipes.queue || !pipes.unwrapBuffer) {
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
+    if (!validateCaptureSharpeningGpuRequest(request)) {
+        if (result) result->errorCode = ErrorCode::InvalidFormat;
+        return false;
+    }
+    if (!pipes.device || !pipes.queue || !pipes.unwrapBuffer) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::Unsupported,
+            GpuBackendFault::NoAdapter,
+            "Metal capture sharpening device is unavailable"
+        };
+        if (result) result->errorCode = ErrorCode::Unsupported;
         return false;
     }
     if (request.iterations == 0) {
@@ -459,28 +525,14 @@ bool runMetalCaptureSharpeningBands(
     bufs.rowSums = rowSumsPtr ? pipes.unwrapBuffer(*rowSumsPtr) : nil;
     bufs.status = pipes.unwrapBuffer(*statusPtr);
 
-    CaptureSharpenParams baseParams{};
-    baseParams.width = static_cast<uint32_t>(width);
-    baseParams.lumaW0 = request.lumaWeights[0];
-    baseParams.lumaW1 = request.lumaWeights[1];
-    baseParams.lumaW2 = request.lumaWeights[2];
-    baseParams.noiseA = request.noiseA;
-    baseParams.noiseB = request.noiseB;
-    baseParams.detailNoiseResponse = request.detailNoiseResponse;
-    baseParams.maskLow = request.maskLow;
-    baseParams.maskHigh = request.maskHigh;
-    baseParams.rangeTolerance = request.rangeTolerance;
-    baseParams.cx = 0.5f * static_cast<float>(width - 1);
-    baseParams.cy = 0.5f * static_cast<float>(height - 1);
-    baseParams.invRmax = 1.0f / std::max(1e-6f, std::hypot(baseParams.cx, baseParams.cy));
-
+    const CaptureSharpenParams baseParams = buildMetalCaptureBaseParams(request);
     std::vector<float> savedLuma, cpuGuard;
     std::vector<uint8_t> dilatedScratch;
     const bool multiBand = bandRows < height;
     std::vector<std::array<uint16_t, 4>> stagedRgb;
     uint16_t (*stagedOutPtr)[4] = nullptr;
     if (multiBand) {
-        stagedRgb.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+        if (!allocateMetalCaptureStaging(width, height, stagedRgb, result)) return false;
         stagedOutPtr = reinterpret_cast<uint16_t (*)[4]>(stagedRgb.data());
     }
     int savedFirst = 0, savedRows = 0;
@@ -489,15 +541,22 @@ bool runMetalCaptureSharpeningBands(
     const ProcessingCancellation outer = processingCancellation;
     std::unique_ptr<ProcessingCancellationScope> suppress;
 
-    for (int bandStart = 0; bandStart < height; bandStart += bandRows, ++bands) {
-        const int bandEnd = std::min(height, bandStart + bandRows);
-        if (!executeMetalCaptureBand(
-                pipes, request, baseParams, rowHasClip, useDualKernel, hasClip,
-                g1, gPsf, gCorner, halo, bandStart, bandEnd, bands,
-                bufs, savedLuma, savedFirst, savedRows, dilatedScratch, cpuGuard, totalMaskSum,
-                stagedOutPtr, suppress)) {
-            return false;
+    try {
+        for (int bandStart = 0; bandStart < height; bandStart += bandRows, ++bands) {
+            const int bandEnd = std::min(height, bandStart + bandRows);
+            if (!executeMetalCaptureBand(
+                    pipes, request, baseParams, rowHasClip, useDualKernel, hasClip,
+                    g1, gPsf, gCorner, halo, bandStart, bandEnd, bands,
+                    bufs, savedLuma, savedFirst, savedRows, dilatedScratch, cpuGuard, totalMaskSum,
+                    stagedOutPtr, suppress)) {
+                return false;
+            }
         }
+    } catch (const std::bad_alloc&) {
+        lastGpuFilterOutcome() = {GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+                                  "Out of host memory during Metal capture sharpening"};
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
     }
 
     if (multiBand) {

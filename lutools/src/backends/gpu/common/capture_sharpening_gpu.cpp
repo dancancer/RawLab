@@ -3,6 +3,7 @@
 #include "base/gpu_memory_budget.h"
 #include "base/parallel_pixels.h"
 #include "base/processing_cancellation.h"
+#include "base/simulated_vram.h"
 
 #include <algorithm>
 #include <cmath>
@@ -340,6 +341,39 @@ bool runComputeCaptureBand(FilterDevice& device,
     return true;
 }
 
+bool allocateComputeCaptureStaging(int width, int height,
+                                   std::vector<float>& stagedGains,
+                                   CaptureSharpeningGpuResult* result) noexcept {
+    const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+    const uint64_t stagedBytes = pixelCount * sizeof(float);
+#if defined(__ANDROID__) || defined(SONY2FUJI_ENABLE_GLES)
+    uint64_t maxStagedGainBytes = 64ull * 1024ull * 1024ull;
+#else
+    uint64_t maxStagedGainBytes = 256ull * 1024ull * 1024ull;
+#endif
+    const uint64_t simVram = simulatedVramBytes();
+    if (simVram > 0u) maxStagedGainBytes = std::min(maxStagedGainBytes, simVram / 2u);
+    if (stagedBytes > maxStagedGainBytes) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+            "Compute capture sharpening multi-band staging exceeds memory budget"
+        };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
+    }
+    try {
+        stagedGains.resize(static_cast<size_t>(pixelCount));
+        return true;
+    } catch (const std::bad_alloc&) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+            "Failed to allocate compute capture sharpening staging buffer"
+        };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
+    }
+}
+
 } // namespace
 
 int captureSharpeningHaloRows(float sigma, float cornerBoost, int iterations, int clipGuardRadius) noexcept {
@@ -457,8 +491,14 @@ bool validateCaptureSharpeningGpuRequest(const CaptureSharpeningGpuRequest& req)
 
 bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
                               CaptureSharpeningGpuResult* result) {
-    if (result) *result = {};
-    if (!validateCaptureSharpeningGpuRequest(request)) return false;
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
+    if (!validateCaptureSharpeningGpuRequest(request)) {
+        if (result) result->errorCode = ErrorCode::InvalidFormat;
+        return false;
+    }
     if (request.iterations == 0) {
         if (result) {
             result->applied = false;
@@ -530,8 +570,8 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
     std::vector<uint8_t> dilatedScratch;
     const bool multiBand = cfg.bandRows < cfg.height;
     std::vector<float> stagedGains;
-    if (multiBand) {
-        stagedGains.resize(static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height));
+    if (multiBand && !allocateComputeCaptureStaging(cfg.width, cfg.height, stagedGains, result)) {
+        return false;
     }
     int savedFirst = 0, savedRows = 0;
     double totalMaskSum = 0.0;
@@ -539,23 +579,30 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
     const ProcessingCancellation outer = processingCancellation;
     std::unique_ptr<ProcessingCancellationScope> suppress;
 
-    for (int bandStart = 0; bandStart < cfg.height; bandStart += cfg.bandRows, ++bands) {
-        const int bandEnd = std::min(cfg.height, bandStart + cfg.bandRows);
-        const int first = std::max(0, bandStart - cfg.halo);
-        const int last = std::min(cfg.height, bandEnd + cfg.halo);
-        if (!runComputeCaptureBand(device, request, cfg, rowHasClip, first, last, bandStart, bandEnd,
-                                   bufs, cpuLuma, savedLuma, savedFirst, savedRows,
-                                   dilatedScratch, cpuGuard, cpuGain, cpuRowSums, totalMaskSum)) {
-            return false;
+    try {
+        for (int bandStart = 0; bandStart < cfg.height; bandStart += cfg.bandRows, ++bands) {
+            const int bandEnd = std::min(cfg.height, bandStart + cfg.bandRows);
+            const int first = std::max(0, bandStart - cfg.halo);
+            const int last = std::min(cfg.height, bandEnd + cfg.halo);
+            if (!runComputeCaptureBand(device, request, cfg, rowHasClip, first, last, bandStart, bandEnd,
+                                       bufs, cpuLuma, savedLuma, savedFirst, savedRows,
+                                       dilatedScratch, cpuGuard, cpuGain, cpuRowSums, totalMaskSum)) {
+                return false;
+            }
+            checkProcessingCancellation();
+            if (multiBand) {
+                float* dst = stagedGains.data() + static_cast<size_t>(bandStart) * static_cast<size_t>(cfg.width);
+                std::copy(cpuGain.begin(), cpuGain.end(), dst);
+            } else {
+                suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+                applyGainBand(request.image, cfg.width, bandStart, bandEnd - bandStart, cpuGain.data());
+            }
         }
-        checkProcessingCancellation();
-        if (multiBand) {
-            float* dst = stagedGains.data() + static_cast<size_t>(bandStart) * static_cast<size_t>(cfg.width);
-            std::copy(cpuGain.begin(), cpuGain.end(), dst);
-        } else {
-            suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
-            applyGainBand(request.image, cfg.width, bandStart, bandEnd - bandStart, cpuGain.data());
-        }
+    } catch (const std::bad_alloc&) {
+        lastGpuFilterOutcome() = {GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
+                                  "Out of host memory during compute capture sharpening"};
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        return false;
     }
 
     if (multiBand) {

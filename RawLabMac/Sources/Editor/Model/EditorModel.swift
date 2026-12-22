@@ -247,10 +247,11 @@ final class EditorModel {
         let includeClipping: Bool
         let tileRenderID: UUID
         var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+        var sourceIsProRAW: Bool = false
 
         var effectiveNeutralSettings: Adjustments {
             var neutral = settings.neutralSettings
-            if !settings.isHDREditing, !source.raster, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
             return neutral
@@ -258,7 +259,7 @@ final class EditorModel {
 
         var effectiveNeutralGeometrySettings: Adjustments {
             var neutral = settings.neutralGeometrySettings
-            if !settings.isHDREditing, !source.raster, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
             return neutral

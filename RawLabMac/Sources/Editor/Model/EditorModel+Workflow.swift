@@ -186,11 +186,14 @@ extension EditorModel {
             let storedLook=restoredRecord.state?.filmID ?? ""
             let look=snapshot.masterRecipe?.lutURL(forSettingsVersion: snapshot.recipeSettingsVersion) ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
             let gpuMode = desiredEngineGPUMode
+            let openIsProRAW = (info?.isProRAW ?? cameraHDR?.isProRAW) == true
+            let neutralSettings = initialNeutralGeometrySettings(
+                url: url, restored: restoredRecord.state, candidate: snapshot, isProRAW: openIsProRAW
+            )
             queue.async { [weak self] in
                 guard let self else { return }
                 do {
                     let engine=try RenderEngine(gpuMode: gpuMode)
-                    let neutralSettings = snapshot.neutralGeometrySettings
                     let neutral=try engine.render(url,settings:neutralSettings,lut:nil,edge:hdrEdge ?? 2000)
                     var preview = snapshot
                     if snapshot.isHDREditing { preview.hdr = snapshot.hdr?.previewSettings() }
@@ -251,6 +254,36 @@ extension EditorModel {
         }
     }
 
+    private func resolvedOpenBaselineCaptureSharpening(
+        url: URL,
+        restored: MacPhotoEditState?,
+        candidate: Adjustments,
+        isProRAW: Bool
+    ) -> CaptureSharpeningSettings {
+        guard !isProRAW else { return .v4LegacyDefault }
+        let openConfiguredDefault = (restored == nil && !RenderEngine.isRasterInput(url) && !RenderEngine.isX3fInput(url) && candidate.processing == .v4)
+            ? candidate.captureSharpening
+            : configuredCaptureSharpeningDefault
+        return Self.resolveOpenBaselineCaptureSharpening(
+            url: url, restored: restored, candidate: candidate, configuredDefault: openConfiguredDefault
+        )
+    }
+
+    private func initialNeutralGeometrySettings(
+        url: URL,
+        restored: MacPhotoEditState?,
+        candidate: Adjustments,
+        isProRAW: Bool
+    ) -> Adjustments {
+        var neutral = candidate.neutralGeometrySettings
+        if !RenderEngine.isRasterInput(url), !RenderEngine.isX3fInput(url), !isProRAW, neutral.processing == .v4 {
+            neutral.captureSharpening = resolvedOpenBaselineCaptureSharpening(
+                url: url, restored: restored, candidate: candidate, isProRAW: false
+            )
+        }
+        return neutral
+    }
+
     private func activateOpen(_ url: URL,record restoredRecord: MacPhotoEditRecord,settings candidate: Adjustments,
                               isHDR: Bool,cameraHDR: HDRSourceInfo?,neutral stagedNeutral: RenderedImage? = nil,result stagedResult: RenderedImage? = nil,
                               hdrEdge: Int? = nil,hdrSource: MacReferenceSource? = nil,sdrFallback: Bool = false) {
@@ -260,14 +293,8 @@ extension EditorModel {
         clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
-        let openConfiguredDefault = (restored == nil && !RenderEngine.isRasterInput(url) && !RenderEngine.isX3fInput(url) && candidate.processing == .v4)
-            ? candidate.captureSharpening
-            : configuredCaptureSharpeningDefault
-        openBaselineCaptureSharpening = Self.resolveOpenBaselineCaptureSharpening(
-            url: url,
-            restored: restored,
-            candidate: candidate,
-            configuredDefault: openConfiguredDefault
+        openBaselineCaptureSharpening = resolvedOpenBaselineCaptureSharpening(
+            url: url, restored: restored, candidate: candidate, isProRAW: cameraHDR?.isProRAW == true
         )
         editRevision = UUID()
         scheduler.setInteracting(false)

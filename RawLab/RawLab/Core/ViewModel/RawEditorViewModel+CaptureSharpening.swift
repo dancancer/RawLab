@@ -34,7 +34,12 @@ extension RawEditorViewModel {
         settings: RawSettings,
         defaults: CaptureSharpeningDefaults
     ) -> CaptureSharpeningSettings {
-        guard !hasSavedEdit, isRaw, !isX3f, settings.processing == .v4 else {
+        guard isRaw, !isX3f, settings.processing == .v4 else {
+            return .v4LegacyDefault
+        }
+        if hasSavedEdit,
+           settings.captureSharpening.isLegacyV4Default ||
+           settings.captureSharpening.isLegacyV4SimpleOff {
             return .v4LegacyDefault
         }
         return defaults.initialSettings
@@ -50,8 +55,10 @@ extension RawEditorViewModel {
         guard isRaw, !isX3f, settings.processing == .v4 else {
             return .v4LegacyDefault
         }
-        if let savedState {
-            return savedState.settings.captureSharpening
+        if let savedState,
+           savedState.settings.captureSharpening.isLegacyV4Default ||
+           savedState.settings.captureSharpening.isLegacyV4SimpleOff {
+            return .v4LegacyDefault
         }
         return openedDefault
     }

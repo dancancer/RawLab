@@ -123,7 +123,8 @@ extension EditorModel {
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
                           previewScope: scope, includeClipping: clippingOverlayEnabled,
-                          tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening)
+                          tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening,
+                          sourceIsProRAW: rawHDRSource?.isProRAW ?? false)
     }
 
     func setClippingOverlayEnabled(_ enabled: Bool) {
@@ -181,7 +182,7 @@ extension EditorModel {
                 let activeEngine = try self.ensureEngine(forceRecreate: sourceReplaced)
                 if work.settings.isHDREditing {
                     self.originalCache = nil
-                    let neutralSettings = work.settings.neutralGeometrySettings
+                    let neutralSettings = work.effectiveNeutralGeometrySettings
                     let neutralEdge = work.edge ?? 2000
                     let key = MacNeutralReferenceKey(source: work.source, settings: neutralSettings, edge: neutralEdge)
                     let neutral: RenderedImage?

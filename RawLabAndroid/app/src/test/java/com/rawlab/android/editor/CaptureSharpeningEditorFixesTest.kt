@@ -139,13 +139,22 @@ class CaptureSharpeningEditorFixesTest {
         val savedCustom = CaptureSharpeningSettings(radiusMode = CaptureSharpeningRadiusMode.MANUAL, radius = 1.25f, iterations = 6)
 
         assertEquals(autoDefault, resolveOpenBaselineCaptureSharpening(rawPhoto, savedSettings = null, defaultCaptureSharpening = autoDefault))
+        // Saved v27 CS edits keep the configured default baseline so Before/After compares edited vs baseline and matches Reset.
         assertEquals(
-            savedCustom,
+            autoDefault,
             resolveOpenBaselineCaptureSharpening(rawPhoto, savedSettings = EditSettings().withCaptureSharpening(savedCustom), defaultCaptureSharpening = autoDefault),
         )
         assertEquals(
             CaptureSharpeningSettings(),
             resolveOpenBaselineCaptureSharpening(rawPhoto, savedSettings = EditSettings(), defaultCaptureSharpening = autoDefault),
+        )
+        assertEquals(
+            CaptureSharpeningSettings(),
+            resolveOpenBaselineCaptureSharpening(rawPhoto, savedSettings = EditSettings().withRawDetail(false), defaultCaptureSharpening = autoDefault),
+        )
+        assertEquals(
+            CaptureSharpeningSettings(),
+            resolveOpenBaselineCaptureSharpening(rawPhoto, savedSettings = EditSettings(processing = ProcessingIdentity.V3), defaultCaptureSharpening = autoDefault),
         )
         assertEquals(CaptureSharpeningSettings(), resolveOpenBaselineCaptureSharpening(x3fPhoto, savedSettings = null, defaultCaptureSharpening = autoDefault))
         assertEquals(CaptureSharpeningSettings(), resolveOpenBaselineCaptureSharpening(rasterPhoto, savedSettings = null, defaultCaptureSharpening = autoDefault))

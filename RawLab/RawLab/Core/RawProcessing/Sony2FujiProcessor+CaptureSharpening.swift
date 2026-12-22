@@ -58,11 +58,15 @@ extension Sony2FujiProcessor {
         return try? withRawSessionChannel(reuse: true, inputType: SONY2FUJI_INPUT_RAW) { session, paramChannel in
             try configureGPU(session)
             let snapshot: RFB1Snapshot
-            if settings.isHDREditing, let hdr = settings.hdr {
+            if settings.isHDREditing, var hdr = settings.hdr {
+                hdr.geometry = settings.geometrySettings
+                let camera = hdr.cameraDevelopmentSettings
+                let profileURL = try camera.cameraProfile.map { try HDRCameraProfileAssetStore.url(for: $0) }
                 snapshot = try RFB1Snapshot.hdr(
                     hdr,
                     inputType: "raw",
-                    camera: hdr.cameraDevelopmentSettings,
+                    camera: camera,
+                    cameraProfileURL: profileURL,
                     cameraProcessingVersion: settings.processing.version,
                     useCameraAI: settings.hdrCameraAIEnabled,
                     cameraRawDetail: settings.rawDetail,

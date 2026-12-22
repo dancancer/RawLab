@@ -316,7 +316,10 @@ bool gpuFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptio
 bool gpuCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRequest& request,
                           CaptureSharpeningGpuResult* result) {
     lastGpuFilterOutcome() = {};
-    if (result) *result = {};
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
 #if defined(SONY2FUJI_ENABLE_METAL)
     const bool ok = tryRunMetalCaptureSharpening(device, request, result);
 #else
@@ -366,7 +369,10 @@ bool gpuCaptureSharpening(const CaptureSharpeningGpuRequest& request,
                           void* context) {
     (void)context;
     lastGpuFilterOutcome() = {};
-    if (result) *result = {};
+    if (result) {
+        *result = {};
+        result->errorCode = ErrorCode::Success;
+    }
 #if defined(SONY2FUJI_ENABLE_METAL)
     const bool ok = metalCaptureSharpening(request, result);
 #else
