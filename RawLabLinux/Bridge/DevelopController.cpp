@@ -239,15 +239,18 @@ void DevelopController::resetAdjustments() {
 
 void DevelopController::toggleFitActual() {
     fitMode_ = !fitMode_;
-    if (fitMode_) {
-        zoomScale_ = 1.0;
-        panX_ = 0.0;
-        panY_ = 0.0;
-    } else {
-        zoomScale_ = 1.0;
-        panX_ = 0.0;
-        panY_ = 0.0;
-    }
+    zoomScale_ = 1.0;
+    panX_ = 0.0;
+    panY_ = 0.0;
+    syncViewportTransform();
+    emit viewChanged();
+}
+
+void DevelopController::setActualSize() {
+    fitMode_ = false;
+    zoomScale_ = 1.0;
+    panX_ = 0.0;
+    panY_ = 0.0;
     syncViewportTransform();
     emit viewChanged();
 }
@@ -394,6 +397,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     imageHeight_ = frame->image.height();
     backendName_ = backendToString(frame->backend);
     frameEpoch_ = frame->paramEpoch;
+    setErrorMessage({});
     if (!frame->interactive && frame->paramEpoch == paramEpoch_) {
         settledEpoch_ = frame->paramEpoch;
         setBusy(false);
@@ -414,7 +418,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
 }
 
 void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
-    if (photoEpoch != photoEpoch_ || paramEpoch < frameEpoch_) {
+    if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
         return;
     }
     setBusy(false);

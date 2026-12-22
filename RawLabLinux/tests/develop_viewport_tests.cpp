@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <numeric>
 #include <vector>
 
@@ -230,6 +231,7 @@ private slots:
     void testPhotoSwitchClearsCaches();
     void testViewportMatchesCliWithin2Dn();
     void testFiftyRapidParameterUpdatesUiResponsiveness();
+    void testHighlightsSignWbModePatchAndViewportZoom();
 };
 
 void DevelopViewportTests::testRfb1EncodingAndIncrementalPatch() {
@@ -605,6 +607,121 @@ void DevelopViewportTests::testFiftyRapidParameterUpdatesUiResponsiveness() {
 
     QVERIFY2(callMax < 5.0, qPrintable(QStringLiteral("maxUiCallMs=%1 >= 5.0 ms").arg(callMax)));
     QVERIFY2(activeMax < 25.0, qPrintable(QStringLiteral("maxEventLoopTurnMs=%1 >= 25.0 ms").arg(activeMax)));
+}
+
+void DevelopViewportTests::testHighlightsSignWbModePatchAndViewportZoom() {
+    // 1. Highlights wire sign inversion: UI -0.5 -> wire +0.5; rendering -0.8 is darker in highlights than +0.8.
+    rawlab::SdrDevelopParams neutral{};
+    rawlab::SdrDevelopParams recover = neutral;
+    recover.highlights = -0.5f;
+    uint32_t hlRecCount = 0u;
+    const std::vector<uint8_t> hlPatch = rawlab::encodeIncrementalPatch(neutral, recover, &hlRecCount);
+    QCOMPARE(hlRecCount, 1u);
+    QCOMPARE(hlPatch.size(), rawlab::kRfb1FrameHeaderBytes + rawlab::kRfb1RecordHeaderBytes + 4u);
+    const uint16_t hlTag = static_cast<uint16_t>(
+        hlPatch[rawlab::kRfb1FrameHeaderBytes] | (hlPatch[rawlab::kRfb1FrameHeaderBytes + 1u] << 8u)
+    );
+    QCOMPARE(hlTag, static_cast<uint16_t>(rawlab::Rfb1Tag::Highlights));
+    float wireHl = 0.0f;
+    std::memcpy(&wireHl, hlPatch.data() + rawlab::kRfb1FrameHeaderBytes + rawlab::kRfb1RecordHeaderBytes, sizeof(wireHl));
+    QCOMPARE(wireHl, 0.5f);
+
+    const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+    QVERIFY(QFileInfo::exists(dngPath));
+
+    QQuickWindow win;
+    win.setColor(QColor(0x1c, 0x1c, 0x1e));
+    win.resize(128, 96);
+    rawlab::RawViewportItem viewport(win.contentItem());
+    viewport.setSize(QSizeF(128, 96));
+
+    rawlab::DevelopController controller;
+    controller.setCanvasMargin(0.0);
+    controller.setPreviewLongEdge(0);
+    controller.setExposureEv(1.0, false);
+    controller.setHighlights(-0.8, false);
+    controller.attachViewport(&viewport);
+
+    win.show();
+    controller.openFile(dngPath);
+    QVERIFY(waitForSettledUpload(viewport, controller.currentPhotoEpoch(), controller.currentParamEpoch()));
+    QVERIFY(waitForFrameSwap(win));
+    const QImage recoveredImg = win.grabWindow();
+
+    controller.setHighlights(0.8, false);
+    QVERIFY(waitForSettledUpload(viewport, controller.currentPhotoEpoch(), controller.currentParamEpoch()));
+    QVERIFY(waitForFrameSwap(win));
+    const QImage liftedImg = win.grabWindow();
+
+    auto topQuartileLuma = [](const QImage& imgIn) {
+        const QImage img = imgIn.convertToFormat(QImage::Format_RGBA8888);
+        std::vector<double> lumas;
+        lumas.reserve(static_cast<size_t>(img.width() * img.height()));
+        for (int y = 0; y < img.height(); ++y) {
+            const uchar* row = img.constScanLine(y);
+            for (int x = 0; x < img.width(); ++x) {
+                lumas.push_back((row[x * 4 + 0] + row[x * 4 + 1] + row[x * 4 + 2]) / 3.0);
+            }
+        }
+        std::sort(lumas.begin(), lumas.end());
+        const size_t start = (lumas.size() * 3u) / 4u;
+        double sum = 0.0;
+        for (size_t i = start; i < lumas.size(); ++i) sum += lumas[i];
+        return sum / static_cast<double>(lumas.size() - start);
+    };
+    const double recoveredBright = topQuartileLuma(recoveredImg);
+    const double liftedBright = topQuartileLuma(liftedImg);
+    std::printf("[highlights-sign] top25%% luma: ui=-0.8 -> %.2f, ui=+0.8 -> %.2f\n", recoveredBright, liftedBright);
+    std::fflush(stdout);
+    QVERIFY2(
+        recoveredBright < liftedBright - 2.0,
+        qPrintable(QStringLiteral("Expected highlights=-0.8 (%1) < highlights=+0.8 (%2)")
+                       .arg(recoveredBright, 0, 'f', 2)
+                       .arg(liftedBright, 0, 'f', 2))
+    );
+
+    // 2. WbMode Camera (0) -> Temperature (3) incremental patch must emit WbMode + WbTempKelvin + WbTint (3 records).
+    sony2fuji_session* session = nullptr;
+    QCOMPARE(sony2fuji_session_create(&session), SONY2FUJI_STATUS_OK);
+    rawlab::SessionCommitTracker tracker;
+
+    rawlab::SdrDevelopParams camWb{};
+    camWb.wbMode = 0u;
+    camWb.wbTempKelvin = 5000.0f;
+    camWb.wbTint = 15.0f;
+    QCOMPARE(tracker.commit(session, camWb), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.committedParams().wbTempKelvin, 6500.0f);
+    QCOMPARE(tracker.committedParams().wbTint, 0.0f);
+
+    rawlab::SdrDevelopParams customWb = camWb;
+    customWb.wbMode = 3u;  // Temperature
+    uint32_t wbRecCount = 0u;
+    const std::vector<uint8_t> wbPatch = rawlab::encodeIncrementalPatch(tracker.committedParams(), customWb, &wbRecCount);
+    QCOMPARE(wbRecCount, 3u);
+    QVERIFY(!wbPatch.empty());
+    QCOMPARE(tracker.commit(session, customWb), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.incrementalPatchCount(), 1ull);
+
+    // 3. SessionCommitTracker recovery after invalidation emits a FullSnapshot on next commit.
+    tracker.invalidate();
+    QVERIFY(!tracker.hasCommitted());
+    QCOMPARE(tracker.commit(session, customWb), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.fullSnapshotCount(), 2ull);
+    QCOMPARE(sony2fuji_session_destroy(session), SONY2FUJI_STATUS_OK);
+
+    // 4. setActualSize() resets zoom=1.0, pan=0,0, fitMode=false even when already zoomed; effectiveFitScale tracks geometry.
+    controller.setZoomScale(2.5);
+    controller.panBy(30.0, -20.0);
+    QVERIFY(!controller.fitMode());
+    QCOMPARE(controller.zoomScale(), 2.5);
+    controller.setActualSize();
+    QVERIFY(!controller.fitMode());
+    QCOMPARE(controller.zoomScale(), 1.0);
+    QCOMPARE(controller.panX(), 0.0);
+    QCOMPARE(controller.panY(), 0.0);
+
+    viewport.setSize(QSizeF(64.0, 48.0));
+    QVERIFY(std::abs(viewport.effectiveFitScale() - 0.5) < 1e-6);
 }
 
 QTEST_MAIN(DevelopViewportTests)

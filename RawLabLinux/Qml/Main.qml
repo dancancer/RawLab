@@ -48,8 +48,8 @@ Window {
     Shortcut {
         sequence: "Ctrl+1"
         onActivated: {
-            if (developController.fitMode) {
-                developController.toggleFitActual()
+            if (developController.hasPhoto) {
+                developController.setActualSize()
             }
         }
     }
@@ -142,7 +142,7 @@ Window {
                     }
 
                     ChromeButton {
-                        text: "Margin"
+                        text: developController.trKey("照片四周留白")
                         active: developController.canvasMargin > 0
                         onClicked: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
                     }
@@ -200,11 +200,13 @@ Window {
                 WheelHandler {
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: function(event) {
-                        if (!developController.hasPhoto) {
+                        if (!developController.hasPhoto || event.angleDelta.y === 0) {
                             return
                         }
                         const factor = event.angleDelta.y > 0 ? 1.12 : (1.0 / 1.12)
-                        const base = developController.fitMode ? 1.0 : developController.zoomScale
+                        const base = developController.fitMode
+                                     ? (rawViewport.effectiveFitScale > 0 ? rawViewport.effectiveFitScale : 1.0)
+                                     : developController.zoomScale
                         developController.setZoomScale(base * factor)
                     }
                 }

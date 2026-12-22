@@ -33,6 +33,11 @@ inline float toWireMultiplier(float delta) noexcept {
     return normalizeZero(std::clamp(1.0f + delta, 0.0f, 2.0f));
 }
 
+inline float toWireHighlights(float uiHighlights) noexcept {
+    // lutools Tag::Highlights (0x0204) is sign-inverted relative to UI delta space (+1 recovers/darkens).
+    return normalizeZero(-clampWireUnit(uiHighlights));
+}
+
 inline float clampWireExposure(float ev) noexcept {
     if (!std::isfinite(ev)) return 0.0f;
     return normalizeZero(std::clamp(ev, -20.0f, 20.0f));
@@ -74,8 +79,14 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.whitePoint = clampWireUnit(raw.whitePoint);
     out.vibrance = clampWireUnit(raw.vibrance);
     out.saturation = clampWireUnit(raw.saturation);
-    out.wbTempKelvin = clampWireTemp(raw.wbTempKelvin);
-    out.wbTint = clampWireTint(raw.wbTint);
+    if (out.wbMode == 0u) {
+        // Mirror lutools decodeEditStateBinaryFrame: Camera (AsShot) always resets temp/tint to neutral.
+        out.wbTempKelvin = 6500.0f;
+        out.wbTint = 0.0f;
+    } else {
+        out.wbTempKelvin = clampWireTemp(raw.wbTempKelvin);
+        out.wbTint = clampWireTint(raw.wbTint);
+    }
     return out;
 }
 
@@ -213,7 +224,7 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     fb.addF32(Rfb1Tag::Brightness, 1.0f);
     fb.addF32(Rfb1Tag::ExposureEv, p.exposureEv);
     fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(p.contrast));
-    fb.addF32(Rfb1Tag::Highlights, p.highlights);
+    fb.addF32(Rfb1Tag::Highlights, toWireHighlights(p.highlights));
     fb.addF32(Rfb1Tag::Shadows, p.shadows);
     fb.addF32(Rfb1Tag::ToneBlackPoint, p.blackPoint);
     fb.addF32(Rfb1Tag::ToneWhitePoint, p.whitePoint);
@@ -247,7 +258,7 @@ std::vector<uint8_t> encodeIncrementalPatch(
 
     if (!floatBitsEqual(a.exposureEv, b.exposureEv)) fb.addF32(Rfb1Tag::ExposureEv, b.exposureEv);
     if (!floatBitsEqual(a.contrast, b.contrast)) fb.addF32(Rfb1Tag::Contrast, toWireMultiplier(b.contrast));
-    if (!floatBitsEqual(a.highlights, b.highlights)) fb.addF32(Rfb1Tag::Highlights, b.highlights);
+    if (!floatBitsEqual(a.highlights, b.highlights)) fb.addF32(Rfb1Tag::Highlights, toWireHighlights(b.highlights));
     if (!floatBitsEqual(a.shadows, b.shadows)) fb.addF32(Rfb1Tag::Shadows, b.shadows);
     if (!floatBitsEqual(a.blackPoint, b.blackPoint)) fb.addF32(Rfb1Tag::ToneBlackPoint, b.blackPoint);
     if (!floatBitsEqual(a.whitePoint, b.whitePoint)) fb.addF32(Rfb1Tag::ToneWhitePoint, b.whitePoint);

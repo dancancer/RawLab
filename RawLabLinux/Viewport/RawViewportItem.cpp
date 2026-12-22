@@ -76,6 +76,7 @@ void RawViewportItem::clearFrame(uint64_t newPhotoEpoch) {
     displayedParamEpoch_ = 0u;
     if (changed) {
         emit frameMetadataChanged();
+        emit effectiveFitScaleChanged();
     }
     update();
 }
@@ -126,7 +127,23 @@ void RawViewportItem::setCanvasMargin(double margin) {
     }
     canvasMargin_ = clamped;
     emit viewportTransformChanged();
+    emit effectiveFitScaleChanged();
     update();
+}
+
+double RawViewportItem::effectiveFitScale() const noexcept {
+    if (!hasFrame_ || imageWidth_ <= 0 || imageHeight_ <= 0) {
+        return 1.0;
+    }
+    return computeFitScale(imageWidth_, imageHeight_);
+}
+
+void RawViewportItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) {
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (newGeometry.size() != oldGeometry.size()) {
+        emit effectiveFitScaleChanged();
+        update();
+    }
 }
 
 uint64_t RawViewportItem::highestSubmittedPhotoEpoch() const noexcept {
@@ -139,14 +156,21 @@ uint64_t RawViewportItem::highestSubmittedParamEpoch() const noexcept {
     return highestParamEpoch_;
 }
 
-QRectF RawViewportItem::computeTargetRect(int imgW, int imgH) const noexcept {
+double RawViewportItem::computeFitScale(int imgW, int imgH) const noexcept {
     if (imgW <= 0 || imgH <= 0 || width() <= 0.0 || height() <= 0.0) {
-        return {};
+        return 1.0;
     }
     const double margin = std::min({canvasMargin_, width() * 0.4, height() * 0.4});
     const double availW = std::max(1.0, width() - 2.0 * margin);
     const double availH = std::max(1.0, height() - 2.0 * margin);
-    const double fitScale = std::min(availW / static_cast<double>(imgW), availH / static_cast<double>(imgH));
+    return std::min(availW / static_cast<double>(imgW), availH / static_cast<double>(imgH));
+}
+
+QRectF RawViewportItem::computeTargetRect(int imgW, int imgH) const noexcept {
+    if (imgW <= 0 || imgH <= 0 || width() <= 0.0 || height() <= 0.0) {
+        return {};
+    }
+    const double fitScale = computeFitScale(imgW, imgH);
     const double scale = fitMode_ ? fitScale : zoomScale_;
 
     const double drawW = static_cast<double>(imgW) * scale;
@@ -171,7 +195,8 @@ void RawViewportItem::notifyUploadedOnGuiThread(
             return;
         }
     }
-    const bool metaChanged = !hasFrame_ || imageWidth_ != imgW || imageHeight_ != imgH ||
+    const bool sizeChanged = !hasFrame_ || imageWidth_ != imgW || imageHeight_ != imgH;
+    const bool metaChanged = sizeChanged ||
                              displayedPhotoEpoch_ != photoEpoch || displayedParamEpoch_ != paramEpoch;
     hasFrame_ = true;
     imageWidth_ = imgW;
@@ -180,6 +205,9 @@ void RawViewportItem::notifyUploadedOnGuiThread(
     displayedParamEpoch_ = paramEpoch;
     if (metaChanged) {
         emit frameMetadataChanged();
+    }
+    if (sizeChanged) {
+        emit effectiveFitScaleChanged();
     }
     emit frameUploaded(photoEpoch, paramEpoch, interactive);
 }
@@ -192,6 +220,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
 
     bool shouldClear = false;
     bool uploadNew = false;
+    bool isFreshUpload = false;
     std::shared_ptr<const RenderedFrame> frameToUpload;
     std::shared_ptr<const RenderedFrame> activeFrame;
 
@@ -206,6 +235,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
             activeFrame = displayedFrame_;
             frameDirty_ = false;
             uploadNew = true;
+            isFreshUpload = true;
         } else {
             activeFrame = displayedFrame_;
         }
@@ -214,6 +244,12 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
     if (shouldClear) {
         delete oldNode;
         return nullptr;
+    }
+
+    // Recover cleanly after Qt Quick scene-graph invalidation/reset when oldNode was discarded.
+    if (!uploadNew && oldNode == nullptr && activeFrame) {
+        frameToUpload = activeFrame;
+        uploadNew = true;
     }
 
     auto* node = static_cast<QSGSimpleTextureNode*>(oldNode);
@@ -229,18 +265,20 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         node->setTexture(texture);
         node->setFiltering(QSGTexture::Linear);
 
-        const quint64 photoEpoch = frameToUpload->photoEpoch;
-        const quint64 paramEpoch = frameToUpload->paramEpoch;
-        const bool interactive = frameToUpload->interactive;
-        const int imgW = frameToUpload->image.width();
-        const int imgH = frameToUpload->image.height();
-        QMetaObject::invokeMethod(
-            this,
-            [this, photoEpoch, paramEpoch, interactive, imgW, imgH] {
-                notifyUploadedOnGuiThread(photoEpoch, paramEpoch, interactive, imgW, imgH);
-            },
-            Qt::QueuedConnection
-        );
+        if (isFreshUpload) {
+            const quint64 photoEpoch = frameToUpload->photoEpoch;
+            const quint64 paramEpoch = frameToUpload->paramEpoch;
+            const bool interactive = frameToUpload->interactive;
+            const int imgW = frameToUpload->image.width();
+            const int imgH = frameToUpload->image.height();
+            QMetaObject::invokeMethod(
+                this,
+                [this, photoEpoch, paramEpoch, interactive, imgW, imgH] {
+                    notifyUploadedOnGuiThread(photoEpoch, paramEpoch, interactive, imgW, imgH);
+                },
+                Qt::QueuedConnection
+            );
+        }
     }
 
     if (node != nullptr && activeFrame) {

@@ -22,6 +22,7 @@ class RawViewportItem : public QQuickItem {
     Q_PROPERTY(double panX READ panX WRITE setPanX NOTIFY viewportTransformChanged)
     Q_PROPERTY(double panY READ panY WRITE setPanY NOTIFY viewportTransformChanged)
     Q_PROPERTY(double canvasMargin READ canvasMargin WRITE setCanvasMargin NOTIFY viewportTransformChanged)
+    Q_PROPERTY(double effectiveFitScale READ effectiveFitScale NOTIFY effectiveFitScaleChanged)
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameMetadataChanged)
     Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameMetadataChanged)
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameMetadataChanged)
@@ -49,6 +50,7 @@ public:
 
     double canvasMargin() const noexcept { return canvasMargin_; }
     void setCanvasMargin(double margin);
+    double effectiveFitScale() const noexcept;
 
     int imageWidth() const noexcept { return imageWidth_; }
     int imageHeight() const noexcept { return imageHeight_; }
@@ -61,13 +63,16 @@ public:
 
 signals:
     void viewportTransformChanged();
+    void effectiveFitScaleChanged();
     void frameMetadataChanged();
     void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
 
 protected:
+    void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
 private:
+    double computeFitScale(int imgW, int imgH) const noexcept;
     QRectF computeTargetRect(int imgW, int imgH) const noexcept;
     void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH);
 

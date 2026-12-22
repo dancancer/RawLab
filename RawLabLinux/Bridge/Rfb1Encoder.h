@@ -63,7 +63,7 @@ struct SdrDevelopParams {
 
     float exposureEv = 0.0f;
     float contrast = 0.0f;    // UI delta [-1, +1]; wire Contrast is clamp(1 + contrast, 0, 2)
-    float highlights = 0.0f;  // [-1, +1]
+    float highlights = 0.0f;  // UI delta [-1, +1] (negative recovers/darkens, positive brightens); wire Tag::Highlights is sign-inverted (-highlights)
     float shadows = 0.0f;     // [-1, +1]
     float blackPoint = 0.0f;  // [-1, +1]
     float whitePoint = 0.0f;  // [-1, +1]

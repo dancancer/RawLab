@@ -89,6 +89,7 @@ public:
     Q_INVOKABLE void resetAdjustments();
 
     Q_INVOKABLE void toggleFitActual();
+    Q_INVOKABLE void setActualSize();
     Q_INVOKABLE void setZoomScale(double scale);
     Q_INVOKABLE void panBy(double dx, double dy);
     Q_INVOKABLE void setComparingBefore(bool comparing);

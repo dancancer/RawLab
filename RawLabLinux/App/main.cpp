@@ -195,11 +195,16 @@ int main(int argc, char* argv[]) {
 
     const bool hasOpen = parser.isSet(openOpt);
     if (hasOpen) {
+        const QString openPath = parser.value(openOpt).trimmed();
+        if (openPath.isEmpty()) {
+            std::fprintf(stderr, "Empty --open photo path\n");
+            return 1;
+        }
         if (controller == nullptr || viewport == nullptr) {
             std::fprintf(stderr, "Failed to resolve DevelopController or RawViewportItem from Main.qml\n");
             return 1;
         }
-        controller->openFile(parser.value(openOpt));
+        controller->openFile(openPath);
     }
 
     if (parser.isSet(smokeOpt)) {
