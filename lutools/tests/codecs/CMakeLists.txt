@@ -38,6 +38,14 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME display_image_portable
+        SOURCES tests/codecs/display_image_portable_tests.cpp
+        INCLUDES tests src third_party
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core rawlab_jpeg rawlab_spng ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME x3f_render
         SOURCES tests/x3f_render_tests.cpp
         LIBRARIES sony2fuji_core

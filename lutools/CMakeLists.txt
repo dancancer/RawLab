@@ -257,8 +257,12 @@ elseif(MSVC)
 endif()
 if(WIN32)
     list(APPEND CORE_SOURCES src/codecs/raster/display_image_windows.cpp)
-else()
+elseif(APPLE)
     list(APPEND CORE_SOURCES src/codecs/raster/display_image.cpp)
+else()
+    list(APPEND CORE_SOURCES
+        src/codecs/raster/display_image_portable.cpp
+        src/codecs/raster/display_image_portable_codecs.cpp)
 endif()
 if(APPLE)
     list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm)

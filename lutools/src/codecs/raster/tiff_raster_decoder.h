@@ -270,13 +270,13 @@ inline void extractPixel16(
     if (samplesPerPixel == 4 && a != 65535) throw std::runtime_error("Transparent TIFF is not supported");
 }
 
-inline void validateInfoForDecode(const TiffRasterInfo& info, int expectedBitDepth) {
+inline void validateInfoForDecode(const TiffRasterInfo& info, int expectedBitDepth, uint64_t maxPixels = kMaxTiffPixels, uint64_t max16Pixels = kMaxTiff16Pixels) {
     if (info.width <= 0 || info.height <= 0 ||
         info.orientedWidth <= 0 || info.orientedHeight <= 0 ||
-        uint64_t(info.width) * uint64_t(info.height) > kMaxTiffPixels ||
+        uint64_t(info.width) * uint64_t(info.height) > maxPixels ||
         (expectedBitDepth != 0 && info.bitDepth != expectedBitDepth) ||
         (info.bitDepth != 8 && info.bitDepth != 16) ||
-        (info.bitDepth == 16 && uint64_t(info.width) * uint64_t(info.height) > kMaxTiff16Pixels) ||
+        (info.bitDepth == 16 && uint64_t(info.width) * uint64_t(info.height) > max16Pixels) ||
         (info.samplesPerPixel != 3 && info.samplesPerPixel != 4) ||
         (info.planarConfig != 1 && info.planarConfig != 2) ||
         info.orientation < 1 || info.orientation > 8) {
@@ -370,7 +370,7 @@ inline void decodeFull(const char* path, const TiffRasterInfo& info, size_t byte
 
 }
 
-inline TiffRasterInfo inspectTiff(const char* path) {
+inline TiffRasterInfo inspectTiff(const char* path, uint64_t maxPixels = kMaxTiffPixels, uint64_t max16Pixels = kMaxTiff16Pixels) {
     if (!path || !*path) throw std::invalid_argument("Missing TIFF path");
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Unable to open TIFF");
@@ -516,13 +516,13 @@ inline TiffRasterInfo inspectTiff(const char* path) {
     if (!noPageMarker) throw std::runtime_error("Multi-page TIFF is not supported");
     if (!hasWidth || !hasHeight) throw std::runtime_error("Missing TIFF dimensions");
     const uint64_t totalPixels = width * height;
-    if (totalPixels > kMaxTiffPixels) throw std::runtime_error("Image is too large");
+    if (totalPixels > maxPixels) throw std::runtime_error("Image is too large");
     if (!hasPhotometric) throw std::runtime_error("TIFF must be RGB");
     if (samplesPerPixel != 3 && samplesPerPixel != 4) throw std::runtime_error("TIFF must be RGB or RGBA");
     if (bitsPerSample.empty() || (bitsPerSample.size() != 1 && bitsPerSample.size() != samplesPerPixel))
         throw std::runtime_error("TIFF must be 8-bit or 16-bit RGB");
     info.bitDepth = static_cast<int>(bitsPerSample[0]);
-    if (info.bitDepth == 16 && totalPixels > kMaxTiff16Pixels) throw std::runtime_error(kTiff16TooLargeMessage);
+    if (info.bitDepth == 16 && totalPixels > max16Pixels) throw std::runtime_error(kTiff16TooLargeMessage);
     if (samplesPerPixel == 3 && hasExtraSamples) throw std::runtime_error("Unsupported TIFF extra samples");
     if (samplesPerPixel == 4 && hasExtraSamples && (extraSamples.size() != 1 || extraSamples[0] > 2))
         throw std::runtime_error("Unsupported TIFF extra samples");
@@ -636,10 +636,10 @@ inline TiffRasterInfo inspectTiff(const char* path) {
 }
 
 inline void decodeTiff8(
-    const char* path, const TiffRasterInfo& info, uint8_t* dstRgba8, size_t dstStrideBytes) {
+    const char* path, const TiffRasterInfo& info, uint8_t* dstRgba8, size_t dstStrideBytes, uint64_t maxPixels = kMaxTiffPixels, uint64_t max16Pixels = kMaxTiff16Pixels) {
     if (!path || !*path || !dstRgba8)
         throw std::invalid_argument("Invalid TIFF decode destination");
-    tiff_detail::validateInfoForDecode(info, 8);
+    tiff_detail::validateInfoForDecode(info, 8, maxPixels, max16Pixels);
     if (dstStrideBytes < static_cast<size_t>(info.orientedWidth) * 4u)
         throw std::invalid_argument("Invalid TIFF destination stride");
     tiff_detail::decodeFull(path, info, 1u,
@@ -656,10 +656,10 @@ inline void decodeTiff8(
 
 inline void decodeTiffThumbnail8(
     const char* path, const TiffRasterInfo& info, int dstWidth, int dstHeight,
-    uint8_t* dstRgba8, size_t dstStrideBytes) {
+    uint8_t* dstRgba8, size_t dstStrideBytes, uint64_t maxPixels = kMaxTiffPixels, uint64_t max16Pixels = kMaxTiff16Pixels) {
     if (!path || !*path || !dstRgba8 || dstWidth <= 0 || dstHeight <= 0)
         throw std::invalid_argument("Invalid TIFF thumbnail arguments");
-    tiff_detail::validateInfoForDecode(info, 0);
+    tiff_detail::validateInfoForDecode(info, 0, maxPixels, max16Pixels);
     if (dstStrideBytes < static_cast<size_t>(dstWidth) * 4u)
         throw std::invalid_argument("Invalid TIFF thumbnail stride");
 
@@ -816,9 +816,9 @@ inline void decodeTiffThumbnail8(
     }
 }
 
-inline Tiff16Pixels decodeTiff16(const char* path, const TiffRasterInfo& info) {
+inline Tiff16Pixels decodeTiff16(const char* path, const TiffRasterInfo& info, uint64_t maxPixels = kMaxTiffPixels, uint64_t max16Pixels = kMaxTiff16Pixels) {
     if (!path || !*path) throw std::invalid_argument("Missing TIFF path");
-    tiff_detail::validateInfoForDecode(info, 16);
+    tiff_detail::validateInfoForDecode(info, 16, maxPixels, max16Pixels);
     const size_t pixelCount = static_cast<size_t>(info.width) * static_cast<size_t>(info.height);
     Tiff16Pixels pixels(static_cast<uint16_t*>(std::malloc(pixelCount * 8u)));
     if (!pixels) throw std::bad_alloc();
