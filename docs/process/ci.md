@@ -152,18 +152,18 @@ The machine-enforced rules for local runner pools live in `scripts/ci/`: `affect
 | macOS arm64 app row and core CTest row of an ordinary run | `macos-26` | `apple` | the run may route locally (below) |
 | macOS arm64 app row and CTest row of a release/hotfix full gate | `macos-26` | `apple` | the run may route locally and the variable also lists `apple-full` |
 | macOS Intel rows | `macos-26-intel` | none | never |
-| iOS | `xcode-27` | `apple` | an ordinary run that may route locally (never in a full gate) |
+| iOS | `xcode-27` | `apple` | an ordinary run that may route locally, or a release/hotfix full gate when the variable also lists `apple-full` |
 | Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | an ordinary run that may route locally (never in a full gate) |
 | Linux headless core (`x86_64`) | `ubuntu-24.04` (in `ubuntu:24.04` container) | `linux` | any trusted run that selects the job (automatic `models`, release/hotfix `full` gate, or manual including `cold`) |
 | Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never |
 
-Phase 1 enables the `apple` pool (the Mac mini) and the `linux` pool (Proxmox VM 105). The `windows` routing exists, but stays off until a Windows host has a launcher. Phase 2 step 1 adds the full gate's two arm64 macOS rows behind their own switch word, `apple-full`.
+Phase 1 enables the `apple` pool (the Mac mini) and the `linux` pool (Proxmox VM 105). The `windows` routing exists, but stays off until a Windows host has a launcher. Phase 2 step 1 adds the full gate's arm64 macOS rows and iOS job behind their own switch word, `apple-full`.
 
 A run routes locally only when all of the following hold:
 
 - Repository variable `RAWLAB_LOCAL_RUNNERS` lists the pool (comma list, e.g. `apple,windows,linux`).
 - The event is a push to this repository, a non-draft pull request whose head is this repository, a manual run, or a scheduled run.
-- For `apple` and `windows`, the run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py` (`("automatic", "models")` moves arm64 macOS rows, iOS, and Windows; `("automatic", "full")` moves only arm64 macOS app + CTest rows when `apple-full` is also set), so every manual group on those pools stays hosted, including the cold full gate. For `linux`, the word `linux` alone routes every trusted run that selects `linux` (automatic `models`, release/hotfix `full` gates, and manual `workflow_dispatch` runs including `cold`); only fork pull requests and a variable without `linux` stay hosted.
+- For `apple` and `windows`, the run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py` (`("automatic", "models")` moves arm64 macOS rows, iOS, and Windows; `("automatic", "full")` moves arm64 macOS app + CTest rows and iOS when `apple-full` is also set), so every manual group on those pools stays hosted, including the cold full gate. For `linux`, the word `linux` alone routes every trusted run that selects `linux` (automatic `models`, release/hotfix `full` gates, and manual `workflow_dispatch` runs including `cold`); only fork pull requests and a variable without `linux` stay hosted.
 
 A routed job requests exactly one label, `rawlab-<pool>-<run id>`, unique to its run (`self-hosted` or generic labels are never requested). A reused `development` push (`mode=reuse`) runs no platform job and routes nothing.
 
@@ -178,7 +178,7 @@ A routed job requests exactly one label, `rawlab-<pool>-<run id>`, unique to its
    ```
 
    Expect output ending with `launcher check: pass` (registers a throwaway `rawlab-probe-` runner, verifies `.runner` metadata and launcher config check without printing credentials, and deletes the registration).
-3. **Enable full-gate arm64 rows**: Add `apple-full` next to `apple` (`apple,apple-full`). Removing `apple-full` returns only full-gate rows to hosted runners.
+3. **Enable full-gate Apple jobs**: Add `apple-full` next to `apple` (`apple,apple-full`). Removing `apple-full` returns only full-gate arm64 macOS and iOS jobs to hosted runners.
 4. **Disable local routing**: Delete `RAWLAB_LOCAL_RUNNERS` or set it empty.
 5. **Recover from an offline pool**: Switch `RAWLAB_LOCAL_RUNNERS` off first, cancel waiting runs, then click **Re-run all jobs** so the selection job re-reads the variable (**Re-run failed jobs** reuses the old local labels and waits again).
 
@@ -270,4 +270,4 @@ Run once after enabling a pool and after any change to the dispatcher, launcher,
 
 - **Shared CI account**: All local jobs in a pool share `rawlab-ci` (and slot SwiftPM/AI caches); only trusted same-repository runs execute there until ephemeral VM runners replace shared hosts.
 - **Guard/API lag**: A registration deleted due to API list lag or a queued fork `self-hosted` request affects availability, never trust. Keep the container DHCP reservation stable for SSH `authorized_keys` IP pinning, and refresh the pinned runner archive on new GitHub runner releases.
-- **Phase 2 status**: Step 1 (`apple-full` for trusted release/hotfix PR arm64 macOS rows) and the `linux` core pool on Proxmox VM 105 are implemented. Step 2 (`windows` pool using `scripts/ci/jit/job-started-windows.sh` under admin-owned Git bash with ancestor `icacls <root> /grant "rawlab-ci:(RX)"` and `C:\Program Files\dotnet` in `runner_path`) has its hook implemented and awaits Windows VM provisioning and attack drill step 5. Android on a local Linux pool remains hosted pending LAN TLS resolution for CMake FetchContent.
+- **Phase 2 status**: Step 1 (`apple-full` for trusted release/hotfix PR arm64 macOS rows and iOS job) and the `linux` core pool on Proxmox VM 105 are implemented. Step 2 (`windows` pool using `scripts/ci/jit/job-started-windows.sh` under admin-owned Git bash with ancestor `icacls <root> /grant "rawlab-ci:(RX)"` and `C:\Program Files\dotnet` in `runner_path`) has its hook implemented and awaits Windows VM provisioning and attack drill step 5. Android on a local Linux pool remains hosted pending LAN TLS resolution for CMake FetchContent.

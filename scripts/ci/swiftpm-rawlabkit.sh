@@ -84,15 +84,29 @@ rawlabkit_flags() {
     (
         lock_owned=0
         cleanup_lock() {
-            [ "$lock_owned" -eq 1 ] && rmdir "$lock_dir" 2>/dev/null || true
+            [ "$lock_owned" -eq 1 ] && rm -rf "$lock_dir" 2>/dev/null || true
         }
         trap 'cleanup_lock' EXIT
         trap 'cleanup_lock; exit 130' INT
         trap 'cleanup_lock; exit 143' TERM
+        local holder_pid
         while ! mkdir "$lock_dir" 2>/dev/null; do
+            if [ -f "$lock_dir/pid" ]; then
+                holder_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+                case "$holder_pid" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        if ! kill -0 "$holder_pid" 2>/dev/null; then
+                            rm -rf "$lock_dir" 2>/dev/null || true
+                            continue
+                        fi
+                        ;;
+                esac
+            fi
             sleep 0.05
         done
         lock_owned=1
+        printf '%s\n' "$$" > "$lock_dir/pid"
         local bin_dir
         if [ "$platform" = macos ]; then
             SDKROOT="$sdk" swift build "${build_args[@]}" --scratch-path "$scratch" >&2
@@ -230,15 +244,29 @@ rawlabnative_flags() {
     (
         lock_owned=0
         cleanup_lock() {
-            [ "$lock_owned" -eq 1 ] && rmdir "$lock_dir" 2>/dev/null || true
+            [ "$lock_owned" -eq 1 ] && rm -rf "$lock_dir" 2>/dev/null || true
         }
         trap 'cleanup_lock' EXIT
         trap 'cleanup_lock; exit 130' INT
         trap 'cleanup_lock; exit 143' TERM
+        local holder_pid
         while ! mkdir "$lock_dir" 2>/dev/null; do
+            if [ -f "$lock_dir/pid" ]; then
+                holder_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+                case "$holder_pid" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        if ! kill -0 "$holder_pid" 2>/dev/null; then
+                            rm -rf "$lock_dir" 2>/dev/null || true
+                            continue
+                        fi
+                        ;;
+                esac
+            fi
             sleep 0.05
         done
         lock_owned=1
+        printf '%s\n' "$$" > "$lock_dir/pid"
         local bin_dir t
         if [ "$platform" = macos ]; then
             SDKROOT="$sdk" swift build "${build_args[@]}" --scratch-path "$scratch" >&2
