@@ -19,9 +19,9 @@ import com.rawlab.android.editor.ui.editorToolIcons
 
 class EditorToolGroupingTest {
     @Test fun everyGroupStartsAtItsDesignatedTool() {
-        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33, 24), EditorAdjustmentGroup.entries.map(EditorAdjustmentRules::defaultTool))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33, 24), EditorAdjustmentRules.visibleGroups(true).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 37, 17, 33, 24), EditorAdjustmentGroup.entries.map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 37, 17, 33), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 37, 17, 33, 24), EditorAdjustmentRules.visibleGroups(true).map(EditorAdjustmentRules::defaultTool))
     }
 
     @Test fun busyDoesNotHideStoredLegacyAuxiliaryObjectMarkers() {
@@ -32,13 +32,15 @@ class EditorToolGroupingTest {
 
     @Test fun toolsFollowTheEightWorkspaceGroupsWithStableIds() {
         assertEquals(
-            listOf(0, 15, 1, 2, 3, 4, 18, 19, 5, 6, 8, 7, 20, 14, 29, 30, 31, 21, 32, 22, 23, 28, 12, 13, 35, 36, 11, 10, 17, 16, 33, 34, 24, 25, 26, 27),
+            listOf(0, 15, 1, 2, 3, 4, 18, 19, 5, 6, 8, 7, 20, 14, 29, 30, 31, 21, 32, 22, 23, 28, 12, 13, 35, 36, 37, 11, 10, 17, 16, 33, 34, 24, 25, 26, 27),
             editorToolOrder,
         )
         assertEquals(listOf(22, 23, 28, 12, 13, 35, 36), EditorAdjustmentRules.tools(EditorAdjustmentGroup.EFFECTS))
+        assertEquals(listOf(37, 11, 10), EditorAdjustmentRules.tools(EditorAdjustmentGroup.DETAIL))
         assertEquals(listOf(33, 34), EditorAdjustmentRules.tools(EditorAdjustmentGroup.LOCAL))
         assertEquals(listOf(24, 25, 26, 27), EditorAdjustmentRules.tools(EditorAdjustmentGroup.HDR_RENDITION))
         assertTrue((24..27).all(EditorAdjustmentRules::supportsHDR))
+        assertTrue(EditorAdjustmentRules.supportsHDR(37))
         assertTrue((28..36).none(EditorAdjustmentRules::supportsHDR))
     }
 

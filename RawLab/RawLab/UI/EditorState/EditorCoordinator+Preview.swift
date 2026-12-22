@@ -155,7 +155,8 @@ extension EditorCoordinator {
             defaultExposureMode: RawSettings.default.exposureMode,
             cameraTemperature: wb?.isCalibrated == true ? wb?.temperature : nil,
             cameraTint: wb?.isCalibrated == true ? wb?.tint : nil,
-            analogAvailable: backend?.adjustmentAnalogAvailable ?? true
+            analogAvailable: backend?.adjustmentAnalogAvailable ?? true,
+            defaultCaptureSharpening: backend?.defaultCaptureSharpening ?? .v4LegacyDefault
         )
     }
 
@@ -183,7 +184,8 @@ extension EditorCoordinator {
                 selectedGroup = .light
                 backend?.hasAdjustmentDraft = false
             }
-            if selectedColorScienceTool != nil {
+            if selectedColorScienceTool != nil &&
+                !(selectedColorScienceTool == .captureSharpening && backend?.isCameraRawHDR == true && backend?.rawSourceSupportsDetail == true) {
                 selectedColorScienceTool = nil
                 selectedAdjustment = .exposure
                 selectedGroup = .light

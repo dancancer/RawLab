@@ -45,6 +45,8 @@
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "DNG créé, mais le suivi de la tâche n’a pas été mis à jour. Vérifiez d’abord le fichier enregistré.";
 "Display P3" = "Display P3";
 "E-6 彩色反转片" = "Diapositive couleur E-6";
+"EXIF 衍射 + 图像估计" = "Diffraction EXIF + estimation d’image";
+"EXIF 衍射估计" = "Estimation de diffraction EXIF";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Les paramètres de curseurs associés (crs:Parameters) du profil Enhanced ne sont pas intégrés dans la LUT autonome.";
 "Failed to load the selected photo." = "Impossible de charger la photo sélectionnée.";
 "Fit %@" = "Adapter %@";
@@ -86,6 +88,7 @@
 "LUT 颜色说明无效或互相冲突，未导入。请核对来源。" = "Les spécifications colorimétriques de la LUT sont invalides ou contradictoires. Elle n’a pas été importée. Vérifiez la source.";
 "No image loaded." = "Aucune image chargée.";
 "ProPhoto RGB" = "ProPhoto RGB";
+"RAW 前端" = "Pré-traitement RAW";
 "RAW 照片" = "Photo RAW";
 "RAW 细节优化" = "Optimisation des détails RAW";
 "RAW 降噪" = "Réduction du bruit RAW";
@@ -167,6 +170,7 @@
 "仅 RAW 照片支持镜头校正。" = "La correction de l’objectif est réservée aux photos RAW.";
 "仅作用于明度" = "Luminance uniquement";
 "仅在暗角强度为负值时可用。" = "Disponible uniquement lorsque l’intensité du vignettage est négative.";
+"仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。" = "S’applique uniquement aux nouveaux fichiers RAW non modifiés ; les réglages existants restent inchangés.";
 "仅已修改" = "Modifiés uniquement";
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Seul le style de vignettage standard (Style 1) est pris en charge ; ce réglage a été ignoré.";
 "仅显示在本机用 RawLab 打开过的照片。" = "Photos ouvertes avec RawLab sur cet appareil.";
@@ -285,7 +289,9 @@
 "切换" = "Changer";
 "切换到 S 曲线将移除当前控制点，可撤销此操作。" = "Le passage à la courbe en S supprime les points actuels. Cette modification peut être annulée.";
 "切换曲线模式" = "Changer le mode de courbe";
+"切换至 v4" = "Passer en v4";
 "初代 ZV-E10 可使用机身“智能手机连接”中的连接画面；无需把蓝牙配对作为必经步骤。" = "Le ZV-E10 d’origine peut utiliser l’écran Connexion sous Connexion smartphone. L’association Bluetooth n’est pas obligatoire.";
+"初始半径" = "Rayon initial";
 "删除" = "Supprimer";
 "删除控制点" = "Supprimer le point";
 "删除标记" = "Supprimer le point";
@@ -361,19 +367,23 @@
 "同步调整" = "Synchroniser les réglages";
 "向右旋转 90°" = "Pivoter de 90° à droite";
 "向左旋转 90°" = "Pivoter de 90° à gauche";
+"启用捕获锐化" = "Activer la netteté d’acquisition";
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
 "品红滤色" = "Filtre magenta";
+"噪声保护" = "Protection contre le bruit";
 "四分之一灵敏度" = "Sensibilité divisée par quatre";
 "四面体" = "Tétraédrique";
 "回到迁移前" = "Restaurer les réglages d’origine";
+"图像锐度估计" = "Estimation de netteté d’image";
 "圆度" = "Rondeur";
 "在参考视图中对比" = "Comparer dans la vue de référence";
 "在照片上取色并上下拖动" = "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Sélectionnez la prise de vue unique et conservez les originaux sur la carte mémoire. Les images de visée et miniatures ne confirment pas l’enregistrement des originaux.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Ouvrez Connexion smartphone sur l’appareil et consultez son nom Wi-Fi et son mot de passe. Vous pouvez aussi vous connecter dans les réglages Wi-Fi du système, puis revenir.";
 "在系统 Wi-Fi 设置连接" = "Connexion via Réglages Wi-Fi";
+"在细节中调整" = "Régler dans Détail";
 "在连接页查找并选择相机，按手机和相机提示完成配对，再允许系统加入相机 Wi-Fi。蓝牙配对成功不等于照片连接已经建立。" = "Recherchez et sélectionnez l’appareil, suivez les instructions d’association sur les deux appareils, puis autorisez la connexion à son Wi-Fi. L’association Bluetooth seule n’établit pas le transfert de photos.";
 "场景" = "Scène";
 "场景线性" = "Linéaire de scène";
@@ -574,6 +584,7 @@
 "应用草稿" = "Appliquer le brouillon";
 "应用草稿并继续" = "Appliquer le brouillon et continuer";
 "应用预设" = "Appliquer le préréglage";
+"建议在 100% 缩放下查看捕获锐化细节。" = "Affichez à 100 % pour examiner les détails de la netteté d’acquisition.";
 "开启" = "Activé";
 "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Se cumule avec la courbe d'affichage RawLab pour un rendu plus proche d'Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "Lorsque cette option est activée, Aliyun traite le nombre d’utilisations des fonctionnalités et stocke les données en Chine continentale. Le SDK peut collecter des identifiants d’appareil, des informations sur l’appareil et le système, le réseau/IP, la région et les sessions.";
@@ -667,11 +678,15 @@
 "拖动照片调整曲线；退出目标模式后可平移。" = "Faites glisser la photo pour régler la courbe. Quittez le mode ciblé pour la déplacer.";
 "拖动照片调整颜色；退出目标模式后可平移。" = "Faites glisser la photo pour régler la couleur. Quittez le mode ciblé pour la déplacer.";
 "拖动边角裁切，拖动画面内移动选区。" = "Faites glisser un coin pour recadrer ; faites glisser à l’intérieur de la zone pour la déplacer.";
+"指定数值" = "Valeur fixe";
 "指定长边" = "Spécifier le bord long";
 "按已确认条件比较缩小后的 sRGB 像素；差异越小表示越接近此参考，效果仍未验证。" = "Compare des pixels sRGB réduits selon les conditions confirmées ; un écart plus faible indique une plus grande proximité avec cette référence, mais le rendu reste non vérifié.";
 "按每张照片" = "Par photo";
 "按每张调整导出" = "Exporter avec les réglages de chaque photo";
 "按每张调整导出…" = "Exporter avec les réglages de chaque photo…";
+"捕获锐化" = "Netteté de capture";
+"捕获锐化需要处理 v4。" = "La netteté d’acquisition nécessite le traitement v4.";
+"捕获锐化（新建 RAW）" = "Netteté de capture (Nouveau RAW)";
 "损坏的外观" = "Look endommagé";
 "损坏的快照" = "Instantané endommagé";
 "损坏的预设" = "Préréglage endommagé";
@@ -727,6 +742,7 @@
 "无效的光学效果参数" = "Valeurs d’optique argentique non valides";
 "无效的几何参数" = "Paramètres géométriques non valides";
 "无效的局部蒙版参数" = "Paramètres de masque local invalides";
+"无效的捕获锐化参数" = "Valeurs de netteté de capture non valides";
 "无效的暗角或颗粒参数" = "Paramètre de vignettage ou de grain invalide";
 "无效的曝光基准" = "Référence d'exposition invalide";
 "无效的曲线参数" = "Valeurs de courbe non valides";
@@ -1065,6 +1081,7 @@
 "白炽灯" = "Incandescent";
 "白色" = "Blancs";
 "白色色阶" = "Blancs";
+"白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护" = "Blanc : accentué · Noir : protégé du bruit · Rouge : protection écrêtage";
 "目标所需的外观不可用，请先导入外观。" = "Le rendu requis est indisponible. Importez-le d’abord.";
 "目标无法保留未选参数，请调整复制范围。" = "Les réglages non sélectionnés ne peuvent pas être préservés. Modifiez la sélection à copier.";
 "目标照片" = "Photos cibles";
@@ -1178,6 +1195,7 @@
 "编辑控制点" = "Modifier le point";
 "编辑状态" = "État de modification";
 "缩放与显示" = "Zoom et affichage";
+"缩放至 1:1" = "Zoomer à 1:1";
 "缺少完整色温信息，无法建立自定义白平衡。" = "Métadonnées de balance des blancs incomplètes ; impossible d'établir une balance en Kelvin.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "Les données de balance des blancs à la prise de vue sont manquantes ; le rendu de la recette ne peut donc pas être préservé.";
 "缺少有效相机校准，保留拍摄时白平衡" = "Étalonnage de l’appareil photo invalide ; conservation de la balance des blancs de la prise de vue";
@@ -1196,7 +1214,10 @@
 "胶片模拟" = "Simulation de film";
 "自动" = "Auto";
 "自动 HDR" = "HDR automatique";
+"自动估计：%@" = "Estimation auto : %@";
 "自动匹配" = "Automatique";
+"自动半径" = "Rayon automatique";
+"自动噪声保护" = "Protection auto contre le bruit";
 "自动源" = "Source auto";
 "自动白平衡直扫" = "Scan direct BDB auto";
 "自动蒙版" = "Masque automatique";
@@ -1263,6 +1284,7 @@
 "覆盖预设？" = "Remplacer le préréglage ?";
 "观察层" = "Calque d’inspection";
 "视频范围（10 位 64–940）" = "Plage vidéo (10 bits 64–940)";
+"角部半径增强" = "Renforcement du rayon en coin";
 "计算与参考的差异" = "Calculer l’écart avec la référence";
 "记录详细诊断日志" = "Enregistrer des journaux de diagnostic détaillés";
 "设置" = "Réglages";
@@ -1365,6 +1387,7 @@
 "连接相机以导入" = "Connecter pour importer";
 "连接相机以拍摄" = "Connecter pour photographier";
 "连接遇到问题" = "Problème de connexion";
+"迭代次数" = "Itérations";
 "退出参考视图" = "Quitter la vue de référence";
 "退出目标调整" = "Quitter le réglage ciblé";
 "退出纯预览" = "Quitter l’aperçu immersif";
@@ -1429,6 +1452,7 @@
 "重置当前颜色" = "Réinitialiser la couleur actuelle";
 "重置当前颜色（%@）" = "Réinitialiser la couleur actuelle (%@)";
 "重置所有调整并返回中性" = "Réinitialiser tous les réglages et revenir au rendu neutre";
+"重置捕获锐化" = "Réinitialiser la netteté d’acquisition";
 "重置本工具" = "Réinitialiser cet outil";
 "重置污点修复？" = "Réinitialiser le correcteur localisé ?";
 "重置调整" = "Réinitialiser les réglages";
@@ -1444,6 +1468,7 @@
 "锐化半径" = "Rayon de netteté";
 "锐化细节" = "Détail de netteté";
 "锐化蒙版" = "Masquage de netteté";
+"锐化蒙版预览" = "Aperçu du masque de netteté";
 "锐度强度" = "Intensité d'acutance";
 "镜像" = "Miroir";
 "镜头" = "Objectif";
@@ -1461,6 +1486,7 @@
 "闪光灯" = "Flash";
 "问题简述（选填，勿填个人隐私）" = "Brève description du problème (facultatif, sans données personnelles)";
 "阈值" = "Seuil";
+"防振铃" = "Anti-halo";
 "阴天" = "Nuageux";
 "阴影" = "Ombres";
 "阴影色调" = "Teinte des ombres";
@@ -1474,6 +1500,7 @@
 "隐私设置" = "Paramètres de confidentialité";
 "隐藏密码" = "Masquer le mot de passe";
 "隐藏照片信息" = "Masquer les informations de la photo";
+"需处理 v4" = "Nécessite le traitement v4";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "L’autorisation d’accès à l’appareil photo est requise pour scanner le QR code. Autorisez l’accès ou connectez-vous manuellement au Wi-Fi ci-dessous.";
 "霓虹都市 · 冷青粉紫" = "Ville néon · cyan froid et rose-violet";
 "青" = "Cyan";
@@ -1546,6 +1573,8 @@
 "默认" = "Par défaut";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valeur par défaut : %@ ; plage : de %@ à %@ ; pas : %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Désactivé par défaut. Activez cette option pour reproduire un problème, puis enregistrez l’archive sur l’appareil ou envoyez-la.";
+"默认基准" = "Référence par défaut";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.";
+"默认开启捕获锐化" = "Activer la netteté de capture par défaut";
 "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "La localisation (GPS), les numéros de série du boîtier/de l’objectif et le nom du propriétaire sont supprimés par défaut.";
 "默认降噪设置" = "Réglages de réduction du bruit par défaut";

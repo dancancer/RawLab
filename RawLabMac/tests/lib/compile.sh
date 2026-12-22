@@ -204,6 +204,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+InputProfile.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AIDenoise.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+CacheAndGPU.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+CaptureSharpening.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+BatchSelection.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ProcessingMigration.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+HDR.swift"

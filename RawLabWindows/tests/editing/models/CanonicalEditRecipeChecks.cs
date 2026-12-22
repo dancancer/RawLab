@@ -406,5 +406,70 @@ internal static class CanonicalEditRecipeChecks
               preservedFutureFilm.HasValue &&
               preservedFutureFilm.Value.GetProperty("grain").GetProperty("future_grain").GetInt32() == 42,
             "Disabled FilmEmulsion with unknown future keys is preserved instead of collapsed to null");
+
+        var csLegacy = new Adjustments { Processing = ProcessingIdentity.V4 };
+        var csLegacyJson = JsonNode.Parse(CanonicalEditRecipe.Encode(csLegacy, isRaster: false))!.AsObject();
+        Check(csLegacyJson["schema_version"]!.GetValue<int>() <= 18 &&
+              !csLegacyJson.ContainsKey("raw_detail") &&
+              !csLegacyJson["edits"]!.AsObject().ContainsKey("capture_sharpening"),
+            "v4 legacy Capture Sharpening default omits raw_detail and capture_sharpening with schema <= 18");
+
+        var csSimpleOff = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
+        var csSimpleOffJson = JsonNode.Parse(CanonicalEditRecipe.Encode(csSimpleOff, isRaster: false))!.AsObject();
+        Check(csSimpleOffJson["schema_version"]!.GetValue<int>() == 23 &&
+              csSimpleOffJson["raw_detail"]!.GetValue<string>() == "off" &&
+              !csSimpleOffJson["edits"]!.AsObject().ContainsKey("capture_sharpening"),
+            "v4 legacy simple off emits schema_version 23 with raw_detail=off and no capture_sharpening");
+
+        var csV2 = new Adjustments
+        {
+            Processing = ProcessingIdentity.V4,
+            CaptureSharpening = new CaptureSharpeningSettings(
+                Enabled: true,
+                RadiusMode: CaptureSharpeningRadiusMode.Manual,
+                Radius: 1.12,
+                ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+                Threshold: 38.0,
+                Iterations: 6,
+                AntiRinging: false,
+                CornerBoost: 0.25)
+        };
+        var csV2Json = JsonNode.Parse(CanonicalEditRecipe.Encode(csV2, isRaster: false))!.AsObject();
+        var csObj = csV2Json["edits"]!["capture_sharpening"]!.AsObject();
+        Check(csV2Json["schema_version"]!.GetValue<int>() == 27 &&
+              !csV2Json.ContainsKey("raw_detail") &&
+              csObj["enabled"]!.GetValue<bool>() &&
+              csObj["radius_mode"]!.GetValue<string>() == "manual" &&
+              Math.Abs(csObj["radius"]!.GetValue<double>() - 1.12) < 1e-6 &&
+              csObj["threshold_mode"]!.GetValue<string>() == "manual" &&
+              Math.Abs(csObj["threshold"]!.GetValue<double>() - 38.0) < 1e-6 &&
+              csObj["iterations"]!.GetValue<int>() == 6 &&
+              !csObj["anti_ringing"]!.GetValue<bool>() &&
+              Math.Abs(csObj["corner_boost"]!.GetValue<double>() - 0.25) < 1e-6,
+            "v4 Capture Sharpening v2 emits schema_version 27 with edits.capture_sharpening and omits raw_detail");
+
+        var csV2Raster = JsonNode.Parse(CanonicalEditRecipe.Encode(csV2, isRaster: true))!.AsObject();
+        Check(csV2Raster["schema_version"]!.GetValue<int>() < 27 &&
+              !csV2Raster["edits"]!.AsObject().ContainsKey("capture_sharpening"),
+            "Raster canonical recipe ignores capture_sharpening and never promotes to schema_version 27");
+
+        var hdrCamV4Info = new HDRSourceInfo(HDRProbeState.Supported, 100, 80, 1, HDRNative.ContainerCameraRaw,
+            0, HDRNative.ColorSrgb, 0, HDRNative.HeadroomUnknown, new byte[32])
+        {
+            CameraProcessingVersion = 4
+        };
+        var hdrCamV2Json = JsonNode.Parse(HDRNative.BuildCameraRawDecodeJson(hdrCamV4Info, null, cameraAI: false, captureSharpening: csV2.CaptureSharpening))!.AsObject();
+        var hdrCamCs = hdrCamV2Json["camera_development"]!["capture_sharpening"]!.AsObject();
+        Check(hdrCamV2Json["camera_development"]!["raw_detail"] == null &&
+              hdrCamCs["radius_mode"]!.GetValue<string>() == "manual" &&
+              Math.Abs(hdrCamCs["radius"]!.GetValue<double>() - 1.12) < 1e-6 &&
+              hdrCamCs["iterations"]!.GetValue<int>() == 6,
+            "Camera RAW HDR v4 decode JSON emits camera_development.capture_sharpening");
+
+        var hdrCamV3Info = hdrCamV4Info with { CameraProcessingVersion = 3 };
+        var hdrCamV3CsJson = JsonNode.Parse(HDRNative.BuildCameraRawDecodeJson(hdrCamV3Info, null, cameraAI: false, captureSharpening: csV2.CaptureSharpening))!.AsObject();
+        Check(hdrCamV3CsJson["camera_development"]!["capture_sharpening"] == null &&
+              hdrCamV3CsJson["camera_development"]!["raw_detail"] == null,
+            "Camera RAW HDR v3 decode JSON omits capture_sharpening");
     }
 }

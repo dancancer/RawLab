@@ -199,27 +199,30 @@ public struct AdjustmentTransferScope: Equatable, Hashable {
     public var kind: Kind
     public var includeMasks: Bool
     public var includeHeal: Bool
+    public var includeCaptureSharpening: Bool
 
-    public init(kind: Kind, includeMasks: Bool = false, includeHeal: Bool = false) {
+    public init(kind: Kind, includeMasks: Bool = false, includeHeal: Bool = false, includeCaptureSharpening: Bool = false) {
         self.kind = kind
         self.includeMasks = includeMasks
         self.includeHeal = includeHeal
+        self.includeCaptureSharpening = includeCaptureSharpening
     }
 
     public static var all: Self { .init(kind: .all) }
     public static var modified: Self { .init(kind: .modified) }
-    public static func all(includeMasks: Bool = false, includeHeal: Bool = false) -> Self {
-        .init(kind: .all, includeMasks: includeMasks, includeHeal: includeHeal)
+    public static func all(includeMasks: Bool = false, includeHeal: Bool = false, includeCaptureSharpening: Bool = false) -> Self {
+        .init(kind: .all, includeMasks: includeMasks, includeHeal: includeHeal, includeCaptureSharpening: includeCaptureSharpening)
     }
-    public static func modified(includeMasks: Bool = false, includeHeal: Bool = false) -> Self {
-        .init(kind: .modified, includeMasks: includeMasks, includeHeal: includeHeal)
+    public static func modified(includeMasks: Bool = false, includeHeal: Bool = false, includeCaptureSharpening: Bool = false) -> Self {
+        .init(kind: .modified, includeMasks: includeMasks, includeHeal: includeHeal, includeCaptureSharpening: includeCaptureSharpening)
     }
     public static func custom(
         _ fields: Set<AdjustmentTransferField>,
         includeMasks: Bool = false,
-        includeHeal: Bool = false
+        includeHeal: Bool = false,
+        includeCaptureSharpening: Bool = false
     ) -> Self {
-        .init(kind: .custom(fields), includeMasks: includeMasks, includeHeal: includeHeal)
+        .init(kind: .custom(fields), includeMasks: includeMasks, includeHeal: includeHeal, includeCaptureSharpening: includeCaptureSharpening)
     }
     public static var standard: Self { .custom(AdjustmentTransferField.common) }
     public static func standard(isHDR: Bool, analogAvailable: Bool = true) -> Self {

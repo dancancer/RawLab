@@ -43,8 +43,10 @@ public enum HDRAdjustmentTransfer {
 
     public static func capture(settings: HDRSettings, identifier: String, processingVersion: Int,
                                scope: AdjustmentTransferScope, cameraRAW: Bool = false) throws -> AdjustmentTransferPayload {
-        if scope.includeMasks || scope.includeHeal {
-            throw AdjustmentTransferError.incompatible(scope.includeMasks ? "local_masks" : "spot_heal")
+        if scope.includeMasks || scope.includeHeal || scope.includeCaptureSharpening {
+            throw AdjustmentTransferError.incompatible(
+                scope.includeMasks ? "local_masks" : (scope.includeHeal ? "spot_heal" : "capture_sharpening")
+            )
         }
         guard settings.mode == .hdr, settings.isValid else { throw AdjustmentTransferError.invalidPayload("hdr.settings") }
         let allowed = Field.hdrTransferFields(cameraRAW: cameraRAW)

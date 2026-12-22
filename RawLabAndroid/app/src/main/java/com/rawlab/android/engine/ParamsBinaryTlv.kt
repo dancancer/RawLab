@@ -6,6 +6,7 @@ import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.TiffCompression
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.BwMixerSettings
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.ColorGradingSettings
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
@@ -330,7 +331,7 @@ internal class TlvFrameBuilder(
                 require(!sawCamDevField) { "TAG_HDR_CAMDEV_PRESENT=false conflicts with camera_development tags" }
                 sawCamDevFalse = true
             }
-        } else if (tag in 0x0801..0x080F) {
+        } else if (tag in 0x0801..0x0814) {
             require(!sawCamDevFalse) { "camera_development tag conflicts with TAG_HDR_CAMDEV_PRESENT=false" }
             sawCamDevField = true
         }
@@ -388,6 +389,7 @@ internal class ParamsCanonicalState private constructor(
     val hsl: FloatArray,
     val hdrCamDevPresent: Boolean,
     val inputProfileState: InputProfileTlvState = InputProfileTlvState(),
+    val captureSharpeningState: CaptureSharpeningSettings = CaptureSharpeningSettings(),
 ) {
     companion object {
         fun fromSdr(
@@ -525,7 +527,8 @@ internal class ParamsCanonicalState private constructor(
                 InputProfileTlvState()
             }
 
-            val rawDetailOff = !isRaster && settings.processing.version == 4 && !settings.rawDetail
+            val csState = if (!isRaster && settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
+            val requiresCsV27 = csState.requiresSchemaV27; val rawDetailOff = csState.isLegacyV4SimpleOff()
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
                 !renderSc.isDefault || !settings.bwMixer.isDefault || renderTex != 0f ||
@@ -533,6 +536,7 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                requiresCsV27 -> 27L
                 sendsInputProfile -> 25L
                 hasV24OutputOptions -> 24L
                 rawDetailOff -> 23L
@@ -551,7 +555,6 @@ internal class ParamsCanonicalState private constructor(
             val rec = RecordAssembler()
             rec.u32(TlvTag.SCHEMA_VERSION, schemaVersion)
             rec.u32(TlvTag.PROCESSING_VERSION, settings.processing.version.toLong())
-            rec.u32(TlvTag.RAW_DETAIL, if (rawDetailOff) 0L else 1L)
             rec.u32(TlvTag.X3F_MODE, if (sendsInputProfile) 0L else settings.x3fMode.nativeValue.toLong())
             rec.utf8(TlvTag.INPUT_PATH, "")
             rec.bool(TlvTag.RASTER_INPUT, isRaster)
@@ -666,13 +669,8 @@ internal class ParamsCanonicalState private constructor(
                 rec.blob(TlvTag.SPOT_HEAL, ParamsBinaryTlv.encodeSpotHealBlob(settings.spotHeal))
             }
 
-            return ParamsCanonicalState(
-                TlvMode.SDR,
-                rec.map,
-                hslArr,
-                hdrCamDevPresent = false,
-                inputProfileState = inputProfileTlv,
-            )
+            return ParamsCanonicalState(TlvMode.SDR, rec.map, hslArr, hdrCamDevPresent = false,
+                inputProfileState = inputProfileTlv, captureSharpeningState = csState)
         }
 
         fun fromHdr(
@@ -685,7 +683,7 @@ internal class ParamsCanonicalState private constructor(
             profileDirectory: File? = null,
             cameraProcessingVersion: Int? = null,
             useCameraAi: Boolean = false,
-            cameraRawDetail: Boolean = true,
+            cameraRawDetail: Boolean = true, cameraCaptureSharpening: CaptureSharpeningSettings? = null,
         ): ParamsCanonicalState {
             val effectiveVersion = maxOf(settings.processingVersion, if (outputSharpening != OutputSharpening.OFF) 9 else 1)
             val schemaVersion = when (effectiveVersion) {
@@ -840,6 +838,7 @@ internal class ParamsCanonicalState private constructor(
             rec.u32(TlvTag.HDR_BASE_COLOR, 1L)
 
             val camDevPresent = camera != null
+            var hdrCsState = CaptureSharpeningSettings()
             rec.bool(TlvTag.HDR_CAMDEV_PRESENT, camDevPresent)
             if (camera != null) {
                 rec.u32(TlvTag.HDR_CAMDEV_WB_MODE, if (camera.customWhiteBalance) 1L else 0L)
@@ -852,8 +851,7 @@ internal class ParamsCanonicalState private constructor(
                 rec.bool(TlvTag.HDR_CAMDEV_LENS_VIGNETTING, camera.lensVignetting)
                 rec.bool(TlvTag.HDR_CAMDEV_LENS_AUTO_CROP, camera.lensAutoCrop)
                 val camLensId = camera.lensProfile.orEmpty()
-                if (camLensId.isEmpty()) rec.nullUtf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID)
-                else rec.utf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID, camLensId)
+                if (camLensId.isEmpty()) rec.nullUtf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID) else rec.utf8(TlvTag.HDR_CAMDEV_LENS_PROFILE_ID, camLensId)
                 val profile = camera.cameraProfile
                 if (profile != null) {
                     val assetPath = if (profileDirectory != null) {
@@ -870,10 +868,10 @@ internal class ParamsCanonicalState private constructor(
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
                 val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
                 rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
-                rec.u32(TlvTag.HDR_CAMDEV_RAW_DETAIL, if (effectiveCamVersion == 4 && !cameraRawDetail) 0L else 1L)
+                hdrCsState = if (effectiveCamVersion == 4) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
             }
 
-            return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent)
+            return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent, captureSharpeningState = hdrCsState)
         }
 
         private fun addGeometry(rec: RecordAssembler, geometry: GeometrySettings) {
@@ -1046,12 +1044,7 @@ internal object ParamsBinaryTlv {
         val outputFormatCode = state.records[TlvTag.OUTPUT_FORMAT]?.payload?.takeIf { it.size == 4 }
             ?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: 0
         for ((tag, record) in state.records) {
-            if (state.mode == TlvMode.HDR && tag in 0x0801..0x080F && !state.hdrCamDevPresent) {
-                continue
-            }
-            if ((tag == TlvTag.RAW_DETAIL || tag == TlvTag.HDR_CAMDEV_RAW_DETAIL) && record.payload.size == 4 &&
-                ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN).int == 1
-            ) {
+            if (state.mode == TlvMode.HDR && tag in 0x0801..0x0814 && !state.hdrCamDevPresent) {
                 continue
             }
             if (tag == TlvTag.TIFF_COMPRESSION && outputFormatCode != 5 && record.payload.size == 4 &&
@@ -1075,6 +1068,9 @@ internal object ParamsBinaryTlv {
         if (state.mode == TlvMode.SDR && state.inputProfileState.source != InputProfileTlvSource.NONE) {
             appendFullInputProfile(fb, state.inputProfileState)
         }
+        if (state.mode == TlvMode.SDR || state.hdrCamDevPresent) {
+            CaptureSharpeningTlv.appendFull(fb, state.captureSharpeningState, state.mode == TlvMode.HDR)
+        }
         return fb.build()
     }
 
@@ -1091,7 +1087,7 @@ internal object ParamsBinaryTlv {
                 }
                 continue
             }
-            if (next.mode == TlvMode.HDR && tag in 0x0801..0x080F) {
+            if (next.mode == TlvMode.HDR && tag in 0x0801..0x0814) {
                 if (!next.hdrCamDevPresent) continue
                 if (!previous.hdrCamDevPresent) {
                     fb.addRecord(nextRecord)
@@ -1116,6 +1112,10 @@ internal object ParamsBinaryTlv {
 
         if (next.mode == TlvMode.SDR) {
             appendInputProfilePatch(fb, previous.inputProfileState, next.inputProfileState)
+            CaptureSharpeningTlv.appendPatch(fb, previous.captureSharpeningState, next.captureSharpeningState, false)
+        } else if (next.hdrCamDevPresent) {
+            if (!previous.hdrCamDevPresent) CaptureSharpeningTlv.appendFull(fb, next.captureSharpeningState, true)
+            else CaptureSharpeningTlv.appendPatch(fb, previous.captureSharpeningState, next.captureSharpeningState, true)
         }
 
         val changedHsl = ArrayList<Int>(24)

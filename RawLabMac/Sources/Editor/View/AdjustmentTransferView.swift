@@ -13,6 +13,7 @@ struct AdjustmentTransferView: View {
     @State private var fields = AdjustmentTransferField.common
     @State private var includeMasks = false
     @State private var includeHeal = false
+    @State private var includeCaptureSharpening = false
     @State private var targets: [URL] = []
     @State private var payload: AdjustmentTransferPayload?
     @State private var prepared: PreparedAdjustmentTransfer?
@@ -34,10 +35,11 @@ struct AdjustmentTransferView: View {
     private var selectedScope: AdjustmentTransferScope {
         let masks = !model.settings.isHDREditing && includeMasks
         let heal = !model.settings.isHDREditing && includeHeal
+        let captureSharpening = model.canTransferCaptureSharpening && includeCaptureSharpening
         switch scope {
-        case "all": return .all(includeMasks: masks, includeHeal: heal)
-        case "modified": return .modified(includeMasks: masks, includeHeal: heal)
-        default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+        case "all": return .all(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
+        case "modified": return .modified(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
+        default: return .custom(fields, includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
         }
     }
     private var scopePreview: Result<AdjustmentTransferPayload, Error> {
@@ -74,6 +76,7 @@ struct AdjustmentTransferView: View {
                 fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 includeMasks = false
                 includeHeal = false
+                includeCaptureSharpening = false
             }
             if kind == .paste || kind == .synchronize {
                 payload = preset?.payload ?? model.adjustmentSheetPayload ?? model.adjustmentClipboard
@@ -94,6 +97,7 @@ struct AdjustmentTransferView: View {
             if isHDR {
                 includeMasks = false
                 includeHeal = false
+                includeCaptureSharpening = false
             }
         }
         .onDisappear {
@@ -115,7 +119,9 @@ struct AdjustmentTransferView: View {
                 allowed: model.adjustmentTransferFields,
                 includeMasks: $includeMasks,
                 includeHeal: $includeHeal,
-                allowsLocalEdits: !model.settings.isHDREditing
+                allowsLocalEdits: !model.settings.isHDREditing,
+                includeCaptureSharpening: $includeCaptureSharpening,
+                allowsCaptureSharpening: model.canTransferCaptureSharpening
             )
             HStack {
                 Spacer()

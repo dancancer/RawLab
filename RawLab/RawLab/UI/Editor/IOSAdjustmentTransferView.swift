@@ -15,6 +15,7 @@ struct IOSAdjustmentTransferView: View {
     @State private var fields = AdjustmentTransferField.common
     @State private var includeMasks = false
     @State private var includeHeal = false
+    @State private var includeCaptureSharpening = false
     @State private var photos: [IOSAdjustmentPhoto] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showingPhotos = false
@@ -41,13 +42,19 @@ struct IOSAdjustmentTransferView: View {
         pasteResults.isEmpty && ((prepared == nil && message != nil) || prepared?.targets.contains { $0.error != nil } == true)
     }
 
+    private var canIncludeCaptureSharpening: Bool {
+        !settings.isHDREditing && model.sourceKind == .raw && !model.sourceIsX3f &&
+            model.rawSourceSupportsDetail && settings.processing == .v4
+    }
+
     private var transferScope: AdjustmentTransferScope {
         let masks = !settings.isHDREditing && includeMasks
         let heal = !settings.isHDREditing && includeHeal
+        let captureSharpening = canIncludeCaptureSharpening && includeCaptureSharpening
         switch scope {
-        case "all": return .all(includeMasks: masks, includeHeal: heal)
-        case "modified": return .modified(includeMasks: masks, includeHeal: heal)
-        default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+        case "all": return .all(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
+        case "modified": return .modified(includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
+        default: return .custom(fields, includeMasks: masks, includeHeal: heal, includeCaptureSharpening: captureSharpening)
         }
     }
 
@@ -93,6 +100,7 @@ struct IOSAdjustmentTransferView: View {
                 fields = settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common(analogAvailable: model.adjustmentAnalogAvailable)
                 includeMasks = false
                 includeHeal = false
+                includeCaptureSharpening = false
             }
             if kind == .paste {
                 payload = synchronization?.payload ?? preset?.payload ?? model.adjustmentSession?.clipboard
@@ -119,12 +127,14 @@ struct IOSAdjustmentTransferView: View {
             fields: $fields,
             includeMasks: $includeMasks,
             includeHeal: $includeHeal,
+            includeCaptureSharpening: $includeCaptureSharpening,
             preview: scopePreview,
             lookName: model.adjustmentSummaryLookName,
             errorMessage: { model.adjustmentErrorMessage($0) },
             sourceName: model.sourceDisplayName ?? "",
             allowed: model.adjustmentTransferFields(for: settings),
-            allowMasksAndHeal: !settings.isHDREditing
+            allowMasksAndHeal: !settings.isHDREditing,
+            allowCaptureSharpening: canIncludeCaptureSharpening
         )
         Section {
             Button(L10n.text("复制调整")) {

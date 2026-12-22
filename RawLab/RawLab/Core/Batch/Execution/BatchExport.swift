@@ -704,7 +704,7 @@ final class BatchExportModel {
             let processor = Sony2FujiProcessor()
             if targetSettings.isHDREditing,let hdr=targetSettings.hdr {
                 let pair=try processor.processHDR(url:target.sourceURL,settings:hdr,previewLongEdge:1280,
-                    processing:targetSettings.processing,rawDetail:targetSettings.rawDetail,proRAWDecodeVersion:targetSettings.proRAWDecodeVersion)
+                    processing:targetSettings.processing,rawDetail:targetSettings.rawDetail,captureSharpening:targetSettings.captureSharpening,proRAWDecodeVersion:targetSettings.proRAWDecodeVersion)
                 let presentation=try HDRPresentation(pair)
                 return Preview(image:UIImage(cgImage:presentation.sdrImage),hdr:presentation)
             }

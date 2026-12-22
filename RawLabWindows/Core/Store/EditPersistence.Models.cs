@@ -62,8 +62,15 @@ public sealed record AdjustmentSnapshot(
     private readonly bool? rawDetail;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? RawDetail { get => rawDetail; init => rawDetail = value == false ? false : null; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CaptureSharpeningSettings? CaptureSharpening { get; init; }
     [JsonIgnore]
-    internal bool EffectiveRawDetail => Processing.Version == 4 ? (RawDetail ?? true) : true;
+    internal CaptureSharpeningSettings EffectiveCaptureSharpening =>
+        Processing.Version == 4
+            ? CaptureSharpeningSettings.ResolveEffective(RawDetail ?? true, CaptureSharpening)
+            : CaptureSharpeningSettings.Default;
+    [JsonIgnore]
+    internal bool EffectiveRawDetail => EffectiveCaptureSharpening.Enabled;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CameraInputProfileSettings? InputProfile { get; init; }
     [JsonIgnore]
@@ -121,7 +128,7 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
-    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && EffectiveRawDetail == other.EffectiveRawDetail && EffectiveInputProfile == other.EffectiveInputProfile && X3fMode == other.X3fMode &&
+    public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && EffectiveRawDetail == other.EffectiveRawDetail && EffectiveCaptureSharpening == other.EffectiveCaptureSharpening && EffectiveInputProfile == other.EffectiveInputProfile && X3fMode == other.X3fMode &&
         AIDenoiseEnabled == other.AIDenoiseEnabled && MasterRecipeID == other.MasterRecipeID && MasterRecipeSettingsVersion == other.MasterRecipeSettingsVersion && ExposureMode == other.ExposureMode && CameraWhiteBalance == other.CameraWhiteBalance &&
         AsShotTemperature == other.AsShotTemperature && AsShotTint == other.AsShotTint && Values.SequenceEqual(other.Values) &&
         (Denoise ?? new()) == (other.Denoise ?? new()) &&

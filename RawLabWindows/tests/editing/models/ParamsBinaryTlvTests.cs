@@ -218,6 +218,115 @@ public sealed class ParamsBinaryTlvTests
         }
     }
 
+    [Fact]
+    public void SdrAndHdrCaptureSharpeningV2EmitTlvTagsAndIncrementalPatches()
+    {
+        static uint ReadU32(byte[] frame, ParamsBinaryTlv.Tag tag) =>
+            BinaryPrimitives.ReadUInt32LittleEndian(FindRecordPayload(frame, tag));
+        static float ReadF32(byte[] frame, ParamsBinaryTlv.Tag tag) =>
+            BinaryPrimitives.ReadSingleLittleEndian(FindRecordPayload(frame, tag));
+
+        var v4Legacy = new Adjustments { Processing = ProcessingIdentity.V4 };
+        var v4Auto = new Adjustments { Processing = ProcessingIdentity.V4, CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var v4Manual = new Adjustments
+        {
+            Processing = ProcessingIdentity.V4,
+            CaptureSharpening = new CaptureSharpeningSettings(
+                Enabled: true,
+                RadiusMode: CaptureSharpeningRadiusMode.Manual,
+                Radius: 1.25,
+                ThresholdMode: CaptureSharpeningThresholdMode.Manual,
+                Threshold: 35.0,
+                Iterations: 6,
+                AntiRinging: false,
+                CornerBoost: 0.25)
+        };
+
+        var sLegacy = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Legacy, isRaster: false);
+        var sAuto = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Auto, isRaster: false);
+        var sManual = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Manual, isRaster: false);
+        var sRaster = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Manual, isRaster: true);
+
+        var fullAuto = sAuto.EncodeFullSnapshot();
+        Assert.Equal(27u, ReadU32(fullAuto, ParamsBinaryTlv.Tag.SchemaVersion));
+        Assert.DoesNotContain((ushort)ParamsBinaryTlv.Tag.RawDetail, ReadTags(fullAuto));
+        Assert.Equal(v4Auto.CaptureSharpening.EncodeFlags(), ReadU32(fullAuto, ParamsBinaryTlv.Tag.CaptureSharpeningFlags));
+        Assert.Equal(0.80f, ReadF32(fullAuto, ParamsBinaryTlv.Tag.CaptureSharpeningRadius));
+        Assert.Equal(50.0f, ReadF32(fullAuto, ParamsBinaryTlv.Tag.CaptureSharpeningThreshold));
+        Assert.Equal(3u, ReadU32(fullAuto, ParamsBinaryTlv.Tag.CaptureSharpeningIterations));
+        Assert.Equal(0.0f, ReadF32(fullAuto, ParamsBinaryTlv.Tag.CaptureSharpeningCornerBoost));
+
+        var fullRaster = sRaster.EncodeFullSnapshot();
+        Assert.DoesNotContain((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningFlags, ReadTags(fullRaster));
+
+        Assert.True(sManual.CanPatchFrom(sAuto));
+        var patchAutoToManual = sManual.EncodeIncrementalPatch(sAuto);
+        var manualTags = ReadTags(patchAutoToManual);
+        Assert.Contains((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningFlags, manualTags);
+        Assert.Contains((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningRadius, manualTags);
+        Assert.Contains((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningThreshold, manualTags);
+        Assert.Contains((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningIterations, manualTags);
+        Assert.Contains((ushort)ParamsBinaryTlv.Tag.CaptureSharpeningCornerBoost, manualTags);
+        Assert.DoesNotContain((ushort)ParamsBinaryTlv.Tag.RawDetail, manualTags);
+        Assert.Equal(v4Manual.CaptureSharpening.EncodeFlags(), ReadU32(patchAutoToManual, ParamsBinaryTlv.Tag.CaptureSharpeningFlags));
+        Assert.Equal(1.25f, ReadF32(patchAutoToManual, ParamsBinaryTlv.Tag.CaptureSharpeningRadius));
+        Assert.Equal(35.0f, ReadF32(patchAutoToManual, ParamsBinaryTlv.Tag.CaptureSharpeningThreshold));
+        Assert.Equal(6u, ReadU32(patchAutoToManual, ParamsBinaryTlv.Tag.CaptureSharpeningIterations));
+        Assert.Equal(0.25f, ReadF32(patchAutoToManual, ParamsBinaryTlv.Tag.CaptureSharpeningCornerBoost));
+
+        var v4ManualDrag = v4Manual.Clone();
+        v4ManualDrag.CaptureSharpening = v4Manual.CaptureSharpening with { Radius = 1.35 };
+        var sManualDrag = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4ManualDrag, isRaster: false);
+        var dragPatch = sManualDrag.EncodeIncrementalPatch(sManual);
+        Assert.Equal(new[] { (ushort)ParamsBinaryTlv.Tag.CaptureSharpeningRadius }, ReadTags(dragPatch));
+        Assert.Equal(1.35f, ReadF32(dragPatch, ParamsBinaryTlv.Tag.CaptureSharpeningRadius));
+
+        Assert.False(sLegacy.CanPatchFrom(sAuto));
+
+        var sdrTags = new[]
+        {
+            ParamsBinaryTlv.Tag.CaptureSharpeningFlags,
+            ParamsBinaryTlv.Tag.CaptureSharpeningRadius,
+            ParamsBinaryTlv.Tag.CaptureSharpeningThreshold,
+            ParamsBinaryTlv.Tag.CaptureSharpeningIterations,
+            ParamsBinaryTlv.Tag.CaptureSharpeningCornerBoost
+        };
+        var hdrTags = new[]
+        {
+            ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningFlags,
+            ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningRadius,
+            ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningThreshold,
+            ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningIterations,
+            ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningCornerBoost
+        };
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Equal((ushort)(0x0015 + i), (ushort)sdrTags[i]);
+            Assert.True(ParamsBinaryTlv.IsSdrOnlyTag(sdrTags[i]));
+            Assert.Equal((ushort)(0x0810 + i), (ushort)hdrTags[i]);
+            Assert.True(ParamsBinaryTlv.IsHdrOnlyTag(hdrTags[i]));
+            Assert.True(ParamsBinaryTlv.IsCamDevFieldTag(hdrTags[i]));
+        }
+
+        var hdrOnlyFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Hdr);
+        Assert.Throws<InvalidOperationException>(() => hdrOnlyFb.AddU32(ParamsBinaryTlv.Tag.CaptureSharpeningFlags, 1u));
+        hdrOnlyFb.AddBool(ParamsBinaryTlv.Tag.HdrCamDevPresent, true);
+        ParamsBinaryTlv.AppendHdrCamDevCaptureSharpening(hdrOnlyFb, rawDetail: true, v4Manual.CaptureSharpening);
+        var hdrCamFrame = hdrOnlyFb.Finish();
+        Assert.Equal(v4Manual.CaptureSharpening.EncodeFlags(), ReadU32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningFlags));
+        Assert.Equal(1.25f, ReadF32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningRadius));
+        Assert.Equal(35.0f, ReadF32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningThreshold));
+        Assert.Equal(6u, ReadU32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningIterations));
+        Assert.Equal(0.25f, ReadF32(hdrCamFrame, ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningCornerBoost));
+
+        var sdrOnlyFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Sdr);
+        Assert.Throws<InvalidOperationException>(() => sdrOnlyFb.AddU32(ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningFlags, 1u));
+
+        var camDevFalseFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Hdr);
+        camDevFalseFb.AddBool(ParamsBinaryTlv.Tag.HdrCamDevPresent, false);
+        Assert.Throws<InvalidOperationException>(() => camDevFalseFb.AddU32(ParamsBinaryTlv.Tag.HdrCamDevCaptureSharpeningFlags, 1u));
+    }
+
     private static byte[] FindRecordPayload(byte[] frame, ParamsBinaryTlv.Tag targetTag)
     {
         var count = BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(8, 4));

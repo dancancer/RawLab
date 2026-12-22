@@ -13,6 +13,7 @@ extension EditorModel {
 
     func prepareBatch() -> Bool {
         guard canExport, let file else { return false }
+        setCaptureSharpeningMaskPreview(false)
         if batch?.validating == true || batch?.previewing == true { return true }
         if let batch, batch.job.started && batch.job.succeededCount < batch.job.selectedCount {
             let alert = NSAlert()
@@ -138,7 +139,7 @@ extension EditorModel {
             self.error=error.localizedDescription; return
         }
         var candidate: Adjustments
-        do { candidate = try restoredRecord.state?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
+        do { candidate = try restoredRecord.state?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil, defaults: captureSharpeningDefaultsStore) }
         catch {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .photoImport, stage: "defaultSettings", context: openContext)
             clearReferenceView(evictCache: true)
@@ -161,7 +162,7 @@ extension EditorModel {
                     return
                 }
                 restoredRecord = cleared
-                do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil) }
+                do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil, defaults: captureSharpeningDefaultsStore) }
                 catch { clearReferenceView(evictCache: true); self.error = error.localizedDescription; return }
                 if sdrFallback { candidate.hdr?.mode = .sdr }
                 cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
@@ -259,11 +260,18 @@ extension EditorModel {
         clearMasterRecipePreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
+        openBaselineCaptureSharpening = Self.resolveOpenBaselineCaptureSharpening(
+            url: url,
+            restored: restored,
+            candidate: candidate,
+            configuredDefault: configuredCaptureSharpeningDefault
+        )
         editRevision = UUID()
         scheduler.setInteracting(false)
         sourceRevision = UUID()
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
         rawSourceSupportsDetail = stagedResult?.supportsRawDetail ?? (candidate.isHDREditing ? cameraHDR?.supportsRawDetail : nil)
+        captureSharpeningReport = stagedResult?.captureSharpeningReport
         if let cameraHDR {
             probedCameraRAWCache = (referenceSource(url), candidate.processing.core, cameraHDR)
         } else {
@@ -446,6 +454,7 @@ extension EditorModel {
 
     func export(to output: URL,format: ExportFormat? = nil) {
         guard canExport, let file else { return }
+        setCaptureSharpeningMaskPreview(false)
         exporting = true
         let settings = settings, lut = settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url, longEdge = exportLongEdge
         let resolvedFormat = format ?? ExportFormat.forOutput(output)

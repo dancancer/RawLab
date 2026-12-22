@@ -227,6 +227,7 @@ struct JniCache {
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeMigrationResult;
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } lensCandidate;
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeLensReport;
+    struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeCaptureSharpeningReport;
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeLensInspection;
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeLookValidation;
     struct { jclass clazz = nullptr; jmethodID ctor = nullptr; } nativeCameraWhiteBalance;

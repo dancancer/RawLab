@@ -19,7 +19,7 @@ extension RawEditorViewModel {
             do {
                 try sourceFile.withReadAccess { url in
                     _ = try self.processor.processHDR(url: url, settings: settings.hdr!,
-                        previewLongEdge: previewLongEdge, processing: settings.processing, rawDetail: settings.rawDetail)
+                        previewLongEdge: previewLongEdge, processing: settings.processing, rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening)
                 }
                 result = .success(())
             } catch {
@@ -206,17 +206,17 @@ extension RawEditorViewModel {
                     do {
                         let cancelled = { !self.isLatestRenderID(renderID) }
                         let edited=try self.processor.processHDR(url:url,settings:hdr.previewSettings(),previewLongEdge:maxDimension,
-                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,
+                            processing:settings.processing,rawDetail:settings.rawDetail,captureSharpening:settings.captureSharpening,proRAWDecodeVersion:settings.proRAWDecodeVersion,
                             interactive: quality == .interactive, cancelled:cancelled)
                         let neutral = hdr.neutralGeometrySettings
                         let reference = try existingHDRReference ?? HDRPresentation(self.processor.processHDR(
                             url:url,settings:neutral,previewLongEdge:maxDimension,
-                            processing:settings.processing,rawDetail:settings.rawDetail,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
+                            processing:settings.processing,rawDetail:settings.rawDetail,captureSharpening:settings.captureSharpening,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled))
                         let presentation=try HDRPresentation(edited)
                         self.resultDelivery {
                             guard self.sourceRevision==sourceRevision,self.isLatestRenderID(renderID) else { return }
                             if edited.sourceInfo.isCameraRAW { self.rawHDRSource = edited.sourceInfo }
-                            self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail
+                            self.rawSourceSupportsDetail = edited.sourceInfo.isCameraRAW && edited.sourceInfo.supportsRawDetail; self.captureSharpeningReport = nil
                             self.hdrPresentation=presentation; self.hdrReference=reference
                             self.previewImage=UIImage(cgImage:presentation.sdrImage); self.basePreviewImage=UIImage(cgImage:reference.sdrImage)
                             self.histogram=nil; self.baseHistogram=nil
@@ -254,7 +254,7 @@ extension RawEditorViewModel {
                     do {
                         let comparison = comparisonChanged ? try self.renderComparisonFrame(
                             url: sourceURL, buffer: nil, geometry: referenceSettings.geometrySettings, processing: referenceSettings.processing,
-                            rawDetail: referenceSettings.rawDetail,
+                            rawDetail: referenceSettings.rawDetail, captureSharpening: referenceSettings.captureSharpening,
                             x3fMode: referenceSettings.x3fMode, inputProfile: referenceSettings.inputProfile,
                             lens: referenceSettings.lensSettings, longEdge: maxDimension) : nil
                         if let surfaceResult = try self.processor.processRawSurfacePreview(
@@ -287,7 +287,7 @@ extension RawEditorViewModel {
                                 }
                                 self.lensInfo = surfaceResult.lensInfo
                                 self.rawWhiteBalance = surfaceResult.rawWhiteBalance
-                                self.rawSourceSupportsDetail = surfaceResult.supportsRawDetail
+                                self.rawSourceSupportsDetail = surfaceResult.supportsRawDetail; self.captureSharpeningReport = surfaceResult.captureSharpeningReport
                                 if self.sourceOrientation == nil {
                                     self.sourceOrientation = surfaceResult.orientation
                                 }
@@ -330,7 +330,7 @@ extension RawEditorViewModel {
                             }
                             self.lensInfo = result.lensInfo
                             self.rawWhiteBalance = result.rawWhiteBalance
-                            self.rawSourceSupportsDetail = result.supportsRawDetail
+                            self.rawSourceSupportsDetail = result.supportsRawDetail; self.captureSharpeningReport = result.captureSharpeningReport
                             if self.sourceOrientation == nil {
                                 self.sourceOrientation = result.orientation
                             }
@@ -541,7 +541,7 @@ extension RawEditorViewModel {
         basePreviewLens = cached.basePreviewLens
         comparisonReferenceKey = cached.comparisonReferenceKey
         rawWhiteBalance = cached.rawWhiteBalance
-        rawSourceSupportsDetail = cached.rawSourceSupportsDetail
+        rawSourceSupportsDetail = cached.rawSourceSupportsDetail; captureSharpeningReport = cached.captureSharpeningReport
         lensInfo = cached.lensInfo
         if sourceOrientation == nil { sourceOrientation = cached.sourceOrientation }
         acceptedPreviewRequest = request
@@ -572,13 +572,13 @@ extension RawEditorViewModel {
     }
 
     func renderComparisonFrame(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
-                               geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
+                               geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                                x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
                               lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> ComparisonFrameResult {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
-        neutral.rawDetail = rawDetail
+        neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
         neutral.x3fMode = x3fMode
         neutral.inputProfile = inputProfile
         neutral.lensCorrection = lens
@@ -595,7 +595,7 @@ extension RawEditorViewModel {
         ) {
             return ComparisonFrameResult(image: nil, surface: surf.surface, histogram: surf.histogram)
         }
-        let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, rawDetail: rawDetail,
+        let legacy = try renderComparison(url: url, buffer: buffer, geometry: geometry, processing: processing, rawDetail: rawDetail, captureSharpening: captureSharpening,
                                           x3fMode: x3fMode, inputProfile: inputProfile, lens: lens, longEdge: longEdge)
         return ComparisonFrameResult(image: legacy.0, surface: nil, histogram: legacy.1)
     }
@@ -615,13 +615,13 @@ extension RawEditorViewModel {
     }
 
     func renderComparison(url: URL?, buffer: Sony2FujiProcessor.Buffer?,
-                          geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true,
+                          geometry: GeometrySettings, processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                           x3fMode: X3fMode = .normal, inputProfile: CameraInputProfileSettings? = nil,
                           lens: LensCorrectionSettings = LensCorrectionSettings(), longEdge: Int? = nil) throws -> (UIImage?, Sony2FujiProcessor.RGBHistogram?) {
         var neutral = RawSettings.default
         neutral.geometry = geometry
         neutral.processing = processing
-        neutral.rawDetail = rawDetail
+        neutral.captureSharpening = captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)
         neutral.x3fMode = x3fMode
         neutral.inputProfile = inputProfile
         neutral.lensCorrection = lens
@@ -649,7 +649,7 @@ extension RawEditorViewModel {
 
     func comparisonKey(settings: RawSettings, longEdge: Int) -> ComparisonReferenceKey {
         ComparisonReferenceKey(sourceRevision: sourceRevision, file: sourceFile, identity: sourceIdentity,
-                               kind: sourceKind, processing: settings.processing, rawDetail: settings.rawDetail, x3fMode: settings.x3fMode,
+                               kind: sourceKind, processing: settings.processing, captureSharpening: settings.captureSharpening, x3fMode: settings.x3fMode,
                                inputProfile: settings.inputProfile, geometry: settings.geometrySettings,
                                lens: settings.lensSettings, longEdge: longEdge,hdrMode:settings.hdr?.mode,
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)

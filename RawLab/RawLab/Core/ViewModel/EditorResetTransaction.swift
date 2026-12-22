@@ -48,7 +48,8 @@ struct EditorEditSnapshot: Equatable {
         lhs.context.defaultExposureMode == rhs.context.defaultExposureMode &&
         lhs.context.cameraTemperature == rhs.context.cameraTemperature &&
         lhs.context.cameraTint == rhs.context.cameraTint &&
-        lhs.context.analogAvailable == rhs.context.analogAvailable
+        lhs.context.analogAvailable == rhs.context.analogAvailable &&
+        lhs.context.defaultCaptureSharpening == rhs.context.defaultCaptureSharpening
     }
 }
 
@@ -149,7 +150,8 @@ extension RawEditorViewModel {
                                              defaultExposureMode: RawSettings.default.exposureMode,
                                              cameraTemperature: rawWhiteBalance?.isCalibrated == true ? rawWhiteBalance?.temperature : nil,
                                              cameraTint: rawWhiteBalance?.isCalibrated == true ? rawWhiteBalance?.tint : nil,
-                                             analogAvailable: adjustmentAnalogAvailable)
+                                             analogAvailable: adjustmentAnalogAvailable,
+                                             defaultCaptureSharpening: defaultCaptureSharpening)
         return EditorEditSnapshot(source: source, editRevision: revision,
                                   committed: currentEditState(settings: settings), draft: draft,
                                   context: context, whiteBalance: rawWhiteBalance)

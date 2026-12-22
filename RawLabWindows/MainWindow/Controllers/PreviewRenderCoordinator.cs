@@ -40,9 +40,10 @@ internal readonly record struct ViewingFrameDisplays(
     BitmapSource? ComparisonClipping,
     bool ShowingBefore,
     RenderedImage? ShownForHistogram,
-    bool NeedSharpenMaskRefresh);
+    bool NeedSharpenMaskRefresh,
+    bool NeedCaptureSharpeningMaskRefresh = false);
 
-internal sealed class PreviewRenderCoordinator : IDisposable
+internal sealed partial class PreviewRenderCoordinator : IDisposable
 {
     internal sealed record Host(
         Func<string?> GetFile,
@@ -255,7 +256,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             settings.IsHDREditing,
             settings.X3fMode,
             NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
-            file != null && !PhotoInput.IsRaster(file) && settings.Processing.Version == 4 ? settings.RawDetail : true);
+            file != null && !PhotoInput.IsRaster(file) && settings.Processing.Version == 4 ? settings.RawDetail : true,
+            captureSharpening: file != null && !PhotoInput.IsRaster(file) && settings.Processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default);
 
     internal RenderEngine CreateRenderEngine(
         AppPaths appPaths,
@@ -689,8 +691,9 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         if (cachedSharpenMaskInput is { } cachedInput && !ReferenceEquals(cachedInput.Source, result?.Image)) cachedSharpenMaskInput = null;
 
         BitmapSource? sharpenMaskImage = sharpenMaskPreviewActive ? sharpenMaskOverlay?.Mask : null;
-        var showingSharpenMask = sharpenMaskImage != null;
-        ImageSource? resultDisplay = sharpenMaskImage;
+        BitmapSource? captureMaskImage = ResolveCaptureSharpeningMaskImage(result?.Image, out var needCaptureMaskRefresh);
+        var showingSharpenMask = sharpenMaskImage != null || captureMaskImage != null;
+        ImageSource? resultDisplay = captureMaskImage ?? sharpenMaskImage;
         if (resultDisplay == null)
         {
             resultDisplay = isOverlayActive
@@ -717,7 +720,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             ComparisonClipping: referenceMode ? null : reference?.Clipping,
             ShowingBefore: showingBefore,
             ShownForHistogram: shown,
-            NeedSharpenMaskRefresh: needSharpenMaskRefresh);
+            NeedSharpenMaskRefresh: needSharpenMaskRefresh,
+            NeedCaptureSharpeningMaskRefresh: needCaptureMaskRefresh);
     }
 
     internal void ResetForNewSource(BitmapSource? placeholder)
@@ -732,6 +736,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         result = null;
         clippingOverlay = null;
         ClearSharpenMaskPreviewState();
+        ClearCaptureSharpeningMaskPreviewState();
     }
 
     internal bool ClearSharpenMaskPreviewState()
@@ -1090,7 +1095,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         var frameSource = effectiveSource!;
                         result = rendered;
                         var workIsRaster = PhotoInput.IsRaster(work.File);
-                        var workRawDetail = !workIsRaster && work.Settings.Processing.Version == 4 ? work.Settings.RawDetail : true;
+                        var workCs = !workIsRaster && work.Settings.Processing.Version == 4 ? work.Settings.CaptureSharpening : CaptureSharpeningSettings.Default;
                         acceptedAfter = new(
                             frameSource,
                             workIsRaster,
@@ -1101,7 +1106,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             work.Settings.IsHDREditing,
                             work.Settings.X3fMode,
                             NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
-                            workRawDetail);
+                            workCs.Enabled, CaptureSharpening: workCs);
                         if (!host.IsTransformActive() && rendered.WhiteBalance is { } whiteBalance)
                             currentSettings.ResolveWhiteBalance(whiteBalance);
                         var acceptedSettings = work.Settings.Clone();

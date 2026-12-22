@@ -14,7 +14,7 @@ final class HDRSourceCache {
         let fingerprint: Data
         let cameraStamp: HDRSourceInfo.CameraStamp?
         let cameraProcessingVersion: UInt32
-        let rawDetail: Bool
+        let captureSharpening: CaptureSharpeningSettings
         let container: UInt32
         let camera: HDRCameraDevelopmentSettings
         let cameraAIKey: String?
@@ -50,6 +50,7 @@ final class HDRSourceCache {
                  camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(), lensDatabase: URL? = nil,
                  cameraAIKey: String? = nil,
                  rawDetail: Bool = true,
+                 captureSharpening: CaptureSharpeningSettings? = nil,
                  cancelled: () -> Bool = { false }) throws -> HDRImage {
         let longEdge = info.isProRAW ? min(longEdge, HDRSourceInfo.proRAWPreviewLimit) : longEdge
         lock.lock(); defer { lock.unlock() }
@@ -58,9 +59,11 @@ final class HDRSourceCache {
             entries.removeAll(); bytes=0
         }
         clock &+= 1
-        let effectiveRawDetail = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4 ? rawDetail : true
+        let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4
+            ? (captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail))
+            : .v4LegacyDefault
         let key=Key(url:url.standardizedFileURL,fingerprint:info.fingerprint,cameraStamp:info.cameraStamp,
-                    cameraProcessingVersion:info.cameraProcessingVersion.rawValue,rawDetail:effectiveRawDetail,container:info.native.container,
+                    cameraProcessingVersion:info.cameraProcessingVersion.rawValue,captureSharpening:effectiveCaptureSharpening,container:info.native.container,
                     camera:camera,cameraAIKey:cameraAIKey,
                     lensDatabase:camera.lensActive ? lensDatabase?.standardizedFileURL : nil,edge:longEdge)
         if var cached=entries[key] {
@@ -68,7 +71,8 @@ final class HDRSourceCache {
             cached.use=clock; entries[key]=cached; return cached.image
         }
         let image=try HDRImage.decode(url,info:info,intent:SONY2FUJI_INTENT_PREVIEW,longEdge:longEdge,session:session,
-                                      camera:camera,cameraAIKey:cameraAIKey,rawDetail:rawDetail,
+                                      camera:camera,cameraAIKey:cameraAIKey,rawDetail:effectiveCaptureSharpening.enabled,
+                                      captureSharpening:effectiveCaptureSharpening,
                                       deferSdr:info.isCameraRAW && !info.isProRAW,cancelled:cancelled)
         if image.byteCount<=limit {
             let accounted = image.registerCacheAndByteCount(self)
@@ -89,14 +93,15 @@ final class HDRSourceCache {
     func autoExposure(_ url: URL, settings: HDRSettings, proRAWDecodeVersion: Int?,
                       session: OpaquePointer?, lensDatabase: URL? = nil, cameraAIKey: String? = nil,
                       processing: sony2fuji_processing_version = SONY2FUJI_PROCESSING_BASIC_V3,
-                      rawDetail: Bool = true) throws -> Double {
+                      rawDetail: Bool = true,
+                      captureSharpening: CaptureSharpeningSettings? = nil) throws -> Double {
         guard let info = try HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: processing) else {
             throw HDRSettings.ModeError.unsupportedSource
         }
         if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(proRAWDecodeVersion) }
         let source = try preview(url, info: info, longEdge: 1280, session: info.isCameraRAW ? session : nil,
                                  camera:settings.cameraDevelopmentSettings,lensDatabase:lensDatabase,cameraAIKey:cameraAIKey,
-                                 rawDetail:rawDetail)
+                                 rawDetail:rawDetail,captureSharpening:captureSharpening)
         var exposure: Float = 0
         var diagnostic = sony2fuji_hdr_diagnostic_v1()
         diagnostic.version = SONY2FUJI_HDR_VERSION

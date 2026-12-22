@@ -178,7 +178,8 @@ internal class EditorAdjustmentPreparation(
                     val isX3f = photo.isX3f
                     val saved = store.readState(identity, isX3f)
                     val targetDefaults = saved.settings ?: photo.defaultEditSettings()
-                    val neutral = EditSettings(processing = targetDefaults.processing, rawDetail = targetDefaults.rawDetail, inputProfile = targetDefaults.inputProfile, x3fMode = targetDefaults.x3fMode)
+                    val cs = targetDefaults.effectiveCaptureSharpening
+                    val neutral = EditSettings(processing = targetDefaults.processing, rawDetail = cs.enabled, inputProfile = targetDefaults.inputProfile, x3fMode = targetDefaults.x3fMode, captureSharpening = cs)
                     val database by lazy { lensDatabaseProvider() }
                     if (saved.settings?.isHDREditing == true) {
                         val source = photo.hdrSource ?: throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.source")

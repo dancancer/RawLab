@@ -421,10 +421,15 @@ public sealed record HDRSettings
         HDRCameraDevelopmentSettings? development,
         bool useAi,
         string? cameraProfileDirectory = null,
-        bool rawDetail = true)
+        bool rawDetail = true,
+        CaptureSharpeningSettings? captureSharpening = null)
     {
         var camera = development ?? new();
         var clampedVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveCs = clampedVersion == 4
+            ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening)
+            : CaptureSharpeningSettings.Default;
+        effectiveCs.Validate();
         var cameraDev = new
         {
             version = 1,
@@ -443,7 +448,8 @@ public sealed record HDRSettings
                 : null,
             use_ai = useAi,
             processing_version = clampedVersion,
-            raw_detail = clampedVersion == 4 && !rawDetail ? "off" : null
+            raw_detail = clampedVersion == 4 && effectiveCs.IsLegacyV4SimpleOff ? "off" : null,
+            capture_sharpening = clampedVersion == 4 && effectiveCs.RequiresSchemaV27 ? effectiveCs.ToCanonicalPayloadObject() : null
         };
         return JsonSerializer.Serialize(new { camera_development = cameraDev }, CanonicalStateJsonOptions);
     }

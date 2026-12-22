@@ -207,6 +207,14 @@
       "formats": [],
       "source": "E-6 彩色反转片"
     },
+    "EXIF 衍射 + 图像估计": {
+      "formats": [],
+      "source": "EXIF 衍射 + 图像估计"
+    },
+    "EXIF 衍射估计": {
+      "formats": [],
+      "source": "EXIF 衍射估计"
+    },
     "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。": {
       "formats": [],
       "source": "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"
@@ -380,6 +388,10 @@
     "ProPhoto RGB": {
       "formats": [],
       "source": "ProPhoto RGB"
+    },
+    "RAW 前端": {
+      "formats": [],
+      "source": "RAW 前端"
     },
     "RAW 照片": {
       "formats": [],
@@ -713,6 +725,10 @@
     "仅在暗角强度为负值时可用。": {
       "formats": [],
       "source": "仅在暗角强度为负值时可用。"
+    },
+    "仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。": {
+      "formats": [],
+      "source": "仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。"
     },
     "仅已修改": {
       "formats": [],
@@ -1204,9 +1220,17 @@
       "formats": [],
       "source": "切换曲线模式"
     },
+    "切换至 v4": {
+      "formats": [],
+      "source": "切换至 v4"
+    },
     "初代 ZV-E10 可使用机身“智能手机连接”中的连接画面；无需把蓝牙配对作为必经步骤。": {
       "formats": [],
       "source": "初代 ZV-E10 可使用机身“智能手机连接”中的连接画面；无需把蓝牙配对作为必经步骤。"
+    },
+    "初始半径": {
+      "formats": [],
+      "source": "初始半径"
     },
     "删除": {
       "formats": [],
@@ -1516,6 +1540,10 @@
       "formats": [],
       "source": "向左旋转 90°"
     },
+    "启用捕获锐化": {
+      "formats": [],
+      "source": "启用捕获锐化"
+    },
     "启用黑白": {
       "formats": [],
       "source": "启用黑白"
@@ -1532,6 +1560,10 @@
       "formats": [],
       "source": "品红滤色"
     },
+    "噪声保护": {
+      "formats": [],
+      "source": "噪声保护"
+    },
     "四分之一灵敏度": {
       "formats": [],
       "source": "四分之一灵敏度"
@@ -1543,6 +1575,10 @@
     "回到迁移前": {
       "formats": [],
       "source": "回到迁移前"
+    },
+    "图像锐度估计": {
+      "formats": [],
+      "source": "图像锐度估计"
     },
     "圆度": {
       "formats": [],
@@ -1567,6 +1603,10 @@
     "在系统 Wi-Fi 设置连接": {
       "formats": [],
       "source": "在系统 Wi-Fi 设置连接"
+    },
+    "在细节中调整": {
+      "formats": [],
+      "source": "在细节中调整"
     },
     "在连接页查找并选择相机，按手机和相机提示完成配对，再允许系统加入相机 Wi-Fi。蓝牙配对成功不等于照片连接已经建立。": {
       "formats": [],
@@ -2435,6 +2475,10 @@
       "formats": [],
       "source": "应用预设"
     },
+    "建议在 100% 缩放下查看捕获锐化细节。": {
+      "formats": [],
+      "source": "建议在 100% 缩放下查看捕获锐化细节。"
+    },
     "开启": {
       "formats": [],
       "source": "开启"
@@ -2824,6 +2868,10 @@
       "formats": [],
       "source": "拖动边角裁切，拖动画面内移动选区。"
     },
+    "指定数值": {
+      "formats": [],
+      "source": "指定数值"
+    },
     "指定长边": {
       "formats": [],
       "source": "指定长边"
@@ -2843,6 +2891,18 @@
     "按每张调整导出…": {
       "formats": [],
       "source": "按每张调整导出…"
+    },
+    "捕获锐化": {
+      "formats": [],
+      "source": "捕获锐化"
+    },
+    "捕获锐化需要处理 v4。": {
+      "formats": [],
+      "source": "捕获锐化需要处理 v4。"
+    },
+    "捕获锐化（新建 RAW）": {
+      "formats": [],
+      "source": "捕获锐化（新建 RAW）"
     },
     "损坏的外观": {
       "formats": [],
@@ -3072,6 +3132,10 @@
     "无效的局部蒙版参数": {
       "formats": [],
       "source": "无效的局部蒙版参数"
+    },
+    "无效的捕获锐化参数": {
+      "formats": [],
+      "source": "无效的捕获锐化参数"
     },
     "无效的暗角或颗粒参数": {
       "formats": [],
@@ -4448,6 +4512,10 @@
       "formats": [],
       "source": "白色色阶"
     },
+    "白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护": {
+      "formats": [],
+      "source": "白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护"
+    },
     "目标所需的外观不可用，请先导入外观。": {
       "formats": [],
       "source": "目标所需的外观不可用，请先导入外观。"
@@ -4918,6 +4986,10 @@
       "formats": [],
       "source": "缩放与显示"
     },
+    "缩放至 1:1": {
+      "formats": [],
+      "source": "缩放至 1:1"
+    },
     "缺少完整色温信息，无法建立自定义白平衡。": {
       "formats": [],
       "source": "缺少完整色温信息，无法建立自定义白平衡。"
@@ -4992,9 +5064,23 @@
       "formats": [],
       "source": "自动 HDR"
     },
+    "自动估计：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "自动估计：{0}"
+    },
     "自动匹配": {
       "formats": [],
       "source": "自动匹配"
+    },
+    "自动半径": {
+      "formats": [],
+      "source": "自动半径"
+    },
+    "自动噪声保护": {
+      "formats": [],
+      "source": "自动噪声保护"
     },
     "自动源": {
       "formats": [],
@@ -5263,6 +5349,10 @@
     "视频范围（10 位 64–940）": {
       "formats": [],
       "source": "视频范围（10 位 64–940）"
+    },
+    "角部半径增强": {
+      "formats": [],
+      "source": "角部半径增强"
     },
     "计算与参考的差异": {
       "formats": [],
@@ -5676,6 +5766,10 @@
       "formats": [],
       "source": "连接遇到问题"
     },
+    "迭代次数": {
+      "formats": [],
+      "source": "迭代次数"
+    },
     "退出参考视图": {
       "formats": [],
       "source": "退出参考视图"
@@ -5947,6 +6041,10 @@
       "formats": [],
       "source": "重置所有调整并返回中性"
     },
+    "重置捕获锐化": {
+      "formats": [],
+      "source": "重置捕获锐化"
+    },
     "重置本工具": {
       "formats": [],
       "source": "重置本工具"
@@ -6008,6 +6106,10 @@
     "锐化蒙版": {
       "formats": [],
       "source": "锐化蒙版"
+    },
+    "锐化蒙版预览": {
+      "formats": [],
+      "source": "锐化蒙版预览"
     },
     "锐度强度": {
       "formats": [],
@@ -6079,6 +6181,10 @@
       "formats": [],
       "source": "阈值"
     },
+    "防振铃": {
+      "formats": [],
+      "source": "防振铃"
+    },
     "阴天": {
       "formats": [],
       "source": "阴天"
@@ -6130,6 +6236,10 @@
     "隐藏照片信息": {
       "formats": [],
       "source": "隐藏照片信息"
+    },
+    "需处理 v4": {
+      "formats": [],
+      "source": "需处理 v4"
     },
     "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。": {
       "formats": [],
@@ -6428,9 +6538,17 @@
       "formats": [],
       "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
     },
+    "默认基准": {
+      "formats": [],
+      "source": "默认基准"
+    },
     "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
       "formats": [],
       "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+    },
+    "默认开启捕获锐化": {
+      "formats": [],
+      "source": "默认开启捕获锐化"
     },
     "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。": {
       "formats": [],
@@ -6470,6 +6588,22 @@
       "fr": "2. Revenez dans RawLab et touchez « Connecté, continuer ».",
       "ja": "2. RawLab に戻り、「接続済み、続ける」をタップしてください。",
       "zh-Hans": "2. 返回 RawLab，点击“已连接，继续”。"
+    },
+    "EXIF 衍射 + 图像估计": {
+      "de": "EXIF-Beugung + Bildschätzung",
+      "en": "EXIF Diffraction + Image Estimate",
+      "es": "Difracción EXIF + estimación de imagen",
+      "fr": "Diffraction EXIF + estimation d’image",
+      "ja": "EXIF 回折 + 画像推定",
+      "zh-Hans": "EXIF 衍射 + 图像估计"
+    },
+    "EXIF 衍射估计": {
+      "de": "EXIF-Beugungsschätzung",
+      "en": "EXIF Diffraction Estimate",
+      "es": "Estimación de difracción EXIF",
+      "fr": "Estimation de diffraction EXIF",
+      "ja": "EXIF 回折推定",
+      "zh-Hans": "EXIF 衍射估计"
     },
     "Failed to load the selected photo.": {
       "de": "Das ausgewählte Foto konnte nicht geladen werden.",
@@ -6647,6 +6781,14 @@
       "ja": "仮の選択",
       "zh-Hans": "临时选择"
     },
+    "仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。": {
+      "de": "Gilt nur für neu geöffnete, unbearbeitete RAW-Dateien; bestehende Bearbeitungen bleiben unverändert.",
+      "en": "Applies only to newly opened unedited RAW files; existing edits are unchanged.",
+      "es": "Solo se aplica a nuevos RAW sin editar; los ajustes existentes no cambian.",
+      "fr": "S’applique uniquement aux nouveaux fichiers RAW non modifiés ; les réglages existants restent inchangés.",
+      "ja": "未編集の新規 RAW にのみ適用され、既存の編集記録には影響しません。",
+      "zh-Hans": "仅对尚未编辑的新 RAW 生效，不影响已有编辑记录。"
+    },
     "仅显示在本机用 RawLab 打开过的照片。": {
       "de": "Mit RawLab auf diesem Gerät geöffnete Fotos.",
       "en": "Photos opened with RawLab on this device.",
@@ -6767,6 +6909,14 @@
       "ja": "カメラ原本 {0} 件、容量 {1}",
       "zh-Hans": "共 {0} 个相机原件，占用 {1}。"
     },
+    "切换至 v4": {
+      "de": "Auf v4 wechseln",
+      "en": "Switch to v4",
+      "es": "Cambiar a v4",
+      "fr": "Passer en v4",
+      "ja": "v4 に切り替え",
+      "zh-Hans": "切换至 v4"
+    },
     "初代 ZV-E10 可使用机身“智能手机连接”中的连接画面；无需把蓝牙配对作为必经步骤。": {
       "de": "Die ursprüngliche ZV-E10 kann den Verbindungsbildschirm unter Smartphone-Verbindung verwenden. Bluetooth-Kopplung ist nicht erforderlich.",
       "en": "The original ZV-E10 can use the Connection screen under Smartphone Connection on the camera. Bluetooth pairing is not required.",
@@ -6839,6 +6989,22 @@
       "ja": "同期する範囲",
       "zh-Hans": "同步范围"
     },
+    "启用捕获锐化": {
+      "de": "Erfassungsschärfung aktivieren",
+      "en": "Enable Capture Sharpening",
+      "es": "Activar nitidez de captura",
+      "fr": "Activer la netteté d’acquisition",
+      "ja": "キャプチャシャープを有効にする",
+      "zh-Hans": "启用捕获锐化"
+    },
+    "噪声保护": {
+      "de": "Rauschschutz",
+      "en": "Noise Protection",
+      "es": "Protección contra ruido",
+      "fr": "Protection contre le bruit",
+      "ja": "ノイズ保護",
+      "zh-Hans": "噪声保护"
+    },
     "四分之一灵敏度": {
       "de": "Empfindlichkeit: ¼",
       "en": "Quarter Sensitivity",
@@ -6846,6 +7012,14 @@
       "fr": "Sensibilité divisée par quatre",
       "ja": "感度：4分の1",
       "zh-Hans": "四分之一灵敏度"
+    },
+    "图像锐度估计": {
+      "de": "Bildschärfe-Schätzung",
+      "en": "Image Sharpness Estimate",
+      "es": "Estimación de nitidez de imagen",
+      "fr": "Estimation de netteté d’image",
+      "ja": "画像シャープネス推定",
+      "zh-Hans": "图像锐度估计"
     },
     "在系统 Wi-Fi 设置连接": {
       "de": "In den System-Wi-Fi-Einstellungen verbinden",
@@ -7087,6 +7261,14 @@
       "ja": "下書きを適用して続行",
       "zh-Hans": "应用草稿并继续"
     },
+    "建议在 100% 缩放下查看捕获锐化细节。": {
+      "de": "Bei 100 % Zoom ansehen, um Details der Erfassungsschärfung zu prüfen.",
+      "en": "View at 100% zoom to inspect Capture Sharpening detail.",
+      "es": "Visualiza al 100 % para inspeccionar el detalle de la nitidez de captura.",
+      "fr": "Affichez à 100 % pour examiner les détails de la netteté d’acquisition.",
+      "ja": "キャプチャシャープの細部を確認するには 100% 表示をおすすめします。",
+      "zh-Hans": "建议在 100% 缩放下查看捕获锐化细节。"
+    },
     "当前画笔笔触已达上限。": {
       "de": "Maximale Anzahl an Pinselstrichen für diese Maske erreicht.",
       "en": "Maximum brush strokes reached for this mask.",
@@ -7198,6 +7380,14 @@
       "fr": "Exporter avec les réglages de chaque photo…",
       "ja": "各写真の調整で書き出す…",
       "zh-Hans": "按每张调整导出…"
+    },
+    "捕获锐化需要处理 v4。": {
+      "de": "Erfassungsschärfung erfordert Verarbeitung v4.",
+      "en": "Capture Sharpening requires Processing v4.",
+      "es": "La nitidez de captura requiere Procesamiento v4.",
+      "fr": "La netteté d’acquisition nécessite le traitement v4.",
+      "ja": "キャプチャシャープには処理 v4 が必要です。",
+      "zh-Hans": "捕获锐化需要处理 v4。"
     },
     "授权核对相册中的保存结果": {
       "de": "Zugriff auf Fotos erlauben, um gespeicherte Ergebnisse zu prüfen",
@@ -7695,6 +7885,14 @@
       "ja": "白レベル",
       "zh-Hans": "白色色阶"
     },
+    "白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护": {
+      "de": "Weiß: geschärft · Schwarz: Rauschschutz · Rot: Spitzlichtschutz",
+      "en": "White: sharpened · Black: noise-protected · Red: highlight clip guard",
+      "es": "Blanco: enfocado · Negro: protección de ruido · Rojo: protección de recorte",
+      "fr": "Blanc : accentué · Noir : protégé du bruit · Rouge : protection écrêtage",
+      "ja": "白：シャープ適用 · 黒：ノイズ保護 · 赤：ハイライト白飛び保護",
+      "zh-Hans": "白色：锐化区域 · 黑色：噪声保护 · 红色：高光裁切保护"
+    },
     "目标照片": {
       "de": "Zielfotos",
       "en": "Target Photos",
@@ -7807,6 +8005,22 @@
       "ja": "フィルムルック",
       "zh-Hans": "胶片外观"
     },
+    "自动估计：{0}": {
+      "de": "Autom. Schätzung: {0}",
+      "en": "Auto estimate: {0}",
+      "es": "Estimación automática: {0}",
+      "fr": "Estimation auto : {0}",
+      "ja": "自動推定：{0}",
+      "zh-Hans": "自动估计：{0}"
+    },
+    "自动噪声保护": {
+      "de": "Automatischer Rauschschutz",
+      "en": "Auto Noise Protection",
+      "es": "Protección automática contra ruido",
+      "fr": "Protection auto contre le bruit",
+      "ja": "自動ノイズ保護",
+      "zh-Hans": "自动噪声保护"
+    },
     "色彩容差": {
       "de": "Farbtoleranz",
       "en": "Color Tolerance",
@@ -7862,6 +8076,14 @@
       "fr": "Zone de recadrage",
       "ja": "切り抜き範囲",
       "zh-Hans": "裁切区域"
+    },
+    "角部半径增强": {
+      "de": "Eckenradius-Verstärkung",
+      "en": "Corner Radius Boost",
+      "es": "Refuerzo de radio en esquinas",
+      "fr": "Renforcement du rayon en coin",
+      "ja": "周辺半径ブースト",
+      "zh-Hans": "角部半径增强"
     },
     "试试其他编辑状态。": {
       "de": "Wähle einen anderen Bearbeitungsstatus.",
@@ -8095,6 +8317,14 @@
       "ja": "プライバシー設定",
       "zh-Hans": "隐私设置"
     },
+    "需处理 v4": {
+      "de": "Erfordert Verarbeitung v4",
+      "en": "Requires Processing v4",
+      "es": "Requiere Procesamiento v4",
+      "fr": "Nécessite le traitement v4",
+      "ja": "処理 v4 が必要",
+      "zh-Hans": "需处理 v4"
+    },
     "高光色相恢复": {
       "de": "Spitzlicht-Farbwiederherstellung",
       "en": "Highlight Hue Recovery",
@@ -8118,6 +8348,14 @@
       "fr": "Noirs",
       "ja": "黒レベル",
       "zh-Hans": "黑色色阶"
+    },
+    "默认基准": {
+      "de": "Standardbasis",
+      "en": "Default Baseline",
+      "es": "Base predeterminada",
+      "fr": "Référence par défaut",
+      "ja": "既定ベースライン",
+      "zh-Hans": "默认基准"
     }
   }
 }

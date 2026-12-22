@@ -30,6 +30,8 @@ import com.rawlab.android.looks.DcpFailureReason
 import com.rawlab.android.looks.InvalidLookException
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.photo.PhotoStorage
+import com.rawlab.android.settings.CaptureSharpeningReport
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.settings.ProcessingIdentity
 import com.rawlab.android.settings.PhotoIdentity
@@ -74,7 +76,8 @@ data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature:
     val neutralHistogram: RgbHistogram? = null, val resultHistogram: RgbHistogram? = null,
     val hdr: HDRPreview? = null, val renderedGeometry: GeometrySettings = GeometrySettings(),
     val nativeWidth: Int = result.width, val nativeHeight: Int = result.height,
-    val supportsRawDetail: Boolean = false)
+    val supportsRawDetail: Boolean = false,
+    val captureSharpeningReport: CaptureSharpeningReport? = null)
 
 internal fun PreviewPair.uncroppedGeometrySize(geometry: GeometrySettings): IntArray =
     NativeHDRBridge.geometrySize(nativeWidth, nativeHeight, geometry.uncropped())
@@ -84,12 +87,14 @@ internal data class ComparisonPreviewKey(val inputPath: String, val geometry: Ge
     val processing: ProcessingIdentity = ProcessingIdentity.CURRENT,
     val sourceIdentity: PhotoIdentity = PhotoIdentity(inputPath), val inputKind: PhotoInputKind = PhotoInputKind.RAW,
     val x3fMode: X3fMode = X3fMode.NORMAL, val rawDetail: Boolean = true,
-    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
 
 internal data class NeutralSourceKey(val sourceIdentity: PhotoIdentity, val inputPath: String,
     val inputKind: PhotoInputKind, val processing: ProcessingIdentity, val x3fMode: X3fMode = X3fMode.NORMAL,
     val rawDetail: Boolean = true,
-    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null)
+    val inputProfile: com.rawlab.android.settings.CameraInputProfileSettings? = null,
+    val captureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(enabled = rawDetail))
 
 internal fun comparisonDimensions(width: Int, height: Int): Pair<Float, Float> {
     require(width > 0 && height > 0)
@@ -119,7 +124,8 @@ internal sealed interface Work {
         val gpuMode: Int, val importing: Boolean = false, val restored: Boolean = false,
         val edge: Int = 1600, val draft: Boolean = false, val importedRecord: PhotoEditState? = null,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false,
-        val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true) : Work
+        val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true,
+        val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,

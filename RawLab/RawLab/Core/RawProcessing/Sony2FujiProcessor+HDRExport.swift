@@ -10,7 +10,7 @@ extension Sony2FujiProcessor {
     func exportHDR(url: URL, settings: HDRSettings, output: URL, longEdge: Int? = nil,
                    outputSharpening: OutputSharpening = .off,
                    processing: ProcessingIdentity = .current,
-                   rawDetail: Bool = true,
+                   rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                    proRAWDecodeVersion: Int? = nil, format: HDRPhotoFormat,
                    jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                    includeLocation: Bool = false,
@@ -28,7 +28,7 @@ extension Sony2FujiProcessor {
         let quality = ExportJPEGQuality.clamped(jpegQuality)
         if format == .hdrHEIF {
             try exportTiledHDR(url: url, settings: settings, output: output, longEdge: longEdge,
-                outputSharpening: outputSharpening, processing: processing, rawDetail: rawDetail,
+                outputSharpening: outputSharpening, processing: processing, rawDetail: rawDetail, captureSharpening: captureSharpening,
                 proRAWDecodeVersion: proRAWDecodeVersion, format: UInt32(SONY2FUJI_HDR_TILED_HEIF),
                 jpegQuality: quality,
                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
@@ -70,7 +70,7 @@ extension Sony2FujiProcessor {
                         let source = try HDRImage.decode(
                             url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                             session: session, camera: settings.cameraDevelopmentSettings,
-                            rawDetail: rawDetail,
+                            rawDetail: rawDetail, captureSharpening: captureSharpening,
                             progress: progress.map { report in { report($0 * decodeWeight) } },
                             cancelled: cancelled
                         )
@@ -103,7 +103,7 @@ extension Sony2FujiProcessor {
                 let source = try HDRImage.decode(
                     url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                     session: session, camera: settings.cameraDevelopmentSettings,
-                    rawDetail: rawDetail,
+                    rawDetail: rawDetail, captureSharpening: captureSharpening,
                     deferSdr: info.isCameraRAW && !info.isProRAW,
                     progress: progress.map { report in { report($0 * decodeWeight) } },
                     cancelled: cancelled
@@ -169,7 +169,7 @@ extension Sony2FujiProcessor {
     }
 
     func exportHDRDNG(url: URL, settings: HDRSettings, output: URL, longEdge: Int? = nil,
-                      processing: ProcessingIdentity = .current, rawDetail: Bool = true, proRAWDecodeVersion: Int? = nil,
+                      processing: ProcessingIdentity = .current, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil, proRAWDecodeVersion: Int? = nil,
                       progress: ((Double) -> Void)? = nil,
                       cancelled: () -> Bool = { false }) throws {
         guard settings.mode == .hdr, settings.isValid else { throw HDRNativeError.invalidSettings }
@@ -178,13 +178,13 @@ extension Sony2FujiProcessor {
                 reason: UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU), field: UInt32(SONY2FUJI_HDR_FIELD_SESSION))
         }
         try exportTiledHDR(url: url, settings: settings, output: output, longEdge: longEdge, processing: processing,
-            rawDetail: rawDetail, proRAWDecodeVersion: proRAWDecodeVersion, format: UInt32(SONY2FUJI_HDR_TILED_SDR_DNG),
+            rawDetail: rawDetail, captureSharpening: captureSharpening, proRAWDecodeVersion: proRAWDecodeVersion, format: UInt32(SONY2FUJI_HDR_TILED_SDR_DNG),
             progress: progress, cancelled: cancelled)
     }
 
     private func exportTiledHDR(url: URL, settings: HDRSettings, output: URL, longEdge: Int?,
                                 outputSharpening: OutputSharpening = .off,
-                                processing: ProcessingIdentity, rawDetail: Bool = true, proRAWDecodeVersion: Int?, format: UInt32,
+                                processing: ProcessingIdentity, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil, proRAWDecodeVersion: Int?, format: UInt32,
                                 jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                 includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                 progress: ((Double) -> Void)? = nil,
@@ -203,14 +203,14 @@ extension Sony2FujiProcessor {
                 longEdge: longEdge, outputSharpening: effectiveSharpening, format: format,
                 jpegQuality: jpegQuality,
                 includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                session: session, rawDetail: rawDetail, cancelled: cancelled, progress: progress)
+                session: session, rawDetail: rawDetail, captureSharpening: captureSharpening, cancelled: cancelled, progress: progress)
         }
     }
 
     func processHDR(url: URL,settings: HDRSettings,previewLongEdge: Int?, exportLongEdge: Int? = nil,
                     outputSharpening: OutputSharpening = .off,
                     processing: ProcessingIdentity = .current,
-                    rawDetail: Bool = true,
+                    rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                     proRAWDecodeVersion: Int? = nil,
                     interactive: Bool = false,
                     sessionOverride: OpaquePointer? = nil,
@@ -232,10 +232,10 @@ extension Sony2FujiProcessor {
             let run: (OpaquePointer, RFB1SessionChannelState) throws -> HDRImage = { session, paramChannel in
                 let decodeWeight = 0.4
                 let source = try previewLongEdge.map {
-                    try hdrPreviewSource(url, info: info, settings: settings, edge: $0, session: session, rawDetail: rawDetail, cancelled: cancelled)
+                    try hdrPreviewSource(url, info: info, settings: settings, edge: $0, session: session, rawDetail: rawDetail, captureSharpening: captureSharpening, cancelled: cancelled)
                 } ?? HDRImage.decode(url,info:info,intent:SONY2FUJI_INTENT_FINAL,
                                      session:session, camera:settings.cameraDevelopmentSettings,
-                                     rawDetail:rawDetail,
+                                     rawDetail:rawDetail, captureSharpening: captureSharpening,
                                      progress: progress.map { report in { report($0 * decodeWeight) } },
                                      cancelled:cancelled)
                 if cancelled() { throw CancellationError() }
@@ -266,7 +266,7 @@ extension Sony2FujiProcessor {
         settings: HDRSettings,
         roi: HDRViewportROI,
         processing: ProcessingIdentity = .current,
-        rawDetail: Bool = true,
+        rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
         proRAWDecodeVersion: Int? = nil,
         cancelled: () -> Bool = { false }
     ) throws -> HDRROIRenderOutput {
@@ -286,7 +286,7 @@ extension Sony2FujiProcessor {
             if info.isCameraRAW {
                 let rendered = try HDRImage.renderCameraRawROI(
                     session: session, url: url, info: info,
-                    settings: settings, roi: roi, longEdge: nil, rawDetail: rawDetail
+                    settings: settings, roi: roi, longEdge: nil, rawDetail: rawDetail, captureSharpening: captureSharpening
                 )
                 return HDRROIRenderOutput(image: rendered.image, roi: rendered.result)
             }
@@ -299,15 +299,15 @@ extension Sony2FujiProcessor {
     }
 
     private func hdrPreviewSource(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, edge: Int,
-                                  session: OpaquePointer, rawDetail: Bool = true, cancelled: () -> Bool = { false }) throws -> HDRImage {
+                                  session: OpaquePointer, rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil, cancelled: () -> Bool = { false }) throws -> HDRImage {
         let sourceEdge = !info.isProRAW ? edge : settings.geometry.isIdentity ? max(1280, edge) : HDRSourceInfo.proRAWPreviewLimit
         return try hdrSources.preview(url, info: info, longEdge: sourceEdge,
             session: info.isCameraRAW ? session : nil, camera: settings.cameraDevelopmentSettings,
-            lensDatabase: lensDatabaseURL, rawDetail: rawDetail, cancelled: cancelled)
+            lensDatabase: lensDatabaseURL, rawDetail: rawDetail, captureSharpening: captureSharpening, cancelled: cancelled)
     }
 
     func sampleHDRHSL(url: URL, settings: HDRSettings, processing: ProcessingIdentity,
-                      rawDetail: Bool = true,
+                      rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil,
                       proRAWDecodeVersion: Int?, previewLongEdge: Int,
                       interactive: Bool = false,
                       revision: HSLTargetRevision, point: CGPoint) throws -> HSLTargetSample {
@@ -321,7 +321,7 @@ extension Sony2FujiProcessor {
         if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(proRAWDecodeVersion) }
         let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
         return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
-            let source = try hdrPreviewSource(url, info: info, settings: settings, edge: previewLongEdge, session: session, rawDetail: rawDetail)
+            let source = try hdrPreviewSource(url, info: info, settings: settings, edge: previewLongEdge, session: session, rawDetail: rawDetail, captureSharpening: captureSharpening)
             var options = try HDRImage.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: previewLongEdge)
             if interactive {
                 let snapshot: RFB1Snapshot

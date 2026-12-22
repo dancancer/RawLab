@@ -18,6 +18,11 @@ final class EditorModel {
         var detailScale: CGFloat = 1
         var sharpenMaskOverlay: CGImage?
         var sharpenMaskPreviewActive = false
+        var captureSharpeningReport: CaptureSharpeningReport?
+        var captureSharpeningMaskPreviewActive = false
+        var captureSharpeningMaskPreviewImage: CGImage?
+        var captureSharpeningZoomTo100RequestToken: UInt64 = 0
+        var viewportActualZoomRatio: CGFloat = 1
         var maskOverlayImage: CGImage?
         var clippingOverlayEnabled = false
         var fullResolution = false
@@ -106,6 +111,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var dismissProcessingSettingsToken: UInt64 = 0
     }
 
     @Observable
@@ -198,6 +204,10 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard
+    @ObservationIgnored var openBaselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+    @ObservationIgnored let captureSharpeningMaskEpochLock = NSLock()
+    @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
 
     enum ResetBlockedReason: Equatable {
         case sourceUnavailable
@@ -236,6 +246,23 @@ final class EditorModel {
         let previewScope: MacExactPreviewCache.Scope?
         let includeClipping: Bool
         let tileRenderID: UUID
+        var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
+
+        var effectiveNeutralSettings: Adjustments {
+            var neutral = settings.neutralSettings
+            if !settings.isHDREditing, !source.raster, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
+
+        var effectiveNeutralGeometrySettings: Adjustments {
+            var neutral = settings.neutralGeometrySettings
+            if !settings.isHDREditing, !source.raster, neutral.processing == .v4 {
+                neutral.captureSharpening = baselineCaptureSharpening
+            }
+            return neutral
+        }
     }
 
     enum CanvasProbeKind {

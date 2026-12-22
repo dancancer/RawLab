@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"Cache vidé."</string>
     <string name="settings_cache_reassurance">"Vider le cache ne supprime jamais les photos originales, les réglages, les préréglages ni les looks importés."</string>
     <string name="settings_camera_transfer_cache">"Cache de transfert appareil photo"</string>
+    <string name="settings_capture_sharpening_default_enabled">"Activer par défaut"</string>
+    <string name="settings_capture_sharpening_description">"Netteté RAW initiale appliquée à l\'ouverture des photos RAW non retouchées. Les retouches enregistrées ne sont pas modifiées."</string>
+    <string name="settings_capture_sharpening_fixed_radius">"Rayon fixe"</string>
+    <string name="settings_capture_sharpening_initial_radius">"Rayon initial"</string>
+    <string name="settings_capture_sharpening_mode_auto">"Auto"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"Valeur fixe"</string>
+    <string name="settings_capture_sharpening_section">"Netteté de capture (Nouveaux RAW)"</string>
     <string name="settings_clear_cache">"Vider le cache"</string>
     <string name="settings_clear_local_copies">"Supprimer les copies locales"</string>
     <string name="settings_edited_thumbnail_cache">"Cache des vignettes modifiées"</string>

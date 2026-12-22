@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
 
-internal sealed class ToolPaletteBuilder
+internal sealed partial class ToolPaletteBuilder
 {
     private readonly Dictionary<Parameter, (Button Button, AdjustmentRing Ring)> toolButtons = [];
     private readonly Dictionary<PhotoEffectTool, (Button Button, AdjustmentRing Ring)> effectToolButtons = [];
@@ -375,7 +375,7 @@ internal sealed class ToolPaletteBuilder
         {
             foreach (var tool in EditorAdjustmentRules.Tools(group))
             {
-                toolsPanel.Children.Add(workspaceTools[tool].Button);
+                InsertCaptureSharpeningBeforeDenoise(toolsPanel.Children, tool); toolsPanel.Children.Add(workspaceTools[tool].Button);
                 if (tool == EditorAdjustmentTool.Geometry) toolsPanel.Children.Add(perspectiveCategory);
             }
         }
@@ -493,8 +493,7 @@ internal sealed class ToolPaletteBuilder
         {
             foreach (var tool in EditorAdjustmentRules.Tools(group))
             {
-                if (workspaceTools.TryGetValue(tool, out var controls))
-                    desired.Add(controls.Button);
+                if (workspaceTools.TryGetValue(tool, out var controls)) { InsertCaptureSharpeningBeforeDenoise(desired, tool); desired.Add(controls.Button); }
                 if (resolveMultiToolHost != null && InspectorExpansionRules.IsInlineSingleParameter(tool))
                     desired.Add(resolveMultiToolHost(tool));
                 if (tool == EditorAdjustmentTool.Geometry)
@@ -1222,19 +1221,7 @@ internal sealed class ToolPaletteBuilder
                     if (groupSectionHeaders.TryGetValue(group, out var header))
                         desired.Add(header);
                 }
-                if (group == EditorAdjustmentGroup.Looks)
-                {
-                    if (hdrEditing)
-                    {
-                        hdrLookPanel.Visibility = Visibility.Visible;
-                        desired.Add(hdrLookPanel);
-                    }
-                    else
-                    {
-                        lookStrengthRow.Visibility = Visibility.Visible;
-                        desired.Add(lookStrengthRow);
-                    }
-                }
+                AppendGroupHeaderAccessoryMulti(desired, group, hdrEditing, hdrLookPanel, lookStrengthRow);
                 if (!(group == EditorAdjustmentGroup.Looks && hdrEditing))
                 {
                     foreach (var tool in EditorAdjustmentRules.Tools(group))
@@ -1271,6 +1258,7 @@ internal sealed class ToolPaletteBuilder
                 hdrLookPanel.Visibility = Visibility.Collapsed;
             if (!looksExpanded && presetLibraryButton is { } collapsedPresetBtn)
                 collapsedPresetBtn.Visibility = Visibility.Collapsed;
+            SyncCaptureSharpeningMultiVisibility(inspector.IsGroupExpanded(EditorAdjustmentGroup.Detail));
             desired.Add(toolBody);
             ReconcilePanelChildren(toolsPanel, desired);
             toolsScroller.Visibility = anyExpanded ? Visibility.Visible : Visibility.Collapsed;
@@ -1333,6 +1321,7 @@ internal sealed class ToolPaletteBuilder
         }
         var showStrength = expandedGroup == EditorAdjustmentGroup.Looks && !hdrEditing && !quickVisible && !inspector.IsLocalCategoryActive;
         lookStrengthRow.Visibility = showStrength ? Visibility.Visible : Visibility.Collapsed;
+        SyncCaptureSharpeningExclusiveVisibility(expandedGroup, quickVisible, inspector.IsLocalCategoryActive);
         toolsScroller.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         PositionInspectorContent(toolsPanel, toolBody, toolsScroller, filmCategory, lensCategory, inspector, resolveMultiToolHost);
         perspectiveCategory.Visibility = !inspector.IsLocalCategoryActive && expandedGroup == EditorAdjustmentGroup.Geometry ? Visibility.Visible : Visibility.Collapsed;

@@ -24,14 +24,20 @@ extension RenderEngine {
     }
 
     static func defaultSettings(for url: URL,
-                                probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }) throws -> Adjustments {
-        try defaultSettings(for: url, sourceIsHDR: probeHDRSource(url, {}) != nil)
+                                probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) },
+                                defaults: UserDefaults = .standard) throws -> Adjustments {
+        try defaultSettings(for: url, sourceIsHDR: probeHDRSource(url, {}) != nil, defaults: defaults)
     }
 
-    static func defaultSettings(for url: URL, sourceIsHDR: Bool) throws -> Adjustments {
+    static func defaultSettings(for url: URL, sourceIsHDR: Bool, defaults: UserDefaults = .standard) throws -> Adjustments {
         var settings = Adjustments()
-        if isRasterInput(url) { settings.exposureMode = .sensor }
-        if isX3fInput(url) { settings.x3fMode = try x3fDefaultMode(for: url) }
+        let raster = isRasterInput(url)
+        let x3f = isX3fInput(url)
+        if raster { settings.exposureMode = .sensor }
+        if x3f { settings.x3fMode = try x3fDefaultMode(for: url) }
+        if !raster && !x3f && settings.processing == .v4 {
+            settings.captureSharpening = CaptureSharpeningDefaults.load(from: defaults).initialSettings
+        }
         if sourceIsHDR { settings.hdr = HDRSettings() }
         return settings
     }
@@ -58,7 +64,7 @@ extension RenderEngine {
             return try withHDRCameraAI(url, settings: settings, info: info) { key in
                 try hdrSources.autoExposure(url, settings: hdr, proRAWDecodeVersion: settings.proRAWDecodeVersion,
                     session: session, lensDatabase: lensDatabaseURL, cameraAIKey: key, processing: settings.processing.core,
-                    rawDetail: settings.rawDetail)
+                    rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening)
             }
         }
         let isRaster = Self.isRasterInput(url)
@@ -115,7 +121,7 @@ extension RenderEngine {
             let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
                 try hdrSources.preview(url, info: info, longEdge: previewEdge, session: session,
                     camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
-                    rawDetail: settings.rawDetail)
+                    rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening)
             }
             var options = try HDRImage.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: previewEdge)
             if interactive {
@@ -345,6 +351,97 @@ extension RenderEngine {
             throw makeProcessingError(status, url: url, settings: plan.settings, lut: nil, output: nil)
         }
         return sampled
+    }
+
+    func queryCaptureSharpeningReport(isRaster: Bool) -> CaptureSharpeningReport? {
+        guard !isRaster, let session else { return nil }
+        var native = sony2fuji_capture_sharpening_report_v1()
+        native.version = UInt32(SONY2FUJI_CAPTURE_SHARPENING_REPORT_VERSION)
+        native.struct_size = UInt32(MemoryLayout<sony2fuji_capture_sharpening_report_v1>.size)
+        guard sony2fuji_session_get_capture_sharpening_report(session, &native) == SONY2FUJI_STATUS_OK else {
+            return nil
+        }
+        return CaptureSharpeningReport(native: native)
+    }
+
+    func renderCaptureSharpeningMaskPreview(
+        _ url: URL,
+        settings: Adjustments,
+        lut: URL? = nil,
+        normalizedRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+        maxOutputLongEdge: Int = 1280,
+        interactive: Bool = true
+    ) throws -> CGImage? {
+        guard !Self.isRasterInput(url),
+              !Self.isX3fInput(url),
+              settings.processing == .v4,
+              !settings.activeAIDenoise,
+              let session else {
+            return nil
+        }
+        let clampedEdge = max(64, min(4096, maxOutputLongEdge))
+        let effectiveSettings: Adjustments
+        let useBinary: Bool
+        if settings.isHDREditing {
+            guard let hdr = settings.hdr, hdr.isValid else { return nil }
+            var sdrMirror = Adjustments()
+            sdrMirror.processing = .v4
+            sdrMirror.captureSharpening = settings.captureSharpening
+            sdrMirror.setGeometrySettings(settings.geometrySettings)
+            let cam = hdr.cameraDevelopmentSettings
+            sdrMirror.rawNoiseReduction = Double(cam.fbddLevel)
+            sdrMirror.whiteBalanceMode = cam.whiteBalance == .asShot ? .camera : .custom
+            sdrMirror.temperature = cam.temperature
+            sdrMirror.tint = cam.tint
+            effectiveSettings = sdrMirror
+            useBinary = false
+        } else {
+            effectiveSettings = settings
+            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            useBinary = interactive && !hasAnalog
+        }
+        let applyStatus: sony2fuji_status
+        if useBinary {
+            let snapshot = try encodeSessionSnapshot(
+                effectiveSettings,
+                isRaster: false,
+                lut: lut,
+                includeDenoise: true,
+                aiDenoiseBlend: 1.0
+            )
+            applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                sony2fuji_apply_params_binary(session, ptr, count)
+            }
+        } else {
+            let json = try encodeSessionState(
+                effectiveSettings,
+                isRaster: false,
+                lut: lut,
+                includeDenoise: true,
+                aiDenoiseBlend: 1.0
+            )
+            paramChannel.invalidate()
+            applyStatus = json.withCString { sony2fuji_apply_params_json(session, $0) }
+        }
+        guard applyStatus == SONY2FUJI_STATUS_OK else {
+            throw makeProcessingError(applyStatus, url: url, settings: effectiveSettings, lut: lut, output: nil)
+        }
+        let x0 = Float(max(0, min(1, normalizedRect.minX)))
+        let y0 = Float(max(0, min(1, normalizedRect.minY)))
+        let x1 = Float(max(0, min(1, normalizedRect.maxX)))
+        let y1 = Float(max(0, min(1, normalizedRect.maxY)))
+        var buffer = sony2fuji_buffer()
+        defer { sony2fuji_release_buffer(&buffer) }
+        let status = url.path.withCString { path in
+            sony2fuji_session_render_capture_sharpening_mask_preview(
+                session, path, x0, y0, x1, y1, UInt32(clampedEdge), &buffer
+            )
+        }
+        if status == SONY2FUJI_STATUS_UNSUPPORTED { return nil }
+        guard status == SONY2FUJI_STATUS_OK else {
+            throw makeProcessingError(status, url: url, settings: effectiveSettings, lut: lut, output: nil)
+        }
+        return try Self.wrapRGBABuffer(&buffer)
     }
 
     func migrateProcessing(_ url: URL, settings: Adjustments, lut: URL?,

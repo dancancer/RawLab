@@ -464,6 +464,12 @@ struct AdjustmentDock: View {
             ForEach([EditorAdjustmentTool.vignette, .grain, .halation, .bloom]) { tool in
                 toolSection(tool)
             }
+        case .detail:
+            if model.showsCaptureSharpeningCard {
+                toolSection(.captureSharpening)
+            }
+            toolSection(.denoise)
+            toolSection(.sharpening)
         case .hdrRendition:
             inlineSingleParameterBlock([.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
         default:
@@ -538,9 +544,10 @@ struct AdjustmentDock: View {
         let changed = model.isAdjustmentModified(.tool(tool))
         let summary = open ? nil : model.collapsedToolSummary(tool)
         let reason = toolUnavailableReason(tool)
+        let badge: String? = tool == .captureSharpening ? L10n.text("RAW 前端") : (tool == .sharpening ? L10n.text("后段") : nil)
         return section(title: tool.title, id: "tool.\(tool.rawValue)", open: open,
                        available: reason == nil && (model.result != nil || (tool == .denoise && model.aiControlsVisible)),
-                       changed: changed, summary: summary, reason: reason, toggle: {
+                       changed: changed, summary: summary, badge: badge, reason: reason, toggle: {
             model.toggleAdjustmentTool(tool)
         }) {
             if !tool.usesGeometryDraft { editorContent(tool) }
@@ -553,7 +560,7 @@ struct AdjustmentDock: View {
     }
 
     private func section<Content: View>(title: String, id: String, open: Bool, available: Bool,
-                                        changed: Bool = false, summary: String? = nil, reason: String? = nil,
+                                        changed: Bool = false, summary: String? = nil, badge: String? = nil, reason: String? = nil,
                                         toggle: @escaping () -> Void,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -562,6 +569,14 @@ struct AdjustmentDock: View {
                     Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary).frame(width: 11)
                     Text(title).font(.system(size: 12, weight: .semibold))
+                    if let badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                    }
                     Spacer(minLength: 4)
                     if !open, let summary, !summary.isEmpty {
                         Text(summary)
@@ -673,6 +688,8 @@ struct AdjustmentDock: View {
                 onReset: { model.requestAdjustmentReset(.tool(.cameraCalibration)) }
             )
             .disabled(model.result == nil)
+        } else if tool == .captureSharpening {
+            CaptureSharpeningControls(model: model, resetVersion: resetVersion)
         } else if tool == .denoise {
             if model.settings.isHDREditing {
                 VStack(spacing: 8) {
@@ -971,48 +988,5 @@ struct AdjustmentDock: View {
 
     private func supportsHDR(_ tool: EditorAdjustmentTool) -> Bool {
         tool.isAvailableInHDREditing
-    }
-}
-
-private struct GroupFlowLayout: Layout {
-    var spacing: CGFloat = 2
-    var lineSpacing: CGFloat = 2
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
-                usedWidth = max(usedWidth, x - spacing)
-                x = 0
-                y += rowHeight + lineSpacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        if x > 0 { usedWidth = max(usedWidth, x - spacing) }
-        return CGSize(width: proposal.width ?? usedWidth, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 {
-                x = bounds.minX
-                y += rowHeight + lineSpacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }

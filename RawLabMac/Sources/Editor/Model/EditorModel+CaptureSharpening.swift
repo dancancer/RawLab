@@ -1,0 +1,214 @@
+import CoreGraphics
+import Foundation
+import RawLabKit
+
+extension EditorModel {
+    var configuredCaptureSharpeningDefault: CaptureSharpeningSettings {
+        CaptureSharpeningDefaults.load(from: captureSharpeningDefaultsStore).initialSettings
+    }
+
+    static func resolveOpenBaselineCaptureSharpening(
+        url: URL,
+        restored: MacPhotoEditState?,
+        candidate: Adjustments,
+        configuredDefault: CaptureSharpeningSettings
+    ) -> CaptureSharpeningSettings {
+        guard !RenderEngine.isRasterInput(url),
+              !RenderEngine.isX3fInput(url),
+              candidate.processing == .v4 else {
+            return .v4LegacyDefault
+        }
+        if let restored, restored.settings.captureSharpening.isLegacyV4Default {
+            return .v4LegacyDefault
+        }
+        return configuredDefault
+    }
+
+    var captureSharpeningReport: CaptureSharpeningReport? {
+        get { canvasState.captureSharpeningReport }
+        set { canvasState.captureSharpeningReport = newValue }
+    }
+
+    var captureSharpeningMaskPreviewActive: Bool {
+        get { canvasState.captureSharpeningMaskPreviewActive }
+        set { canvasState.captureSharpeningMaskPreviewActive = newValue }
+    }
+
+    var captureSharpeningMaskPreviewImage: CGImage? {
+        get { canvasState.captureSharpeningMaskPreviewImage }
+        set { canvasState.captureSharpeningMaskPreviewImage = newValue }
+    }
+
+    var captureSharpeningZoomTo100RequestToken: UInt64 {
+        canvasState.captureSharpeningZoomTo100RequestToken
+    }
+
+    var viewportActualZoomRatio: CGFloat {
+        get { canvasState.viewportActualZoomRatio }
+        set { canvasState.viewportActualZoomRatio = newValue }
+    }
+
+    var dismissProcessingSettingsToken: UInt64 {
+        toolState.dismissProcessingSettingsToken
+    }
+
+    var showsCaptureSharpeningZoomHint: Bool {
+        file != nil && result != nil && geometryDraft == nil &&
+            viewportActualZoomRatio > 0 && viewportActualZoomRatio < 0.995
+    }
+
+    var showsCaptureSharpeningControls: Bool {
+        EditorAdjustmentRules.showsCaptureSharpeningControls(
+            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file),
+            settings: settings,
+            sourceSupportsCaptureSharpening: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR
+        )
+    }
+
+    var canEditCaptureSharpening: Bool {
+        EditorAdjustmentRules.canEditCaptureSharpening(
+            isRawSource: file != nil && !RenderEngine.isRasterInput(file),
+            isX3fSource: RenderEngine.isX3fInput(file),
+            settings: settings,
+            locked: geometryDraft != nil,
+            sourceSupportsCaptureSharpening: effectiveRawSourceSupportsDetail,
+            isCameraRawHDR: sourceIsBayerHDR
+        )
+    }
+
+    var showsCaptureSharpeningLegacyNotice: Bool {
+        file != nil &&
+            !RenderEngine.isRasterInput(file) &&
+            !RenderEngine.isX3fInput(file) &&
+            effectiveRawSourceSupportsDetail &&
+            (!settings.isHDREditing || sourceIsBayerHDR) &&
+            settings.processing != .v4
+    }
+
+    var showsCaptureSharpeningCard: Bool {
+        showsCaptureSharpeningControls || showsCaptureSharpeningLegacyNotice
+    }
+
+    var canTransferCaptureSharpening: Bool {
+        !settings.isHDREditing && showsCaptureSharpeningControls
+    }
+
+    func updateCaptureSharpening(_ mutate: (inout CaptureSharpeningSettings) -> Void) {
+        guard canEditCaptureSharpening else { return }
+        promoteActiveAdjustmentTool(.captureSharpening)
+        var next = settings
+        mutate(&next.captureSharpening)
+        guard next.captureSharpening.isValid, next != settings else { return }
+        settings = next
+    }
+
+    func upgradeProcessingToV4ForCaptureSharpening() {
+        guard showsCaptureSharpeningLegacyNotice, geometryDraft == nil, !busy else { return }
+        var next = settings
+        next.processing = .v4
+        next.captureSharpening = configuredCaptureSharpeningDefault
+        settings = next
+    }
+
+    func zoomToActualSizeForCaptureSharpening() {
+        guard file != nil, geometryDraft == nil else { return }
+        canvasState.captureSharpeningZoomTo100RequestToken &+= 1
+        if !fullResolution { fullResolution = true }
+    }
+
+    func jumpToCaptureSharpeningTool() {
+        toolState.dismissProcessingSettingsToken &+= 1
+        guard showsCaptureSharpeningCard else { return }
+        selectAdjustmentTool(.captureSharpening)
+    }
+
+    func clearCaptureSharpeningMaskPreviewCache() {
+        _ = bumpCaptureSharpeningMaskEpoch()
+        captureSharpeningMaskPreviewActive = false
+        captureSharpeningMaskPreviewImage = nil
+    }
+
+    func setCaptureSharpeningMaskPreview(_ active: Bool) {
+        if active {
+            guard canEditCaptureSharpening,
+                  settings.captureSharpening.enabled,
+                  file != nil,
+                  geometryDraft == nil,
+                  !exporting else {
+                clearCaptureSharpeningMaskPreviewCache()
+                return
+            }
+            if sharpenMaskPreviewActive { setSharpenMaskPreview(false) }
+            if !captureSharpeningMaskPreviewActive {
+                captureSharpeningMaskPreviewActive = true
+            }
+            refreshCaptureSharpeningMaskPreviewIfNeeded()
+        } else {
+            guard captureSharpeningMaskPreviewActive || captureSharpeningMaskPreviewImage != nil else { return }
+            clearCaptureSharpeningMaskPreviewCache()
+        }
+    }
+
+    func refreshCaptureSharpeningMaskPreviewIfNeeded() {
+        guard captureSharpeningMaskPreviewActive,
+              canEditCaptureSharpening,
+              settings.captureSharpening.enabled,
+              let file,
+              geometryDraft == nil,
+              !exporting else {
+            _ = bumpCaptureSharpeningMaskEpoch()
+            captureSharpeningMaskPreviewImage = nil
+            return
+        }
+        let source = sourceRevision
+        let snapshot = settings
+        let degradedLook = missingFilm || missingMasterRecipe
+        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let maxEdge = min(renderPreviewLongEdge, 1280)
+        let epoch = bumpCaptureSharpeningMaskEpoch()
+        let readerLease = aiModelAccessTracker.beginReader()
+        queue.async { [weak self] in
+            defer { readerLease.end() }
+            guard let self, self.isCaptureSharpeningMaskEpochCurrent(epoch) else { return }
+            let image: CGImage?
+            do {
+                let activeEngine = try self.ensureEngine()
+                image = try activeEngine.renderCaptureSharpeningMaskPreview(
+                    file,
+                    settings: snapshot,
+                    lut: lut,
+                    maxOutputLongEdge: maxEdge,
+                    interactive: true
+                )
+            } catch {
+                image = nil
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.sourceRevision == source,
+                      self.isCaptureSharpeningMaskEpochCurrent(epoch),
+                      self.captureSharpeningMaskPreviewActive,
+                      self.canEditCaptureSharpening,
+                      self.settings.captureSharpening.enabled,
+                      self.geometryDraft == nil,
+                      !self.exporting else { return }
+                self.captureSharpeningMaskPreviewImage = image
+            }
+        }
+    }
+
+    private func bumpCaptureSharpeningMaskEpoch() -> UInt64 {
+        captureSharpeningMaskEpochLock.withLock {
+            captureSharpeningMaskRequestEpoch &+= 1
+            return captureSharpeningMaskRequestEpoch
+        }
+    }
+
+    private func isCaptureSharpeningMaskEpochCurrent(_ epoch: UInt64) -> Bool {
+        captureSharpeningMaskEpochLock.withLock {
+            captureSharpeningMaskRequestEpoch == epoch
+        }
+    }
+}

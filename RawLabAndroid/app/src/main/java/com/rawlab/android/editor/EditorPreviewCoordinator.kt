@@ -185,6 +185,7 @@ internal class EditorPreviewCoordinator(
             saveState = if (request.restored && saved?.state == EditSaveState.SAVED) EditSaveState.RESTORED else saved?.state ?: mutable.value.saveState,
             saveError = if (saved == null) mutable.value.saveError else saved.formatMessage(strings),
             processingMigration = processingMigration,
+            defaultCaptureSharpening = if (request.importing) request.defaultCaptureSharpening else mutable.value.defaultCaptureSharpening,
         )
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)

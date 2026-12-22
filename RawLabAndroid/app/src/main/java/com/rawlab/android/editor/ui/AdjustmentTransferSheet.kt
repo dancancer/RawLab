@@ -216,12 +216,13 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
         (if (isHdr) AdjustmentField.HDR_COMMON else AdjustmentField.COMMON).intersect(allowed)) }
     var includeMasks by rememberSaveable(allowed) { mutableStateOf(false) }
     var includeHeal by rememberSaveable(allowed) { mutableStateOf(false) }
+    var includeCaptureSharpening by rememberSaveable(allowed) { mutableStateOf(false) }
     val effectiveMasks = includeMasks && !isHdr
     val effectiveHeal = includeHeal && !isHdr
     val selectedScope = when (scope) {
-        0 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(false, effectiveMasks, effectiveHeal) else AdjustmentScope.All
-        1 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(true, effectiveMasks, effectiveHeal) else AdjustmentScope.Modified
-        else -> AdjustmentScope.Custom(fields, effectiveMasks, effectiveHeal)
+        0 -> if (effectiveMasks || effectiveHeal || includeCaptureSharpening) AdjustmentScope.Full(false, effectiveMasks, effectiveHeal, includeCaptureSharpening) else AdjustmentScope.All
+        1 -> if (effectiveMasks || effectiveHeal || includeCaptureSharpening) AdjustmentScope.Full(true, effectiveMasks, effectiveHeal, includeCaptureSharpening) else AdjustmentScope.Modified
+        else -> AdjustmentScope.Custom(fields, effectiveMasks, effectiveHeal, includeCaptureSharpening)
     }
     val preview = previewCapture(selectedScope)
     val summary = preview.getOrNull()?.let { adjustmentSummary(it) }
@@ -236,9 +237,10 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
         TransferCheck(stringResource(R.string.local_masks), includeMasks, enabled, "adjustment-copy-masks") { includeMasks = it }
         TransferCheck(stringResource(R.string.spot_heal), includeHeal, enabled, "adjustment-copy-heal") { includeHeal = it }
     }
+    TransferCheck(stringResource(R.string.capture_sharpening), includeCaptureSharpening, enabled, "adjustment-copy-capture-sharpening") { includeCaptureSharpening = it }
     AdjustmentScopeSummaryContent(preview, scope == 1, lookName, "$confirmTag-summary", scope != 2)
     if (scope == 2) {
-        TextButton(onClick = { fields = emptySet(); includeMasks = false; includeHeal = false }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
+        TextButton(onClick = { fields = emptySet(); includeMasks = false; includeHeal = false; includeCaptureSharpening = false }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
         val groups = listOf("looks" to R.string.transfer_group_looks, "light" to R.string.transfer_group_light,
             "color" to R.string.transfer_group_color, "effects" to R.string.transfer_group_effects,
             "detail" to R.string.transfer_group_detail, "geometry" to R.string.transfer_group_geometry)

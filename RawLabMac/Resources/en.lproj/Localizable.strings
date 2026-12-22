@@ -31,6 +31,7 @@
 "AI 降噪失败：%@" = "AI denoising failed: %@";
 "AI 降噪已取消。" = "AI denoising cancelled.";
 "AI 降噪开启时不生效。" = "Has no effect while AI denoise is on.";
+"AI 降噪开启时已自动停用捕获锐化" = "Capture sharpening is automatically disabled while AI denoise is on";
 "AI 降噪强度" = "AI Denoise Strength";
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "AI denoising cannot be copied yet. Choose Custom to copy other adjustments.";
 "AI 降噪模型管理" = "AI Denoise Model Package";
@@ -68,6 +69,10 @@
 "Display P3" = "Display P3";
 "E-6 反转" = "E-6 Reversal";
 "E-6 彩色反转片" = "E-6 Color Reversal";
+"EXIF f/%@ 衍射" = "EXIF f/%@ diffraction";
+"EXIF f/%@ 衍射 + 画面锐度" = "EXIF f/%@ diffraction + image sharpness";
+"EXIF 衍射" = "EXIF diffraction";
+"EXIF 衍射 + 画面锐度" = "EXIF diffraction + image sharpness";
 "Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。" = "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.";
 "Fuji" = "Fuji";
 "GPU 自动" = "GPU automatic";
@@ -111,6 +116,7 @@
 "Mac 需要同架构、签名身份匹配的应用。Windows 需要 x64 当前用户 Setup 安装版。旧 ZIP 请先从官方发布页迁移到支持更新的版本。" = "Mac requires an app with the same architecture and matching signing identity. Windows requires an x64 per-user Setup installation. For an older ZIP version, first install an update-capable version from the official releases page.";
 "PNG · 16-bit…" = "PNG · 16-bit…";
 "ProPhoto RGB" = "ProPhoto RGB";
+"RAW 前端" = "RAW Front-End";
 "RAW 照片" = "RAW Photo";
 "RAW 细节优化" = "RAW Detail Enhancement";
 "RAW 降噪" = "RAW noise reduction";
@@ -205,6 +211,7 @@
 "仅在暗角强度为负值时可用。" = "Available only when vignette intensity is negative.";
 "仅大类互斥（细项可多开）" = "Category Exclusive (Multi Sub-items)";
 "仅已修改" = "Modified only";
+"仅影响尚未编辑的新照片；已保存的编辑记录与预设不受影响。" = "Only affects new unedited photos; saved edits and presets are unchanged.";
 "仅支持标准暗角样式（Style 1），已忽略此样式设置。" = "Only standard vignette style (Style 1) is supported; this style setting was skipped.";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Only for rendered photos with the matching base style. Cannot be applied directly to RAW.";
 "仅用于本次导出，保留各照片原有调整" = "For This Export Only; Each Photo’s Existing Adjustments Are Preserved";
@@ -335,6 +342,8 @@
 "切换到 S 曲线将移除当前控制点，可撤销此操作。" = "Switching to the S-curve removes the current control points. You can undo this change.";
 "切换曲线模式" = "Switch curve mode";
 "切换示波器分析调整前或调整后画面" = "Switch scopes between Before and After image";
+"切换至处理 v4" = "Switch to Processing v4";
+"初始半径" = "Initial Radius";
 "删除" = "Delete";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "This frees about %@ MB of disk space. You can download them again anytime.";
 "删除图层" = "Delete Layer";
@@ -373,6 +382,7 @@
 "去紫边" = "Purple Defringe";
 "去绿边" = "Green Defringe";
 "去边" = "Defringe";
+"去马赛克后线性反卷积，补偿镜头与衍射模糊" = "Post-demosaic linear deconvolution to recover lens and diffraction blur";
 "参数值格式无效或超出支持范围，已忽略。" = "Invalid or out-of-range value; skipped.";
 "参数或输出路径无效。" = "Invalid parameters or output path.";
 "参数曲线" = "Parametric Curve";
@@ -410,15 +420,18 @@
 "同步历史…" = "Sync history…";
 "同步所选照片" = "Sync selected photos";
 "同步调整范围" = "Adjustments to sync";
+"后段" = "Post-Look";
 "向右旋转 90°" = "Rotate right 90°";
 "向右滚动%@" = "Scroll %@ to the right";
 "向左旋转 90°" = "Rotate left 90°";
 "向左滚动%@" = "Scroll %@ to the left";
+"启用" = "Enable";
 "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。" = "Blocks all outbound network requests except 127.0.0.1, localhost, and ::1.";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
 "品红滤色" = "Magenta Filter";
+"噪点保护" = "Noise Protection";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
 "圆度" = "Roundness";
@@ -428,6 +441,7 @@
 "在照片上拖动起点、终点或中点调整渐变。" = "Drag start, end, or midpoint handles on the photo to adjust the gradient.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Click up to 4 reference points on the canvas (e.g., skin or sky) to guide color grading.";
 "在目录树中定位" = "Reveal in Folder Tree";
+"在细节中调整" = "Adjust in Detail";
 "在编辑器中打开照片，然后选择“%@”。" = "Open a photo in the editor, then choose “%@”.";
 "场景" = "Scene";
 "场景线性" = "Scene linear";
@@ -440,6 +454,7 @@
 "基础显影、白平衡、曝光和 LUT 强度与上述预览条件一致" = "Base rendering, white balance, exposure, and LUT strength match the preview conditions above";
 "基础曝光偏移" = "Base exposure offset";
 "基础表（HueSatMap）" = "Base Table (HueSatMap)";
+"基线" = "Baseline";
 "处理 v1（旧版）" = "Processing v1 (Legacy)";
 "处理 v2" = "Processing v2";
 "处理 v3" = "Processing v3";
@@ -653,6 +668,7 @@
 "应用输入" = "Apply Input";
 "应用预设" = "Apply Preset";
 "建议参数" = "Proposed Recipe";
+"建议在 1:1 视图下评估细节" = "Inspect detail at 1:1 zoom";
 "开启" = "On";
 "开启后将与 RawLab 显示曲线叠加，观感更接近 Adobe。" = "Stacks with RawLab's display curve for a look closer to Adobe.";
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "When enabled, Aliyun processes feature usage counts and stores data in mainland China. The SDK may collect device identifiers, device and system information, network/IP, region, and session data.";
@@ -736,12 +752,16 @@
 "拖动照片调整曲线；退出目标模式后可平移。" = "Drag the photo to adjust the curve. Exit target mode to pan.";
 "拖动照片调整颜色；退出目标模式后可平移。" = "Drag the photo to adjust color. Exit target mode to pan.";
 "拖动边角裁切，拖动画面内移动选区。" = "Drag a corner to crop; drag inside the selection to move it.";
+"指定数值" = "Fixed Value";
 "指定长边" = "Specify long edge";
 "按各自调整导出" = "Export with individual adjustments";
 "按各自调整导出…" = "Export with individual adjustments…";
 "按实际生效值应用，已包含配方强度。" = "Applied at effective values, including recipe strength.";
 "按已确认条件比较缩小后的 sRGB 像素；差异越小表示越接近此参考，效果仍未验证。" = "Compares downscaled sRGB pixels under the confirmed conditions; a smaller difference means closer to this reference, but the appearance remains unverified.";
 "按每张照片" = "Per Photo";
+"捕获锐化" = "Capture Sharpening";
+"捕获锐化需使用处理 v4" = "Capture sharpening requires Processing v4";
+"捕获锐化（新建 RAW）" = "Capture Sharpening (New RAW)";
 "损坏的外观" = "Damaged look";
 "损坏的快照" = "Damaged Snapshot";
 "损坏的预设" = "Damaged preset";
@@ -815,6 +835,7 @@
 "无效的光学效果参数" = "Invalid film optics values";
 "无效的几何参数" = "Invalid geometry parameters";
 "无效的局部蒙版参数" = "Invalid local mask parameters";
+"无效的捕获锐化参数" = "Invalid capture sharpening values";
 "无效的暗角或颗粒参数" = "Invalid vignette or grain settings";
 "无效的曝光基准" = "Invalid exposure reference";
 "无效的曲线参数" = "Invalid curve values";
@@ -891,6 +912,7 @@
 "明暗" = "Tone";
 "显示 %@" = "Showing %@";
 "显示/隐藏洋红蒙版叠加 (O)" = "Show/Hide Magenta Mask Overlay (O)";
+"显示作用蒙版" = "Show Effect Mask";
 "显示图像" = "Display image";
 "显示对焦点" = "Show Focus Point";
 "显示成片" = "Show Exported Photo";
@@ -1185,12 +1207,14 @@
 "画笔模式" = "Brush Mode";
 "画面差异较大，已保留旧版本。" = "The appearance differs too much. The previous version is retained.";
 "画面比例" = "Image Aspect Ratio";
+"画面锐度估算" = "Image sharpness estimate";
 "畸变" = "Distortion";
 "畸变未应用" = "Distortion Correction Not Applied";
 "畸变标定" = "Distortion Calibration";
 "畸变标定不可用" = "Distortion Calibration Unavailable";
 "畸变校正" = "Distortion correction";
 "畸变矫正" = "Distortion Correction";
+"白=锐化区 · 黑=噪点保护 · 红=高光保护" = "White = Sharpened · Black = Noise-protected · Red = Highlight-protected";
 "白场" = "White point";
 "白平衡" = "White Balance";
 "白平衡吸管" = "White Balance Eyedropper";
@@ -1305,6 +1329,7 @@
 "缩小" = "Zoom out";
 "缩放" = "Zoom";
 "缩放与显示" = "Zoom and display";
+"缩放至 1:1" = "Zoom to 1:1";
 "缺少完整色温信息，无法建立自定义白平衡。" = "Incomplete white balance metadata; custom Kelvin white balance could not be established.";
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "As-shot white balance data is missing, so the recipe's appearance cannot be preserved.";
 "羽化" = "Feather";
@@ -1318,6 +1343,7 @@
 "胶片模拟" = "Film simulation";
 "自动" = "Auto";
 "自动 HDR" = "Automatic HDR";
+"自动 · %@" = "Auto · %@";
 "自动下载并在退出时安装" = "Automatically download and install on quit";
 "自动匹配" = "Auto Match";
 "自动匹配原厂印片" = "Auto Stock Print";
@@ -1485,12 +1511,14 @@
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Boundary ratios are for observation only; they cannot establish that a configuration or look is wrong.";
 "边缘蒙版预览" = "Edge Mask Preview";
 "边缘边界" = "Edge Handling";
+"边角半径补偿" = "Corner Radius Boost";
 "过饱和" = "Oversat";
 "过饱和熔断热力图" = "Oversaturation Heatmap";
 "近似基础 · 未验证" = "Approximate base · Unverified";
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
+"迭代次数" = "Iterations";
 "退出参考视图" = "Exit Reference View";
 "退出白平衡吸管" = "Exit WB Eyedropper";
 "退出目标调整" = "Exit target adjustment";
@@ -1596,6 +1624,7 @@
 "长边 %@ px" = "Long Edge %@ px";
 "问题简述（选填，勿填个人隐私）" = "Brief issue note (optional, omit personal info)";
 "阈值" = "Threshold";
+"防振铃限制" = "Anti-Ringing Limit";
 "阴影" = "Shadows";
 "阴影拆分" = "Shadows Split";
 "阴影色调" = "Shadow Tint";
@@ -1687,6 +1716,7 @@
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Default: %@; range: %@ to %@; increment: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Off by default. Turn this on when troubleshooting to reproduce an issue, then save the diagnostic package to your device or upload it.";
 "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Offline by default. Future natural-language grading suggestions and BYOK API keys will be configured here without uploading original photos.";
+"默认开启捕获锐化" = "Enable Capture Sharpening by Default";
 "默认开启，仅监听本机 0600 权限 Unix 域套接字（禁止 TCP）。首次接管前仍会弹窗确认，并支持随时“停止接管”。" = "Enabled by default; listens only on a local 0600 Unix domain socket (never TCP). First takeover still asks confirmation and Stop Takeover is always available.";
 "默认移除 GPS 坐标以及机身、镜头序列号和所有者信息，以保护隐私。" = "Location (GPS) and body/lens serial numbers & owner info are stripped by default for privacy.";
 "默认降噪设置" = "Default denoise settings";

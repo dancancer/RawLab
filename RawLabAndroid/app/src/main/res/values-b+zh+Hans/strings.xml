@@ -535,6 +535,13 @@
     <string name="settings_cache_cleared">"已清理缓存。"</string>
     <string name="settings_cache_reassurance">"清理不会删除原照片、编辑参数、预设或已导入的外观。"</string>
     <string name="settings_camera_transfer_cache">"相机传输缓存"</string>
+    <string name="settings_capture_sharpening_default_enabled">"默认开启"</string>
+    <string name="settings_capture_sharpening_description">"打开未编辑的新 RAW 照片时应用的初始 RAW 前端锐化。不会改动已保存的历史编辑。"</string>
+    <string name="settings_capture_sharpening_fixed_radius">"固定半径"</string>
+    <string name="settings_capture_sharpening_initial_radius">"初始半径"</string>
+    <string name="settings_capture_sharpening_mode_auto">"自动"</string>
+    <string name="settings_capture_sharpening_mode_fixed">"固定值"</string>
+    <string name="settings_capture_sharpening_section">"采集锐化（新 RAW 照片）"</string>
     <string name="settings_clear_cache">"清理缓存"</string>
     <string name="settings_clear_local_copies">"清理本机副本"</string>
     <string name="settings_edited_thumbnail_cache">"已编辑缩略图缓存"</string>

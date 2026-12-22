@@ -213,6 +213,14 @@ public static class EditorAdjustmentRules
         isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing == ProcessingIdentity.V4 && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
         ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR) && !settings.ActiveAIDenoise && !locked;
+    public static bool ShowsCaptureSharpeningCard(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool ShowsCaptureSharpeningSwitchToV4(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing.Version is >= 1 and <= 3 && (!settings.IsHDREditing || isCameraRawHDR);
+    public static bool CanEditCaptureSharpening(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
+        CanToggleRawDetail(isRawSource, isX3fSource, settings, locked, sourceSupportsRawDetail, isCameraRawHDR);
+    public static bool IsCaptureSharpeningBaseline(CaptureSharpeningSettings settings) =>
+        settings.IsLegacyV4Default || settings.IsLegacyV4SimpleOff || settings.IsNewRawAutoDefault;
     public static bool ShowsCameraInputProfileSection(bool isRawSource, bool isX3fSource, Adjustments settings) =>
         isRawSource && !isX3fSource && !settings.IsHDREditing && settings.Processing == ProcessingIdentity.V4;
     public static bool CanEditCameraInputProfile(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked) =>
@@ -222,9 +230,13 @@ public static class EditorAdjustmentRules
     private static readonly Parameter[] ColorParameters = [Parameter.Temperature, Parameter.Tint, Parameter.Saturation];
     private static SavedEdit Defaults(SavedEdit edit)
     {
+        var effectiveCs = edit.Settings.EffectiveCaptureSharpening;
+        var defaultCs = edit.Settings.Processing.Version == 4
+            ? (IsCaptureSharpeningBaseline(effectiveCs) ? effectiveCs : CaptureSharpeningSettings.AutoDefault)
+            : CaptureSharpeningSettings.Default;
         var state = new Adjustments {
             Processing = edit.Settings.Processing,
-            RawDetail = edit.Settings.EffectiveRawDetail,
+            CaptureSharpening = defaultCs,
             InputProfile = edit.Settings.EffectiveInputProfile,
             X3fMode = edit.Settings.X3fMode,
             HDR = edit.Settings.HDR,
@@ -251,7 +263,7 @@ public static class EditorAdjustmentRules
                 CameraCalibration = null, PointColor = null, SelectiveColor = null, BwMixer = null,
                 AsShotTemperature = defaults.AsShotTemperature, AsShotTint = defaults.AsShotTint },
             EditorAdjustmentGroup.Effects => value with { Effects = defaults.Effects, Atmosphere = null, FilmOptics = null },
-            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null },
+            EditorAdjustmentGroup.Detail => value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null, AIDenoiseMode = null, SharpenV2 = null, RawDetail = defaults.RawDetail, CaptureSharpening = defaults.CaptureSharpening },
             EditorAdjustmentGroup.Geometry => value with { Geometry = defaults.Geometry, Lens = defaults.Lens },
             _ => value
         };

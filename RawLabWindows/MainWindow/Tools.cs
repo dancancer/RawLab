@@ -450,6 +450,8 @@ public partial class MainWindow
         SyncCanvasProbesWithExpandedTools();
         if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening))
             ClearSharpenMaskPreview(refresh: true);
+        if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Detail))
+            ClearCaptureSharpeningMaskPreview(refresh: true);
         if (!inspectorController.IsMultiExpandActive)
         {
             RestoreExclusiveInspectorLayout();
@@ -796,6 +798,7 @@ public partial class MainWindow
         BwMixerEditor.CancelInputs();
         CalibrationEditor.CancelInputs();
         CurveEditor.CancelInputs();
+        CaptureSharpeningCard.CancelInputs();
         var draftRows = canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry
             ? ParameterRows(GeometryEditor).ToHashSet()
             : [];
@@ -1170,12 +1173,7 @@ public partial class MainWindow
                 ProcessingVersionPanel.Visibility = EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, settings, isCameraRawHDR)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
-                var showRawDetail = EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource, isX3fSource, settings, sourceSupportsRawDetail, isCameraRawHDR);
-                var rawDetailLocked = exporting || canvasController.Transform.Active || inspectorController.PendingAllReset != null;
-                RawDetailPanel.Visibility = showRawDetail ? Visibility.Visible : Visibility.Collapsed;
-                RawDetailCheck.IsChecked = settings.RawDetail;
-                RawDetailCheck.IsEnabled = EditorAdjustmentRules.CanToggleRawDetail(isRawSource, isX3fSource, settings, rawDetailLocked, sourceSupportsRawDetail, isCameraRawHDR);
-                RawDetailCaption.Text = Loc.Text(settings.ActiveAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。");
+                RefreshCaptureSharpeningControls();
                 RefreshCameraInputProfileControls();
                 InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();
@@ -1562,6 +1560,7 @@ public partial class MainWindow
                 : Loc.Format("拍摄时：{0} K / {1}",
                     result.WhiteBalance.Value.Temperature.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo(Loc.Language)),
                     result.WhiteBalance.Value.Tint.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo(Loc.Language)));
+        RefreshCaptureSharpeningReportDisplay();
     }
 
     private void RetryClicked(object sender, RoutedEventArgs e)

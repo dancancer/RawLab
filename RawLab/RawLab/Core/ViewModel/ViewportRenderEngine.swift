@@ -129,7 +129,7 @@ final class ViewportRenderEngine {
             basePreviewLens: vm.basePreviewLens,
             comparisonReferenceKey: vm.comparisonReferenceKey,
             rawWhiteBalance: vm.rawWhiteBalance,
-            rawSourceSupportsDetail: vm.rawSourceSupportsDetail,
+            rawSourceSupportsDetail: vm.rawSourceSupportsDetail, captureSharpeningReport: vm.captureSharpeningReport,
             lensInfo: vm.lensInfo,
             sourceOrientation: vm.sourceOrientation
         )
@@ -467,7 +467,7 @@ final class ViewportRenderEngine {
         var neutral = RawSettings.default
         neutral.geometrySettings = referenceSettings.geometrySettings
         neutral.processing = referenceSettings.processing
-        neutral.rawDetail = referenceSettings.rawDetail
+        neutral.captureSharpening = referenceSettings.captureSharpening
         neutral.x3fMode = referenceSettings.x3fMode
         neutral.inputProfile = referenceSettings.inputProfile
         neutral.lensCorrection = referenceSettings.lensSettings
@@ -1431,7 +1431,7 @@ final class ViewportRenderEngine {
                                     baseContentHeadroom: baseHeadroom
                                 ),
                                 processing: settings.processing,
-                                rawDetail: settings.rawDetail,
+                                rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening,
                                 proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                 cancelled: cancelled
                             )
@@ -1459,7 +1459,7 @@ final class ViewportRenderEngine {
                                         baseContentHeadroom: refHeadroom
                                     ),
                                     processing: settings.processing,
-                                    rawDetail: settings.rawDetail,
+                                    rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening,
                                     proRAWDecodeVersion: settings.proRAWDecodeVersion,
                                     cancelled: cancelled
                                 )

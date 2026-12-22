@@ -65,7 +65,8 @@ public partial class MainWindow
         },
         isAiBusyGetter: () => IsSettingsAiBusy,
         currentPhotoMargins: previewController.View.PhotoMargin,
-        agentSettings: agentSettingsStore)
+        agentSettings: agentSettingsStore,
+        currentCaptureSharpeningDefaults: documentController.CaptureSharpeningDefaults)
     { Owner = this };
 
     private void NotifyEditedPreviewCacheCleared() =>
@@ -102,6 +103,8 @@ public partial class MainWindow
                 SetInspectorExpansionMode(dialog.ExpansionMode);
             if (previewController.View.PhotoMargin != dialog.PhotoMargins)
                 SetPhotoMargin(dialog.PhotoMargins);
+            if (documentController.CaptureSharpeningDefaults != dialog.CaptureSharpeningDefaults)
+                documentController.CaptureSharpeningDefaults = dialog.CaptureSharpeningDefaults;
             if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
             RefreshAgentUiState();
         }

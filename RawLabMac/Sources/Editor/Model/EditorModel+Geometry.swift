@@ -38,6 +38,7 @@ extension EditorModel {
         if tab == .lens && !canUseLensPanel { return false }
         if geometryDraft != nil { return selectGeometryDraftTab(tab) }
         guard file != nil, result != nil, !exporting, !lookLibraryBusy, saveEdits() else { return false }
+        setCaptureSharpeningMaskPreview(false)
         geometryDraftEntrySaveError = saveError
         geometryDraftSaveFailed = false
         geometryDraftEntryResult = result; geometryDraftEntryNeutral = neutral

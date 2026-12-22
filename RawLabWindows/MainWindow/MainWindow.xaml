@@ -499,7 +499,10 @@
                       <TextBlock Text="{DynamicResource '处理版本'}" Margin="0,0,0,4"/>
                       <ComboBox x:Name="ProcessingVersion" SelectedIndex="3" SelectionChanged="ProcessingVersionChanged" AutomationProperties.Name="{DynamicResource '处理版本'}" AutomationProperties.AutomationId="processing.version"><ComboBoxItem Content="{DynamicResource '处理 v1（旧版）'}"/><ComboBoxItem Content="{DynamicResource '处理 v2'}"/><ComboBoxItem Content="{DynamicResource '处理 v3'}"/><ComboBoxItem Content="{DynamicResource '处理 v4'}"/></ComboBox>
                       <StackPanel x:Name="RawDetailPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                        <CheckBox x:Name="RawDetailCheck" Content="{DynamicResource 'RAW 细节优化'}" Click="RawDetailClicked" AutomationProperties.Name="{DynamicResource 'RAW 细节优化'}" AutomationProperties.AutomationId="processing.rawDetail"/>
+                        <DockPanel>
+                          <Button x:Name="JumpToCaptureSharpeningButton" DockPanel.Dock="Right" Content="{DynamicResource '前往细节'}" Click="JumpToCaptureSharpeningClicked" Style="{StaticResource QuietButton}" Padding="8,2" Margin="8,0,0,0" AutomationProperties.Name="{DynamicResource '前往细节'}" AutomationProperties.AutomationId="processing.rawDetail.jump"/>
+                          <TextBlock x:Name="RawDetailSummaryText" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.rawDetail.summary"/>
+                        </DockPanel>
                         <TextBlock x:Name="RawDetailCaption" Foreground="{DynamicResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.AutomationId="processing.rawDetail.caption"/>
                       </StackPanel>
                       <StackPanel x:Name="CameraInputProfilePanel" Visibility="Collapsed" Margin="0,10,0,0">
@@ -552,6 +555,7 @@
               <Button x:Name="MasterRecipeCategory" Click="MasterRecipeCategoryClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '选择大师配方'}" AutomationProperties.Name="{DynamicResource '大师配方'}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18"><local:AdjustmentRing Compact="True" x:Name="MasterRecipeCategoryRing"/><local:EditorIcon Kind="Photo" Width="16" Height="16"/></Grid><TextBlock Text="{DynamicResource '大师配方'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" TextAlignment="Left" HorizontalAlignment="Left" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
               </Button>
+              <local:CaptureSharpeningPanel x:Name="CaptureSharpeningCard" Visibility="Collapsed" Margin="0,2,0,6"/>
               <Button x:Name="DenoiseCategory" Click="DenoiseCategoryClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '降噪'}" AutomationProperties.Name="{DynamicResource '降噪'}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18"><local:AdjustmentRing Compact="True" x:Name="DenoiseCategoryRing"/><local:EditorIcon Kind="Denoise" Width="16" Height="16"/></Grid><TextBlock Text="{DynamicResource '降噪'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" TextAlignment="Left" HorizontalAlignment="Left" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
               </Button>

@@ -297,19 +297,19 @@ public sealed record AdjustmentScope(
     string Kind,
     IReadOnlySet<AdjustmentField>? Fields = null,
     bool IncludeMasks = false,
-    bool IncludeHeal = false)
+    bool IncludeHeal = false, bool IncludeCaptureSharpening = false)
 {
     public static AdjustmentScope All => new("all");
     public static AdjustmentScope Modified => new("modified");
     public static AdjustmentScope Custom(
         IEnumerable<AdjustmentField> fields,
         bool includeMasks = false,
-        bool includeHeal = false) =>
-        new("custom", fields.ToHashSet(), includeMasks, includeHeal);
+        bool includeHeal = false, bool includeCaptureSharpening = false) =>
+        new("custom", fields.ToHashSet(), includeMasks, includeHeal, includeCaptureSharpening);
     public static AdjustmentScope Standard => Custom(AdjustmentFields.Common);
 }
 
-public sealed class AdjustmentPayload
+public sealed partial class AdjustmentPayload
 {
     public int PayloadVersion { get; }
     public int ScopeVersion { get; }
@@ -318,6 +318,7 @@ public sealed class AdjustmentPayload
     public IReadOnlySet<AdjustmentField> Fields => Values.Keys.ToHashSet();
     public LocalMaskStackSettings? LocalMasks { get; }
     public SpotHealSettings? SpotHeal { get; }
+    public CaptureSharpeningSettings? CaptureSharpening { get; }
     public JsonElement? this[AdjustmentField field] => Values.TryGetValue(field, out var value) ? value : null;
     public AdjustmentPayload(
         AdjustmentSource source,
@@ -325,18 +326,18 @@ public sealed class AdjustmentPayload
         int payloadVersion = 1,
         int scopeVersion = 1,
         LocalMaskStackSettings? localMasks = null,
-        SpotHealSettings? spotHeal = null)
+        SpotHealSettings? spotHeal = null, CaptureSharpeningSettings? captureSharpening = null)
     {
         if (source.IsHDR && payloadVersion == 1 && scopeVersion == 1) { payloadVersion = 2; scopeVersion = 2; }
         Source = source; PayloadVersion = payloadVersion; ScopeVersion = scopeVersion;
         Values = new ReadOnlyDictionary<AdjustmentField, JsonElement>(values.ToDictionary(p => p.Key, p => p.Value.Clone()));
         LocalMasks = localMasks?.Copy();
-        SpotHeal = spotHeal?.Copy();
+        SpotHeal = spotHeal?.Copy(); CaptureSharpening = captureSharpening;
         Validate();
     }
     internal AdjustmentPayload WithoutAnalog() => !Values.Keys.Any(AdjustmentFields.Analog.Contains) ? this :
         new(Source, Values.Where(p => !AdjustmentFields.Analog.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value),
-            PayloadVersion, ScopeVersion, LocalMasks, SpotHeal);
+            PayloadVersion, ScopeVersion, LocalMasks, SpotHeal, CaptureSharpening);
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
     public static double? Number(JsonElement? value) => value is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var number) ? number : null;
     public static string? Text(JsonElement? value) => value is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
@@ -484,27 +485,10 @@ public sealed class AdjustmentPayload
         };
         if (LocalMasks != null) root["local_masks"] = LocalMasks;
         if (SpotHeal != null) root["spot_heal"] = SpotHeal;
+        if (CaptureSharpening != null) root["capture_sharpening"] = CaptureSharpening.ToCanonicalPayloadObject();
         return JsonSerializer.Serialize(root, indented ? new JsonSerializerOptions { WriteIndented = true } : null);
     }
-    public static AdjustmentPayload Parse(string json)
-    {
-        if (Native.IsNativeLibraryAvailable())
-        {
-            Native.DcpBlob normBlob = default, errBlob = default;
-            var status = Native.sony2fuji_transfer_validate_json(json, ref normBlob, ref errBlob);
-            _ = Native.ConsumeBlobUtf8(ref normBlob);
-            if (status != 0)
-            {
-                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
-                throw NativeDomainHelpers.MapTransferException(reason, message);
-            }
-            _ = Native.ConsumeBlobUtf8(ref errBlob);
-            // Parse the original raw JSON rather than the re-serialized native blob so
-            // duplicate object keys (silently collapsed by nlohmann::json::parse) are rejected.
-            return ParseCore(json, skipNativeValidation: true);
-        }
-        return ParseCore(json, skipNativeValidation: false);
-    }
+    public static AdjustmentPayload Parse(string json) => ParseWithCaptureSharpeningSupport(json);
 
     private AdjustmentPayload(
         AdjustmentSource source,
@@ -513,13 +497,13 @@ public sealed class AdjustmentPayload
         int scopeVersion,
         LocalMaskStackSettings? localMasks,
         SpotHealSettings? spotHeal,
-        bool validateLocallyOnly)
+        bool validateLocallyOnly, CaptureSharpeningSettings? captureSharpening = null)
     {
         if (source.IsHDR && payloadVersion == 1 && scopeVersion == 1) { payloadVersion = 2; scopeVersion = 2; }
         Source = source; PayloadVersion = payloadVersion; ScopeVersion = scopeVersion;
         Values = new ReadOnlyDictionary<AdjustmentField, JsonElement>(values.ToDictionary(p => p.Key, p => p.Value.Clone()));
         LocalMasks = localMasks?.Copy();
-        SpotHeal = spotHeal?.Copy();
+        SpotHeal = spotHeal?.Copy(); CaptureSharpening = captureSharpening;
         ValidateLocally();
     }
 
@@ -527,7 +511,7 @@ public sealed class AdjustmentPayload
     {
         try {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement; Keys(root, "payload_version", "scope_version", "source", "values", "local_masks", "spot_heal");
+            var root = document.RootElement; Keys(root, "payload_version", "scope_version", "source", "values", "local_masks", "spot_heal", "capture_sharpening");
             var source = root.GetProperty("source"); Keys(source, "identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version");
             AdjustmentRecipeContext? recipe = null;
             if (source.TryGetProperty("recipe", out var r) && r.ValueKind != JsonValueKind.Null) {
@@ -548,12 +532,13 @@ public sealed class AdjustmentPayload
                 if (shEl.ValueKind != JsonValueKind.Object) throw Invalid("spot_heal");
                 spotHeal = SpotHealValidation.ReadJson(shEl);
             }
+            var captureSharpening = TryReadOptionalCaptureSharpening(root);
             var hdrVersion = source.TryGetProperty("hdr_processing_version", out var hv) && hv.ValueKind != JsonValueKind.Null ? hv.GetInt32() : (int?)null;
             var payload = new AdjustmentSource(source.GetProperty("identifier").GetString()!, source.GetProperty("is_raw").GetBoolean(),
                 source.GetProperty("processing_version").GetInt32(), recipe, hdrVersion);
             return skipNativeValidation
-                ? new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal, true)
-                : new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal);
+                ? new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal, true, captureSharpening)
+                : new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal, captureSharpening);
         } catch (AdjustmentTransferException) { throw; }
           catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException) { throw Invalid("JSON"); }
     }
@@ -566,10 +551,10 @@ public sealed class AdjustmentPayload
     public void Validate()
     {
         ValidateLocally();
-        if (Native.IsNativeLibraryAvailable())
+        if (Native.IsNativeLibraryAvailable() && HasNativeValidatableFields)
         {
             Native.DcpBlob normBlob = default, errBlob = default;
-            var status = Native.sony2fuji_transfer_validate_json(ToJson(), ref normBlob, ref errBlob);
+            var status = Native.sony2fuji_transfer_validate_json(ToNativeTransferJson(), ref normBlob, ref errBlob);
             _ = Native.ConsumeBlobUtf8(ref normBlob);
             if (status != 0)
             {
@@ -585,14 +570,15 @@ public sealed class AdjustmentPayload
         if (Source.IsHDR ? PayloadVersion != 2 || ScopeVersion != 2 || Source.HdrProcessingVersion is not (>= 1 and <= 10)
             : PayloadVersion != 1 || ScopeVersion != 1)
             throw new AdjustmentTransferException(AdjustmentFailure.UnsupportedVersion);
-        if (Values.Count == 0 && LocalMasks == null && SpotHeal == null)
+        if (Values.Count == 0 && LocalMasks == null && SpotHeal == null && CaptureSharpening == null)
             throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope);
         if (string.IsNullOrEmpty(Source.Identifier) || Source.ProcessingVersion is not (1 or 2 or 3 or 4) ||
             Source.IsHDR && (Source.IsRaw || Source.Recipe != null)) throw Invalid("source");
         if (!Source.IsHDR && Values.Keys.Any(field => field.IsHDROnly())) throw Invalid("hdr context");
-        if (Source.IsHDR && (LocalMasks != null || SpotHeal != null)) throw Invalid("hdr context");
+        if (Source.IsHDR && (LocalMasks != null || SpotHeal != null || CaptureSharpening != null)) throw Invalid("hdr context");
         try { LocalMasks?.Validate(); } catch (InvalidDataException) { throw Invalid("local_masks"); }
         try { SpotHeal?.Validate(); } catch (InvalidDataException) { throw Invalid("spot_heal"); }
+        ValidateCaptureSharpeningSection();
         if (Source.HdrProcessingVersion is { } hdrVersion) {
             var supported = AdjustmentFields.HDRSupportedFor(hdrVersion);
             if (Values.Keys.Any(field => field != AdjustmentField.HdrCameraDevelopment && !supported.Contains(field))) throw Invalid("hdr context");

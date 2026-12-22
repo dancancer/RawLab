@@ -25,7 +25,7 @@ private enum RFB1WhiteBalanceMode: UInt32 {
     case relative = 4
 }
 
-private enum RFB1ValueType: UInt8 {
+internal enum RFB1ValueType: UInt8 {
     case bool = 0
     case u32 = 1
     case i32 = 2
@@ -35,7 +35,7 @@ private enum RFB1ValueType: UInt8 {
     case blob = 6
 }
 
-private enum RFB1Tag: UInt16 {
+internal enum RFB1Tag: UInt16 {
     case schemaVersion = 0x0001
     case processingVersion = 0x0002
     case x3fMode = 0x0003
@@ -313,7 +313,7 @@ public struct RFB1Snapshot: Equatable {
     public var processingVersion: UInt32
     public var x3fMode: UInt32
     /// RawDetail（0x000B）：1 = 开（默认），0 = 关；只有 SDR v4 RAW 能为 0。
-    public var rawDetail: UInt32 = 1
+    public var rawDetail: UInt32 = 1; public var captureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
     /// WP4 相机输入配置（0x000E..0x0014）：仅 SDR v4 RAW 有效；source 0=None, 1=DcpFile, 2=DngEmbedded。
     public var inputProfileSource: UInt32 = 0
     public var inputProfilePath: String? = nil
@@ -477,7 +477,7 @@ public struct RFB1Snapshot: Equatable {
     public var hdrCamDevUseAi: Bool
     public var hdrCamDevProcessingVersion: UInt32?
     /// HdrCamDevRawDetail（0x080F）：1 = 开（默认），0 = 关；只有 Camera RAW HDR v4 能为 0。
-    public var hdrCamDevRawDetail: UInt32 = 1
+    public var hdrCamDevRawDetail: UInt32 = 1; public var hdrCamDevCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
 
     public static func sdr(
         _ settings: Adjustments,
@@ -517,7 +517,7 @@ public struct RFB1Snapshot: Equatable {
         guard state.sharpenV2.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidSharpenV2) }
         guard state.filmOptics.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidFilmOptics) }
         guard state.localMasks.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidLocalMasks) }
-        guard state.spotHeal.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidSpotHeal) }
+        guard state.spotHeal.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidSpotHeal) }; guard state.captureSharpening.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidCaptureSharpening) }
         if let wavelet = state.waveletDenoise {
             guard [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy({ $0.isFinite && (0...100).contains($0) }) else {
                 throw RFB1ParamEncoderError.invalidSnapshot(.invalidWaveletDenoise)
@@ -578,7 +578,7 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))
+        let schemaVer: UInt32 = state.sendsCaptureSharpeningV27 ? 27 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))
         let outputFormatCode: UInt32 = {
             switch outputFormat {
             case .png: return 1
@@ -618,7 +618,7 @@ public struct RFB1Snapshot: Equatable {
             schemaVersion: schemaVer,
             processingVersion: UInt32(state.processing.version),
             x3fMode: ipActive ? 0 : (state.x3fMode == .normal ? 1 : 0),
-            rawDetail: state.sendsRawDetailOff ? 0 : 1,
+            rawDetail: state.effectiveCaptureSharpening.enabled ? 1 : 0, captureSharpening: state.effectiveCaptureSharpening,
             inputProfileSource: ipSource,
             inputProfilePath: ipPath,
             inputProfileSha256: ipSha,
@@ -783,9 +783,9 @@ public struct RFB1Snapshot: Equatable {
         cameraProfileURL: URL? = nil,
         cameraProcessingVersion: Int? = nil,
         useCameraAI: Bool = false,
-        cameraRawDetail: Bool = true
+        cameraRawDetail: Bool = true, cameraCaptureSharpening: CaptureSharpeningSettings? = nil
     ) throws -> RFB1Snapshot {
-        guard settings.mode == .hdr, settings.isValid, camera?.isValid ?? true else {
+        guard settings.mode == .hdr, settings.isValid, camera?.isValid ?? true, cameraCaptureSharpening?.isValid ?? true else {
             throw RFB1ParamEncoderError.invalidHDRSettings
         }
         let inputTypeCode: UInt32 = switch inputType {
@@ -928,7 +928,7 @@ public struct RFB1Snapshot: Equatable {
             hdrCamDevCameraProfileSha256: camera?.cameraProfile?.sha256,
             hdrCamDevUseAi: useCameraAI,
             hdrCamDevProcessingVersion: camera != nil ? UInt32(min(4, max(1, cameraProcessingVersion ?? 3))) : nil,
-            hdrCamDevRawDetail: (camera != nil && min(4, max(1, cameraProcessingVersion ?? 3)) == 4 && !cameraRawDetail) ? 0 : 1
+            hdrCamDevRawDetail: RFB1CaptureSharpening.resolveHdrCamDevRawDetail(cameraPresent: camera != nil, processingVersion: cameraProcessingVersion, rawDetail: cameraRawDetail, captureSharpening: cameraCaptureSharpening), hdrCamDevCaptureSharpening: RFB1CaptureSharpening.resolveHdrCamDev(cameraPresent: camera != nil, processingVersion: cameraProcessingVersion, rawDetail: cameraRawDetail, captureSharpening: cameraCaptureSharpening)
         )
     }
 }
@@ -940,7 +940,7 @@ public enum RFB1ParamEncoder {
         if s.mode == .sdr {
             b.addU32(.processingVersion, s.processingVersion)
             b.addU32(.x3fMode, s.x3fMode)
-            if s.rawDetail == 0 { b.addU32(.rawDetail, 0) }
+            RFB1CaptureSharpening.appendFull(to: &b, rawDetail: s.rawDetail != 0, settings: s.captureSharpening, hdrCamDev: false)
             if s.inputProfileSource != 0 {
                 b.addU32(.inputProfileSource, s.inputProfileSource)
                 b.addOptUtf8(.inputProfilePath, s.inputProfilePath)
@@ -1124,7 +1124,7 @@ public enum RFB1ParamEncoder {
         if next.mode == .sdr {
             if prev.processingVersion != next.processingVersion { b.addU32(.processingVersion, next.processingVersion) }
             if prev.x3fMode != next.x3fMode { b.addU32(.x3fMode, next.x3fMode) }
-            if prev.rawDetail != next.rawDetail { b.addU32(.rawDetail, next.rawDetail) }
+            RFB1CaptureSharpening.appendPatch(to: &b, prevRawDetail: prev.rawDetail != 0, prev: prev.captureSharpening, nextRawDetail: next.rawDetail != 0, next: next.captureSharpening, hdrCamDev: false)
             if prev.inputProfileSource != 0 && next.inputProfileSource == 0 {
                 b.addU32(.inputProfileSource, 0)
             } else if next.inputProfileSource != 0 {
@@ -1331,9 +1331,7 @@ public enum RFB1ParamEncoder {
                 b.addBool(.hdrCamDevPresent, next.hdrCamDevPresent)
                 if next.hdrCamDevPresent {
                     addHdrCamDev(&b, next)
-                    if prev.hdrCamDevRawDetail != next.hdrCamDevRawDetail && next.hdrCamDevRawDetail != 0 {
-                        b.addU32(.hdrCamDevRawDetail, next.hdrCamDevRawDetail)
-                    }
+                    RFB1CaptureSharpening.appendAfterHdrCamDevEnable(to: &b, prevRawDetail: prev.hdrCamDevRawDetail != 0, prev: prev.hdrCamDevCaptureSharpening, nextRawDetail: next.hdrCamDevRawDetail != 0, next: next.hdrCamDevCaptureSharpening)
                 }
             } else if next.hdrCamDevPresent {
                 if prev.hdrCamDevWbMode != next.hdrCamDevWbMode { b.addU32(.hdrCamDevWbMode, next.hdrCamDevWbMode) }
@@ -1356,9 +1354,7 @@ public enum RFB1ParamEncoder {
                         b.addNull(.hdrCamDevProcessingVersion, .u32)
                     }
                 }
-                if prev.hdrCamDevRawDetail != next.hdrCamDevRawDetail {
-                    b.addU32(.hdrCamDevRawDetail, next.hdrCamDevRawDetail)
-                }
+                RFB1CaptureSharpening.appendPatch(to: &b, prevRawDetail: prev.hdrCamDevRawDetail != 0, prev: prev.hdrCamDevCaptureSharpening, nextRawDetail: next.hdrCamDevRawDetail != 0, next: next.hdrCamDevCaptureSharpening, hdrCamDev: true)
             }
         }
         return b.recordCount > 0 ? b.build() : nil
@@ -1383,9 +1379,7 @@ public enum RFB1ParamEncoder {
         } else {
             b.addNull(.hdrCamDevProcessingVersion, .u32)
         }
-        if s.hdrCamDevRawDetail == 0 {
-            b.addU32(.hdrCamDevRawDetail, 0)
-        }
+        RFB1CaptureSharpening.appendFull(to: &b, rawDetail: s.hdrCamDevRawDetail != 0, settings: s.hdrCamDevCaptureSharpening, hdrCamDev: true)
     }
 }
 
@@ -1428,7 +1422,7 @@ public final class RFB1SessionChannelState: @unchecked Sendable {
 private func normalize0(_ v: Float) -> Float { v == 0 ? 0 : v }
 private func normalize0(_ v: Double) -> Double { v == 0 ? 0 : v }
 
-private struct FrameWriter {
+internal struct FrameWriter {
     let op: RFB1Op
     let mode: RFB1Mode
     private(set) var recordCount: UInt32 = 0

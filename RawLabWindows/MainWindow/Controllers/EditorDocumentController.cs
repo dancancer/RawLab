@@ -16,7 +16,7 @@ internal sealed record PendingProcessingMigration(
     Native.ProcessingMigrationResult Result,
     CancellationTokenSource Cancellation);
 
-internal sealed class EditorDocumentController : IDisposable
+internal sealed partial class EditorDocumentController : IDisposable
 {
     private AppPaths appPaths;
     private readonly EditorPersistenceCoordinator persistence;
@@ -72,6 +72,7 @@ internal sealed class EditorDocumentController : IDisposable
         this.exportIncludeLocation = privacyPreferences.IncludeLocation;
         this.exportIncludeSerialNumbers = privacyPreferences.IncludeSerialNumbers;
         this.exportJpegQuality = ExportJpegQuality.Clamp(privacyPreferences.JpegQuality);
+        InitCaptureSharpeningPreferences(this.appPaths);
     }
 
     internal AppPaths Paths { get => appPaths; set => appPaths = value; }
@@ -219,7 +220,7 @@ internal sealed class EditorDocumentController : IDisposable
         SavedEdit? defaultEdit = null;
         if (before.Edit == null)
         {
-            var defaults = PhotoInput.PrepareDefaultSettings(capturedPath);
+            var defaults = PrepareNewPhotoDefaultSettings(capturedPath);
             defaults.ResolveWhiteBalance(settings.AsShot);
             defaultEdit = new(candidate.Identity, defaults.Capture(), null);
         }
@@ -345,7 +346,7 @@ internal sealed class EditorDocumentController : IDisposable
         SavedEdit? defaultEdit = null;
         if (before.Edit == null)
         {
-            var defaults = PhotoInput.PrepareDefaultSettings(file);
+            var defaults = PrepareNewPhotoDefaultSettings(file);
             defaults.ResolveWhiteBalance(settings.AsShot);
             defaultEdit = new(candidate.Identity, defaults.Capture(), null);
         }
@@ -426,7 +427,7 @@ internal sealed class EditorDocumentController : IDisposable
         try
         {
             nextRecord = activeStore.ReadState(input);
-            nextSettings = nextRecord.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(input);
+            nextSettings = nextRecord.Edit?.Settings.Restore() ?? PrepareNewPhotoDefaultSettings(input);
             if (nextRecord.Edit != null && nextSettings.IsHDREditing)
             {
                 nextSettings.RequireActiveHDRDecodeVersion();
@@ -442,7 +443,7 @@ internal sealed class EditorDocumentController : IDisposable
         {
             if (!confirmReset(input, error)) throw;
             nextRecord = TransferSession.ResetToUnmodified(input);
-            nextSettings = PhotoInput.PrepareDefaultSettings(input);
+            nextSettings = PrepareNewPhotoDefaultSettings(input);
         }
         return (nextRecord, nextSettings);
     }
@@ -796,6 +797,7 @@ internal sealed class EditorDocumentController : IDisposable
         var privacyPreferences = exportPreferenceStore.Read();
         exportIncludeLocation = privacyPreferences.IncludeLocation;
         exportIncludeSerialNumbers = privacyPreferences.IncludeSerialNumbers;
+        InitCaptureSharpeningPreferences(isolatedPaths);
     }
 
     public void Dispose()

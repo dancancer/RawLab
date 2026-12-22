@@ -819,6 +819,8 @@ struct IOSSettingsView: View {
                         .accessibilityIdentifier("settings.photoMargin")
                 }
 
+                IOSCaptureSharpeningSettingsSection()
+
                 Section(L10n.text("隐私与诊断")) {
                     Toggle(
                         L10n.text("允许使用统计"),

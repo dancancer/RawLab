@@ -31,26 +31,28 @@ public struct AdjustmentTransferSource: Codable, Equatable {
 
 public struct AdjustmentTransferPayload: Codable, Equatable {
     public let payloadVersion: Int; public let scopeVersion: Int; public let source: AdjustmentTransferSource; public let values: [String: AdjustmentTransferValue]
-    public let localMasks: LocalMaskStackSettings?; public let spotHeal: SpotHealSettings?
+    public let localMasks: LocalMaskStackSettings?; public let spotHeal: SpotHealSettings?; public let captureSharpening: CaptureSharpeningSettings?
     public var fields: Set<AdjustmentTransferField> { Set(values.keys.compactMap(AdjustmentTransferField.init(rawValue:))) }
     public subscript(_ field: AdjustmentTransferField) -> AdjustmentTransferValue? { values[field.rawValue] }
     enum CodingKeys: String, CodingKey {
         case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values
-        case localMasks = "local_masks", spotHeal = "spot_heal"
+        case localMasks = "local_masks", spotHeal = "spot_heal", captureSharpening = "capture_sharpening"
     }
 
     public init(source: AdjustmentTransferSource, values: [String: AdjustmentTransferValue],
-                localMasks: LocalMaskStackSettings? = nil, spotHeal: SpotHealSettings? = nil) throws {
+                localMasks: LocalMaskStackSettings? = nil, spotHeal: SpotHealSettings? = nil,
+                captureSharpening: CaptureSharpeningSettings? = nil) throws {
         payloadVersion = source.isHDR ? 2 : 1; scopeVersion = payloadVersion; self.source = source; self.values = values
-        self.localMasks = localMasks; self.spotHeal = spotHeal; try validate()
+        self.localMasks = localMasks; self.spotHeal = spotHeal; self.captureSharpening = captureSharpening; try validate()
     }
     public init(from decoder: Decoder) throws {
-        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values", "local_masks", "spot_heal"])
+        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values", "local_masks", "spot_heal", "capture_sharpening"])
         let c = try decoder.container(keyedBy: CodingKeys.self)
         payloadVersion = try c.decode(Int.self, forKey: .payloadVersion); scopeVersion = try c.decode(Int.self, forKey: .scopeVersion)
         source = try c.decode(AdjustmentTransferSource.self, forKey: .source); values = try c.decode([String: AdjustmentTransferValue].self, forKey: .values)
         localMasks = try c.decodeIfPresent(LocalMaskStackSettings.self, forKey: .localMasks)
         spotHeal = try c.decodeIfPresent(SpotHealSettings.self, forKey: .spotHeal)
+        captureSharpening = try c.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
         try validate()
     }
 
@@ -68,7 +70,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         guard (payloadVersion == 1 && scopeVersion == 1 && !source.isHDR) ||
             (payloadVersion == 2 && scopeVersion == 2 && source.isHDR) else { throw AdjustmentTransferError.unsupportedVersion }
         if source.isHDR {
-            guard localMasks == nil, spotHeal == nil else {
+            guard localMasks == nil, spotHeal == nil, captureSharpening == nil else {
                 throw AdjustmentTransferError.invalidPayload("hdr context")
             }
             guard let version = source.hdrProcessingVersion, (1...10).contains(version) else {
@@ -81,12 +83,15 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         } else if fields.contains(where: \.isHDROnly) {
             throw AdjustmentTransferError.invalidPayload("hdr context")
         }
-        guard !values.isEmpty || localMasks != nil || spotHeal != nil else { throw AdjustmentTransferError.emptyScope }
+        guard !values.isEmpty || localMasks != nil || spotHeal != nil || captureSharpening != nil else { throw AdjustmentTransferError.emptyScope }
         if let localMasks {
             guard localMasks.isValid else { throw AdjustmentTransferError.invalidPayload("local_masks") }
         }
         if let spotHeal {
             guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
+        }
+        if let captureSharpening {
+            guard captureSharpening.isValid else { throw AdjustmentTransferError.invalidPayload("capture_sharpening") }
         }
         guard !source.identifier.isEmpty, (1...4).contains(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
@@ -118,7 +123,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let jsonData: Data
-            if localMasks == nil && spotHeal == nil {
+            if localMasks == nil && spotHeal == nil && captureSharpening == nil {
                 jsonData = try encoder.encode(self)
             } else {
                 jsonData = try encoder.encode(CoreValidationEnvelope(
@@ -239,14 +244,17 @@ public struct AdjustmentTransferContext {
     public var neutralFilmID: String?
     /// 是否注册了 Analog 引擎。为 false 时复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。
     public var analogAvailable = true
+    public var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
 
     public init(identifier: String, isRaw: Bool, sourceIsHDR: Bool = false, sourceSupportsCameraHDR: Bool = false, sourceIsBayerHDR: Bool = false,
                 availableLookIDs: Set<String> = [], builtinLookIDs: [String: String] = [:], cameraTemperature: Double? = nil, cameraTint: Double? = nil,
                 defaultExposureMode: ExposureMode = .preview, hasUncommittedDraft: Bool = false, validateLensRequest: ((LensCorrectionSettings) throws -> Void)? = nil,
                 validateHDRCameraRequest: ((Adjustments) throws -> Void)? = nil, transferNotices: ((AdjustmentTransferNotice) -> Void)? = nil,
                 storesLookOnSettings: Bool = false, supportsAIDenoise: Bool = true, supportsRawDenoise: Bool = true, rejectsNonNeutralLensOnRaster: Bool = true,
-                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true) {
+                usesAsShotWhiteBalanceFromSettings: Bool = true, neutralFilmID: String? = "", analogAvailable: Bool = true,
+                defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault) {
         self.analogAvailable = analogAvailable
+        self.defaultCaptureSharpening = defaultCaptureSharpening
         self.identifier = identifier; self.isRaw = isRaw; self.sourceIsHDR = sourceIsHDR; self.sourceSupportsCameraHDR = sourceSupportsCameraHDR
         self.sourceIsBayerHDR = sourceIsBayerHDR; self.availableLookIDs = availableLookIDs; self.builtinLookIDs = builtinLookIDs
         self.cameraTemperature = cameraTemperature; self.cameraTint = cameraTint; self.defaultExposureMode = defaultExposureMode

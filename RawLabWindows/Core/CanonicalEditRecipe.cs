@@ -283,7 +283,7 @@ internal static class CanonicalEditRecipe
             includeTiffCompression ||
             includeColorSpace;
 
-        var rawDetailOff = !isRaster && processingVersion == 4 && !settings.RawDetail;
+        var (csRawDetail, csPayload, csSchemaMin) = ResolveCaptureSharpeningRecipe(settings, isRaster, processingVersion);
         var activeInputProfile = includeInputProfile &&
             !isRaster &&
             processingVersion == 4 &&
@@ -305,9 +305,9 @@ internal static class CanonicalEditRecipe
                 LookTable: activeInputProfile.LookTable,
                 ToneCurve: activeInputProfile.ToneCurve);
         var payload = new Payload(
-            SchemaVersion: hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : rawDetailOff ? 23 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: Math.Max(csSchemaMin, hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7)),
             X3fMode: isRaster ? null : (hasInputProfile ? "legacy" : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy")),
-            RawDetail: rawDetailOff ? "off" : null,
+            RawDetail: csRawDetail,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
             Input: new InputPayload(inputPath, isRaster ? "raster" : "raw"),
             Edits: new EditsPayload(
@@ -430,7 +430,7 @@ internal static class CanonicalEditRecipe
                 FilmEmulsion: filmEmulsionElement,
                 LocalMasks: localMasks,
                 SpotHeal: spotHeal,
-                InputProfile: inputProfilePayload),
+                InputProfile: inputProfilePayload, CaptureSharpening: csPayload),
             Output: outputSharpening == OutputSharpening.Off && outputPath == null && outputFormatWire == null && !includeTiffCompression && !includeColorSpace
                 ? null
                 : new OutputPayload(
@@ -442,6 +442,19 @@ internal static class CanonicalEditRecipe
                     includeColorSpace ? effectiveColorSpace.WireValue() : null));
 
         return JsonSerializer.Serialize(payload, SerializerOptions);
+    }
+
+    private static (string? RawDetail, CaptureSharpeningSettings? CaptureSharpening, int MinSchema) ResolveCaptureSharpeningRecipe(
+        Adjustments settings,
+        bool isRaster,
+        int processingVersion)
+    {
+        if (isRaster || processingVersion != 4) return (null, null, 0);
+        var effective = CaptureSharpeningSettings.ResolveEffective(settings.RawDetail, settings.CaptureSharpening);
+        effective.Validate();
+        if (effective.IsLegacyV4Default) return (null, null, 0);
+        if (effective.IsLegacyV4SimpleOff) return ("off", null, 23);
+        return (null, effective, 27);
     }
 
     private static JsonElement? ParseEnabledAnalogJson(string? raw)
@@ -515,7 +528,8 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("film_emulsion")] JsonElement? FilmEmulsion = null,
         [property: JsonPropertyName("local_masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalMaskStackSettings? LocalMasks = null,
         [property: JsonPropertyName("spot_heal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpotHealSettings? SpotHeal = null,
-        [property: JsonPropertyName("input_profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InputProfilePayload? InputProfile = null);
+        [property: JsonPropertyName("input_profile"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InputProfilePayload? InputProfile = null,
+        [property: JsonPropertyName("capture_sharpening"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureSharpeningSettings? CaptureSharpening = null);
 
     private sealed record InputProfilePayload(
         [property: JsonPropertyName("source")] string Source,

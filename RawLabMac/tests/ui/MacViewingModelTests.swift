@@ -150,7 +150,9 @@ import Observation
         try wait("lens-only reference accepted") { !model.busy && model.error == nil }
         try check(model.neutral!.image !== original, "lens-only committed setting uses an independently rendered reference")
         let engine = try RenderEngine()
-        let expected = try engine.render(file, settings: model.settings.neutralGeometrySettings, lut: nil, edge: nil,
+        var expectedSettings = model.settings.neutralGeometrySettings
+        expectedSettings.captureSharpening = model.openBaselineCaptureSharpening
+        let expected = try engine.render(file, settings: expectedSettings, lut: nil, edge: nil,
                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap)!
         try check(model.neutral!.image.width == expected.image.width && model.neutral!.image.height == expected.image.height,
                   "lens-only before and after reference use matching committed canvas and demand")

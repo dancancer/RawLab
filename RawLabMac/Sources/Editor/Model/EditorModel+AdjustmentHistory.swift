@@ -217,7 +217,7 @@ extension EditorModel {
            let file, committedEdit?.identity == saved.identity, adjustmentSession?.isCurrentSave(saved) == true {
             if !quickPresetState.isPreparing { cancelQuickPreset() }
             do {
-                let restored = try saved.state ?? MacPhotoEditState(settings: RenderEngine.defaultSettings(for: file, sourceIsHDR: sourceIsHDR), filmID: "")
+                let restored = try saved.state ?? MacPhotoEditState(settings: RenderEngine.defaultSettings(for: file, sourceIsHDR: sourceIsHDR, defaults: captureSharpeningDefaultsStore), filmID: "")
                 let previous = committedEdit?.state
                 committedEdit = saved
                 restoreAdjustmentState(restored)

@@ -97,6 +97,7 @@ struct RenderedImage {
     let asShotWhiteBalance: WhiteBalance?
     let supportsRawNoiseReduction: Bool
     let supportsRawDetail: Bool
+    var captureSharpeningReport: CaptureSharpeningReport? = nil
     var lensInfo: LensInfo? = nil
     var nativeWidth: Int? = nil
     var nativeHeight: Int? = nil
@@ -114,6 +115,7 @@ struct RenderedImage {
         asShotWhiteBalance: WhiteBalance?,
         supportsRawNoiseReduction: Bool,
         supportsRawDetail: Bool = false,
+        captureSharpeningReport: CaptureSharpeningReport? = nil,
         lensInfo: LensInfo? = nil,
         nativeWidth: Int? = nil,
         nativeHeight: Int? = nil,
@@ -130,6 +132,7 @@ struct RenderedImage {
         self.asShotWhiteBalance = asShotWhiteBalance
         self.supportsRawNoiseReduction = supportsRawNoiseReduction
         self.supportsRawDetail = supportsRawDetail
+        self.captureSharpeningReport = captureSharpeningReport
         self.lensInfo = lensInfo
         self.nativeWidth = nativeWidth
         self.nativeHeight = nativeHeight
@@ -148,6 +151,7 @@ struct RenderedImage {
         asShotWhiteBalance: WhiteBalance?,
         supportsRawNoiseReduction: Bool,
         supportsRawDetail: Bool = false,
+        captureSharpeningReport: CaptureSharpeningReport? = nil,
         lensInfo: LensInfo? = nil,
         nativeWidth: Int? = nil,
         nativeHeight: Int? = nil,
@@ -164,6 +168,7 @@ struct RenderedImage {
         self.asShotWhiteBalance = asShotWhiteBalance
         self.supportsRawNoiseReduction = supportsRawNoiseReduction
         self.supportsRawDetail = supportsRawDetail
+        self.captureSharpeningReport = captureSharpeningReport
         self.lensInfo = lensInfo
         self.nativeWidth = nativeWidth
         self.nativeHeight = nativeHeight
@@ -342,6 +347,7 @@ extension RenderEngine {
         case .invalidPointColor, .invalidSelectiveColor, .invalidBwMixer:
             return L10n.text("无效的色彩调整参数")
         case .invalidSharpenV2: return L10n.text("无效的锐化参数")
+        case .invalidCaptureSharpening: return L10n.text("无效的捕获锐化参数")
         case .invalidFilmOptics: return L10n.text("无效的光学效果参数")
         case .invalidOpticalDiffusion: return L10n.text("无效的物理柔光镜参数")
         case .invalidFilmEmulsion: return L10n.text("无效的胶片显影参数")
@@ -780,7 +786,8 @@ extension RenderEngine {
             let isIdentity = record == HDRSettings() && longEdge == nil && effectiveSharpening == .off
             do {
                 let source = try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
-                    camera: record.cameraDevelopmentSettings, rawDetail: settings.rawDetail)
+                    camera: record.cameraDevelopmentSettings, rawDetail: settings.rawDetail,
+                    captureSharpening: settings.captureSharpening)
                 if !isIdentity { paramChannel.invalidate() }
                 if isIdentity {
                     try source.exportJPEG(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, session: session)
@@ -805,11 +812,12 @@ extension RenderEngine {
             if final {
                 return try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
                     camera: record.cameraDevelopmentSettings, cameraAIKey: key, rawDetail: settings.rawDetail,
+                    captureSharpening: settings.captureSharpening,
                     deferSdr: output != nil && info.isCameraRAW && !info.isProRAW)
             }
             return try hdrSources.preview(url, info: info, longEdge: previewEdge!, session: session,
                 camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
-                rawDetail: settings.rawDetail)
+                rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening)
         }
         let isIdentity = record == HDRSettings() && longEdge == nil && effectiveSharpening == .off
         if let output, let selected {
@@ -862,6 +870,7 @@ extension RenderEngine {
             shadows: nil, highlights: Double(presentation.statistics.aboveWhite) / Double(presentation.statistics.pixels),
             baselineEV: 0, metadataEV: 0, asShotWhiteBalance: nil, supportsRawNoiseReduction: false,
             supportsRawDetail: info.isCameraRAW && info.supportsRawDetail,
+            captureSharpeningReport: info.isCameraRAW ? queryCaptureSharpeningReport(isRaster: false) : nil,
             nativeWidth: rendered.outputNativeWidth, nativeHeight: rendered.outputNativeHeight, hdr: presentation)
     }
 }

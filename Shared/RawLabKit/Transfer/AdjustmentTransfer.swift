@@ -27,6 +27,7 @@ public enum AdjustmentTransfer {
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,
               snapshot.settings.localMaskSettings == saved.settings.localMaskSettings,
               snapshot.settings.spotHealSettings == saved.settings.spotHealSettings,
+              snapshot.settings.captureSharpening == saved.settings.captureSharpening,
               values(snapshot, context: context) == values(saved, context: context) else { throw AdjustmentTransferError.draftRequiresPreflight }
         return try capture(scope: scope, snapshot: saved, context: context)
     }
@@ -67,12 +68,19 @@ public enum AdjustmentTransfer {
         } else {
             capturedHeal = nil
         }
+        let capturedCaptureSharpening: CaptureSharpeningSettings?
+        if scope.includeCaptureSharpening && context.isRaw && s.processing == .v4 {
+            capturedCaptureSharpening = (scope.kind == .modified && s.captureSharpening == context.defaultCaptureSharpening) ? nil : s.captureSharpening
+        } else {
+            capturedCaptureSharpening = nil
+        }
         let recipe = s.masterRecipeID.map { AdjustmentRecipeContext(id: $0, strength: s.recipeScale, settingsVersion: s.recipeSettingsVersion) }
         return try AdjustmentTransferPayload(source: .init(identifier: context.identifier, isRaw: context.isRaw,
                                                            processingVersion: s.processing.version, recipe: recipe),
                                              values: original.filter { selected.contains(Field(rawValue: $0.key)!) },
                                              localMasks: capturedMasks,
-                                             spotHeal: capturedHeal)
+                                             spotHeal: capturedHeal,
+                                             captureSharpening: capturedCaptureSharpening)
     }
 
     public static func prepare(payload: AdjustmentTransferPayload, target: PhotoEditState,
@@ -88,6 +96,9 @@ public enum AdjustmentTransfer {
             let hdr = try HDRAdjustmentTransfer.prepare(payload: payload, target: target.settings.hdr!, cameraRAW: context.sourceIsBayerHDR)
             guard hdr.lookSettings.assetIsAvailable() else { throw AdjustmentTransferError.missingLook(hdr.lookSettings.name ?? "HDR LUT") }
             result.settings.hdr = hdr
+            if let cs = payload.captureSharpening, context.isRaw && context.sourceSupportsCameraHDR && result.settings.processing == .v4 {
+                result.settings.captureSharpening = cs
+            }
             if payload.fields.contains(.hdrCameraDevelopment) {
                 guard let validateHDR = context.validateHDRCameraRequest else { throw AdjustmentTransferError.incompatible("hdr.camera_development") }
                 if !context.storesLookOnSettings {
@@ -198,6 +209,7 @@ public enum AdjustmentTransfer {
         if let sc = refinements[.selectiveColor]?.selectiveColorSettings { resultSettings.selectiveColorSettings = sc }
         if let masks = payload.localMasks { resultSettings.localMaskSettings = masks }
         if let heal = payload.spotHeal { resultSettings.spotHealSettings = heal }
+        if let cs = payload.captureSharpening, context.isRaw && resultSettings.processing == .v4 { resultSettings.captureSharpening = cs }
         try validate(resultSettings)
         let actual = effectiveNumbers(resultSettings, context: context)
         for field in before.keys where field != .strength {
@@ -211,7 +223,8 @@ public enum AdjustmentTransfer {
             && resultSettings.waveletNoiseReduction == target.settings.waveletNoiseReduction
             && resultSettings.chromaNoiseReduction == target.settings.chromaNoiseReduction
             && resultSettings.localMaskSettings == target.settings.localMaskSettings
-            && resultSettings.spotHealSettings == target.settings.spotHealSettings { return target }
+            && resultSettings.spotHealSettings == target.settings.spotHealSettings
+            && resultSettings.captureSharpening == target.settings.captureSharpening { return target }
         return candidate
     }
 

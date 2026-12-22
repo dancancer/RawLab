@@ -119,6 +119,13 @@ extension ContentView {
             )
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked)
+        } else if coordinator.selectedColorScienceTool == .captureSharpening {
+            IOSCaptureSharpeningControls(
+                coordinator: coordinator,
+                viewModel: viewModel,
+                onEditingChanged: setSliderEditing
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if (coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom) && !workingSettings.isHDREditing {
             IOSFilmOpticsPanel(
                 isHalation: coordinator.selectedColorScienceTool == .halation,

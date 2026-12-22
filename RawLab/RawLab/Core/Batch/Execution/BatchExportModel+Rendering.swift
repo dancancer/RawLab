@@ -120,7 +120,7 @@ extension BatchExportModel {
                 defer { try? FileManager.default.removeItem(at: output) }
                 try processor.exportHDR(url: target.sourceURL, settings: hdr, output: output, longEdge: longEdge,
                     outputSharpening: outputSharpening,
-                    processing: settings.processing, rawDetail: settings.rawDetail, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
+                    processing: settings.processing, rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
                     jpegQuality: effectiveJpegQuality,
                     includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
                     cancelled: { self.isCancellationRequested })
@@ -254,7 +254,7 @@ extension BatchExportModel {
             do {
                 if let hdr=settings.hdr,settings.isHDREditing {
                     try processor.exportHDRDNG(url: target.sourceURL, settings: hdr, output: output,
-                        longEdge: longEdge, processing: settings.processing, rawDetail: settings.rawDetail,
+                        longEdge: longEdge, processing: settings.processing, rawDetail: settings.rawDetail, captureSharpening: settings.captureSharpening,
                         proRAWDecodeVersion: settings.proRAWDecodeVersion,
                         cancelled: { self.isCancellationRequested })
                 } else if target.sourceKind == .raw {
@@ -288,7 +288,7 @@ extension BatchExportModel {
     func prepareTarget(_ source: PhotoImportSource, identity: PhotoIdentity, jobID: UUID,
                                journalStore: BatchJournalStore) async throws -> BatchTarget {
         let processing = job.source.settings.processing
-        let rawDetail = job.source.settings.rawDetail
+        let captureSharpening = job.source.settings.captureSharpening
         let sourceX3fMode = job.source.settings.x3fMode
         let store = editPersistence
         return try await perform {
@@ -301,7 +301,7 @@ extension BatchExportModel {
             let processor = Sony2FujiProcessor()
             var neutral = RawSettings.default
             neutral.processing = processing
-            neutral.rawDetail = rawDetail
+            neutral.captureSharpening = captureSharpening
             if source.isRaw, owned.pathExtension.lowercased() == "x3f" ||
                 (source.displayName as NSString).pathExtension.lowercased() == "x3f" {
                 neutral.selectX3fMode(try BatchExportJob.x3fModeResolver(

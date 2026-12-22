@@ -27,6 +27,7 @@ extension RawEditorViewModel {
                             sample = try self.processor.sampleHDRHSL(url: url, settings: hdr,
                                 processing: request.settings.processing,
                                 rawDetail: request.settings.rawDetail,
+                                captureSharpening: request.settings.captureSharpening,
                                 proRAWDecodeVersion: request.settings.proRAWDecodeVersion,
                                 previewLongEdge: request.longEdge,
                                 interactive: request.quality == .interactive,

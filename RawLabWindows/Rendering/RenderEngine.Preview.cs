@@ -22,7 +22,8 @@ internal sealed partial class RenderEngine
             var sourceFingerprint = ProbePreviewSourceFingerprint(path, settings);
             var preparedRecipe = settings.IsHDREditing ? (PreparedRecipeSettings?)null : PrepareRecipe(path, settings);
             var isRaster = PhotoInput.IsRaster(path);
-            var effectiveRawDetail = !isRaster && settings.Processing.Version == 4 ? settings.RawDetail : true;
+            var effectiveCaptureSharpening = !isRaster && settings.Processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default;
+            var effectiveRawDetail = effectiveCaptureSharpening.Enabled;
             var (previewInputProfilePath, previewIncludeInputProfile) = ResolveInputProfile(path, preparedRecipe?.Settings ?? settings, isExport: false, outputPath: null, out var inputProfileDegraded);
             var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.Version == 4 && !inputProfileDegraded
                 ? settings.InputProfile
@@ -30,7 +31,7 @@ internal sealed partial class RenderEngine
             var editState = preparedRecipe is { } resolved
                 ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut, inputProfilePath: previewInputProfilePath, includeInputProfile: previewIncludeInputProfile)
                 : null;
-            var key = new PreviewKey(editState, settings.HDR, settings.ProRAWDecodeVersion, gpuMode, rawStamp, lutStamp, sourceFingerprint, effectiveRawDetail);
+            var key = new PreviewKey(editState, settings.HDR, settings.ProRAWDecodeVersion, gpuMode, rawStamp, lutStamp, sourceFingerprint, effectiveRawDetail, effectiveCaptureSharpening);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
             lastSourceFingerprint = sourceFingerprint;
             var cacheEdge = settings.IsHDREditing && sourceFingerprint != null ? HDRPreviewEdge(edge) : edge;
@@ -41,7 +42,7 @@ internal sealed partial class RenderEngine
                 EvictGpuDisplayCaches(clearAll: fileReplaced || photoSwitched || resized);
 
             var referenceKey = (new NeutralReferenceKey(rawStamp, isRaster, settings.Processing,
-                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), effectiveRawDetail, effectiveInputProfile), gpuMode, settings.ProRAWDecodeVersion);
+                settings.Geometry, settings.Lens, cacheEdge, settings.IsHDREditing, settings.X3fMode, NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null), effectiveRawDetail, effectiveInputProfile, effectiveCaptureSharpening), gpuMode, settings.ProRAWDecodeVersion);
             if (original?.Key != referenceKey || fingerprintChanged)
             {
                 var oldOriginal = original;

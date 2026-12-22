@@ -193,13 +193,16 @@ protocol EditorCoordinatorBackend: AnyObject {
     func renameLook(id: String, name: String)
     func removeLook(id: String)
     func isLookAvailable(for settings: RawSettings) -> Bool
-    var adjustmentAnalogAvailable: Bool { get }
+    var adjustmentAnalogAvailable: Bool { get }; var defaultCaptureSharpening: CaptureSharpeningSettings { get }
+    var captureSharpeningReport: CaptureSharpeningReport? { get }; var captureSharpeningMaskPreviewActive: Bool { get }
+    func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings); func clearCaptureSharpeningMaskPreviewCache()
 }
 
 extension EditorCoordinatorBackend {
-    var adjustmentAnalogAvailable: Bool { true }
-    var isCameraRawHDR: Bool { false }
-    func isLookAvailable(for settings: RawSettings) -> Bool { true }
+    var adjustmentAnalogAvailable: Bool { true }; var isCameraRawHDR: Bool { false }
+    var defaultCaptureSharpening: CaptureSharpeningSettings { .v4LegacyDefault }; var captureSharpeningReport: CaptureSharpeningReport? { nil }
+    var captureSharpeningMaskPreviewActive: Bool { false }; func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings) {}
+    func clearCaptureSharpeningMaskPreviewCache() {}; func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
 @MainActor
@@ -209,6 +212,7 @@ final class EditorCoordinator {
     final class CanvasState {
         var photoViewing = PhotoViewingState()
         var photoViewport = PhotoViewport()
+        var canvasZoomScale: CGFloat = 0; var canvasFitScale: CGFloat = 0
         var geometryDraft: GeometrySettings?
         var geometryAspectPreset: CropAspectPreset = .free
         var geometryLockedRatio: Double?

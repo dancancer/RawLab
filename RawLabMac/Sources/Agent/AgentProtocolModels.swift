@@ -626,14 +626,14 @@ public enum AgentV25ParameterMapper {
 
         if mode == "replace" {
             let preservedProcessing = settings.processing
-            let preservedRawDetail = settings.rawDetail
+            let preservedCaptureSharpening = settings.captureSharpening
             let preservedHDR = settings.hdr
             let preservedX3f = settings.x3fMode
             let preservedAsShot = settings.asShotWhiteBalance ?? asShotWB
             let preservedRawNR = settings.supportsRawNoiseReduction
             var reset = Adjustments()
             reset.processing = preservedProcessing
-            reset.rawDetail = preservedRawDetail
+            reset.captureSharpening = preservedCaptureSharpening
             reset.x3fMode = preservedX3f
             if preservedHDR != nil { reset.hdr = preservedHDR }
             reset.resolveWhiteBalance(preservedAsShot)

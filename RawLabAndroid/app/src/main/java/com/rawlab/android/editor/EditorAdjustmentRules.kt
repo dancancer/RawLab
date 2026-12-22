@@ -1,6 +1,7 @@
 package com.rawlab.android.editor
 
 import com.rawlab.android.format.PhotoInputKind
+import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRLookSettings
 import com.rawlab.android.settings.hdrDefaults
@@ -76,7 +77,7 @@ object EditorAdjustmentRules {
         EditorAdjustmentGroup.LIGHT to listOf(2, 3, 4, 18, 19, 5, 6),
         EditorAdjustmentGroup.COLOR to listOf(8, 7, 20, 14, 29, 30, 31, 21, 32),
         EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13, 35, 36),
-        EditorAdjustmentGroup.DETAIL to listOf(11, 10),
+        EditorAdjustmentGroup.DETAIL to listOf(37, 11, 10),
         EditorAdjustmentGroup.GEOMETRY to listOf(17, 16),
         EditorAdjustmentGroup.LOCAL to listOf(33, 34),
         EditorAdjustmentGroup.HDR_RENDITION to listOf(24, 25, 26, 27),
@@ -98,6 +99,15 @@ object EditorAdjustmentRules {
         isCameraRawHDR: Boolean = false,
     ): Boolean =
         showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
+    fun showsCaptureSharpeningCard(
+        input: PhotoInputKind,
+        isX3f: Boolean,
+        edits: EditSettings,
+        sourceSupportsRawDetail: Boolean = true,
+        isCameraRawHDR: Boolean = false,
+    ): Boolean =
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) &&
+            (edits.processing.version < 4 || sourceSupportsRawDetail)
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =
@@ -114,7 +124,7 @@ object EditorAdjustmentRules {
             else -> tool
         }
     }
-    fun supportsHDR(tool: Int) = tool == 0 || tool in 2..14 || tool in 17..27
+    fun supportsHDR(tool: Int) = tool == 0 || tool in 2..14 || tool in 17..27 || tool == 37
 
     fun isModified(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): Boolean =
         valid(scope, snapshot, context) && markerSnapshot(snapshot, context).ignoringUnavailableAnalog(context) !=
@@ -174,6 +184,8 @@ object EditorAdjustmentRules {
             temperature = if (!snapshot.customWb && snapshot.recipeID == null) snapshot.temperature else 6500f,
             tint = if (!snapshot.customWb || snapshot.recipeID != null) snapshot.tint else 0f,
             inputProfile = null,
+            rawDetail = true,
+            captureSharpening = CaptureSharpeningSettings(),
         )
         !snapshot.customWb -> snapshot.copy(temperature = 6500f,
             tint = if (snapshot.recipeID != null) snapshot.tint else 0f)
@@ -185,10 +197,24 @@ object EditorAdjustmentRules {
         scope == EditorResetScope.Tool(8) || scope == EditorResetScope.Tool(9)
 
     private fun defaults(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): EditSettings {
-        if (snapshot.isHDREditing) return snapshot.hdrDefaults()
+        val snapshotCs = snapshot.effectiveCaptureSharpening
+        val resetCs = scope == EditorResetScope.Tool(37) ||
+            scope == EditorResetScope.Group(EditorAdjustmentGroup.DETAIL) ||
+            (scope == EditorResetScope.All && !snapshotCs.isLegacyV4SimpleOff())
+        if (snapshot.isHDREditing) {
+            val hdrBase = snapshot.hdrDefaults()
+            val cs = if (context.input == PhotoInputKind.RAW && snapshot.processing.version == 4 && resetCs) {
+                context.defaults.effectiveCaptureSharpening
+            } else snapshotCs
+            return hdrBase.withCaptureSharpening(cs)
+        }
+        val defaultCs = if (context.input == PhotoInputKind.RAW && snapshot.processing.version == 4 && resetCs) {
+            context.defaults.effectiveCaptureSharpening
+        } else snapshotCs
         val defaults = context.defaults.effectiveFor(context.input).copy(
             processing = snapshot.processing,
-            rawDetail = snapshot.rawDetail,
+            rawDetail = defaultCs.enabled,
+            captureSharpening = defaultCs,
             inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
             x3fMode = snapshot.x3fMode,
         )
@@ -264,6 +290,7 @@ object EditorAdjustmentRules {
         34 -> if (s.isHDREditing) s else s.copy(spotHeal = d.spotHeal)
         35 -> if (s.isHDREditing) s else s.copy(filmOptics = s.filmOptics.resetHalation())
         36 -> if (s.isHDREditing) s else s.copy(filmOptics = s.filmOptics.resetBloom())
+        37 -> s.withCaptureSharpening(d.effectiveCaptureSharpening)
         else -> s
     }
 

@@ -414,10 +414,12 @@ public partial class MainWindow
         RefreshHDRPresentation();
         RefreshClippingMask();
         if (displays.NeedSharpenMaskRefresh) RefreshSharpenMaskPreview();
+        if (displays.NeedCaptureSharpeningMaskRefresh) RefreshCaptureSharpeningMaskPreview();
     }
 
     private void SetSharpenMaskPreview(bool active)
     {
+        if (active) ClearCaptureSharpeningMaskPreview(refresh: false);
         if (previewController.SharpenMaskPreviewActive == active) return;
         previewController.SharpenMaskPreviewActive = active;
         if (!active)

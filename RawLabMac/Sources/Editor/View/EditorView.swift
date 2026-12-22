@@ -236,6 +236,11 @@ struct EditorView: View {
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
         }
+        .modifier(CaptureSharpeningEditorObserver(
+            model: model,
+            actualPixelZoomRatio: viewport.pixelMode ? viewport.magnification : (actualToFitRatio.isFinite && actualToFitRatio > 0 ? viewport.magnification / actualToFitRatio : 0),
+            showsProcessingSettings: $showsProcessingSettings, workspaceLayout: $workspaceLayout, zoomToActualPixels: { actualPixels() }
+        ))
         .toolbar {
             if #available(macOS 26.0, *) {
                 editorToolbar.sharedBackgroundVisibility(.hidden)
@@ -558,14 +563,7 @@ struct EditorView: View {
             Text(L10n.text("处理 v4")).tag(ProcessingIdentity.v4)
         }.id(localizationLocale.identifier).accessibilityIdentifier("processing.version")
             .disabled(model.geometryDraft != nil)
-        if model.showsRawDetailToggle {
-            Toggle(L10n.text("RAW 细节优化"), isOn: Binding(get: { model.settings.rawDetail }, set: model.setRawDetail))
-                .disabled(!model.canToggleRawDetail)
-                .accessibilityIdentifier("processing.rawDetail")
-            Text(L10n.text(model.settings.activeAIDenoise ? "AI 降噪开启时不生效。" : "恢复镜头和传感器损失的细节，让焦内更清晰。"))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("processing.rawDetail.caption")
-        }
+        if model.showsCaptureSharpeningControls { CaptureSharpeningProcessingStatusRow(model: model) }
     }
 
     private var cameraInputProfileSelectionLabel: String {
