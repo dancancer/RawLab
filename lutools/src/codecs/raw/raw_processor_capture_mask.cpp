@@ -1,6 +1,7 @@
 #include "codecs/raw/raw_processor_internal.h"
 #include "codecs/raw/capture_sharpening.h"
 #include "codecs/raw/capture_sharpening_psf.h"
+#include "platform/sdr_memory_admission.h"
 #include "sony2fuji/dcp_compiler.h"
 
 #include <algorithm>
@@ -121,13 +122,22 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewFromCache(
     int sensorX0 = 0, sensorY0 = 0, sensorW = 0, sensorH = 0;
     computeSensorRoiBounds(orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
                            width, height, flip, sensorX0, sensorY0, sensorW, sensorH);
+    const bool directRgba = flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 &&
+                            sensorW == roiW && sensorH == roiH;
+    const uint64_t admitBytes = sdrFrameBytes(static_cast<uint64_t>(sensorW), static_cast<uint64_t>(sensorH), 4u) +
+        (directRgba ? 0u : sdrFrameBytes(static_cast<uint64_t>(roiW), static_cast<uint64_t>(roiH), 4u));
+    try {
+        admitSdrMemory(admitBytes);
+    } catch (const hdr::Error&) {
+        return ErrorCode::OutOfMemory;
+    }
     std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);
     const ErrorCode maskStatus = sony2fuji::renderCaptureSharpeningMaskPreviewPacked(
         captureCache_.packedRgb16.data(), width, height, channels, cameraToRgb, &captureCache_.clipMask,
         csParams, &captureCache_.noiseFit, sensorX0, sensorY0, sensorW, sensorH, sensorRgba.data());
     if (maskStatus != ErrorCode::Success) return maskStatus;
 
-    if (flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 && sensorW == roiW && sensorH == roiH) {
+    if (directRgba) {
         outOrientedRgba8 = std::move(sensorRgba);
     } else {
         unflipMaskRgba(sensorRgba, sensorX0, sensorY0, sensorW, width, height, flip,
@@ -256,13 +266,22 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
     int sensorX0 = 0, sensorY0 = 0, sensorW = 0, sensorH = 0;
     computeSensorRoiBounds(orientedRoiX0, orientedRoiY0, orientedRoiX1, orientedRoiY1,
                            width, height, flip, sensorX0, sensorY0, sensorW, sensorH);
+    const bool directRgba = flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 &&
+                            sensorW == roiW && sensorH == roiH;
+    const uint64_t admitBytes = sdrFrameBytes(static_cast<uint64_t>(sensorW), static_cast<uint64_t>(sensorH), 4u) +
+        (directRgba ? 0u : sdrFrameBytes(static_cast<uint64_t>(roiW), static_cast<uint64_t>(roiH), 4u));
+    try {
+        admitSdrMemory(admitBytes);
+    } catch (const hdr::Error&) {
+        return ErrorCode::OutOfMemory;
+    }
     std::vector<uint8_t> sensorRgba(static_cast<size_t>(sensorW) * static_cast<size_t>(sensorH) * 4u);
     const ErrorCode maskStatus = sony2fuji::renderCaptureSharpeningMaskPreview(
         data.image, width, height, channels, cameraToRgb, &clipMask, csParams, &noise,
         sensorX0, sensorY0, sensorW, sensorH, sensorRgba.data());
     if (maskStatus != ErrorCode::Success) return maskStatus;
 
-    if (flip == 0 && sensorX0 == orientedRoiX0 && sensorY0 == orientedRoiY0 && sensorW == roiW && sensorH == roiH) {
+    if (directRgba) {
         outOrientedRgba8 = std::move(sensorRgba);
     } else {
         unflipMaskRgba(sensorRgba, sensorX0, sensorY0, sensorW, width, height, flip,

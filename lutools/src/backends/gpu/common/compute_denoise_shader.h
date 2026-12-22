@@ -273,7 +273,7 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
         }
     } else if (stage == 14u || stage == 15u) {
         int rad = int(radius);
-        float invTwoSigSq = 0.5 / max(sigma * sigma, 1e-6);
+        float invTwoSigSq = 0.5 / max(sigma * sigma, 0.01);
         if (channels == 3u) {
             V3 acc = V3(0.0, 0.0, 0.0);
             float wSum = 0.0;

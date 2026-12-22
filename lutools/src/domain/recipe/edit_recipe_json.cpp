@@ -991,7 +991,7 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
             config.rawDetail = (detail == "on");
         }
         config.captureSharpening.enabled = config.rawDetail;
-        if (camera.contains("capture_sharpening") && !camera.at("capture_sharpening").is_null()) {
+        if (camera.contains("capture_sharpening")) {
             if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version 4");
             const auto cs = parseCaptureSharpeningJson(camera.at("capture_sharpening"), path + ".capture_sharpening");
             if (hasRawDetail && config.rawDetail != cs.enabled) throw std::invalid_argument(path + ".capture_sharpening.enabled conflicts with raw_detail");
