@@ -16,14 +16,14 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 
 - **Setup installer** (`RawLab.Desktop-stable-Setup.exe`): per-user install with signed manifest auto-updates (upgrading from `0.8.2` requires a manual install of `0.9.0+`).
 - **Portable ZIP**: extract and run `RawLab.exe` from the full directory (manual updates only).
-- Bundles .NET 8, runtime libraries, LUTs, ExifTool, and DirectML runtime. AI denoise weights download on demand in-app (`~249 MB`, noncommercial use only, requires hardware DirectML/D3D12 GPU).
+- Bundles .NET 8, runtime libraries, LUTs, ExifTool, and DirectML runtime. AI denoise weights download on demand in-app (`~249 MB`, noncommercial use only, requires hardware DirectML/D3D12 GPU); for offline or mirror installation see [AI model installation guide](ai-model-installation.md) ([简体中文](ai-model-installation.zh-CN.md)).
 - Not Authenticode-signed: SmartScreen may require **More info → Run anyway**. Automatic update checks are on by default; install-on-quit is opt-in. Source builds: [Windows README](../../RawLabWindows/README.md).
 
 ## macOS
 
 - Extract and move `RawLab Mac.app` to a user-writable folder (e.g. `/Applications`).
 - Self-signed with Sparkle EdDSA update signatures (not notarized): first launch may require **System Settings → Privacy & Security → Open Anyway**.
-- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.18/v0.18.3.md) and [macOS README](../../RawLabMac/README.md).
+- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.18/v0.18.3.md) and [macOS README](../../RawLabMac/README.md).
 
 ## Android
 

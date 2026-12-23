@@ -8,6 +8,7 @@ Current release: [v0.18.3, build 38](releases/v0.18/v0.18.3.md). Published packa
 
 - [User manual (v0.18.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md) · [0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Installation and published packages](guides/installation.md)
+- [AI denoise model manual & mirror installation](guides/ai-model-installation.md) · [AI 模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
 - Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md)
 - Core & tools: [Core and CLI](../lutools/README.md) · [`rawlab_mcp` MCP server](../tools/mcp/README.md) · [Film data CLI](../tools/film-data/README.md) · [E2E & perf test infra](../tests/e2e_perf/TEST_INFRA.md)

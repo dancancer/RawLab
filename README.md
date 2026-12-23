@@ -188,7 +188,7 @@ Official `0.18.3` packages are open-source (OSS) builds bundling clean-room `Sha
 | Android | Android 8.0+, ARM64 or x86_64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) (APK) |
 | iPhone / iPad | iOS 18+ | [Releases](https://github.com/dancancer/RawLab/releases/latest) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
 
-Mac builds use a self-signed certificate without notarization; first launch may require **System Settings → Privacy & Security → Open Anyway**. See [installation guide](docs/guides/installation.md).
+Mac builds use a self-signed certificate without notarization; first launch may require **System Settings → Privacy & Security → Open Anyway**. See [installation guide](docs/guides/installation.md) and [AI denoise model manual & mirror installation](docs/guides/ai-model-installation.md) ([简体中文](docs/guides/ai-model-installation.zh-CN.md)).
 
 ## Build from source
 
