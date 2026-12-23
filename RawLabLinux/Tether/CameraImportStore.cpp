@@ -28,13 +28,13 @@ namespace {
 using Stage = CameraImportManifest::Stage;
 
 constexpr size_t kReadBlock = 1u << 20;
+constexpr qsizetype kMaxFileNameBytes = 255;
 
 QByteArray native(const QString& path) { return QFile::encodeName(path); }
 
 QString partialDirIn(const QString& root) { return QDir(root).filePath(QStringLiteral(".partial")); }
 
-// 相机给的名字不可信：去掉路径分隔符和控制字符，不生成隐藏文件。
-// libgphoto2 的文件名不超过 127 字节，加上时间前缀和序号仍在 255 字节以内，不必截断。
+// 相机给的名字不可信：去掉路径分隔符和控制字符，不生成隐藏文件。长度由 numberedPath 处理。
 QString safeFileName(const QString& cameraName) {
     QString name = cameraName;
     for (QChar& c : name) {
@@ -52,11 +52,14 @@ QString storedFileName(const CameraImportManifest::Entry& entry) {
 }
 
 QString numberedPath(const QString& dir, const QString& name, int attempt) {
-    if (attempt == 1) return QDir(dir).filePath(name);
-    const QString suffix = QFileInfo(name).suffix();
-    const QString stem = suffix.isEmpty() ? name : name.chopped(suffix.size() + 1);
-    const QString numbered = QStringLiteral("%1-%2").arg(stem).arg(attempt);
-    return QDir(dir).filePath(suffix.isEmpty() ? numbered : numbered + QLatin1Char('.') + suffix);
+    // 过长的“扩展名”只是名字里碰巧有个点，不能挤掉主名。
+    const qsizetype dot = name.lastIndexOf(QLatin1Char('.'));
+    const bool hasSuffix = dot > 0 && name.size() - dot <= 16;
+    QString stem = hasSuffix ? name.left(dot) : name;
+    const QString tail = (attempt == 1 ? QString() : QStringLiteral("-%1").arg(attempt)) + (hasSuffix ? name.mid(dot) : QString());
+    // PTP 文件名可达 255 个字符，中文按 UTF-8 是三倍字节。从主名末尾按完整字符截短，序号和扩展名保留。
+    while (native(stem + tail).size() > kMaxFileNameBytes) stem.chop(stem.back().isLowSurrogate() ? 2 : 1);
+    return QDir(dir).filePath(stem + tail);
 }
 
 bool pathExists(const QString& path) {
@@ -162,7 +165,7 @@ CameraImportStore::Transfer::~Transfer() {
 
 void CameraImportStore::Transfer::write(const char* data, size_t size) {
     if (error_) return;
-    digest_.addData(QByteArrayView(data, static_cast<qsizetype>(size)));
+    if (entry_.sha256.isEmpty()) digest_.addData(QByteArrayView(data, static_cast<qsizetype>(size)));
     while (size > 0) {
         const ssize_t n = ::write(fd_, data, size);
         if (n < 0 && errno == EINTR) continue;
@@ -189,7 +192,7 @@ CameraError CameraImportStore::Transfer::commit(ImportedOriginal* original) {
         (void)::futimens(fd_, times.data());
     }
     if (::fsync(fd_) != 0) return error_ = cameraStorageError(errno, entry_.partialPath);
-    const QString sha256 = QString::fromLatin1(digest_.result().toHex());
+    const QString sha256 = entry_.sha256.isEmpty() ? QString::fromLatin1(digest_.result().toHex()) : entry_.sha256;
     QString onDisk;
     if (CameraError error = hashFile(fd_, entry_.partialPath, &onDisk)) return error_ = error;
     if (onDisk != sha256) {
@@ -256,6 +259,7 @@ std::unique_ptr<CameraImportStore::Transfer> CameraImportStore::begin(
         entry.cameraName = capture.name;
         entry.cameraFolder = capture.folder;
         entry.size = capture.size;
+        entry.sha256 = capture.sha256;
         entry.fromCameraMemory = true;
     }
     const QString partialDir = partialDirIn(QDir(locations_.originalsRoot).absolutePath());
@@ -355,9 +359,12 @@ CameraError CameraImportStore::recoverEntry(
             if (fd >= 0) ::close(fd);
         }
     } file;
-    file.fd = ::open(partial.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    // 只读打开在 NFS 上拿不到独占锁。
+    file.fd = ::open(partial.constData(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     if (file.fd < 0 && errno != ENOENT) return cameraStorageError(errno, entry.partialPath);
-    if (file.fd >= 0 && ::flock(file.fd, LOCK_EX | LOCK_NB) != 0) return {};
+    if (file.fd >= 0 && ::flock(file.fd, LOCK_EX | LOCK_NB) != 0) {
+        return errno == EWOULDBLOCK ? CameraError{} : cameraStorageError(errno, entry.partialPath);
+    }
 
     if (entry.stage == Stage::Prepared && fileMatches(entry.path, entry.size, entry.sha256)) {
         // 已经改名成功，只差最后一条记录。
@@ -371,13 +378,13 @@ CameraError CameraImportStore::recoverEntry(
     struct stat st {};
     if (::fstat(file.fd, &st) != 0) return cameraStorageError(errno, entry.partialPath);
     const quint64 size = static_cast<quint64>(st.st_size);
-    // 卡里的照片没校验完就中断的一律重新下载，只有相机内存拍摄值得按字节数抢救。
+    // 大小对不代表内容对：断电后没落盘的部分读出来是零。没有登记过摘要的（卡里没收完的照片）不抢救，重新下载。
     QString sha256;
-    if (size > 0 && size == entry.size && (entry.stage == Stage::Prepared || entry.fromCameraMemory)) {
+    if (size > 0 && size == entry.size && !entry.sha256.isEmpty()) {
         if (::fsync(file.fd) != 0) return cameraStorageError(errno, entry.partialPath);
         if (CameraError error = hashFile(file.fd, entry.partialPath, &sha256)) return error;
     }
-    if (!sha256.isEmpty() && (entry.stage == Stage::Downloading || sha256 == entry.sha256)) {
+    if (!sha256.isEmpty() && sha256 == entry.sha256) {
         ImportedOriginal original;
         if (CameraError error = publish(entry, sha256, size, &original)) return error;
         report->recovered.push_back(original);

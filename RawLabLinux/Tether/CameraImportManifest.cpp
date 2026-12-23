@@ -114,6 +114,7 @@ void CameraImportManifest::apply(const QByteArray& line) {
         entry.size = static_cast<quint64>(record.value(QStringLiteral("size")).toInteger());
         entry.modifiedEpochSec = record.value(QStringLiteral("modified")).toInteger();
         entry.partialPath = record.value(QStringLiteral("partial")).toString();
+        entry.sha256 = record.value(QStringLiteral("sha256")).toString();
         entries_.insert(id, entry);
         return;
     }
@@ -182,6 +183,7 @@ CameraError CameraImportManifest::begin(const Entry& entry) {
         {QStringLiteral("size"), static_cast<qint64>(entry.size)},
         {QStringLiteral("modified"), entry.modifiedEpochSec},
         {QStringLiteral("partial"), entry.partialPath},
+        {QStringLiteral("sha256"), entry.sha256},
     });
 }
 

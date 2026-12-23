@@ -68,6 +68,7 @@ public:
     CameraError recover(CameraRecoveryReport* report);
 
     // 返回空指针时 error 给出原因。空间不足在下载前就会报告。
+    // MemoryCapture 须带上大小和 SHA-256：崩溃后只有内容与之相符才会当成完整照片找回，否则留作残片。
     std::unique_ptr<Transfer> begin(const QString& sourceId, const CapturedPhoto& photo, CameraError* error);
 
     // 卡里的这张照片是否早已导入且本机原件未变。文件名、大小、时间都一致后再抽样比对内容，

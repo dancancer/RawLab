@@ -22,6 +22,7 @@ enum class CameraErrorCode {
     CameraBusy,
     NotSupported,
     ShutterTimeout,       // 按了快门但在限时内没有收到照片（常见于合焦失败）
+    ShotMayBeLost,        // 断开或退出前没等到已按下快门的那张照片；存到卡里的还在卡上，只存相机内存的可能没了
     Cancelled,
     TransferIncomplete,   // 收到的字节数或校验值与原件不符
     StorageFull,
@@ -79,7 +80,9 @@ struct CardPhoto {
 struct MemoryCapture {
     QString folder;
     QString name;
+    // 以下两项在整张收进 RAM 后由会话填入，崩溃后据此判断落盘的残片是否完整。
     quint64 size = 0;
+    QString sha256;
 };
 
 using CapturedPhoto = std::variant<CardPhoto, MemoryCapture>;
