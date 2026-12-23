@@ -1,4 +1,5 @@
 #include "backends/gpu/gles/gles_photo_internal.h"
+#include "base/gpu_software_filter.h"
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
 #include <sys/stat.h>
 #include <unistd.h>
@@ -205,10 +206,7 @@ GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept {
     if (!ext.supported) return ext;
 #endif
     if (const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER))) {
-        ext.isSoftwareRenderer = (std::strstr(renderer, "llvmpipe") != nullptr ||
-                                  std::strstr(renderer, "softpipe") != nullptr ||
-                                  std::strstr(renderer, "swrast") != nullptr ||
-                                  std::strstr(renderer, "lavapipe") != nullptr);
+        ext.isSoftwareRenderer = isSoftwareGpuRendererName(renderer);
     }
     ext.hasImageStorage = hasGlExtToken("GL_EXT_EGL_image_storage");
     if (ext.hasImageStorage) {

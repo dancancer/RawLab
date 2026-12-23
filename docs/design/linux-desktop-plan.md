@@ -192,7 +192,9 @@ sequenceDiagram
 Linux 硬件加速按双层策略推进：
 
 - **基础包跨厂商 GPU 路线。** 优先评估 ONNX Runtime 的 `WebGPU` 执行后端，该后端在 Linux 上通过 Dawn 调用 Vulkan `1.2` 及以上驱动，单份产物可覆盖 Mesa RADV、Mesa ANV 与 NVIDIA 显卡。在启用前必须对照 [DualDn 降噪接入](../architecture/dualdn-inline-denoise.md) 的 `scripts/ci/ai-replay-tensors.json` 验收全部数值误差上限。若 Dawn WebGPU 存在算子缺口或 FP16 数值越界，则在 `NetworkGraph` 抽象下接入纯 Vulkan 推理库 `ncnn` 的 `BSD-3-Clause` 实现。
-- **厂商扩展加速路线。** 保持运行时动态探测 `libonnxruntime_providers_cuda.so` 与 `libonnxruntime_providers_rocm.so` 的能力，允许用户通过系统驱动或 Flatpak 扩展启用 NVIDIA CUDA 与 AMD ROCm，避免基础安装包膨胀至数 GB。
+- **厂商扩展加速路线。** 基于 ONNX Runtime `1.23+` 的 Plugin EP 机制（`RegisterExecutionProviderLibrary` / `OrtEpDevice`）在运行时动态加载可选的第三方硬件 GPU 执行后端插件（例如通过 `RAWLAB_ORT_EP_PLUGINS` 或插件目录加载 NVIDIA CUDA / 其他硬件 GPU 插件，同时排除 ORT `1.23.0` 已移除的内置 ROCm EP），避免基础安装包膨胀至数 GB。
+- **运行库版本。** 官方 Linux 版 ONNX Runtime 主包不含 WebGPU，需另装 WebGPU 插件；插件 `0.6.0` 要求 ONNX Runtime `1.24.4` 及以上。其他平台锁定的 `1.23.2` 只用来验证 Linux 编译与无 GPU 拒退，Linux 发行前须单独锁定更新的运行库与插件版本。实测 ONNX Runtime `1.27.0` 内置的 WebGPU 在默认 NHWC 布局下对 6、9、18 通道输入的 3×3 卷积会静默算错，而 Ansel 粗网络正好是 6 通道输入；本项目使用的 NCHW 布局和插件 `0.6.0` 结果正确。设备探测会实际运行一次这种卷积并核对数值，算错即判为不可用。`ai-replay-tensors.json` 不含 Ansel 网络，实体显卡验收须另外补上粗、细两个网络。
+- **显卡绑定限制。** ONNX Runtime 无法证明插件实际跑在哪张卡上：WebGPU 后端忽略传入的设备，由 Dawn 自行选卡；CUDA 后端按枚举顺序编号；OpenVINO 后端会把所有 Intel 显卡对应到它唯一能看见的那张。为保证绝不静默换卡或落到软件渲染，只有当选中的显卡是该后端唯一可能的目标时才启用：WebGPU 要求系统 Vulkan 仅暴露这一张硬件设备且没有同型号显卡；CUDA、TensorRT、MIGraphX 与 OpenVINO 要求系统只有一张对应厂商的显卡。未登记的插件一律拒绝，设备列表会给出具体原因。
 
 ### 相机联机与离线 Flatpak 构建闭包
 
@@ -211,7 +213,7 @@ Linux 硬件加速按双层策略推进：
 1. **Phase 0 交付 Linux 无头核心、EGL GLES 3.1 与 CLI 闭环。** 不引入任何 Qt 依赖。在 Ubuntu 24.04 打通 `lutools` 全量构建，显式开启 `SONY2FUJI_ENABLE_X3F=ON`、`SONY2FUJI_ENABLE_GLES=ON` 与仓内锁定源码依赖闭包。完成 `<android/log.h>` 条件隔离与 `EGL_KHR_surfaceless_context` 回退。合入 `GuiStorePlatform::Linux` 与 `verify_arch_dag_map.py` 登记。在 Linux CI 跑通 `ctest` 的 CPU 与 GLES `<= 2 DN` 一致性测试、`sony2fuji` CLI 及 `rawlab_mcp` 单测套件。
 2. **Phase 1 交付 `RawLabLinux/` 宿主骨架、生成器接入与暗房最小闭环。** 完成经授权的 `R-ROT-4`、`R-ROT-2` 与 `affected_platforms.py` 登记，合入五套生成器的 C++17 头文件输出。落地 `DevelopWorker` 异步显影线程、`RFB1` 增量提交通道与双缓冲 `QSGTexture` 视口。打通文件夹浏览与缩略图条、RAW 与 X3F 与 HDR 基础显影、大师配方、内置外观、RawLab Analog `v26` 胶片模拟，以及广色域 `16-bit` TIFF 与 JPEG 导出。
 3. **Phase 2 交付 `v0.18.0` 工作台齐平、`DMA-BUF` 零拷贝与双协议色彩管理。** 合入 `SONY2FUJI_GPU_SURFACE_LINUX_DMABUF` 扩展与 Qt 零拷贝导入。补齐四通道色调曲线、4 锚点专业示波器、`Mask Stack v1` 与 `TabletHandler` 数位板压感、`Spot Heal v1`、命名快照与参考样片分屏对照及 6 类无损检视叠加层。落地 X11 客户端 `lcms2` 3D LUT 与 Wayland `wp-color-management-v1` 色彩管理、`.notify` 热重载、智能暗房助手 v1 及 `agent-ipc-v1` UDS 窗口接管。
-4. **Phase 3 交付硬件 GPU AI 推理、相机联机与离线 Flatpak 发布。** 在 `lutools/src/backends/ai/` 交付通过 `ai-replay-tensors.json` 数值门禁的 Linux 硬件 GPU AI 后端，保持零 CPU 推理回退与模型按需下载。交付 `libgphoto2` USB 联机与 Sony Wi-Fi 选片导入。补齐 `RawLabLinux/ThirdPartyNotices.md` 并通过 `test_a6_license_audit.py` 审计。完成离线 `.flatpak` 打包并在 GNOME 与 KDE Plasma 真机完成启动冒烟。
+4. **Phase 3 交付硬件 GPU AI 推理与相机联机导入（离线 Flatpak/AppImage/deb 打包与许可证审计归入 Phase 4）。** 在 `lutools/src/backends/ai/linux/` 交付 Linux 硬件 GPU AI 后端（默认保持零 CPU 推理回退，发行包须通过物理 Linux GPU 的 `ai-replay-tensors.json` 数值门禁后开启）与 `RawLabLinux` AI 降噪面板及按需模型管理；交付 `libgphoto2` USB 有线联机拍摄/导入与 Sony Wi-Fi 选片原件导入。离线 `.flatpak` 打包、`RawLabLinux/ThirdPartyNotices.md` 全量审计及 GNOME/KDE Plasma 真机启动冒烟在 Phase 4 完成。
 
 ### 分层验证与报告矩阵
 
