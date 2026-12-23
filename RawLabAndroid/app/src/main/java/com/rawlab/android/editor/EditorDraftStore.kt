@@ -5,6 +5,7 @@ import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.StructuredSettingsCodec
+import com.rawlab.android.settings.mapRasterData
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Properties
@@ -14,6 +15,12 @@ internal class EditorDraftStore(private val directory: File) {
 
     fun save(identity: PhotoIdentity, fingerprint: String, draft: AdjustmentDraft) {
         require(fingerprint.isNotEmpty())
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的 4 MiB 上限。
+        val rasterKeys = LinkedHashMap<String, String>()
+        fun encode(value: EditSettings) = StructuredSettingsCodec.encode(
+            value.mapRasterData { data -> rasterKeys.getOrPut(data) { rasterKeys.size.toString().padStart(4, '0') } },
+            "photo_edit",
+        )
         val values = Properties().apply {
             setProperty("version", "1"); setProperty("identity", identity.value); setProperty("fingerprint", fingerprint)
             setProperty("group", draft.group.name)
@@ -55,6 +62,7 @@ internal class EditorDraftStore(private val directory: File) {
                     step.activeSpotHealId?.let { setProperty("$key.spotHealId", it) }
                 }
             }
+            rasterKeys.forEach { (data, key) -> setProperty("raster.$key", data) }
         }
         check(directory.isDirectory || directory.mkdirs())
         val pending = File(directory, "active.pending")
@@ -72,6 +80,8 @@ internal class EditorDraftStore(private val directory: File) {
         fun flag(key: String) = required(key).toBooleanStrict()
         fun aspect(key: String) = required(key).toFloat().also { require(it.isFinite() && it > 0) }
         fun lock(key: String) = values.getProperty(key)?.toFloat()?.also { require(it.isFinite() && it > 0) }
+        fun decode(value: String) = StructuredSettingsCodec.decode(value, "photo_edit")
+            .mapRasterData { key -> required("raster.$key") }
         val original = decode(required("original"))
         if (original != committed) return null
         fun history(prefix: String): List<AdjustmentDraftStep> {
@@ -135,6 +145,4 @@ internal class EditorDraftStore(private val directory: File) {
         require(file.length() <= 4 * 1024 * 1024)
         return Properties().apply { file.inputStream().use(::load) }
     }
-    private fun encode(value: EditSettings) = StructuredSettingsCodec.encode(value, "photo_edit")
-    private fun decode(value: String) = StructuredSettingsCodec.decode(value, "photo_edit")
 }
