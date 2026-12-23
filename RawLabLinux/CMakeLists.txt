@@ -438,14 +438,20 @@ if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
         RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
 endif()
 
-# 另有一组用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
+# 用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
 find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)
 if(RAWLAB_SSHD)
     qt_add_executable(sony_ssh_client_tests tests/sony_ssh_client_tests.cpp)
     target_compile_options(sony_ssh_client_tests PRIVATE -Wall -Wextra)
-    target_compile_definitions(sony_ssh_client_tests PRIVATE RAWLAB_SSHD="${RAWLAB_SSHD}")
-    target_link_libraries(sony_ssh_client_tests PRIVATE rawlab_linux_core Qt6::Network Qt6::Test)
+    add_library(fake_shadow MODULE tests/fake_shadow.cpp)
+    target_compile_options(fake_shadow PRIVATE -Wall -Wextra)
+    target_compile_definitions(sony_ssh_client_tests PRIVATE
+        RAWLAB_SSHD="${RAWLAB_SSHD}"
+        RAWLAB_FAKE_SHADOW="$<TARGET_FILE:fake_shadow>"
+    )
+    add_dependencies(sony_ssh_client_tests fake_shadow)
+    target_link_libraries(sony_ssh_client_tests PRIVATE rawlab_linux_core Qt6::Network Qt6::Test crypt)
     add_test(NAME sony_ssh_client_tests COMMAND sony_ssh_client_tests)
 else()
-    message(STATUS "sony_ssh_client_tests: sshd not found, not built")
+    message(WARNING "sshd not found: sony_ssh_client_tests is NOT built, so nothing checks the real ssh client. Install openssh-server and configure again to run it.")
 endif()
