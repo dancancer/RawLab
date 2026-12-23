@@ -152,6 +152,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_registry.cpp
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/raster_mask_codec.cpp
     src/domain/effects/photo_spot_heal.cpp
     src/domain/tone/photo_tone_curve.cpp
     src/codecs/raw/white_balance.cpp
@@ -246,6 +247,7 @@ set(CORE_SOURCES
     src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
+    src/ffi/raster_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp
