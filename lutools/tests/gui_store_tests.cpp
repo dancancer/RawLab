@@ -1841,18 +1841,17 @@ void testV28RasterMaskSyncAndSnapshots() {
         const std::string photoPath = windows ? "C:\\Photos\\V28.ARW" : pathToUtf8(guard.dir / "V28.ARW");
         GuiStoreOptions opts;
         opts.targetPlatform = platform;
-        if (windows) {
-            opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
-                GuiStoreFileIdentity id;
-                id.path = path;
-                id.size = 4096;
-                id.winModifiedTicks = 638500000000000000LL;
-                id.winCreatedTicks = 638400000000000000LL;
-                return id;
-            };
-        } else {
-            writeRaw(guard.dir / "V28.ARW", "raw");
-        }
+        // 在另一种系统上模拟目标平台时读不到它的文件身份，所以三个平台都注入。
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 4096;
+            id.macModified = 750000123.5;
+            id.macFileNumber = 777028;
+            id.winModifiedTicks = 638500000000000000LL;
+            id.winCreatedTicks = 638400000000000000LL;
+            return id;
+        };
         const auto sync = [&](const Json& adjustments) {
             const auto result = syncPhotoEditFromRequestJson(Json{
                 {"data_dir", pathToUtf8(dataDir)}, {"photo_path", photoPath}, {"is_raster", false},
