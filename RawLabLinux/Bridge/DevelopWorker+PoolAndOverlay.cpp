@@ -395,6 +395,9 @@ void DevelopWorker::processDetailRoiJob(const DevelopJob& job) {
     if (img.isNull()) {
         return;
     }
+    if (job.colorPipeline.requiresGamutBackup()) {
+        img = job.colorPipeline.transformToDisplay(std::move(img));
+    }
 
     auto out = std::make_shared<DetailRoiFrame>();
     out->image = std::move(img);

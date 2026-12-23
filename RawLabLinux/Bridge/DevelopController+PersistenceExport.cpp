@@ -51,6 +51,9 @@ void DevelopController::setDataDir(const QString& dirPath) {
         workflow_->setDataDir(editStore_.dataDir());
         workflow_->onFolderChanged();
     }
+    if (loupe_) {
+        loupe_->setDataDir(editStore_.dataDir());
+    }
     emit persistenceChanged();
     emit folderChanged();
 }
@@ -437,54 +440,6 @@ void DevelopController::panBy(double dx, double dy) {
     emit viewChanged();
 }
 
-void DevelopController::setComparingBefore(bool comparing) {
-    if (!hasPhoto_) {
-        comparing = false;
-    }
-    if (comparing == comparingBefore_) {
-        return;
-    }
-    if (comparing) {
-        exitCropToolInternal(false);
-        if (localTools_) localTools_->clearMaskOverlayImage();
-    }
-    comparingBefore_ = comparing;
-    clearDetailRoiOverlay();
-    emit comparingBeforeChanged();
-    if (!comparing && localTools_ && localTools_->localMasksToolActive()) {
-        localTools_->requestMaskOverlayRefresh(false);
-    }
-
-    if (comparingBefore_) {
-        if (neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_) {
-            if (viewport_) viewport_->submitFrame(neutralFrame_, true);
-            syncHistogramFromFrame(neutralFrame_);
-            emit frameInfoChanged();
-        } else {
-            scheduleNeutralCompareRender();
-        }
-    } else if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
-               maskPreviewFrame_ && maskPreviewFrame_->photoEpoch == photoEpoch_) {
-        if (viewport_) viewport_->submitFrame(maskPreviewFrame_, true);
-        if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
-            syncHistogramFromFrame(latestEditedFrame_);
-        }
-        emit frameInfoChanged();
-    } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
-        if (viewportNeedsCroppedRender_ || (!cropToolActive_ && latestEditedFrame_->isUncroppedFramingPreview)) {
-            viewportNeedsCroppedRender_ = false;
-            scheduleRender(false);
-            return;
-        }
-        if (viewport_) viewport_->submitFrame(latestEditedFrame_, true);
-        syncHistogramFromFrame(latestEditedFrame_);
-        emit frameInfoChanged();
-        if (!fitMode_) {
-            scheduleDetailRoiDebounced();
-        }
-    }
-}
-
 void DevelopController::setCanvasMargin(double margin) {
     const double clamped = std::clamp(std::isfinite(margin) ? margin : 0.0, 0.0, 128.0);
     if (std::abs(clamped - canvasMargin_) < 1e-6) {
@@ -523,6 +478,9 @@ void DevelopController::attachViewport(RawViewportItem* viewport) {
             viewport_->submitFrame(active, true);
         }
     }
+    if (loupe_) {
+        loupe_->syncViewportState();
+    }
 }
 
 void DevelopController::scheduleRender(bool interactive, bool allowProgressiveStage1) {
@@ -536,6 +494,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     setBusy(true);
     setErrorMessage({});
 
+    const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
     const bool effectiveInteractive = interactive && (previewLongEdge_ > 0);
     DevelopJob job{};
     job.type = DevelopJob::Type::Render;
@@ -545,6 +504,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     DarkroomState renderState = state_;
     renderState.params.x3fInput = isX3fPhoto_;
     renderState.params.rasterInput = isRasterPhoto_;
+    renderState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
     if (cropToolActive_) {
         renderState.params.geometry = state_.params.geometry.uncroppedForFraming();
     }
@@ -553,6 +513,8 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     if (renderState.requiresJsonCommit()) {
         job.editStateJson = buildCanonicalEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
+    job.colorPipeline = colorCfg;
+    job.computeClippingMask = loupe_ && loupe_->clippingWarningsEnabled();
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = effectiveInteractive;
     job.allowProgressiveStage1 = allowProgressiveStage1 && !effectiveInteractive;
@@ -566,44 +528,11 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     }
 }
 
-void DevelopController::scheduleNeutralCompareRender() {
-    if (!hasPhoto_ || !worker_) {
-        return;
-    }
-    settleTimer_.stop();
-    clearDetailRoiOverlay();
-    neutralRequestEpoch_ = paramEpoch_;
-    setBusy(true);
-
-    DevelopJob job{};
-    job.type = DevelopJob::Type::Render;
-    job.photoEpoch = photoEpoch_;
-    job.paramEpoch = paramEpoch_;
-    job.isNeutralCompare = true;
-    job.photoPath = currentPath_.toStdString();
-    job.params = SdrDevelopParams{};
-    job.params.processingVersion = state_.params.processingVersion;
-    job.params.x3fMode = state_.params.x3fMode;
-    job.params.exposureMode = state_.params.exposureMode;
-    job.params.x3fInput = isX3fPhoto_;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && job.params.processingVersion == 4u) {
-        job.params.captureSharpening = openBaselineCaptureSharpening_;
-        job.params.rawDetail = openBaselineCaptureSharpening_.enabled;
-    }
-    job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
-    job.interactive = false;
-    job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
-    worker_->enqueueRender(std::move(job));
-}
-
 void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame) {
-    if (!frame || frame->photoEpoch != photoEpoch_) {
-        return;
-    }
+    if (!frame || frame->photoEpoch != photoEpoch_) return;
     if (frame->isMaskPreview) {
         if ((captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
-            frame->paramEpoch == paramEpoch_ &&
-            frame->overlayEpoch == overlayEpoch_) {
+            frame->paramEpoch == paramEpoch_ && frame->overlayEpoch == overlayEpoch_) {
             maskPreviewFrame_ = frame;
             if (!comparingBefore_ && viewport_) {
                 viewport_->clearDetailRoi();
@@ -613,33 +542,30 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         }
         return;
     }
+    if (frame->isSplitBeforeCompare) {
+        if (loupe_) loupe_->onSplitBeforeFrameReady(frame);
+        return;
+    }
     if (frame->isNeutralCompare) {
         neutralFrame_ = frame;
         neutralRequestEpoch_ = 0u;
         setBusy(false);
         if (comparingBefore_) {
-            if (viewport_) {
-                viewport_->submitFrame(neutralFrame_, true);
-            }
+            if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);
+            if (loupe_) loupe_->onFrameSettled(neutralFrame_);
         }
         emit frameInfoChanged();
         emit frameReady(frame->photoEpoch, frame->paramEpoch, false);
         return;
     }
     if (frame->isProgressiveStage1) {
-        if (frame->paramEpoch < frameEpoch_) {
-            return;
-        }
-        if (!comparingBefore_ && viewport_) {
-            viewport_->submitFrame(frame, false);
-        }
+        if (frame->paramEpoch < frameEpoch_) return;
+        if (!comparingBefore_ && viewport_) viewport_->submitFrame(frame, false);
         emit progressiveStage1Ready(frame->photoEpoch, frame->paramEpoch);
         return;
     }
-    if (frame->paramEpoch < frameEpoch_) {
-        return;
-    }
+    if (frame->paramEpoch < frameEpoch_) return;
 
     const bool photoKindChanged = (isRasterPhoto_ != frame->isRaster || isX3fPhoto_ != frame->isX3f);
     isRasterPhoto_ = frame->isRaster;
@@ -712,6 +638,9 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         ? neutralFrame_
         : latestEditedFrame_;
     syncHistogramFromFrame(histFrame);
+    if (loupe_ && histFrame) {
+        loupe_->onFrameSettled(histFrame);
+    }
 
     if (photoKindChanged) {
         emit photoStateChanged();

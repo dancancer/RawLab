@@ -257,6 +257,9 @@ void DevelopController::setCropToolActive(bool active) {
             comparingBefore_ = false;
             emit comparingBeforeChanged();
         }
+        if (loupe_ && loupe_->splitCompareActive()) {
+            loupe_->setSplitCompareActive(false);
+        }
         clearMaskPreviews(false);
         clearDetailRoiOverlay();
         if (!fitMode_ || std::abs(zoomScale_ - 1.0) > 1e-6 || std::abs(panX_) > 1e-6 || std::abs(panY_) > 1e-6) {
@@ -308,6 +311,9 @@ void DevelopController::commitGeometryChange(bool interactive, bool cropBoxOnly)
     }
     if (localTools_ && localTools_->localMasksToolActive()) {
         localTools_->requestMaskOverlayRefresh(interactive);
+    }
+    if (loupe_ && !interactive) {
+        loupe_->onGeometryOrLensChanged();
     }
     scheduleSave(interactive);
 }
@@ -552,6 +558,7 @@ void DevelopController::setLensProfileMode(bool manual) {
     if (!manual) next.profileId.clear();
     state_.params.lensCorrection = next.normalized(false);
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
     emit frameInfoChanged();
 }
 
@@ -565,6 +572,7 @@ void DevelopController::selectLensProfile(const QString& profileId) {
     recordHistoryBefore(QStringLiteral("镜头校正"), {}, false);
     state_.params.lensCorrection = next;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
     emit frameInfoChanged();
 }
 
@@ -574,6 +582,7 @@ void DevelopController::setLensDistortion(bool enabled) {
     recordHistoryBefore(QStringLiteral("畸变矫正"), {}, false);
     state_.params.lensCorrection.distortion = enabled;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
 }
 
 void DevelopController::setLensTca(bool enabled) {
@@ -582,6 +591,7 @@ void DevelopController::setLensTca(bool enabled) {
     recordHistoryBefore(QStringLiteral("横向色差"), {}, false);
     state_.params.lensCorrection.tca = enabled;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
 }
 
 void DevelopController::setLensVignetting(bool enabled) {
@@ -590,6 +600,7 @@ void DevelopController::setLensVignetting(bool enabled) {
     recordHistoryBefore(QStringLiteral("暗角校正"), {}, false);
     state_.params.lensCorrection.vignetting = enabled;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
 }
 
 void DevelopController::setLensAutoCrop(bool enabled) {
@@ -598,6 +609,7 @@ void DevelopController::setLensAutoCrop(bool enabled) {
     recordHistoryBefore(QStringLiteral("自动裁边"), {}, false);
     state_.params.lensCorrection.autoCrop = enabled;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
 }
 
 void DevelopController::resetLensProfileCorrection() {
@@ -614,6 +626,7 @@ void DevelopController::resetLensProfileCorrection() {
     recordHistoryBefore(QStringLiteral("重置镜头校正"), {}, false);
     state_.params.lensCorrection = next;
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
     emit frameInfoChanged();
 }
 

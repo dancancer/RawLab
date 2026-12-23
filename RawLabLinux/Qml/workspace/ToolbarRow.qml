@@ -159,6 +159,16 @@ Rectangle {
                 }
 
                 ToolbarIconButton {
+                    objectName: "splitCompareButton"
+                    iconKind: "SplitCompare"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.splitCompareActive
+                    tooltipText: root.controller.trKey("分屏对比") + " (Y)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleSplitCompare()
+                }
+
+                ToolbarIconButton {
                     objectName: "compareButton"
                     iconKind: "Compare"
                     iconSize: 21
@@ -166,6 +176,28 @@ Rectangle {
                     active: root.controller.comparingBefore
                     tooltipText: root.controller.trKey("查看调整前") + " (\\)"
                     onClicked: root.controller.setComparingBefore(!root.controller.comparingBefore)
+                }
+
+                ToolbarIconButton {
+                    objectName: "clippingButton"
+                    visible: !root.compactLayout
+                    iconKind: "Clipping"
+                    iconSize: 19
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
+                    tooltipText: root.controller.trKey("溢出警告") + " (J)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+                }
+
+                ToolbarIconButton {
+                    objectName: "focusPointButton"
+                    visible: !root.compactLayout
+                    iconKind: "FocusPoint"
+                    iconSize: 19
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.loupe && root.controller.loupe.focusOverlayEnabled
+                    tooltipText: root.controller.trKey("显示对焦点") + " (F)"
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
                 }
 
                 ToolbarIconButton {
@@ -298,6 +330,30 @@ Rectangle {
             contentItem: Text {
                 text: parent.text
                 color: parent.enabled ? "#eeeef2" : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.clippingWarningsEnabled ? "✓ " : "") + root.controller.trKey("溢出警告") + " (J)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.clippingWarningsEnabled ? "#f2ce48" : "#eeeef2") : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "✓ " : "") + root.controller.trKey("显示对焦点") + " (F)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12
                 verticalAlignment: Text.AlignVCenter
             }

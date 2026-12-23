@@ -320,6 +320,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
 
     emit adjustmentsChanged();
     if (localTools_) localTools_->onExternalStateReplaced();
+    if (loupe_) loupe_->onGeometryOrLensChanged();
     scheduleRender(false);
 }
 

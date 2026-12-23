@@ -46,6 +46,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     workflow_ = std::make_unique<WorkflowController>(this);
     workflow_->setDataDir(editStore_.dataDir());
     workflow_->onFolderChanged();
+    loupe_ = std::make_unique<LoupeController>(this);
+    loupe_->setDataDir(editStore_.dataDir());
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -96,6 +98,15 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
             this,
             [this, sample] {
                 if (localTools_) localTools_->handleRangeSampleResult(sample);
+            },
+            Qt::QueuedConnection
+        );
+    });
+    worker_->setClippingCallback([this](uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, QImage mask) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, photoEpoch, paramEpoch, isCompare, mask = std::move(mask)] {
+                if (loupe_) loupe_->onClippingMaskReady(photoEpoch, paramEpoch, isCompare, mask);
             },
             Qt::QueuedConnection
         );
@@ -267,6 +278,7 @@ void DevelopController::openFile(const QString& path) {
 
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
+    if (loupe_) loupe_->onPhotoOpened(normalizedPath, isRasterPhoto_);
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();
@@ -390,6 +402,7 @@ void DevelopController::clearPhoto() {
 
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
+    if (loupe_) loupe_->onPhotoCleared();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();

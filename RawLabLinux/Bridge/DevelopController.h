@@ -5,6 +5,7 @@
 #include "EditHistoryLedger.h"
 #include "EditStoreBridge.h"
 #include "LocalTools/LocalToolsController.h"
+#include "Loupe/LoupeController.h"
 #include "Workflow/WorkflowController.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
@@ -182,7 +183,6 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool histogramCollapsed READ histogramCollapsed WRITE setHistogramCollapsed NOTIFY histogramUiChanged)
     Q_PROPERTY(bool shadowClipped READ shadowClipped NOTIFY frameInfoChanged)
     Q_PROPERTY(bool highlightClipped READ highlightClipped NOTIFY frameInfoChanged)
-
     Q_PROPERTY(QString saveStatusText READ saveStatusText NOTIFY persistenceChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
@@ -190,7 +190,6 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString redoActionText READ redoActionText NOTIFY historyChanged)
     Q_PROPERTY(int undoCount READ undoCount NOTIFY historyChanged)
     Q_PROPERTY(int redoCount READ redoCount NOTIFY historyChanged)
-
     Q_PROPERTY(bool toneCurveModified READ toneCurveModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool toneCurveMasterCustom READ toneCurveMasterCustom NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool toneCurveApplyToLuminosity READ toneCurveApplyToLuminosity NOTIFY adjustmentsChanged)
@@ -221,6 +220,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportStateChanged)
     Q_PROPERTY(QString exportStatusMessage READ exportStatusMessage NOTIFY exportStateChanged)
     Q_PROPERTY(rawlab::WorkflowController* workflow READ workflow CONSTANT)
+    Q_PROPERTY(rawlab::LoupeController* loupe READ loupe CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -297,6 +297,7 @@ public:
     bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
     LocalToolsController* localTools() const noexcept { return localTools_.get(); }
     WorkflowController* workflow() const noexcept { return workflow_.get(); }
+    LoupeController* loupe() const noexcept { return loupe_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -648,11 +649,12 @@ signals:
 
 private:
     friend class LocalToolsController;
+    friend class LoupeController;
     friend class WorkflowController;
     static QString backendToString(int backend);
-
     void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
     void scheduleNeutralCompareRender();
+    void scheduleSplitBeforeRender();
     void scheduleDetailRoiDebounced();
     void clearDetailRoiOverlay();
     void scheduleActiveMaskPreview();
@@ -695,6 +697,7 @@ private:
     std::unique_ptr<DevelopWorker> worker_;
     std::unique_ptr<LocalToolsController> localTools_;
     std::unique_ptr<WorkflowController> workflow_;
+    std::unique_ptr<LoupeController> loupe_;
     QPointer<RawViewportItem> viewport_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;

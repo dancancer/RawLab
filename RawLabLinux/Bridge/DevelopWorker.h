@@ -2,6 +2,7 @@
 
 #include "DetailEffectsTypes.h"
 #include "Rfb1Encoder.h"
+#include "../Viewport/LinuxColorMonitor.h"
 #include "sony2fuji_c.h"
 
 #include <QImage>
@@ -32,7 +33,11 @@ struct RenderedFrame {
     bool isProgressiveStage1 = false;
     bool isMaskPreview = false;
     bool isNeutralCompare = false;
+    bool isSplitBeforeCompare = false;
     bool isUncroppedFramingPreview = false;
+    QImage gamutImage;
+    QImage clippingMaskImage;
+    bool hasClippingMask = false;
     int backend = static_cast<int>(SONY2FUJI_BACKEND_CPU);
     std::array<uint32_t, 768> rgbBins{};
     uint32_t shadowClipPixels = 0u;
@@ -91,6 +96,8 @@ struct DevelopJob {
     enum class Type {
         Render,
         Clear,
+        CompareRender,
+        ClippingAnalyze,
         DetailRoi,
         CaptureSharpeningMask,
         SharpenMask,
@@ -105,11 +112,15 @@ struct DevelopJob {
     std::string photoPath;
     SdrDevelopParams params{};
     std::string editStateJson;  // When non-empty, committed atomically via sony2fuji_apply_params_json
+    DisplayColorPipelineConfig colorPipeline{};
     uint32_t previewLongEdge = 2048u;  // 0 = native FINAL render
     bool interactive = false;
     bool allowProgressiveStage1 = false;
     bool isNeutralCompare = false;
+    bool isSplitBeforeCompare = false;
+    bool computeClippingMask = false;
     bool isUncroppedFramingPreview = false;
+    QImage analyzeSourceImage;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 
     // Optional normalized ROI / mask preview parameters.
@@ -162,6 +173,7 @@ public:
     using DetailRoiCallback = std::function<void(std::shared_ptr<const DetailRoiFrame>)>;
     using LocalMaskOverlayCallback = std::function<void(std::shared_ptr<const LocalMaskOverlayFrame>)>;
     using RangeSampleCallback = std::function<void(const RangeSampleResult&)>;
+    using ClippingCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, QImage mask)>;
 
     DevelopWorker(
         FrameCallback onFrame,
@@ -177,6 +189,9 @@ public:
 
     void enqueueRender(DevelopJob job);
     void enqueueClear(uint64_t photoEpoch);
+    void enqueueCompareRender(DevelopJob job);
+    void enqueueClippingAnalyze(DevelopJob job);
+    void setClippingCallback(ClippingCallback cb);
     void enqueueDetailRoi(DevelopJob job);
     void enqueueMaskPreview(DevelopJob job);
     void cancelOverlays(uint64_t newOverlayEpoch);
@@ -277,6 +292,8 @@ private:
         bool recordTrackerMetrics
     );
     void processRenderJob(const DevelopJob& job);
+    void processCompareRenderJob(const DevelopJob& job);
+    void processClippingAnalyzeJob(const DevelopJob& job);
     void ensureRawLensInspected();
     void populateSessionMetadataOnFrame(RenderedFrame& frame, const SdrDevelopParams& jobParams, bool isStage1Pass);
     void processDetailRoiJob(const DevelopJob& job);
@@ -297,6 +314,7 @@ private:
     DetailRoiCallback onDetailRoi_;
     LocalMaskOverlayCallback onLocalMaskOverlay_;
     RangeSampleCallback onRangeSample_;
+    ClippingCallback onClipping_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
@@ -326,6 +344,9 @@ private:
     std::condition_variable queueCv_;
     std::condition_variable idleCv_;
     std::optional<DevelopJob> pendingJob_;
+    std::optional<DevelopJob> pendingCompareJob_;
+    std::optional<DevelopJob> pendingAfterClippingJob_;
+    std::optional<DevelopJob> pendingBeforeClippingJob_;
     std::optional<DevelopJob> pendingOverlayJob_;
     std::optional<DevelopJob> pendingLocalOverlayJob_;
     std::optional<DevelopJob> pendingRangeSampleJob_;
