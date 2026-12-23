@@ -426,6 +426,12 @@ void appendToneColorAndGeometry(
     if (!effLens.isDefault()) {
         edits.insert(QStringLiteral("lens_correction"), effLens.toCanonicalRecipeJson(isRaster));
     }
+    if (!p.localMasks.isDefault()) {
+        edits.insert(QStringLiteral("local_masks"), p.localMasks.toJson());
+    }
+    if (!p.spotHeal.isDefault()) {
+        edits.insert(QStringLiteral("spot_heal"), p.spotHeal.toJson());
+    }
 }
 
 }  // namespace
@@ -483,11 +489,13 @@ std::string buildCanonicalEditStateJson(
     const bool hasV12 = rasterRelativeActive || hasExportSharpening || hasCurveOrGradingV2 ||
                         (recipe != nullptr && effectiveRecipeVer >= 4);
 
+    const bool hasLocalTools = !p.localMasks.isDefault() || !p.spotHeal.isDefault();
     int schemaVersion = isRaster ? 5 : 7;
     if (hasCsV27) schemaVersion = 27;
     else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
     else if (rawDetailOff) schemaVersion = 23;
+    else if (hasLocalTools) schemaVersion = 22;
     else if (hasAnalogDiffusion || hasAnalogFilm) schemaVersion = 21;
     else if (hasV5Recipe || hasV14DetailOrEffects) schemaVersion = 20;
     else if (hasCurveFreeEndpointX) schemaVersion = 18;

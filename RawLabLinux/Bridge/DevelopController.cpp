@@ -42,6 +42,7 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
 
     initWorkspaceAndWatcher();
     reloadCaptureSharpeningDefaults();
+    localTools_ = std::make_unique<LocalToolsController>(this);
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -78,6 +79,24 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
             );
         }
     );
+    worker_->setLocalMaskOverlayCallback([this](std::shared_ptr<const LocalMaskOverlayFrame> frame) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, frame = std::move(frame)] {
+                if (localTools_) localTools_->handleLocalMaskOverlayFrame(frame);
+            },
+            Qt::QueuedConnection
+        );
+    });
+    worker_->setRangeSampleCallback([this](const RangeSampleResult& sample) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, sample] {
+                if (localTools_) localTools_->handleRangeSampleResult(sample);
+            },
+            Qt::QueuedConnection
+        );
+    });
 }
 
 DevelopController::~DevelopController() {
@@ -242,6 +261,7 @@ void DevelopController::openFile(const QString& path) {
 
     emit photoStateChanged();
     emit geometryUiChanged();
+    if (localTools_) localTools_->onPhotoReset();
     emit persistenceChanged();
     emit frameInfoChanged();
     emit viewChanged();
@@ -363,6 +383,7 @@ void DevelopController::clearPhoto() {
 
     emit photoStateChanged();
     emit geometryUiChanged();
+    if (localTools_) localTools_->onPhotoReset();
     emit persistenceChanged();
     emit frameInfoChanged();
 }

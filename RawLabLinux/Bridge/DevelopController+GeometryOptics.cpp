@@ -252,6 +252,7 @@ void DevelopController::setCropToolActive(bool active) {
     if (active == cropToolActive_) return;
     if (active) {
         viewportNeedsCroppedRender_ = false;
+        if (localTools_) localTools_->deactivateTools();
         if (comparingBefore_) {
             comparingBefore_ = false;
             emit comparingBeforeChanged();
@@ -304,6 +305,9 @@ void DevelopController::commitGeometryChange(bool interactive, bool cropBoxOnly)
         cropBoxOnly && cropToolActive_ && hasUncroppedCanvas && !settleTimer_.isActive();
     if (!skipRenderForFraming) {
         scheduleRender(interactive);
+    }
+    if (localTools_ && localTools_->localMasksToolActive()) {
+        localTools_->requestMaskOverlayRefresh(interactive);
     }
     scheduleSave(interactive);
 }

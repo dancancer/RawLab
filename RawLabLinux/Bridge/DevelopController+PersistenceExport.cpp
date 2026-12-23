@@ -438,10 +438,14 @@ void DevelopController::setComparingBefore(bool comparing) {
     }
     if (comparing) {
         exitCropToolInternal(false);
+        if (localTools_) localTools_->clearMaskOverlayImage();
     }
     comparingBefore_ = comparing;
     clearDetailRoiOverlay();
     emit comparingBeforeChanged();
+    if (!comparing && localTools_ && localTools_->localMasksToolActive()) {
+        localTools_->requestMaskOverlayRefresh(false);
+    }
 
     if (comparingBefore_) {
         if (neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_) {
@@ -716,6 +720,11 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
             scheduleActiveMaskPreview();
         } else if (!fitMode_ && !comparingBefore_) {
             scheduleDetailRoiDebounced();
+        }
+        if (localTools_ && localTools_->localMasksToolActive() && localTools_->showMaskOverlay() &&
+            localTools_->maskOverlayPhotoEpoch() != photoEpoch_ &&
+            localTools_->maskOverlayRequestedPhotoEpoch() != photoEpoch_) {
+            localTools_->requestMaskOverlayRefresh(false);
         }
         scheduleAdjacentPrefetch();
     }

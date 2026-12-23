@@ -18,6 +18,15 @@ Rectangle {
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
             controller.setCropToolActive(false)
         }
+        if (controller && controller.localTools) {
+            if (activeGroup === "masks" && controller.hasPhoto) {
+                controller.localTools.setActiveTool(1)
+            } else if (activeGroup === "heal" && controller.hasPhoto) {
+                controller.localTools.setActiveTool(2)
+            } else if (controller.localTools.activeTool !== 0) {
+                controller.localTools.deactivateTools()
+            }
+        }
     }
 
     function openProcessingPopup() {
@@ -33,7 +42,9 @@ Rectangle {
         { id: "color", labelKey: "颜色" },
         { id: "detail", labelKey: "细节" },
         { id: "effects", labelKey: "效果" },
-        { id: "geometry", labelKey: "几何" }
+        { id: "geometry", labelKey: "几何" },
+        { id: "masks", labelKey: "蒙版" },
+        { id: "heal", labelKey: "修复" }
     ]
 
     function isGroupModified(groupId) {
@@ -43,6 +54,8 @@ Rectangle {
         if (groupId === "detail") return root.controller.detailGroupModified
         if (groupId === "effects") return root.controller.effectsGroupModified
         if (groupId === "geometry") return root.controller.geometryGroupModified
+        if (groupId === "masks") return root.controller.localMasksModified
+        if (groupId === "heal") return root.controller.spotHealModified
         return false
     }
 
@@ -254,6 +267,18 @@ Rectangle {
                     visible: root.activeGroup === "geometry"
                     controller: root.controller
                     onPopupClosed: root.popupClosed()
+                }
+
+                LocalMasksPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "masks"
+                    controller: root.controller
+                }
+
+                SpotHealPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "heal"
+                    controller: root.controller
                 }
 
                 Item {

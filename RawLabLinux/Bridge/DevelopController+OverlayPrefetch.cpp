@@ -293,6 +293,7 @@ void DevelopController::setCaptureSharpeningMaskPreview(bool active) {
         }
         const bool changed = !captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_;
         exitCropToolInternal(false);
+        if (localTools_) localTools_->deactivateTools();
         sharpenMaskPreviewActive_ = false;
         captureSharpeningMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -311,6 +312,7 @@ void DevelopController::setSharpenMaskPreview(bool active) {
         }
         const bool changed = !sharpenMaskPreviewActive_ || captureSharpeningMaskPreviewActive_;
         exitCropToolInternal(false);
+        if (localTools_) localTools_->deactivateTools();
         captureSharpeningMaskPreviewActive_ = false;
         sharpenMaskPreviewActive_ = true;
         clearDetailRoiOverlay();

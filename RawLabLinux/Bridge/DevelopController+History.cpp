@@ -72,6 +72,7 @@ void DevelopController::undo() {
     }
     emit adjustmentsChanged();
     emit historyChanged();
+    if (localTools_) localTools_->onExternalStateReplaced();
     scheduleRender(false);
     scheduleSave(false);
 }
@@ -94,6 +95,7 @@ void DevelopController::redo() {
     }
     emit adjustmentsChanged();
     emit historyChanged();
+    if (localTools_) localTools_->onExternalStateReplaced();
     scheduleRender(false);
     scheduleSave(false);
 }
@@ -539,6 +541,7 @@ void DevelopController::resetAdjustments() {
     state_.filmEmulsion = AnalogFilmState{};
     finalizeHistoryAfter();
     emit adjustmentsChanged();
+    if (localTools_) localTools_->onExternalStateReplaced();
     if (hasPhoto_) {
         scheduleRender(false);
         dirtySave_ = true;
