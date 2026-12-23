@@ -12,9 +12,11 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
 #include <memory>
 #include <optional>
 
@@ -27,6 +29,27 @@ namespace {
 bool containsHan(const QString& text) {
     static const QRegularExpression pattern(QStringLiteral("[\\x{4E00}-\\x{9FFF}]"));
     return pattern.match(text).hasMatch();
+}
+
+qreal luminance(const QColor& color) {
+    const auto linear = [](qreal v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+}
+
+// 文字与底色的对比度，算上自己和上级控件的不透明度；页面底色取卡片的颜色。
+qreal buttonTextContrast(const QQuickItem* button) {
+    qreal opacity = 1.0;
+    for (const QQuickItem* i = button; i; i = i->parentItem()) opacity *= i->opacity();
+    const QColor page(QStringLiteral("#212124"));
+    const auto shown = [&](const char* part) {
+        const QColor c = button->property(part).value<QQuickItem*>()->property("color").value<QColor>();
+        const auto mix = [&](qreal over, qreal under) { return over * opacity + under * (1.0 - opacity); };
+        return QColor::fromRgbF(static_cast<float>(mix(c.redF(), page.redF())), static_cast<float>(mix(c.greenF(), page.greenF())),
+                                static_cast<float>(mix(c.blueF(), page.blueF())));
+    };
+    const qreal text = luminance(shown("contentItem"));
+    const qreal back = luminance(shown("background"));
+    return (qMax(text, back) + 0.05) / (qMin(text, back) + 0.05);
 }
 
 void collectTextItems(QQuickItem* item, QList<QQuickItem*>& out) {
@@ -83,7 +106,20 @@ private slots:
         QTRY_COMPARE(ai().phase(), Phase::NoHardware);
         QVERIFY(!visible("aiDownloadButton"));
         checkPanel("no-hardware");
-        checkDialog("no-hardware");
+        checkDialog("no-hardware", [this](QQuickItem* area) {
+            // 同一个原因只写一次；没有显卡可用时，不能显示成已经选好了。
+            QCOMPARE(textsContaining(area, QStringLiteral("hide lavapipe")).size(), 1);
+            for (const QQuickItem* row : items("aiDeviceRow")) QVERIFY(!row->property("selected").toBool());
+        });
+
+        const auto probing = std::make_shared<QSemaphore>();
+        core_->onProbe = [probing] { probing->acquire(); };
+        useServices(package_.descriptor());
+        QCOMPARE(ai().phase(), Phase::Probing);
+        checkPanel("probing");
+        checkDialog("probing");
+        probing->release(100);
+        QTRY_COMPARE(ai().phase(), Phase::NoHardware);
 
         // 用真实目录的描述，保证真实的文件名、网址和大小也放得下。
         core_->capability = FakeAiCore().capability;
@@ -91,7 +127,16 @@ private slots:
         QTRY_COMPARE(ai().phase(), Phase::NoModel);
         QVERIFY(visible("aiDownloadButton"));
         checkPanel("no-model");
-        checkDialog("no-model");
+        checkDialog("no-model", [this](QQuickItem* area) {
+            QCOMPARE(textsContaining(area, QStringLiteral("Linux")).size(), 1);
+        });
+        const QString wrong = data_->filePath(QStringLiteral("wrong.tar.gz"));
+        QVERIFY(writeFile(wrong, "not a model"));
+        ai().importModel(QUrl::fromLocalFile(wrong));
+        QTRY_COMPARE(ai().phase(), Phase::Failed);
+        QCOMPARE(item("aiDownloadButton")->property("text").toString(), controller_->trKey(QStringLiteral("下载模型")));
+        checkPanel("wrong-import");
+        checkDialog("wrong-import");
 
         LoopbackServer stalled({200, package_.archive, {}, true, package_.archive.size() / 3});
         useServices(package_.descriptor(stalled.url()));
@@ -100,17 +145,61 @@ private slots:
         QTRY_VERIFY(ai().progress() > 0.0);
         QVERIFY(visible("aiCancelModelButton"));
         checkPanel("downloading");
-        checkDialog("downloading");
+        checkDialog("downloading", [this](QQuickItem*) {
+            // 下载期间不能换显卡，可选的那几行也不能再像能点的样子。
+            QVERIFY(!ai().canSelectDevice());
+            const QColor usable(QStringLiteral("#eeeef2"));
+            for (QQuickItem* row : items("aiDeviceRow")) {
+                QVERIFY(!textsContaining(row, {}).isEmpty());
+                for (const QQuickItem* text : textsContaining(row, {})) QVERIFY(text->property("color").value<QColor>() != usable);
+            }
+        });
         ai().cancelModelTask();
         QTRY_COMPARE(ai().phase(), Phase::NoModel);
+        checkPanel("download-cancelled");
+        checkDialog("download-cancelled");
 
         LoopbackServer missing({404});
         useServices(package_.descriptor(missing.url()));
         QTRY_COMPARE(ai().phase(), Phase::NoModel);
         ai().downloadModel();
         QTRY_COMPARE(ai().phase(), Phase::Failed);
+        QCOMPARE(item("aiDownloadButton")->property("text").toString(), controller_->trKey(QStringLiteral("重试")));
         checkPanel("download-failed");
         checkDialog("download-failed");
+
+        // 校验和安装只占一瞬间，在状态变化时直接检查；先看面板，删掉模型后再看对话框。
+        LoopbackServer working({200, package_.archive});
+        const QStringList stages{QStringLiteral("verifying"), QStringLiteral("installing")};
+        const auto installWhileChecking = [&](const QString& prefix, const std::function<QQuickItem*()>& area) {
+            QStringList seen;
+            const auto connection = connect(&ai(), &AiDenoiseController::changed, this, [&] {
+                const QString stage = ai().phase() == Phase::Verifying ? stages[0] : ai().phase() == Phase::Installing ? stages[1] : QString();
+                if (stage.isEmpty() || seen.contains(stage)) return;
+                seen.append(stage);
+                checkNow(prefix + stage, area());
+            });
+            useServices(package_.descriptor(working.url()));
+            QTRY_COMPARE(ai().phase(), Phase::NoModel);
+            ai().downloadModel();
+            QTRY_COMPARE(ai().phase(), Phase::Ready);
+            disconnect(connection);
+            QCOMPARE(seen, stages);
+        };
+        installWhileChecking(QStringLiteral("panel-"), [this] { showPanel(); return item("aiDenoiseCard"); });
+
+        QObject* dialog = window_->property("aiModelDialog").value<QObject*>();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(visible("aiDialogRemoveButton"));
+        QVERIFY(QMetaObject::invokeMethod(item("aiDialogRemoveButton"), "clicked"));
+        QVERIFY(visible("aiRemoveConfirm"));
+        auto* dialogArea = dialog->property("contentItem").value<QQuickItem*>();
+        check(QStringLiteral("dialog-remove-confirm"), dialogArea);
+        QVERIFY(QMetaObject::invokeMethod(item("aiRemoveConfirmButton"), "clicked"));
+        QTRY_COMPARE(ai().phase(), Phase::NoModel);
+        installWhileChecking(QStringLiteral("dialog-"), [dialogArea] { return dialogArea; });
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
     }
 
@@ -125,7 +214,14 @@ private slots:
         QTRY_COMPARE(ai().phase(), Phase::Ready);
         QTRY_VERIFY(ai().canStart());
         checkPanel("ready");
-        checkDialog("ready");
+        checkDialog("ready", [this](QQuickItem*) {
+            const QList<QQuickItem*> rows = items("aiDeviceRow");
+            QCOMPARE(rows.size(), 2);
+            QVERIFY(rows[0]->property("selected").toBool());
+        });
+        ai().setQualityMode(true);
+        checkPanel("quality-mode");
+        ai().setQualityMode(false);
 
         HeldPrepare held;
         held.install(*core_);
@@ -134,6 +230,16 @@ private slots:
         QVERIFY(visible("aiCancelPrepareButton"));
         QVERIFY(!visible("aiCanvasStatus"));
         checkPanel("preparing");
+        // 处理期间不能换模式，但要看得清选中的是哪个。
+        for (const char* name : {"aiModeFastButton", "aiModeQualityButton"}) {
+            QVERIFY(!item(name)->isEnabled());
+            const qreal contrast = buttonTextContrast(item(name));
+            QVERIFY2(contrast >= 4.5, qPrintable(QStringLiteral("%1 %2").arg(QLatin1String(name)).arg(contrast)));
+        }
+        ai().cancelPrepare();
+        checkPanel("cancelled");
+        ai().retry();
+        QTRY_VERIFY(ai().progress() > 0.0);
 
         // 核心替身放行后，真实渲染会因为没有显卡而失败，所以“已应用”只存在一瞬间，在状态变化时直接检查。
         bool appliedChecked = false;
@@ -167,12 +273,93 @@ private slots:
         QTRY_VERIFY(exportDialog->property("opened").toBool());
         QVERIFY(visible("exportAiBlockedText"));
         QVERIFY(!item("exportConfirmButton")->isEnabled());
-        check("export-blocked", item("exportAiBlockedText"));
+        check("export-blocked", item("exportAiBlocked"));
+        // 对话框挡住了面板和画面上的按钮，所以要能在这里直接重试或关闭。
+        const size_t before = core_->requests().size();
+        QVERIFY(visible("exportAiRetryButton"));
+        QVERIFY(QMetaObject::invokeMethod(item("exportAiRetryButton"), "clicked"));
+        QTRY_COMPARE(core_->requests().size(), before + 1u);
+        QTRY_COMPARE(ai().phase(), Phase::Failed);
+        QVERIFY(QMetaObject::invokeMethod(item("exportAiTurnOffButton"), "clicked"));
+        QVERIFY(item("exportConfirmButton")->isEnabled());
+        QVERIFY(!visible("exportAiBlocked"));
         QVERIFY(QMetaObject::invokeMethod(exportDialog, "close"));
 
-        ai().setEnabled(false);
         QTRY_VERIFY(!visible("aiCanvasStatus"));
         QVERIFY(controller_->flushPendingSave());
+        QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
+    }
+
+    void savedPhotoStates_data() { locales(); }
+    void savedPhotoStates() {
+        loadWindow();
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(installPackage(package_, data_->filePath(QStringLiteral("AI/DualDn/")) + sha256(package_.member("manifest.json"))));
+        const QString photo = data_->filePath(QStringLiteral("photos/a.dng"));
+        const QString x3f = data_->filePath(QStringLiteral("photos/b.x3f"));
+        QVERIFY(QDir().mkpath(QFileInfo(photo).path()));
+        QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), photo));
+        QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), x3f));
+        saveEditWithAi(photo);
+        useServices(package_.descriptor());
+        HeldPrepare held;
+        held.install(*core_);
+        controller_->openFile(photo);
+        QTRY_VERIFY(ai().progress() > 0.0);
+        QVERIFY(visible("aiCanvasStatus"));
+        check("canvas-preparing", item("aiCanvasStatus"));
+
+        // AI 接管期间普通降噪不能改，但要看得清保留的是哪一档。
+        int choices = 0;
+        for (const QQuickItem* label : textsContaining(item("denoiseCard"), {})) {
+            const QQuickItem* button = label->parentItem();
+            if (!button->inherits("QQuickAbstractButton")) continue;
+            ++choices;
+            QVERIFY(!button->isEnabled());
+            const qreal contrast = buttonTextContrast(button);
+            QVERIFY2(contrast >= 3.0, qPrintable(QStringLiteral("%1 %2").arg(label->property("text").toString()).arg(contrast)));
+        }
+        QVERIFY(choices >= 3);
+
+        // 重置普通降噪也会关掉 AI，与 Mac 相同，提示里要写明。
+        QCOMPARE(item("resetDenoiseButton")->property("tooltipText").toString(),
+                 controller_->trKey(QStringLiteral("重置全部降噪设置，并关闭 AI 降噪")));
+        showPanel();
+        QTest::mouseMove(window_, item("resetDenoiseButton")->mapToScene(QPointF(11, 11)).toPoint());
+        QTest::qWait(shots_.isEmpty() ? 0 : 700);
+        save(QStringLiteral("denoise-reset-tooltip"));
+        QTest::mouseMove(window_, QPoint(2, 2));
+
+        ai().cancelPrepare();
+        QTRY_VERIFY(visible("aiCanvasRetryButton"));
+        check("canvas-cancelled", item("aiCanvasStatus"));
+        checkPanel("saved-cancelled");
+        showWholeWindow("window-min", QSize(1000, 680));
+
+        ai().selectDevice(QStringLiteral("gpu-0"));
+        ai().cancelPrepare();
+        core_->capability.inventory.devices[0].id = QStringLiteral("gpu-replaced");
+        QTRY_VERIFY(ai().canSelectDevice());
+        ai().refreshDevices();
+        QTRY_COMPARE(ai().phase(), Phase::Failed);
+        checkPanel("device-missing");
+        checkDialog("device-missing");
+        ai().selectDevice({});
+        ai().setEnabled(false);
+
+        controller_->openFile(x3f);
+        controller_->setX3fMode(static_cast<int>(SONY2FUJI_X3F_NORMAL));
+        QTRY_VERIFY(!ai().canStart());
+        checkPanel("x3f-unsupported");
+
+        auto* menuItem = item("aiModelMenuItem");
+        QVERIFY(menuItem);
+        QObject* menu = menuItem->property("menu").value<QObject*>();
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        check("menu", menuItem);
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
         QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
     }
 
@@ -183,16 +370,13 @@ private slots:
         const QString photo = data_->filePath(QStringLiteral("photos/a.dng"));
         QVERIFY(QDir().mkpath(QFileInfo(photo).path()));
         QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), photo));
-        rawlab::EditStoreBridge store;
-        store.setDataDir(data_->path());
-        rawlab::DarkroomState state;
-        state.params.aiDenoiseEnabled = true;
-        QVERIFY(store.savePhotoEdit(photo, state, false));
+        saveEditWithAi(photo);
         useServices(package_.descriptor());
         controller_->openDirectory(QFileInfo(photo).path());
         QTRY_COMPARE(ai().phase(), Phase::NoModel);
         QVERIFY(visible("aiCanvasStatus"));
         check("canvas-no-model", item("aiCanvasStatus"));
+        QCOMPARE(item("aiCanvasManageButton")->property("text").toString(), controller_->trKey(QStringLiteral("下载模型")));
 
         rawlab::WorkflowController& workflow = *controller_->workflow();
         workflow.selectAllVisible();
@@ -205,6 +389,15 @@ private slots:
         QCOMPARE(workflow.batchExportFailed(), 1);
         QTRY_VERIFY(visible("batchItemMessage"));
         check("batch-failed", item("batchItemMessage"));
+        // 下一步可以直接在这里打开模型管理，关掉后回到批量导出。
+        QVERIFY(visible("batchAiManageButton"));
+        QVERIFY(QMetaObject::invokeMethod(item("batchAiManageButton"), "clicked"));
+        QObject* models = window_->property("aiModelDialog").value<QObject*>();
+        QTRY_VERIFY(models->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(models, "close"));
+        QTRY_VERIFY(!models->property("visible").toBool());
+        QVERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(dialog->property("activeFocus").toBool());
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
     }
@@ -238,6 +431,14 @@ private:
         dock->setProperty("activeGroup", QStringLiteral("detail"));
     }
 
+    void saveEditWithAi(const QString& photo) {
+        rawlab::EditStoreBridge store;
+        store.setDataDir(data_->path());
+        rawlab::DarkroomState state;
+        state.params.aiDenoiseEnabled = true;
+        QVERIFY(store.savePhotoEdit(photo, state, false));
+    }
+
     void useServices(const rawlab::AiModelDescriptor& descriptor) {
         rawlab::AiDenoiseServices services;
         services.core = core_;
@@ -260,6 +461,23 @@ private:
         const QString key = QString::fromLatin1(name);
         auto* found = window_->findChild<QQuickItem*>(key);
         return found ? found : findVisual(window_->contentItem(), key);
+    }
+    static void collectNamed(QQuickItem* root, const QString& name, QList<QQuickItem*>& out) {
+        if (!root->isVisible()) return;
+        if (root->objectName() == name) out.append(root);
+        for (QQuickItem* child : root->childItems()) collectNamed(child, name, out);
+    }
+    QList<QQuickItem*> items(const char* name) {
+        QList<QQuickItem*> out;
+        collectNamed(window_->contentItem(), QString::fromLatin1(name), out);
+        return out;
+    }
+    static QList<QQuickItem*> textsContaining(QQuickItem* area, const QString& part) {
+        QList<QQuickItem*> all;
+        collectTextItems(area, all);
+        QList<QQuickItem*> out;
+        for (QQuickItem* i : all) if (i->property("text").toString().contains(part)) out.append(i);
+        return out;
     }
     bool visible(const char* name) {
         const QQuickItem* found = item(name);
@@ -287,20 +505,43 @@ private:
         check(QStringLiteral("panel-") + QString::fromLatin1(state), item("aiDenoiseCard"));
     }
 
-    void checkDialog(const char* state) {
+    // 最小窗口里 AI 卡片也要完整可用。
+    void showWholeWindow(const char* name, const QSize& size) {
+        const QSize previous = window_->size();
+        window_->resize(size);
+        QTRY_COMPARE(window_->size(), size);
+        QTest::qWait(100);
+        showPanel();
+        check(QString::fromLatin1(name), item("aiDenoiseCard"));
+        const QRectF card = item("aiDenoiseCard")->mapRectToScene(QRectF(QPointF(), item("aiDenoiseCard")->size()));
+        QVERIFY(card.left() >= 0.0 && card.right() <= size.width());
+        QVERIFY(card.top() >= 0.0 && card.top() < size.height());
+        window_->resize(previous);
+        QTRY_COMPARE(window_->size(), previous);
+    }
+
+    void checkDialog(const char* state, const std::function<void(QQuickItem*)>& extra = {}) {
         QObject* dialog = window_->property("aiModelDialog").value<QObject*>();
         QVERIFY(dialog);
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QTRY_VERIFY(dialog->property("opened").toBool());
-        check(QStringLiteral("dialog-") + QString::fromLatin1(state), dialog->property("contentItem").value<QQuickItem*>());
+        auto* area = dialog->property("contentItem").value<QQuickItem*>();
+        check(QStringLiteral("dialog-") + QString::fromLatin1(state), area);
+        if (extra) extra(area);
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
     // 区域里的文字都要翻译过、没有残留的占位符，并且不超出自己和所在区域的宽度。
     void check(const QString& name, QQuickItem* area) {
-        QVERIFY2(area, qPrintable(name));
         QTest::qWait(shots_.isEmpty() ? 60 : 300);
+        checkNow(name, area);
+    }
+
+    // 不处理事件，供一闪而过的状态使用；抓图会先完成布局。
+    void checkNow(const QString& name, QQuickItem* area) {
+        QVERIFY2(area, qPrintable(name));
+        (void)window_->grabWindow();
         save(name);
         QList<QQuickItem*> items;
         collectTextItems(area, items);
@@ -312,9 +553,8 @@ private:
             QVERIFY2(!text.contains(QStringLiteral("{0}")) && !text.contains(QStringLiteral("{1}")), where.constData());
             const QVariant contentWidth = textItem->property("contentWidth");
             if (contentWidth.isValid()) QVERIFY2(contentWidth.toReal() <= textItem->width() + 1.0, where.constData());
-            // 按钮上的字必须完整，否则分不清要点哪个。
-            const bool onButton = textItem->parentItem() && textItem->parentItem()->inherits("QQuickAbstractButton");
-            QVERIFY2(!onButton || !textItem->property("truncated").toBool(), where.constData());
+            // 网址只是可点的链接，可以省略；其他文字被截断就会看不懂。
+            QVERIFY2(!textItem->property("truncated").toBool() || text.startsWith(QStringLiteral("https://")), where.constData());
             const qreal left = textItem->mapToItem(area, QPointF(0, 0)).x();
             QVERIFY2(left >= -1.0 && left + textItem->width() <= area->width() + 1.0, where.constData());
         }

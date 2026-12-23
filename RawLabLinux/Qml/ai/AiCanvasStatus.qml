@@ -81,7 +81,7 @@ Rectangle {
                 objectName: "aiCanvasManageButton"
                 primary: true
                 visible: root.ai.canInstall
-                text: root.controller.trKey("AI 降噪模型管理")
+                text: root.controller.trKey("下载模型")
                 onClicked: root.manageModelRequested()
             }
             AiActionButton {

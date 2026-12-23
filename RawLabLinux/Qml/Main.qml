@@ -752,7 +752,7 @@ Window {
         id: aiModelDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
-        onClosed: keyScope.forceActiveFocus()
+        onClosed: if (!root.modalOpen) keyScope.forceActiveFocus()
     }
 
     ShortcutsDialog {
@@ -787,6 +787,7 @@ Window {
         id: batchExportDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
+        onManageAiModelRequested: aiModelDialog.open()
         onClosed: keyScope.forceActiveFocus()
     }
 

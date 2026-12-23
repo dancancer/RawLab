@@ -228,6 +228,7 @@ Rectangle {
 
     DarkMenu {
         id: viewMenu
+        width: 324  // 西班牙语的“AI 降噪模型管理”在默认宽度下放不下
         DarkMenuItem {
             text: root.controller.trKey("文件树")
             shortcutHint: "Ctrl+Alt+L"

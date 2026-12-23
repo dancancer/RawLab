@@ -24,6 +24,8 @@ Popup {
     property bool includeLocation: false
     property bool includeSerials: false
     readonly property int targetCount: root.wf ? root.wf.batchTargetCount : 0
+    readonly property bool hasAiFailure: root.wf ? root.wf.batchExportItems.some(item => item.aiFailed === true) : false
+    signal manageAiModelRequested()
 
     width: 540
     modal: true
@@ -467,6 +469,14 @@ Popup {
                     }
                 }
             }
+        }
+
+        AiActionButton {
+            objectName: "batchAiManageButton"
+            visible: root.hasAiFailure && root.controller.ai.phase !== AiDenoiseController.UnavailableBuild
+            enabled: !root.wf.batchExportRunning
+            text: root.controller.trKey("AI 降噪模型管理")
+            onClicked: root.manageAiModelRequested()
         }
 
         // Footer actions

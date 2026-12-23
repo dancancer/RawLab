@@ -199,6 +199,7 @@ void AiDenoiseController::importModel(const QUrl& archive) {
 
 void AiDenoiseController::startInstall(const QString& archivePath) {
     const bool imported = !archivePath.isEmpty();
+    lastInstallImported_ = imported;
     const auto cancel = std::make_shared<std::atomic<bool>>(false);
     modelCancel_ = cancel;
     dispatch(ai_event::InstallStarted{!imported, services_.descriptor->archiveBytes});
@@ -284,6 +285,11 @@ bool AiDenoiseController::canInstall() const noexcept {
            (std::holds_alternative<AiNoModel>(state_) || (failure && failure->stage == AiFailed::Stage::Install));
 }
 
+QString AiDenoiseController::installActionText() const {
+    // 选错导入文件后，这个按钮会改为联网下载，写成“重试”会让人以为是重新导入。
+    return text(failed() && !lastInstallImported_ ? "重试" : "下载模型");
+}
+
 bool AiDenoiseController::canRemove() const {
     return !modelCancel_ && !working() && model_.location &&
            model_.location->source == AiModelLocation::Source::Downloaded &&
@@ -329,9 +335,11 @@ QVariantList AiDenoiseController::devices() const {
         });
     };
     if (capability_.inventory.devices.empty()) return out;
-    append({}, text("自动选择显卡"), {}, true);
+    const auto& found = capability_.inventory.devices;
+    append({}, text("自动选择显卡"), {},
+           std::any_of(found.begin(), found.end(), [](const AiDevice& device) { return device.available; }));
     bool selectedListed = deviceId_.isEmpty();
-    for (const AiDevice& device : capability_.inventory.devices) {
+    for (const AiDevice& device : found) {
         append(device.id, device.name, device.error, device.available);
         selectedListed = selectedListed || device.id == deviceId_;
     }
@@ -430,8 +438,9 @@ std::shared_ptr<AiExportPreparer> AiDenoiseController::makeExportPreparer() cons
 
 QString AiDenoiseController::exportItemText(const AiDenoiseState& state) const {
     if (const auto* preparing = std::get_if<AiPreparing>(&state)) return phaseText(preparing->phase);
-    if (const auto* failure = std::get_if<AiFailed>(&state)) return text("AI 降噪失败：{0}", {failure->message});
-    return availabilityText(state);
+    const auto* failure = std::get_if<AiFailed>(&state);
+    const QString reason = failure ? text("AI 降噪失败：{0}", {failure->message}) : availabilityText(state);
+    return reason.isEmpty() ? reason : reason + QLatin1Char('\n') + text("可以打开这张照片，关闭 AI 降噪后再导出。");
 }
 
 }  // namespace rawlab

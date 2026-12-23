@@ -212,7 +212,10 @@ ColumnLayout {
                     iconKind: "Reset"
                     iconSize: 13
                     enabled: root.controller.hasPhoto && root.controller.denoiseModified
-                    tooltipText: root.controller.trKey("重置降噪")
+                    // 与 Mac 相同，这里也会重置 AI 降噪，所以要写明。
+                    readonly property bool includesAi: root.controller.ai.requested || root.controller.ai.qualityMode ||
+                                                       root.controller.ai.strength !== 100
+                    tooltipText: root.controller.trKey(includesAi ? "重置全部降噪设置，并关闭 AI 降噪" : "重置降噪")
                     onClicked: root.controller.resetDenoise()
                 }
                 DarkSwitch {
@@ -227,7 +230,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.controller.waveletEnabled
                 enabled: !root.controller.ai.active
-                opacity: enabled ? 1.0 : 0.4
+                opacity: enabled ? 1.0 : 0.6
                 spacing: 4
 
                 Repeater {
@@ -319,7 +322,7 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 enabled: !root.controller.ai.active
-                opacity: enabled ? 1.0 : 0.4
+                opacity: enabled ? 1.0 : 0.6
                 spacing: 4
                 Text {
                     text: root.controller.trKey("色度降噪")
@@ -365,7 +368,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.controller.supportsRawNoiseReduction
                 enabled: !root.controller.ai.active
-                opacity: enabled ? 1.0 : 0.4
+                opacity: enabled ? 1.0 : 0.6
                 spacing: 4
                 Text {
                     text: root.controller.trKey("RAW 降噪")

@@ -15,6 +15,7 @@ Item {
     property int decimals: 1
     property string unit: ""
     property bool interactiveEnabled: true
+    property bool wrapLabel: false
 
     signal valueEdited(real newValue, bool interactive)
 
@@ -67,7 +68,8 @@ Item {
                     Text {
                         text: root.label
                         width: Math.min(implicitWidth, labelRow.parent.width - x - (root.modified ? 9 : 0))
-                        elide: Text.ElideRight
+                        elide: root.wrapLabel ? Text.ElideNone : Text.ElideRight
+                        wrapMode: root.wrapLabel ? Text.Wrap : Text.NoWrap
                         anchors.verticalCenter: parent.verticalCenter
                         font.pixelSize: 12
                         color: root.modified ? "#f2ce48" : "#eeeef2"

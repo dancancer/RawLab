@@ -214,6 +214,7 @@ class FakeAiCore final : public rawlab::AiDenoiseCore {
 public:
     rawlab::AiCapability capability;
     std::function<rawlab::AiPrepareResult(const rawlab::AiPrepareRequest&, const rawlab::AiPrepareProgress&)> onPrepare;
+    std::function<void()> onProbe;
 
     FakeAiCore() {
         capability.built = true;
@@ -228,6 +229,7 @@ public:
 
     rawlab::AiCapability probe() override {
         ++probes;
+        if (onProbe) onProbe();
         return capability;
     }
 

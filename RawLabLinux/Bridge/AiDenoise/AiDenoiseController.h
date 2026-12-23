@@ -40,6 +40,7 @@ class AiDenoiseController : public QObject {
     Q_PROPERTY(QString detailText READ detailText NOTIFY changed)
     Q_PROPERTY(bool failed READ failed NOTIFY changed)
     Q_PROPERTY(bool canInstall READ canInstall NOTIFY changed)
+    Q_PROPERTY(QString installActionText READ installActionText NOTIFY changed)
     Q_PROPERTY(bool canRemove READ canRemove NOTIFY changed)
     Q_PROPERTY(QString removeConfirmText READ removeConfirmText NOTIFY changed)
     Q_PROPERTY(QString modelArchiveName READ modelArchiveName NOTIFY changed)
@@ -79,6 +80,7 @@ public:
     QString detailText() const;
     bool failed() const noexcept { return std::holds_alternative<AiFailed>(state_); }
     bool canInstall() const noexcept;
+    QString installActionText() const;
     bool canRemove() const;
     QString removeConfirmText() const;
     QString modelArchiveName() const;
@@ -191,6 +193,7 @@ private:
     bool probeRequested_ = false;
     uint64_t probeId_ = 0u;
     CancelFlag modelCancel_;
+    bool lastInstallImported_ = false;
 
     QTimer debounce_;
     std::optional<PhotoIdentity> requestedIdentity_;

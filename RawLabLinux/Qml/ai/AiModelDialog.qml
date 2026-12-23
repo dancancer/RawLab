@@ -117,7 +117,9 @@ Popup {
                         }
                         Note {
                             objectName: "aiDialogDetailText"
-                            visible: text.length > 0
+                            // 没有可用显卡时，下面的显卡列表已经写了原因。
+                            visible: text.length > 0 &&
+                                     !(root.ai.phase === AiDenoiseController.NoHardware && root.ai.devices.length > 0)
                             text: root.ai.detailText
                         }
                         AiProgressBar {
@@ -134,7 +136,7 @@ Popup {
                                 primary: true
                                 visible: root.ai.canInstall
                                 enabled: !root.controller.exporting
-                                text: root.controller.trKey(root.ai.failed ? "重试" : "下载模型")
+                                text: root.ai.installActionText
                                 onClicked: root.ai.downloadModel()
                             }
                             AiActionButton {
@@ -161,7 +163,7 @@ Popup {
                         Note {
                             objectName: "aiDialogImportHint"
                             visible: root.ai.canInstall
-                            text: root.controller.trKey("不能联网时，可在其他电脑下载 {0}，再到这里导入。").replace("{0}", root.ai.modelArchiveName)
+                            text: root.controller.trKey("不能联网时，可在其他电脑下载 {0}，再到这里导入。Windows 和 Linux 使用同一个模型包。").replace("{0}", root.ai.modelArchiveName)
                         }
                         TextEdit {
                             objectName: "aiDialogModelUrl"
@@ -242,14 +244,17 @@ Popup {
                             delegate: Rectangle {
                                 id: deviceRow
                                 required property var modelData
-                                readonly property bool selected: root.ai.selectedDevice === modelData.id
+                                // 没有可用显卡时，“自动选择”选不出任何显卡，不能显示成已选中。
+                                readonly property bool selected: root.ai.selectedDevice === modelData.id &&
+                                                                 (modelData.available || modelData.id.length > 0)
+                                readonly property bool selectable: root.ai.canSelectDevice && modelData.available
                                 objectName: "aiDeviceRow"
                                 Layout.fillWidth: true
                                 implicitHeight: deviceColumn.implicitHeight + 14
                                 radius: 4
                                 color: selected ? "#302d22" : (deviceMouse.containsMouse ? "#33363e" : "#212124")
                                 border.width: 1
-                                border.color: selected ? "#f2ce48" : "#3b3e47"
+                                border.color: selected ? (root.ai.canSelectDevice ? "#f2ce48" : "#6b6136") : "#3b3e47"
                                 ColumnLayout {
                                     id: deviceColumn
                                     anchors.left: parent.left
@@ -261,7 +266,7 @@ Popup {
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 0
                                         text: deviceRow.modelData.name
-                                        color: deviceRow.modelData.available ? "#eeeef2" : "#8e919e"
+                                        color: deviceRow.selectable ? "#eeeef2" : "#8e919e"
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
                                     }
@@ -275,7 +280,7 @@ Popup {
                                     id: deviceMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    enabled: root.ai.canSelectDevice && deviceRow.modelData.available
+                                    enabled: deviceRow.selectable
                                     onClicked: root.ai.selectDevice(deviceRow.modelData.id)
                                 }
                             }

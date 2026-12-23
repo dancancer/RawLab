@@ -114,7 +114,7 @@ Rectangle {
                 primary: true
                 visible: root.ai.canInstall
                 enabled: !root.controller.exporting
-                text: root.controller.trKey(root.ai.failed ? "重试" : "下载模型")
+                text: root.ai.installActionText
                 onClicked: root.ai.downloadModel()
             }
             AiActionButton {
@@ -157,7 +157,6 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 4
                 enabled: root.ai.phase !== AiDenoiseController.Preparing && !root.controller.exporting
-                opacity: enabled ? 1.0 : 0.45
                 Repeater {
                     model: [
                         { quality: false, label: "标准（极速）" },
@@ -169,7 +168,6 @@ Rectangle {
                         Layout.fillWidth: true
                         leftPadding: 4
                         rightPadding: 4
-                        opacity: 1.0
                         primary: root.ai.qualityMode === modelData.quality
                         text: root.controller.trKey(modelData.label)
                         onClicked: root.ai.setQualityMode(modelData.quality)
@@ -188,6 +186,7 @@ Rectangle {
             visible: root.ai.active
             enabled: root.ai.applied
             label: root.controller.trKey("AI 降噪强度")
+            wrapLabel: true
             value: root.ai.strength
             from: 0.0
             to: 100.0

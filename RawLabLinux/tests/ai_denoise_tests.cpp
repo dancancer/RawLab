@@ -241,6 +241,7 @@ private slots:
         QCOMPARE(editor.ai().modelStatusText(), QStringLiteral("AI 降噪需要支持 Vulkan 的硬件显卡。"));
         QVERIFY(editor.ai().detailText().contains(QStringLiteral("hide lavapipe and try again")));
         QVERIFY(!editor.ai().canInstall());
+        QCOMPARE(editor.ai().devices().at(0).toMap().value(QStringLiteral("available")).toBool(), false);
         const QVariantMap device = editor.ai().devices().at(1).toMap();
         QCOMPARE(device.value(QStringLiteral("available")).toBool(), false);
         QCOMPARE(device.value(QStringLiteral("error")).toString(), QStringLiteral("hide lavapipe and try again"));
@@ -747,7 +748,7 @@ private slots:
         };
         run(editor.data.filePath(QStringLiteral("out1")));
         QVERIFY(messages.contains(QStringLiteral("正在处理 RAW 噪声")));
-        QVERIFY(messages.contains(QStringLiteral("AI 降噪失败：device lost")));
+        QVERIFY(messages.contains(QStringLiteral("AI 降噪失败：device lost\n可以打开这张照片，关闭 AI 降噪后再导出。")));
 
         // 没有模型时同样让该照片失败，并说明缺什么。
         QVERIFY(QDir(editor.modelDirectory()).removeRecursively());
