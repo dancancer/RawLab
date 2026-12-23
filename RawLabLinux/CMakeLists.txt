@@ -390,7 +390,7 @@ if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
     add_test(NAME gphoto_transport_tests COMMAND gphoto_transport_tests)
 endif()
 
-set(RAWLAB_VIRTUAL_CAMERA_PREFIX "" CACHE PATH "libgphoto2 built by scripts/build-virtual-camera.sh; enables virtual_camera_tests")
+set(RAWLAB_VIRTUAL_CAMERA_PREFIX "" CACHE PATH "libgphoto2 built by scripts/build-virtual-camera.sh; enables virtual_camera_tests and one case in camera_ui_tests")
 if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
     qt_add_executable(virtual_camera_tests tests/virtual_camera_tests.cpp)
     target_compile_options(virtual_camera_tests PRIVATE -Wall -Wextra)
@@ -428,6 +428,10 @@ target_compile_definitions(camera_ui_tests PRIVATE
 )
 target_link_libraries(camera_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_dependencies(camera_ui_tests fake_ssh)
+if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
+    target_compile_definitions(camera_ui_tests PRIVATE
+        RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
+endif()
 add_test(NAME camera_ui_tests COMMAND camera_ui_tests)
 
 # 另有一组用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。

@@ -42,6 +42,7 @@ Rectangle {
                 objectName: "cameraNoticeTitle"
                 Layout.fillWidth: true
                 text: root.link ? (root.isProblem ? root.link.problem : root.link.notice) : ""
+                textFormat: Text.PlainText
                 color: root.isProblem ? "#ffb09b" : "#c9efd0"
                 font.pixelSize: 13
                 font.weight: Font.Medium
@@ -56,10 +57,11 @@ Rectangle {
                     required property string modelData
                     Layout.fillWidth: true
                     spacing: 7
-                    Text { Layout.alignment: Qt.AlignTop; text: "•"; color: "#b1b1bc"; font.pixelSize: 12 }
+                    Text { Layout.alignment: Qt.AlignBaseline; text: "•"; color: "#b1b1bc"; font.pixelSize: 12 }
                     // 步骤里有命令，要能选中复制。
                     TextEdit {
                         Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignBaseline
                         text: modelData
                         color: "#d8d8e0"
                         font.pixelSize: 12

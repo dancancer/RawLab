@@ -77,6 +77,7 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: root.link ? root.link.importName : ""
+                    textFormat: Text.PlainText
                     color: "#9a9ca8"
                     font.pixelSize: 11
                     font.family: "monospace"

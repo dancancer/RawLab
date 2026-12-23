@@ -45,6 +45,7 @@ Popup {
             objectName: "cameraHeldPhotoName"
             Layout.fillWidth: true
             text: root.link ? root.link.heldPhoto : ""
+            textFormat: Text.PlainText
             color: "#f2ce48"
             font.family: "monospace"
             font.pixelSize: 13
@@ -63,6 +64,7 @@ Popup {
             visible: !root.confirmingDiscard && text.length > 0
             Layout.fillWidth: true
             text: root.link ? root.link.problem : ""
+            textFormat: Text.PlainText
             color: "#ffb09b"
             font.pixelSize: 12
             wrapMode: Text.WordWrap
@@ -72,7 +74,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Text { text: root.strings.trKey("保存到"); color: "#b1b1bc"; font.pixelSize: 12 }
-            Text { Layout.fillWidth: true; text: root.folderText; color: "#eeeef2"; font.pixelSize: 12; font.family: "monospace"; elide: Text.ElideMiddle }
+            Text { Layout.fillWidth: true; text: root.folderText; textFormat: Text.PlainText; color: "#eeeef2"; font.pixelSize: 12; font.family: "monospace"; elide: Text.ElideMiddle }
         }
 
         Flow {

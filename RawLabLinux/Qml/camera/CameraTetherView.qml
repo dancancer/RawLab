@@ -15,7 +15,7 @@ Item {
     property bool canOpenPhotos: true
     signal openPhotoRequested(string path)
 
-    readonly property bool capturing: link && link.phase === "capturing"
+    readonly property bool capturing: link && (link.phase === "capturing" || link.phase === "leaving")
     readonly property bool idle: link && link.phase === "ready"
 
     function takeFocus() { shutter.forceActiveFocus() }
@@ -133,6 +133,7 @@ Item {
                     Layout.fillWidth: true
                     visible: latest.visible
                     text: root.link ? root.link.latestShot.replace(/^.*\//, "") : ""
+                    textFormat: Text.PlainText
                     color: "#eeeef2"
                     font.pixelSize: 11
                     font.family: "monospace"
@@ -150,15 +151,6 @@ Item {
 
                 Item { Layout.fillHeight: true }
 
-                Text {
-                    objectName: "cameraShutterStatus"
-                    Layout.fillWidth: true
-                    text: root.capturing ? root.strings.trKey("等待相机保存") : root.strings.trKey("也可以按机身快门，照片会自动保存到这里。")
-                    color: root.capturing ? "#f2ce48" : "#9a9ca8"
-                    font.pixelSize: 12
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                }
                 Button {
                     id: shutter
                     objectName: "cameraShutterButton"
@@ -189,6 +181,15 @@ Item {
                             color: !shutter.enabled ? "#8a7d3e" : (shutter.down ? "#d9b73c" : (shutter.hovered ? "#f7da6b" : "#f2ce48"))
                         }
                     }
+                }
+                Text {
+                    objectName: "cameraShutterStatus"
+                    Layout.fillWidth: true
+                    text: root.capturing ? root.strings.trKey("等待相机保存") : root.strings.trKey("也可以按机身快门，照片会自动保存到这里。")
+                    color: root.capturing ? "#f2ce48" : "#9a9ca8"
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                 }
             }
         }

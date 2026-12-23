@@ -98,6 +98,7 @@ Popup {
                         objectName: "cameraImportFolderText"
                         Layout.maximumWidth: 340
                         text: root.controller ? root.controller.importFolderText : ""
+                        textFormat: Text.PlainText
                         color: "#eeeef2"
                         font.pixelSize: 12
                         font.family: "monospace"
@@ -142,6 +143,7 @@ Popup {
                         objectName: "cameraNameText"
                         Layout.maximumWidth: 360
                         text: root.link ? root.link.cameraName : ""
+                        textFormat: Text.PlainText
                         color: "#eeeef2"
                         font.pixelSize: 13
                         font.weight: Font.Medium

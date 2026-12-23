@@ -64,7 +64,7 @@ SonyWifiImportTransport::~SonyWifiImportTransport() { close(); }
 
 CameraError SonyWifiImportTransport::enumerate(std::vector<CameraPort>* ports) {
     ports->clear();
-    QFile routes(QStringLiteral("/proc/net/route"));
+    QFile routes(options_.routeTable);
     if (!routes.open(QIODevice::ReadOnly)) return {};
     const auto isWireless = [](const QString& interface) {
         return QFileInfo::exists(QStringLiteral("/sys/class/net/%1/wireless").arg(interface));

@@ -1,5 +1,6 @@
 #include "Bridge/Camera/CameraWorkspaceController.h"
 #include "Bridge/DevelopController.h"
+#include "Tether/GphotoUsbTransport.h"
 #include "Tether/Sony/SonyAccessStore.h"
 #include "Tether/Sony/SonyWifiImportTransport.h"
 #include "fake_camera_transport.h"
@@ -90,13 +91,21 @@ private slots:
     void initTestCase() {
         QQuickStyle::setStyle(QStringLiteral("Basic"));
         shots_ = qEnvironmentVariable("RAWLAB_CAMERA_SCREENSHOT_DIR");
+        // 每个用例都换主目录，用户装的中文字体要另外指过去，否则量到的是缺字方块的宽度。
+        const QString fonts = qEnvironmentVariable("XDG_DATA_HOME", QDir::home().filePath(QStringLiteral(".local/share"))) + QStringLiteral("/fonts");
+        qputenv("XDG_CACHE_HOME", cache_.filePath(QStringLiteral("cache")).toUtf8());
+        qputenv("XDG_DATA_HOME", cache_.path().toUtf8());
+        if (QFile::exists(fonts)) QVERIFY(QFile::link(fonts, cache_.filePath(QStringLiteral("fonts"))));
     }
 
     void init() {
+        QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+        locale_ = QStringLiteral("zh");
         data_.emplace();
         qputenv("RAWLAB_DATA_DIR", data_->filePath(QStringLiteral("rawlab")).toUtf8());
         qputenv("HOME", data_->path().toUtf8());
         usb_ = std::make_shared<FakeCamera>();
+        usbTransport_ = [this] { return std::make_unique<FakeCameraTransport>(usb_); };
         sony_ = std::make_unique<LoopbackSonyCamera>();
         warnings_.clear();
     }
@@ -106,7 +115,6 @@ private slots:
         cameras_.reset();
         sony_.reset();
         data_.reset();
-        QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     }
 
     void usbStates_data() { locales(); }
@@ -114,7 +122,9 @@ private slots:
         load();
         if (QTest::currentTestFailed()) return;
         usb_->set([](FakeCamera& c) { c.plugged = false; });
-        openWorkspace();
+        check("welcome", "");
+        click("welcomeCameraButton");
+        QTRY_VERIFY(popupOpen("cameraWorkspace"));
         QTRY_VERIFY(!cameras_->usb()->problem().isEmpty());
         check("usb-no-camera");
 
@@ -242,6 +252,7 @@ private slots:
         click("cameraSourceWifi");
         QTRY_VERIFY(visible("cameraAddressField"));
         item("cameraAddressField")->setProperty("text", QStringLiteral("127.0.0.1"));
+        QTRY_COMPARE(cameras_->wifi()->cameras().size(), 1);
         check("wifi-connect");
 
         click("cameraConnectAddressButton");
@@ -337,15 +348,41 @@ private slots:
         verifyNoWarnings();
     }
 
+    // 相机给的文字不可信，里面的标签不能被当成富文本去加载图片。
+    void namesFromTheCameraAreShownAsPlainText() {
+        const QString name = QStringLiteral("<img src='file:///x.png'>.ARW");
+        usb_->putOnCard(name, raw('a', 5000));
+        load();
+        if (QTest::currentTestFailed()) return;
+        openWorkspace();
+        click("cameraConnectButton");
+        QTRY_VERIFY(cameras_->usb()->listed());
+        clickRow(0);
+        QTest::keyClick(window_, Qt::Key_Return);
+        QTRY_VERIFY(visible("cameraPreviewOverlay"));
+        QList<QQuickItem*> texts;
+        collectTexts(popup("cameraWorkspace")->property("contentItem").value<QQuickItem*>(), texts);
+        int shown = 0;
+        for (const QQuickItem* textItem : texts) {
+            if (textItem->property("text").toString() != name) continue;
+            ++shown;
+            QCOMPARE(textItem->property("textFormat").toInt(), int(Qt::PlainText));
+        }
+        QCOMPARE(shown, 2);
+        verifyNoWarnings();
+    }
+
     void aShotOpensInTheEditor() {
-        locale_ = QStringLiteral("zh");
         load();
         if (QTest::currentTestFailed()) return;
         usb_->set([](FakeCamera& c) {
             c.previewJpeg = scenery(3, {640, 424});
             c.onShutter = [bytes = fixture()](FakeCamera& f) { f.addMemoryShot(QStringLiteral("capt0000.dng"), bytes); };
         });
-        openWorkspace();
+        auto* menuItem = window_->findChild<QObject*>(QStringLiteral("importFromCameraMenuItem"));
+        QVERIFY(menuItem);
+        QVERIFY(QMetaObject::invokeMethod(menuItem, "triggered"));
+        QTRY_VERIFY(popupOpen("cameraWorkspace"));
         click("cameraConnectButton");
         QTRY_VERIFY(cameras_->usb()->listed());
         QVERIFY(!cameras_->usb()->liveView());
@@ -356,6 +393,8 @@ private slots:
         QTRY_VERIFY(visible("cameraOpenLatestButton"));
         const QString first = cameras_->usb()->latestShot();
         QVERIFY(controller_->currentPath() != first);
+        // 拍完一张键盘焦点还在快门上，可以接着按空格。
+        QTRY_VERIFY(item("cameraShutterButton")->isEnabled() && item("cameraShutterButton")->hasActiveFocus());
         click("cameraOpenLatestButton");
         QTRY_VERIFY(!popupOpen("cameraWorkspace"));
         QCOMPARE(controller_->currentPath(), first);
@@ -372,7 +411,6 @@ private slots:
     }
 
     void closingTheWindowWaitsForTheLastPhoto() {
-        locale_ = QStringLiteral("zh");
         load();
         if (QTest::currentTestFailed()) return;
         cameras_->usb()->findCameras();
@@ -394,6 +432,46 @@ private slots:
         QVERIFY(window_->close());
         verifyNoWarnings();
     }
+
+#ifdef RAWLAB_VIRTUAL_GPHOTO2
+    // 真实的 libgphoto2 和 ptp2 驱动，另一端是 vusb 模拟的 Nikon D750。
+    void theRealDriverWorksFromTheScreen() {
+        const QDir card(data_->filePath(QStringLiteral("card/DCIM/100NIKON")));
+        QVERIFY(card.mkpath(QStringLiteral(".")));
+        const QByteArray raw = fixture(), jpeg = scenery(5, {640, 424});
+        for (const auto& [name, bytes] : {std::pair{"DSC_0001.DNG", raw}, {"DSC_0002.JPG", jpeg}}) {
+            QFile file(card.filePath(QString::fromLatin1(name)));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+        }
+        qputenv("VCAMERADIR", data_->filePath(QStringLiteral("card")).toUtf8());
+        usbTransport_ = [] { return std::make_unique<GphotoUsbTransport>(QByteArrayLiteral(RAWLAB_VIRTUAL_GPHOTO2)); };
+        load();
+        if (QTest::currentTestFailed()) return;
+        openWorkspace();
+        click("cameraConnectButton");
+        QTRY_VERIFY(cameras_->usb()->listed());
+        QVERIFY(cameras_->usb()->cameras().first().toMap().value(QStringLiteral("name")).toString().contains(QStringLiteral("D750")));
+        CameraPhotoModel* photos = cameras_->usb()->photos();
+        QCOMPARE(photos->count(), 2);
+        clickRow(0);
+        clickRow(1, Qt::ShiftModifier);
+        click("cameraImportButton");
+        QTRY_COMPARE(cameras_->usb()->notice(), QStringLiteral("已保存 2 张"));
+        QCOMPARE(photos->newCount(), 0);
+        check("virtual-camera-card");
+
+        click("cameraTetherTab");
+        click("cameraShutterButton");
+        QTRY_VERIFY(!cameras_->usb()->latestShot().isEmpty());
+        QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("ready"));
+        check("virtual-camera-tether");
+        QFile saved(cameras_->usb()->latestShot());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), jpeg);
+        verifyNoWarnings();
+    }
+#endif
 
 private:
     static void locales() {
@@ -430,6 +508,11 @@ private:
         }
         QVERIFY(QFile::link(QStringLiteral(RAWLAB_FAKE_SSH), data_->filePath(QStringLiteral("ssh"))));
         configureSsh(kHostKey);
+        QFile routes(data_->filePath(QStringLiteral("route")));
+        QVERIFY(routes.open(QIODevice::WriteOnly));
+        routes.write("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+                     "wlan0\t00000000\t017AA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n");
+        routes.close();
         const CameraImportStore::Locations locations{data_->filePath(QStringLiteral("Pictures/RawLab Imports")), data_->filePath(QStringLiteral("cameras"))};
         cameras_ = std::make_unique<CameraWorkspaceController>(locations, [this, sonyNeedsLogin](const CameraImportStore::Locations& active) {
             CameraTetherSession::Timing timing;
@@ -441,9 +524,10 @@ private:
             wifi.clientIdFile = data_->filePath(QStringLiteral("client-id"));
             wifi.port = sonyNeedsLogin ? 1 : sony_->port();
             wifi.allowLoopback = true;
+            wifi.routeTable = data_->filePath(QStringLiteral("route"));
             wifi.ssh.program = data_->filePath(QStringLiteral("ssh"));
             return CameraWorkspaceController::Sessions{
-                std::make_unique<CameraTetherSession>(std::make_unique<FakeCameraTransport>(usb_), active, timing),
+                std::make_unique<CameraTetherSession>(usbTransport_(), active, timing),
                 std::make_unique<CameraTetherSession>(std::make_unique<SonyWifiImportTransport>(wifi, access), active, timing), access};
         });
         engine_.emplace();
@@ -511,14 +595,17 @@ private:
         QCOMPARE(item(name)->property("text").toString(), QString::fromLatin1(text));
     }
 
-    // 画面上的文字都要翻译过、没有残留的占位符，不超出自己和所在区域的宽度；按钮上的字必须完整。
+    // popupName 为空时检查主窗口。画面上的文字都要翻译过、没有残留的占位符，不超出自己和所在区域的宽度；按钮上的字必须完整。
     void check(const char* state, const char* popupName = "cameraWorkspace") {
         QTest::qWait(shots_.isEmpty() ? 40 : 350);
         const QString name = QString::fromLatin1(state);
         if (!shots_.isEmpty()) QVERIFY(window_->grabWindow().save(QStringLiteral("%1/%2-%3.png").arg(shots_, name, locale_)));
-        QObject* owner = popup(popupName);
-        QVERIFY2(owner, state);
-        auto* area = owner->property("contentItem").value<QQuickItem*>();
+        QQuickItem* area = window_->contentItem();
+        if (*popupName != '\0') {
+            QObject* owner = popup(popupName);
+            QVERIFY2(owner, state);
+            area = owner->property("contentItem").value<QQuickItem*>();
+        }
         QVERIFY2(area, state);
         QList<QQuickItem*> texts;
         collectTexts(area, texts);
@@ -542,8 +629,10 @@ private:
 
     QString shots_;
     QString locale_;
+    QTemporaryDir cache_;
     std::optional<QTemporaryDir> data_;
     std::shared_ptr<FakeCamera> usb_;
+    std::function<std::unique_ptr<CameraTransport>()> usbTransport_;
     std::unique_ptr<LoopbackSonyCamera> sony_;
     std::unique_ptr<CameraWorkspaceController> cameras_;
     std::optional<QQmlApplicationEngine> engine_;

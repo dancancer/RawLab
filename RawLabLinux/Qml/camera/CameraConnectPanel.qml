@@ -198,6 +198,7 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             text: modelData.name
+                            textFormat: Text.PlainText
                             color: "#eeeef2"
                             font.pixelSize: 13
                             font.weight: Font.Medium

@@ -38,6 +38,7 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottomMargin: 20
         text: root.link ? root.link.previewName : ""
+        textFormat: Text.PlainText
         color: "#eeeef2"
         font.pixelSize: 13
         font.family: "monospace"

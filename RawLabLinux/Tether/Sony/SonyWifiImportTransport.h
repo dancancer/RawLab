@@ -19,6 +19,7 @@ public:
         QString clientIdFile;  // 相机靠它认出配对过的 RawLab，必须长期不变
         quint16 port = 15740;
         bool allowLoopback = false;  // 只给测试用
+        QString routeTable = QStringLiteral("/proc/net/route");
         SonyPtpipConnection::Timing timing;
         SonySshTunnel::Options ssh;
     };

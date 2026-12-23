@@ -5,6 +5,7 @@ import RawLabLinux
 
 // 存储卡上的照片。单击只选一张，Ctrl 逐张加减，Shift 选一段，双击看大图；
 // 键盘用方向键移动、空格选择、回车看大图、Ctrl+A 选中全部未导入的。
+// 文件名和机型来自相机，不可信，这里和其他相机页面都按纯文本显示，不解析标签。
 Item {
     id: root
     objectName: "cameraPhotoGrid"
@@ -156,6 +157,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: cell.name
+                        textFormat: Text.PlainText
                         color: cell.selected ? "#f2ce48" : "#eeeef2"
                         font.pixelSize: 11
                         font.family: "monospace"
