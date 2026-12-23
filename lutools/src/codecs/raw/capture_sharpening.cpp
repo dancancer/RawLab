@@ -613,7 +613,7 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
             }
             return ErrorCode::Success;
         }
-        if (forceGpu) {
+        if (forceGpu || gpuRes.partialMutation) {
             return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
         }
     }

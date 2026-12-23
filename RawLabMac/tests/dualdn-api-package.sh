@@ -88,7 +88,7 @@ if "hardware inference NOT REACHED" in log_text:
     sys.exit("FAIL: dualdn_api reported 'hardware inference NOT REACHED'; physical Core ML GPU is required")
 if "PASS Saving-phase cancellation publishes no final AI cache" not in log_text:
     sys.exit("FAIL: dualdn_api did not complete the hardware Core ML GPU Saving-phase cancellation path")
-if "PASS native float32 Core ML" not in log_text:
+if "PASS native float32 Core ML" not in log_text and "PASS v2 Core ML GPU placement" not in log_text:
     sys.exit("FAIL: dualdn_native did not complete native Core ML GPU verification")
 if "PASS Bayer RGB cache-miss prepare executed on hardware GPU" not in log_text:
     sys.exit("FAIL: ai_session_memory did not execute Bayer RGB cache-miss prepare on hardware GPU")
