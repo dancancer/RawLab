@@ -188,7 +188,7 @@
 | Android | Android 8.0+，ARM64 或 x86_64 | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（APK） |
 | iPhone / iPad | iOS 18+ | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（未签名 IPA，[自签名指南](guides/ios-installation.zh-CN.md)） |
 
-Mac 包采用自签名证书且未公证，首次打开可能需在 **系统设置 → 隐私与安全性** 放行；详情见[安装说明](guides/installation.md)。
+Mac 包采用自签名证书且未公证，首次打开可能需在 **系统设置 → 隐私与安全性** 放行；详情见[安装说明](guides/installation.md)与[AI 降噪模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)。
 
 ## 从源码构建
 
