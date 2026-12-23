@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -180,6 +182,50 @@ void testCancellationAndExceptions() {
     checkPass(caughtError, "parallelRowRanges propagates worker exceptions");
 }
 
+// Callers that use CpuExecutor directly rely on it to stop every worker before an exception reaches them:
+// the workers still write into the caller's stack.
+void testDirectExceptionsWaitForWorkers() {
+    CpuExecutor::ScopedMaxThreads cap(4);
+    const auto caller = std::this_thread::get_id();
+    for (const bool throwOnCaller : {true, false}) {
+        std::atomic<int> running{0};
+        std::atomic<bool> bothRunning{false};
+        std::atomic<int> started{0};
+        bool caught = false;
+        int runningAtCatch = -1;
+        try {
+            CpuExecutor::parallelForRanges(1000, 1, [&](size_t, size_t) {
+                running.fetch_add(1);
+                started.fetch_add(1);
+                const bool onCaller = std::this_thread::get_id() == caller;
+                // Hold the first chunks until the caller and a worker are both inside the loop.
+                for (int i = 0; i < 2000 && !bothRunning.load(); ++i) {
+                    if (running.load() >= 2) bothRunning.store(true);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                if (onCaller == throwOnCaller) {
+                    running.fetch_sub(1);
+                    throw std::runtime_error("synthetic chunk failure");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                running.fetch_sub(1);
+            });
+        } catch (const std::runtime_error& error) {
+            runningAtCatch = running.load();
+            caught = std::string(error.what()) == "synthetic chunk failure";
+        }
+        checkPass(bothRunning.load(), "the caller and a worker ran at the same time");
+        checkPass(caught, throwOnCaller ? "an exception on the calling thread reaches the caller"
+                                        : "an exception on a worker thread reaches the caller");
+        checkPass(runningAtCatch == 0, "no worker is still running when the exception reaches the caller");
+        checkPass(started.load() < 1000, "remaining chunks are skipped after a failure");
+
+        std::atomic<size_t> covered{0};
+        CpuExecutor::parallelForRanges(1000, 1, [&](size_t begin, size_t end) { covered.fetch_add(end - begin); });
+        checkPass(covered.load() == 1000, "the executor runs the next job completely after a failure");
+    }
+}
+
 void testCParallelForHookContract() {
     CpuExecutor::ScopedMaxThreads cap(3);
     constexpr int kCount = 48;
@@ -236,6 +282,7 @@ int main() {
     testNestedReentrantNoDeadlock();
     testSmallRangeInlineAndForkSafe();
     testCancellationAndExceptions();
+    testDirectExceptionsWaitForWorkers();
     testCParallelForHookContract();
     testRecommendedConcurrencyContract();
     return rawlab::test::failureCount() == 0 ? 0 : 1;
