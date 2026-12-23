@@ -409,6 +409,12 @@ target_link_libraries(sony_wifi_transport_tests PRIVATE rawlab_linux_core Qt6::T
 add_dependencies(sony_wifi_transport_tests fake_ssh)
 add_test(NAME sony_wifi_transport_tests COMMAND sony_wifi_transport_tests)
 
+qt_add_executable(photo_switch_tests tests/photo_switch_tests.cpp)
+target_compile_options(photo_switch_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(photo_switch_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(photo_switch_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME photo_switch_tests COMMAND photo_switch_tests)
+
 qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
 target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_workspace_tests PRIVATE rawlab_linux_core Qt6::Test)

@@ -363,9 +363,6 @@ private slots:
         // 工作区关着的时候不占用相机的取景。
         QTRY_VERIFY(!cameras_->usb()->liveView());
 
-        // 核心库在上一张还没解完时取消会崩溃，修好之前先等它解完。
-        QTRY_VERIFY_WITH_TIMEOUT(controller_->hasPhoto() && !controller_->busy(), 20000);
-
         // 打开“拍摄后自动打开编辑”后，机身快门拍的也直接出现在编辑界面。
         cameras_->setFollowShots(true);
         usb_->shootToMemory(QStringLiteral("capt0001.dng"), fixture() + "x");
