@@ -9,6 +9,7 @@
 // 函数签名来自系统头文件，由编译器核对。
 struct FakeGphoto2 {
     const char* version = "2.5.31";
+    const char* driver = "PTP";  // CameraAbilities::id
     int initResult = 0;
     int operations = 0;
     std::map<std::string, std::string> settings;       // "ptp2/capturetarget" → 值

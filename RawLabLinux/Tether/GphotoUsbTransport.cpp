@@ -7,6 +7,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
 
 #include <algorithm>
 #include <cerrno>
@@ -57,9 +60,12 @@ struct GphotoUsbTransport::Private {
     CameraAbilitiesList* drivers = nullptr;
     Camera* camera = nullptr;
     int operations = 0;
+    bool ptpDriver = false;
+    QSet<QString> memoryShotsInStores;  // 本次连接收到的、被驱动挂在存储卡根目录下的内存拍摄
     QString deviceNode;       // 打开时确实存在的 /dev/bus/usb 节点，消失即已拔线
     QByteArray savedTarget;   // 连接前用户在 libgphoto2 里的 capturetarget 设置
     bool targetChanged = false;
+    bool targetLeftOnDisk = false;
     std::optional<CapturedPhoto> readyCapture;
 
     CameraError prepare() {
@@ -113,22 +119,55 @@ struct GphotoUsbTransport::Private {
         return code < GP_OK ? errorFor(code, "find port") : CameraError{};
     }
 
-    // Nikon、Canon、Panasonic 遥控拍摄时 libgphoto2 缺省只存相机内存，这里按用户的选择设定。
-    // 该设置会写进 ~/.gphoto/settings 并影响其他程序，断开时恢复原值。
-    void applyCaptureTarget(CaptureTarget target) {
-        char current[1024] = {};
-        if (gp.gp_setting_get(const_cast<char*>("ptp2"), const_cast<char*>("capturetarget"), current) < GP_OK) {
-            std::strcpy(current, "sdram");
+    QByteArray setting(const char* id, const char* key) const {
+        char value[1024] = {};
+        return gp.gp_setting_get(const_cast<char*>(id), const_cast<char*>(key), value) < GP_OK ? QByteArray() : QByteArray(value);
+    }
+
+    void setSetting(const char* id, const char* key, QByteArray value) const {
+        (void)gp.gp_setting_set(const_cast<char*>(id), const_cast<char*>(key), value.data());
+    }
+
+    // gp_setting_set 每次都把内存里的整份设置写进 ~/.gphoto/settings，库没有只改内存的办法。
+    // 我们的改动只在本次连接内有效：留在文件里的话，崩溃后会被当成用户自己的选择，也会影响其他程序。
+    // 所以改完立刻把文件放回原样，只剩这两步之间崩溃会留下痕迹。返回 false 表示没能放回。
+    template <typename Change>
+    static bool changeInMemoryOnly(Change change) {
+        const QString path = QDir(QFile::decodeName(qgetenv("HOME"))).filePath(QStringLiteral(".gphoto/settings"));
+        const bool existed = QFile::exists(path);
+        QByteArray before;
+        if (QFile file(path); existed) {
+            if (!file.open(QIODevice::ReadOnly)) {
+                change();
+                return false;
+            }
+            before = file.readAll();
         }
-        QByteArray wanted = target == CaptureTarget::MemoryCard ? "card" : "sdram";
-        if (wanted == current) return;
-        savedTarget = current;
-        targetChanged = gp.gp_setting_set(const_cast<char*>("ptp2"), const_cast<char*>("capturetarget"), wanted.data()) >= GP_OK;
+        change();
+        if (!existed) return QFile::remove(path) || !QFile::exists(path);
+        QSaveFile original(path);
+        return original.open(QIODevice::WriteOnly) && original.write(before) == before.size() && original.commit();
+    }
+
+    // Nikon、Canon、Panasonic 遥控拍摄时 libgphoto2 缺省只存相机内存，这里按用户的选择设定。
+    void applyCaptureTarget(CaptureTarget target) {
+        savedTarget = setting("ptp2", "capturetarget");
+        if (savedTarget.isEmpty()) savedTarget = "sdram";
+        const QByteArray wanted = target == CaptureTarget::MemoryCard ? "card" : "sdram";
+        if (wanted == savedTarget) return;
+        targetChanged = true;
+        targetLeftOnDisk = !changeInMemoryOnly([&] {
+            // 缺这一项时，libgphoto2 会在第一次缓存照片时补上缺省值并再次写盘，连同我们的改动一起。
+            if (setting("libgphoto", "cached-images").isEmpty()) setSetting("libgphoto", "cached-images", "2");
+            setSetting("ptp2", "capturetarget", wanted);
+        });
     }
 
     void restoreCaptureTarget() {
         if (!targetChanged) return;
-        (void)gp.gp_setting_set(const_cast<char*>("ptp2"), const_cast<char*>("capturetarget"), savedTarget.data());
+        const auto restore = [&] { setSetting("ptp2", "capturetarget", savedTarget); };
+        if (targetLeftOnDisk) restore();
+        else (void)changeInMemoryOnly(restore);
         targetChanged = false;
     }
 
@@ -155,10 +194,18 @@ struct GphotoUsbTransport::Private {
     }
 
     // ptp2 驱动把存储卡挂在 /store_xxxxxxxx 下，直接放在根目录的是刚从相机内存取出的文件。
-    // 个别老相机的卡内文件也在根目录，归为 MemoryCapture 只是更保守：立即保存，失败时不放手。
-    std::optional<CapturedPhoto> capturedPhoto(const CameraFilePath& path) const {
+    // 老款 Canon 的内存拍摄则放在 /store_xxxxxxxx/captNNNN.jpg，这个名字是驱动编的：
+    // 相机自己存进卡里的文件都在 DCIM 的子目录下。
+    // 误把卡里的照片归为 MemoryCapture 只是更保守：立即保存，失败时不放手。
+    std::optional<CapturedPhoto> capturedPhoto(const CameraFilePath& path) {
+        static const QRegularExpression canonShot(QStringLiteral("^/store_[0-9a-f]{8}/capt[0-9]{4,}\\.jpg$"));
         const QString folder = QString::fromUtf8(path.folder), name = QString::fromUtf8(path.name);
-        if (folder == QLatin1String("/")) return MemoryCapture{folder, name, 0};
+        if (folder == QLatin1String("/")) return MemoryCapture{folder, name, 0, {}};
+        const QString fullPath = folder + QLatin1Char('/') + name;
+        if (canonShot.match(fullPath).hasMatch()) {
+            memoryShotsInStores.insert(fullPath);
+            return MemoryCapture{folder, name, 0, {}};
+        }
         if (!isPhoto(name)) return std::nullopt;
         return cardPhoto(folder, name);
     }
@@ -170,13 +217,19 @@ struct GphotoUsbTransport::Private {
         Handle<CameraList, decltype(gp.gp_list_free)> names(gp.gp_list_free);
         if (gp.gp_list_new(&names.value) < GP_OK) return errorFor(GP_ERROR_NO_MEMORY, "list files");
         const QByteArray path = folder.toUtf8();
-        int code = gp.gp_camera_folder_list_files(camera, path.constData(), names.value, context);
+        int code = GP_OK;
+        // ptp2 的根目录里没有真正的文件，只有已经收过的内存拍摄，而且多半已从驱动缓存里清掉，下载不到。
+        // 其他驱动（老相机、disk:）的根目录可能就放着照片。
+        const bool onlyMemoryShots = ptpDriver && folder == QLatin1String("/");
+        if (!onlyMemoryShots) code = gp.gp_camera_folder_list_files(camera, path.constData(), names.value, context);
         if (code < GP_OK) return errorFor(code, "list files");
         for (int i = 0; i < gp.gp_list_count(names.value); ++i) {
             if (cancel.load(std::memory_order_acquire)) return {CameraErrorCode::Cancelled, {}, {}};
-            const char* name = nullptr;
-            if (gp.gp_list_get_name(names.value, i, &name) >= GP_OK && isPhoto(QString::fromUtf8(name))) {
-                photos->push_back(cardPhoto(folder, QString::fromUtf8(name)));
+            const char* text = nullptr;
+            if (gp.gp_list_get_name(names.value, i, &text) < GP_OK) continue;
+            const QString name = QString::fromUtf8(text);
+            if (isPhoto(name) && !memoryShotsInStores.contains(folder + QLatin1Char('/') + name)) {
+                photos->push_back(cardPhoto(folder, name));
             }
         }
         code = gp.gp_camera_folder_list_folders(camera, path.constData(), names.value, context);
@@ -196,6 +249,7 @@ struct GphotoUsbTransport::Private {
         (void)gp.gp_camera_unref(camera);
         camera = nullptr;
         operations = 0;
+        memoryShotsInStores.clear();
         deviceNode.clear();
         readyCapture.reset();
         restoreCaptureTarget();
@@ -243,6 +297,7 @@ CameraError GphotoUsbTransport::open(const CameraPort& port, CaptureTarget targe
     const int driver = gp.gp_abilities_list_lookup_model(d->drivers, port.model.toUtf8().constData());
     int code = driver < GP_OK ? driver : gp.gp_abilities_list_get_abilities(d->drivers, driver, &abilities);
     if (code < GP_OK) return d->errorFor(code, "find driver");
+    d->ptpDriver = std::strcmp(abilities.id, "PTP") == 0;
     if ((code = gp.gp_camera_new(&d->camera)) < GP_OK) return d->errorFor(code, "open");
     d->applyCaptureTarget(target);
     code = gp.gp_camera_set_abilities(d->camera, abilities);
