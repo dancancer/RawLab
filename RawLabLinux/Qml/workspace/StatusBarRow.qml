@@ -8,6 +8,7 @@ Rectangle {
     objectName: "statusBarRow"
 
     required property var controller
+    signal agentPillClicked()
     signal colorPillClicked()
 
     implicitHeight: 40
@@ -100,6 +101,51 @@ Rectangle {
             elide: Text.ElideRight
             Layout.maximumWidth: 260
             verticalAlignment: Text.AlignVCenter
+        }
+
+        Button {
+            id: agentPill
+            objectName: "statusAgentPill"
+            readonly property var ag: root.controller.agent
+            readonly property bool activeTakeover: ag && ag.takeoverActive
+            readonly property bool ipcReady: ag && ag.ipcRunning
+            Layout.preferredHeight: 24
+            leftPadding: 7
+            rightPadding: 7
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            onClicked: root.agentPillClicked()
+
+            contentItem: Row {
+                spacing: 5
+                Rectangle {
+                    width: 7
+                    height: 7
+                    radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: agentPill.activeTakeover ? "#f2ce48" : (agentPill.ipcReady ? "#3ecf8e" : "#777985")
+                }
+                Text {
+                    objectName: "statusAgentLabel"
+                    text: agentPill.activeTakeover
+                          ? root.controller.trKey("Agent 接管中")
+                          : (agentPill.ipcReady ? "Agent IPC" : root.controller.trKey("Agent 已停用"))
+                    color: agentPill.activeTakeover ? "#f2ce48" : "#eeeef2"
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            background: Rectangle {
+                radius: 4
+                color: agentPill.activeTakeover ? "#2ef2ce48" : (agentPill.hovered ? "#3a3c43" : "#212124")
+                border.width: 1
+                border.color: agentPill.activeTakeover ? "#f2ce48" : "#444449"
+            }
+
+            ToolTip.visible: hovered
+            ToolTip.delay: 450
+            ToolTip.text: root.controller.trKey("Agent 窗口接管")
         }
 
         Button {

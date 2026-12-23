@@ -23,6 +23,21 @@ struct EditWriteStamp {
     bool valid = false;
 };
 
+struct EditProvenanceRecord {
+    QString sourceKind;
+    QString sourceNote;
+    qint64 sourceTimestampMs = 0;
+};
+
+struct EditSnapshotSummary {
+    QString snapshotId;
+    QString photoKey;
+    QString rendition;
+    QString name;
+    qint64 createdAtMs = 0;
+    QJsonObject payload;
+};
+
 class EditStoreBridge {
 public:
     using SaveCompleteCallback = std::function<void(
@@ -58,6 +73,39 @@ public:
         QString* errorOut = nullptr,
         EditWriteStamp* outStamp = nullptr,
         const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
+    );
+
+    bool savePhotoEditWithProvenance(
+        const QString& photoPath,
+        const DarkroomState& state,
+        bool isRaster,
+        const EditProvenanceRecord& provenance,
+        QString* errorOut = nullptr,
+        EditWriteStamp* outStamp = nullptr,
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
+    );
+
+    bool ensurePreAgentBaselineSnapshot(
+        const QString& photoPath,
+        const DarkroomState& preEditState,
+        bool isRaster,
+        const QString& baseName,
+        EditSnapshotSummary& outSnapshot,
+        QString* errorOut = nullptr
+    );
+
+    bool loadSnapshotState(
+        const QString& photoPath,
+        const QString& snapshotId,
+        const CatalogRepository& catalog,
+        DarkroomState& outState,
+        QString* errorOut = nullptr
+    );
+
+    bool readPhotoProvenance(
+        const QString& photoPath,
+        EditProvenanceRecord& outProvenance,
+        QString* errorOut = nullptr
     );
 
     uint64_t bumpSaveEpoch() noexcept { return latestSaveEpoch_.fetch_add(1u, std::memory_order_acq_rel) + 1u; }
@@ -102,6 +150,18 @@ private:
         const QString& canonicalPath,
         const QJsonObject* updatedRecordOrNull,
         QString* errorOut
+    );
+    static bool buildMergedRecordJson(
+        const QString& photoPath,
+        const DarkroomState& state,
+        bool isRaster,
+        QString& outCanonicalPath,
+        QJsonObject& outRecord
+    );
+    static void parseRecordJsonIntoState(
+        const QJsonObject& record,
+        const CatalogRepository& catalog,
+        DarkroomState& outState
     );
 
     mutable std::mutex ioMutex_;

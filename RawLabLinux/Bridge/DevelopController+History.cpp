@@ -55,7 +55,7 @@ void DevelopController::clearHistory() {
 }
 
 void DevelopController::undo() {
-    if (!hasPhoto_) {
+    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
         return;
     }
     const GeometryState prevGeom = state_.params.geometry;
@@ -92,7 +92,7 @@ void DevelopController::undo() {
 }
 
 void DevelopController::redo() {
-    if (!hasPhoto_) {
+    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
         return;
     }
     const GeometryState prevGeom = state_.params.geometry;
@@ -537,6 +537,7 @@ void DevelopController::setX3fMode(int mode) {
 }
 
 void DevelopController::resetAdjustments() {
+    if (agent_ && agent_->takeoverLocked()) return;
     SdrDevelopParams reset{};
     reset.processingVersion = state_.params.processingVersion;
     reset.x3fMode = state_.params.x3fMode;

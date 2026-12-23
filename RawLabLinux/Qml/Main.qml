@@ -23,11 +23,14 @@ Window {
     property alias batchExportDialog: batchExportDialog
     property alias displayColorPopup: displayColorPopup
     property alias shortcutsDialog: shortcutsDialog
+    property alias agentConfirmDialog: agentConfirmDialog
+    property alias agentSettingsPopup: agentSettingsPopup
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool takeoverLocked: developController.agent && developController.agent.takeoverLocked
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
@@ -42,7 +45,9 @@ Window {
     }
 
     onActiveChanged: {
-        if (!active) {
+        if (active && developController.agent) {
+            developController.agent.markWindowActive()
+        } else if (!active) {
             if (keyScope.backslashHeld) {
                 keyScope.backslashHeld = false
                 developController.setComparingBefore(false)
@@ -95,7 +100,7 @@ Window {
     }
 
     function toggleCropMode() {
-        if (!developController.hasPhoto) return
+        if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.cropToolActive) { developController.setCropToolActive(false); return }
         setWorkspaceMode("editing")
         inspectorVisible = true
@@ -104,7 +109,7 @@ Window {
     }
 
     function toggleLocalMasksMode() {
-        if (!developController.hasPhoto) return
+        if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.localTools.localMasksToolActive) { developController.localTools.deactivateTools(); return }
         setWorkspaceMode("editing")
         inspectorVisible = true
@@ -113,7 +118,7 @@ Window {
     }
 
     function toggleSpotHealMode() {
-        if (!developController.hasPhoto) return
+        if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.localTools.spotHealToolActive) { developController.localTools.deactivateTools(); return }
         setWorkspaceMode("editing")
         inspectorVisible = true
@@ -157,16 +162,16 @@ Window {
         onAccepted: developController.openUrl(selectedFile)
     }
 
-    Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen; onActivated: openFolderDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen; onActivated: openFileDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
-    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
-    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
-    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && !root.textInputFocused && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
-    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
-    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFolderDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
+    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
     Shortcut { sequence: "Ctrl+Alt+L"; enabled: !root.modalOpen && root.workspaceMode !== "preview"; onActivated: root.toggleLibrary() }
     Shortcut { sequence: "Ctrl+Alt+A"; enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto; onActivated: root.inspectorVisible = !root.inspectorVisible }
     Shortcut { sequence: "Ctrl+0"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (!developController.fitMode) developController.toggleFitActual() } }
@@ -175,9 +180,9 @@ Window {
     Shortcut { sequence: "Ctrl++"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
     Shortcut { sequence: "Ctrl+="; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
     Shortcut { sequence: "Ctrl+-"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(0.8) }
-    Shortcut { sequence: "C"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleCropMode() }
-    Shortcut { sequence: "M"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
-    Shortcut { sequence: "Q"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
+    Shortcut { sequence: "C"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleCropMode() }
+    Shortcut { sequence: "M"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
+    Shortcut { sequence: "Q"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
     Shortcut { sequence: "O"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
     Shortcut { sequence: "["; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
     Shortcut { sequence: "]"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
@@ -236,7 +241,7 @@ Window {
             } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
                 developController.setCropToolActive(false)
                 event.accepted = true
-            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat && !root.textInputFocused) {
+            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat && !root.textInputFocused && !root.takeoverLocked) {
                 const toSel = (root.workspaceMode === "selection")
                 const wf = developController.workflow
                 if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5) {
@@ -310,6 +315,7 @@ Window {
                 onToggleSpotHealRequested: root.toggleSpotHealMode()
                 onOpenColorProfileRequested: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
                 onOpenShortcutsRequested: shortcutsDialog.open()
+                onOpenAgentSettingsRequested: agentSettingsPopup.opened ? agentSettingsPopup.close() : agentSettingsPopup.open()
                 onAboutRequested: aboutPopup.open()
             }
 
@@ -511,12 +517,23 @@ Window {
 
                         // Soft-Proofing Top-Center Canvas Banner (S)
                         SoftProofBanner {
+                            id: softProofBanner
                             anchors.top: parent.top
                             anchors.topMargin: 12
                             anchors.horizontalCenter: parent.horizontalCenter
                             z: 9
                             visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
                                      developController.loupe.softProofEnabled
+                            controller: developController
+                        }
+
+                        // Agent Window Takeover Status / Baseline Restore Banner
+                        AgentTakeoverBanner {
+                            id: agentTakeoverBanner
+                            anchors.top: parent.top
+                            anchors.topMargin: softProofBanner.visible ? (softProofBanner.height + 20) : 12
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: 10
                             controller: developController
                         }
 
@@ -701,9 +718,25 @@ Window {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 controller: developController
+                onAgentPillClicked: agentSettingsPopup.opened ? agentSettingsPopup.close() : agentSettingsPopup.open()
                 onColorPillClicked: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
             }
         }
+    }
+
+    AgentTakeoverConfirmDialog {
+        id: agentConfirmDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    AgentSettingsPopup {
+        id: agentSettingsPopup
+        x: Math.max(12, root.width - width - 16)
+        y: Math.max(84, root.height - implicitHeight - 48)
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
     }
 
     DisplayColorPopup {
@@ -749,48 +782,10 @@ Window {
         onClosed: keyScope.forceActiveFocus()
     }
 
-    Popup {
+    AboutPopup {
         id: aboutPopup
         anchors.centerIn: Overlay.overlay
-        width: 360
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 18
+        controller: developController
         onClosed: keyScope.forceActiveFocus()
-        background: Rectangle {
-            color: "#292c32"
-            border.width: 1
-            border.color: "#444449"
-            radius: 6
-        }
-        contentItem: ColumnLayout {
-            spacing: 8
-            Text {
-                text: developController.trKey("关于 RawLab")
-                color: "#eeeef2"
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-            }
-            Text {
-                text: "RawLab Linux " + developController.appVersion
-                color: "#f2ce48"
-                font.family: "monospace"
-                font.pixelSize: 12
-            }
-            Text {
-                Layout.fillWidth: true
-                text: "Qt 6.8 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
-                color: "#b1b1bc"
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
-            }
-            Button {
-                Layout.alignment: Qt.AlignRight
-                focusPolicy: Qt.NoFocus
-                text: developController.trKey("关闭")
-                onClicked: aboutPopup.close()
-            }
-        }
     }
 }

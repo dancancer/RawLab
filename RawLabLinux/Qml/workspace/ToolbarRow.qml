@@ -14,6 +14,7 @@ Rectangle {
     property bool infoVisible: false
     property bool compactLayout: false
     readonly property bool compactToolbar: compactLayout || width < 1360
+    readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     signal openFolderRequested()
     signal toggleLibraryRequested()
@@ -54,6 +55,7 @@ Rectangle {
                     objectName: "openFolderButton"
                     iconKind: "Folder"
                     iconSize: 21
+                    enabled: !root.takeoverLocked
                     tooltipText: root.controller.trKey("打开文件夹") + " (Ctrl+O)"
                     onClicked: root.openFolderRequested()
                 }
@@ -119,7 +121,7 @@ Rectangle {
                     objectName: "undoToolbarButton"
                     iconKind: "Undo"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto && root.controller.canUndo
+                    enabled: root.controller.hasPhoto && root.controller.canUndo && !root.takeoverLocked
                     tooltipText: root.controller.undoActionText + " (Ctrl+Z)"
                     onClicked: root.controller.undo()
                 }
@@ -128,7 +130,7 @@ Rectangle {
                     objectName: "redoToolbarButton"
                     iconKind: "Redo"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto && root.controller.canRedo
+                    enabled: root.controller.hasPhoto && root.controller.canRedo && !root.takeoverLocked
                     tooltipText: root.controller.redoActionText + " (Ctrl+Shift+Z)"
                     onClicked: root.controller.redo()
                 }
@@ -137,7 +139,7 @@ Rectangle {
                     objectName: "cropToolbarButton"
                     iconKind: "Geometry"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
                     active: root.controller.cropToolActive
                     tooltipText: root.controller.trKey("裁切与几何") + " (C)"
                     onClicked: root.toggleCropRequested()
@@ -147,7 +149,7 @@ Rectangle {
                     objectName: "masksToolbarButton"
                     iconKind: "LocalMask"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
                     active: root.controller.localTools && root.controller.localTools.localMasksToolActive
                     tooltipText: root.controller.trKey("局部蒙版") + " (M)"
                     onClicked: root.toggleMasksRequested()
@@ -157,7 +159,7 @@ Rectangle {
                     objectName: "spotHealToolbarButton"
                     iconKind: "SpotHeal"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.takeoverLocked
                     active: root.controller.localTools && root.controller.localTools.spotHealToolActive
                     tooltipText: root.controller.trKey("污点修复") + " (Q)"
                     onClicked: root.toggleSpotHealRequested()
@@ -234,7 +236,7 @@ Rectangle {
                     visible: !root.compactToolbar
                     iconKind: "Export"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto && !root.controller.exporting
+                    enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
                     active: root.controller.exporting
                     tooltipText: root.controller.trKey("导出照片") + " (Ctrl+Shift+E)"
                     onClicked: root.exportRequested()
@@ -333,7 +335,7 @@ Rectangle {
             radius: 5
         }
         MenuItem {
-            enabled: root.controller.hasPhoto && !root.controller.exporting
+            enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
             text: root.controller.trKey("导出照片") + "… (Ctrl+Shift+E)"
             onTriggered: root.exportRequested()
             contentItem: Text {

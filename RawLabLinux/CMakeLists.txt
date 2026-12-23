@@ -53,6 +53,18 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/EditStoreBridge+GeometryOptics.cpp
     Bridge/LocalTools/EditStoreBridge+LocalTools.cpp
     Bridge/EditStoreBridge+Async.cpp
+    Bridge/EditStoreBridge+Agent.cpp
+    Agent/AgentProtocolTypes.h
+    Agent/AgentIpcServer.h
+    Agent/AgentIpcServer.cpp
+    Agent/AgentParameterMapper.h
+    Agent/AgentParameterMapper.cpp
+    Agent/AgentScopesHelper.h
+    Agent/AgentScopesHelper.cpp
+    Agent/AgentSessionController.h
+    Agent/AgentSessionController.cpp
+    Agent/AgentController.h
+    Agent/AgentController.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+PoolAndOverlay.cpp
@@ -152,6 +164,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/loupe/SoftProofBanner.qml
         Qml/loupe/ExifInfoCard.qml
         Qml/loupe/ShortcutsDialog.qml
+        Qml/agent/AgentTakeoverConfirmDialog.qml
+        Qml/agent/AgentTakeoverBanner.qml
+        Qml/agent/AgentSettingsPopup.qml
+        Qml/workspace/AboutPopup.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -161,6 +177,7 @@ qt_add_qml_module(rawlab_linux_core
 )
 target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
@@ -262,3 +279,12 @@ target_compile_definitions(color_loupe_tests PRIVATE
 )
 target_link_libraries(color_loupe_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME color_loupe_tests COMMAND color_loupe_tests)
+
+qt_add_executable(agent_takeover_tests tests/agent_takeover_tests.cpp)
+target_compile_options(agent_takeover_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(agent_takeover_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(agent_takeover_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME agent_takeover_tests COMMAND agent_takeover_tests)

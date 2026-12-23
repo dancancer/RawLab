@@ -33,7 +33,9 @@ Rectangle {
     signal toggleSpotHealRequested()
     signal openColorProfileRequested()
     signal openShortcutsRequested()
+    signal openAgentSettingsRequested()
     signal aboutRequested()
+    readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     implicitHeight: 28
     color: "#303033"
@@ -144,25 +146,27 @@ Rectangle {
         DarkMenuItem {
             text: root.controller.trKey("打开文件夹") + "…"
             shortcutHint: "Ctrl+O"
+            enabled: !root.takeoverLocked
             onTriggered: root.openFolderRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("打开照片") + "…"
             shortcutHint: "Ctrl+Shift+O"
+            enabled: !root.takeoverLocked
             onTriggered: root.openFileRequested()
         }
         DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("导出照片") + "…"
             shortcutHint: "Ctrl+Shift+E"
-            enabled: root.controller.hasPhoto && !root.controller.exporting
+            enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
             onTriggered: root.exportRequested()
         }
         DarkMenuItem {
             objectName: "batchExportMenuItem"
             text: root.controller.trKey("批量导出") + "…"
             shortcutHint: "Ctrl+Alt+E"
-            enabled: root.controller.workflow && root.controller.workflow.batchTargetCount > 0
+            enabled: root.controller.workflow && root.controller.workflow.batchTargetCount > 0 && !root.takeoverLocked
             onTriggered: root.batchExportRequested()
         }
         DarkSeparator {}
@@ -179,14 +183,14 @@ Rectangle {
             objectName: "undoMenuItem"
             text: root.controller.undoActionText
             shortcutHint: "Ctrl+Z"
-            enabled: root.controller.hasPhoto && root.controller.canUndo
+            enabled: root.controller.hasPhoto && root.controller.canUndo && !root.takeoverLocked
             onTriggered: root.controller.undo()
         }
         DarkMenuItem {
             objectName: "redoMenuItem"
             text: root.controller.redoActionText
             shortcutHint: "Ctrl+Shift+Z"
-            enabled: root.controller.hasPhoto && root.controller.canRedo
+            enabled: root.controller.hasPhoto && root.controller.canRedo && !root.takeoverLocked
             onTriggered: root.controller.redo()
         }
         DarkSeparator {}
@@ -194,14 +198,14 @@ Rectangle {
             objectName: "copyAdjustmentsMenuItem"
             text: root.controller.trKey("复制调整参数") + "…"
             shortcutHint: "Ctrl+Shift+C"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.copyAdjustmentsRequested()
         }
         DarkMenuItem {
             objectName: "pasteAdjustmentsMenuItem"
             text: root.controller.trKey("粘贴调整参数")
             shortcutHint: "Ctrl+Shift+V"
-            enabled: root.controller.workflow && root.controller.workflow.hasClipboard && (root.selectionMode ? (root.controller.workflow.selectedPhotoCount > 0 || root.controller.hasPhoto) : root.controller.hasPhoto)
+            enabled: !root.takeoverLocked && root.controller.workflow && root.controller.workflow.hasClipboard && (root.selectionMode ? (root.controller.workflow.selectedPhotoCount > 0 || root.controller.hasPhoto) : root.controller.hasPhoto)
             onTriggered: {
                 if (root.selectionMode) root.controller.workflow.pasteToSelectedPhotos()
                 else root.controller.workflow.pasteToCurrentPhoto()
@@ -210,13 +214,13 @@ Rectangle {
         DarkMenuItem {
             objectName: "savePresetMenuItem"
             text: root.controller.trKey("保存用户预设") + "…"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.savePresetRequested()
         }
         DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("重置全部调整")
-            enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments
+            enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments && !root.takeoverLocked
             onTriggered: root.controller.resetAdjustments()
         }
     }
@@ -309,6 +313,12 @@ Rectangle {
             objectName: "displayColorMenuItem"
             text: root.controller.trKey("显示色彩管理") + "…"
             onTriggered: root.openColorProfileRequested()
+        }
+        DarkMenuItem {
+            objectName: "agentSettingsMenuItem"
+            text: root.controller.trKey("Agent 窗口接管") + "…"
+            checkedState: root.controller.agent && root.controller.agent.takeoverActive
+            onTriggered: root.openAgentSettingsRequested()
         }
         DarkSeparator {}
         DarkMenuItem {

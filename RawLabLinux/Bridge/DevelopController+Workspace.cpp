@@ -51,6 +51,7 @@ void DevelopController::syncFolderViewFieldsFromWorkspace() {
 }
 
 void DevelopController::openDirectory(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const QString trimmed = dirPath.trimmed();
     if (trimmed.isEmpty()) {
         return;
@@ -84,6 +85,7 @@ void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
 }
 
 void DevelopController::openFolderPhoto(int index) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (index < 0 || index >= folderPhotoPaths_.size()) {
         return;
     }
@@ -132,6 +134,7 @@ void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
 }
 
 void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (!workspaceModel_.selectFolder(dirPath)) {
         return;
     }
