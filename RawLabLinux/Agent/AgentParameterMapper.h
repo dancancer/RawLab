@@ -1,0 +1,53 @@
+#pragma once
+
+#include "AgentProtocolTypes.h"
+#include "Bridge/CatalogModels.h"
+
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+
+#include <optional>
+#include <utility>
+
+namespace rawlab {
+
+struct AgentApplyResult {
+    QStringList appliedFields;
+    QStringList clampedFields;
+    double exposureDeltaEv = 0.0;
+    double shadowsDeltaUi = 0.0;
+};
+
+class AgentParameterMapper {
+public:
+    static constexpr double kMaxLargeJumpExposureEv = 2.0;
+    static constexpr double kMaxLargeJumpShadowsUi = 55.0;
+
+    static QJsonObject buildCapabilitiesPayload(const QString& windowId);
+
+    static QJsonObject snapshotStatePayload(
+        const DarkroomState& state,
+        const QString& activePhotoPath,
+        const QString& windowId,
+        bool isRaw,
+        bool takeoverLocked,
+        const QString& activeSessionId
+    );
+
+    static AgentApplyResult applyChanges(
+        const QJsonObject& rawChanges,
+        DarkroomState& inOutState,
+        const CatalogRepository& catalog,
+        const QString& mode,
+        const QString& units,
+        bool confirmLargeJump,
+        bool isRaster,
+        std::optional<std::pair<double, double>> asShotWb,
+        const QString& windowId
+    );
+
+    static QString normalizeFieldAlias(const QString& rawKey);
+};
+
+}  // namespace rawlab

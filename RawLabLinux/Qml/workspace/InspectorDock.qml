@@ -12,13 +12,14 @@ Rectangle {
     property bool editingModeActive: true
     readonly property bool processingPopupOpen: processingPopup.opened
     readonly property bool lensPickerOpen: geometryPanel.lensPickerOpen
+    readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     signal popupClosed()
     signal savePresetRequested()
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
-        if (!editingModeActive) {
+        if (!editingModeActive || takeoverLocked) {
             if (controller.localTools.activeTool !== 0) {
                 controller.localTools.deactivateTools()
             }
@@ -34,6 +35,10 @@ Rectangle {
     }
 
     onEditingModeActiveChanged: syncLocalToolForActiveGroup()
+    onTakeoverLockedChanged: {
+        if (takeoverLocked && processingPopup.opened) processingPopup.close()
+        syncLocalToolForActiveGroup()
+    }
 
     onActiveGroupChanged: {
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
@@ -109,7 +114,7 @@ Rectangle {
                 implicitHeight: 28
                 iconKind: "Reset"
                 iconSize: 16
-                enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments
+                enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments && !root.takeoverLocked
                 tooltipText: root.controller.trKey("重置调整")
                 onClicked: root.controller.resetAdjustments()
             }
@@ -306,12 +311,45 @@ Rectangle {
             color: "#444449"
         }
 
-        // Scrollable adjustment tools
-        ScrollView {
+        // Non-overlapping takeover lock notice above scrollable adjustment tools
+        Rectangle {
+            objectName: "inspectorTakeoverLockBanner"
+            visible: root.takeoverLocked
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.topMargin: 8
+            Layout.bottomMargin: 2
+            Layout.preferredHeight: lockNoticeText.implicitHeight + 14
+            radius: 5
+            color: "#e62d2416"
+            border.width: 1
+            border.color: "#e5a93c"
+
+            Text {
+                id: lockNoticeText
+                anchors.fill: parent
+                anchors.margins: 7
+                text: root.controller.trKey("Agent 接管期间调色参数已锁定（直方图与看图对比仍可用）")
+                color: "#f7da6e"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+        }
+
+        // Scrollable adjustment tools (locked while external Agent owns takeover)
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            ScrollView {
+                id: inspectorScrollView
+                objectName: "inspectorAdjustmentsScroll"
+                anchors.fill: parent
+                enabled: !root.takeoverLocked
+                opacity: root.takeoverLocked ? 0.62 : 1.0
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             ColumnLayout {
                 width: Math.max(0, root.width - 20)
@@ -375,6 +413,20 @@ Rectangle {
                     Layout.preferredHeight: 8
                 }
             }
+            }
+
+            Rectangle {
+                objectName: "inspectorTakeoverLockOverlay"
+                visible: root.takeoverLocked
+                anchors.fill: parent
+                color: "#22181a1e"
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.AllButtons
+                }
+            }
         }
 
         Rectangle {
@@ -420,6 +472,7 @@ Rectangle {
                 Button {
                     id: processingBtn
                     objectName: "processingSettingsButton"
+                    enabled: !root.takeoverLocked
                     implicitHeight: 28
                     leftPadding: 8
                     rightPadding: 8

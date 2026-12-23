@@ -9,6 +9,8 @@ ColumnLayout {
 
     required property var controller
     readonly property bool lensPickerOpen: lensPickerPopup.opened
+    readonly property bool takeoverLocked: root.controller && root.controller.agent && root.controller.agent.takeoverLocked
+    onTakeoverLockedChanged: if (takeoverLocked && lensPickerPopup.opened) lensPickerPopup.close()
     property string lensSearchQuery: ""
 
     signal popupClosed()

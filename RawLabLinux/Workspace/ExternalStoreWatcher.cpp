@@ -196,7 +196,11 @@ void ExternalStoreWatcher::recordSelfPresetWriteStamp(
     }
 }
 
-void ExternalStoreWatcher::recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256) {
+void ExternalStoreWatcher::recordSelfWriteStamp(
+    uint64_t selfEditsSeq,
+    const QByteArray& selfJsonSha256,
+    uint64_t expectedMaxStep
+) {
     refreshWatchPaths();
     const StoreStamp current = captureCurrentStamp();
     if (!hasObserved_) {
@@ -204,10 +208,11 @@ void ExternalStoreWatcher::recordSelfWriteStamp(uint64_t selfEditsSeq, const QBy
         hasObserved_ = true;
         return;
     }
+    const uint64_t step = expectedMaxStep > 0u ? expectedMaxStep : 1u;
     // Only suppress our own write when no concurrent external edit advanced notify seq or JSON beyond it.
     const bool seqUninterrupted =
         (current.editsNotifySeq == selfEditsSeq) &&
-        (selfEditsSeq <= lastObserved_.editsNotifySeq + 1u);
+        (selfEditsSeq <= lastObserved_.editsNotifySeq + step);
     const bool jsonUninterrupted =
         selfJsonSha256.isEmpty() || current.editsJsonSha256 == selfJsonSha256;
     if (seqUninterrupted && jsonUninterrupted) {

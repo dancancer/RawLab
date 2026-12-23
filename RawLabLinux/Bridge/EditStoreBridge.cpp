@@ -58,19 +58,13 @@ PosixFileIdentity readPosixFileIdentity(const QString& rawPath) {
     PosixFileIdentity out;
     const QByteArray utf8 = rawPath.toUtf8();
     char resolved[PATH_MAX];
-    if (::realpath(utf8.constData(), resolved) == nullptr) {
-        return out;
-    }
+    if (::realpath(utf8.constData(), resolved) == nullptr) return out;
     struct stat st {};
-    if (::stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) {
-        return out;
-    }
-    const int64_t sec = static_cast<int64_t>(st.st_mtim.tv_sec);
-    const int64_t nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+    if (::stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) return out;
     out.path = QString::fromUtf8(resolved);
     out.size = static_cast<qint64>(st.st_size);
-    out.modifiedCf = static_cast<double>(sec - kAppleReferenceEpochOffset) +
-                     (static_cast<double>(nsec) / 1e9);
+    out.modifiedCf = static_cast<double>(static_cast<int64_t>(st.st_mtim.tv_sec) - kAppleReferenceEpochOffset) +
+                     (static_cast<double>(st.st_mtim.tv_nsec) / 1e9);
     out.fileNumber = static_cast<quint64>(st.st_ino);
     out.valid = true;
     return out;
@@ -86,23 +80,13 @@ QJsonObject identityToJson(const PosixFileIdentity& id) {
 }
 
 bool sameFileIdentity(const QJsonObject& stored, const PosixFileIdentity& current) {
-    if (!current.valid || stored.isEmpty()) {
-        return true;
-    }
+    if (!current.valid || stored.isEmpty()) return true;
     if (stored.contains(QStringLiteral("size")) &&
-        stored.value(QStringLiteral("size")).toVariant().toLongLong() != current.size) {
-        return false;
-    }
+        stored.value(QStringLiteral("size")).toVariant().toLongLong() != current.size) return false;
     if (stored.contains(QStringLiteral("fileNumber")) &&
-        stored.value(QStringLiteral("fileNumber")).toVariant().toULongLong() != current.fileNumber) {
-        return false;
-    }
-    if (stored.contains(QStringLiteral("modified"))) {
-        const double m = stored.value(QStringLiteral("modified")).toDouble(current.modifiedCf);
-        if (std::abs(m - current.modifiedCf) > 1.0) {
-            return false;
-        }
-    }
+        stored.value(QStringLiteral("fileNumber")).toVariant().toULongLong() != current.fileNumber) return false;
+    if (stored.contains(QStringLiteral("modified")) &&
+        std::abs(stored.value(QStringLiteral("modified")).toDouble(current.modifiedCf) - current.modifiedCf) > 1.0) return false;
     return true;
 }
 
@@ -766,23 +750,18 @@ bool EditStoreBridge::savePhotoEdit(
 
     const QByteArray keyUtf8 = id.path.toUtf8();
     sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
+    const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
     if (shouldDelete) {
         opSt = sony2fuji_edits_delete(store, keyUtf8.constData(), 0, 1);
     } else {
-        const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
         opSt = sony2fuji_edits_upsert(store, keyUtf8.constData(), payload.constData());
     }
     if (opSt != SONY2FUJI_STATUS_OK && errorOut != nullptr) {
         const char* msg = sony2fuji_store_last_error(store);
-        *errorOut = (msg != nullptr && *msg != '\0')
-            ? QString::fromUtf8(msg)
-            : QStringLiteral("Native edit store write failed");
+        *errorOut = (msg != nullptr && *msg != '\0') ? QString::fromUtf8(msg) : QStringLiteral("Native edit store write failed");
     }
     sony2fuji_store_close(store);
-    if (opSt != SONY2FUJI_STATUS_OK) {
-        return false;
-    }
-
+    if (opSt != SONY2FUJI_STATUS_OK) return false;
     const uint64_t postSeq = readNotifyFileSequence(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify")));
     const bool mergedOk = mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
     if (mergedOk && outStamp != nullptr) {
@@ -791,6 +770,20 @@ bool EditStoreBridge::savePhotoEdit(
         outStamp->valid = true;
     }
     return mergedOk;
+}
+
+bool EditStoreBridge::buildMergedRecordJson(
+    const QString& photoPath, const DarkroomState& state, bool isRaster, QString& outCanonicalPath, QJsonObject& outRecord
+) {
+    const PosixFileIdentity id = readPosixFileIdentity(photoPath);
+    if (!id.valid) return false;
+    outCanonicalPath = id.path;
+    outRecord = buildMergedMacRecord(id, state, isRaster);
+    return true;
+}
+
+void EditStoreBridge::parseRecordJsonIntoState(const QJsonObject& record, const CatalogRepository& catalog, DarkroomState& outState) {
+    parseRecordIntoDarkroomState(record, catalog, outState);
 }
 
 }  // namespace rawlab

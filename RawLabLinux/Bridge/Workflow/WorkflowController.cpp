@@ -153,6 +153,7 @@ void WorkflowController::reloadPresets() {
 }
 
 bool WorkflowController::saveCurrentAsPreset(const QString& name, const QVariantMap& scopeMap, bool overwrite) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     if (!owner_->hasPhoto()) {
         presetStatusMessage_ = owner_->trKey(QStringLiteral("请先打开照片"));
         emit presetsChanged();
@@ -186,6 +187,7 @@ bool WorkflowController::saveCurrentAsPreset(const QString& name, const QVariant
 }
 
 bool WorkflowController::renamePreset(const QString& id, const QString& newName) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     UserPresetEntry renamed;
     PresetWriteStamp stamp;
     QString err;
@@ -204,6 +206,7 @@ bool WorkflowController::renamePreset(const QString& id, const QString& newName)
 }
 
 bool WorkflowController::deletePreset(const QString& id, bool isCorrupt) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     PresetWriteStamp stamp;
     QString err;
     const bool ok = presetStore_.deletePreset(id, isCorrupt, &stamp, &err);
@@ -225,6 +228,7 @@ bool WorkflowController::applyTransferPayloadToActivePhoto(
     const QString& historyLabel,
     QString* errorOut
 ) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     if (!owner_->hasPhoto()) {
         if (errorOut) *errorOut = owner_->trKey(QStringLiteral("请先打开照片"));
         return false;
@@ -272,6 +276,7 @@ int WorkflowController::applyTransferPayloadToPaths(
     const QString& historyLabel,
     QString* statusOut
 ) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
     if (targetPaths.isEmpty()) return 0;
     (void)owner_->flushPendingSave();
     const QString activeCanon = owner_->hasPhoto() ? WorkspaceFolderModel::canonicalizePath(owner_->currentPath_) : QString();
@@ -369,6 +374,7 @@ int WorkflowController::applyTransferPayloadToPaths(
 }
 
 bool WorkflowController::applyPresetToCurrent(const QString& id) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const UserPresetEntry* p = findPresetById(id);
     if (!p || p->isCorrupt) {
         presetStatusMessage_ = owner_->trKey(QStringLiteral("损坏的预设"));
@@ -385,6 +391,7 @@ bool WorkflowController::applyPresetToCurrent(const QString& id) {
 }
 
 int WorkflowController::applyPresetToSelection(const QString& id) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
     const UserPresetEntry* p = findPresetById(id);
     if (!p || p->isCorrupt) {
         presetStatusMessage_ = owner_->trKey(QStringLiteral("损坏的预设"));
@@ -428,6 +435,7 @@ bool WorkflowController::copyCurrentAdjustments(const QVariantMap& scopeMap) {
 }
 
 bool WorkflowController::pasteToCurrentPhoto() {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     if (!hasClipboard_ || !owner_->hasPhoto()) return false;
     QString err;
     const bool ok = applyTransferPayloadToActivePhoto(clipboardPayload_, QStringLiteral("粘贴调整"), &err);
@@ -437,6 +445,7 @@ bool WorkflowController::pasteToCurrentPhoto() {
 }
 
 int WorkflowController::pasteToSelectedPhotos() {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
     if (!hasClipboard_) return 0;
     QStringList targets = selectedPhotoPaths();
     if (targets.isEmpty() && isActivePhotoVisibleInFilter()) {
@@ -450,6 +459,7 @@ int WorkflowController::pasteToSelectedPhotos() {
 }
 
 int WorkflowController::syncCurrentToSelectedPhotos(const QVariantMap& scopeMap) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
     if (!copyCurrentAdjustments(scopeMap)) return 0;
     const QString activeCanon = WorkspaceFolderModel::canonicalizePath(owner_->currentPath_);
     QStringList targets;
@@ -644,6 +654,7 @@ QStringList WorkflowController::resolveCullTargets(bool applyToSelection) const 
 }
 
 bool WorkflowController::setRating(int rating, bool applyToSelection) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
     const int clamped = std::clamp(rating, 0, 5);
@@ -666,6 +677,7 @@ bool WorkflowController::setRating(int rating, bool applyToSelection) {
 }
 
 bool WorkflowController::togglePickFlag(bool applyToSelection) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
     const int nextFlag = (owner_->workspaceModel_.photoCullMetadata(targets.first()).pickFlag == 1) ? 0 : 1;
@@ -688,6 +700,7 @@ bool WorkflowController::togglePickFlag(bool applyToSelection) {
 }
 
 bool WorkflowController::toggleRejectFlag(bool applyToSelection) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
     const int nextFlag = (owner_->workspaceModel_.photoCullMetadata(targets.first()).pickFlag == -1) ? 0 : -1;
@@ -710,6 +723,7 @@ bool WorkflowController::toggleRejectFlag(bool applyToSelection) {
 }
 
 bool WorkflowController::clearPickFlag(bool applyToSelection) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
     bool anyOk = false;
@@ -731,6 +745,7 @@ bool WorkflowController::clearPickFlag(bool applyToSelection) {
 }
 
 bool WorkflowController::toggleColorLabel(const QString& color, bool applyToSelection) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
     const QString norm = XmpSidecarMetadata::normalizeColorLabel(color);

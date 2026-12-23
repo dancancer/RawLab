@@ -48,6 +48,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     workflow_->onFolderChanged();
     loupe_ = std::make_unique<LoupeController>(this);
     loupe_->setDataDir(editStore_.dataDir());
+    agent_ = std::make_unique<AgentController>(this);
+    agent_->setDataDir(editStore_.dataDir());
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -121,6 +123,9 @@ DevelopController::~DevelopController() {
     if (storeWatcher_) {
         storeWatcher_->setEnabled(false);
     }
+    if (agent_) {
+        agent_.reset();
+    }
     if (workflow_) {
         workflow_->shutdown();
     }
@@ -139,6 +144,7 @@ QString DevelopController::backendToString(int backend) {
 }
 
 void DevelopController::openFile(const QString& path) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) return;
 
@@ -273,6 +279,7 @@ void DevelopController::openFile(const QString& path) {
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
     if (loupe_) loupe_->onPhotoOpened(normalizedPath, isRasterPhoto_);
+    if (agent_) agent_->onActivePhotoChanged(normalizedPath);
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();
@@ -317,6 +324,7 @@ void DevelopController::setGpuMode(int mode) {
 }
 
 void DevelopController::clearPhoto() {
+    if (agent_ && agent_->takeoverLocked()) return;
     (void)flushPendingSave();
     settleTimer_.stop();
     saveTimer_.stop();
@@ -398,6 +406,7 @@ void DevelopController::clearPhoto() {
 
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
+    if (agent_) agent_->onActivePhotoChanged({});
     if (loupe_) loupe_->onPhotoCleared();
     emit photoStateChanged();
     emit geometryUiChanged();

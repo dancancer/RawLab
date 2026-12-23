@@ -54,6 +54,9 @@ void DevelopController::setDataDir(const QString& dirPath) {
     if (loupe_) {
         loupe_->setDataDir(editStore_.dataDir());
     }
+    if (agent_) {
+        agent_->setDataDir(editStore_.dataDir());
+    }
     emit persistenceChanged();
     emit folderChanged();
 }
@@ -292,7 +295,7 @@ void DevelopController::startExport(
     bool includeLocation,
     bool includeSerials
 ) {
-    if (!hasPhoto_ || currentPath_.isEmpty() || !worker_) {
+    if (!hasPhoto_ || currentPath_.isEmpty() || !worker_ || (agent_ && agent_->takeoverLocked())) {
         emit exportFinished(false, outputPath, QStringLiteral("No photo loaded"));
         return;
     }

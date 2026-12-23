@@ -7,6 +7,7 @@
 #include "LocalTools/LocalToolsController.h"
 #include "Loupe/LoupeController.h"
 #include "Workflow/WorkflowController.h"
+#include "../Agent/AgentController.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
 #include "../Workspace/ExternalStoreWatcher.h"
@@ -73,7 +74,6 @@ class DevelopController : public QObject {
     Q_PROPERTY(double wbTempKelvin READ wbTempKelvin NOTIFY adjustmentsChanged)
     Q_PROPERTY(double wbTint READ wbTint NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool hasAsShotWb READ hasAsShotWb NOTIFY frameInfoChanged)
-
     Q_PROPERTY(QString lookKind READ lookKind NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString lookId READ lookId NOTIFY adjustmentsChanged)
     Q_PROPERTY(double lookStrength READ lookStrength NOTIFY adjustmentsChanged)
@@ -81,18 +81,15 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantList bundledLooks READ bundledLooks NOTIFY catalogChanged)
     Q_PROPERTY(QVariantList masterRecipes READ masterRecipes NOTIFY catalogChanged)
     Q_PROPERTY(bool lutAssetsAvailable READ lutAssetsAvailable NOTIFY catalogChanged)
-
     Q_PROPERTY(bool analogAvailable READ analogAvailable NOTIFY catalogChanged)
     Q_PROPERTY(QVariantMap analogCatalog READ analogCatalog NOTIFY catalogChanged)
     Q_PROPERTY(QVariantMap analogDiffusion READ analogDiffusion NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap analogFilm READ analogFilm NOTIFY adjustmentsChanged)
-
     Q_PROPERTY(int processingVersion READ processingVersion NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool rawDetail READ rawDetail NOTIFY adjustmentsChanged)
     Q_PROPERTY(int exposureMode READ exposureMode NOTIFY adjustmentsChanged)
     Q_PROPERTY(int x3fMode READ x3fMode NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString processingSummaryText READ processingSummaryText NOTIFY adjustmentsChanged)
-
     Q_PROPERTY(bool supportsRawNoiseReduction READ supportsRawNoiseReduction NOTIFY frameInfoChanged)
     Q_PROPERTY(bool supportsCaptureSharpening READ supportsCaptureSharpening NOTIFY frameInfoChanged)
     Q_PROPERTY(bool captureSharpeningEnabled READ captureSharpeningEnabled NOTIFY adjustmentsChanged)
@@ -203,12 +200,10 @@ class DevelopController : public QObject {
     Q_PROPERTY(double parametricSplitShadow READ parametricSplitShadow NOTIFY adjustmentsChanged)
     Q_PROPERTY(double parametricSplitMidtone READ parametricSplitMidtone NOTIFY adjustmentsChanged)
     Q_PROPERTY(double parametricSplitHighlight READ parametricSplitHighlight NOTIFY adjustmentsChanged)
-
     Q_PROPERTY(bool hslModified READ hslModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantList hslHueValues READ hslHueValues NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantList hslSaturationValues READ hslSaturationValues NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantList hslLightnessValues READ hslLightnessValues NOTIFY adjustmentsChanged)
-
     Q_PROPERTY(bool colorGradingModified READ colorGradingModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap gradingShadows READ gradingShadows NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap gradingMidtones READ gradingMidtones NOTIFY adjustmentsChanged)
@@ -216,11 +211,11 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantMap gradingGlobal READ gradingGlobal NOTIFY adjustmentsChanged)
     Q_PROPERTY(double gradingBlending READ gradingBlending NOTIFY adjustmentsChanged)
     Q_PROPERTY(double gradingBalance READ gradingBalance NOTIFY adjustmentsChanged)
-
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportStateChanged)
     Q_PROPERTY(QString exportStatusMessage READ exportStatusMessage NOTIFY exportStateChanged)
     Q_PROPERTY(rawlab::WorkflowController* workflow READ workflow CONSTANT)
     Q_PROPERTY(rawlab::LoupeController* loupe READ loupe CONSTANT)
+    Q_PROPERTY(rawlab::AgentController* agent READ agent CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -298,6 +293,7 @@ public:
     LocalToolsController* localTools() const noexcept { return localTools_.get(); }
     WorkflowController* workflow() const noexcept { return workflow_.get(); }
     LoupeController* loupe() const noexcept { return loupe_.get(); }
+    AgentController* agent() const noexcept { return agent_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -698,6 +694,8 @@ private:
     std::unique_ptr<LocalToolsController> localTools_;
     std::unique_ptr<WorkflowController> workflow_;
     std::unique_ptr<LoupeController> loupe_;
+    std::unique_ptr<AgentController> agent_;
+    friend class AgentController;
     QPointer<RawViewportItem> viewport_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;

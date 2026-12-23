@@ -51,6 +51,7 @@ Rectangle {
 
         Button {
             objectName: "acceptExternalReloadButton"
+            enabled: !(root.controller.agent && root.controller.agent.takeoverLocked)
             implicitHeight: 26
             leftPadding: 10
             rightPadding: 10
@@ -74,6 +75,7 @@ Rectangle {
 
         Button {
             objectName: "keepLocalDraftButton"
+            enabled: !(root.controller.agent && root.controller.agent.takeoverLocked)
             implicitHeight: 26
             leftPadding: 10
             rightPadding: 10

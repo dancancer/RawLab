@@ -89,7 +89,7 @@ void LocalToolsController::reconcileSelection() {
 
 void LocalToolsController::setActiveTool(int tool) {
     const int clamped = std::clamp(tool, static_cast<int>(ToolNone), static_cast<int>(ToolSpotHeal));
-    if (clamped != ToolNone && !owner_->hasPhoto()) return;
+    if (clamped != ToolNone && (!owner_->hasPhoto() || (owner_->agent() && owner_->agent()->takeoverLocked()))) return;
     if (clamped == activeTool_) return;
 
     if (brushStrokeActive_) endBrushStroke();

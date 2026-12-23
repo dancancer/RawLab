@@ -125,7 +125,8 @@ bool WorkflowController::startBatchExport(
     bool includeLocation,
     bool includeSerials
 ) {
-    if (batchExportRunning_ || batchRunner_.isRunning()) {
+    if (batchExportRunning_ || batchRunner_.isRunning() ||
+        (owner_->agent() && owner_->agent()->takeoverLocked())) {
         return false;
     }
     const QString cleanDir = outputDir.trimmed();

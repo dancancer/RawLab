@@ -51,6 +51,7 @@ void DevelopController::syncFolderViewFieldsFromWorkspace() {
 }
 
 void DevelopController::openDirectory(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const QString trimmed = dirPath.trimmed();
     if (trimmed.isEmpty()) {
         return;
@@ -84,6 +85,7 @@ void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
 }
 
 void DevelopController::openFolderPhoto(int index) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (index < 0 || index >= folderPhotoPaths_.size()) {
         return;
     }
@@ -96,6 +98,7 @@ void DevelopController::openFolderPhoto(int index) {
 }
 
 void DevelopController::addWorkspaceFolder(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const QString trimmed = dirPath.trimmed();
     if (trimmed.isEmpty() || !QFileInfo(trimmed).isDir()) {
         return;
@@ -123,6 +126,7 @@ void DevelopController::addWorkspaceFolderUrl(const QUrl& dirUrl) {
 }
 
 void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (!workspaceModel_.removeRootFolder(dirPath)) {
         return;
     }
@@ -132,6 +136,7 @@ void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
 }
 
 void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (!workspaceModel_.selectFolder(dirPath)) {
         return;
     }
@@ -325,6 +330,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
 }
 
 void DevelopController::acceptExternalReload() {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (!hasPendingExternalState_) {
         if (externalReloadBannerVisible_) {
             externalReloadBannerVisible_ = false;
@@ -338,6 +344,7 @@ void DevelopController::acceptExternalReload() {
 }
 
 void DevelopController::keepLocalDraftOverExternal() {
+    if (agent_ && agent_->takeoverLocked()) return;
     hasPendingExternalState_ = false;
     if (externalReloadBannerVisible_) {
         externalReloadBannerVisible_ = false;
