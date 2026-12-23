@@ -18,24 +18,108 @@ _rawlab_swiftpm_has_module() {
     [ -e "$bin_dir/$target.swiftmodule" ] || [ -e "$bin_dir/Modules/$target.swiftmodule" ]
 }
 
+_rawlab_swiftpm_scratch_dir() {
+    local scratch_base="$1"
+    local platform="$2"
+    local arch="$3"
+    local sdk="$4"
+    local deploy_target="$5"
+    local rum_local="$6"
+    local sdk_key target_suffix="" rum_suffix=""
+    sdk_key="$(basename "$sdk" .sdk)"
+    case "$platform:$deploy_target" in
+        macos:14.0|iphonesimulator:18.0) ;;
+        *) target_suffix="-t${deploy_target}" ;;
+    esac
+    if [ "$rum_local" = 1 ]; then
+        rum_suffix="-rumlocal"
+    fi
+    local scratch_root="${RAWLAB_SWIFTPM_CACHE:-$scratch_base}"
+    printf '%s\n' "$scratch_root/${platform}-${arch}-${sdk_key}${target_suffix}${rum_suffix}"
+}
+
+_rawlab_swiftpm_acquire_lock() {
+    local lock_dir="$1"
+    local reclaim_dir="$lock_dir.reclaim"
+    local stale_empty_polls=0
+    local holder_pid cur_pid self_pid
+
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        if [ -f "$lock_dir/pid" ]; then
+            stale_empty_polls=0
+            holder_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+            case "$holder_pid" in
+                ''|0*|*[!0-9]*) ;;
+                *)
+                    if ! kill -0 "$holder_pid" 2>/dev/null; then
+                        if mkdir "$reclaim_dir" 2>/dev/null; then
+                            reclaim_owned=1
+                            cur_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+                            if [ "$cur_pid" = "$holder_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
+                                rm -rf "$lock_dir" 2>/dev/null || true
+                            fi
+                            rmdir "$reclaim_dir" 2>/dev/null || true
+                            reclaim_owned=0
+                            continue
+                        fi
+                    fi
+                    ;;
+            esac
+        else
+            stale_empty_polls=$((stale_empty_polls + 1))
+            if [ "$stale_empty_polls" -ge 40 ]; then
+                if mkdir "$reclaim_dir" 2>/dev/null; then
+                    reclaim_owned=1
+                    if [ -d "$lock_dir" ] && [ ! -f "$lock_dir/pid" ]; then
+                        rm -rf "$lock_dir" 2>/dev/null || true
+                    fi
+                    rmdir "$reclaim_dir" 2>/dev/null || true
+                    reclaim_owned=0
+                    stale_empty_polls=0
+                    continue
+                fi
+            fi
+        fi
+        sleep 0.05
+    done
+    lock_owned=1
+    # Capture this subshell's live PID without command-substitution $(...), which would fork an ephemeral PID.
+    sh -c 'echo $PPID' > "$lock_dir/.pid.tmp"
+    self_pid="$(cat "$lock_dir/.pid.tmp")"
+    lock_token="${self_pid}.${RANDOM:-0}"
+    printf '%s\n' "$lock_token" > "$lock_dir/.token.tmp"
+    mv -f "$lock_dir/.token.tmp" "$lock_dir/token"
+    mv -f "$lock_dir/.pid.tmp" "$lock_dir/pid"
+}
+
+_rawlab_swiftpm_release_lock() {
+    local lock_dir="$1"
+    local lock_token="$2"
+    if [ ! -f "$lock_dir/token" ] || [ "$(cat "$lock_dir/token" 2>/dev/null || true)" = "$lock_token" ]; then
+        rm -rf "$lock_dir" 2>/dev/null || true
+    fi
+}
+
 rawlabkit_flags() {
     local mode="${1:-link}"
     local scratch_base="${2:-${TMPDIR:-/tmp}/rawlabkit-swiftpm}"
     local platform="${3:-macos}"
     local rum_local="${4:-${RAWLAB_RUM_LOCAL:-0}}"
     local arch="${RAWLAB_ARCH:-$(uname -m)}"
-    local sdk target triple suffix=""
+    local sdk target triple deploy_target
     local build_args=(--package-path "$ROOT" -c release)
 
     case "$platform" in
         iphonesimulator)
             sdk="${SIM_SDK:-${SDK:-$(env -u SDKROOT xcrun --sdk iphonesimulator --show-sdk-path)}}"
-            triple="${arch}-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-18.0}-simulator"
+            deploy_target="${IPHONEOS_DEPLOYMENT_TARGET:-18.0}"
+            triple="${arch}-apple-ios${deploy_target}-simulator"
             build_args+=(--triple "$triple" -Xswiftc -sdk -Xswiftc "$sdk")
             ;;
         macos)
             sdk="${SDK:-${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}}"
-            target="${arch}-apple-macosx${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+            deploy_target="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+            target="${arch}-apple-macosx${deploy_target}"
             build_args+=(--arch "$arch" -Xswiftc -sdk -Xswiftc "$sdk" -Xswiftc -target -Xswiftc "$target")
             ;;
         *)
@@ -46,13 +130,10 @@ rawlabkit_flags() {
 
     if [ "$rum_local" = 1 ]; then
         build_args+=(-Xswiftc -DRAWLAB_RUM_LOCAL)
-        suffix="-rumlocal"
     fi
 
-    local sdk_key
-    sdk_key="$(basename "$sdk" .sdk)"
-    local scratch_root="${RAWLAB_SWIFTPM_CACHE:-$scratch_base}"
-    local scratch="$scratch_root/${platform}-${arch}-${sdk_key}${suffix}"
+    local scratch
+    scratch="$(_rawlab_swiftpm_scratch_dir "$scratch_base" "$platform" "$arch" "$sdk" "$deploy_target" "$rum_local")"
     mkdir -p "$scratch"
 
     local use_prebuilt=0
@@ -83,16 +164,16 @@ rawlabkit_flags() {
     local lock_dir="$scratch.lock"
     (
         lock_owned=0
+        reclaim_owned=0
+        lock_token=""
         cleanup_lock() {
-            [ "$lock_owned" -eq 1 ] && rmdir "$lock_dir" 2>/dev/null || true
+            [ "$reclaim_owned" -eq 1 ] && rmdir "$lock_dir.reclaim" 2>/dev/null || true
+            [ "$lock_owned" -eq 1 ] && _rawlab_swiftpm_release_lock "$lock_dir" "$lock_token"
         }
         trap 'cleanup_lock' EXIT
         trap 'cleanup_lock; exit 130' INT
         trap 'cleanup_lock; exit 143' TERM
-        while ! mkdir "$lock_dir" 2>/dev/null; do
-            sleep 0.05
-        done
-        lock_owned=1
+        _rawlab_swiftpm_acquire_lock "$lock_dir"
         local bin_dir
         if [ "$platform" = macos ]; then
             SDKROOT="$sdk" swift build "${build_args[@]}" --scratch-path "$scratch" >&2
@@ -140,18 +221,20 @@ rawlabnative_flags() {
     local rum_local="${4:-${RAWLAB_RUM_LOCAL:-0}}"
     local target_mode="${5:-all}"
     local arch="${RAWLAB_ARCH:-$(uname -m)}"
-    local sdk target triple suffix=""
+    local sdk target triple deploy_target
     local build_args=(--package-path "$ROOT" -c release)
 
     case "$platform" in
         iphonesimulator)
             sdk="${SIM_SDK:-${SDK:-$(env -u SDKROOT xcrun --sdk iphonesimulator --show-sdk-path)}}"
-            triple="${arch}-apple-ios${IPHONEOS_DEPLOYMENT_TARGET:-18.0}-simulator"
+            deploy_target="${IPHONEOS_DEPLOYMENT_TARGET:-18.0}"
+            triple="${arch}-apple-ios${deploy_target}-simulator"
             build_args+=(--triple "$triple" -Xswiftc -sdk -Xswiftc "$sdk")
             ;;
         macos)
             sdk="${SDK:-${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}}"
-            target="${arch}-apple-macosx${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+            deploy_target="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+            target="${arch}-apple-macosx${deploy_target}"
             build_args+=(--arch "$arch" -Xswiftc -sdk -Xswiftc "$sdk" -Xswiftc -target -Xswiftc "$target")
             ;;
         *)
@@ -162,13 +245,10 @@ rawlabnative_flags() {
 
     if [ "$rum_local" = 1 ]; then
         build_args+=(-Xswiftc -DRAWLAB_RUM_LOCAL)
-        suffix="-rumlocal"
     fi
 
-    local sdk_key
-    sdk_key="$(basename "$sdk" .sdk)"
-    local scratch_root="${RAWLAB_SWIFTPM_CACHE:-$scratch_base}"
-    local scratch="$scratch_root/${platform}-${arch}-${sdk_key}${suffix}"
+    local scratch
+    scratch="$(_rawlab_swiftpm_scratch_dir "$scratch_base" "$platform" "$arch" "$sdk" "$deploy_target" "$rum_local")"
     mkdir -p "$scratch"
 
     local targets=(RawLabKit RawLabNativeTypes)
@@ -229,16 +309,16 @@ rawlabnative_flags() {
     local lock_dir="$scratch.lock"
     (
         lock_owned=0
+        reclaim_owned=0
+        lock_token=""
         cleanup_lock() {
-            [ "$lock_owned" -eq 1 ] && rmdir "$lock_dir" 2>/dev/null || true
+            [ "$reclaim_owned" -eq 1 ] && rmdir "$lock_dir.reclaim" 2>/dev/null || true
+            [ "$lock_owned" -eq 1 ] && _rawlab_swiftpm_release_lock "$lock_dir" "$lock_token"
         }
         trap 'cleanup_lock' EXIT
         trap 'cleanup_lock; exit 130' INT
         trap 'cleanup_lock; exit 143' TERM
-        while ! mkdir "$lock_dir" 2>/dev/null; do
-            sleep 0.05
-        done
-        lock_owned=1
+        _rawlab_swiftpm_acquire_lock "$lock_dir"
         local bin_dir t
         if [ "$platform" = macos ]; then
             SDKROOT="$sdk" swift build "${build_args[@]}" --scratch-path "$scratch" >&2

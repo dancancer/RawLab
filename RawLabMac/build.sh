@@ -182,26 +182,89 @@ mkdir -p "$APP/Contents/Resources/Licenses/pugixml"
 cp "$ROOT/lutools/third_party/pugixml/LICENSE.md" "$APP/Contents/Resources/Licenses/pugixml/LICENSE.md"
 SDK="$(rawlab_mac_sdk_path)"
 RAW_LIB="$(pkg-config --variable=libdir libraw_r)"
-SWIFTPM_FLAGS=(--package-path "$ROOT" --scratch-path "$BUILD/swiftpm" -c release --arch "$ARCH"
+_HAS_SWIFTPM_HELPER=0
+if [ -f "$ROOT/scripts/ci/swiftpm-rawlabkit.sh" ]; then
+    source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
+    _HAS_SWIFTPM_HELPER=1
+    SWIFTPM_SCRATCH="$(_rawlab_swiftpm_scratch_dir "$BUILD/swiftpm" macos "$ARCH" "$SDK" "$DEPLOYMENT_TARGET" "${RAWLAB_RUM_LOCAL:-0}")"
+else
+    SWIFTPM_SCRATCH="$BUILD/swiftpm"
+fi
+mkdir -p "$SWIFTPM_SCRATCH"
+SWIFTPM_FLAGS=(--package-path "$ROOT" --scratch-path "$SWIFTPM_SCRATCH" -c release --arch "$ARCH"
     -Xswiftc -sdk -Xswiftc "$SDK" -Xswiftc -target -Xswiftc "$ARCH-apple-macosx$DEPLOYMENT_TARGET")
 if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
     SWIFTPM_FLAGS+=(-Xswiftc -DRAWLAB_RUM_LOCAL)
 fi
-SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}"
-SWIFTPM_BIN="$(SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)"
-for spm_target in RawLabKit RawLabNativeTypes RawLabInspectionNative RawLabNative; do
-    if [ ! -e "$SWIFTPM_BIN/$spm_target.swiftmodule" ] && [ ! -e "$SWIFTPM_BIN/Modules/$spm_target.swiftmodule" ]; then
-        SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --target "$spm_target"
+SWIFTPM_BIN=""
+if [ "$_HAS_SWIFTPM_HELPER" = 1 ] && [ "${RAWLAB_RUM_LOCAL:-0}" = 0 ] && { [ "${RAWLAB_SWIFTPM_PREBUILT:-0}" = 1 ] || [ "${RAWLAB_SWIFTPM_PREBUILT_MACOS:-0}" = 1 ]; } && [ -s "$SWIFTPM_SCRATCH/.rawlab-bin-path" ]; then
+    _cached_bin="$(cat "$SWIFTPM_SCRATCH/.rawlab-bin-path")"
+    _prebuilt_ok=1
+    if [ -d "$_cached_bin" ]; then
+        for spm_target in RawLabKit RawLabNativeTypes RawLabInspectionNative RawLabNative; do
+            if ! _rawlab_swiftpm_has_module "$_cached_bin" "$spm_target" || [ ! -f "$_cached_bin/lib$spm_target.a" ]; then
+                _prebuilt_ok=0
+                break
+            fi
+        done
+    else
+        _prebuilt_ok=0
     fi
-    if [ ! -e "$SWIFTPM_BIN/$spm_target.swiftmodule" ] && [ ! -e "$SWIFTPM_BIN/Modules/$spm_target.swiftmodule" ]; then
-        echo "error: $spm_target.swiftmodule not found under $SWIFTPM_BIN" >&2
-        exit 1
+    if [ "$_prebuilt_ok" = 1 ]; then
+        SWIFTPM_BIN="$_cached_bin"
     fi
-    test -f "$SWIFTPM_BIN/lib$spm_target.a" || {
-        echo "error: lib$spm_target.a not found under $SWIFTPM_BIN" >&2
-        exit 1
-    }
-done
+fi
+if [ -z "$SWIFTPM_BIN" ]; then
+    if [ "$_HAS_SWIFTPM_HELPER" = 1 ]; then
+        _swiftpm_lock_dir="$SWIFTPM_SCRATCH.lock"
+        (
+            lock_owned=0
+            reclaim_owned=0
+            lock_token=""
+            cleanup_lock() {
+                [ "$reclaim_owned" -eq 1 ] && rmdir "$_swiftpm_lock_dir.reclaim" 2>/dev/null || true
+                [ "$lock_owned" -eq 1 ] && _rawlab_swiftpm_release_lock "$_swiftpm_lock_dir" "$lock_token"
+            }
+            trap 'cleanup_lock' EXIT
+            trap 'cleanup_lock; exit 130' INT
+            trap 'cleanup_lock; exit 143' TERM
+            _rawlab_swiftpm_acquire_lock "$_swiftpm_lock_dir"
+            SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}"
+            _built_bin="$(SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)"
+            for spm_target in RawLabKit RawLabNativeTypes RawLabInspectionNative RawLabNative; do
+                if ! _rawlab_swiftpm_has_module "$_built_bin" "$spm_target"; then
+                    SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --target "$spm_target"
+                fi
+                if ! _rawlab_swiftpm_has_module "$_built_bin" "$spm_target"; then
+                    echo "error: $spm_target.swiftmodule not found under $_built_bin" >&2
+                    exit 1
+                fi
+                test -f "$_built_bin/lib$spm_target.a" || {
+                    echo "error: lib$spm_target.a not found under $_built_bin" >&2
+                    exit 1
+                }
+            done
+            _rawlab_swiftpm_write_bin_path "$SWIFTPM_SCRATCH" "$_built_bin"
+        )
+        SWIFTPM_BIN="$(cat "$SWIFTPM_SCRATCH/.rawlab-bin-path")"
+    else
+        SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}"
+        SWIFTPM_BIN="$(SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)"
+        for spm_target in RawLabKit RawLabNativeTypes RawLabInspectionNative RawLabNative; do
+            if [ ! -e "$SWIFTPM_BIN/$spm_target.swiftmodule" ] && [ ! -e "$SWIFTPM_BIN/Modules/$spm_target.swiftmodule" ]; then
+                SDKROOT="$SDK" swift build "${SWIFTPM_FLAGS[@]}" --target "$spm_target"
+            fi
+            if [ ! -e "$SWIFTPM_BIN/$spm_target.swiftmodule" ] && [ ! -e "$SWIFTPM_BIN/Modules/$spm_target.swiftmodule" ]; then
+                echo "error: $spm_target.swiftmodule not found under $SWIFTPM_BIN" >&2
+                exit 1
+            fi
+            test -f "$SWIFTPM_BIN/lib$spm_target.a" || {
+                echo "error: lib$spm_target.a not found under $SWIFTPM_BIN" >&2
+                exit 1
+            }
+        done
+    fi
+fi
 SWIFTPM_INCLUDE_FLAGS=(-I "$SWIFTPM_BIN")
 if [ -d "$SWIFTPM_BIN/Modules" ]; then
     SWIFTPM_INCLUDE_FLAGS+=(-I "$SWIFTPM_BIN/Modules")

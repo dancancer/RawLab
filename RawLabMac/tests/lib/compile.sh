@@ -133,6 +133,13 @@ rawlab_mac_test_init() {
     SDK="$RAWLAB_MAC_SDK"
     RAWLAB_MAC_TARGET="$(rawlab_mac_target)"
     export RAWLAB_MAC_SDK RAWLAB_MAC_TARGET
+    if [ -z "${RAWLAB_SWIFTPM_CACHE+x}" ] && [ -d "$RAWLAB_MAC_SDK" ] \
+        && [ -w "$ROOT" ] \
+        && { [ ! -e "$ROOT/.cache" ] || [ -w "$ROOT/.cache" ]; } \
+        && { [ ! -e "$ROOT/.cache/tmp" ] || [ -w "$ROOT/.cache/tmp" ]; }; then
+        RAWLAB_SWIFTPM_CACHE="$ROOT/.cache/tmp/swiftpm-rawlabkit"
+        export RAWLAB_SWIFTPM_CACHE
+    fi
     source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
 }
 
