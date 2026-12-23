@@ -1,6 +1,7 @@
 #include "backends/ai/ai_session.h"
 #include "backends/ai/ansel_runtime.h"
 #include "backends/ai/dualdn_bridge.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include "domain/color/photo_rendering.h"
 #include "base/processing_cancellation.h"
 #include <algorithm>
@@ -24,11 +25,15 @@ std::string v2EngineTag(Mode mode, bool isXTrans) {
     if (isXTrans) return "ansel-xtrans";
     return mode == Mode::Quality ? "dualdn-raw" : "ansel-bayer";
 }
+bool isValidHdrBayerProducer(const std::string& producer) noexcept {
 #ifdef _WIN32
-constexpr const char* hdrBayerProducer = "DirectML";
+    return producer == "DirectML";
+#elif defined(__linux__) && !defined(__ANDROID__)
+    return isLinuxGpuProducerName(producer);
 #else
-constexpr const char* hdrBayerProducer = "CoreML";
+    return producer == "CoreML";
 #endif
+}
 }
 
 AISession::~AISession() {
@@ -36,7 +41,8 @@ AISession::~AISession() {
 }
 
 void AISession::configure(std::string modelDirectory, std::string cacheDirectory, Backend backend) {
-    if (backend != Backend::Cpu && backend != Backend::CoreML && backend != Backend::Auto && backend != Backend::DirectML)
+    if (backend != Backend::Cpu && backend != Backend::CoreML &&
+        backend != Backend::Auto && backend != Backend::DirectML && backend != Backend::LinuxGpu)
         throw std::invalid_argument("invalid AI backend");
     if (modelDirectory_ != modelDirectory || cacheDirectory_ != cacheDirectory || backend_ != backend) {
         modelDirectory_ = std::move(modelDirectory); cacheDirectory_ = std::move(cacheDirectory); backend_ = backend;
@@ -72,6 +78,12 @@ std::string AISession::runtimeVersion(bool refreshDevice) {
         if (backend_ == Backend::Auto || backend_ == Backend::DirectML) {
             if (refreshDevice) selectedDevice_.reset();
             if (!selectedDevice_) selectedDevice_ = findDirectMLAdapter(deviceID_);
+            diagnostics_.device(*selectedDevice_);
+        }
+#elif defined(__linux__) && !defined(__ANDROID__)
+        if (backend_ == Backend::Auto || backend_ == Backend::LinuxGpu) {
+            if (refreshDevice) selectedDevice_.reset();
+            if (!selectedDevice_) selectedDevice_ = findLinuxAiAdapter(deviceID_, refreshDevice);
             diagnostics_.device(*selectedDevice_);
         }
 #else
@@ -500,6 +512,8 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
 std::string AISession::hdrBayerKey(const std::string& path, bool legacySonyCrop, const std::string& sourceIdentity) {
 #ifdef _WIN32
     const bool supported = backend_ == Backend::Auto || backend_ == Backend::DirectML;
+#elif defined(__linux__) && !defined(__ANDROID__)
+    const bool supported = (backend_ == Backend::Auto || backend_ == Backend::LinuxGpu) && linuxAiHardwareAvailable();
 #else
     const bool supported = (backend_ == Backend::Auto || backend_ == Backend::CoreML) && CoreMLGraph::gpuPlanAvailable();
 #endif
@@ -537,10 +551,11 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
     };
     DenoiseCache cache(cacheDirectory_);
     std::string producer;
-    if (cache.verify(key, CacheKind::Raw, source.width, source.height, {}, &producer) && producer == hdrBayerProducer) {
+    if (cache.verify(key, CacheKind::Raw, source.width, source.height, {}, &producer) && isValidHdrBayerProducer(producer)) {
         notify(progress, Phase::Raw, 1, 1);
         validateIdentity();
         notify(progress, Phase::Saving, 1, 1);
+        lastBackend = producer;
     } else {
         const auto noise = selectNoiseProfile(source);
         const bool useAnsel = package_->isV2() && mode_ == Mode::Fast;
@@ -559,7 +574,7 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
                 [&](size_t done, size_t total) { return progress(Phase::Raw, done, total); }, execution)
             : denoiseRaw(source, *package_, noise, backend_, report,
                 [&](size_t done, size_t total) { return progress(Phase::Raw, done, total); }, execution);
-        if (report.backend != hdrBayerProducer)
+        if (!isValidHdrBayerProducer(report.backend))
             throw Unsupported("HDR Bayer AI did not run on the platform GPU");
         validateIdentity();
         notify(progress, Phase::Saving, 0, 1);
@@ -569,16 +584,16 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
             validateIdentity();
             checkProcessingCancellation();
         });
+        lastBackend = report.backend;
     }
     try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {key}); }
     catch (const std::filesystem::filesystem_error&) {}
-    lastBackend = hdrBayerProducer;
 }
 
 RAWBayerOverride AISession::loadHDRBayer(const std::string& key, const RAWBayerSource& metadata) {
     std::string producer;
     auto raw = DenoiseCache(cacheDirectory_).load(key, CacheKind::Raw, metadata.width, metadata.height, {}, &producer);
-    if (!raw || producer != hdrBayerProducer)
+    if (!raw || !isValidHdrBayerProducer(producer))
         throw NotReady("The HDR Bayer AI result is missing or invalid; prepare this photo before rendering or exporting");
     lastBackend = producer;
     return {metadata.width, metadata.height, std::move(raw->values), {}, true};

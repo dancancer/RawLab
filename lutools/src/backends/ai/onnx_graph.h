@@ -7,9 +7,14 @@
 #include <string>
 #include <vector>
 
+namespace Ort {
+struct Env;
+}
+
 namespace sony2fuji::ai {
 
-enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3 };
+enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3, LinuxGpu = 4 };
+Ort::Env& sharedOrtEnvironment();
 enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine };
 struct GraphSignature {
     std::vector<std::string> inputNames;
