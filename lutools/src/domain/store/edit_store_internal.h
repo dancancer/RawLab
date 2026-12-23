@@ -41,6 +41,14 @@ void mergeUnknownSlices(Json& dst, const Json& src);
 std::string sanitizeUtf8StringField(const std::string& s);
 std::string safeRawUnusableBlobForJson(const std::string& rawBytes);
 std::string dumpSafeJson(const Json& j);
+// 编辑记录或快照内容里的蒙版（[state.]settings.localMasks 或 Settings.LocalMasks）；没有时为空指针。
+Json* localMasksInEdit(Json& edit);
+// 代理看到的蒙版不含 raster.data，送回时也就没有。true 表示要先对照照片当前的蒙版补齐：
+// raster 没有 data，或图层漏写了 components（写成空列表是明确删除）。
+bool needsStoredRasterMask(const Json& localMasks);
+// 从照片当前的编辑记录按图层 id 和组件 id 补齐 data；送回的其他 raster 字段必须与那张蒙版一致，
+// 找不到唯一对应的蒙版时抛 StoreError。
+void fillRasterMaskData(Json& localMasks, const std::string& storedEdit);
 Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::string& rendition, bool isIos);
 bool validateSnapshotRow(
     const std::string& snapshotId,
