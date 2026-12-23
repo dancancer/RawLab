@@ -83,11 +83,16 @@ void CameraWorkspaceController::open(const Settings& settings) {
 
 void CameraWorkspaceController::adopt(CameraLink* link) {
     connect(link, &CameraLink::statusChanged, this, [this] {
-        if (!quitting_ || !usb_->closed() || !wifi_->closed()) return;
-        quitProblem_ = usb_->problem();
-        if (quitProblem_.isEmpty()) emit quitReady();
-        else emit quittingChanged();
+        if (!quitting_ || !usb_->closed() || !wifi_->closed() || std::exchange(finishing_, true)) return;
+        // Closed 可能先于“照片没保存”的信号被看到，排到它们后面再下结论。
+        QMetaObject::invokeMethod(this, &CameraWorkspaceController::finishQuit, Qt::QueuedConnection);
     });
+}
+
+void CameraWorkspaceController::finishQuit() {
+    quitProblem_ = usb_->unsavedShot();
+    if (quitProblem_.isEmpty()) emit quitReady();
+    else emit quittingChanged();
 }
 
 void CameraWorkspaceController::save() {

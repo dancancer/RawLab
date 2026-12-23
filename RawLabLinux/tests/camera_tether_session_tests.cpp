@@ -4,6 +4,7 @@
 #include "fake_camera_transport.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -32,6 +33,21 @@ QByteArray jpeg() {
     return bytes;
 }
 
+// 另一个进程把内存拍摄写完、还没来得及改名就崩溃了。
+void crashWhileStoring(const CameraImportStore::Locations& locations, const QByteArray& bytes) {
+    const pid_t child = ::fork();
+    if (child == 0) {
+        CameraImportStore store(locations);
+        CameraError error;
+        const QString sha256 = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        auto* transfer = store.begin(QStringLiteral("camera"),
+            MemoryCapture{QStringLiteral("/"), QStringLiteral("capt0000.arw"), quint64(bytes.size()), sha256}, &error).release();
+        transfer->write(bytes.constData(), static_cast<size_t>(bytes.size()));
+        ::_exit(0);
+    }
+    ::waitpid(child, nullptr, 0);
+}
+
 QByteArray readFile(const QString& path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -41,6 +57,8 @@ CameraTetherSession::Timing quick() {
     CameraTetherSession::Timing timing;
     timing.eventPoll = 10ms;
     timing.shutterTimeout = 300ms;
+    timing.lastShotGrace = 400ms;
+    timing.partnerWait = 50ms;
     return timing;
 }
 
@@ -369,6 +387,99 @@ private slots:
         QTRY_COMPARE(rig.imported.size(), 1);
     }
 
+    // 有些相机要等曝光结束才从快门命令返回，限时要从那之后算起。
+    void aShutterCommandThatBlocksDoesNotEatIntoTheTimeout() {
+        Rig rig;
+        rig.camera->shutterBlocks = 400ms;
+        rig.camera->onShutter = [](FakeCamera& c) {
+            c.addLater(100ms, [](FakeCamera& later) { later.addCardShot(QStringLiteral("DSC00001.ARW"), payload('b')); });
+        };
+        rig.connectCamera();
+        rig.session->pressShutter();
+        QTRY_COMPARE(rig.shutters.size(), 1);
+        QCOMPARE(rig.shutters[0], CameraErrorCode::None);
+        QTRY_COMPARE(rig.imported.size(), 1);
+    }
+
+    void aShotInFlightIsSavedBeforeLeaving_data() {
+        QTest::addColumn<bool>("quit");
+        QTest::addColumn<bool>("toCard");
+        QTest::newRow("disconnect, camera memory") << false << false;
+        QTest::newRow("disconnect, memory card") << false << true;
+        QTest::newRow("quit, camera memory") << true << false;
+        QTest::newRow("quit, memory card") << true << true;
+    }
+    void aShotInFlightIsSavedBeforeLeaving() {
+        QFETCH(bool, quit);
+        QFETCH(bool, toCard);
+        CameraTetherSession::Timing timing = quick();
+        timing.shutterTimeout = timing.lastShotGrace = 5s;
+        timing.partnerWait = 500ms;
+        Rig rig(timing);
+        rig.camera->onShutter = [toCard](FakeCamera& c) {
+            const auto add = [toCard](const char* name, char seed) {
+                return [toCard, name, seed](FakeCamera& later) {
+                    if (toCard) later.addCardShot(QString::fromLatin1(name), payload(seed));
+                    else later.addMemoryShot(QString::fromLatin1(name), payload(seed));
+                };
+            };
+            c.addLater(200ms, add("capt0000.arw", 'r'));
+            c.addLater(350ms, add("capt0001.jpg", 'j'));
+        };
+        rig.connectCamera(CaptureTarget::CameraMemory);
+        rig.session->pressShutter();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Capturing);
+        if (quit) rig.session->shutdown();
+        else rig.session->disconnectCamera();
+        QTRY_COMPARE(rig.phase(), quit ? CameraPhase::Closed : CameraPhase::Idle);
+        QTRY_COMPARE(rig.shutters, QVector<CameraErrorCode>{CameraErrorCode::None});
+        QTRY_COMPARE(rig.imported.size(), 2);
+        QCOMPARE(readFile(rig.imported[0].path), payload('r'));
+        QCOMPARE(readFile(rig.imported[1].path), payload('j'));
+    }
+
+    void leavingBetweenTheRawAndItsJpegSavesBoth() {
+        CameraTetherSession::Timing timing = quick();
+        timing.partnerWait = 1s;
+        Rig rig(timing);
+        rig.connectCamera(CaptureTarget::CameraMemory);
+        rig.camera->set([](FakeCamera& c) {
+            c.addMemoryShot(QStringLiteral("capt0000.arw"), payload('r'));
+            c.addLater(300ms, [](FakeCamera& later) { later.addMemoryShot(QStringLiteral("capt0001.jpg"), payload('j')); });
+        });
+        QTRY_COMPARE(rig.imported.size(), 1);
+        rig.session->disconnectCamera();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        QTRY_COMPARE(rig.imported.size(), 2);
+    }
+
+    void aShotThatNeverArrivesIsReportedWhenLeaving() {
+        CameraTetherSession::Timing timing = quick();
+        timing.shutterTimeout = 60s;
+        Rig rig(timing);
+        rig.connectCamera(CaptureTarget::CameraMemory);
+        rig.session->pressShutter();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Capturing);
+        rig.session->disconnectCamera();
+        QTRY_COMPARE_WITH_TIMEOUT(rig.phase(), CameraPhase::Idle, 2000);
+        QTRY_COMPARE(rig.shutters, QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
+    }
+
+    void leavingADeadCameraDoesNotWaitForTheShot() {
+        CameraTetherSession::Timing timing = quick();
+        timing.shutterTimeout = timing.lastShotGrace = 60s;
+        Rig rig(timing);
+        rig.connectCamera(CaptureTarget::CameraMemory);
+        rig.session->pressShutter();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Capturing);
+        rig.session->shutdown();
+        QTest::qWait(100);
+        QCOMPARE(rig.phase(), CameraPhase::Capturing);
+        rig.camera->set([](FakeCamera& c) { c.plugged = false; });
+        QTRY_COMPARE_WITH_TIMEOUT(rig.phase(), CameraPhase::Closed, 2000);
+        QTRY_COMPARE(rig.shutters, QVector<CameraErrorCode>{CameraErrorCode::ConnectionLost});
+    }
+
     void aShutterPressStuckBehindSlowWorkDoesNotFireLater() {
         CameraTetherSession::Timing timing = quick();
         timing.staleShutter = 50ms;
@@ -481,29 +592,46 @@ private slots:
         rig.connectCamera(CaptureTarget::CameraMemory);
         rig.camera->shootToMemory(QStringLiteral("capt0000.arw"), payload('q'));
         QTRY_COMPARE(rig.phase(), CameraPhase::HoldingCapture);
+        // 同一次快门的 JPEG 还在相机里排队。
+        rig.camera->shootToMemory(QStringLiteral("capt0001.jpg"), payload('p'));
         QVERIFY(blocker.remove());
         rig.session.reset();
-        QCOMPARE(rig.files().size(), 1);
+        QCOMPARE(rig.files().size(), 2);
     }
 
     void anInterruptedCaptureIsRecoveredOnTheNextStart() {
         Rig rig;
         const QByteArray bytes = payload('i');
-        const pid_t child = ::fork();
-        if (child == 0) {
-            CameraImportStore store({rig.root, rig.metadata});
-            CameraError error;
-            auto* transfer = store.begin(QStringLiteral("camera"), MemoryCapture{QStringLiteral("/"), QStringLiteral("capt0000.arw"), quint64(bytes.size())}, &error).release();
-            transfer->write(bytes.constData(), static_cast<size_t>(bytes.size()));
-            ::_exit(0);
-        }
-        ::waitpid(child, nullptr, 0);
+        crashWhileStoring({rig.root, rig.metadata}, bytes);
         rig.session->recoverInterruptedImports();
         QTRY_COMPARE(rig.recoveries.size(), 1);
         QCOMPARE(rig.recoveries[0].recovered.size(), 1);
         QCOMPARE(readFile(rig.recoveries[0].recovered[0].path), bytes);
         rig.connectCamera();
         QCOMPARE(rig.recoveries.size(), 1);
+    }
+
+    void aFailedRecoveryIsTriedAgainOnTheNextConnection() {
+        Rig rig;
+        const QByteArray bytes = payload('i');
+        crashWhileStoring({rig.root, rig.metadata}, bytes);
+        const QString away = rig.dir.filePath(QStringLiteral("away"));
+        QVERIFY(QDir().rename(rig.metadata, away));
+        QFile blocker(rig.metadata);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        rig.connectCamera();
+        QTRY_COMPARE(rig.rejected.size(), 1);
+        QCOMPARE(rig.rejected[0].code, CameraErrorCode::StorageUnavailable);
+        QVERIFY(rig.recoveries.isEmpty());
+
+        QVERIFY(blocker.remove());
+        QVERIFY(QDir().rename(away, rig.metadata));
+        rig.session->disconnectCamera();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        rig.connectCamera();
+        QTRY_COMPARE(rig.recoveries.size(), 1);
+        QCOMPARE(readFile(rig.recoveries[0].recovered[0].path), bytes);
     }
 
     void aHeldCaptureCanBeDiscarded() {
@@ -568,6 +696,7 @@ private slots:
         QVERIFY(!rig.session->takeLiveViewFrame());
     }
 
+    // “按时”：等在途照片时最多用完 lastShotGrace，其余状态立即退出。
     void shutsDownPromptlyFromAnyState_data() {
         QTest::addColumn<int>("phase");
         QTest::newRow("idle") << int(CameraPhase::Idle);
@@ -601,6 +730,9 @@ private slots:
         QTRY_COMPARE(rig.phase(), CameraPhase::Closed);
         rig.session.reset();
         QVERIFY2(clock.elapsed() < 2000, qPrintable(QString::number(clock.elapsed())));
+        if (phase == int(CameraPhase::Capturing)) {
+            QTRY_COMPARE(rig.shutters, QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
+        }
         QVERIFY(rig.camera->get(&FakeCamera::destroyed));
         QVERIFY(rig.partials().isEmpty());
         // 所有相机调用都在同一个线程上，且不是界面线程。

@@ -190,6 +190,42 @@ private slots:
         verifyNoWarnings();
     }
 
+    // 按过快门、照片没来就断开或退出：先看得见在等，等不到再说清楚。
+    void leavingStates_data() { locales(); }
+    void leavingStates() {
+        load();
+        if (QTest::currentTestFailed()) return;
+        usb_->set([](FakeCamera& c) { c.previewJpeg = scenery(77, {1024, 680}); });
+        openWorkspace();
+        click("cameraConnectButton");
+        QTRY_VERIFY(cameras_->usb()->listed());
+        click("cameraTetherTab");
+        click("cameraShutterButton");
+        QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("capturing"));
+        click("cameraDisconnectButton");
+        QTRY_VERIFY(visible("cameraLeavingText"));
+        QVERIFY(!item("cameraDisconnectButton")->isEnabled());
+        QVERIFY(!item("cameraShutterButton")->isEnabled());
+        check("usb-waiting-for-last-photo");
+        QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("idle"));
+        QTRY_VERIFY(!cameras_->usb()->problem().isEmpty());
+        check("usb-shot-may-be-lost");
+
+        click("cameraConnectButton");
+        click("cameraShutterButton");
+        QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("capturing"));
+        QSignalSpy ready(cameras_.get(), &CameraWorkspaceController::quitReady);
+        QVERIFY(!window_->close());
+        QTRY_VERIFY(popupOpen("cameraQuitPopup"));
+        check("quit-waiting", "cameraQuitPopup");
+        QTRY_VERIFY(visible("cameraQuitConfirm"));
+        check("quit-photo-lost", "cameraQuitPopup");
+        QCOMPARE(ready.size(), 0);
+        click("cameraQuitConfirm");
+        QCOMPARE(ready.size(), 1);
+        verifyNoWarnings();
+    }
+
     void wifiStates_data() { locales(); }
     void wifiStates() {
         sony_->set([](LoopbackSonyCamera& c) {
@@ -355,7 +391,6 @@ private slots:
         QVERIFY(!window_->close());
         QVERIFY(window_->isVisible());
         QTRY_VERIFY(popupOpen("cameraQuitPopup"));
-        check("quit-waiting", "cameraQuitPopup");
         usb_->set([](FakeCamera& c) { c.hold = false; });
         QTRY_COMPARE(ready.size(), 1);
         QCOMPARE(quit.size(), 1);
@@ -402,6 +437,8 @@ private:
         cameras_ = std::make_unique<CameraWorkspaceController>(locations, [this, sonyNeedsLogin](const CameraImportStore::Locations& active) {
             CameraTetherSession::Timing timing;
             timing.eventPoll = 10ms;
+            timing.lastShotGrace = 1500ms;
+            timing.partnerWait = 100ms;
             auto access = std::make_shared<SonyAccessStore>(data_->filePath(QStringLiteral("sony-access.json")));
             SonyWifiImportTransport::Options wifi;
             wifi.clientIdFile = data_->filePath(QStringLiteral("client-id"));

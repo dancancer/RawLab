@@ -37,7 +37,7 @@ public:
         qint64 modifiedEpochSec = 0;
         QString partialPath;
         QString path;
-        QString sha256;
+        QString sha256;  // 相机内存拍摄从登记时就有，卡里的照片到 Prepared 才有
         Stage stage = Stage::Downloading;
     };
 

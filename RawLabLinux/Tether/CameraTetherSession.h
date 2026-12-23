@@ -79,8 +79,15 @@ struct CameraImportSummary {
 //   session.pressShutter();           → shutterFinished；照片本身走 photoImported
 //
 // 每个写入本机的原件（读卡、遥控、机身快门）都恰好发一次 photoImported。
-// 存储卡里的文件从不删除。disconnectCamera / shutdown 会先取完相机内存里已经拍好的照片，还没连上时则取消连接。
-// 析构会等线程退出，最坏要等当前这次相机调用返回；不想让界面等待时先调 shutdown()，看到 Closed 再析构。
+// 存储卡里的文件从不删除。
+//
+// 断开与退出会先收完在途的照片，所以可能要等一会儿：
+//   - 按过快门、照片还没到（phase 为 Capturing）：最多等 Timing::lastShotGrace，期间 phase 不变；
+//     等到就照常入库，等不到则以 shutterFinished(ShotMayBeLost) 报告。
+//   - 刚收到一张照片：等 Timing::partnerWait，以免丢掉 RAW+JPEG 的另一张。
+//   - 相机已断线：不再等待，以 shutterFinished(ConnectionLost) 报告。
+//   - 还没连上时取消连接，其余情况立即结束。正在传输的一张会先传完，卡内批量导入则直接中断，下次可以重来。
+// 析构同样要等以上过程和当前这次相机调用结束；不想让界面卡住就先调 shutdown()，看到 Closed 再析构。
 class CameraTetherSession : public QObject {
     Q_OBJECT
 
@@ -90,6 +97,10 @@ public:
         std::chrono::milliseconds eventPoll{100};  // 也是命令（含快门）的最大等待时间
         std::chrono::milliseconds shutterTimeout{75000};  // 覆盖 30 秒曝光加等长的机内降噪
         std::chrono::milliseconds staleShutter{2000};
+        // 按过快门后断开或退出时，最多再等这么久。覆盖常见的曝光、机内处理和传输；
+        // 更长的曝光会等不到，以 ShotMayBeLost 报告。
+        std::chrono::milliseconds lastShotGrace{15000};
+        std::chrono::milliseconds partnerWait{1500};  // 收到一张后等这么久没有下一张，才认为 RAW+JPEG 收齐了
     };
 
     CameraTetherSession(std::unique_ptr<CameraTransport> transport, CameraImportStore::Locations locations,
@@ -100,8 +111,7 @@ public:
 
     CameraTetherStatus status() const;
 
-    // 收尾上次崩溃或断电时中断的导入。应用启动时调用可以尽早找回照片；
-    // 没调用过的话，第一次连接相机前会自动执行。
+    // 收尾上次崩溃或断电时中断的导入。每次连接相机前都会自动执行，应用启动时调用可以更早找回照片。
     void recoverInterruptedImports();
     void scanCameras();
     void connectCamera(const CameraPort& port, CaptureTarget target = CaptureTarget::MemoryCard);
@@ -147,7 +157,7 @@ private:
     Command nextCommand();  // 没有命令时为空
     void tick();
 
-    void recoverOnce();
+    void recover();
     void scan();
     void connectTo(const CameraPort& port, CaptureTarget target);
     void disconnectNow();
@@ -162,11 +172,14 @@ private:
     void reject(CameraErrorCode code, const char* reason);
     bool leaveIfLost(const CameraError& error);
     void pollCapture();
+    bool lostWhilePolling(const CameraError& error);
     void drainCaptures();
     void beginCardOperation(CameraPhase phase);
     void ingest(const CapturedPhoto& photo);
+    void saveCardCapture(const CardPhoto& photo);
+    void saveMemoryCapture(const MemoryCapture& photo);
     bool storeHeld();
-    CameraError importCardPhoto(const CardPhoto& photo, ImportedOriginal* original);
+    CameraError importCardPhoto(const CardPhoto& photo, ImportedOriginal* original, const std::atomic<bool>& abort);
     void importNextFromCard();
     void finishImport(const CameraError& stoppedBy);
     void finishShutter(const CameraError& error);
@@ -193,13 +206,13 @@ private:
     // 以下只在工作线程访问。
     std::unique_ptr<CameraTransport> transport_;
     std::unique_ptr<CameraImportStore> store_;
-    bool recovered_ = false;
     CameraTetherStatus status_;
     std::vector<CardPhoto> importQueue_;
     size_t importNext_ = 0;
     CameraImportSummary importSummary_;
     std::optional<HeldCapture> held_;
     std::chrono::steady_clock::time_point shutterDeadline_{};
+    std::chrono::steady_clock::time_point lastCaptureAt_{};
     std::chrono::steady_clock::time_point nextFrameAt_{};
     std::chrono::steady_clock::time_point nextProgressAt_{};
     quint64 frameSequence_ = 0;

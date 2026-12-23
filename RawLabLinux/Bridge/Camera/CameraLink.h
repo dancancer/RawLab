@@ -87,6 +87,7 @@ public:
     bool previewLoading() const { return previewLoading_; }
 
     bool closed() const { return status_.phase == CameraPhase::Closed; }
+    QString unsavedShot() const { return unsavedShot_; }  // 最近一次快门的照片没能存下来时的说明，否则为空
     void setAddress(const QString& address);
     void setImportFolder(const QString& folder) { session_->setImportFolder(folder); }
     void recoverInterruptedImports() { session_->recoverInterruptedImports(); }
@@ -132,6 +133,7 @@ signals:
 private:
     void followStatus();
     void fail(const CameraError& error);
+    void failShot(const CameraError& error);
     void setProblem(const CameraProblem& problem);
     void setNotice(const QString& notice);
     void setAccessPrompt(const QVariantMap& prompt);
@@ -147,7 +149,8 @@ private:
     QVariantList cameras_;
     CameraPhotoModel photos_;
     bool listed_ = false;
-    bool cardPhotoSaved_ = false;
+    bool fromCard_ = false;  // 紧接着的 photoImported / photoFailed 属于卡内导入
+    bool leaving_ = false;   // 已经要求断开，会话还在收最后的照片
     QPair<int, int> visibleRows_{0, -1};
     CameraProblem problem_;
     QString notice_;
@@ -156,6 +159,7 @@ private:
     QString latestShot_;
     QString heldPhoto_;
     QString failedPhoto_;
+    QString unsavedShot_;
     QVariantMap accessPrompt_;
     QString address_;
     QImage previewImage_;

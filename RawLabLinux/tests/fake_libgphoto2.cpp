@@ -74,6 +74,7 @@ int gp_abilities_list_lookup_model(CameraAbilitiesList*, const char*) { return 0
 int gp_abilities_list_get_abilities(CameraAbilitiesList*, int, CameraAbilities* abilities) {
     *abilities = {};
     abilities->operations = static_cast<CameraOperation>(state.operations);
+    std::strcpy(abilities->id, state.driver);
     return GP_OK;
 }
 

@@ -112,8 +112,17 @@ private slots:
         QTRY_COMPARE(summaries.size(), 2);
         QVERIFY2(errors.isEmpty(), lastError().constData());
         QCOMPARE(summaries[1].reused, 2);
-        session.shutdown();
+
+        // 快门一按下就退出：驱动约 100 毫秒后才报告照片，也要收下。
+        const qsizetype before = imported.size();
+        connect(&session, &CameraTetherSession::statusChanged, this, [&session] {
+            if (session.status().phase == CameraPhase::Capturing) session.shutdown();
+        });
+        session.pressShutter();
         QTRY_COMPARE(session.status().phase, CameraPhase::Closed);
+        QTRY_COMPARE(shutters.size(), 2);
+        QVERIFY2(!shutters[1], qPrintable(shutters[1].detail));
+        QTRY_COMPARE(imported.size(), before + 1);
     }
 };
 

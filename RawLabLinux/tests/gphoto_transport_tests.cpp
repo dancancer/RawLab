@@ -5,12 +5,14 @@
 #include "fake_libgphoto2.h"
 
 #include <gphoto2/gphoto2-camera.h>
+#include <gphoto2/gphoto2-setting.h>
 
 #include <QDir>
 #include <QFile>
 #include <QProcess>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -26,6 +28,28 @@ void writeFile(const QString& path, const QByteArray& bytes) {
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
     QCOMPARE(file.write(bytes), bytes.size());
+}
+
+QByteArray readFile(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+#define RESOLVE(library, name) reinterpret_cast<decltype(&::name)>(::dlsym(library, #name))
+
+// ptp2 把内存拍摄放进驱动缓存的那几步。每个进程第一次这样做时，libgphoto2 会自己保存一遍全部设置。
+void cacheAShotLikePtp2(void* library) {
+    CameraFilesystem* filesystem = nullptr;
+    CameraFile* file = nullptr;
+    GPContext* context = RESOLVE(library, gp_context_new)();
+    QVERIFY(RESOLVE(library, gp_filesystem_new)(&filesystem) >= GP_OK);
+    QVERIFY(RESOLVE(library, gp_file_new)(&file) >= GP_OK);
+    QVERIFY(RESOLVE(library, gp_file_append)(file, "shot", 4) >= GP_OK);
+    QVERIFY(RESOLVE(library, gp_filesystem_append)(filesystem, "/", "capt0000.jpg", context) >= GP_OK);
+    QVERIFY(RESOLVE(library, gp_filesystem_set_file_noop)(filesystem, "/", "capt0000.jpg", GP_FILE_TYPE_NORMAL, file, context) >= GP_OK);
+    RESOLVE(library, gp_file_unref)(file);
+    RESOLVE(library, gp_filesystem_free)(filesystem);
+    RESOLVE(library, gp_context_unref)(context);
 }
 
 FakeGphoto2& fake() {
@@ -47,9 +71,45 @@ class GphotoTransportTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // libgphoto2 会读写 ~/.gphoto/settings，不碰测试者自己的。
+    void initTestCase() { qputenv("HOME", home_.path().toUtf8()); }
     void init() { fake() = FakeGphoto2{}; }
 
-    // 以下两个用例使用系统安装的 libgphoto2.so.6。
+    // 以下三个用例使用系统安装的 libgphoto2.so.6。
+    // 连接期间随时可能崩溃，所以我们改的 capturetarget 不能出现在用户的设置文件里。
+    void theUsersGphotoSettingsFileIsNeverChanged_data() {
+        QTest::addColumn<QByteArray>("before");
+        QTest::newRow("no settings yet") << QByteArray();
+        QTest::newRow("own settings") << QByteArray("gphoto2=port=usb:\nptp2=capturetarget=sdram\n");
+    }
+    void theUsersGphotoSettingsFileIsNeverChanged() {
+        QFETCH(QByteArray, before);
+        const QString settings = home_.filePath(QStringLiteral(".gphoto/settings"));
+        QFile::remove(settings);
+        if (!before.isEmpty()) writeFile(settings, before);
+        QTemporaryDir card;
+        writeFile(card.filePath(QStringLiteral("DSC00001.JPG")), "jpeg");
+        // 与被测代码用的是同一份已加载的库，读到的是它内存里的设置。
+        void* const library = ::dlopen("libgphoto2.so.6", RTLD_NOW);
+        const auto target = [library] {
+            char value[1024] = {};
+            RESOLVE(library, gp_setting_get)(const_cast<char*>("ptp2"), const_cast<char*>("capturetarget"), value);
+            return QByteArray(value);
+        };
+
+        GphotoUsbTransport transport;
+        CameraInfo info;
+        QVERIFY(!transport.open({QStringLiteral("Directory Browse"), QStringLiteral("disk:") + card.path()}, CaptureTarget::MemoryCard, &info, kNever));
+        QCOMPARE(target(), QByteArray("card"));
+        QCOMPARE(readFile(settings), before);
+        cacheAShotLikePtp2(library);
+        QCOMPARE(readFile(settings), before);
+        QCOMPARE(QFile::exists(settings), !before.isEmpty());
+        transport.close();
+        QVERIFY(target() != QByteArray("card"));
+        QCOMPARE(readFile(settings), before);
+    }
+
     void theSystemLibraryLoadsWithoutACamera() {
         GphotoUsbTransport transport;
         std::vector<CameraPort> ports;
@@ -71,6 +131,7 @@ private slots:
         writeFile(card.filePath(QStringLiteral("DCIM/100TEST/DSC00001.ARW")), raw);
         writeFile(card.filePath(QStringLiteral("DCIM/100TEST/DSC00001.JPG")), jpeg);
         writeFile(card.filePath(QStringLiteral("DCIM/100TEST/MOVIE.MP4")), "video");
+        writeFile(card.filePath(QStringLiteral("ROOT.JPG")), "a real file in the top folder");
         GphotoUsbTransport transport;
         CameraInfo info;
         const CameraError error = transport.open(
@@ -79,8 +140,10 @@ private slots:
         QVERIFY(!info.canPressShutter && !info.canPreview);
         std::vector<CardPhoto> photos;
         QVERIFY(!transport.listCard(&photos, kNever));
-        QCOMPARE(photos.size(), 2u);
-        const CardPhoto first = photos[0].name.endsWith(QStringLiteral("ARW")) ? photos[0] : photos[1];
+        QCOMPARE(photos.size(), 3u);
+        const CardPhoto first = *std::find_if(photos.begin(), photos.end(), [](const CardPhoto& photo) {
+            return photo.name.endsWith(QStringLiteral("ARW"));
+        });
         QCOMPARE(first.folder, QStringLiteral("/DCIM/100TEST"));
         QCOMPARE(first.size, quint64(raw.size()));
         QCOMPARE(first.modifiedEpochSec, QFileInfo(card.filePath(QStringLiteral("DCIM/100TEST/DSC00001.ARW"))).lastModified().toSecsSinceEpoch());
@@ -186,6 +249,53 @@ private slots:
         QByteArray bytes;
         QVERIFY(!downloadInto(transport, arrived[0], &bytes));
         QCOMPARE(bytes, QByteArray(5000, 'm'));
+    }
+
+    void olderCanonCapturesInAStoreRootAreMemoryCaptures() {
+        GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
+        CameraInfo info;
+        fake().files = {{"/store_80000001/capt0000.jpg", "memory"},
+                        {"/store_00010001/capt0007.jpg", "copied there by the user"},
+                        {"/store_00010001/DCIM/100CANON/CAPT0001.JPG", "card"},
+                        {"/store_00010001/DCIM/100CANON/capt0002.jpg", "card"}};
+        fake().events = {{GP_EVENT_FILE_ADDED, "/store_80000001/capt0000.jpg"},
+                         {GP_EVENT_FILE_ADDED, "/store_00010001/DCIM/100CANON/CAPT0001.JPG"},
+                         {GP_EVENT_FILE_ADDED, "/store_00010001/DCIM/100CANON/capt0002.jpg"}};
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        std::optional<CapturedPhoto> photo;
+        QVERIFY(!transport.nextCapture(0, &photo) && photo);
+        QVERIFY(std::holds_alternative<MemoryCapture>(*photo));
+        QVERIFY(!transport.nextCapture(0, &photo) && photo);
+        QVERIFY(std::holds_alternative<CardPhoto>(*photo));
+        QVERIFY(!transport.nextCapture(0, &photo) && photo);
+        QVERIFY(std::holds_alternative<CardPhoto>(*photo));
+
+        // 驱动把那张内存拍摄也列在目录里，读卡时不能再出现；用户自己放在卡根目录的同类名字照常列出。
+        std::vector<CardPhoto> photos;
+        QVERIFY(!transport.listCard(&photos, kNever));
+        QStringList names;
+        for (const CardPhoto& card : photos) names += card.folder + QLatin1Char('/') + card.name;
+        names.sort();
+        QCOMPARE(names, (QStringList{QStringLiteral("/store_00010001/DCIM/100CANON/CAPT0001.JPG"),
+                                     QStringLiteral("/store_00010001/DCIM/100CANON/capt0002.jpg"),
+                                     QStringLiteral("/store_00010001/capt0007.jpg")}));
+    }
+
+    void theCardListingLeavesOutShotsHeldInCameraMemory() {
+        CameraInfo info;
+        std::vector<CardPhoto> photos;
+        fake().files = {{"/capt0000.arw", "memory"}, {"/store_00010001/DCIM/100/DSC1.ARW", "card"}};
+        GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.listCard(&photos, kNever));
+        QCOMPARE(photos.size(), 1u);
+        QCOMPARE(photos[0].name, QStringLiteral("DSC1.ARW"));
+
+        // 不走 PTP 的老相机，根目录里是真正的文件。
+        fake().driver = "sierra";
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.listCard(&photos, kNever));
+        QCOMPARE(photos.size(), 2u);
     }
 
     // RAW+JPEG 的两张之间夹着属性变化和“拍摄完成”事件。会话断开前靠 nextCapture 返回空来判断已经取完。
@@ -297,6 +407,9 @@ private slots:
         transport.stopPreview();
         QCOMPARE(fake().viewfinder, 0);
     }
+
+private:
+    QTemporaryDir home_;
 };
 
 QTEST_GUILESS_MAIN(GphotoTransportTests)

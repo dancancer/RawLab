@@ -19,6 +19,8 @@ Popup {
 
     readonly property var link: controller ? (wifiSelected ? controller.wifi : controller.usb) : null
     readonly property bool connected: link && link.connected
+    readonly property bool leaving: link && link.phase === "leaving"
+    onLeavingChanged: { leavingDelay.elapsed = false; leavingDelay.running = leaving }
     readonly property bool showTether: connected && tetherSelected && (link.canPressShutter || link.canPreview)
     // 取景会让相机发热、占住反光镜，只在看得见的时候开着。
     readonly property bool wantsLiveView: opened && showTether && link.canPreview
@@ -184,8 +186,25 @@ Popup {
                         Accessible.name: tooltipText
                         onClicked: root.link.refreshPhotos()
                     }
+                    // 断开前要等最后一张照片，最长十几秒；一眨眼就完成的不显示。
+                    Timer { id: leavingDelay; property bool elapsed: false; interval: 300; onTriggered: elapsed = true }
+                    BusyIndicator {
+                        visible: root.leaving && leavingDelay.elapsed
+                        running: visible
+                        implicitWidth: 20
+                        implicitHeight: 20
+                        palette.dark: "#f2ce48"
+                    }
+                    Text {
+                        objectName: "cameraLeavingText"
+                        visible: root.leaving && leavingDelay.elapsed
+                        text: root.strings.trKey("正在保存最后一张照片并断开相机…")
+                        color: "#f2ce48"
+                        font.pixelSize: 12
+                    }
                     CameraButton {
                         objectName: "cameraDisconnectButton"
+                        enabled: !root.leaving
                         implicitHeight: 28
                         leftPadding: 10
                         rightPadding: 10

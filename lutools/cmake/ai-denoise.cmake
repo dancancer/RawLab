@@ -3,7 +3,7 @@ option(SONY2FUJI_ENABLE_DIRECTML "Use DirectML for Windows DualDn networks" OFF)
 if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
     add_library(rawlab_dualdn_core STATIC src/backends/ai/dualdn_geometry.cpp src/backends/ai/noise_profile.cpp src/backends/ai/raw_noise_estimate.cpp
         src/backends/ai/model_package.cpp src/backends/ai/model_sha256.cpp src/backends/ai/dualdn_bridge.cpp src/backends/ai/dualdn_cache.cpp src/backends/ai/scene_rgb_adapter.cpp
-        src/backends/ai/directml_device_policy.cpp src/backends/ai/ai_diagnostics.cpp src/backends/ai/ansel_math.cpp)
+        src/backends/ai/directml_device_policy.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/ai_diagnostics.cpp src/backends/ai/ansel_math.cpp)
     target_include_directories(rawlab_dualdn_core PUBLIC src include PRIVATE third_party)
     target_link_libraries(rawlab_dualdn_core PUBLIC rawlab_cpu_executor)
     if(WIN32)
@@ -16,6 +16,13 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
         rawlab_add_test(
             NAME ai_device_policy
             SOURCES tests/ai_device_policy_tests.cpp
+            LIBRARIES rawlab_dualdn_core
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME linux_ai_device_policy
+            SOURCES tests/ai/linux_ai_device_policy_tests.cpp
+            INCLUDES third_party
             LIBRARIES rawlab_dualdn_core
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
@@ -140,7 +147,15 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
     if(NOT RAWLAB_ORT_INCLUDE OR NOT RAWLAB_ORT_LIBRARY)
         message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to the matching ONNX Runtime C/C++ distribution")
     endif()
-    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
+    set(RAWLAB_ORT_LINK_LIBRARY "${RAWLAB_ORT_LIBRARY}")
+    if(UNIX AND NOT APPLE AND NOT WIN32 AND NOT ANDROID)
+        # 官方 Linux 包只有 libonnxruntime.so，但它的 SONAME 是 libonnxruntime.so.1。在构建目录补上这个名字再链接，
+        # CMake 就会给每个链接它的目标写入可用的构建期 RPATH。
+        set(RAWLAB_ORT_LINK_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/onnxruntime/libonnxruntime.so.1")
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/onnxruntime")
+        file(CREATE_LINK "${RAWLAB_ORT_LIBRARY}" "${RAWLAB_ORT_LINK_LIBRARY}" SYMBOLIC)
+    endif()
+    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_probe.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
     if(SONY2FUJI_ENABLE_DIRECTML)
         if(NOT WIN32 OR NOT EXISTS "${RAWLAB_ORT_INCLUDE}/dml_provider_factory.h")
             message(FATAL_ERROR "DirectML requires Windows and the matching ONNX Runtime DirectML package")
@@ -156,10 +171,13 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         target_link_libraries(rawlab_dualdn_runtime PUBLIC "-framework CoreML" "-framework Foundation")
     else()
         target_sources(rawlab_dualdn_runtime PRIVATE src/backends/ai/coreml_graph_stub.cpp)
+        if(UNIX AND NOT WIN32 AND NOT ANDROID)
+            target_link_libraries(rawlab_dualdn_runtime PUBLIC ${CMAKE_DL_LIBS})
+        endif()
     endif()
     target_include_directories(rawlab_dualdn_runtime PUBLIC src PRIVATE third_party)
     target_include_directories(rawlab_dualdn_runtime SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
-    target_link_libraries(rawlab_dualdn_runtime PUBLIC rawlab_dualdn_core rawlab_cpu_executor "${RAWLAB_ORT_LIBRARY}")
+    target_link_libraries(rawlab_dualdn_runtime PUBLIC rawlab_dualdn_core rawlab_cpu_executor "${RAWLAB_ORT_LINK_LIBRARY}")
     foreach(core_target sony2fuji_core_objects sony2fuji_core sony2fuji)
         if(TARGET ${core_target})
             target_compile_definitions(${core_target} PRIVATE SONY2FUJI_ENABLE_AI_DENOISE)
@@ -191,7 +209,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         # Core ML 真实硬件 GPU 调度与推理门禁在 GitHub 托管 macOS VM 上不适用（无物理 GPU），
         # 改由真实 Apple Silicon Mac 通过 RawLabMac/tests/dualdn-api-package.sh 执行；
         # Windows 保持 ci_windows 选择不变。
-        if(APPLE)
+        if(APPLE OR (UNIX AND NOT WIN32 AND NOT ANDROID))
             set(_rawlab_ai_coreml_hw_labels ai hw_gpu)
         else()
             set(_rawlab_ai_coreml_hw_labels ai ci_macos_arm64 ci_macos_x86_64 ci_windows)
@@ -205,6 +223,13 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
             ARGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/bayer-demosaic.dng" "${CMAKE_CURRENT_BINARY_DIR}/ai-session-memory-fixture"
             LABELS ${_rawlab_ai_coreml_hw_labels}
         )
+        rawlab_add_test(
+            NAME linux_ai_probe
+            SOURCES tests/ai/linux_ai_probe_tests.cpp
+            LIBRARIES rawlab_dualdn_runtime
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        target_include_directories(linux_ai_probe_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
         if(APPLE)
             rawlab_add_test(
                 NAME coreml_gpu_placement
@@ -285,10 +310,27 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         endif()
         # Windows 的系统目录先于 PATH，必须在程序旁放置匹配头文件的运行库。
         foreach(ai_binary sony2fuji sony2fuji_cli core_tests ai_device_abi_tests dualdn_probe dualdn_api_tests dualdn_onnx_tests
-                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests)
+                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests linux_ai_probe_tests)
             if(TARGET ${ai_binary})
                 add_custom_command(TARGET ${ai_binary} POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RAWLAB_AI_RUNTIME_DLLS} "$<TARGET_FILE_DIR:${ai_binary}>"
+                    VERBATIM)
+            endif()
+        endforeach()
+    elseif(UNIX AND NOT APPLE AND NOT WIN32 AND NOT ANDROID)
+        get_filename_component(RAWLAB_ORT_LIB_DIR "${RAWLAB_ORT_LIBRARY}" DIRECTORY)
+        set(RAWLAB_AI_LINUX_LIBS "${RAWLAB_ORT_LIBRARY}")
+        if(EXISTS "${RAWLAB_ORT_LIB_DIR}/libonnxruntime_providers_shared.so")
+            list(APPEND RAWLAB_AI_LINUX_LIBS "${RAWLAB_ORT_LIB_DIR}/libonnxruntime_providers_shared.so")
+        endif()
+        # 随包分发的两个产物从自身目录加载运行库。
+        foreach(ai_binary sony2fuji sony2fuji_cli)
+            if(TARGET ${ai_binary})
+                set_property(TARGET ${ai_binary} APPEND PROPERTY BUILD_RPATH "$ORIGIN")
+                set_property(TARGET ${ai_binary} APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+                add_custom_command(TARGET ${ai_binary} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RAWLAB_AI_LINUX_LIBS} "$<TARGET_FILE_DIR:${ai_binary}>"
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RAWLAB_ORT_LIBRARY}" "$<TARGET_FILE_DIR:${ai_binary}>/libonnxruntime.so.1"
                     VERBATIM)
             endif()
         endforeach()

@@ -65,6 +65,9 @@ CameraProblem describeCameraProblem(const CameraError& error, bool wifi) {
         case CameraErrorCode::ShutterTimeout:
             return {tr("快门已按下，但相机没有送来照片。"),
                     {tr("检查相机是否完成对焦，存储卡是否还有空间。"), tr("照片可能已经在存储卡上，刷新照片列表即可看到。")}};
+        case CameraErrorCode::ShotMayBeLost:
+            return {tr("最后一张照片没有保存。"),
+                    {tr("如果相机把它存进了存储卡，它还在卡上，重新连接后刷新列表即可导入。"), tr("如果只存在相机内存里，它可能已经丢失。")}};
         case CameraErrorCode::TransferIncomplete: return {tr("照片没有收完整，未保存。请重试。"), {}};
         case CameraErrorCode::StorageFull:
         case CameraErrorCode::StorageUnavailable:

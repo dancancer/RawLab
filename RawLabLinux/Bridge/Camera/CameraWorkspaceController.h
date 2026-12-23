@@ -76,6 +76,7 @@ private:
     void open(const Settings& settings);
     void save();
     void adopt(CameraLink* link);
+    void finishQuit();
 
     const std::optional<CameraImportStore::Locations> locations_;
     CameraImportStore::Locations activeLocations_;
@@ -85,6 +86,7 @@ private:
     CameraLink* wifi_ = nullptr;
     bool started_ = false;
     bool quitting_ = false;
+    bool finishing_ = false;
     QString quitProblem_;
     QThreadPool files_;  // 单线程，设置按先后顺序写盘；最后声明，析构时先等它写完
 };

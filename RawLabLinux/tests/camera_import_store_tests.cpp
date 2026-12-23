@@ -8,14 +8,35 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 using namespace rawlab;
+
+// 替换进程内的 flock，重现网络盘的行为。NFS 要求独占锁的文件以可写方式打开（flock(2)）。
+namespace {
+enum class LockRule { Local, Nfs, Unsupported } lockRule = LockRule::Local;
+}
+extern "C" int flock(int fd, int operation) noexcept {
+    const bool exclusive = (operation & LOCK_EX) != 0;
+    if (exclusive && lockRule == LockRule::Nfs && (::fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY) {
+        errno = EBADF;
+        return -1;
+    }
+    if (exclusive && (operation & LOCK_NB) != 0 && lockRule == LockRule::Unsupported) {
+        errno = ENOLCK;
+        return -1;
+    }
+    return static_cast<int>(::syscall(SYS_flock, fd, operation));
+}
 
 namespace {
 
@@ -33,7 +54,21 @@ CardPhoto cardPhoto(const QString& name, const QByteArray& bytes, qint64 modifie
 }
 
 MemoryCapture memoryCapture(const QByteArray& bytes) {
-    return {QStringLiteral("/"), QStringLiteral("capt0000.arw"), static_cast<quint64>(bytes.size())};
+    return {QStringLiteral("/"), QStringLiteral("capt0000.arw"), static_cast<quint64>(bytes.size()),
+            QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())};
+}
+
+// 子进程把内存拍摄全部写进半成品后崩溃，没来得及校验和改名。
+void crashWhileStoring(const CameraImportStore::Locations& locations, const QByteArray& bytes) {
+    const pid_t child = ::fork();
+    if (child == 0) {
+        CameraImportStore store(locations);
+        CameraError error;
+        auto* transfer = store.begin(kCamera, memoryCapture(bytes), &error).release();
+        transfer->write(bytes.constData(), static_cast<size_t>(bytes.size()));
+        ::_exit(0);
+    }
+    ::waitpid(child, nullptr, 0);
 }
 
 struct Outcome {
@@ -373,15 +408,7 @@ private slots:
     void leftoversInAnOldImportFolderAreFinishedThere() {
         Sandbox box;
         const QByteArray bytes = payload('a');
-        const pid_t child = ::fork();
-        if (child == 0) {
-            CameraImportStore store(box.locations());
-            CameraError error;
-            auto* transfer = store.begin(kCamera, memoryCapture(bytes), &error).release();
-            transfer->write(bytes.constData(), static_cast<size_t>(bytes.size()));
-            ::_exit(0);
-        }
-        ::waitpid(child, nullptr, 0);
+        crashWhileStoring(box.locations(), bytes);
 
         CameraImportStore moved({box.dir.filePath(QStringLiteral("elsewhere")), box.metadata});
         CameraRecoveryReport report;
@@ -394,15 +421,7 @@ private slots:
     void leftoversOnAnUnmountedDiskWaitUntilItIsBack() {
         Sandbox box;
         const QByteArray bytes = payload('a');
-        const pid_t child = ::fork();
-        if (child == 0) {
-            CameraImportStore store(box.locations());
-            CameraError error;
-            auto* transfer = store.begin(kCamera, memoryCapture(bytes), &error).release();
-            transfer->write(bytes.constData(), static_cast<size_t>(bytes.size()));
-            ::_exit(0);
-        }
-        ::waitpid(child, nullptr, 0);
+        crashWhileStoring(box.locations(), bytes);
         const QString unplugged = box.dir.filePath(QStringLiteral("unplugged"));
         QVERIFY(QDir().rename(box.root, unplugged));
 
@@ -414,6 +433,78 @@ private slots:
         QVERIFY(!store.recover(&report));
         QCOMPARE(report.recovered.size(), 1);
         QCOMPARE(readFile(report.recovered.first().path), bytes);
+    }
+
+    void recoveryWorksOnNetworkDisks() {
+        Sandbox box;
+        const QByteArray bytes = payload('a');
+        crashWhileStoring(box.locations(), bytes);
+        CameraImportStore store(box.locations());
+        CameraRecoveryReport report;
+
+        lockRule = LockRule::Unsupported;
+        const CameraError error = store.recover(&report);
+        lockRule = LockRule::Local;
+        QCOMPARE(error.code, CameraErrorCode::StorageUnavailable);
+        QVERIFY(report.isEmpty());
+        QCOMPARE(box.partials().size(), 1);
+
+        lockRule = LockRule::Nfs;
+        const CameraError onNfs = store.recover(&report);
+        lockRule = LockRule::Local;
+        QVERIFY2(!onNfs, qPrintable(onNfs.detail));
+        QCOMPARE(report.recovered.size(), 1);
+        QCOMPARE(readFile(report.recovered.first().path), bytes);
+    }
+
+    // 断电后文件大小对、内容却没落盘（尾部是零）很常见，不能当成完整照片。
+    void aLeftoverWithTheRightSizeButWrongContentIsKeptAsDamaged() {
+        Sandbox box;
+        crashWhileStoring(box.locations(), payload('a'));
+        const QString partial = box.root + QStringLiteral("/.partial/") + box.partials().first();
+        QFile file(partial);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.seek(200000));
+        file.write(QByteArray(100000, '\0'));
+        file.close();
+
+        CameraImportStore store(box.locations());
+        CameraRecoveryReport report;
+        QVERIFY(!store.recover(&report));
+        QVERIFY(report.recovered.isEmpty());
+        QCOMPARE(report.damaged, QStringList{partial});
+        QVERIFY(QFile::exists(partial));
+        QVERIFY(box.originals().isEmpty());
+    }
+
+    void longCameraNamesAreShortenedToFit_data() {
+        QTest::addColumn<QString>("stem");
+        QTest::newRow("three-byte characters") << QString(100, QChar(0x7167));
+        // 62 个四字节字符加扩展名是 252 字节，半个字符按替换符算 3 字节，正好塞得下。
+        QTest::newRow("surrogate pairs") << QString::fromUtf8("\xF0\x9F\x93\xB7").repeated(90);
+    }
+    void longCameraNamesAreShortenedToFit() {
+        QFETCH(QString, stem);
+        Sandbox box;
+        CameraImportStore store(box.locations());
+        const QString name = stem + QStringLiteral(".ARW");
+        for (const char seed : {'a', 'b'}) {
+            const Outcome out = importPhoto(store, cardPhoto(name, payload(seed)), payload(seed));
+            QVERIFY2(!out.error, qPrintable(out.error.detail));
+            QCOMPARE(readFile(out.original.path), payload(seed));
+            QCOMPARE(out.original.cameraName, name);
+            const QString stored = QFileInfo(out.original.path).fileName();
+            QVERIFY(stored.endsWith(seed == 'a' ? QStringLiteral(".ARW") : QStringLiteral("-2.ARW")));
+            QVERIFY(stored.toUtf8().size() > 240);
+            QVERIFY(stem.startsWith(stored.chopped(seed == 'a' ? 4 : 6)));
+            // 截断半个字符的话，磁盘上的名字会与记录的不同。
+            QVERIFY(box.originals().contains(stored));
+        }
+        MemoryCapture capture = memoryCapture(payload('c'));
+        capture.name = name;
+        const Outcome out = importPhoto(store, capture, payload('c'));
+        QVERIFY2(!out.error, qPrintable(out.error.detail));
+        QVERIFY(out.original.path.endsWith(QStringLiteral(".ARW")));
     }
 
     void parallelProcessesShareTheFolderSafely() {

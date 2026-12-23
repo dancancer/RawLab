@@ -1,5 +1,6 @@
 #include "backends/ai/network_graph.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include <cstring>
 #include <stdexcept>
 
@@ -9,6 +10,8 @@ Backend preferred(Backend requested) {
     if (requested != Backend::Auto) return requested;
 #ifdef _WIN32
     return Backend::DirectML;
+#elif defined(__linux__) && !defined(__ANDROID__)
+    return Backend::LinuxGpu;
 #else
     return Backend::CoreML;
 #endif
@@ -54,17 +57,23 @@ const std::string& coreMLPathFor(const ModelPackage& package, GraphKind kind) {
 }
 }
 NetworkGraph::NetworkGraph(const ModelPackage& package, GraphKind kind, Backend requested, AIExecution execution) {
-    if (requested != Backend::CoreML && requested != Backend::Auto && requested != Backend::DirectML)
+    if (requested != Backend::CoreML && requested != Backend::Auto &&
+        requested != Backend::DirectML && requested != Backend::LinuxGpu)
         throw std::invalid_argument("CPU AI denoising is not supported; a hardware GPU is required");
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (requested == Backend::CoreML || requested == Backend::DirectML)
+        throw std::invalid_argument("Core ML and DirectML AI backends are unavailable on Linux; use Auto");
+#endif
     const int size = tileSizeFor(package, kind);
+    const Backend target = preferred(requested);
     if (kind == GraphKind::ISP) {
         const auto& onnxPath = onnxPathFor(package, kind);
         if (onnxPath.empty()) throw std::runtime_error("ISP AI model is not installed");
         onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, size, Backend::Cpu, execution);
-    } else if (preferred(requested) == Backend::DirectML) {
+    } else if (target == Backend::DirectML || target == Backend::LinuxGpu) {
         const auto& onnxPath = onnxPathFor(package, kind);
         if (onnxPath.empty()) throw std::runtime_error("ONNX AI model is not installed");
-        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, size, Backend::DirectML, execution);
+        onnx_ = std::make_unique<OnnxGraph>(onnxPath, kind, size, target, execution);
     } else {
         const auto& path = coreMLPathFor(package, kind);
         if (path.empty()) throw std::runtime_error("Native Core ML model is not installed");
@@ -90,7 +99,12 @@ void NetworkGraph::runInto(const std::vector<const float*>& externalInputs, floa
     }
 }
 std::string NetworkGraph::runtimeVersion(Backend requested, const DirectMLAdapter* device) {
-    return "gpu-only-v1:" + OnnxGraph::runtimeVersion() + (requested == Backend::Cpu ? std::string() :
-        ":" + (preferred(requested) == Backend::DirectML ? directMLRuntimeVersion(device) : CoreMLGraph::runtimeVersion()));
+    if (requested == Backend::Cpu) return "gpu-only-v1:" + OnnxGraph::runtimeVersion();
+    const Backend target = preferred(requested);
+    const std::string detail =
+        target == Backend::DirectML ? directMLRuntimeVersion(device) :
+        target == Backend::LinuxGpu ? linuxAiRuntimeVersion(device) :
+        CoreMLGraph::runtimeVersion();
+    return "gpu-only-v1:" + OnnxGraph::runtimeVersion() + ":" + detail;
 }
 }

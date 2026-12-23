@@ -47,7 +47,9 @@ struct Rig {
                 ++sessions;
                 CameraTetherSession::Timing timing;
                 timing.eventPoll = 10ms;
-                timing.shutterTimeout = 200ms;
+                timing.shutterTimeout = shutterTimeout;
+                timing.lastShotGrace = 400ms;
+                timing.partnerWait = 40ms;
                 return CameraWorkspaceController::Sessions{
                     std::make_unique<CameraTetherSession>(std::make_unique<FakeCameraTransport>(usbCamera), locations, timing),
                     std::make_unique<CameraTetherSession>(std::make_unique<FakeCameraTransport>(wifiCamera), locations, timing), access};
@@ -87,6 +89,7 @@ struct Rig {
     std::shared_ptr<FakeCamera> usbCamera = std::make_shared<FakeCamera>();
     std::shared_ptr<FakeCamera> wifiCamera = std::make_shared<FakeCamera>();
     std::shared_ptr<SonyAccessStore> access = std::make_shared<SonyAccessStore>(dir.filePath(QStringLiteral("access.json")));
+    std::chrono::milliseconds shutterTimeout = 200ms;
     int sessions = 0;
     std::unique_ptr<CameraWorkspaceController> controller;
 };
@@ -429,10 +432,66 @@ private slots:
         QVERIFY(!rig.controller->requestQuit());
         rig.usbCamera->set([](FakeCamera& c) { c.hold = false; });
         QTRY_VERIFY(!rig.controller->quitProblem().isEmpty());
+        QVERIFY(rig.controller->quitProblem().startsWith(QStringLiteral("最后一张照片没有保存。")));
         QCOMPARE(ready.size(), 0);
         rig.controller->confirmQuit();
         QCOMPARE(ready.size(), 1);
         QVERIFY(rig.controller->requestQuit());
+    }
+
+    void leavingWaitsForTheShotOnItsWay() {
+        Rig rig;
+        rig.shutterTimeout = 5s;
+        rig.start();
+        rig.connectUsb();
+        rig.usbCamera->set([](FakeCamera& c) {
+            c.onShutter = [](FakeCamera& f) { f.addLater(150ms, [](FakeCamera& g) { g.addMemoryShot(QStringLiteral("capt0000.arw"), bytesOf('w')); }); };
+        });
+        rig.usb()->pressShutter();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
+        rig.usb()->disconnectCamera();
+        QCOMPARE(rig.usb()->phase(), QStringLiteral("leaving"));
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        QCOMPARE(readFile(rig.usb()->latestShot()), bytesOf('w'));
+        QVERIFY(rig.usb()->problem().isEmpty());
+
+        // 一直没来的，要说清楚照片可能在哪里。
+        rig.usbCamera->set([](FakeCamera& c) { c.onShutter = nullptr; });
+        rig.usb()->reconnect();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("ready"));
+        rig.usb()->pressShutter();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
+        rig.usb()->disconnectCamera();
+        QTRY_COMPARE(rig.usb()->problem(), QStringLiteral("最后一张照片没有保存。"));
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        QVERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("还在卡上")));
+        QVERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("可能已经丢失")));
+    }
+
+    void quittingReportsAShotThatNeverArrived() {
+        Rig rig;
+        rig.shutterTimeout = 5s;
+        rig.start();
+        rig.connectUsb();
+        QSignalSpy ready(rig.controller.get(), &CameraWorkspaceController::quitReady);
+        rig.usb()->pressShutter();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
+        QVERIFY(!rig.controller->requestQuit());
+        QTRY_VERIFY(rig.controller->quitProblem().contains(QStringLiteral("可能已经丢失")));
+        QCOMPARE(ready.size(), 0);
+    }
+
+    void unpluggingDuringAShotSaysThePhotoMayBeGone() {
+        Rig rig;
+        rig.shutterTimeout = 5s;
+        rig.start();
+        rig.connectUsb();
+        rig.usb()->pressShutter();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
+        rig.usbCamera->set([](FakeCamera& c) { c.plugged = false; });
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("lost"));
+        QTRY_VERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("可能已经丢失")));
+        QVERIFY(rig.usb()->problem().contains(QStringLiteral("已断开")));
     }
 
     void settingsSurviveARestart() {

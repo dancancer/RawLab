@@ -41,7 +41,7 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
     connect(s, &CameraTetherSession::statusChanged, this, &CameraLink::followStatus);
     connect(s, &CameraTetherSession::operationFailed, this, &CameraLink::fail);
     connect(s, &CameraTetherSession::shutterFinished, this, [this](const CameraError& error) {
-        if (error) fail(error);
+        if (error) failShot(error);
     });
     connect(s, &CameraTetherSession::camerasFound, this, [this](const QVector<CameraPort>& found) {
         ports_ = found;
@@ -65,13 +65,14 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
     });
     connect(s, &CameraTetherSession::cardPhotoFinished, this, [this](const CardPhoto& photo, const CameraError& error) {
         photos_.finish(photo, !error);
-        cardPhotoSaved_ = !error;
+        fromCard_ = true;
     });
     connect(s, &CameraTetherSession::photoImported, this, &CameraLink::savedOriginal);
     connect(s, &CameraTetherSession::photoFailed, this, [this](const QString& name, const CameraError& error) {
-        failedPhoto_ = name;
         // 卡内导入的失败由结束时的小结和列表上的标记说明，这里只管联机拍到的。
-        if (status_.phase != CameraPhase::Importing) fail(error);
+        if (std::exchange(fromCard_, false)) return;
+        failedPhoto_ = name;
+        failShot(error);
     });
     connect(s, &CameraTetherSession::importFinished, this, &CameraLink::summarize);
     connect(s, &CameraTetherSession::recoveryFinished, this, [this](const CameraRecoveryReport& report) {
@@ -100,7 +101,7 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
 
 CameraLink::~CameraLink() = default;
 
-QString CameraLink::phase() const { return QString::fromLatin1(phaseName(status_.phase)); }
+QString CameraLink::phase() const { return leaving_ ? QStringLiteral("leaving") : QString::fromLatin1(phaseName(status_.phase)); }
 
 bool CameraLink::connected() const {
     switch (status_.phase) {
@@ -130,6 +131,7 @@ void CameraLink::followStatus() {
     const CameraPhase before = status_.phase;
     status_ = session_->status();
     const bool holding = status_.phase == CameraPhase::HoldingCapture;
+    if (holding || !connected()) leaving_ = false;
     if (!status_.liveView && !liveFrame_.isNull()) {
         liveFrame_ = {};
         emit liveFrameChanged();
@@ -151,7 +153,20 @@ void CameraLink::followStatus() {
         setAccessPrompt({});
         refreshPhotos();
     }
-    if (status_.phase == CameraPhase::Lost && before != CameraPhase::Lost) setProblem(describeCameraProblem(status_.error, wifi()));
+    if (status_.phase == CameraPhase::Lost && before != CameraPhase::Lost) {
+        // 断线时还有照片没收到的话，failShot 已经说得更详细。
+        const CameraProblem lost = describeCameraProblem(status_.error, wifi());
+        if (problem_.title != lost.title) setProblem(lost);
+    }
+}
+
+void CameraLink::failShot(const CameraError& error) {
+    CameraProblem problem = describeCameraProblem(error, wifi());
+    if (problem.title.isEmpty()) return;
+    const CameraProblem missing = describeCameraProblem({CameraErrorCode::ShotMayBeLost, {}, {}, {}}, wifi());
+    if (error.code == CameraErrorCode::ConnectionLost) problem.steps += missing.steps;
+    setProblem(problem);
+    unsavedShot_ = missing.title + QLatin1Char('\n') + (error.code == CameraErrorCode::ShotMayBeLost ? missing.steps.join(QLatin1Char('\n')) : problem.title);
 }
 
 void CameraLink::fail(const CameraError& error) {
@@ -166,6 +181,7 @@ void CameraLink::fail(const CameraError& error) {
 }
 
 void CameraLink::setProblem(const CameraProblem& problem) {
+    if (problem.title.isEmpty()) unsavedShot_.clear();
     if (problem.title.isEmpty() && problem_.title.isEmpty() && notice_.isEmpty()) return;
     problem_ = problem;
     notice_.clear();
@@ -180,6 +196,7 @@ void CameraLink::setNotice(const QString& notice) {
 
 void CameraLink::dismissProblem() {
     if (problem_.title.isEmpty() && notice_.isEmpty()) recovery_.clear();
+    unsavedShot_.clear();
     problem_ = {};
     notice_.clear();
     emit problemChanged();
@@ -222,6 +239,8 @@ void CameraLink::reconnect() {
 }
 
 void CameraLink::disconnectCamera() {
+    leaving_ = connected() && status_.phase != CameraPhase::HoldingCapture;
+    emit statusChanged();
     session_->cancelCardOperation();
     session_->disconnectCamera();
 }
@@ -252,7 +271,7 @@ void CameraLink::discardHeldPhoto() {
 }
 
 void CameraLink::savedOriginal(const ImportedOriginal& original) {
-    if (std::exchange(cardPhotoSaved_, false)) return;
+    if (std::exchange(fromCard_, false)) return;
     // RAW+JPEG 会先后送来两张，打开和展示的总是 RAW。
     const bool sameShot = QFileInfo(latestShot_).completeBaseName() == QFileInfo(original.path).completeBaseName();
     if (sameShot && isRaw(latestShot_) && !isRaw(original.path)) return;
