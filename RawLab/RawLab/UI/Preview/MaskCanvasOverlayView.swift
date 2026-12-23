@@ -278,7 +278,7 @@ final class MaskOverlayCanvasView: UIView {
                 ctx.restoreGState()
             }
 
-        case .luminanceRange, .colorRange, .lowSatProtect:
+        case .luminanceRange, .colorRange, .lowSatProtect, .raster:
             break
         }
     }

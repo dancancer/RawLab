@@ -170,6 +170,22 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         !convergenceIssues(for: scopes).isEmpty
     }
 
+    /// 栅格蒙版的数据可达数百 KB，对模型没有意义，不放进提示词。
+    private static func withoutRasterData(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .array(let items):
+            return .array(items.map(withoutRasterData))
+        case .object(var object):
+            if case .object(var raster)? = object["raster"] {
+                raster["data"] = nil
+                object["raster"] = .object(raster)
+            }
+            return .object(object.mapValues(withoutRasterData))
+        default:
+            return value
+        }
+    }
+
     public static func packTelemetryJSON(
         userPrompt: String,
         stepIndex: Int,
@@ -191,7 +207,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             "units": .string("ui"),
             "scopes": .object(scopes.toJSONObject()),
             "region_anchors": .array(clampedAnchors.map { .object($0.toJSONObject()) }),
-            "current_parameters": .object(currentParameters),
+            "current_parameters": .object(currentParameters.mapValues(Self.withoutRasterData)),
             "constraints": .object([
                 "max_reasoning_steps": .number(Double(maxReasoningSteps)),
                 "max_convergence_steps": .number(Double(maxConvergenceSteps)),

@@ -357,7 +357,8 @@ public enum AgentV25AdvancedMapper {
             let enabled = (layerDict["enabled"] as? Bool) ?? true
             let inverted = (layerDict["inverted"] as? Bool) ?? false
             let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? 100.0, 0, 100)
-            let components = parseShorthandComponents(layerDict, layerID: id)
+            // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
+            guard let components = parseShorthandComponents(layerDict, layerID: id) else { return nil }
             let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any])
             layers.append(LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj))
         }
@@ -365,16 +366,15 @@ public enum AgentV25AdvancedMapper {
         return stack.isValid ? stack : nil
     }
 
-    private static func parseShorthandComponents(_ layerDict: [String: Any], layerID: String) -> [LocalMaskComponent] {
-        if let rawComps = layerDict["components"] as? [[String: Any]], !rawComps.isEmpty {
-            return rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer).enumerated().compactMap { idx, cDict in
-                buildComponent(from: cDict, fallbackID: "\(layerID)-c\(idx + 1)")
-            }
+    private static func parseShorthandComponents(_ layerDict: [String: Any], layerID: String) -> [LocalMaskComponent]? {
+        var rawComps = layerDict["components"] as? [[String: Any]] ?? []
+        if rawComps.isEmpty { rawComps = [layerDict] }
+        var components: [LocalMaskComponent] = []
+        for (idx, cDict) in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer).enumerated() {
+            guard let component = buildComponent(from: cDict, fallbackID: "\(layerID)-c\(idx + 1)") else { return nil }
+            components.append(component)
         }
-        if let comp = buildComponent(from: layerDict, fallbackID: "\(layerID)-c1") {
-            return [comp]
-        }
-        return [LocalMaskComponent(id: "\(layerID)-c1", op: .add, payload: .radial(.init()))]
+        return components
     }
 
     private static func buildComponent(from dict: [String: Any], fallbackID: String) -> LocalMaskComponent? {
@@ -422,6 +422,11 @@ public enum AgentV25AdvancedMapper {
                 feather: clamp(AgentV25ParameterMapper.numericValue(ls["feather"] as Any) ?? 0.25, 0, 1),
                 strength: clamp(AgentV25ParameterMapper.numericValue(ls["strength"] as Any) ?? 100.0, 0, 100)
             ))
+        case "raster":
+            guard let raw = dict["raster"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: raw),
+                  let raster = try? JSONDecoder().decode(LocalMaskRaster.self, from: data) else { return nil }
+            payload = .raster(raster)
         default:
             let r = (dict["radial"] as? [String: Any]) ?? dict
             payload = .radial(LocalMaskRadial(
@@ -441,6 +446,7 @@ public enum AgentV25AdvancedMapper {
         if dict["color_range"] != nil { return "color_range" }
         if dict["low_sat_protect"] != nil { return "low_sat_protect" }
         if dict["linear"] != nil { return "linear_gradient" }
+        if dict["raster"] != nil { return "raster" }
         return "radial_gradient"
     }
 

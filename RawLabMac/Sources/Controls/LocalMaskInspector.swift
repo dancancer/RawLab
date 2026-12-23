@@ -56,11 +56,11 @@ struct LocalMaskInspector: View {
     private var headerBar: some View {
         HStack(spacing: 6) {
             Menu {
-                ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+                ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                     Button {
                         _ = model.createMaskLayer(kind: kind)
                     } label: {
-                        Label(EditorModel.componentKindTitle(kind), systemImage: componentSymbol(kind))
+                        Label(EditorModel.componentKindTitle(kind), systemImage: EditorModel.componentKindSymbol(kind))
                     }
                     .accessibilityIdentifier("localMasks.create.\(kind.rawValue)")
                 }
@@ -310,11 +310,11 @@ struct LocalMaskInspector: View {
         idSuffix: String
     ) -> some View {
         Menu {
-            ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+            ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                 Button {
                     _ = model.addMaskComponent(kind: kind, op: op, toLayerID: layer.id)
                 } label: {
-                    Label(EditorModel.componentKindTitle(kind), systemImage: componentSymbol(kind))
+                    Label(EditorModel.componentKindTitle(kind), systemImage: EditorModel.componentKindSymbol(kind))
                 }
             }
         } label: {
@@ -345,7 +345,7 @@ struct LocalMaskInspector: View {
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(opColor(comp.op))
                         .frame(width: 14)
-                    Image(systemName: componentSymbol(comp.kind))
+                    Image(systemName: EditorModel.componentKindSymbol(comp.kind))
                         .font(.system(size: 11))
                     Text(EditorModel.componentKindTitle(comp.kind))
                         .font(.system(size: 11, weight: selected || modified ? .semibold : .regular))
@@ -419,30 +419,34 @@ struct LocalMaskInspector: View {
         .background(selected ? Color.yellow.opacity(0.12) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 5))
     }
 
+    private func componentOpacityRow(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
+        ParameterRow(
+            title: L10n.text("组件不透明度"),
+            value: Binding(
+                get: { model.selectedMaskComponent?.opacity ?? component.opacity },
+                set: { val in
+                    model.updateMaskComponent(layerID: layer.id, componentID: component.id) { $0.opacity = val }
+                }
+            ),
+            range: 0...100,
+            defaultValue: 100,
+            unit: "%",
+            precision: .standard,
+            identifier: "localMasks.component.value.opacity",
+            onEditingChanged: model.setInteracting,
+            externalResetRevision: resetVersion,
+            compact: true
+        )
+        .id("compOpacity.\(component.id).\(resetVersion)")
+    }
+
     @ViewBuilder
     private func componentParametersSection(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(EditorModel.componentKindTitle(component.kind))
                 .font(.system(size: 12, weight: .semibold))
 
-            ParameterRow(
-                title: L10n.text("组件不透明度"),
-                value: Binding(
-                    get: { model.selectedMaskComponent?.opacity ?? component.opacity },
-                    set: { val in
-                        model.updateMaskComponent(layerID: layer.id, componentID: component.id) { $0.opacity = val }
-                    }
-                ),
-                range: 0...100,
-                defaultValue: 100,
-                unit: "%",
-                precision: .standard,
-                identifier: "localMasks.component.value.opacity",
-                onEditingChanged: model.setInteracting,
-                externalResetRevision: resetVersion,
-                compact: true
-            )
-            .id("compOpacity.\(component.id).\(resetVersion)")
+            componentOpacityRow(layer: layer, component: component)
 
             switch component.payload {
             case .linear(let linear):
@@ -965,6 +969,9 @@ struct LocalMaskInspector: View {
                     compact: true
                 )
                 .id("lspStrength.\(component.id).\(resetVersion)")
+
+            case .raster:
+                EmptyView()
             }
         }
     }
@@ -1334,17 +1341,6 @@ struct LocalMaskInspector: View {
                 model.updateMaskLayerAdjustments(layerID: layerID) { $0[keyPath: path] = val / 100.0 }
             }
         )
-    }
-
-    private func componentSymbol(_ kind: LocalMaskComponentKind) -> String {
-        switch kind {
-        case .linearGradient: return "rectangle.tophalf.inset.filled"
-        case .radialGradient: return "circle.dashed"
-        case .brush: return "paintbrush.pointed"
-        case .luminanceRange: return "sun.min"
-        case .colorRange: return "eyedropper"
-        case .lowSatProtect: return "shield.lefthalf.filled"
-        }
     }
 
     private func opSymbol(_ op: LocalMaskBooleanOp) -> String {

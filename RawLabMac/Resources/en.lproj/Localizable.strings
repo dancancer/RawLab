@@ -434,6 +434,7 @@
 "噪点保护" = "Noise Protection";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
+"图像蒙版" = "Image Mask";
 "圆度" = "Roundness";
 "在 Finder 中打开" = "Open in Finder";
 "在参考视图中对比" = "Compare in Reference View";

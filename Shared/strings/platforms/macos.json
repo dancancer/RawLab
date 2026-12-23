@@ -1835,6 +1835,10 @@
       "formats": [],
       "source": "回到迁移前"
     },
+    "图像蒙版": {
+      "formats": [],
+      "source": "图像蒙版"
+    },
     "圆度": {
       "formats": [],
       "source": "圆度"
