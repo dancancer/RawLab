@@ -297,12 +297,12 @@ extension EditorModel: AgentWindowRpcHandler {
             throw AgentRpcError(code: .invalidParams, message: "Invalid provenance source_note")
         }
 
+        let changes = try AgentV25AdvancedMapper.fillingRasterData(in: changes, from: settings.localMaskSettings)
         let currentUI = AgentV25ParameterMapper.snapshotUIState(
             from: settings,
             filmID: selectedFilmID,
             activePhotoPath: file.path,
-            windowID: agentController.windowID,
-            isRaw: !RenderEngine.isRasterInput(file)
+            windowID: agentController.windowID, isRaw: !RenderEngine.isRasterInput(file)
         )["state_ui"]?.objectValue ?? [:]
 
         let clampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(

@@ -303,7 +303,7 @@ GUI_SYNC_TOOL_SPECS = {
     "list_edit_snapshots": (
         ListEditSnapshotsArguments,
         "snapshots_list",
-        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir (requires --enable-gui-sync).",
+        "List named edit snapshots (and any quarantined corrupt rows) for a photo inside --data-dir, with image masks described without their data (requires --enable-gui-sync).",
     ),
     "get_edit_snapshot": (
         GetEditSnapshotArguments,
@@ -350,7 +350,7 @@ class TakeoverApplyEditsArguments(TakeoverWindowArguments):
         description="Map of v25 field_id -> value (validated against agent_spec_v25.json parameter descriptors)",
         json_schema_extra={"x_v25_parameters": sorted(_V25_PARAMETERS.keys())},
     )
-    mask_stack: list[dict[str, Any]] | None = Field(default=None, description="Optional Mask Stack v1 mutations bundled in the same atomic Undo transaction")
+    mask_stack: list[dict[str, Any]] | None = Field(default=None, description="Optional Mask Stack v1 mutations bundled in the same atomic Undo transaction. Image (raster) masks are listed without their data; send them back as listed to keep them")
     confirm_large_jump: bool = Field(default=False, description="Explicit user confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
     provenance: dict[str, Any] | None = Field(default=None, description="Provenance metadata {source_kind, source_note, source_timestamp_ms}")
     undo_group_label: str | None = Field(default=None, min_length=1, description="Human-readable label for the single-step atomic Undo group")

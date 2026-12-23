@@ -170,22 +170,6 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         !convergenceIssues(for: scopes).isEmpty
     }
 
-    /// 栅格蒙版的数据可达数百 KB，对模型没有意义，不放进提示词。
-    private static func withoutRasterData(_ value: JSONValue) -> JSONValue {
-        switch value {
-        case .array(let items):
-            return .array(items.map(withoutRasterData))
-        case .object(var object):
-            if case .object(var raster)? = object["raster"] {
-                raster["data"] = nil
-                object["raster"] = .object(raster)
-            }
-            return .object(object.mapValues(withoutRasterData))
-        default:
-            return value
-        }
-    }
-
     public static func packTelemetryJSON(
         userPrompt: String,
         stepIndex: Int,
@@ -207,7 +191,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             "units": .string("ui"),
             "scopes": .object(scopes.toJSONObject()),
             "region_anchors": .array(clampedAnchors.map { .object($0.toJSONObject()) }),
-            "current_parameters": .object(currentParameters.mapValues(Self.withoutRasterData)),
+            "current_parameters": .object(currentParameters.mapValues(AgentV25AdvancedMapper.withoutRasterData)),
             "constraints": .object([
                 "max_reasoning_steps": .number(Double(maxReasoningSteps)),
                 "max_convergence_steps": .number(Double(maxConvergenceSteps)),
@@ -292,14 +276,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             )
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-                response.changes.mapValues(\.foundationObject),
-                mode: response.mode,
-                currentUIState: currentParams,
-                isHDREditing: isHDR,
-                allowLocalMasks: true
-            )
+            let (report, refusal) = Self.sanitize(response, currentParams: currentParams, stored: baseSettings.localMaskSettings, isHDR: isHDR)
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
             touchedKeys.formUnion(report.sanitizedChanges.keys)
             let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
@@ -320,8 +299,8 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             adapter.onStepProgress(AgentStepRecord(
                 stepIndex: idx,
                 title: response.stepSummary.isEmpty ? "Step \(idx)" : response.stepSummary,
-                detail: response.reasoning,
-                status: .completed
+                detail: refusal ?? response.reasoning,
+                status: refusal == nil ? .completed : .failed
             ))
 
             if response.done {
@@ -346,8 +325,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let response = try await vlmClient.planNextStep(input: AgentVlmTurnInput(systemPrompt: convPrompt, telemetryJSON: telemetry, previewJPEGBase64: previewB64))
             try checkCancellation(adapter)
             if response.confirmLargeJump { effectiveConfirmJump = true }
-            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(response.changes.mapValues(\.foundationObject), mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true)
+            let (report, refusal) = Self.sanitize(response, currentParams: currentParams, stored: baseSettings.localMaskSettings, isHDR: isHDR)
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
+            if refusal != nil { allClampedFields.insert("local.masks") }
             currentParams = report.nextUIState
             touchedKeys.formUnion(report.sanitizedChanges.keys)
             let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
@@ -368,8 +348,8 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             adapter.onStepProgress(AgentStepRecord(
                 stepIndex: convStep,
                 title: response.stepSummary.isEmpty ? "Auto-convergence" : response.stepSummary,
-                detail: response.reasoning,
-                status: .completed
+                detail: refusal ?? response.reasoning,
+                status: refusal == nil ? .completed : .failed
             ))
         }
 
@@ -391,6 +371,25 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             zeroWrite: true,
             previewJPEGBase64: previewB64
         )
+    }
+
+    /// 蒙版没被接受时只去掉这一项，refusal 是这一步要显示的说明，由调用方标成失败。
+    private static func sanitize(
+        _ response: AgentVlmPlannerResponse, currentParams: [String: JSONValue], stored: LocalMaskStackSettings, isHDR: Bool
+    ) -> (report: AgentV25ParameterMapper.ClampReport, refusal: String?) {
+        var changes = response.changes.mapValues(\.foundationObject)
+        var refusal: String?
+        do {
+            changes = try AgentV25AdvancedMapper.fillingRasterData(in: changes, from: stored)
+        } catch {
+            refusal = error.localizedDescription
+            changes = changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
+        }
+        let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true
+        )
+        if refusal == nil, report.clampedOrScrubbedFields.contains("local.masks") { refusal = response.reasoning }
+        return (report, refusal)
     }
 
     private static func computeNetDiff(touchedKeys: Set<String>, initialParams: [String: JSONValue], currentParams: [String: JSONValue]) -> [String: JSONValue] {

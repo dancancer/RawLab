@@ -245,6 +245,47 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.convergence_steps_executed, 1)
         self.assertAlmostEqual(res.final_ui_state["light.highlights"], -25.0, places=6)
 
+    def test_image_masks_stay_described_without_data_and_refusals_are_reported(self) -> None:
+        def masks(*ids: str) -> dict:
+            return {"layers": [{"id": layer, "components": [{"id": "c", "kind": "raster", "raster": {
+                "width": 8, "height": 4, "encoding": "zlib-r8", "data": "MASKDATA" * 4000}}]} for layer in ids]}
+
+        case = {
+            "session_id": "masks",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0, "local.masks": masks("subject")},
+                      "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}],
+        }
+
+        class MaskBackend(_ReplayMockBackend):
+            def __init__(self, reply: dict):
+                super().__init__(case)
+                self.reply = reply
+
+            def apply_edits(self, **arguments) -> dict:
+                return {**super().apply_edits(**arguments), **self.reply}
+
+        turns = [{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1},
+                  "mask_stack": masks("subject", "sky")["layers"]}]
+        client = _ReplayVlmClient(turns)
+        applied = DarkroomAgentOrchestrator(vlm_client=client, backend=MaskBackend({"state_ui": {"local.masks": masks("subject", "sky")}})).run(
+            intent="Darken the sky", session_id="masks")
+        self.assertTrue(applied.ok, applied.error_message)
+        self.assertNotIn("MASKDATA", json.dumps([client.observed_telemetry, applied.as_dict()]))
+        listed = [[layer["id"] for layer in seen["current_ui_state"]["local.masks"]["layers"]] for seen in client.observed_telemetry]
+        self.assertEqual(listed, [["subject"], ["subject", "sky"]], "the next turn starts from the masks the window holds")
+        self.assertEqual(client.observed_telemetry[0]["current_ui_state"]["local.masks"]["layers"][0]["components"][0]["raster"],
+                         {"width": 8, "height": 4, "encoding": "zlib-r8"})
+        self.assertEqual(len(applied.as_dict()["final_mask_stack"]), 2)
+
+        refused = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient(turns),
+            backend=MaskBackend({"clamped_fields": ["local.masks"], "state_ui": {"local.masks": masks("subject")}}),
+        ).run(intent="Darken the sky", session_id="masks").as_dict()
+        self.assertEqual(refused["clamped_or_scrubbed_fields"], ["local.masks"])
+        self.assertEqual(refused["turns"][0]["clamped_fields"], ["local.masks"])
+        self.assertIsNone(refused["final_mask_stack"])
+
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
         packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)

@@ -1,5 +1,7 @@
 #include "domain/store/gui_store_internal.h"
 
+#include "domain/store/edit_store_internal.h"
+
 #include <filesystem>
 #include <unordered_set>
 
@@ -34,6 +36,30 @@ GuiStoreResult makeError(const StoreError& err) {
         default: status = GuiStoreStatus::InvalidArgument; break;
     }
     return GuiStoreResult{false, status, err.code, err.what(), ""};
+}
+
+store::AutoSnapshotOptions readAutoSnapshotOptions(const Json& req, bool enabledByDefault) {
+    store::AutoSnapshotOptions autoSnap;
+    autoSnap.enabled = enabledByDefault;
+    if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
+        if (!req.at("auto_snapshot").is_boolean()) {
+            throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
+        }
+        autoSnap.enabled = req.at("auto_snapshot").get<bool>();
+    }
+    if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
+        if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
+        }
+        autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
+    }
+    if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
+        if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
+        }
+        autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
+    }
+    return autoSnap;
 }
 
 }
@@ -215,32 +241,16 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const store::EditProvenance prov = store::parseAndValidateEditProvenance(
             req, store::EditProvenance{"agent_mcp", "", nowMs});
 
-        store::AutoSnapshotOptions autoSnap;
-        autoSnap.enabled = (prov.sourceKind != "user");
-        if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
-            if (!req.at("auto_snapshot").is_boolean()) {
-                throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
-            }
-            autoSnap.enabled = req.at("auto_snapshot").get<bool>();
-        }
-        if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
-            if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
-            }
-            autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
-        }
-        if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
-            if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
-            }
-            autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
-        }
+        store::AutoSnapshotOptions autoSnap = readAutoSnapshotOptions(req, prov.sourceKind != "user");
         std::string autoSnapshotId;
         autoSnap.outSnapshotId = &autoSnapshotId;
         autoSnap.createdAtMs = prov.sourceTimestampMs > 0 ? prov.sourceTimestampMs : nowMs;
 
-        const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
-            req.at("adjustments"), isRaster, filmId, masterRecipeId);
+        Json adjustments = req.at("adjustments");
+        // 代理送回的图像蒙版不带 data：等锁内读到照片当前的蒙版，补齐后再校验。
+        const bool fillMasks = store::needsStoredRasterMask(adjustments.value("local_masks", Json()));
+        ParsedAdjustments parsedAdj;
+        if (!fillMasks) parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
@@ -271,6 +281,10 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         bool hadExisting = false;
         Json resultMeta;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            if (fillMasks) {
+                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""));
+                parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+            }
             if (!isWindows) {
                 Json finalState;
                 auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);

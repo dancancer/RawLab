@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <vector>
 
 namespace rawlab {
 
@@ -29,6 +30,129 @@ bool rasterDataDecodes(const LocalMaskStackState& masks) {
         {QStringLiteral("values"), QJsonObject{}}, {QStringLiteral("local_masks"), masks.toJson()}
     };
     return AdjustmentTransferBridge::validateTransferPayload(payload, nullptr, nullptr);
+}
+
+// 给代理看的蒙版不带 raster.data：它有上百 KB，对模型没有意义。
+QJsonArray layersWithoutRasterData(const LocalMaskStackState& masks) {
+    QJsonArray layers = masks.toJson().value(QStringLiteral("layers")).toArray();
+    for (qsizetype li = 0; li < layers.size(); ++li) {
+        QJsonObject layer = layers.at(li).toObject();
+        QJsonArray components = layer.value(QStringLiteral("components")).toArray();
+        for (qsizetype ci = 0; ci < components.size(); ++ci) {
+            QJsonObject component = components.at(ci).toObject();
+            if (!component.contains(QStringLiteral("raster"))) continue;
+            QJsonObject raster = component.value(QStringLiteral("raster")).toObject();
+            raster.remove(QStringLiteral("data"));
+            component.insert(QStringLiteral("raster"), raster);
+            components.replace(ci, component);
+        }
+        layer.insert(QStringLiteral("components"), components);
+        layers.replace(li, layer);
+    }
+    return layers;
+}
+
+std::vector<QJsonObject> rastersInLayer(const QJsonArray& layers, const QString& layerId) {
+    std::vector<QJsonObject> rasters;
+    for (const QJsonValue& layer : layers) {
+        if (layer[QStringLiteral("id")].toString() != layerId) continue;
+        for (const QJsonValue& component : layer[QStringLiteral("components")].toArray()) {
+            if (component[QStringLiteral("kind")].toString() == QStringLiteral("raster")) rasters.push_back(component.toObject());
+        }
+    }
+    return rasters;
+}
+
+// 代理送回的图像蒙版没有 data，从照片当前的蒙版补齐：图层 id、组件 id 和给出的其他栅格字段都要一致。
+// 找不到唯一对应的蒙版就抛错。漏写组件列表或 kind 写错也一样，否则解析时会悄悄丢掉这张蒙版。
+QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMasks) {
+    static const QStringList kShapeKinds = {
+        QStringLiteral("linear_gradient"), QStringLiteral("radial_gradient"), QStringLiteral("brush"),
+        QStringLiteral("luminance_range"), QStringLiteral("color_range"), QStringLiteral("low_sat_protect")
+    };
+    const QJsonArray stored = storedMasks.toJson().value(QStringLiteral("layers")).toArray();
+    for (qsizetype li = 0; li < layers.size(); ++li) {
+        if (!layers.at(li).isObject()) continue;
+        QJsonObject layer = layers.at(li).toObject();
+        const QString layerId = layer.value(QStringLiteral("id")).toString();
+        const std::vector<QJsonObject> rasters = rastersInLayer(stored, layerId);
+        const auto notFound = [&](const QString& componentId) {
+            return AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral(
+                "Image mask not found: layer \"%1\", component \"%2\". Send it back as listed, with the same ids, size and source")
+                .arg(layerId, componentId));
+        };
+        if (!layer.value(QStringLiteral("components")).isArray()) {
+            if (!rasters.empty()) throw notFound(rasters.front().value(QStringLiteral("id")).toString());
+            continue;
+        }
+        QJsonArray components = layer.value(QStringLiteral("components")).toArray();
+        for (qsizetype ci = 0; ci < components.size(); ++ci) {
+            QJsonObject component = components.at(ci).toObject();
+            const QString id = component.value(QStringLiteral("id")).toString();
+            const auto hasId = [&](const QJsonObject& raster) { return raster.value(QStringLiteral("id")).toString() == id; };
+            const bool hasRaster = component.value(QStringLiteral("raster")).isObject();
+            if (component.value(QStringLiteral("kind")).toString().isEmpty() && hasRaster) {
+                component.insert(QStringLiteral("kind"), QStringLiteral("raster"));
+            }
+            const QString kind = component.value(QStringLiteral("kind")).toString();
+            if (kind != QStringLiteral("raster")) {
+                const bool known = kShapeKinds.contains(kind);
+                if (!known && std::any_of(rasters.begin(), rasters.end(), hasId)) throw notFound(id);
+                continue;
+            }
+            const QJsonValue givenValue = component.value(QStringLiteral("raster"));
+            const QJsonObject given = givenValue.toObject();
+            if (given.contains(QStringLiteral("data")) || !(givenValue.isUndefined() || givenValue.isObject())) {
+                components.replace(ci, component);
+                continue;
+            }
+            QJsonObject match;
+            for (const QJsonObject& candidate : rasters) {
+                const QJsonObject raster = candidate.value(QStringLiteral("raster")).toObject();
+                const QStringList keys = given.keys();
+                if (!hasId(candidate) || !std::all_of(keys.begin(), keys.end(), [&](const QString& key) {
+                        return raster.value(key) == given.value(key);
+                    })) {
+                    continue;
+                }
+                if (!match.isEmpty() && match != raster) throw notFound(id);
+                match = raster;
+            }
+            if (match.isEmpty()) throw notFound(id);
+            component.insert(QStringLiteral("raster"), match);
+            components.replace(ci, component);
+        }
+        layer.insert(QStringLiteral("components"), components);
+        layers.replace(li, layer);
+    }
+    return layers;
+}
+
+LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStackState& storedMasks) {
+    if (!value.isArray() && !value.isObject()) {
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
+    }
+    QJsonObject wrapper = value.toObject();
+    const QJsonArray layers = fillRasterData(
+        value.isArray() ? value.toArray() : wrapper.value(QStringLiteral("layers")).toArray(), storedMasks);
+    wrapper.insert(QStringLiteral("layers"), layers);
+    LocalMaskStackState masks = LocalMaskStackState::fromJson(wrapper).normalized();
+    qsizetype sent = 0;
+    for (const QJsonValue& layer : layers) {
+        for (const QJsonValue& component : layer[QStringLiteral("components")].toArray()) {
+            sent += component[QStringLiteral("kind")].toString() == QStringLiteral("raster") ? 1 : 0;
+        }
+    }
+    qsizetype kept = 0;
+    for (const auto& layer : masks.layers) {
+        kept += std::count_if(layer.components.begin(), layer.components.end(),
+                              [](const auto& component) { return component.kind == MaskComponentKind::Raster; });
+    }
+    // 不合规、解不开或因超出图层数量被截掉的图像蒙版，写进照片后无法还原，整次修改都不接受。
+    if (kept != sent || !masks.rastersValid() || !rasterDataDecodes(masks)) {
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
+    }
+    return masks;
 }
 
 int hslChannelIndex(const QString& name) {
@@ -266,13 +390,14 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("geometry.lens.tca"), p.lensCorrection.tca);
     ui.insert(QStringLiteral("geometry.lens.vignetting"), p.lensCorrection.vignetting);
     ui.insert(QStringLiteral("geometry.lens.auto_crop"), p.lensCorrection.autoCrop);
-    ui.insert(QStringLiteral("local.masks"), p.localMasks.toJson().value(QStringLiteral("layers")).toArray());
+    ui.insert(QStringLiteral("local.masks"), layersWithoutRasterData(p.localMasks));
 }
 
 void applySingleAgentField(
     const QString& key,
     const QJsonValue& val,
     DarkroomState& candidate,
+    const LocalMaskStackState& storedMasks,
     const CatalogRepository& catalog,
     bool diff,
     bool proto,
@@ -384,19 +509,7 @@ void applySingleAgentField(
     } else if (key == QStringLiteral("geometry.flip_horizontal")) candidate.params.geometry.flipHorizontal = val.toBool(false);
     else if (key == QStringLiteral("geometry.flip_vertical")) candidate.params.geometry.flipVertical = val.toBool(false);
     else if (key == QStringLiteral("local.masks")) {
-        if (val.isArray()) {
-            QJsonObject wrapper;
-            wrapper.insert(QStringLiteral("layers"), val.toArray());
-            candidate.params.localMasks = LocalMaskStackState::fromJson(wrapper).normalized();
-        } else if (val.isObject()) {
-            candidate.params.localMasks = LocalMaskStackState::fromJson(val.toObject()).normalized();
-        } else {
-            throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
-        }
-        // 不合规或解不开的图像蒙版（例如回传时去掉了 data）写进照片后无法渲染，整次修改都不接受。
-        if (!candidate.params.localMasks.rastersValid() || !rasterDataDecodes(candidate.params.localMasks)) {
-            throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
-        }
+        candidate.params.localMasks = masksFromAgent(val, storedMasks);
     } else {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unsupported or unknown adjustment field: %1").arg(key));
     }
@@ -557,7 +670,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
 
     for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
         const QString key = normalizeFieldAlias(it.key());
-        applySingleAgentField(key, it.value(), candidate, catalog, diff, proto, isRaster, windowId, clamped);
+        applySingleAgentField(key, it.value(), candidate, inOutState.params.localMasks, catalog, diff, proto, isRaster, windowId, clamped);
         applied.append(key);
     }
 

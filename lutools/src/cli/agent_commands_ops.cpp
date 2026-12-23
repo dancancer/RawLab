@@ -241,6 +241,16 @@ int parseStorePlatform(
     return 0;
 }
 
+void stripRasterMaskData(Json& value) {
+    if (value.is_object()) {
+        const auto raster = value.find("raster");
+        if (raster != value.end() && raster->is_object()) raster->erase("data");
+    }
+    if (value.is_structured()) {
+        for (Json& child : value) stripRasterMaskData(child);
+    }
+}
+
 int dispatchSnapshotOp(
     const AgentCommandOptions& opts,
     const Json& req,
@@ -310,6 +320,8 @@ int dispatchSnapshotOp(
         opSt = sony2fuji_edits_snapshots_delete(rawStore, sid.c_str(), &deleted);
         if (opSt == SONY2FUJI_STATUS_OK) result = Json{{"deleted", deleted != 0}, {"snapshot_id", sid}};
     }
+    // 只有按 id 取单个快照是用来恢复的，需要完整蒙版；其余回复给代理看，不带图像数据。
+    if (!opts.snapshotsGet) stripRasterMaskData(result);
     return 0;
 }
 

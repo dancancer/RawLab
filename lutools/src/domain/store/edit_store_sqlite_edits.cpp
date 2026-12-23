@@ -1,12 +1,104 @@
 #include "domain/store/edit_store_sqlite_internal.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace sony2fuji {
 namespace store {
 
 using platform::ScopedFileLock;
+using platform::StoreError;
+
+namespace {
+
+const Json* arrayAt(const Json& node, const char* key) {
+    if (!node.is_object()) return nullptr;
+    const auto it = node.find(key);
+    return it != node.end() && it->is_array() ? &*it : nullptr;
+}
+
+std::string labelAt(const Json& node, const char* key) {
+    if (!node.is_object()) return {};
+    const auto it = node.find(key);
+    return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+bool isRasterWithoutData(const Json& component) {
+    if (labelAt(component, "kind") != "raster") return false;
+    const auto raster = component.find("raster");
+    return raster == component.end() || (raster->is_object() && !raster->contains("data"));
+}
+
+std::vector<const Json*> rastersInLayer(const Json* layers, const std::string& layerId) {
+    std::vector<const Json*> rasters;
+    if (!layers) return rasters;
+    for (const Json& layer : *layers) {
+        const Json* components = labelAt(layer, "id") == layerId ? arrayAt(layer, "components") : nullptr;
+        if (!components) continue;
+        for (const Json& component : *components) {
+            if (labelAt(component, "kind") == "raster" && component.contains("raster")) rasters.push_back(&component);
+        }
+    }
+    return rasters;
+}
+
+}
+
+Json* localMasksInEdit(Json& edit) {
+    const auto objectAt = [](Json* node, const char* key, const char* windowsKey) -> Json* {
+        if (!node || !node->is_object()) return nullptr;
+        auto it = node->find(key);
+        if (it == node->end()) it = node->find(windowsKey);
+        return it != node->end() && it->is_object() ? &*it : nullptr;
+    };
+    Json* state = objectAt(&edit, "state", "State");
+    return objectAt(objectAt(state ? state : &edit, "settings", "Settings"), "localMasks", "LocalMasks");
+}
+
+bool needsStoredRasterMask(const Json& localMasks) {
+    const Json* layers = arrayAt(localMasks, "layers");
+    return layers && std::any_of(layers->begin(), layers->end(), [](const Json& layer) {
+        const Json* components = arrayAt(layer, "components");
+        return !components || std::any_of(components->begin(), components->end(), isRasterWithoutData);
+    });
+}
+
+void fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
+    if (!arrayAt(localMasks, "layers")) return;
+    Json edit = Json::parse(storedEdit, nullptr, false);
+    const Json* stored = localMasksInEdit(edit);
+    const Json* storedLayers = stored ? arrayAt(*stored, "layers") : nullptr;
+    for (Json& layer : localMasks["layers"]) {
+        const std::string layerId = labelAt(layer, "id");
+        const auto reject = [&](const std::string& componentId) {
+            throw StoreError(2, "invalid_argument", "Image mask not found: layer \"" + layerId + "\", component \"" +
+                componentId + "\". Send it back as listed, with the same ids, size and source");
+        };
+        const std::vector<const Json*> rasters = rastersInLayer(storedLayers, layerId);
+        if (!arrayAt(layer, "components")) {
+            if (!rasters.empty()) reject(labelAt(*rasters.front(), "id"));
+            continue;
+        }
+        for (Json& component : layer["components"]) {
+            if (!isRasterWithoutData(component)) continue;
+            const std::string id = labelAt(component, "id");
+            const Json given = component.value("raster", Json::object());
+            const Json* match = nullptr;
+            for (const Json* candidate : rasters) {
+                const Json& raster = candidate->at("raster");
+                bool same = labelAt(*candidate, "id") == id && raster.is_object();
+                for (const auto& field : given.items()) same = same && raster.value(field.key(), Json()) == field.value();
+                if (!same) continue;
+                if (match && *match != raster) reject(id);
+                match = &raster;
+            }
+            if (!match) reject(id);
+            component["raster"] = *match;
+        }
+    }
+}
 
 void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string& recordJson) {
     requireValidPhotoKey(photoKey);

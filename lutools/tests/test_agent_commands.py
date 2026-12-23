@@ -1264,6 +1264,143 @@ class AgentCommands(unittest.TestCase):
         broken["layers"][0]["components"][0]["raster"]["width"] = width - 1
         sync({"local_masks": broken}, "invalid_argument")
 
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_agents_edit_image_masks_without_carrying_their_data(self):
+        photo = self.root / "masked.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-masked"
+        edits_file = data_dir / "Edits" / "edits.json"
+        posix = _IS_POSIX_GUI_SYNC
+
+        def raster(seed):
+            side = 300
+            pixels = b"".join(hashlib.sha256(f"{seed}-{i}".encode()).digest() for i in range(side * side // 32 + 1))
+            return {
+                "width": side, "height": side, "encoding": "zlib-r8", "source": f"apple-vision/subject/{seed}",
+                "data": base64.b64encode(zlib.compress(pixels[:side * side], 1)).decode("ascii"),
+            }
+
+        def component(component_id, seed):
+            return {"id": component_id, "kind": "raster", "op": "add", "enabled": True, "inverted": False,
+                    "opacity": 100.0, "raster": raster(seed)}
+
+        full = {"layers": [
+            {"id": "subject", "components": [component("person", 1), component("dog", 2)], "adjustments": {"exposure_ev": 0.5}},
+            {"id": "sky", "components": [component("person", 3)], "adjustments": {"exposure_ev": -0.5}},
+        ]}
+
+        def request(flag, payload, error=None):
+            path = self.root / "masked_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), **payload}), encoding="utf-8")
+            result = self.run_cli(flag, "--request", path, "--json")
+            command = flag.lstrip("-").replace("-", "_")
+            if error is None:
+                return self.envelope(result, command)["result"], result.stdout
+            message = self.envelope(result, command, "invalid_argument")["error"]["message"]
+            self.assertIn(error, message)
+            return None, message
+
+        def sync(masks, error=None):
+            before = edits_file.read_bytes() if edits_file.exists() else None
+            result, _ = request("--sync-photo-edit", {
+                "photo_path": str(photo), "is_raster": False, "auto_snapshot": False, "adjustments": {"local_masks": masks},
+            }, error)
+            if error is not None:
+                self.assertEqual(edits_file.read_bytes(), before, "a refused edit must change nothing")
+                return None
+            saved = json.loads(edits_file.read_text(encoding="utf-8"))["records" if posix else "Records"][result["photo_path"]]
+            return saved["state"]["settings"]["localMasks"] if posix else saved["Settings"]["LocalMasks"]
+
+        def rasters(masks):
+            return {(layer["id"], item["id"]): item["raster"]
+                    for layer in masks["layers"] for item in layer["components"] if item["kind"] == "raster"}
+
+        def edited(change):
+            masks = json.loads(json.dumps(listed))
+            change(masks["layers"])
+            return masks
+
+        stored = sync(full)
+        expected = rasters(full)
+        self.assertEqual(rasters(stored), expected)
+        photo_key = next(iter(json.loads(edits_file.read_text(encoding="utf-8"))["records" if posix else "Records"]))
+
+        snapshot = {"photo_key": photo_key, "rendition": "sdr"}
+        created, reply = request("--snapshots-create", {
+            **snapshot, "name": "Base", "payload": {"settings": {"settingsVersion": 2, "localMasks": stored}}})
+        self.assertLess(len(reply), len(expected["sky", "person"]["data"]), "the create reply must not carry a mask")
+        listed = created["payload"]["settings"]["localMasks"]
+        for raster_node in rasters(listed).values():
+            self.assertEqual(set(raster_node), {"width", "height", "encoding", "source"})
+        got, _ = request("--snapshots-get", {"snapshot_id": created["snapshot_id"]})
+        self.assertEqual(rasters(got["snapshot"]["payload"]["settings"]["localMasks"]), expected)
+
+        for index in range(44):
+            spelling = "LocalMasks" if index == 0 else "localMasks"
+            payload = {"settings": {"settingsVersion": 2, spelling: listed}}
+            body = {"payload": payload} if index % 2 else {"payload_json": json.dumps(payload)}
+            made, _ = request("--snapshots-create", {**snapshot, "name": f"Copy {index}", **body})
+            if index in (0, 43):
+                got, _ = request("--snapshots-get", {"snapshot_id": made["snapshot_id"]})
+                self.assertEqual(rasters(got["snapshot"]["payload"]["settings"][spelling]), expected)
+        renamed, _ = request("--snapshots-rename", {"snapshot_id": made["snapshot_id"], "name": "Renamed"})
+        self.assertNotIn("data", rasters(renamed["payload"]["settings"]["localMasks"])["sky", "person"])
+        listing, reply = request("--snapshots-list", {"photo_key": photo_key, "rendition": ""})
+        self.assertEqual(len(listing["snapshots"]), 45)
+        self.assertLess(len(reply), len(expected["sky", "person"]["data"]) * 2, "45 snapshots must not carry their masks")
+        foreign = json.loads(json.dumps(listed))
+        foreign["layers"][0]["id"] = "other"
+        for spelling in ("localMasks", "LocalMasks"):
+            request("--snapshots-create", {**snapshot, "name": "Foreign",
+                                           "payload": {"settings": {"settingsVersion": 2, spelling: foreign}}}, "Image mask not found")
+
+        self.assertEqual(sync(listed), stored, "the state sent back unchanged keeps every mask")
+
+        def add_layer(layers):
+            layers.append({"id": "haze", "components": [{"kind": "luminance_range", "op": "add", "luminance_range": {
+                "low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}], "adjustments": {"exposure_ev": 0.25}})
+
+        saved = sync(edited(add_layer))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual([layer["id"] for layer in saved["layers"]], ["subject", "sky", "haze"])
+
+        def adjust(layers):
+            layers[0]["components"][0]["opacity"] = 40.0
+            layers[0]["adjustments"]["exposure_ev"] = 1.25
+
+        saved = sync(edited(adjust))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual(saved["layers"][0]["components"][0]["opacity"], 40.0)
+        self.assertEqual(saved["layers"][0]["adjustments"]["exposure_ev"], 1.25)
+
+        def reorder(layers):
+            layers.reverse()
+            layers[1]["components"].reverse()
+
+        saved = sync(edited(reorder))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual([item["id"] for item in saved["layers"][1]["components"]], ["dog", "person"])
+
+        for change in (
+            lambda layers: layers[0].update(id="other"),
+            lambda layers: layers[0].pop("id"),
+            lambda layers: layers[1]["components"][0].update(id="dog"),
+            lambda layers: layers[0]["components"][0]["raster"].update(width=299),
+            lambda layers: layers[0]["components"][0]["raster"].update(source="apple-vision/subject/2"),
+            lambda layers: layers[0].pop("components"),
+        ):
+            sync(edited(change), "Image mask not found")
+        sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(data="")), "raster")
+
+        saved = sync(edited(lambda layers: layers[1].update(components=[])))
+        self.assertEqual(rasters(saved), {key: value for key, value in expected.items() if key[0] != "sky"})
+        self.assertEqual(saved["layers"][1]["components"], [])
+        saved = sync(edited(lambda layers: layers[0]["components"].pop(0)), "Image mask not found")
+        self.assertEqual(rasters(sync(full)), expected)
+        saved = sync(edited(lambda layers: layers[0]["components"].pop(0)))
+        self.assertEqual(rasters(saved), {key: value for key, value in expected.items() if key != ("subject", "person")})
+        sync(listed, "Image mask not found")
+
     def test_gpu_flag_and_worker_session_reuse(self):
         caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         self.assertEqual(caps.get("worker_protocol"), 1)

@@ -228,7 +228,12 @@ SnapshotRow readSnapshotRowCommon(const SqliteStmt& st) {
 }
 
 std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJson, const PresetCallbacks& callbacks) {
-    const ParsedSnapshotCreateReq parsed = parseSnapshotCreateRequest(requestJson, platform_, callbacks);
+    ParsedSnapshotCreateReq parsed = parseSnapshotCreateRequest(requestJson, platform_, callbacks);
+    if (Json* masks = localMasksInEdit(parsed.canonicalPayload); masks && needsStoredRasterMask(*masks)) {
+        EditRecordEntry current;
+        (void)getEdit(parsed.photoKey, false, current);
+        fillRasterMaskData(*masks, current.canonicalStateJson);
+    }
     const std::string lookupKey = makeLookupKey(parsed.photoKey, platform_);
     const std::string payloadStr = dumpCompactJson(parsed.canonicalPayload);
 

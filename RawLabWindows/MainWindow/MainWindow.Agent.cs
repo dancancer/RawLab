@@ -513,6 +513,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             sourceTimestampMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         provenance.Validate();
 
+        changes = AgentV25ParameterMapper.FillRasterData(changes, documentController.Settings.LocalMasks);
         var isRaw = !LibraryEntry.IsRaster(file);
         var currentUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
         var clampReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
@@ -602,7 +603,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
         var updatedTxId = TransferSession.PhotoHistoryID(file, undo: true);
         var nextUi = AgentV25ParameterMapper.SnapshotUIState(documentController.Settings, documentController.Lut, isRaw);
-        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, clampReport.ClampedFields, nextUi);
+        nextUi["local.masks"] = LocalMaskRasterParams.WithoutData(nextUi["local.masks"]);
+        var refusedFields = clampReport.ClampedFields.Concat(clampReport.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList();
+        return new AgentMutationOutcome(baselineSnapshot, updatedTxId, appliedFields, refusedFields, nextUi);
     }
 
     internal (byte[] ImageBytes, int Width, int Height, AgentScopesMetrics Scopes) RenderZeroWritePreviewAndScopes(

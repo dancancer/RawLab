@@ -145,6 +145,7 @@ struct MacAgentTests {
         try await testOfflineDarkroomReplayFixture()
         try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
+        try await testAgentsEditImageMasksWithoutTheirData()
         try await testAgentDetailTileInvalidationPreviewOverrideAndCanvasGuard()
         print("ALL MAC AGENT TESTS PASSED")
     }
@@ -1184,6 +1185,171 @@ struct MacAgentTests {
 
         check(model.restoreBeforeAgentEdit(), "Restore before agent edit succeeds")
         check(abs(model.settings.exposure - 0.0) < 1e-6, "Restore before agent edit restores baseline exposure")
+    }
+
+    /// 照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。
+    private final class EchoMasksVlmClient: AgentVlmClientProtocol, @unchecked Sendable {
+        let edit: ([[String: Any]]) -> [[String: Any]]
+        init(edit: @escaping ([[String: Any]]) -> [[String: Any]]) { self.edit = edit }
+
+        func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
+            let telemetry = try JSONSerialization.jsonObject(with: Data(input.telemetryJSON.utf8)) as! [String: Any]
+            let masks = (telemetry["current_parameters"] as? [String: Any])?["local.masks"] as? [String: Any]
+            let layers = edit(masks?["layers"] as? [[String: Any]] ?? [])
+            return AgentVlmPlannerResponse(
+                stepSummary: "Darken the sky", reasoning: "The sky is bright",
+                changes: ["light.contrast": .number(3), "local.masks": JSONValue.from(foundation: ["layers": layers])!], done: true)
+        }
+    }
+
+    @MainActor
+    static func testAgentsEditImageMasksWithoutTheirData() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-masks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appendingPathComponent("scene.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        check(opened, "image mask fixture opens")
+
+        let ipc = URL(fileURLWithPath: "/tmp/rl-mac-masks-\(getpid())", isDirectory: true)
+        try FileManager.default.createDirectory(at: ipc, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: ipc) }
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+        model.agentController.autoTakeoverDecisionForTesting = true
+        model.startAgentIpcServerIfNeeded(directoryURL: ipc, windowID: "masks")
+        defer { model.stopAgentIpcServer() }
+        guard let server = model.agentIpcServer else { return check(false, "IPC server starts for image masks") }
+
+        let blobs = ["eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==", "eNpjYOcTlVHWMpRX0zWxdvIMsHP1CY5KzMiPTckuqmxo7wMAZzgI4Q=="]
+        func call(_ method: String, _ params: [String: Any] = [:]) async throws -> (result: [String: Any]?, error: String?, text: String) {
+            var params = params
+            params["_auth"] = ["token": server.bearerToken]
+            let line = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": method, "params": params])
+            let reply = await server.processJSONLine(line)
+            let object = try JSONSerialization.jsonObject(with: reply) as! [String: Any]
+            return (object["result"] as? [String: Any], (object["error"] as? [String: Any])?["message"] as? String, String(decoding: reply, as: UTF8.self))
+        }
+        func apply(_ layers: [[String: Any]], mode: String = "diff") async throws -> (result: [String: Any]?, error: String?, text: String) {
+            try await call("apply_edits", [
+                "session_id": "masks", "mode": mode, "changes": [String: Any](), "mask_stack": layers,
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Edit masks"],
+            ])
+        }
+        func component(_ id: String, _ blob: Int) -> [String: Any] {
+            ["id": id, "kind": "raster", "op": "add", "raster": [
+                "width": 8, "height": 4, "encoding": "zlib-r8", "data": blobs[blob], "source": "test/\(blob)",
+            ]]
+        }
+        let brush: [String: Any] = ["id": "stroke", "kind": "brush", "op": "subtract", "brush": ["strokes": [["points": [["x": 0.2, "y": 0.3]]]]]]
+        let created = try await apply([
+            ["id": "subject", "name": "Subject", "components": [component("person", 0), component("dog", 1), brush], "adjustments": ["exposure_ev": 0.5]],
+            ["id": "sky", "name": "Sky", "components": [component("person", 1)], "adjustments": ["exposure_ev": -0.5]],
+        ])
+        let original = model.settings.localMaskSettings
+        let carriesData = { (text: String) in blobs.contains { text.replacingOccurrences(of: "\\/", with: "/").contains($0) } }
+        check(created.error == nil && original.layers.map(\.components.count) == [3, 1], "an agent can add image masks with data (\(created.error ?? ""))")
+        check(!carriesData(created.text), "apply_edits describes image masks without their data")
+        let state = try await call("get_state")
+        check(!carriesData(state.text) && state.text.contains("\"width\":8"), "get_state describes image masks without their data")
+        guard let listed = ((state.result?["state_ui"] as? [String: Any])?["local.masks"] as? [String: Any])?["layers"] as? [[String: Any]] else {
+            return check(false, "get_state lists the mask layers")
+        }
+
+        func edited(_ layer: Int, _ index: Int? = nil, _ change: (inout [String: Any]) -> Void) -> [[String: Any]] {
+            var layers = listed
+            guard let index else { change(&layers[layer]); return layers }
+            var components = layers[layer]["components"] as! [[String: Any]]
+            change(&components[index])
+            layers[layer]["components"] = components
+            return layers
+        }
+        func raster(_ change: @escaping (inout [String: Any]) -> Void) -> (inout [String: Any]) -> Void {
+            { var raster = $0["raster"] as! [String: Any]; change(&raster); $0["raster"] = raster }
+        }
+
+        for mode in ["diff", "absolute", "replace"] {
+            let reply = try await apply(listed, mode: mode)
+            check(reply.error == nil && model.settings.localMaskSettings == original, "\(mode): the listed masks sent back unchanged stay the same")
+        }
+        let haze: [String: Any] = ["id": "haze", "kind": "luminance_range", "low": 0.5, "high": 0.9, "adjustments": ["light.exposure": 0.2]]
+        _ = try await apply([haze] + listed)
+        check(model.settings.localMaskSettings.layers.map(\.id) == ["haze", "subject", "sky"]
+                && Array(model.settings.localMaskSettings.layers.dropFirst()) == original.layers, "adding a layer keeps every image mask and brush")
+        _ = try await apply(edited(0, 0) { $0["opacity"] = 40 })
+        var expected = original
+        expected.layers[0].components[0].opacity = 40
+        check(model.settings.localMaskSettings == expected, "an agent changes the opacity of an image mask")
+        _ = try await apply(edited(0) { $0["adjustments"] = ["light.exposure": 1.25] })
+        expected = original
+        expected.layers[0].adjustments = LocalMaskAdjustments(exposureEv: 1.25)
+        check(model.settings.localMaskSettings.layers.map(\.adjustments) == expected.layers.map(\.adjustments)
+                && model.settings.localMaskSettings.layers[0].components.prefix(2) == original.layers[0].components.prefix(2),
+              "an agent changes a slider of an image mask layer")
+        _ = try await apply(listed.reversed())
+        check(model.settings.localMaskSettings.layers == original.layers.reversed(), "reordering keeps each image mask with its layer")
+
+        _ = try await apply(listed)
+        let snapshots = model.editSnapshots.count
+        for (name, layers) in [
+            ("unknown layer", edited(0) { $0["id"] = "other" }),
+            ("missing layer id", edited(0) { $0["id"] = nil }),
+            ("unknown component", edited(1, 0) { $0["id"] = "dog" }),
+            ("other size", edited(0, 0, raster { $0["width"] = 7 })),
+            ("other source", edited(0, 0, raster { $0["source"] = "test/1" })),
+            ("no component list", edited(0) { $0["components"] = nil }),
+            ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
+            ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),
+            ("unknown kind", edited(0, 0) { $0["kind"] = "subject" }),
+        ] {
+            let reply = try await apply(layers, mode: "replace")
+            check(reply.error?.contains("Image mask not found") == true, "\(name): refused with a clear error (\(reply.error ?? "no error"))")
+            check(model.settings.localMaskSettings == original && model.editSnapshots.count == snapshots, "\(name): a refused edit changes nothing")
+            check(model.agentController.steps.last?.status == .failed
+                    && model.agentController.steps.last?.detail.contains("Image mask not found") == true, "\(name): the window shows why")
+        }
+        let crowded = try await apply((0..<16).map { ["id": "m\($0)", "kind": "radial", "adjustments": ["light.exposure": 0.1]] } + listed)
+        check((crowded.result?["clamped_fields"] as? [String])?.contains("local.masks") == true && model.settings.localMaskSettings == original,
+              "an edit that would push an image mask out of the list is refused and reported")
+
+        let preview = try await call("render_preview", ["max_edge_px": 64, "adjustments_override": ["changes": [String: Any](), "mask_stack": listed]])
+        check(preview.error == nil && !carriesData(preview.text), "render_preview accepts the listed masks (\(preview.error ?? ""))")
+        let wrongPreview = try await call("render_preview", ["adjustments_override": ["mask_stack": edited(0) { $0["id"] = "other" }]])
+        check(wrongPreview.error?.contains("Image mask not found") == true, "render_preview refuses an unknown image mask")
+
+        _ = try await apply(edited(1) { $0["components"] = [Any](); $0["adjustments"] = ["light.exposure": 0.3] })
+        check(model.settings.localMaskSettings.layers[1].components.isEmpty && model.settings.localMaskSettings.layers[0] == original.layers[0],
+              "an empty component list removes the image mask instead of making a shape")
+        let restored = try await apply(listed)
+        check(restored.error?.contains("Image mask not found") == true, "a removed image mask is not invented again")
+        _ = try await apply([listed[0]])
+        check(model.settings.localMaskSettings.layers == [original.layers[0]], "an agent removes one image mask and keeps the others")
+        model.agentController.stopActiveTakeover()
+
+        model.settings.localMaskSettings = original
+        _ = model.saveEdits()
+        let sky: [String: Any] = ["id": "darker", "kind": "linear", "adjustments": ["light.exposure": -1.0]]
+        let proposal = try await model.runDarkroomAssistant(prompt: "darken the sky", vlmClient: EchoMasksVlmClient { $0 + [sky] })
+        _ = try model.applyDarkroomProposal(proposal)
+        check(model.settings.localMaskSettings.layers.map(\.id) == ["subject", "sky", "darker"]
+                && Array(model.settings.localMaskSettings.layers.prefix(2)) == original.layers, "the assistant adds a layer next to image masks")
+
+        model.settings.localMaskSettings = original
+        _ = model.saveEdits()
+        let refused = try await model.runDarkroomAssistant(prompt: "darken the sky", vlmClient: EchoMasksVlmClient { layers in
+            layers.map { $0.merging(["id": "renamed"]) { $1 } }
+        })
+        check(refused.proposedChanges.keys.sorted() == ["light.contrast"] && refused.targetSettings.localMaskSettings == original,
+              "the assistant keeps the image masks when the model names an unknown one")
+        let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail.contains("Image mask not found") } }
+        check(shown, "the assistant shows that the masks were not applied")
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
