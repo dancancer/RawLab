@@ -570,6 +570,7 @@
     <string name="mask_kind_low_sat_protect">"Low Saturation Protect"</string>
     <string name="mask_kind_luminance_range">"Luminance Range"</string>
     <string name="mask_kind_radial">"Radial Gradient"</string>
+    <string name="mask_kind_raster">"Image Mask"</string>
     <string name="mask_layer_count">"%1$d layers"</string>
     <string name="mask_layer_default_name">"Mask %1$d"</string>
     <string name="mask_low_sat_strength">"Protection Strength"</string>

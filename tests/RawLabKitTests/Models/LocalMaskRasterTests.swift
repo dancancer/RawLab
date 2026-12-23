@@ -37,6 +37,11 @@ final class LocalMaskRasterTests: XCTestCase {
         let minimal = try JSONDecoder().decode(LocalMaskRaster.self, from: Data(withoutSource.utf8))
         XCTAssertNil(minimal.source)
         XCTAssertEqual(try jsonObject(JSONEncoder().encode(minimal)), try jsonObject(Data(withoutSource.utf8)))
+
+        let emptySource = #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","source":""}"#
+        let unnamed = try JSONDecoder().decode(LocalMaskRaster.self, from: Data(emptySource.utf8))
+        XCTAssertEqual(unnamed, minimal)
+        XCTAssertEqual(try jsonObject(JSONEncoder().encode(unnamed)), try jsonObject(Data(withoutSource.utf8)))
     }
 
     func testRejectsFieldsOutsideTheContract() {

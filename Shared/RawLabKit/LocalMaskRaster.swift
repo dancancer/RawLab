@@ -27,6 +27,8 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
     public init?(width: Int, height: Int, data: String, source: String? = nil) {
         var data = data
         data.makeContiguousUTF8()
+        // 契约里空的 source 等同于没有，统一成 nil，写出时省略。
+        let source = source.flatMap { $0.isEmpty ? nil : $0 }
         let dimensions = 1...LocalMaskLimits.maxRasterDimension
         guard dimensions.contains(width), dimensions.contains(height),
               (1...LocalMaskLimits.maxRasterDataLength).contains(data.utf8.count),
