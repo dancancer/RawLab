@@ -66,6 +66,8 @@ Item {
 
                     Text {
                         text: root.label
+                        width: Math.min(implicitWidth, labelRow.parent.width - x - (root.modified ? 9 : 0))
+                        elide: Text.ElideRight
                         anchors.verticalCenter: parent.verticalCenter
                         font.pixelSize: 12
                         color: root.modified ? "#f2ce48" : "#eeeef2"

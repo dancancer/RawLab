@@ -8,6 +8,7 @@ ColumnLayout {
     objectName: "detailPanel"
 
     required property var controller
+    signal manageAiModelRequested()
     spacing: 12
 
     // 1. Capture Sharpening v2 (RAW front-end optical RL deconvolution)
@@ -165,7 +166,14 @@ ColumnLayout {
         }
     }
 
-    // 3. Denoise (Wavelet + Chroma + RAW FBDD)
+    // 3. AI Denoise (RAW only)
+    AiDenoiseSection {
+        Layout.fillWidth: true
+        controller: root.controller
+        onManageModelRequested: root.manageAiModelRequested()
+    }
+
+    // 4. Denoise (Wavelet + Chroma + RAW FBDD)
     Rectangle {
         objectName: "denoiseCard"
         Layout.fillWidth: true
@@ -210,7 +218,7 @@ ColumnLayout {
                 DarkSwitch {
                     objectName: "waveletEnabledSwitch"
                     checkedState: root.controller.waveletEnabled
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.controller.ai.active
                     onToggled: root.controller.setWaveletEnabled(checked)
                 }
             }
@@ -218,6 +226,8 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 visible: root.controller.waveletEnabled
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.4
                 spacing: 4
 
                 Repeater {
@@ -255,7 +265,7 @@ ColumnLayout {
                 objectName: "waveletLumaSliderRow"
                 Layout.fillWidth: true
                 visible: root.controller.waveletEnabled
-                enabled: root.controller.hasPhoto
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
                 label: root.controller.trKey("亮度降噪")
                 value: root.controller.waveletLuma
                 from: 0.0
@@ -273,7 +283,7 @@ ColumnLayout {
                 objectName: "waveletChromaSliderRow"
                 Layout.fillWidth: true
                 visible: root.controller.waveletEnabled
-                enabled: root.controller.hasPhoto
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
                 label: root.controller.trKey("色彩降噪")
                 value: root.controller.waveletChroma
                 from: 0.0
@@ -291,7 +301,7 @@ ColumnLayout {
                 objectName: "waveletCoarseSliderRow"
                 Layout.fillWidth: true
                 visible: root.controller.waveletEnabled
-                enabled: root.controller.hasPhoto
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
                 label: root.controller.trKey("粗色斑抑制")
                 value: root.controller.waveletCoarse
                 from: 0.0
@@ -308,6 +318,8 @@ ColumnLayout {
             // Chroma Denoise
             ColumnLayout {
                 Layout.fillWidth: true
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.4
                 spacing: 4
                 Text {
                     text: root.controller.trKey("色度降噪")
@@ -352,6 +364,8 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.controller.supportsRawNoiseReduction
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.4
                 spacing: 4
                 Text {
                     text: root.controller.trKey("RAW 降噪")

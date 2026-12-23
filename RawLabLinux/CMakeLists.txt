@@ -192,6 +192,11 @@ qt_add_qml_module(rawlab_linux_core
         Qml/agent/AgentTakeoverConfirmDialog.qml
         Qml/agent/AgentTakeoverBanner.qml
         Qml/agent/AgentSettingsPopup.qml
+        Qml/ai/AiActionButton.qml
+        Qml/ai/AiProgressBar.qml
+        Qml/ai/AiDenoiseSection.qml
+        Qml/ai/AiModelDialog.qml
+        Qml/ai/AiCanvasStatus.qml
         Qml/workspace/AboutPopup.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
@@ -348,3 +353,12 @@ target_compile_definitions(ai_denoise_tests PRIVATE
 )
 target_link_libraries(ai_denoise_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_denoise_tests COMMAND ai_denoise_tests)
+
+qt_add_executable(ai_ui_tests tests/ai_ui_tests.cpp)
+target_compile_options(ai_ui_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(ai_ui_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(ai_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME ai_ui_tests COMMAND ai_ui_tests)

@@ -34,6 +34,7 @@ Rectangle {
     signal openColorProfileRequested()
     signal openShortcutsRequested()
     signal openAgentSettingsRequested()
+    signal openAiModelRequested()
     signal aboutRequested()
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
@@ -313,6 +314,11 @@ Rectangle {
             objectName: "displayColorMenuItem"
             text: root.controller.trKey("显示色彩管理") + "…"
             onTriggered: root.openColorProfileRequested()
+        }
+        DarkMenuItem {
+            objectName: "aiModelMenuItem"
+            text: root.controller.trKey("AI 降噪模型管理") + "…"
+            onTriggered: root.openAiModelRequested()
         }
         DarkMenuItem {
             objectName: "agentSettingsMenuItem"

@@ -25,6 +25,7 @@ Window {
     property alias shortcutsDialog: shortcutsDialog
     property alias agentConfirmDialog: agentConfirmDialog
     property alias agentSettingsPopup: agentSettingsPopup
+    property alias aiModelDialog: aiModelDialog
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
@@ -34,7 +35,7 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
@@ -296,11 +297,7 @@ Window {
                     }
                 }
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
-                onFitRequested: {
-                    if (!developController.fitMode) {
-                        developController.toggleFitActual()
-                    }
-                }
+                onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
@@ -310,6 +307,7 @@ Window {
                 onToggleSpotHealRequested: root.toggleSpotHealMode()
                 onOpenColorProfileRequested: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
                 onOpenShortcutsRequested: shortcutsDialog.open()
+                onOpenAiModelRequested: aiModelDialog.open()
                 onOpenAgentSettingsRequested: agentSettingsPopup.opened ? agentSettingsPopup.close() : agentSettingsPopup.open()
                 onAboutRequested: aboutPopup.open()
             }
@@ -333,11 +331,7 @@ Window {
                     }
                 }
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
-                onFitRequested: {
-                    if (!developController.fitMode) {
-                        developController.toggleFitActual()
-                    }
-                }
+                onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
@@ -533,6 +527,15 @@ Window {
                             controller: developController
                         }
 
+                        AiCanvasStatus {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: developController.frameEpoch > 0 ? 56 : (parent.height - height) / 2
+                            z: 7
+                            visible: developController.ai.previewBlocked && root.workspaceMode !== "selection"
+                            controller: developController
+                            onManageModelRequested: aiModelDialog.open()
+                        }
+
                         // Select mode contact sheet & empty notice
                         SelectionContactSheet {
                             anchors.fill: parent
@@ -697,6 +700,7 @@ Window {
                         editingModeActive: root.workspaceMode === "editing"
                         onPopupClosed: keyScope.forceActiveFocus()
                         onSavePresetRequested: presetSaveDialog.openForNewPreset()
+                        onManageAiModelRequested: aiModelDialog.open()
 
                         Rectangle {
                             visible: root.compactLayout
@@ -740,6 +744,13 @@ Window {
         id: displayColorPopup
         x: Math.max(12, root.width - width - 16)
         y: Math.max(84, root.height - implicitHeight - 48)
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    AiModelDialog {
+        id: aiModelDialog
+        anchors.centerIn: Overlay.overlay
         controller: developController
         onClosed: keyScope.forceActiveFocus()
     }
