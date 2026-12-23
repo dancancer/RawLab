@@ -168,6 +168,7 @@ bool AgentController::restoreBeforeAgentEdit() {
 
     restored.params.rasterInput = owner_->isRasterPhoto_;
     restored.params.x3fInput = owner_->isX3fPhoto_;
+    restored.params.dropAiForNormalX3f();
     restored.preservedWrapper = owner_->state_.preservedWrapper;
     restored.preservedUnknownSlices = owner_->state_.preservedUnknownSlices;
     if (owner_->state_.preservedSettings.contains(QStringLiteral("hdr")) &&
