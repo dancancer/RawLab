@@ -52,6 +52,7 @@
 #include "backends/ai/model_package.h"
 #include "backends/ai/network_graph.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include <nlohmann/json.hpp>
 #include <optional>
 #endif
@@ -2199,6 +2200,9 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         std::optional<ai::DirectMLAdapter> aiAdapter;
         try { aiAdapter = ai::findDirectMLAdapter(); } catch (const std::runtime_error&) { aiRuntimeAvailable = false; }
+#elif defined(__linux__) && !defined(__ANDROID__)
+        std::optional<ai::DirectMLAdapter> aiAdapter;
+        try { aiAdapter = ai::findLinuxAiAdapter(); } catch (const std::runtime_error&) { aiRuntimeAvailable = false; }
 #endif
         if (aiRuntimeAvailable) {
             const auto aiModelDir = dir / "ai-model";
@@ -2241,6 +2245,10 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
             constexpr auto aiBackend = SONY2FUJI_AI_DIRECTML;
             constexpr auto coreBackend = ai::Backend::DirectML;
+            const std::string runtimeIdentity = ai::NetworkGraph::runtimeVersion(coreBackend, aiAdapter ? &*aiAdapter : nullptr);
+#elif defined(__linux__) && !defined(__ANDROID__)
+            constexpr auto aiBackend = SONY2FUJI_AI_AUTO;
+            constexpr auto coreBackend = ai::Backend::LinuxGpu;
             const std::string runtimeIdentity = ai::NetworkGraph::runtimeVersion(coreBackend, aiAdapter ? &*aiAdapter : nullptr);
 #else
             constexpr auto aiBackend = SONY2FUJI_AI_COREML;
