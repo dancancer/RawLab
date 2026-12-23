@@ -24,7 +24,7 @@ Rectangle {
     CameraImageItem {
         anchors.fill: parent
         anchors.margins: 40
-        anchors.bottomMargin: 56
+        anchors.bottomMargin: 72
         image: root.link ? root.link.previewImage : undefined
     }
     BusyIndicator {

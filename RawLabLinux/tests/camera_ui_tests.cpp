@@ -1,6 +1,7 @@
 #include "camera_ui_harness.h"
 
 #include "Bridge/AiDenoise/AiDenoiseController.h"
+#include "Bridge/LocalTools/LocalToolsController.h"
 #include "ai_test_support.h"
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
@@ -152,7 +153,7 @@ private slots:
         QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("capturing"));
         click("cameraDisconnectButton");
         QTRY_VERIFY(visible("cameraLeavingText"));
-        QVERIFY(item("cameraLeavingText")->property("text").toString() == localizedText(QStringLiteral("正在保存最后一张照片并断开相机…")));
+        QVERIFY(item("cameraLeavingText")->property("text").toString() == localizedText(QStringLiteral("正在保存最后一张照片…")));
         QVERIFY(!item("cameraDisconnectButton")->isEnabled());
         QVERIFY(!item("cameraShutterButton")->isEnabled());
         // 窗口够宽时，会让位的几段文字都要完整。
@@ -377,7 +378,7 @@ private slots:
     void aNewShotWaitsUntilTheEditorIsFree_data() {
         QTest::addColumn<QString>("busy");
         for (const char* busy : {"exportDialog", "batchExportDialog", "copyPasteScopeDialog", "presetSaveDialog", "shortcutsDialog",
-                                 "aiModelDialog", "crop", "drag", "menu", "ai"}) QTest::newRow(busy) << QString::fromLatin1(busy);
+                                 "aiModelDialog", "crop", "masks", "heal", "drag", "menu", "ai"}) QTest::newRow(busy) << QString::fromLatin1(busy);
     }
     void aNewShotWaitsUntilTheEditorIsFree() {
         QFETCH(QString, busy);
@@ -397,6 +398,10 @@ private slots:
         if (busy == QLatin1String("crop")) {
             controller_->setCropToolActive(true);
             QTRY_VERIFY(controller_->cropToolActive());
+        } else if (busy == QLatin1String("masks") || busy == QLatin1String("heal")) {
+            const int tool = busy == QLatin1String("masks") ? LocalToolsController::ToolLocalMasks : LocalToolsController::ToolSpotHeal;
+            controller_->localTools()->setActiveTool(tool);
+            QCOMPARE(controller_->localTools()->activeTool(), tool);
         } else if (busy == QLatin1String("drag")) {
             QTest::mousePress(window_, Qt::LeftButton, {}, canvas);
         } else if (busy == QLatin1String("ai")) {
@@ -416,6 +421,7 @@ private slots:
         QCOMPARE(controller_->currentPath(), first);
 
         if (busy == QLatin1String("crop")) controller_->setCropToolActive(false);
+        else if (busy == QLatin1String("masks") || busy == QLatin1String("heal")) controller_->localTools()->deactivateTools();
         else if (busy == QLatin1String("drag")) QTest::mouseRelease(window_, Qt::LeftButton, {}, canvas);
         else if (busy == QLatin1String("ai")) aiWork_.proceed.release();
         else QVERIFY(QMetaObject::invokeMethod(menu, "close"));
@@ -468,6 +474,37 @@ private slots:
         QCOMPARE(ready.size(), 0);
         click("cameraHeldDiscard");
         click("cameraHeldDiscardConfirm");
+        QTRY_COMPARE(ready.size(), 1);
+        verifyNoWarnings();
+    }
+
+    // 一次丢了上百张，退出按钮也要够得着；文件名来自相机，不能当富文本。
+    void manyUnsavedShotsKeepTheQuitButtonInReach_data() { locales({"zh_CN", "de_DE"}); }
+    void manyUnsavedShotsKeepTheQuitButtonInReach() {
+        QFETCH(QString, locale);
+        useLocale(locale);
+        load();
+        if (QTest::currentTestFailed()) return;
+        connectUsb();
+        usb_->set([](FakeCamera& c) {
+            for (int i = 0; i < 150; ++i) {
+                const QString name = QStringLiteral("<h1>DSC%1.ARW").arg(i, 5, 10, QLatin1Char('0'));
+                c.addCardShot(name, raw('q', 5000));
+                c.card.erase(name);
+            }
+        });
+        const auto lost = [this] { return cameras_->usb()->unsavedShots().steps.join(QLatin1Char(' ')); };
+        QTRY_VERIFY_WITH_TIMEOUT(lost().contains(localizedCount(QStringLiteral("另有 {0} 张"), 145)), 30000);
+        QVERIFY(lost().contains(QStringLiteral("DSC00004")) && !lost().contains(QStringLiteral("DSC00005")));
+        check("usb-many-photos-lost");
+        QSignalSpy ready(cameras_.get(), &CameraWorkspaceController::quitReady);
+        QVERIFY(!window_->close());
+        QTRY_VERIFY(visible("cameraQuitConfirm"));
+        check("quit-many-photos-lost", "cameraQuitPopup");
+        QCOMPARE(item("cameraQuitText")->property("textFormat").toInt(), int(Qt::PlainText));
+        const QQuickItem* button = item("cameraQuitConfirm");
+        QVERIFY(window_->contentItem()->boundingRect().contains(button->mapRectToScene(button->boundingRect())));
+        click("cameraQuitConfirm");
         QTRY_COMPARE(ready.size(), 1);
         verifyNoWarnings();
     }

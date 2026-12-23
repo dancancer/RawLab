@@ -88,7 +88,13 @@ CameraProblem describeUnsavedShots(const QStringList& names, const QVector<Camer
     // 等不到照片多半是没合焦、根本没拍，不能说成照片丢了。
     if (onlyTimeouts) return {tr("快门已按下，但相机没有送来照片。"), {tr("检查相机是否完成对焦，存储卡是否还有空间。"), onCard}};
     CameraProblem problem{tr("有照片没有保存。"), {}};
-    if (!names.isEmpty()) problem.steps << names.join(QStringLiteral(" · "));
+    if (!names.isEmpty()) {
+        // 可能一次攒下上百张，全列出来会把按钮挤出屏幕。
+        constexpr qsizetype kShown = 5;
+        QStringList shown = names.mid(0, kShown);
+        if (names.size() > kShown) shown << localizedCount(QStringLiteral("另有 {0} 张"), static_cast<int>(names.size() - kShown));
+        problem.steps << shown.join(QStringLiteral(" · "));
+    }
     for (const CameraErrorCode code : reasons) {
         // 断线和等不到照片没有更多可说的，另有一张卡片说明连接断了。
         if (code != CameraErrorCode::ShotMayBeLost && code != CameraErrorCode::ConnectionLost) problem.steps << describeCameraProblem({code, {}}, false).title;

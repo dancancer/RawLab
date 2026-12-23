@@ -10,7 +10,9 @@ Item {
 
     required property var link
     required property var strings
+    signal wifiRequested()
     readonly property bool wifi: link && link.wifi
+    readonly property bool supported: !link || link.supported
     readonly property string phase: link ? link.phase : "idle"
     readonly property bool busy: phase === "scanning" || phase === "connecting"
     readonly property var steps: wifi
@@ -21,7 +23,7 @@ Item {
            "在相机菜单中把 USB 连接方式设为“电脑遥控”或 PTP/MTP，不要选“大容量存储”。",
            "点击“查找相机”，再选择要使用的相机。"]
 
-    function focusPrimary() { (wifi ? addressField : findButton).forceActiveFocus() }
+    function focusPrimary() { (wifi ? addressField : supported ? findButton : useWifiButton).forceActiveFocus() }
 
     Flickable {
         anchors.fill: parent
@@ -247,11 +249,21 @@ Item {
                 CameraButton {
                     id: findButton
                     objectName: "cameraFindButton"
-                    visible: !root.wifi && !root.busy
+                    visible: !root.wifi && !root.busy && root.supported
                     primary: root.phase !== "lost" && root.link && root.link.cameras.length === 0
                     iconKind: "Zoom"
                     text: root.strings.trKey("查找相机")
                     onClicked: root.link.findCameras()
+                }
+                // 这个版本没有 USB 支持，再找也找不到，能用的只有 Wi-Fi。
+                CameraButton {
+                    id: useWifiButton
+                    objectName: "cameraUseWifiButton"
+                    visible: !root.wifi && !root.busy && !root.supported
+                    primary: true
+                    iconKind: "Wifi"
+                    text: root.strings.trKey("从 Sony 相机无线导入")
+                    onClicked: root.wifiRequested()
                 }
             }
         }

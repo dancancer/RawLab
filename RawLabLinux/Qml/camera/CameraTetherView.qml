@@ -167,7 +167,7 @@ Item {
                     Accessible.name: root.strings.trKey("拍摄一张")
                     ToolTip.visible: hovered
                     ToolTip.delay: 450
-                    ToolTip.text: root.strings.trKey("拍摄一张") + " (Space)"
+                    ToolTip.text: root.strings.trKey("拍摄一张") + " (" + root.strings.trKey("空格键") + ")"
                     onClicked: root.link.pressShutter()
                     contentItem: Item {
                         BusyIndicator { anchors.centerIn: parent; visible: root.capturing; running: visible; palette.dark: "#252110"; implicitWidth: 34; implicitHeight: 34 }

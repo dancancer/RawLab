@@ -73,8 +73,9 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
         } else {
             const bool rejoin = std::exchange(rejoining_, false);
             setProblem(found.isEmpty() ? describeNoCamera(false) : CameraProblem{});
-            const auto same = std::find_if(found.begin(), found.end(), [this](const CameraPort& port) { return port.model == lastPort_.model; });
-            if (rejoin && same != found.end()) connectTo(*same);
+            // 有两台同型号的相机时分不清刚才是哪一台，留给用户从列表里选。
+            const auto same = [this](const CameraPort& port) { return port.model == lastPort_.model; };
+            if (rejoin && std::count_if(found.begin(), found.end(), same) == 1) connectTo(*std::find_if(found.begin(), found.end(), same));
         }
     });
     connect(s, &CameraTetherSession::cardListed, this, [this](const QVector<CardPhoto>& photos) {
@@ -201,7 +202,7 @@ QVariantList CameraLink::notices() const {
     QVariantList cards;
     if (const CameraProblem unsaved = unsavedShots(); !unsaved.title.isEmpty()) cards << card("shots", "problem", unsaved.title, unsaved.steps);
     if (!problem_.title.isEmpty()) cards << card("problem", "problem", problem_.title, problem_.steps);
-    if (!result_.isEmpty()) cards << card("result", resultIncomplete_ ? "neutral" : "done", result_);
+    if (!result_.isEmpty()) cards << card("result", resultIncomplete_ ? "neutral" : "done", result_, resultSteps_);
     if (!recovery_.isEmpty()) cards << card("recovery", recoveryDamaged_ ? "neutral" : "done", recovery_);
     return cards;
 }
@@ -214,7 +215,16 @@ void CameraLink::fail(const CameraError& error) {
                          {QStringLiteral("changed"), access.changed}, {QStringLiteral("rejected"), access.rejected}});
         return;
     }
-    if (const CameraProblem problem = describeCameraProblem(error, wifi()); !problem.title.isEmpty()) setProblem(problem);
+    const CameraProblem problem = describeCameraProblem(error, wifi());
+    if (problem.title.isEmpty()) return;
+    if (error.code == CameraErrorCode::UnsupportedBuild) supported_ = false;
+    // 列表读不出来又没有旧的可看，说明就写在空白处，不会被关掉后只剩一片空白。
+    if (connected() && !listed_ && photos_.count() == 0) {
+        listProblem_ = (QStringList{problem.title} + problem.steps).join(QLatin1Char('\n'));
+        emit listedChanged();
+    } else {
+        setProblem(problem);
+    }
 }
 
 // 新的操作开始或失败时，上一次的失败和结果都过时了。
@@ -303,6 +313,7 @@ void CameraLink::disconnectCamera() {
 
 void CameraLink::refreshPhotos() {
     listed_ = false;
+    listProblem_.clear();
     emit listedChanged();
     session_->listCard();
 }
@@ -351,6 +362,7 @@ void CameraLink::summarize(const CameraImportSummary& summary) {
     } else {
         setProblem({});
         result_ = result;
+        resultSteps_ = summary.failed > 0 ? QStringList{text("失败的照片仍保持选中，可以再次导入。")} : QStringList{};
         resultIncomplete_ = summary.failed > 0 || summary.notStarted > 0;
         emit noticesChanged();
     }

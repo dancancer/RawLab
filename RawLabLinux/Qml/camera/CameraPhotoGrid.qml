@@ -192,7 +192,7 @@ Item {
     Column {
         objectName: "cameraCardEmpty"
         anchors.centerIn: parent
-        width: Math.min(parent.width - 48, 420)
+        width: Math.min(parent.width - 48, 640)
         spacing: 10
         visible: root.photos && root.photos.count === 0
         BusyIndicator {
@@ -204,7 +204,7 @@ Item {
         Text {
             width: parent.width
             text: root.link && root.link.phase === "listing" ? root.strings.trKey("正在读取相机照片…")
-                : (root.link && root.link.listed ? root.strings.trKey("相机中没有可导入的 RAW 或 JPEG 照片。") : "")
+                : (root.link && root.link.listed ? root.strings.trKey("相机中没有可导入的 RAW 或 JPEG 照片。") : (root.link ? root.link.listProblem : ""))
             color: "#b1b1bc"
             font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter

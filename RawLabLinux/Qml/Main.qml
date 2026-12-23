@@ -759,7 +759,7 @@ Window {
         id: cameraLayer
         strings: developController
         canOpenPhotos: !root.takeoverLocked
-        editorBusy: root.dialogOpen || developController.cropToolActive || developController.ai.phase === AiDenoiseController.Preparing
+        editorBusy: root.dialogOpen || developController.cropToolActive || developController.localTools.activeTool !== 0 || developController.ai.phase === AiDenoiseController.Preparing
         onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }

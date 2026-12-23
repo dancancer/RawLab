@@ -51,7 +51,7 @@ Button {
         radius: 5
         color: control.primary && !control.enabled ? "#4a4325" : control.primary
                ? (control.down ? "#d9b73c" : (control.hovered ? "#f7da6b" : "#f2ce48"))
-               : (control.down ? "#515662" : (control.hovered ? "#41454d" : "#212124"))
+               : (control.down ? "#515662" : (control.hovered && control.enabled ? "#41454d" : "#212124"))
         border.width: control.visualFocus ? 2 : (control.primary ? 0 : 1)
         border.color: control.visualFocus ? "#7cb4f8" : (control.danger ? "#7a4040" : "#444449")
     }

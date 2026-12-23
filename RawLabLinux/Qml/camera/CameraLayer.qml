@@ -13,7 +13,7 @@ Item {
     required property var strings          // DevelopController，提供翻译、数据目录和当前照片
     property var controller: CameraWorkspaceController {}
     property bool canOpenPhotos: true      // 能不能换照片；为假时连按钮也不可用
-    property bool editorBusy: false        // 主窗口开着对话框或正在裁切，现在换照片会把操作落到新照片上
+    property bool editorBusy: false        // 主窗口开着对话框、正在裁切或用着局部工具，现在换照片会把操作落到新照片上
     readonly property bool opened: workspace.opened || heldDialog.opened || root.controller.quitting
     signal openPhotoRequested(string path)
     signal closed()
@@ -151,6 +151,7 @@ Item {
                 Text {
                     objectName: "cameraQuitText"
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: root.controller.quitProblem.length > 0 ? root.controller.quitProblem
                         : root.controller.usb && root.controller.usb.capturing ? root.strings.trKey("正在保存最后一张照片并断开相机…")
                         : root.strings.trKey("正在断开相机…")

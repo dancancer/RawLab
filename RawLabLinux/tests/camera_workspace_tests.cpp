@@ -404,6 +404,28 @@ private slots:
         QCOMPARE(rig.usb()->phase(), QStringLiteral("idle"));
     }
 
+    // 两台同型号的相机从名字上分不出来，不能替用户猜。
+    void reconnectingAsksWhichOfTwoIdenticalCamerasToUse() {
+        Rig rig;
+        rig.start();
+        rig.connectUsb();
+        rig.usbCamera->set([](FakeCamera& c) { c.plugged = false; });
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("lost"));
+        rig.usbCamera->set([](FakeCamera& c) {
+            c.plugged = true;
+            c.usbPort = QStringLiteral("usb:001,009");
+            c.twinPort = QStringLiteral("usb:001,008");
+        });
+        const int before = rig.usbCamera->get(&FakeCamera::opens);
+        rig.usb()->reconnect();
+        QTRY_COMPARE(rig.usb()->cameras().size(), 2);
+        QTest::qWait(50);
+        QCOMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        QCOMPARE(rig.usbCamera->get(&FakeCamera::opens), before);
+        rig.usb()->connectToCamera(0);
+        QTRY_VERIFY(rig.usb()->listed());
+    }
+
     void aSecondConnectIsIgnoredWhileTheFirstIsPending() {
         Rig rig;
         rig.start();

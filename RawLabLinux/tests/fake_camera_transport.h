@@ -72,6 +72,7 @@ public:
     bool holdEnumerate = false;
     bool plugged = true;
     QString usbPort = QStringLiteral("usb:001,007");  // 每次重新插上都会变
+    QString twinPort;                  // 不为空时还插着另一台同型号的相机
     int opens = 0;
     bool holdOpen = false;             // 置位时连接一直停着，直到清除或取消
     bool holdPreviews = false;         // 同上，用于缩略图
@@ -101,6 +102,7 @@ public:
         Access access(*this);
         while (camera_->holdEnumerate) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
         if (camera_->plugged) ports->push_back({QStringLiteral("Sony ") + camera_->model, camera_->usbPort});
+        if (!camera_->twinPort.isEmpty()) ports->push_back({QStringLiteral("Sony ") + camera_->model, camera_->twinPort});
         return camera_->enumerateError;
     }
     rawlab::CameraError open(const rawlab::CameraPort& port, rawlab::CaptureTarget target, rawlab::CameraInfo* info,

@@ -29,6 +29,7 @@ class CameraLink : public QObject {
     Q_PROPERTY(bool wifi READ wifi CONSTANT)
     Q_PROPERTY(QString phase READ phase NOTIFY statusChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY statusChanged)
+    Q_PROPERTY(bool supported READ supported NOTIFY noticesChanged)
     Q_PROPERTY(QString cameraName READ cameraName NOTIFY statusChanged)
     Q_PROPERTY(bool canPressShutter READ canPressShutter NOTIFY statusChanged)
     Q_PROPERTY(bool canPreview READ canPreview NOTIFY statusChanged)
@@ -43,6 +44,7 @@ class CameraLink : public QObject {
     Q_PROPERTY(QVariantList cameras READ cameras NOTIFY camerasChanged)
     Q_PROPERTY(CameraPhotoModel* photos READ photos CONSTANT)
     Q_PROPERTY(bool listed READ listed NOTIFY listedChanged)
+    Q_PROPERTY(QString listProblem READ listProblem NOTIFY listedChanged)
     // 要给用户看的卡片，从上到下。每张是 {kind, tone, title, steps}，tone 为 problem / done / neutral。
     Q_PROPERTY(QVariantList notices READ notices NOTIFY noticesChanged)
 
@@ -65,6 +67,7 @@ public:
     bool wifi() const { return access_ != nullptr; }
     QString phase() const;
     bool connected() const;
+    bool supported() const { return supported_; }  // 查找过一次才知道这个版本带不带 USB 支持
     QString cameraName() const;
     bool canPressShutter() const { return status_.camera.canPressShutter; }
     bool canPreview() const { return status_.camera.canPreview; }
@@ -79,6 +82,7 @@ public:
     QVariantList cameras() const { return cameras_; }
     CameraPhotoModel* photos() { return &photos_; }
     bool listed() const { return listed_; }
+    QString listProblem() const { return listProblem_; }
     QString problem() const { return problem_.title; }
     QStringList problemSteps() const { return problem_.steps; }
     QString result() const { return result_; }
@@ -161,6 +165,8 @@ private:
     QVariantList cameras_;
     CameraPhotoModel photos_;
     bool listed_ = false;
+    bool supported_ = true;
+    QString listProblem_;
     bool fromCard_ = false;  // 紧接着的 photoImported / photoFailed 属于卡内导入
     bool connecting_ = false;  // 已经要求连接，会话还没给出结果；它可能还在等上次中断的导入收尾
     bool rejoining_ = false;   // 正在重新查找刚才那台相机，找到就接着连接
@@ -170,6 +176,7 @@ private:
     QStringList unsavedNames_;
     QVector<CameraErrorCode> unsavedReasons_;
     QString result_;
+    QStringList resultSteps_;
     bool resultIncomplete_ = false;
     QString recovery_;  // 补存了上次中断的照片：一直留到用户看见并关掉
     bool recoveryDamaged_ = false;

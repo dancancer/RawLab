@@ -210,12 +210,8 @@ Popup {
                     }
                     Text {
                         objectName: "cameraLeavingText"
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 60
-                        Layout.maximumWidth: Math.ceil(implicitWidth)
-                        elide: Text.ElideRight
                         visible: root.leaving && leavingDelay.elapsed
-                        text: root.link && root.link.capturing ? root.strings.trKey("正在保存最后一张照片并断开相机…") : root.strings.trKey("正在断开相机…")
+                        text: root.link && root.link.capturing ? root.strings.trKey("正在保存最后一张照片…") : root.strings.trKey("正在断开相机…")
                         color: "#f2ce48"
                         font.pixelSize: 12
                     }
@@ -252,6 +248,7 @@ Popup {
                     visible: !root.connected
                     link: root.link
                     strings: root.strings
+                    onWifiRequested: { root.wifiSelected = true; focusPrimary() }
                 }
                 CameraPhotoGrid {
                     id: photoGrid

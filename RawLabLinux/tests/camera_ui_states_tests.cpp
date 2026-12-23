@@ -65,6 +65,11 @@ private slots:
             QVERIFY(!visible("cameraConnectButton"));  // 上一次找到的相机不再当真
             expectProblem(state);
         }
+        // 这个版本再找也没有用，主按钮改为带去 Wi-Fi 页。
+        QVERIFY(!visible("cameraFindButton"));
+        click("cameraUseWifiButton");
+        QTRY_VERIFY(visible("cameraAddressField"));
+        QTRY_VERIFY(item("cameraAddressField")->hasActiveFocus());
         verifyNoWarnings();
     }
 
@@ -125,8 +130,9 @@ private slots:
         check("usb-card-empty");
         usb_->set([](FakeCamera& c) { c.listError = {Code::TooManyPhotos, {}}; });
         click("cameraRefreshButton");
-        QTRY_VERIFY(!cameras_->usb()->problem().isEmpty());
+        QTRY_VERIFY(!cameras_->usb()->listProblem().isEmpty());
         QVERIFY(!cameras_->usb()->listed());  // 没读成，不能说卡上没有照片
+        QCOMPARE(cardTitles(), QStringList());
         check("usb-card-too-many");
 
         // 一张读不出来，其余照常导入。
@@ -141,6 +147,9 @@ private slots:
         click("cameraImportButton");
         QTRY_VERIFY(!cameras_->usb()->result().isEmpty());
         QTRY_VERIFY(!image(photos, 8).isNull());
+        QCOMPARE(selectedRows(photos), QList<int>({1}));
+        QCOMPARE(cameras_->usb()->notices().constFirst().toMap().value(QStringLiteral("steps")).toStringList(),
+                 QStringList{localizedText(QStringLiteral("失败的照片仍保持选中，可以再次导入。"))});
         check("usb-photo-failed");
         // 换到联机页，这句结果就没有意义了。
         click("cameraTetherTab");
@@ -207,6 +216,20 @@ private slots:
         check("usb-tether-while-importing");
         usb_->set([](FakeCamera& c) { c.hold = false; });
         QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("ready"));
+
+        // 提示里的键名也要翻译。
+        QTRY_VERIFY(item("cameraShutterButton")->isEnabled());
+        const QQuickItem* shutter = item("cameraShutterButton");
+        QTest::mouseMove(window_, shutter->mapToScene(QPointF(shutter->width() / 2, shutter->height() / 2)).toPoint());
+        const auto tooltipShown = [this] {
+            QList<QQuickItem*> texts;
+            collectTexts(window_->contentItem(), texts);
+            return std::any_of(texts.begin(), texts.end(), [](const QQuickItem* textItem) {
+                return textItem->property("text").toString().endsWith(QStringLiteral("(%1)").arg(localizedText(QStringLiteral("空格键"))));
+            });
+        };
+        QTRY_VERIFY(tooltipShown());
+        check("usb-shutter-tooltip");
         verifyNoWarnings();
     }
 
@@ -273,6 +296,9 @@ private slots:
         QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("capturing"));
         click("cameraDisconnectButton");
         QTRY_VERIFY(visible("cameraLeavingText"));
+        QVERIFY(!item("cameraLeavingText")->property("truncated").toBool());
+        // 鼠标还停在已经不可用的按钮上，不能再有悬停的底色。
+        QCOMPARE(item("cameraDisconnectButton")->property("background").value<QQuickItem*>()->property("color").value<QColor>(), QColor(QStringLiteral("#212124")));
         check("small-leaving");
         verifyNoWarnings();
     }
