@@ -31,6 +31,7 @@ struct LocalMaskInspector: View {
                         .accessibilityIdentifier("localMasks.hdrDisabled")
                 } else {
                     headerBar
+                    SubjectMaskControls(model: model)
                     layerListSection
                     if let layer = model.selectedMaskLayer {
                         Divider()

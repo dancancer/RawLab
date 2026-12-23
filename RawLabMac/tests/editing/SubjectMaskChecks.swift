@@ -1,0 +1,316 @@
+import AppKit
+import CoreML
+import RawLabKit
+
+/// 选择主体的流程检查。识别函数由测试注入，不依赖本机的 Vision 结果。
+enum SubjectMaskChecks {
+    private static func check(_ value: @autoclosure () throws -> Bool, _ label: String) throws {
+        guard try value() else { throw NSError(domain: label, code: 1) }
+        print("PASS: \(label)")
+    }
+
+    private static func wait(_ label: String, _ predicate: () -> Bool) throws {
+        let deadline = Date().addingTimeInterval(30)
+        while !predicate(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        guard predicate() else { throw NSError(domain: "timeout: \(label)", code: 1) }
+    }
+
+    private static func rendered(_ model: EditorModel) throws {
+        try wait("render") { !model.busy && !model.workerActive && model.result != nil }
+        guard model.error == nil else { throw NSError(domain: model.error ?? "render", code: 1) }
+    }
+
+    static func run(root: URL) throws {
+        let directory = root.appendingPathComponent("subject-mask")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let photo = directory.appendingPathComponent("photo.png"), other = directory.appendingPathComponent("other.png")
+        try writePhoto(photo); try writePhoto(other)
+        let model = EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
+                                editDirectory: directory.appendingPathComponent("edits"),
+                                batchDirectory: directory.appendingPathComponent("batch"))
+        model.open(photo); try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+        try maskConversionChecks()
+        try geometryChecks(model)
+        try undoChecks(model)
+        try staleResultChecks(model, photo: photo, other: other)
+        try failureChecks(model)
+        let devices = MLComputeDevice.allComputeDevices
+        let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
+        try check(!processors.isEmpty && SubjectMaskDetector.hardwareDevice(in: processors) == nil,
+                  "subject detection refuses to run on the CPU")
+    }
+
+    // MARK: 缩放和编码
+
+    private static func maskConversionChecks() throws {
+        let mask = try floatMask(width: 2048, height: 1024) { x, y in x < 1024 && y < 512 ? 1 : 0 }
+        let raster = try SubjectMaskDetector.raster(from: mask)
+        try check(raster.width == 1536 && raster.height == 768 && raster.source == "apple-vision/subject/1",
+                  "a Vision mask is scaled to a long edge of 1536")
+        let pixels = try decode(raster)
+        try check(pixels[200 * 1536 + 400] == 255 && pixels[200 * 1536 + 1200] == 0
+            && pixels[600 * 1536 + 400] == 0 && pixels[600 * 1536 + 1200] == 0, "the scaled mask keeps its orientation")
+
+        let small = try SubjectMaskDetector.raster(from: floatMask(width: 60, height: 100) { _, _ in 0.5 })
+        try check(small.width == 60 && small.height == 100 && decode(small).allSatisfy { (127...128).contains($0) },
+                  "a small mask is not enlarged and keeps soft edges")
+
+        var state: UInt64 = 1
+        let noise = try floatMask(width: 2048, height: 2048) { _, _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(state >> 40) / Float(1 << 24)
+        }
+        let blank = try floatMask(width: 64, height: 64) { _, _ in 0 }
+        for (label, buffer, expected) in [("an empty mask", blank, SubjectMaskFailure.noSubject),
+                                          ("a mask over the size limit", noise, .maskTooLarge)] {
+            do {
+                _ = try SubjectMaskDetector.raster(from: buffer)
+                throw NSError(domain: "\(label) was accepted", code: 1)
+            } catch let failure as SubjectMaskFailure {
+                try check(failure == expected, "\(label) is reported as \(expected)")
+            }
+        }
+    }
+
+    private static func floatMask(width: Int, height: Int, value: (Int, Int) -> Float) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        // 行尾留填充字节，和 Vision 的输出一样不能假定行是紧密排列的。
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_OneComponent32Float,
+                            [kCVPixelBufferBytesPerRowAlignmentKey: 1024] as CFDictionary, &buffer)
+        guard let buffer else { throw NSError(domain: "pixel buffer", code: 1) }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        for y in 0..<height {
+            let row = (CVPixelBufferGetBaseAddress(buffer)! + y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: Float.self)
+            for x in 0..<width { row[x] = value(x, y) }
+        }
+        return buffer
+    }
+
+    // MARK: 坐标
+
+    private static let photoSize = (width: 240, height: 160)
+    /// 只有这一块是亮的，左右上下都不对称。
+    private static let subject = CGRect(x: 30, y: 20, width: 60, height: 40)
+
+    private static func geometryChecks(_ model: EditorModel) throws {
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        let plain = try selectSubject(model)
+        try check(plain.width == photoSize.width && plain.height == photoSize.height, "subject mask covers the whole photo")
+        let bounds = try brightBounds(plain)
+        try check(abs(bounds.minX - subject.minX) <= 1 && abs(bounds.minY - subject.minY) <= 1
+            && abs(bounds.maxX - subject.maxX) <= 1 && abs(bounds.maxY - subject.maxY) <= 1,
+            "subject mask uses photo coordinates (\(bounds))")
+
+        model.settings.setGeometrySettings(GeometrySettings(
+            cropX: 0.05, cropY: 0.1, cropWidth: 0.7, cropHeight: 0.6, quarterTurns: 1, flipHorizontal: true,
+            straightenDegrees: 4, perspectiveHorizontal: 0.2))
+        try check(!model.settings.geometrySettings.isIdentity && model.saveEdits(), "cropped and rotated fixture saves")
+        try rendered(model)
+        let transformed = try selectSubject(model)
+        try check(transformed == plain, "cropping, rotating, flipping and perspective do not move the subject mask")
+
+        // 只旋转时可以直接算出主体落在成片的哪里，用它核对核心也按同一坐标读取蒙版。
+        model.resetAllLocalMasks()
+        model.settings.setGeometrySettings(GeometrySettings(quarterTurns: 1))
+        try check(model.saveEdits(), "rotated fixture saves"); try rendered(model)
+        let before = try grayPixels(model.result!.image)
+        _ = try selectSubject(model)
+        model.settings.localMaskSettings.layers[0].adjustments.exposureEv = -4
+        try check(model.saveEdits(), "masked adjustment saves"); try rendered(model)
+        let after = try grayPixels(model.result!.image)
+        try check(after.width == photoSize.height && after.height == photoSize.width, "fixture is rotated by a quarter turn")
+        var inside = 0, outside = 0
+        for y in 0..<after.height {
+            for x in 0..<after.width where abs(Int(after.pixels[y * after.width + x]) - Int(before.pixels[y * after.width + x])) > 8 {
+                let source = CGPoint(x: Double(y) + 0.5, y: Double(photoSize.height - x) - 0.5)
+                if subject.insetBy(dx: -2, dy: -2).contains(source) { inside += 1 } else { outside += 1 }
+            }
+        }
+        try check(Double(inside) > 0.9 * Double(subject.width * subject.height) && outside == 0,
+                  "the mask changes the subject and nothing else after rotation (\(inside) inside, \(outside) outside)")
+
+        model.settings.setGeometrySettings(GeometrySettings())
+        model.resetAllLocalMasks()
+        try check(model.saveEdits(), "geometry fixture resets"); try rendered(model)
+    }
+
+    // MARK: 撤销
+
+    private static func undoChecks(_ model: EditorModel) throws {
+        let before = model.settings, count = model.adjustmentSession!.transactions.count
+        let raster = try selectSubject(model)
+        try wait("subject mask save") { !model.dirty }
+        let layers = model.settings.localMaskSettings.layers
+        try check(layers.count == 1 && layers[0].components.map(\.payload) == [.raster(raster)] && layers[0].name == L10n.text("主体"),
+                  "one new layer holds one image mask")
+        try check(model.selectedMaskLayerID == layers[0].id && model.selectedMaskComponentID == layers[0].components[0].id,
+                  "the new subject mask is selected")
+        try check(model.adjustmentSession!.transactions.count == count + 1, "subject mask records one undo step")
+        try rendered(model)
+        model.undoAdjustment(); try rendered(model)
+        try check(model.settings == before, "one undo removes the subject mask and nothing else")
+        model.redoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings.layers == layers, "redo restores the subject mask")
+
+        // 识别期间拖动滑块：两件事各占一步撤销。
+        let gate = DispatchSemaphore(value: 0)
+        model.detectSubjectOperation = { image, _ in gate.wait(); return try threshold(image) }
+        model.selectSubject()
+        model.setInteracting(true)
+        model.settings.contrast = 1.1
+        gate.signal()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        try check(model.isSelectingSubject && model.settings.localMaskSettings.layers.count == 1,
+                  "a finished subject mask waits for the slider gesture")
+        model.setInteracting(false)
+        try wait("deferred subject mask") { !model.isSelectingSubject && !model.dirty }
+        try check(model.settings.localMaskSettings.layers.count == 2
+            && model.adjustmentSession!.transactions.count == count + 3, "slider and subject mask are separate undo steps")
+        try rendered(model)
+        model.undoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings.layers.count == 1 && model.settings.contrast == 1.1,
+                  "undoing the subject mask keeps the slider change")
+        model.resetAllLocalMasks(); try check(model.saveEdits(), "undo fixture resets"); try rendered(model)
+    }
+
+    // MARK: 过期结果
+
+    private static func staleResultChecks(_ model: EditorModel, photo: URL, other: URL) throws {
+        let gate = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
+        var cancelled = false
+        model.detectSubjectOperation = { image, request in
+            gate.wait()
+            defer { finished.signal() }
+            cancelled = request.isCancelled
+            return try threshold(image)
+        }
+        func release() {
+            gate.signal(); finished.wait()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        }
+
+        model.selectSubject()
+        try wait("detection start") { model.isSelectingSubject && !model.busy }
+        // 等渲染结束、识别开始后再切换照片。
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        model.open(other)
+        try check(!model.isSelectingSubject, "switching photos stops subject selection")
+        release(); try rendered(model)
+        try check(cancelled && model.settings.localMaskSettings.isEmpty && model.subjectMaskFailure == nil,
+                  "a late result is not added to the next photo")
+        model.open(photo); try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty, "a late result is not added to the original photo")
+
+        model.selectLocalEditMode(.localMasks)
+        model.selectSubject()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        model.cancelSubjectMask()
+        try check(!model.isSelectingSubject && model.canSelectSubject, "cancelling frees the button at once")
+        release()
+        try check(cancelled && model.settings.localMaskSettings.isEmpty && !model.dirty, "a cancelled result is discarded")
+
+        model.selectSubject()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        var lens = LensCorrectionSettings()
+        lens.autoCrop.toggle()
+        model.settings.lensCorrection = lens
+        release()
+        try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings.isEmpty,
+                  "a mask found before a lens correction change is not used")
+        model.settings.lensCorrection = nil
+        try check(model.saveEdits(), "lens fixture resets"); try rendered(model)
+    }
+
+    // MARK: 失败提示
+
+    private static func failureChecks(_ model: EditorModel) throws {
+        for failure in [SubjectMaskFailure.noSubject, .unsupportedDevice, .maskTooLarge] {
+            model.detectSubjectOperation = { _, _ in throw failure }
+            model.selectSubject()
+            try wait("failure") { !model.isSelectingSubject }
+            try check(model.subjectMaskFailure == failure && model.settings.localMaskSettings.isEmpty && !model.dirty,
+                      "\(failure) is reported without changing the photo")
+        }
+        model.detectSubjectOperation = { _, _ in throw CocoaError(.fileReadUnknown) }
+        model.selectSubject(); try wait("failure") { !model.isSelectingSubject }
+        try check(model.subjectMaskFailure == .failed, "an unexpected error is reported as a failure")
+
+        let empty = try SubjectMaskDetector.encode([UInt8](repeating: 0, count: 2048 * 2048), width: 2048, height: 2048)
+        let full = LocalMaskRaster(width: 2048, height: 2048, data: empty)!
+        model.detectSubjectOperation = { _, _ in full }
+        for _ in 0..<2 { model.selectSubject(); try wait("full mask") { !model.isSelectingSubject } }
+        try check(model.subjectMaskFailure == nil && model.settings.localMaskSettings.layers.count == 2, "masks fit up to the total limit")
+        model.selectSubject(); try wait("full stack") { !model.isSelectingSubject }
+        try check(model.subjectMaskFailure == .stackFull && model.settings.localMaskSettings.layers.count == 2,
+                  "a mask over the total limit is not added")
+        model.resetAllLocalMasks()
+    }
+
+    // MARK: 工具
+
+    private static func selectSubject(_ model: EditorModel) throws -> LocalMaskRaster {
+        let count = model.settings.localMaskSettings.layers.count
+        model.selectSubject()
+        guard model.isSelectingSubject else { throw NSError(domain: "subject selection did not start", code: 1) }
+        try wait("subject selection") { !model.isSelectingSubject }
+        guard model.settings.localMaskSettings.layers.count == count + 1,
+              case .raster(let raster)? = model.settings.localMaskSettings.layers.last?.components.first?.payload else {
+            throw NSError(domain: "subject mask missing: \(String(describing: model.subjectMaskFailure))", code: 1)
+        }
+        return raster
+    }
+
+    private static func grayPixels(_ image: CGImage) throws -> (width: Int, height: Int, pixels: [UInt8]) {
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+        try pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                          bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { throw NSError(domain: "gray", code: 1) }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return (image.width, image.height, pixels)
+    }
+
+    private static func threshold(_ image: CGImage) throws -> LocalMaskRaster {
+        let gray = try grayPixels(image)
+        let data = try SubjectMaskDetector.encode(gray.pixels.map { $0 > 110 ? 255 : 0 }, width: gray.width, height: gray.height)
+        return LocalMaskRaster(width: gray.width, height: gray.height, data: data, source: "test")!
+    }
+
+    private static func decode(_ raster: LocalMaskRaster) throws -> [UInt8] {
+        var pixels = [UInt8](repeating: 0, count: raster.pixelCount)
+        guard sony2fuji_raster_mask_decode(raster.data, UInt32(raster.width), UInt32(raster.height), &pixels, pixels.count) == 0 else {
+            throw NSError(domain: "mask does not decode", code: 1)
+        }
+        return pixels
+    }
+
+    private static func brightBounds(_ raster: LocalMaskRaster) throws -> CGRect {
+        let pixels = try decode(raster)
+        let bright = pixels.indices.filter { pixels[$0] != 0 }
+        let columns = bright.map { $0 % raster.width }, rows = bright.map { $0 / raster.width }
+        guard let left = columns.min(), let right = columns.max(), let top = rows.min(), let bottom = rows.max() else {
+            throw NSError(domain: "mask is empty", code: 1)
+        }
+        return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+    }
+
+    private static func writePhoto(_ url: URL) throws {
+        var pixels = [UInt8](repeating: 40, count: photoSize.width * photoSize.height * 3)
+        for y in Int(subject.minY)..<Int(subject.maxY) {
+            for x in Int(subject.minX)..<Int(subject.maxX) {
+                for channel in 0..<3 { pixels[(y * photoSize.width + x) * 3 + channel] = 200 }
+            }
+        }
+        let image = CGImage(width: photoSize.width, height: photoSize.height, bitsPerComponent: 8, bitsPerPixel: 24,
+                            bytesPerRow: photoSize.width * 3, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                            provider: CGDataProvider(data: Data(pixels) as CFData)!, decode: nil,
+                            shouldInterpolate: false, intent: .defaultIntent)!
+        let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw NSError(domain: "fixture", code: 1) }
+    }
+}

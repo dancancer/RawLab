@@ -185,6 +185,8 @@
 "中间调" = "Medios tonos";
 "中间调拆分" = "División de medios tonos";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Para contar los dispositivos activos, la aplicación guarda en este dispositivo un identificador de instalación generado al azar. No contiene información personal y se elimina al desactivar el análisis.";
+"主体" = "Sujeto";
+"主体轮廓太复杂，蒙版超出大小上限。" = "El contorno del sujeto es demasiado complejo y la máscara supera el tamaño máximo.";
 "乡村秋日 · 古典油画" = "Otoño rural · óleo clásico";
 "乳剂物理光晕 (Halation)" = "Halación de emulsión";
 "云端" = "Nube";
@@ -1079,6 +1081,7 @@
 "正在等待预览、导出或批量任务结束" = "Esperando a que terminen la vista previa, la exportación o la tarea por lotes";
 "正在编辑另一目录的照片" = "Editando una foto de otra carpeta";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Registrando diagnósticos detallados (se desactiva automáticamente tras 30 minutos o tras el próximo reinicio). Reproduce el problema y luego guarda o sube el paquete.";
+"正在识别主体…" = "Detectando el sujeto…";
 "正在读取目录…" = "Cargando carpeta…";
 "正在读取镜头信息…" = "Leyendo información de lente…";
 "正在预览镜头校正…" = "Vista previa de la corrección de objetivo…";
@@ -1133,6 +1136,7 @@
 "没有可导出的照片。请取消部分跳过，或返回集合重新选择。" = "No hay fotos que exportar. Deja de omitir algunas o vuelve a seleccionarlas en la colección.";
 "没有可映射的调整参数。" = "No hay parámetros de ajuste asignables.";
 "没有批量任务" = "No hay ninguna exportación por lotes";
+"没有找到明显的主体。" = "No se encontró un sujeto claro.";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
 "洋红" = "Magenta";
@@ -1192,6 +1196,7 @@
 "照片编辑保存失败，请先重试保存" = "No se pudieron guardar las ediciones de la foto; intenta guardarlas de nuevo";
 "照片编辑尚未保存" = "Las ediciones de la foto aún no se han guardado";
 "照片缺少有效焦距，未应用校正" = "No hay distancia focal válida; corrección no aplicada";
+"照片设置已变化，请重新选择主体。" = "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.";
 "版本 %@" = "Versión %@";
 "物理柔光镜" = "Difusión óptica";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Grano acoplado (Formato × ISO × EV)";
@@ -1392,6 +1397,7 @@
 "蒙版" = "Máscara";
 "蒙版 %d" = "Máscara %d";
 "蒙版名称" = "Nombre de máscara";
+"蒙版数据已达上限，请先删除不用的蒙版。" = "Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites.";
 "蒙版数量" = "Cantidad";
 "蒙版组件" = "Componentes de máscara";
 "蓝" = "Azul";
@@ -1519,6 +1525,7 @@
 "返回调整后" = "Volver a después";
 "返回选片集合" = "Volver a la colección de fotos";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Estos cambios aún no se han aplicado. Aplícalos y sal, descártalos o sigue editando.";
+"这台 Mac 不支持选择主体。" = "Este Mac no admite la selección de sujeto.";
 "迭代次数" = "Iteraciones";
 "退出参考视图" = "Salir de la vista de referencia";
 "退出白平衡吸管" = "Salir del cuentagotas de BB";
@@ -1527,6 +1534,8 @@
 "选择 %@" = "Seleccionar %@";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Elige una foto para comparar las opciones o abre los ajustes avanzados para configurarlas manualmente.";
 "选择一组照片，再同步调整或逐张微调。" = "Elige fotos para sincronizar los ajustes o afinar cada foto.";
+"选择主体" = "Seleccionar sujeto";
+"选择主体失败，请重试。" = "No se pudo seleccionar el sujeto. Inténtalo de nuevo.";
 "选择参考图" = "Elegir imagen de referencia";
 "选择外部参考图像" = "Elegir imagen de referencia externa";
 "选择大师配方" = "Elegir receta maestra";

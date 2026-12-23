@@ -661,7 +661,7 @@ extension LocalMaskComponentKind {
         case .luminanceRange: return "sun.min"
         case .colorRange: return "eyedropper"
         case .lowSatProtect: return "shield.lefthalf.filled"
-        case .raster: return "person.and.background.dotted"
+        case .raster: return "photo"
         }
     }
 }

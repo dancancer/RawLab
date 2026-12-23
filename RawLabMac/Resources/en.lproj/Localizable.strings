@@ -185,6 +185,8 @@
 "中间调" = "Midtones";
 "中间调拆分" = "Midtones Split";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "To count active devices, the app stores a randomly generated installation ID on this device. It contains no personal information and is deleted when you turn analytics off.";
+"主体" = "Subject";
+"主体轮廓太复杂，蒙版超出大小上限。" = "The subject outline is too complex and the mask exceeds the size limit.";
 "乡村秋日 · 古典油画" = "Countryside autumn · classical oil painting";
 "乳剂物理光晕 (Halation)" = "Emulsion Halation";
 "云端" = "Cloud";
@@ -1079,6 +1081,7 @@
 "正在等待预览、导出或批量任务结束" = "Waiting for the preview, export, or batch task to finish";
 "正在编辑另一目录的照片" = "Editing a photo in another folder";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
+"正在识别主体…" = "Finding subject…";
 "正在读取目录…" = "Loading folder…";
 "正在读取镜头信息…" = "Reading Lens Information…";
 "正在预览镜头校正…" = "Previewing Lens Correction…";
@@ -1133,6 +1136,7 @@
 "没有可导出的照片。请取消部分跳过，或返回集合重新选择。" = "No photos to export. Unskip some photos or return to the collection to select again.";
 "没有可映射的调整参数。" = "No mappable adjustment parameters.";
 "没有批量任务" = "No Batch Task";
+"没有找到明显的主体。" = "No clear subject was found.";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
 "洋红" = "Magenta";
@@ -1192,6 +1196,7 @@
 "照片编辑保存失败，请先重试保存" = "Could not save photo edits; try saving again first";
 "照片编辑尚未保存" = "Photo edits have not been saved";
 "照片缺少有效焦距，未应用校正" = "No Valid Focal Length; Correction Not Applied";
+"照片设置已变化，请重新选择主体。" = "The photo settings changed. Select the subject again.";
 "版本 %@" = "Version %@";
 "物理柔光镜" = "Optical Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Coupled Grain (Format × ISO × EV)";
@@ -1392,6 +1397,7 @@
 "蒙版" = "Masking";
 "蒙版 %d" = "Mask %d";
 "蒙版名称" = "Mask Name";
+"蒙版数据已达上限，请先删除不用的蒙版。" = "Mask data has reached its limit. Delete masks you no longer need first.";
 "蒙版数量" = "Amount";
 "蒙版组件" = "Mask Components";
 "蓝" = "Blue";
@@ -1519,6 +1525,7 @@
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
+"这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
 "迭代次数" = "Iterations";
 "退出参考视图" = "Exit Reference View";
 "退出白平衡吸管" = "Exit WB Eyedropper";
@@ -1527,6 +1534,8 @@
 "选择 %@" = "Select %@";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choose a photo to compare the options, or expand Advanced settings to configure them manually.";
 "选择一组照片，再同步调整或逐张微调。" = "Choose photos, then sync adjustments or fine-tune each photo.";
+"选择主体" = "Select Subject";
+"选择主体失败，请重试。" = "Could not select the subject. Try again.";
 "选择参考图" = "Choose reference image";
 "选择外部参考图像" = "Choose External Reference Image";
 "选择大师配方" = "Choose master recipe";
