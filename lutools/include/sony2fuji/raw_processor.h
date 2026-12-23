@@ -190,6 +190,7 @@ struct CaptureSharpeningGpuRequest {
 
 struct CaptureSharpeningGpuResult {
     bool applied = false;
+    bool partialMutation = false;
     ErrorCode errorCode = ErrorCode::ProcessingError;
     double meanMask = 0.0;
     int bands = 0;

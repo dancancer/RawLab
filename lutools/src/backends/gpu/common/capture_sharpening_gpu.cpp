@@ -17,19 +17,26 @@ namespace sony2fuji {
 namespace {
 
 constexpr float kCornerBoostThreshold = 1e-4f;
-constexpr uint64_t kDesktopCaptureBandBudgetBytes = 48ull * 1024ull * 1024ull;
+#if defined(__ANDROID__) || defined(SONY2FUJI_ENABLE_GLES)
+constexpr uint64_t kMobileCaptureBandBudgetBytes = 96ull * 1024ull * 1024ull;
+#else
+constexpr uint64_t kDesktopCaptureBandBudgetBytes = 128ull * 1024ull * 1024ull;
+#endif
 constexpr uint64_t kMinCaptureBandBudgetBytes = 16ull * 1024ull * 1024ull;
 
 uint64_t resolveComputeCaptureBandBudget() noexcept {
 #if defined(__ANDROID__) || defined(SONY2FUJI_ENABLE_GLES)
-    const GpuMemoryBudget mobile = resolveAndroidGlesMemoryBudget(0u, 32ull * 1024ull * 1024ull);
+    const GpuMemoryBudget mobile = resolveAndroidGlesMemoryBudget(0u, kMobileCaptureBandBudgetBytes);
     const uint64_t raw = mobile.bandBudgetBytes > 0 ? mobile.bandBudgetBytes : (32ull * 1024ull * 1024ull);
-    return std::clamp(raw, kMinCaptureBandBudgetBytes, kDesktopCaptureBandBudgetBytes);
+    uint64_t budget = std::clamp(raw, kMinCaptureBandBudgetBytes, kMobileCaptureBandBudgetBytes);
 #else
-    const GpuMemoryBudget budget = defaultD3D11MemoryBudget(kDesktopCaptureBandBudgetBytes);
-    const uint64_t raw = budget.bandBudgetBytes > 0 ? budget.bandBudgetBytes : kDesktopCaptureBandBudgetBytes;
-    return std::clamp(raw, kMinCaptureBandBudgetBytes, kDesktopCaptureBandBudgetBytes);
+    const GpuMemoryBudget mem = defaultD3D11MemoryBudget(kDesktopCaptureBandBudgetBytes);
+    const uint64_t raw = mem.bandBudgetBytes > 0 ? mem.bandBudgetBytes : kDesktopCaptureBandBudgetBytes;
+    uint64_t budget = std::clamp(raw, kMinCaptureBandBudgetBytes, kDesktopCaptureBandBudgetBytes);
 #endif
+    const uint64_t simVram = simulatedVramBytes();
+    if (simVram > 0u) budget = std::min(budget, simVram);
+    return budget;
 }
 
 bool bandHasClippedRows(const std::vector<uint8_t>& rowHasClip, int height,
@@ -341,9 +348,8 @@ bool runComputeCaptureBand(FilterDevice& device,
     return true;
 }
 
-bool allocateComputeCaptureStaging(int width, int height,
-                                   std::vector<float>& stagedGains,
-                                   CaptureSharpeningGpuResult* result) noexcept {
+bool tryAllocateComputeCaptureStaging(int width, int height,
+                                      std::vector<float>& stagedGains) noexcept {
     const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
     const uint64_t stagedBytes = pixelCount * sizeof(float);
 #if defined(__ANDROID__) || defined(SONY2FUJI_ENABLE_GLES)
@@ -354,22 +360,14 @@ bool allocateComputeCaptureStaging(int width, int height,
     const uint64_t simVram = simulatedVramBytes();
     if (simVram > 0u) maxStagedGainBytes = std::min(maxStagedGainBytes, simVram / 2u);
     if (stagedBytes > maxStagedGainBytes) {
-        lastGpuFilterOutcome() = {
-            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
-            "Compute capture sharpening multi-band staging exceeds memory budget"
-        };
-        if (result) result->errorCode = ErrorCode::OutOfMemory;
         return false;
     }
     try {
         stagedGains.resize(static_cast<size_t>(pixelCount));
         return true;
     } catch (const std::bad_alloc&) {
-        lastGpuFilterOutcome() = {
-            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
-            "Failed to allocate compute capture sharpening staging buffer"
-        };
-        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        stagedGains.clear();
+        stagedGains.shrink_to_fit();
         return false;
     }
 }
@@ -533,10 +531,11 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
     if (maxTotalRowsAllowed <= static_cast<uint64_t>(2 * cfg.halo) + 15u &&
         maxTotalRowsAllowed < static_cast<uint64_t>(cfg.height)) {
         lastGpuFilterOutcome() = {
-            GpuFailureKind::Unsupported,
+            GpuFailureKind::OutOfMemory,
             GpuBackendFault::VramBudget,
             "Capture sharpening band exceeds GPU memory budget"
         };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
         return false;
     }
 
@@ -570,9 +569,7 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
     std::vector<uint8_t> dilatedScratch;
     const bool multiBand = cfg.bandRows < cfg.height;
     std::vector<float> stagedGains;
-    if (multiBand && !allocateComputeCaptureStaging(cfg.width, cfg.height, stagedGains, result)) {
-        return false;
-    }
+    const bool useStaging = multiBand && tryAllocateComputeCaptureStaging(cfg.width, cfg.height, stagedGains);
     int savedFirst = 0, savedRows = 0;
     double totalMaskSum = 0.0;
     int bands = 0;
@@ -589,12 +586,17 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
                                        dilatedScratch, cpuGuard, cpuGain, cpuRowSums, totalMaskSum)) {
                 return false;
             }
-            checkProcessingCancellation();
-            if (multiBand) {
+            if (!suppress) {
+                checkProcessingCancellation();
+            }
+            if (useStaging) {
                 float* dst = stagedGains.data() + static_cast<size_t>(bandStart) * static_cast<size_t>(cfg.width);
                 std::copy(cpuGain.begin(), cpuGain.end(), dst);
             } else {
-                suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+                if (!suppress) {
+                    suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+                }
+                if (result) result->partialMutation = true;
                 applyGainBand(request.image, cfg.width, bandStart, bandEnd - bandStart, cpuGain.data());
             }
         }
@@ -605,13 +607,14 @@ bool computeCaptureSharpening(FilterDevice& device, const CaptureSharpeningGpuRe
         return false;
     }
 
-    if (multiBand) {
+    if (useStaging) {
         suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
         applyGainBand(request.image, cfg.width, 0, cfg.height, stagedGains.data());
     }
     suppress.reset();
     if (result) {
         result->applied = true;
+        result->partialMutation = false;
         result->bands = bands;
         result->clippedPixels = clippedPixels;
         result->meanMask = totalMaskSum / (static_cast<double>(cfg.width) * static_cast<double>(cfg.height));

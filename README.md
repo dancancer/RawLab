@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/blog/rawlab-0-18/"><b>0.18 Deep Dive</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.18/v0.18.2.md">What's new in 0.18.2</a> ·
+  <a href="docs/releases/v0.18/v0.18.3.md">What's new in 0.18.3</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -51,7 +51,7 @@
 | **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, full Sigma Classic/Merrill/Quattro X3F `normal-v1` extended-linear highlight headroom, and bounded native large-RAW metadata. |
 | **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
-Official `0.18.2` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.2](docs/releases/v0.18/v0.18.2.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
+Official `0.18.3` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
 
 ## Screenshots
 
@@ -206,7 +206,7 @@ Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.
 
 - [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
-- [Release notes (v0.18.2)](docs/releases/v0.18/v0.18.2.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
+- [Release notes (v0.18.3)](docs/releases/v0.18/v0.18.3.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing

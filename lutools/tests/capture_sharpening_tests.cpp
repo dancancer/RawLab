@@ -942,7 +942,99 @@ void gpuParityAndBenchmark() {
             autoImg.pixels(), src.width, src.height, 3, kIdentity, &clip, oomParams, &autoStats, &preNoise,
             &gpuCaptureSharpening, nullptr, false);
         require(autoCode == ErrorCode::Success && autoStats.applied && autoImg.data == cpuRef.data,
-                "H-NEW-1: Auto GPU mode must fall back cleanly to CPU when GPU staging exceeds budget");
+                "H-NEW-1: Auto GPU mode must fall back cleanly to CPU when GPU band exceeds budget");
+    }
+
+    // 3c. Large-frame multi-band GPU streaming: when full-frame staging exceeds budget (simVram/2)
+    // but a single band comfortably fits in VRAM, Force GPU must stream in-place on GPU without OOM
+    // and match single-band GPU output bit-exactly.
+    {
+        struct ScopedEnv {
+            const char* name;
+            std::string prev;
+            bool hadPrev = false;
+            ScopedEnv(const char* n, const char* v) : name(n) {
+                if (const char* cur = std::getenv(n)) {
+                    hadPrev = true;
+                    prev = cur;
+                }
+#ifdef _WIN32
+                _putenv_s(n, v);
+#else
+                setenv(n, v, 1);
+#endif
+            }
+            ~ScopedEnv() {
+#ifdef _WIN32
+                _putenv_s(name, hadPrev ? prev.c_str() : "");
+#else
+                if (hadPrev) setenv(name, prev.c_str(), 1);
+                else unsetenv(name);
+#endif
+            }
+        };
+        // 1024x1024: Metal staging=8 MiB, Compute staging=4 MiB; with simVram=4 MiB, simVram/2=2 MiB
+        // rejects full-frame staging while a 64-row band + 2*32 halo = 128 rows fits easily (< 4 MiB).
+        const int sw = 1024, sh = 1024;
+        const Image streamSrc = texture(sw, sh, 271);
+        CaptureClipMask streamClip;
+        streamClip.reset(sw, sh);
+        for (int y = 480; y < 520; ++y) {
+            for (int x = 480; x < 520; ++x) streamClip.set(x, y);
+        }
+        const auto streamNoise = estimateCaptureSharpeningNoise(streamSrc.pixels(), sw, sh, kIdentity);
+
+        CaptureSharpeningParams singleParams;
+        singleParams.sigma = 0.85f;
+        singleParams.iterations = 3;
+        singleParams.cornerBoost = 0.25f;
+        singleParams.bandRows = 2048;
+        Image singleGpu = streamSrc;
+        CaptureSharpeningStats singleStats{};
+        require(applyCaptureSharpening(singleGpu.pixels(), sw, sh, 3, kIdentity, &streamClip,
+                                       singleParams, &singleStats, &streamNoise,
+                                       &gpuCaptureSharpening, nullptr, true) == ErrorCode::Success,
+                "streaming reference single-band GPU run");
+
+        {
+            // Band needs 1024 * (32 + 64) * 36 B = ~3.4 MiB on Metal (~2.6 MiB on Compute);
+            // simVram=5 MiB keeps band budget >= 5 MiB while simVram/2 = 2.5 MiB < 4 MiB/8 MiB staging.
+            ScopedEnv simCap("SONY2FUJI_SIMULATED_VRAM_BYTES", "5242880");
+            CaptureSharpeningParams streamParams = singleParams;
+            streamParams.bandRows = 32;
+            Image streamedGpu = streamSrc;
+            CaptureSharpeningStats streamStats{};
+            const ErrorCode streamCode = applyCaptureSharpening(
+                streamedGpu.pixels(), sw, sh, 3, kIdentity, &streamClip,
+                streamParams, &streamStats, &streamNoise, &gpuCaptureSharpening, nullptr, true);
+            require(streamCode == ErrorCode::Success && streamStats.applied && streamStats.bands > 1,
+                    "Large-frame multi-band Force GPU must stream in-place instead of OOM when staging exceeds budget");
+            int maxStreamDiff = 0;
+            for (size_t i = 0; i < singleGpu.data.size(); ++i) {
+                maxStreamDiff = std::max(maxStreamDiff, std::abs(int(singleGpu.data[i]) - int(streamedGpu.data[i])));
+            }
+            require(maxStreamDiff == 0,
+                    "In-place streamed multi-band GPU output drifted from single-band GPU output (maxDiff=" +
+                    std::to_string(maxStreamDiff) + ")");
+        }
+
+        // Also verify partialMutation prevents Auto-mode CPU double-sharpening on mid-loop GPU failure.
+        {
+            auto failingPartialGpu = [](const CaptureSharpeningGpuRequest& req, CaptureSharpeningGpuResult* res, void*) -> bool {
+                req.image[0][0] = static_cast<uint16_t>(req.image[0][0] ^ 1u);
+                if (res) {
+                    res->partialMutation = true;
+                    res->errorCode = ErrorCode::ProcessingError;
+                }
+                return false;
+            };
+            Image partialImg = streamSrc;
+            const ErrorCode partialCode = applyCaptureSharpening(
+                partialImg.pixels(), sw, sh, 3, kIdentity, &streamClip,
+                singleParams, nullptr, &streamNoise, failingPartialGpu, nullptr, false);
+            require(partialCode == ErrorCode::ProcessingError,
+                    "Auto mode must not double-sharpen on CPU after partial GPU mutation");
+        }
     }
 
     // 4. Live wall-clock benchmark: Metal/native GPU vs CPU Highway SIMD on 2048x1536 and 4096x3072.

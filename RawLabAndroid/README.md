@@ -1,6 +1,6 @@
 # RawLab Android
 
-原生 Kotlin / Jetpack Compose RAW 编辑器，通过 JNI 复用共享 `lutools` C++17 显影核心。预编译 APK 与发布说明见 [v0.18.2 发布说明](../docs/releases/v0.18/v0.18.2.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 Kotlin / Jetpack Compose RAW 编辑器，通过 JNI 复用共享 `lutools` C++17 显影核心。预编译 APK 与发布说明见 [v0.18.3 发布说明](../docs/releases/v0.18/v0.18.3.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ## 1. 核心能力与处理契约
 
