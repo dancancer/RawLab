@@ -315,9 +315,12 @@ LinuxAdapterCache& adapterCache() {
     return cache;
 }
 
-}  // namespace
+struct AdapterList {
+    std::vector<DirectMLAdapter> adapters;
+    bool fresh = false;
+};
 
-std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool forceRefresh) {
+AdapterList enumerateAdapters(bool forceRefresh) {
     auto& cache = adapterCache();
     std::lock_guard<std::mutex> lock(cache.mutex);
     const auto pciGpus = scanLinuxPciGpus();
@@ -326,22 +329,27 @@ std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool forceRefresh) {
     // app restarts.
     const bool reusable = snapshot == cache.pciSnapshot &&
         std::any_of(cache.adapters.begin(), cache.adapters.end(), [](const auto& adapter) { return adapter.available; });
-    if (forceRefresh || !reusable) {
-        auto& env = sharedOrtEnvironment();
-        const auto problems = registerPluginLibraries(env);
-        cache.adapters = buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
-        cache.pciSnapshot = snapshot;
-    }
-    return cache.adapters;
+    if (!forceRefresh && reusable) return {cache.adapters, false};
+    auto& env = sharedOrtEnvironment();
+    const auto problems = registerPluginLibraries(env);
+    cache.adapters = buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
+    cache.pciSnapshot = snapshot;
+    return {cache.adapters, true};
+}
+
+}  // namespace
+
+std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool forceRefresh) {
+    return enumerateAdapters(forceRefresh).adapters;
 }
 
 DirectMLAdapter findLinuxAiAdapter(const std::string& requestedID, bool forceRefresh) {
-    auto adapters = enumerateLinuxAiAdapters(forceRefresh);
+    auto current = enumerateAdapters(forceRefresh);
     const bool requestedUnavailable = !requestedID.empty() &&
-        std::none_of(adapters.begin(), adapters.end(),
+        std::none_of(current.adapters.begin(), current.adapters.end(),
             [&](const auto& adapter) { return adapter.id == requestedID && adapter.available; });
-    if (requestedUnavailable && !forceRefresh) adapters = enumerateLinuxAiAdapters(true);
-    return selectLinuxAiAdapter(adapters, requestedID);
+    if (requestedUnavailable && !current.fresh) current = enumerateAdapters(true);
+    return selectLinuxAiAdapter(current.adapters, requestedID);
 }
 
 bool linuxAiHardwareAvailable(bool forceRefresh) {

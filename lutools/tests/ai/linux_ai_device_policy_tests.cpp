@@ -116,6 +116,9 @@ void testSysfsScanAndStableIdentity() {
         // 3. NVIDIA headless compute GPU on 0000:02:00.0 (3D controller 0x030200)
         createPciFixture(pciRoot, modRoot, "0000:02:00.0", "0x030200", "0x10de", "0x2684",
                          "0x10de", "0x16a0", "nvidia", "560.35.03");
+        // Intel Arc reporting the "other display controller" class 0x038000, as many secondary GPUs do
+        createPciFixture(pciRoot, modRoot, "0000:03:00.0", "0x038000", "0x8086", "0x56a0",
+                         "0x8086", "0x1020", "xe", "6.8.0-xe");
         // 4. VirtIO virtual GPU — must be filtered out
         createPciFixture(pciRoot, modRoot, "0000:00:05.0", "0x030000", "0x1af4", "0x1050",
                          "0x1af4", "0x1100", "virtio-pci", "6.8");
@@ -124,7 +127,8 @@ void testSysfsScanAndStableIdentity() {
                          "0x17aa", "0x22e8", "e1000e", "6.8");
 
         const auto gpus = scanLinuxPciGpus(pciRoot, modRoot);
-        require(gpus.size() == 3, "Expected exactly 3 hardware GPUs (VGA + 3D controller), skipping VirtIO and NIC");
+        require(gpus.size() == 4, "Every hardware display controller must be listed, without VirtIO and the NIC");
+        require(gpus[3].pciClass == 0x038000u && gpus[3].device == 0x56a0u, "A 0x0380 GPU must be listed");
         require(gpus[0].pciSlot == "0000:00:02.0" && gpus[0].vendor == 0x8086u && gpus[0].integrated,
                 "Intel root-bus VGA GPU must be classified as integrated");
         require(gpus[1].pciSlot == "0000:01:00.0" && gpus[1].vendor == 0x1002u && !gpus[1].integrated &&
@@ -314,6 +318,8 @@ void testSingleTargetBinding() {
     require(accepts("OpenVINOExecutionProvider", {arc, nvidia}, {}, arc), "A single Intel GPU must be accepted for OpenVINO");
     require(!accepts("OpenVINOExecutionProvider", {iris, arc}, {}, arc),
             "OpenVINO maps every Intel GPU to the one it sees, so two Intel GPUs must be rejected");
+    require(!accepts("OpenVINOExecutionProvider", {iris}, {}, arc) && !accepts(webgpu, {iris}, {amdVk}, amd),
+            "A GPU that is not on the PCI bus must be rejected");
     require(!accepts("MIGraphXExecutionProvider", {amd, amdTwin}, {}, amd), "Two AMD GPUs must be rejected for MIGraphX");
 }
 
@@ -350,6 +356,8 @@ void testProviderBuildIdentity() {
     };
     const auto original = linuxAiAdapterIdentity(adapters[0]);
     require(identityWith([](auto&) {}) == original, "An unchanged provider must keep its cached results");
+    require(adapters[0].providerBuild.find("/opt/plugins") == std::string::npos,
+            "Diagnostics must not expose the plugin directory");
     require(identityWith([](auto& ep) { ep.epVersion = "0.6.0"; }) != original, "A plugin update must drop old results");
     require(identityWith([](auto& ep) { ep.libraryStamp = "101@2.0"; }) != original,
             "A plugin rebuilt under the same version must drop old results");

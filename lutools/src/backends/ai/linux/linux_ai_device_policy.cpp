@@ -224,9 +224,9 @@ std::vector<LinuxPciGpuInfo> scanLinuxPciGpus(
     for (const auto& devDir : entries) {
         uint64_t pciClass = 0;
         if (!parseHexOrDecU64(readSmallTextFile(devDir / "class"), pciClass)) continue;
-        // 0x0300xx = VGA compatible controller, 0x0302xx = 3D controller (NVIDIA headless/compute GPUs).
-        const uint32_t baseSubclass = static_cast<uint32_t>((pciClass >> 8) & 0xffffu);
-        if (baseSubclass != 0x0300u && baseSubclass != 0x0302u) continue;
+        // Every display subclass counts: laptop and secondary GPUs often report 0x0302 (3D) or 0x0380 (other), and
+        // a card missing here would make another one look like the only candidate.
+        if (((pciClass >> 16) & 0xffu) != 0x03u) continue;
 
         uint64_t vendor = 0, device = 0, subVendor = 0, subDevice = 0;
         if (!parseHexOrDecU64(readSmallTextFile(devDir / "vendor"), vendor) ||
@@ -267,22 +267,18 @@ std::string linuxAiBindingError(
     uint32_t vendorId,
     uint32_t deviceId) {
     const std::string name(provider.name);
-    if (provider.vendorId != 0u) {
-        const auto candidates = std::count_if(pciGpus.begin(), pciGpus.end(),
-            [&](const LinuxPciGpuInfo& pci) { return pci.vendor == provider.vendorId; });
-        if (vendorId != provider.vendorId || candidates == 0) {
-            return name + " does not support this GPU";
-        }
-        if (candidates > 1) {
-            return name + " cannot be bound to one GPU while several " + vendorLabel(provider.vendorId) +
-                   " GPUs are present";
-        }
-        return {};
-    }
-
-    const auto twins = std::count_if(pciGpus.begin(), pciGpus.end(),
+    const auto sameModel = std::count_if(pciGpus.begin(), pciGpus.end(),
         [&](const LinuxPciGpuInfo& pci) { return pci.vendor == vendorId && pci.device == deviceId; });
-    if (twins != 1) return name + " needs the selected GPU to be the only one of its model";
+    if (sameModel == 0) return "This GPU is no longer present";
+    if (provider.vendorId != 0u) {
+        if (vendorId != provider.vendorId) return name + " does not support this GPU";
+        const auto sameVendor = std::count_if(pciGpus.begin(), pciGpus.end(),
+            [&](const LinuxPciGpuInfo& pci) { return pci.vendor == provider.vendorId; });
+        if (sameVendor == 1) return {};
+        return name + " cannot be bound to one GPU while several " + vendorLabel(provider.vendorId) +
+               " GPUs are present";
+    }
+    if (sameModel > 1) return name + " cannot tell several GPUs of the same model apart";
     const auto hardwareCount = std::count_if(vulkanDevices.begin(), vulkanDevices.end(),
         [](const LinuxVulkanDeviceInfo& device) { return device.hardware; });
     if (hardwareCount == 0) return "No hardware Vulkan driver is available for " + name;
@@ -302,7 +298,9 @@ std::string linuxAiBindingError(
 }
 
 std::string linuxAiProviderBuild(const LinuxEpDeviceInfo& ep) {
-    return ep.epName + "|" + ep.epVersion + "|" + ep.libraryPath + "|" + ep.libraryStamp;
+    // The file name only: this string is written to diagnostics, and the directory can contain the user's name.
+    return ep.epName + "|" + ep.epVersion + "|" + std::filesystem::path(ep.libraryPath).filename().string() + "|" +
+           ep.libraryStamp;
 }
 
 bool linuxAiEpMatchesAdapter(const LinuxEpDeviceInfo& ep, const DirectMLAdapter& adapter) {
@@ -390,12 +388,17 @@ std::vector<DirectMLAdapter> buildLinuxAiAdapters(
         ad.dedicatedMemory = pci.vramBytes;
         ad.integrated = pci.integrated;
         ad.available = false;
-        ad.error = "No compatible ONNX Runtime hardware GPU execution provider is available for this GPU" +
-                   (pluginProblems.empty() ? std::string() : " (" + pluginProblems + ")");
+        ad.error = "No compatible ONNX Runtime hardware GPU execution provider is available for this GPU; "
+                   "restart RawLab if the GPU was connected after it started";
         ad.identity = linuxAiAdapterIdentity(ad);
         adapters.push_back(std::move(ad));
     }
 
+    if (!pluginProblems.empty()) {
+        for (auto& adapter : adapters) {
+            if (!adapter.available) adapter.error += " (" + pluginProblems + ")";
+        }
+    }
     return adapters;
 }
 
