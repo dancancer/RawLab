@@ -5,11 +5,11 @@
 
 namespace rawlab::generated {
 
-inline constexpr std::string_view kVersion = "0.18.1";
+inline constexpr std::string_view kVersion = "0.18.2";
 inline constexpr int kVersionMajor = 0;
 inline constexpr int kVersionMinor = 18;
-inline constexpr int kVersionPatch = 1;
-inline constexpr int kBuildNumber = 36;
-inline constexpr std::string_view kInformationalVersion = "0.18.1+build.36";
+inline constexpr int kVersionPatch = 2;
+inline constexpr int kBuildNumber = 37;
+inline constexpr std::string_view kInformationalVersion = "0.18.2+build.37";
 
 } // namespace rawlab::generated

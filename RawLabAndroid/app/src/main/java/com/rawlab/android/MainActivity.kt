@@ -36,6 +36,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -154,9 +157,9 @@ private fun RawLabApp(
     camera: CameraImportViewModel,
     diagnostics: com.rawlab.android.diagnostics.DiagnosticViewModel,
 ) {
-    val hasDraft by remember(model) { model.state.map { it.draft != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(model.state.value.draft != null)
-    val photoIdentity by remember(model) { model.state.map { it.photo?.identity }.distinctUntilChanged() }.collectAsStateWithLifecycle(model.state.value.photo?.identity)
-    val exportOptionsVisible by remember(model) { model.state.map { it.exportOptionsVisible }.distinctUntilChanged() }.collectAsStateWithLifecycle(model.state.value.exportOptionsVisible)
+    val hasDraft by remember(model) { model.state.mapState { it.draft != null } }.collectAsStateWithLifecycle()
+    val photoIdentity by remember(model) { model.state.mapState { it.photo?.identity } }.collectAsStateWithLifecycle()
+    val exportOptionsVisible by remember(model) { model.state.mapState { it.exportOptionsVisible } }.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
     val updateState by updates.state.collectAsStateWithLifecycle()
     val usageState by usage.state.collectAsStateWithLifecycle()
@@ -725,3 +728,12 @@ internal fun adjustmentHistorySheetFor(userRequested: Boolean, results: List<Adj
     if (userRequested || results.any { it.status == AdjustmentStatus.BLOCKED || it.status == AdjustmentStatus.CONFLICT ||
         (it.status == AdjustmentStatus.FAILED && (it.error as? AdjustmentTransferException)?.reason != AdjustmentFailure.DRAFT)
     }) AdjustmentSheet.HISTORY else null
+
+private fun <T, R> StateFlow<T>.mapState(transform: (T) -> R): StateFlow<R> = object : StateFlow<R> {
+    override val replayCache: List<R> get() = listOf(value)
+    override val value: R get() = transform(this@mapState.value)
+    override suspend fun collect(collector: FlowCollector<R>): Nothing {
+        this@mapState.map(transform).distinctUntilChanged().collect(collector)
+        awaitCancellation()
+    }
+}
