@@ -1,9 +1,56 @@
 #include "camera_ui_harness.h"
 
+#include "Bridge/AiDenoise/AiDenoiseController.h"
+#include "ai_test_support.h"
+
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
 class CameraUiTests : public CameraUiHarness {
     Q_OBJECT
+
+    using AiPhase = AiDenoiseController::Phase;
+    std::shared_ptr<ai_test::FakeAiCore> aiCore_;
+    ai_test::HeldPrepare aiWork_;
+    std::unique_ptr<ai_test::LoopbackServer> modelServer_;
+
+    AiDenoiseController& ai() { return *controller_->ai(); }
+    void useAi(const ai_test::ModelPackage& package, const QString& url) {
+        aiCore_ = std::make_shared<ai_test::FakeAiCore>();
+        aiWork_.install(*aiCore_);
+        AiDenoiseServices services;
+        services.core = aiCore_;
+        services.descriptor = package.descriptor(url);
+        services.download.allowLoopbackHttp = true;
+        services.debounceMs = 20;
+        ai().setServices(services);
+        ai().activate();
+    }
+    // 当前照片的 AI 降噪停在处理中，直到 aiWork_.proceed 放行。
+    void startAiPrepare() {
+        const ai_test::ModelPackage package;
+        QVERIFY(ai_test::installPackage(package, controller_->dataDir() + QStringLiteral("/AI/DualDn/") + ai_test::sha256(package.member("manifest.json"))));
+        useAi(package, QStringLiteral("https://example.invalid/test-models.tar.gz"));
+        QTRY_VERIFY(ai().canStart());
+        ai().setEnabled(true);
+        QTRY_COMPARE(ai().phase(), AiPhase::Preparing);
+    }
+    // 模型下载停在三分之一处。
+    void startAiDownload() {
+        const ai_test::ModelPackage package;
+        modelServer_ = std::make_unique<ai_test::LoopbackServer>(
+            ai_test::LoopbackServer::Response{200, package.archive, {}, true, package.archive.size() / 3});
+        useAi(package, modelServer_->url());
+        QTRY_COMPARE(ai().phase(), AiPhase::NoModel);
+        ai().downloadModel();
+        QTRY_VERIFY(ai().phase() == AiPhase::Downloading && ai().progress() > 0.0);
+    }
+    void openFirstPhoto(const QString& path) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(fixture()) > 0);
+        file.close();
+        controller_->openFile(path);
+        QTRY_VERIFY(controller_->settledEpoch() > 0 && !controller_->busy());
+    }
 
 private slots:
     void usbStates_data() { locales(); }
@@ -330,18 +377,15 @@ private slots:
     void aNewShotWaitsUntilTheEditorIsFree_data() {
         QTest::addColumn<QString>("busy");
         for (const char* busy : {"exportDialog", "batchExportDialog", "copyPasteScopeDialog", "presetSaveDialog", "shortcutsDialog",
-                                 "crop", "drag", "menu"}) QTest::newRow(busy) << QString::fromLatin1(busy);
+                                 "aiModelDialog", "crop", "drag", "menu", "ai"}) QTest::newRow(busy) << QString::fromLatin1(busy);
     }
     void aNewShotWaitsUntilTheEditorIsFree() {
         QFETCH(QString, busy);
         load();
         if (QTest::currentTestFailed()) return;
         const QString first = data_->filePath(QStringLiteral("first.dng"));
-        QFile file(first);
-        QVERIFY(file.open(QIODevice::WriteOnly) && file.write(fixture()) > 0);
-        file.close();
-        controller_->openFile(first);
-        QTRY_VERIFY(controller_->hasPhoto());
+        openFirstPhoto(first);
+        if (QTest::currentTestFailed()) return;
         cameras_->usb()->findCameras();
         QTRY_COMPARE(cameras_->usb()->cameras().size(), 1);
         cameras_->usb()->connectToCamera(0);
@@ -355,6 +399,9 @@ private slots:
             QTRY_VERIFY(controller_->cropToolActive());
         } else if (busy == QLatin1String("drag")) {
             QTest::mousePress(window_, Qt::LeftButton, {}, canvas);
+        } else if (busy == QLatin1String("ai")) {
+            startAiPrepare();
+            if (QTest::currentTestFailed()) return;
         } else {
             menu = busy == QLatin1String("menu") ? window_->findChild<QObject*>(QStringLiteral("importFromCameraMenuItem"))->property("menu").value<QObject*>()
                                                  : window_->property(busy.toLatin1().constData()).value<QObject*>();
@@ -370,6 +417,7 @@ private slots:
 
         if (busy == QLatin1String("crop")) controller_->setCropToolActive(false);
         else if (busy == QLatin1String("drag")) QTest::mouseRelease(window_, Qt::LeftButton, {}, canvas);
+        else if (busy == QLatin1String("ai")) aiWork_.proceed.release();
         else QVERIFY(QMetaObject::invokeMethod(menu, "close"));
         QTRY_COMPARE(controller_->currentPath(), cameras_->usb()->latestShot());
         verifyNoWarnings();
@@ -445,6 +493,49 @@ private slots:
         QCOMPARE(quit.size(), 1);
         QVERIFY(window_->close());
         verifyNoWarnings();
+    }
+
+    // 相机要等最后一张照片，同时 AI 还在下载模型或处理照片：照片照常存下来，AI 不能拖住退出。
+    void quittingSavesThePhotoAndStopsAiWork_data() {
+        QTest::addColumn<QString>("work");
+        QTest::newRow("downloading the model") << QStringLiteral("download");
+        QTest::newRow("preparing the photo") << QStringLiteral("prepare");
+    }
+    void quittingSavesThePhotoAndStopsAiWork() {
+        QFETCH(QString, work);
+        const bool preparing = work == QLatin1String("prepare");
+        load();
+        if (QTest::currentTestFailed()) return;
+        openFirstPhoto(data_->filePath(QStringLiteral("first.dng")));
+        if (QTest::currentTestFailed()) return;
+        if (preparing) startAiPrepare(); else startAiDownload();
+        if (QTest::currentTestFailed()) return;
+        const int cancelledBefore = aiWork_.cancelled;
+        cameras_->usb()->findCameras();
+        QTRY_COMPARE(cameras_->usb()->cameras().size(), 1);
+        cameras_->usb()->connectToCamera(0);
+        QTRY_VERIFY(cameras_->usb()->listed());
+        QVERIFY(QMetaObject::invokeMethod(window_->property("aiModelDialog").value<QObject*>(), "open"));
+        usb_->set([](FakeCamera& c) { c.hold = true; });
+        usb_->shootToMemory(QStringLiteral("capt0000.arw"), raw('q', 50000));
+        QTRY_VERIFY(usb_->get(&FakeCamera::halfway));
+
+        QSignalSpy quit(&*engine_, &QQmlEngine::quit);
+        QVERIFY(!window_->close());
+        QTRY_VERIFY(popupOpen("cameraQuitPopup"));
+        QVERIFY(ai().working());  // 等照片的时候 AI 不受影响
+        usb_->set([](FakeCamera& c) { c.hold = false; });
+        QTRY_COMPARE(quit.size(), 1);
+        QVERIFY(window_->close());
+        QCOMPARE(QFile(cameras_->usb()->latestShot()).size(), raw('q', 50000).size());
+        verifyNoWarnings();
+
+        QElapsedTimer teardown;
+        teardown.start();
+        engine_.reset();  // main() 退出事件循环之后做的事
+        QVERIFY2(teardown.elapsed() < 3000, qPrintable(QString::number(teardown.elapsed())));
+        QCOMPARE(aiWork_.cancelled - cancelledBefore, preparing ? 1 : 0);
+        modelServer_.reset();
     }
 
 #ifdef RAWLAB_VIRTUAL_GPHOTO2

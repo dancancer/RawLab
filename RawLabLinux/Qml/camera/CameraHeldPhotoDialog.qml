@@ -103,7 +103,7 @@ Popup {
                 objectName: "cameraHeldRetry"
                 visible: !root.confirmingDiscard
                 primary: true
-                text: root.strings.trKey("重试")
+                text: root.strings.trKey("重试保存")
                 onClicked: root.link.retryHeldPhoto()
             }
             CameraButton {

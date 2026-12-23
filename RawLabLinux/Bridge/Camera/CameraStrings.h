@@ -6,6 +6,7 @@ namespace rawlab {
 
 // 相机工作区的文案。多为 USB 与桌面 Linux 特有的说明，Shared/strings 里没有；
 // 另有几条 Shared 里也有，但按钮的大小写或搭配不适合这里，localizedText 先查这张表，以这里为准。
+// 所以其他页面也在用的键不能放进来，否则会连它们的文案一起改掉。
 // 原文写成“1 张”的是单数译文，见 localizedCount。
 inline constexpr DesktopChromeStringEntry kCameraStrings[] = {
     {"拍摄后自动打开编辑", {"拍摄后自动打开编辑", "Open each new shot in the editor", "Neue Aufnahmen im Editor öffnen", "Ouvrir chaque prise dans l’éditeur", "撮影した写真をエディターで自動的に開く", "Abrir cada toma en el editor"}},
@@ -87,7 +88,7 @@ inline constexpr DesktopChromeStringEntry kCameraStrings[] = {
     {"导入 {0} 个文件", {"导入 {0} 个文件", "Import {0} Files", "{0} Dateien importieren", "Importer {0} fichiers", "{0} 個のファイルを読み込む", "Importar {0} archivos"}},
     {"停止导入", {"停止导入", "Stop Import", "Import stoppen", "Arrêter l’importation", "読み込みを停止", "Detener la importación"}},
     {"忘记已保存凭据", {"忘记已保存凭据", "Forget Saved Credentials", "Gespeicherte Zugangsdaten löschen", "Oublier les identifiants enregistrés", "保存済みの認証情報を削除", "Olvidar credenciales guardadas"}},
-    {"重试", {"重试", "Try Again", "Erneut versuchen", "Réessayer", "再試行", "Reintentar"}},
+    {"重试保存", {"重试保存", "Try Again", "Erneut versuchen", "Réessayer", "再試行", "Reintentar"}},
     {"拍摄一张", {"拍摄一张", "Take One Photo", "Ein Foto aufnehmen", "Prendre une photo", "1枚撮影", "Tomar una foto"}},
     {"显示密码", {"显示密码", "Show Password", "Passwort anzeigen", "Afficher le mot de passe", "パスワードを表示", "Mostrar contraseña"}},
     {"隐藏密码", {"隐藏密码", "Hide Password", "Passwort ausblenden", "Masquer le mot de passe", "パスワードを隠す", "Ocultar contraseña"}},
