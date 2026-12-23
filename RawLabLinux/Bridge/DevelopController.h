@@ -767,7 +767,9 @@ private:
     uint64_t overlayEpoch_ = 0u;
     quint64 frameEpoch_ = 0u;
     quint64 settledEpoch_ = 0u;
-    uint64_t neutralRequestEpoch_ = 0u;
+    uint64_t neutralCompareToken_ = 0u;
+    bool neutralComparePending_ = false;
+    bool geometryDirtyDuringDrag_ = false;
     int navigationDirection_ = 1;
     uint32_t rawCapabilities_ = 0u;
     bool hasRawCapabilities_ = false;

@@ -48,7 +48,13 @@ struct DisplayColorPipelineConfig {
         return needsProofTransform || needsMonitorTransform;
     }
 
+    bool requiresPreviewSrgbTransform() const noexcept {
+        return needsProofTransform ||
+               (monitorColorSpace.isValid() && monitorColorSpace != QColorSpace(QColorSpace::SRgb));
+    }
+
     QImage transformToDisplay(QImage src) const;
+    QImage transformPreviewSrgbToDisplay(QImage src) const;
 };
 
 class LinuxColorMonitor {

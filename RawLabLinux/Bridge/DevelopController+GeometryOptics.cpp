@@ -312,8 +312,11 @@ void DevelopController::commitGeometryChange(bool interactive, bool cropBoxOnly)
     if (localTools_ && localTools_->localMasksToolActive()) {
         localTools_->requestMaskOverlayRefresh(interactive);
     }
-    if (loupe_ && !interactive) {
-        loupe_->onGeometryOrLensChanged();
+    if (interactive) {
+        geometryDirtyDuringDrag_ = true;
+    } else {
+        geometryDirtyDuringDrag_ = false;
+        if (loupe_) loupe_->onGeometryOrLensChanged();
     }
     scheduleSave(interactive);
 }
@@ -330,6 +333,10 @@ void DevelopController::setCropRect(double x, double y, double w, double h, bool
         if (!interactive) {
             finishHistoryGesture(gKey);
             if (!cropToolActive_ && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+            if (geometryDirtyDuringDrag_) {
+                geometryDirtyDuringDrag_ = false;
+                if (loupe_) loupe_->onGeometryOrLensChanged();
+            }
         }
         return;
     }
@@ -355,6 +362,10 @@ void DevelopController::setCropComponentPercent(int component, double pct, bool 
         if (!interactive) {
             finishHistoryGesture(gKey);
             if (!cropToolActive_ && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+            if (geometryDirtyDuringDrag_) {
+                geometryDirtyDuringDrag_ = false;
+                if (loupe_) loupe_->onGeometryOrLensChanged();
+            }
         }
         return;
     }
@@ -473,6 +484,10 @@ void DevelopController::setStraightenDegrees(double deg, bool interactive) {
         if (!interactive) {
             finishHistoryGesture(gKey);
             if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+            if (geometryDirtyDuringDrag_) {
+                geometryDirtyDuringDrag_ = false;
+                if (loupe_) loupe_->onGeometryOrLensChanged();
+            }
         }
         return;
     }
@@ -490,6 +505,10 @@ void DevelopController::setPerspectiveHorizontal(double pct, bool interactive) {
         if (!interactive) {
             finishHistoryGesture(gKey);
             if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+            if (geometryDirtyDuringDrag_) {
+                geometryDirtyDuringDrag_ = false;
+                if (loupe_) loupe_->onGeometryOrLensChanged();
+            }
         }
         return;
     }
@@ -507,6 +526,10 @@ void DevelopController::setPerspectiveVertical(double pct, bool interactive) {
         if (!interactive) {
             finishHistoryGesture(gKey);
             if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+            if (geometryDirtyDuringDrag_) {
+                geometryDirtyDuringDrag_ = false;
+                if (loupe_) loupe_->onGeometryOrLensChanged();
+            }
         }
         return;
     }
@@ -716,6 +739,8 @@ void DevelopController::resetOpticsAll() {
     recordHistoryBefore(QStringLiteral("重置镜头校正"), {}, false);
     state_.params.lensCorrection = LensCorrectionState{};
     commitCurveOrColorChange(false);
+    if (loupe_) loupe_->onGeometryOrLensChanged();
+    emit frameInfoChanged();
 }
 
 }  // namespace rawlab

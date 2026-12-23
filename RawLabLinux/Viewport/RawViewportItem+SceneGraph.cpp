@@ -40,26 +40,38 @@ struct PaintSnapshot {
     QImage activeClipMask;
     uint64_t clipPhotoEpoch = 0u;
     uint64_t clipParamEpoch = 0u;
+    bool clipIsNeutral = false;
     QImage activeBeforeClipMask;
     uint64_t beforeClipPhotoEpoch = 0u;
+    uint64_t beforeClipCompareToken = 0u;
 };
 
-QSGSimpleTextureNode* ensureOrderedLayer(
+QSGSimpleTextureNode* attachOrUpdateLayerTexture(
     ViewportRootNode* root,
     QSGSimpleTextureNode*& slot,
-    std::initializer_list<QSGSimpleTextureNode*> preceding
+    std::initializer_list<QSGSimpleTextureNode*> preceding,
+    QSGTexture* tex
 ) {
-    if (slot != nullptr) return slot;
-    slot = new QSGSimpleTextureNode();
-    slot->setOwnsTexture(true);
-    QSGNode* anchor = nullptr;
-    for (QSGSimpleTextureNode* candidate : preceding) {
-        if (candidate != nullptr) anchor = candidate;
+    const bool created = (slot == nullptr);
+    if (created) {
+        slot = new QSGSimpleTextureNode();
+        slot->setOwnsTexture(true);
     }
-    if (anchor != nullptr) {
-        root->insertChildNodeAfter(slot, anchor);
-    } else {
-        root->prependChildNode(slot);
+    slot->setTexture(tex);
+    slot->setFiltering(QSGTexture::Linear);
+    if (created) {
+        const QSize sz = tex->textureSize();
+        slot->setRect(QRectF(0.0, 0.0, 1.0, 1.0));
+        slot->setSourceRect(QRectF(0.0, 0.0, static_cast<double>(sz.width()), static_cast<double>(sz.height())));
+        QSGNode* anchor = nullptr;
+        for (QSGSimpleTextureNode* candidate : preceding) {
+            if (candidate != nullptr) anchor = candidate;
+        }
+        if (anchor != nullptr) {
+            root->insertChildNodeAfter(slot, anchor);
+        } else {
+            root->prependChildNode(slot);
+        }
     }
     return slot;
 }
@@ -122,9 +134,7 @@ void syncOverlayTextureLayer(
             : activeImage.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
         QSGTexture* tex = win->createTextureFromImage(uploadImg);
         if (tex == nullptr) return;
-        QSGSimpleTextureNode* node = ensureOrderedLayer(root, slot, preceding);
-        node->setTexture(tex);
-        node->setFiltering(QSGTexture::Linear);
+        (void)attachOrUpdateLayerTexture(root, slot, preceding, tex);
     }
     applyFullOrHalfSlice(slot, targetRect, splitActive, leftSide, splitPos);
 }
@@ -148,9 +158,7 @@ void syncBeforeLayer(
     if (snap.uploadCompare && snap.compareToUpload) {
         QSGTexture* cmpTex = win->createTextureFromImage(snap.compareToUpload->image, QQuickWindow::TextureIsOpaque);
         if (cmpTex != nullptr) {
-            QSGSimpleTextureNode* beforeNode = ensureOrderedLayer(root, root->beforeLayer, {root->afterLayer});
-            beforeNode->setTexture(cmpTex);
-            beforeNode->setFiltering(QSGTexture::Linear);
+            (void)attachOrUpdateLayerTexture(root, root->beforeLayer, {root->afterLayer}, cmpTex);
         }
     }
     applyFullOrHalfSlice(root->beforeLayer, targetRect, true, true, splitPos);
@@ -178,9 +186,7 @@ void syncDetailRoiLayer(
     if (snap.uploadNewRoi && snap.roiToUpload) {
         QSGTexture* roiTex = win->createTextureFromImage(snap.roiToUpload->image, QQuickWindow::TextureIsOpaque);
         if (roiTex != nullptr) {
-            QSGSimpleTextureNode* roiNode = ensureOrderedLayer(root, root->roiLayer, {root->afterLayer, root->beforeLayer});
-            roiNode->setTexture(roiTex);
-            roiNode->setFiltering(QSGTexture::Linear);
+            (void)attachOrUpdateLayerTexture(root, root->roiLayer, {root->afterLayer, root->beforeLayer}, roiTex);
             if (snap.isFreshRoi && onFreshUploaded) {
                 onFreshUploaded(snap.roiToUpload->photoEpoch, snap.roiToUpload->paramEpoch);
             }
@@ -246,6 +252,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
             snap.activeClipMask = displayedClippingMask_;
             snap.clipPhotoEpoch = clippingMaskPhotoEpoch_;
             snap.clipParamEpoch = clippingMaskParamEpoch_;
+            snap.clipIsNeutral = clippingMaskIsNeutral_;
 
             if (beforeClippingMaskDirty_ && !pendingBeforeClippingMask_.isNull()) {
                 displayedBeforeClippingMask_ = std::move(pendingBeforeClippingMask_);
@@ -255,6 +262,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
             }
             snap.activeBeforeClipMask = displayedBeforeClippingMask_;
             snap.beforeClipPhotoEpoch = beforeClippingPhotoEpoch_;
+            snap.beforeClipCompareToken = beforeClippingCompareToken_;
 
             if (roiClearPending_) {
                 snap.clearRoi = true;
@@ -281,9 +289,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         QSGTexture* tex = win->createTextureFromImage(snap.frameToUpload->image, QQuickWindow::TextureIsOpaque);
         if (tex == nullptr) return oldNode;
         if (root == nullptr) root = new ViewportRootNode();
-        QSGSimpleTextureNode* afterNode = ensureOrderedLayer(root, root->afterLayer, {});
-        afterNode->setTexture(tex);
-        afterNode->setFiltering(QSGTexture::Linear);
+        (void)attachOrUpdateLayerTexture(root, root->afterLayer, {}, tex);
         if (snap.isFreshUpload) {
             const quint64 photoEpoch = snap.frameToUpload->photoEpoch;
             const quint64 paramEpoch = snap.frameToUpload->paramEpoch;
@@ -332,7 +338,8 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
     const bool showAfterClip = clippingOverlayVisible_ && !snap.activeFrame->isMaskPreview &&
                                !snap.activeClipMask.isNull() &&
                                snap.clipPhotoEpoch == snap.activeFrame->photoEpoch &&
-                               snap.clipParamEpoch == snap.activeFrame->paramEpoch;
+                               snap.clipParamEpoch == snap.activeFrame->paramEpoch &&
+                               snap.clipIsNeutral == snap.activeFrame->isNeutralCompare;
     syncOverlayTextureLayer(
         win, root, root->clipLayer, {root->afterLayer, root->beforeLayer, root->roiLayer},
         showAfterClip, snap.uploadClip, snap.activeClipMask, targetRect, splitActive, false, s
@@ -340,7 +347,8 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
 
     const bool showBeforeClip = splitActive && clippingOverlayVisible_ &&
                                 !snap.activeBeforeClipMask.isNull() &&
-                                snap.beforeClipPhotoEpoch == snap.activeCompare->photoEpoch;
+                                snap.beforeClipPhotoEpoch == snap.activeCompare->photoEpoch &&
+                                snap.beforeClipCompareToken == snap.activeCompare->compareToken;
     syncOverlayTextureLayer(
         win, root, root->beforeClipLayer, {root->afterLayer, root->beforeLayer, root->roiLayer, root->clipLayer},
         showBeforeClip, snap.uploadBeforeClip, snap.activeBeforeClipMask, targetRect, true, true, s

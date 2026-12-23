@@ -20,7 +20,9 @@ Rectangle {
 
     RowLayout {
         id: bannerRow
-        anchors.centerIn: parent
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 8
         spacing: 8
 
         EditorIcon {
@@ -32,10 +34,12 @@ Rectangle {
 
         Text {
             objectName: "softProofBannerLabel"
+            Layout.fillWidth: true
             text: root.loupe ? root.loupe.softProofBannerText : ""
             color: "#f2ce48"
             font.pixelSize: 11
             font.weight: Font.DemiBold
+            elide: Text.ElideMiddle
             verticalAlignment: Text.AlignVCenter
         }
 

@@ -52,6 +52,7 @@ void LoupeController::setDataDir(const QString& dirPath) {
 }
 
 void LoupeController::onPhotoOpened(const QString& photoPath, bool isRaster) {
+    ++splitCompareToken_;
     splitBeforeFrame_.reset();
     shadowClipCount_ = 0u;
     highlightClipCount_ = 0u;
@@ -86,6 +87,7 @@ void LoupeController::onPhotoOpened(const QString& photoPath, bool isRaster) {
 }
 
 void LoupeController::onPhotoCleared() {
+    ++splitCompareToken_;
     splitBeforeFrame_.reset();
     exif_ = {};
     focusInfo_ = {};
@@ -112,18 +114,29 @@ void LoupeController::onPhotoCleared() {
 }
 
 void LoupeController::onGeometryOrLensChanged() {
+    ++splitCompareToken_;
+    splitBeforeFrame_.reset();
+    if (owner_->viewport_) {
+        owner_->viewport_->clearCompareFrame();
+    }
     updateFocusPointProjection();
     emit metadataChanged();
     if (splitCompareActive_ && owner_->hasPhoto_) {
-        splitBeforeFrame_.reset();
         owner_->scheduleSplitBeforeRender();
     }
 }
 
 void LoupeController::onProcessingSettingsChanged() {
+    ++splitCompareToken_;
+    splitBeforeFrame_.reset();
+    owner_->neutralFrame_.reset();
+    if (owner_->viewport_) {
+        owner_->viewport_->clearCompareFrame();
+    }
     if (splitCompareActive_ && owner_->hasPhoto_) {
-        splitBeforeFrame_.reset();
         owner_->scheduleSplitBeforeRender();
+    } else if (owner_->comparingBefore_ && owner_->hasPhoto_) {
+        owner_->scheduleNeutralCompareRender();
     }
 }
 
@@ -142,7 +155,7 @@ void LoupeController::onFrameSettled(const std::shared_ptr<const RenderedFrame>&
 }
 
 void LoupeController::onSplitBeforeFrameReady(const std::shared_ptr<const RenderedFrame>& frame) {
-    if (!frame || frame->photoEpoch != owner_->photoEpoch_) return;
+    if (!frame || frame->photoEpoch != owner_->photoEpoch_ || frame->compareToken != splitCompareToken_) return;
     splitBeforeFrame_ = frame;
     if (owner_->viewport_ && splitCompareActive_) {
         owner_->viewport_->submitCompareFrame(splitBeforeFrame_);
@@ -158,11 +171,14 @@ void LoupeController::onClippingMaskReady(
     uint64_t photoEpoch,
     uint64_t paramEpoch,
     bool isCompare,
+    uint64_t compareToken,
+    bool isNeutral,
     const QImage& mask
 ) {
     if (photoEpoch != owner_->photoEpoch_ || mask.isNull()) return;
+    if (isCompare && compareToken != splitCompareToken_) return;
     if (owner_->viewport_) {
-        owner_->viewport_->submitClippingMask(photoEpoch, paramEpoch, isCompare, mask);
+        owner_->viewport_->submitClippingMask(photoEpoch, paramEpoch, isCompare, compareToken, isNeutral, mask);
     }
 }
 
@@ -349,8 +365,12 @@ bool LoupeController::loadCustomProofIccUrl(const QUrl& url) {
 }
 
 void LoupeController::applyColorPipelineChange() {
+    ++splitCompareToken_;
     owner_->neutralFrame_.reset();
     splitBeforeFrame_.reset();
+    if (owner_->viewport_) {
+        owner_->viewport_->clearCompareFrame();
+    }
     if (!owner_->hasPhoto_) return;
     owner_->scheduleRender(false);
     if (splitCompareActive_) {
@@ -392,7 +412,7 @@ void LoupeController::setSplitCompareActive(bool active) {
     if (splitCompareActive_ == active) return;
     if (active) {
         owner_->exitCropToolInternal(true);
-        owner_->clearMaskPreviews(false);
+        owner_->clearMaskPreviews(true);
         if (owner_->localTools_ && owner_->localTools_->activeTool() != 0) {
             owner_->localTools_->deactivateTools();
         }
@@ -473,7 +493,9 @@ void LoupeController::requestOnDemandClippingForFrame(
     job.type = DevelopJob::Type::ClippingAnalyze;
     job.photoEpoch = frame->photoEpoch;
     job.paramEpoch = frame->paramEpoch;
+    job.isNeutralCompare = frame->isNeutralCompare;
     job.isSplitBeforeCompare = isCompare;
+    job.compareToken = frame->compareToken;
     job.analyzeSourceImage = src;
     owner_->worker_->enqueueClippingAnalyze(std::move(job));
 }

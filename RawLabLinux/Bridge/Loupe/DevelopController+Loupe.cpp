@@ -61,7 +61,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     }
     settleTimer_.stop();
     clearDetailRoiOverlay();
-    neutralRequestEpoch_ = paramEpoch_;
+    neutralComparePending_ = true;
     setBusy(true);
 
     const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
@@ -71,6 +71,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     job.paramEpoch = paramEpoch_;
     job.isNeutralCompare = true;
     job.isSplitBeforeCompare = false;
+    job.compareToken = ++neutralCompareToken_;
     job.photoPath = currentPath_.toStdString();
     DarkroomState neutralState{};
     neutralState.params.processingVersion = state_.params.processingVersion;
@@ -106,6 +107,7 @@ void DevelopController::scheduleSplitBeforeRender() {
     job.paramEpoch = paramEpoch_;
     job.isNeutralCompare = false;
     job.isSplitBeforeCompare = true;
+    job.compareToken = loupe_ ? loupe_->nextSplitCompareToken() : 0u;
     job.photoPath = currentPath_.toStdString();
 
     // Preserve active geometry + lens correction so Before (left) and After (right) align pixel-for-pixel.

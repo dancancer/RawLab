@@ -268,6 +268,7 @@ void DevelopController::upgradeToV4ForCaptureSharpening() {
     state_.params.captureSharpening = openBaselineCaptureSharpening_;
     state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     applyDetailEffectsMutation(false, false, false);
+    if (loupe_) loupe_->onProcessingSettingsChanged();
 }
 
 void DevelopController::setCaptureSharpeningDefaults(bool enabled, const QString& radiusMode, double radiusPx) {
@@ -294,6 +295,7 @@ void DevelopController::setCaptureSharpeningMaskPreview(bool active) {
         const bool changed = !captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_;
         exitCropToolInternal(false);
         if (localTools_) localTools_->deactivateTools();
+        if (loupe_ && loupe_->splitCompareActive()) loupe_->setSplitCompareActive(false);
         sharpenMaskPreviewActive_ = false;
         captureSharpeningMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -313,6 +315,7 @@ void DevelopController::setSharpenMaskPreview(bool active) {
         const bool changed = !sharpenMaskPreviewActive_ || captureSharpeningMaskPreviewActive_;
         exitCropToolInternal(false);
         if (localTools_) localTools_->deactivateTools();
+        if (loupe_ && loupe_->splitCompareActive()) loupe_->setSplitCompareActive(false);
         captureSharpeningMaskPreviewActive_ = false;
         sharpenMaskPreviewActive_ = true;
         clearDetailRoiOverlay();

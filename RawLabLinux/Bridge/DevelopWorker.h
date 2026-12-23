@@ -34,6 +34,7 @@ struct RenderedFrame {
     bool isMaskPreview = false;
     bool isNeutralCompare = false;
     bool isSplitBeforeCompare = false;
+    uint64_t compareToken = 0u;
     bool isUncroppedFramingPreview = false;
     QImage gamutImage;
     QImage clippingMaskImage;
@@ -118,6 +119,7 @@ struct DevelopJob {
     bool allowProgressiveStage1 = false;
     bool isNeutralCompare = false;
     bool isSplitBeforeCompare = false;
+    uint64_t compareToken = 0u;
     bool computeClippingMask = false;
     bool isUncroppedFramingPreview = false;
     QImage analyzeSourceImage;
@@ -173,7 +175,7 @@ public:
     using DetailRoiCallback = std::function<void(std::shared_ptr<const DetailRoiFrame>)>;
     using LocalMaskOverlayCallback = std::function<void(std::shared_ptr<const LocalMaskOverlayFrame>)>;
     using RangeSampleCallback = std::function<void(const RangeSampleResult&)>;
-    using ClippingCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, QImage mask)>;
+    using ClippingCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, QImage mask)>;
 
     DevelopWorker(
         FrameCallback onFrame,
@@ -344,7 +346,8 @@ private:
     std::condition_variable queueCv_;
     std::condition_variable idleCv_;
     std::optional<DevelopJob> pendingJob_;
-    std::optional<DevelopJob> pendingCompareJob_;
+    std::optional<DevelopJob> pendingNeutralCompareJob_;
+    std::optional<DevelopJob> pendingSplitCompareJob_;
     std::optional<DevelopJob> pendingAfterClippingJob_;
     std::optional<DevelopJob> pendingBeforeClippingJob_;
     std::optional<DevelopJob> pendingOverlayJob_;
@@ -356,6 +359,7 @@ private:
 
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> exportingActive_{false};
+    std::atomic<bool> compareActive_{false};
     std::atomic<bool> prefetchActive_{false};
     std::atomic<bool> overlayActive_{false};
     std::atomic<bool> localOverlayActive_{false};

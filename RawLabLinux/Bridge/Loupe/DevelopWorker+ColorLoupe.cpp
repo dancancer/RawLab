@@ -32,7 +32,11 @@ void DevelopWorker::enqueueCompareRender(DevelopJob job) {
             latestPhotoEpoch_.store(job.photoEpoch, std::memory_order_release);
         }
         urgentPending_.store(1u, std::memory_order_release);
-        pendingCompareJob_ = std::move(job);
+        if (job.isSplitBeforeCompare) {
+            pendingSplitCompareJob_ = std::move(job);
+        } else {
+            pendingNeutralCompareJob_ = std::move(job);
+        }
     }
     queueCv_.notify_one();
 }
@@ -59,21 +63,37 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
         return;
     }
 
+    compareActive_.store(true, std::memory_order_release);
+    struct CompareGuard {
+        std::atomic<bool>& flag;
+        ~CompareGuard() { flag.store(false, std::memory_order_release); }
+    } cmpGuard{compareActive_};
+
     activePhotoEpoch_.store(job.photoEpoch, std::memory_order_release);
     activeJobEpoch_.store(latestParamEpoch_.load(std::memory_order_acquire), std::memory_order_release);
+
+    auto notifyNeutralFailure = [&]() {
+        if (job.isNeutralCompare && !shuttingDown_.load(std::memory_order_acquire) &&
+            job.photoEpoch >= latestPhotoEpoch_.load(std::memory_order_acquire) && onError_) {
+            onError_(job.photoEpoch, job.paramEpoch, QString());
+        }
+    };
 
     bool adoptedWarm = false;
     QString loadError;
     if (!ensurePhotoLoaded(job.photoPath, job.photoEpoch, job.gpuMode, adoptedWarm, loadError)) {
+        notifyNeutralFailure();
         return;
     }
     QString gpuError;
     if (!applyGpuMode(job.gpuMode, gpuError)) {
+        notifyNeutralFailure();
         return;
     }
     if (commitJobParams(
             session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
         ) != SONY2FUJI_STATUS_OK) {
+        notifyNeutralFailure();
         return;
     }
 
@@ -108,6 +128,7 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
         shuttingDown_.load(std::memory_order_acquire) ||
         job.photoEpoch < latestPhotoEpoch_.load(std::memory_order_acquire)) {
         sony2fuji_release_buffer(&outBuf);
+        notifyNeutralFailure();
         return;
     }
 
@@ -159,6 +180,7 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
     frame->interactive = false;
     frame->isNeutralCompare = job.isNeutralCompare;
     frame->isSplitBeforeCompare = job.isSplitBeforeCompare;
+    frame->compareToken = job.compareToken;
     populateSessionMetadataOnFrame(*frame, job.params, false);
     if (onFrame_) {
         onFrame_(std::move(frame));
@@ -211,7 +233,7 @@ void DevelopWorker::processClippingAnalyzeJob(const DevelopJob& job) {
     if (cb && !maskImg.isNull() &&
         !shuttingDown_.load(std::memory_order_acquire) &&
         job.photoEpoch >= latestPhotoEpoch_.load(std::memory_order_acquire)) {
-        cb(job.photoEpoch, job.paramEpoch, job.isSplitBeforeCompare, std::move(maskImg));
+        cb(job.photoEpoch, job.paramEpoch, job.isSplitBeforeCompare, job.compareToken, job.isNeutralCompare, std::move(maskImg));
     }
 }
 

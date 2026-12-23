@@ -44,7 +44,7 @@ public:
     bool submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride = false);
     bool submitCompareFrame(std::shared_ptr<const RenderedFrame> frame);
     void clearCompareFrame();
-    bool submitClippingMask(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, const QImage& mask);
+    bool submitClippingMask(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, const QImage& mask);
     bool submitDetailRoi(std::shared_ptr<const DetailRoiFrame> roi);
     void clearDetailRoi();
     void clearFrame(uint64_t newPhotoEpoch);
@@ -123,9 +123,11 @@ private:
     QImage displayedClippingMask_;
     uint64_t clippingMaskPhotoEpoch_ = 0u;
     uint64_t clippingMaskParamEpoch_ = 0u;
+    bool clippingMaskIsNeutral_ = false;
     QImage pendingBeforeClippingMask_;
     QImage displayedBeforeClippingMask_;
     uint64_t beforeClippingPhotoEpoch_ = 0u;
+    uint64_t beforeClippingCompareToken_ = 0u;
     bool frameDirty_ = false;
     bool compareFrameDirty_ = false;
     bool compareClearPending_ = false;

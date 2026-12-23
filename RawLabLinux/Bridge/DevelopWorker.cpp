@@ -133,7 +133,8 @@ DevelopWorker::~DevelopWorker() {
         shuttingDown_.store(true, std::memory_order_release);
         urgentPending_.store(1u, std::memory_order_release);
         pendingJob_.reset();
-        pendingCompareJob_.reset();
+        pendingNeutralCompareJob_.reset();
+        pendingSplitCompareJob_.reset();
         pendingAfterClippingJob_.reset();
         pendingBeforeClippingJob_.reset();
         pendingOverlayJob_.reset();
@@ -160,6 +161,11 @@ int32_t DevelopWorker::cancelCallback(void* context) noexcept {
     }
     if (self->exportingActive_.load(std::memory_order_acquire)) {
         return 0;
+    }
+    if (self->compareActive_.load(std::memory_order_acquire)) {
+        return self->activePhotoEpoch_.load(std::memory_order_relaxed) <
+                   self->latestPhotoEpoch_.load(std::memory_order_acquire)
+            ? 1 : 0;
     }
     if (self->prefetchActive_.load(std::memory_order_acquire)) {
         return self->urgentPending_.load(std::memory_order_acquire) != 0u ? 1 : 0;
@@ -222,7 +228,8 @@ void DevelopWorker::enqueueClear(uint64_t photoEpoch) {
         if (photoEpoch > latestPhotoEpoch_.load(std::memory_order_relaxed)) {
             latestPhotoEpoch_.store(photoEpoch, std::memory_order_release);
         }
-        pendingCompareJob_.reset();
+        pendingNeutralCompareJob_.reset();
+        pendingSplitCompareJob_.reset();
         pendingAfterClippingJob_.reset();
         pendingBeforeClippingJob_.reset();
         pendingOverlayJob_.reset();
@@ -309,7 +316,8 @@ bool DevelopWorker::waitForIdle(int timeoutMs) {
         lock,
         std::chrono::milliseconds(timeoutMs),
         [this] {
-            return !busy_ && !pendingJob_.has_value() && !pendingCompareJob_.has_value() &&
+            return !busy_ && !pendingJob_.has_value() &&
+                   !pendingNeutralCompareJob_.has_value() && !pendingSplitCompareJob_.has_value() &&
                    !pendingAfterClippingJob_.has_value() && !pendingBeforeClippingJob_.has_value() &&
                    !pendingOverlayJob_.has_value() && !pendingLocalOverlayJob_.has_value() &&
                    !pendingRangeSampleJob_.has_value() && !pendingPrefetch_.has_value() && exportQueue_.empty();
@@ -624,7 +632,13 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
             return;
         }
 
-        if (job.colorPipeline.requiresGamutBackup()) {
+        const bool previewIntent = (opts.intent == SONY2FUJI_INTENT_PREVIEW);
+        if (previewIntent) {
+            if (job.colorPipeline.requiresPreviewSrgbTransform()) {
+                frame->gamutImage = copied;
+                copied = job.colorPipeline.transformPreviewSrgbToDisplay(std::move(copied));
+            }
+        } else if (job.colorPipeline.requiresGamutBackup()) {
             frame->gamutImage = copied;
             copied = job.colorPipeline.transformToDisplay(std::move(copied));
         }
@@ -667,7 +681,8 @@ void DevelopWorker::workerLoop() {
                 return shuttingDown_.load(std::memory_order_acquire) ||
                        !exportQueue_.empty() ||
                        pendingJob_.has_value() ||
-                       pendingCompareJob_.has_value() ||
+                       pendingNeutralCompareJob_.has_value() ||
+                       pendingSplitCompareJob_.has_value() ||
                        pendingAfterClippingJob_.has_value() ||
                        pendingBeforeClippingJob_.has_value() ||
                        pendingOverlayJob_.has_value() ||
@@ -684,9 +699,12 @@ void DevelopWorker::workerLoop() {
             } else if (pendingJob_.has_value()) {
                 renderJob = std::move(*pendingJob_);
                 pendingJob_.reset();
-            } else if (pendingCompareJob_.has_value()) {
-                compareJob = std::move(*pendingCompareJob_);
-                pendingCompareJob_.reset();
+            } else if (pendingNeutralCompareJob_.has_value()) {
+                compareJob = std::move(*pendingNeutralCompareJob_);
+                pendingNeutralCompareJob_.reset();
+            } else if (pendingSplitCompareJob_.has_value()) {
+                compareJob = std::move(*pendingSplitCompareJob_);
+                pendingSplitCompareJob_.reset();
             } else if (pendingAfterClippingJob_.has_value()) {
                 clippingJob = std::move(*pendingAfterClippingJob_);
                 pendingAfterClippingJob_.reset();

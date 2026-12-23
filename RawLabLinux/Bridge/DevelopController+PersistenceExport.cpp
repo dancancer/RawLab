@@ -547,9 +547,10 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         return;
     }
     if (frame->isNeutralCompare) {
+        if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
         neutralFrame_ = frame;
-        neutralRequestEpoch_ = 0u;
-        setBusy(false);
+        neutralComparePending_ = false;
+        if (settledEpoch_ == paramEpoch_) setBusy(false);
         if (comparingBefore_) {
             if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);
@@ -595,16 +596,10 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         }
     }
 
-    const bool isNeutralFetch = (neutralRequestEpoch_ != 0u && frame->paramEpoch == neutralRequestEpoch_);
-    if (isNeutralFetch) {
+    latestEditedFrame_ = frame;
+    if (!frame->interactive && !frame->isUncroppedFramingPreview &&
+        state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
         neutralFrame_ = frame;
-        neutralRequestEpoch_ = 0u;
-    } else {
-        latestEditedFrame_ = frame;
-        if (!frame->interactive && !frame->isUncroppedFramingPreview &&
-            state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
-            neutralFrame_ = frame;
-        }
     }
 
     const uint32_t prevNativeW = nativeWidth_;
@@ -621,7 +616,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     const bool justSettled = !frame->interactive && frame->paramEpoch == paramEpoch_;
     if (justSettled) {
         settledEpoch_ = frame->paramEpoch;
-        setBusy(false);
+        if (!neutralComparePending_) setBusy(false);
     }
 
     const bool showingMask = (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) &&
@@ -630,7 +625,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
                              maskPreviewFrame_->paramEpoch == paramEpoch_;
     const auto& activeFrame = (comparingBefore_ && neutralFrame_ && neutralFrame_->photoEpoch == photoEpoch_)
         ? neutralFrame_
-        : (showingMask ? maskPreviewFrame_ : (!isNeutralFetch ? frame : latestEditedFrame_));
+        : (showingMask ? maskPreviewFrame_ : frame);
     if (viewport_ && activeFrame) {
         viewport_->submitFrame(activeFrame, comparingBefore_ || showingMask);
     }
@@ -652,7 +647,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     emit frameInfoChanged();
     emit frameReady(frame->photoEpoch, frame->paramEpoch, frame->interactive);
 
-    if (justSettled && !isNeutralFetch) {
+    if (justSettled) {
         if (captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) {
             scheduleActiveMaskPreview();
         } else if (!fitMode_ && !comparingBefore_) {
@@ -671,9 +666,12 @@ void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpo
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
         return;
     }
+    neutralComparePending_ = false;
     setBusy(false);
-    setErrorMessage(message);
-    emit loadFailed(message);
+    if (!message.isEmpty()) {
+        setErrorMessage(message);
+        emit loadFailed(message);
+    }
 }
 
 void DevelopController::setBusy(bool value) {

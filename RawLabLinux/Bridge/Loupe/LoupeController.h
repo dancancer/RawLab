@@ -83,9 +83,10 @@ public:
     void onProcessingSettingsChanged();
     void onFrameSettled(const std::shared_ptr<const RenderedFrame>& frame);
     void onSplitBeforeFrameReady(const std::shared_ptr<const RenderedFrame>& frame);
-    void onClippingMaskReady(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, const QImage& mask);
+    void onClippingMaskReady(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, const QImage& mask);
     void syncViewportState();
     bool handleEscape();
+    uint64_t nextSplitCompareToken() noexcept { return ++splitCompareToken_; }
 
     DisplayColorPipelineConfig colorPipelineConfig() const { return colorMonitor_.buildPipelineConfig(); }
     const std::shared_ptr<const RenderedFrame>& splitBeforeFrame() const noexcept { return splitBeforeFrame_; }
@@ -180,6 +181,7 @@ private:
 
     bool splitCompareActive_ = false;
     double splitPosition_ = 0.5;
+    uint64_t splitCompareToken_ = 0u;
     std::shared_ptr<const RenderedFrame> splitBeforeFrame_;
 
     ExifSummary exif_{};

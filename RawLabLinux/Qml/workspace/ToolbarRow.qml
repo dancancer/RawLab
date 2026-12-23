@@ -13,6 +13,7 @@ Rectangle {
     property bool inspectorVisible: true
     property bool infoVisible: false
     property bool compactLayout: false
+    readonly property bool compactToolbar: compactLayout || width < 1360
 
     signal openFolderRequested()
     signal toggleLibraryRequested()
@@ -101,14 +102,18 @@ Rectangle {
 
         // Right zone (equal flex weight)
         Item {
+            id: rightZone
+            objectName: "toolbarRightZone"
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             Layout.fillHeight: true
 
             Row {
+                id: rightActionRow
+                objectName: "toolbarRightRow"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
+                spacing: root.compactToolbar ? 2 : 4
 
                 ToolbarIconButton {
                     objectName: "undoToolbarButton"
@@ -160,6 +165,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "splitCompareButton"
+                    visible: !root.compactToolbar
                     iconKind: "SplitCompare"
                     iconSize: 20
                     enabled: root.controller.hasPhoto
@@ -170,6 +176,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "compareButton"
+                    visible: !root.compactToolbar
                     iconKind: "Compare"
                     iconSize: 21
                     enabled: root.controller.hasPhoto
@@ -180,7 +187,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "clippingButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "Clipping"
                     iconSize: 19
                     enabled: root.controller.hasPhoto
@@ -191,7 +198,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "focusPointButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "FocusPoint"
                     iconSize: 19
                     enabled: root.controller.hasPhoto
@@ -213,7 +220,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "infoButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "Info"
                     iconSize: 20
                     enabled: root.controller.hasPhoto
@@ -224,7 +231,7 @@ Rectangle {
 
                 ToolbarIconButton {
                     objectName: "exportButton"
-                    visible: !root.compactLayout
+                    visible: !root.compactToolbar
                     iconKind: "Export"
                     iconSize: 20
                     enabled: root.controller.hasPhoto && !root.controller.exporting
@@ -236,10 +243,12 @@ Rectangle {
                 ToolbarIconButton {
                     id: overflowButton
                     objectName: "toolbarOverflowButton"
-                    visible: root.compactLayout
+                    visible: root.compactToolbar
                     iconKind: "More"
                     iconSize: 20
-                    active: root.infoVisible || root.controller.exporting
+                    active: root.infoVisible || root.controller.exporting || root.controller.comparingBefore ||
+                            (root.controller.loupe && (root.controller.loupe.splitCompareActive ||
+                             root.controller.loupe.clippingWarningsEnabled || root.controller.loupe.focusOverlayEnabled))
                     tooltipText: root.controller.trKey("更多")
                     onClicked: overflowMenu.popup(overflowButton, overflowButton.width - overflowMenu.width, overflowButton.height + 4)
                 }
@@ -330,6 +339,30 @@ Rectangle {
             contentItem: Text {
                 text: parent.text
                 color: parent.enabled ? "#eeeef2" : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.loupe && root.controller.loupe.splitCompareActive ? "✓ " : "") + root.controller.trKey("分屏对比") + " (Y)"
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleSplitCompare()
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.loupe && root.controller.loupe.splitCompareActive ? "#f2ce48" : "#eeeef2") : "#787882"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle { radius: 3; color: parent.highlighted ? "#41454d" : "transparent" }
+        }
+        MenuItem {
+            enabled: root.controller.hasPhoto
+            text: (root.controller.comparingBefore ? "✓ " : "") + root.controller.trKey("查看调整前") + " (\\)"
+            onTriggered: root.controller.setComparingBefore(!root.controller.comparingBefore)
+            contentItem: Text {
+                text: parent.text
+                color: parent.enabled ? (root.controller.comparingBefore ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12
                 verticalAlignment: Text.AlignVCenter
             }

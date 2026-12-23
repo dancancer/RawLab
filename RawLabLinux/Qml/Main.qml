@@ -468,7 +468,7 @@ Window {
                             anchors.fill: rawViewport
                             z: 3
                             visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
-                                     developController.loupe.focusOverlayEnabled
+                                     !developController.cropToolActive && developController.loupe.focusOverlayEnabled
                             controller: developController
                             imageBounds: rawViewport.targetImageRect
                         }
@@ -502,7 +502,8 @@ Window {
                             anchors.fill: rawViewport
                             z: 6
                             visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
-                                     !developController.cropToolActive && developController.loupe.splitCompareActive &&
+                                     !developController.cropToolActive && developController.localTools.activeTool === 0 &&
+                                     developController.loupe.splitCompareActive &&
                                      rawViewport.targetImageRect.width > 4 && rawViewport.targetImageRect.height > 4
                             controller: developController
                             imageBounds: rawViewport.targetImageRect

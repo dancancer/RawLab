@@ -13,6 +13,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QPainter>
 #include <QQmlApplicationEngine>
@@ -116,16 +118,35 @@ private slots:
         monitor.setSoftProofEnabled(true);
         QVERIFY(monitor.softProofEnabled());
 
-        // Verify color conversion produces measurable difference between Display P3 and sRGB proof on saturated red
+        // Verify color conversion produces measurable pixel shift when mapping sRGB primary red -> Display P3
         QImage satRed(4, 4, QImage::Format_RGBA8888);
         satRed.fill(QColor(255, 0, 0, 255));
-        rawlab::DisplayColorPipelineConfig p3ToSrgb{};
-        p3ToSrgb.renderedColorSpace = QColorSpace(QColorSpace::DisplayP3);
-        p3ToSrgb.monitorColorSpace = QColorSpace(QColorSpace::SRgb);
-        p3ToSrgb.needsMonitorTransform = true;
-        const QImage mapped = p3ToSrgb.transformToDisplay(satRed);
+        rawlab::DisplayColorPipelineConfig srgbToP3{};
+        srgbToP3.renderedColorSpace = QColorSpace(QColorSpace::SRgb);
+        srgbToP3.monitorColorSpace = QColorSpace(QColorSpace::DisplayP3);
+        srgbToP3.needsMonitorTransform = true;
+        const QImage mapped = srgbToP3.transformToDisplay(satRed);
         QVERIFY(!mapped.isNull());
         QCOMPARE(mapped.format(), QImage::Format_RGBA8888);
+        const QColor mappedPx = mapped.pixelColor(2, 2);
+        QVERIFY2(mappedPx.red() < 245 && mappedPx.green() > 30,
+                 qPrintable(QStringLiteral("Expected sRGB->P3 primary shift, got rgb(%1,%2,%3)")
+                                .arg(mappedPx.red()).arg(mappedPx.green()).arg(mappedPx.blue())));
+        // Preview sRGB helper must produce the same display conversion for Preview-intent buffers (DetailRoi/Interactive)
+        const QImage previewMapped = srgbToP3.transformPreviewSrgbToDisplay(satRed);
+        QCOMPARE(previewMapped.pixelColor(2, 2), mappedPx);
+
+        // Verify setDataDir() to an empty directory resets in-memory preferences cleanly
+        {
+            QTemporaryDir emptyDataDir;
+            QVERIFY(emptyDataDir.isValid());
+            rawlab::LinuxColorMonitor resetMon;
+            resetMon.setDataDir(dataDir.path());
+            QCOMPARE(resetMon.displayMode(), rawlab::DisplayProfileMode::CustomIcc);
+            resetMon.setDataDir(emptyDataDir.path());
+            QCOMPARE(resetMon.displayMode(), rawlab::DisplayProfileMode::AutoSystem);
+            QVERIFY(resetMon.customDisplayIccPath().isEmpty());
+        }
 
         // Verify display_color.json persists display/proof prefs, but NOT softProofEnabled ON across restarts
         {
@@ -288,6 +309,21 @@ private slots:
         QVERIFY(ctrl.loupe()->handleEscape());
         QVERIFY(!ctrl.loupe()->splitCompareActive());
         QVERIFY(!ctrl.loupe()->handleEscape());
+
+        // Regression (Adversary 2 #1 & #2): cropping while Split-View is OFF & releasing interactive drag must invalidate splitBeforeFrame_
+        QVERIFY(ctrl.loupe()->splitBeforeFrame() != nullptr);
+        ctrl.setCropToolActive(true);
+        ctrl.setCropRect(0.20, 0.20, 0.50, 0.50, true);
+        ctrl.setCropRect(0.20, 0.20, 0.50, 0.50, false); // release with same final value
+        ctrl.setCropToolActive(false);
+        QVERIFY2(ctrl.loupe()->splitBeforeFrame() == nullptr, "Cached splitBeforeFrame_ must be invalidated after crop");
+
+        // Regression (Adversary 2 #5 & Adversary 3 #2): activating Local Masks must exit Split-View
+        ctrl.loupe()->setSplitCompareActive(true);
+        QVERIFY(ctrl.loupe()->splitCompareActive());
+        ctrl.localTools()->setActiveTool(1);
+        QVERIFY(!ctrl.loupe()->splitCompareActive());
+        ctrl.localTools()->deactivateTools();
     }
 
     void testExifMetadataAndFocusPointProjection() {
@@ -358,6 +394,30 @@ private slots:
         QCOMPARE(proj.visible, 1);
         QVERIFY(std::abs(proj.norm_x - 0.5) < 0.02);
         QVERIFY(std::abs(proj.norm_y - 0.5) < 0.02);
+
+        // Regression (Adversary 3 NB #3): ExifMetadataFormatter JSON edge cases
+        const QByteArray edgeJson = R"({
+            "Make": "SONY",
+            "Model": "SONY ILCE-7CM2",
+            "LensMake": "Sony",
+            "LensModel": "FE 50mm F1.4 GM",
+            "FocalLength": "50/1",
+            "FocalLengthIn35mmFilm": 50,
+            "FNumber": "14/10",
+            "ExposureTime": "1/0",
+            "PhotographicSensitivity": 400,
+            "ExposureBiasValue": "-2/3",
+            "DateTimeOriginal": "2025:06:02 11:58:37",
+            "OffsetTimeOriginal": "+08:00"
+        })";
+        const auto edgeExif = rawlab::ExifMetadataFormatter::formatFromJson(
+            QJsonDocument::fromJson(edgeJson).object(), QStringLiteral("/tmp/a.arw"), false, 12345678
+        );
+        QCOMPARE(edgeExif.cameraText, QStringLiteral("SONY ILCE-7CM2"));
+        QCOMPARE(edgeExif.apertureText, QStringLiteral("f/1.4"));
+        QVERIFY(edgeExif.shutterText.isEmpty());
+        QCOMPARE(edgeExif.isoText, QStringLiteral("ISO 400"));
+        QCOMPARE(edgeExif.exposureBiasText, QStringLiteral("-0.7 EV"));
     }
 
     void testQmlLoupeChromeShortcutsAndSixLocaleL10n() {
@@ -434,6 +494,22 @@ private slots:
         QVERIFY2(spSwitch != nullptr, "Missing softProofSwitch inside displayColorPopup");
         QVERIFY2(spSwitch->property("checked").toBool(), "softProofSwitch must reflect softProofEnabled == true");
         QVERIFY(QMetaObject::invokeMethod(popupObj, "close"));
+
+        // Regression (Adversary 3 #1): toolbar right-zone row must never overflow its container at 1000px or 1180px
+        auto* rightZone = window->findChild<QQuickItem*>(QStringLiteral("toolbarRightZone"));
+        auto* rightRow = window->findChild<QQuickItem*>(QStringLiteral("toolbarRightRow"));
+        QVERIFY(rightZone != nullptr && rightRow != nullptr);
+        for (int w : {1000, 1180, 1440}) {
+            window->setWidth(w);
+            window->setHeight(920);
+            QCoreApplication::processEvents();
+            QVERIFY2(rightRow->width() <= rightZone->width() + 1.0,
+                     qPrintable(QStringLiteral("Toolbar right row (%1px) overflowed zone (%2px) at window width %3px")
+                                    .arg(rightRow->width()).arg(rightZone->width()).arg(w)));
+        }
+        window->setWidth(1440);
+        window->setHeight(920);
+        QVERIFY(ctrl->worker().waitForIdle(5000));
 
         // Verify 6-locale L10n coverage for all P2-F keys (including dynamic ShortcutsDialog & error strings)
         const QStringList p2fKeys = {

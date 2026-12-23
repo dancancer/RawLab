@@ -147,6 +147,32 @@ QImage DisplayColorPipelineConfig::transformToDisplay(QImage src) const {
     return src;
 }
 
+QImage DisplayColorPipelineConfig::transformPreviewSrgbToDisplay(QImage src) const {
+    if (src.isNull()) {
+        return src;
+    }
+    if (src.format() != QImage::Format_RGBA8888) {
+        src = src.convertToFormat(QImage::Format_RGBA8888);
+    }
+    src.setColorSpace(QColorSpace(QColorSpace::SRgb));
+    if (needsProofTransform && customProofColorSpace.isValid()) {
+        QImage proofed = src.convertedToColorSpace(customProofColorSpace);
+        if (!proofed.isNull()) {
+            src = std::move(proofed);
+        }
+    }
+    if (monitorColorSpace.isValid() && src.colorSpace() != monitorColorSpace) {
+        QImage mapped = src.convertedToColorSpace(monitorColorSpace);
+        if (!mapped.isNull()) {
+            src = std::move(mapped);
+        }
+    }
+    if (src.format() != QImage::Format_RGBA8888) {
+        src = src.convertToFormat(QImage::Format_RGBA8888);
+    }
+    return src;
+}
+
 LinuxColorMonitor::LinuxColorMonitor() {
     refreshSystemProfile();
 }
@@ -218,7 +244,11 @@ bool LinuxColorMonitor::loadIccProfileFile(
         if (errorOut) *errorOut = QStringLiteral("无法读取 ICC 配置文件");
         return false;
     }
-    const QByteArray bytes = f.readAll();
+    const QByteArray bytes = f.read(kMaxIccProfileBytes + 1);
+    if (bytes.isEmpty() || bytes.size() > kMaxIccProfileBytes) {
+        if (errorOut) *errorOut = QStringLiteral("ICC 配置文件无效或体积超限");
+        return false;
+    }
     const QColorSpace cs = QColorSpace::fromIccProfile(bytes);
     if (!cs.isValid() || cs.colorModel() != QColorSpace::ColorModel::Rgb) {
         if (errorOut) *errorOut = QStringLiteral("不支持的 ICC 配置文件（仅支持 RGB 配置文件）");
@@ -387,6 +417,17 @@ DisplayColorPipelineConfig LinuxColorMonitor::buildPipelineConfig() const {
 }
 
 void LinuxColorMonitor::loadPersistedPrefs() {
+    displayMode_ = DisplayProfileMode::AutoSystem;
+    customDisplayIccPath_.clear();
+    customDisplayIccName_.clear();
+    customDisplayColorSpace_ = {};
+    softProofEnabled_ = false;
+    softProofGamut_ = SoftProofGamut::SRgb;
+    customProofIccPath_.clear();
+    customProofIccName_.clear();
+    customProofColorSpace_ = {};
+    lastError_.clear();
+
     if (dataDir_.isEmpty()) return;
     const QString path = QDir(dataDir_).filePath(QStringLiteral("display_color.json"));
     if (!QFileInfo::exists(path) || QFileInfo(path).isSymLink()) return;

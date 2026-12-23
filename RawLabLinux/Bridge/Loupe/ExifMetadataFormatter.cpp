@@ -92,7 +92,12 @@ QString formatFocalLength(const QString& focalStr, const QString& eq35Str) {
 
 QString formatIso(const QJsonObject& obj) {
     for (const char* key : {"PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed"}) {
-        const QString s = obj.value(QString::fromLatin1(key)).toString().trimmed();
+        const QJsonValue val = obj.value(QString::fromLatin1(key));
+        if (val.isDouble()) {
+            const int v = static_cast<int>(std::llround(val.toDouble()));
+            if (v > 0) return QStringLiteral("ISO %1").arg(v);
+        }
+        const QString s = val.toString().trimmed();
         bool ok = false;
         const int v = s.toInt(&ok);
         if (ok && v > 0) {

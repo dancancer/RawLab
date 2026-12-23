@@ -45,14 +45,17 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
             pendingClippingMask_ = pendingFrame_->clippingMaskImage;
             clippingMaskPhotoEpoch_ = pendingFrame_->photoEpoch;
             clippingMaskParamEpoch_ = pendingFrame_->paramEpoch;
+            clippingMaskIsNeutral_ = pendingFrame_->isNeutralCompare;
             clippingMaskDirty_ = true;
         } else if (pendingFrame_->isMaskPreview ||
                    clippingMaskPhotoEpoch_ != pendingFrame_->photoEpoch ||
-                   clippingMaskParamEpoch_ != pendingFrame_->paramEpoch) {
+                   clippingMaskParamEpoch_ != pendingFrame_->paramEpoch ||
+                   clippingMaskIsNeutral_ != pendingFrame_->isNeutralCompare) {
             pendingClippingMask_ = QImage();
             displayedClippingMask_ = QImage();
             clippingMaskPhotoEpoch_ = 0u;
             clippingMaskParamEpoch_ = 0u;
+            clippingMaskIsNeutral_ = false;
             clippingMaskDirty_ = false;
         }
         nextHasClip = !pendingClippingMask_.isNull() || !displayedClippingMask_.isNull();
@@ -111,11 +114,14 @@ bool RawViewportItem::submitCompareFrame(std::shared_ptr<const RenderedFrame> fr
         if (pendingCompareFrame_->hasClippingMask && !pendingCompareFrame_->clippingMaskImage.isNull()) {
             pendingBeforeClippingMask_ = pendingCompareFrame_->clippingMaskImage;
             beforeClippingPhotoEpoch_ = pendingCompareFrame_->photoEpoch;
+            beforeClippingCompareToken_ = pendingCompareFrame_->compareToken;
             beforeClippingMaskDirty_ = true;
-        } else if (beforeClippingPhotoEpoch_ != pendingCompareFrame_->photoEpoch) {
+        } else if (beforeClippingPhotoEpoch_ != pendingCompareFrame_->photoEpoch ||
+                   beforeClippingCompareToken_ != pendingCompareFrame_->compareToken) {
             pendingBeforeClippingMask_ = QImage();
             displayedBeforeClippingMask_ = QImage();
             beforeClippingPhotoEpoch_ = 0u;
+            beforeClippingCompareToken_ = 0u;
             beforeClippingMaskDirty_ = false;
         }
     }
@@ -141,6 +147,7 @@ void RawViewportItem::clearCompareFrame() {
         pendingBeforeClippingMask_ = QImage();
         displayedBeforeClippingMask_ = QImage();
         beforeClippingPhotoEpoch_ = 0u;
+        beforeClippingCompareToken_ = 0u;
         beforeClippingMaskDirty_ = false;
     }
     if (hasCompareFrame_) {
@@ -158,6 +165,8 @@ bool RawViewportItem::submitClippingMask(
     uint64_t photoEpoch,
     uint64_t paramEpoch,
     bool isCompare,
+    uint64_t compareToken,
+    bool isNeutral,
     const QImage& mask
 ) {
     if (mask.isNull()) return false;
@@ -167,19 +176,22 @@ bool RawViewportItem::submitClippingMask(
         if (photoEpoch < minAcceptedPhotoEpoch_) return false;
         if (isCompare) {
             const auto& cmp = pendingCompareFrame_ ? pendingCompareFrame_ : displayedCompareFrame_;
-            if (!cmp || cmp->photoEpoch != photoEpoch) return false;
+            if (!cmp || cmp->photoEpoch != photoEpoch || cmp->compareToken != compareToken) return false;
             pendingBeforeClippingMask_ = mask;
             beforeClippingPhotoEpoch_ = photoEpoch;
+            beforeClippingCompareToken_ = compareToken;
             beforeClippingMaskDirty_ = true;
         } else {
             const auto& base = pendingFrame_ ? pendingFrame_ : displayedFrame_;
             if (!base || base->isMaskPreview ||
-                base->photoEpoch != photoEpoch || base->paramEpoch != paramEpoch) {
+                base->photoEpoch != photoEpoch || base->paramEpoch != paramEpoch ||
+                base->isNeutralCompare != isNeutral) {
                 return false;
             }
             pendingClippingMask_ = mask;
             clippingMaskPhotoEpoch_ = photoEpoch;
             clippingMaskParamEpoch_ = paramEpoch;
+            clippingMaskIsNeutral_ = isNeutral;
             clippingMaskDirty_ = true;
         }
         nextHasClip = !pendingClippingMask_.isNull() || !displayedClippingMask_.isNull();
@@ -264,9 +276,11 @@ void RawViewportItem::clearFrame(uint64_t newPhotoEpoch) {
         displayedClippingMask_ = QImage();
         clippingMaskPhotoEpoch_ = 0u;
         clippingMaskParamEpoch_ = 0u;
+        clippingMaskIsNeutral_ = false;
         pendingBeforeClippingMask_ = QImage();
         displayedBeforeClippingMask_ = QImage();
         beforeClippingPhotoEpoch_ = 0u;
+        beforeClippingCompareToken_ = 0u;
         frameDirty_ = false;
         compareFrameDirty_ = false;
         compareClearPending_ = true;

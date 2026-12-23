@@ -24,18 +24,47 @@ Popup {
         radius: 6
     }
 
+    function syncComboIndices() {
+        if (!root.loupe) return
+        if (displayModeCombo.currentIndex !== root.loupe.displayProfileMode) {
+            displayModeCombo.currentIndex = root.loupe.displayProfileMode
+        }
+        if (proofGamutCombo.currentIndex !== root.loupe.softProofGamut) {
+            proofGamutCombo.currentIndex = root.loupe.softProofGamut
+        }
+    }
+
+    onOpened: syncComboIndices()
+
+    Connections {
+        target: root.loupe
+        function onColorProfileChanged() {
+            root.syncComboIndices()
+        }
+    }
+
     FileDialog {
         id: displayIccDialog
         title: root.controller.trKey("选择 ICC 配置文件")
         nameFilters: ["ICC Profiles (*.icc *.icm)", "All Files (*)"]
-        onAccepted: if (root.loupe) root.loupe.loadCustomDisplayIccUrl(selectedFile)
+        onAccepted: {
+            if (root.loupe && !root.loupe.loadCustomDisplayIccUrl(selectedFile)) {
+                root.syncComboIndices()
+            }
+        }
+        onRejected: root.syncComboIndices()
     }
 
     FileDialog {
         id: proofIccDialog
         title: root.controller.trKey("选择 ICC 配置文件")
         nameFilters: ["ICC Profiles (*.icc *.icm)", "All Files (*)"]
-        onAccepted: if (root.loupe) root.loupe.loadCustomProofIccUrl(selectedFile)
+        onAccepted: {
+            if (root.loupe && !root.loupe.loadCustomProofIccUrl(selectedFile)) {
+                root.syncComboIndices()
+            }
+        }
+        onRejected: root.syncComboIndices()
     }
 
     component DarkCombo: ComboBox {
