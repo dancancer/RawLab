@@ -202,6 +202,7 @@ extension EditorModel {
         guard let id = session.photoHistoryID(file, undo: undo) else { return }
         let request = AdjustmentHistoryRequest(transactionID: id, photo: file, undo: undo)
         performAdjustmentHistory(request)
+        if subjectMaskFailure == .outdated { cancelSubjectMask() }
         if adjustmentOutcomes.contains(where: { [.failed, .blocked, .conflict].contains($0.status) }) {
             pendingAdjustmentHistory = request
             adjustmentSheetInCollection = false; adjustmentSheet = .history

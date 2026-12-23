@@ -64,6 +64,13 @@ extension EditorModel {
         subjectMaskState = .idle
     }
 
+    /// 镜头校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，提醒用户重新选择。
+    func noteSubjectMasksMayBeMisaligned() {
+        guard !isSelectingSubject,
+              settings.localMaskSettings.layers.contains(where: { $0.components.contains { $0.kind == .raster } }) else { return }
+        subjectMaskState = .failed(.outdated)
+    }
+
     private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>, detectedWith snapshot: Adjustments) {
         // 取消、换照片都会先清掉当前请求，迟到的结果在这里丢弃。
         guard case .running(let current) = subjectMaskState, current === request else { return }

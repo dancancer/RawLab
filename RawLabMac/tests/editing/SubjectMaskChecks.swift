@@ -34,6 +34,7 @@ enum SubjectMaskChecks {
         try geometryChecks(model)
         try undoChecks(model)
         try staleResultChecks(model, photo: photo, other: other)
+        try lensChangeChecks(model)
         try failureChecks(model)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
@@ -227,6 +228,33 @@ enum SubjectMaskChecks {
                   "a mask found before a lens correction change is not used")
         model.settings.lensCorrection = nil
         try check(model.saveEdits(), "lens fixture resets"); try rendered(model)
+    }
+
+    private static func lensChangeChecks(_ model: EditorModel) throws {
+        func applyLens(_ change: (inout LensCorrectionSettings) -> Void) throws {
+            model.beginGeometryDraft()
+            model.updateLensDraft(change)
+            try wait("lens draft preview") { model.geometryDraftCanApply }
+            try check(model.applyGeometryDraft(), "a lens correction change is applied")
+            try rendered(model)
+        }
+        model.cancelSubjectMask()
+        try applyLens { $0.autoCrop.toggle() }
+        try check(model.subjectMaskFailure == nil, "a lens change without an image mask shows no notice")
+
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        model.selectLocalEditMode(.localMasks)
+        _ = try selectSubject(model); try rendered(model)
+        let masks = model.settings.localMaskSettings
+        try applyLens { $0.autoCrop.toggle() }
+        try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings == masks,
+                  "a lens change after selecting the subject asks to select again and keeps the mask")
+        model.undoAdjustment(); try rendered(model)
+        try check(model.subjectMaskFailure == nil && model.settings.localMaskSettings == masks, "undoing the lens change clears the notice")
+        model.resetAllLocalMasks(); try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty, "lens fixture masks reset")
+        try check(model.settings.lensSettings != LensCorrectionSettings(), "the first lens change is still applied")
+        try applyLens { $0 = LensCorrectionSettings() }
     }
 
     // MARK: 失败提示
