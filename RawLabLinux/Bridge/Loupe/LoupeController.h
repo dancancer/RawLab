@@ -87,6 +87,7 @@ public:
     void syncViewportState();
     bool handleEscape();
     uint64_t nextSplitCompareToken() noexcept { return ++splitCompareToken_; }
+    uint64_t currentSplitCompareToken() const noexcept { return splitCompareToken_; }
 
     DisplayColorPipelineConfig colorPipelineConfig() const { return colorMonitor_.buildPipelineConfig(); }
     const std::shared_ptr<const RenderedFrame>& splitBeforeFrame() const noexcept { return splitBeforeFrame_; }
@@ -174,10 +175,26 @@ private:
     LinuxColorMonitor colorMonitor_{};
     QString colorErrorMessage_;
 
+    struct ClippingFallbackKey {
+        uint64_t photoEpoch = 0u;
+        uint64_t paramEpoch = 0u;
+        uint64_t compareToken = 0u;
+        bool isNeutral = false;
+        bool isCompare = false;
+        bool valid = false;
+
+        bool operator==(const ClippingFallbackKey& o) const noexcept {
+            return valid && o.valid && photoEpoch == o.photoEpoch && paramEpoch == o.paramEpoch &&
+                   compareToken == o.compareToken && isNeutral == o.isNeutral && isCompare == o.isCompare;
+        }
+    };
+
     bool clippingWarningsEnabled_ = false;
     quint32 shadowClipCount_ = 0u;
     quint32 highlightClipCount_ = 0u;
     quint32 totalAnalyzedPixels_ = 0u;
+    ClippingFallbackKey lastAfterClipFallback_{};
+    ClippingFallbackKey lastBeforeClipFallback_{};
 
     bool splitCompareActive_ = false;
     double splitPosition_ = 0.5;

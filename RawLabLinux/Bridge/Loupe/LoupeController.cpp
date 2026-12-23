@@ -57,6 +57,8 @@ void LoupeController::onPhotoOpened(const QString& photoPath, bool isRaster) {
     shadowClipCount_ = 0u;
     highlightClipCount_ = 0u;
     totalAnalyzedPixels_ = 0u;
+    lastAfterClipFallback_ = {};
+    lastBeforeClipFallback_ = {};
 
     exif_ = ExifMetadataFormatter::inspectPhoto(photoPath, isRaster);
     emit metadataChanged();
@@ -99,6 +101,8 @@ void LoupeController::onPhotoCleared() {
     shadowClipCount_ = 0u;
     highlightClipCount_ = 0u;
     totalAnalyzedPixels_ = 0u;
+    lastAfterClipFallback_ = {};
+    lastBeforeClipFallback_ = {};
 
     if (splitCompareActive_) {
         splitCompareActive_ = false;
@@ -383,6 +387,10 @@ void LoupeController::applyColorPipelineChange() {
 void LoupeController::setClippingWarningsEnabled(bool enabled) {
     if (clippingWarningsEnabled_ == enabled) return;
     clippingWarningsEnabled_ = enabled;
+    if (!clippingWarningsEnabled_) {
+        lastAfterClipFallback_ = {};
+        lastBeforeClipFallback_ = {};
+    }
     if (owner_->viewport_) {
         owner_->viewport_->setClippingOverlayVisible(clippingWarningsEnabled_);
     }
@@ -489,10 +497,18 @@ void LoupeController::requestOnDemandClippingForFrame(
     if (!frame || !owner_->worker_) return;
     const QImage src = !frame->gamutImage.isNull() ? frame->gamutImage : frame->resolveCpuImage();
     if (src.isNull()) {
-        if (owner_->hasPhoto_) {
-            if (isCompare) owner_->scheduleSplitBeforeRender();
-            else owner_->scheduleRender(false);
-        }
+        if (!owner_->hasPhoto_) return;
+        const bool isNeutral = !isCompare &&
+                               (frame->isNeutralCompare || frame == owner_->neutralFrame_ || owner_->comparingBefore_);
+        const ClippingFallbackKey key{
+            frame->photoEpoch, frame->paramEpoch, frame->compareToken, isNeutral, isCompare, true
+        };
+        ClippingFallbackKey& prev = isCompare ? lastBeforeClipFallback_ : lastAfterClipFallback_;
+        if (prev == key) return;
+        prev = key;
+        if (isCompare) owner_->scheduleSplitBeforeRender();
+        else if (isNeutral) owner_->scheduleNeutralCompareRender();
+        else owner_->scheduleRender(false);
         return;
     }
     DevelopJob job{};

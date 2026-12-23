@@ -1,5 +1,6 @@
 #include "backends/gpu/gles/gles_photo_internal.h"
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -203,6 +204,12 @@ GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept {
     ext.supported = ext.hasDmaBufImport || ext.hasDmaBufExport;
     if (!ext.supported) return ext;
 #endif
+    if (const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER))) {
+        ext.isSoftwareRenderer = (std::strstr(renderer, "llvmpipe") != nullptr ||
+                                  std::strstr(renderer, "softpipe") != nullptr ||
+                                  std::strstr(renderer, "swrast") != nullptr ||
+                                  std::strstr(renderer, "lavapipe") != nullptr);
+    }
     ext.hasImageStorage = hasGlExtToken("GL_EXT_EGL_image_storage");
     if (ext.hasImageStorage) {
         ext.imageTargetTexStorage = reinterpret_cast<FnGlEglImageTargetTexStorageExt>(
@@ -218,6 +225,45 @@ GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept {
     }
     return ext;
 }
+
+#if !defined(__ANDROID__)
+bool validateLinuxDmabufImportFd(
+    int32_t fd,
+    uint32_t w,
+    uint32_t h,
+    uint32_t strideBytes,
+    uint64_t offsetBytes,
+    bool softwareRenderer
+) noexcept {
+    if (fd < 0 || w == 0u || h == 0u) return false;
+    const uint64_t minStride = static_cast<uint64_t>(w) * 4ull;
+    if (static_cast<uint64_t>(strideBytes) < minStride ||
+        strideBytes > static_cast<uint32_t>(std::numeric_limits<EGLint>::max()) ||
+        offsetBytes > static_cast<uint64_t>(std::numeric_limits<EGLint>::max())) {
+        return false;
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || st.st_size < 0) {
+        return false;
+    }
+    const uint64_t reqRows = (softwareRenderer && S_ISREG(st.st_mode))
+        ? ((static_cast<uint64_t>(h) + 3ull) & ~3ull)
+        : static_cast<uint64_t>(h);
+    const uint64_t stride64 = static_cast<uint64_t>(strideBytes);
+    if (reqRows > std::numeric_limits<uint64_t>::max() / stride64) {
+        return false;
+    }
+    const uint64_t planeBytes = stride64 * reqRows;
+    if (offsetBytes > std::numeric_limits<uint64_t>::max() - planeBytes) {
+        return false;
+    }
+    const uint64_t needed = offsetBytes + planeBytes;
+    if ((S_ISREG(st.st_mode) || st.st_size > 0) && static_cast<uint64_t>(st.st_size) < needed) {
+        return false;
+    }
+    return true;
+}
+#endif
 #endif
 
 }
@@ -364,6 +410,8 @@ void GlesPhotoContext::writeSurfaceBlitFallback(uint32_t w, uint32_t h, bool swa
         if (surfaceStagingTex) {
             glDeleteTextures(1, &surfaceStagingTex);
             surfaceStagingTex = 0;
+            surfaceStagingW = 0;
+            surfaceStagingH = 0;
         }
         glGenTextures(1, &surfaceStagingTex);
         glBindTexture(GL_TEXTURE_2D, surfaceStagingTex);
@@ -429,8 +477,13 @@ void GlesPhotoContext::waitSurfaceFence() {
     if (hwExt.hasFenceSync) {
         GlesEglSync sync = hwExt.createSync(display, kEglSyncFenceKhr, nullptr);
         if (sync) {
-            hwExt.clientWaitSync(display, sync, kEglSyncFlushCommandsBitKhr, kEglForeverKhr);
+            constexpr EGLint kEglConditionSatisfiedKhr = 0x30F6;
+            constexpr EGLint kEglAlreadySignaledKhr = 0x30F8;
+            const EGLint waitRes = hwExt.clientWaitSync(display, sync, kEglSyncFlushCommandsBitKhr, kEglForeverKhr);
             hwExt.destroySync(display, sync);
+            if (waitRes != kEglConditionSatisfiedKhr && waitRes != kEglAlreadySignaledKhr) {
+                glFinish();
+            }
         } else {
             glFinish();
         }
@@ -442,7 +495,7 @@ void GlesPhotoContext::waitSurfaceFence() {
 
 void GlesPhotoContext::exportLinuxDmabufFromWork9(uint32_t w, uint32_t h, bool swapRb,
                                                    const GpuSurfaceDesc& desc) {
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
     auto* slot = static_cast<LinuxDmabufExportSlot*>(desc.nativeHandle);
     *slot = LinuxDmabufExportSlot{};
     if (!hwExt.hasDmaBufExport || !hwExt.exportDmaBufQuery || !hwExt.exportDmaBuf) {
@@ -460,17 +513,6 @@ void GlesPhotoContext::exportLinuxDmabufFromWork9(uint32_t w, uint32_t h, bool s
     checkGL();
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    ensureSurfaceStoreProgram();
-    glBindImageTexture(0, exportTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
-    glUseProgram(surfaceStoreProgram);
-    glUniform2ui(0, w, h);
-    glUniform1ui(1, swapRb ? 1u : 0u);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, workBuffers[9]);
-    glDispatchCompute((w + 15u) / 16u, (h + 15u) / 16u, 1u);
-    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
-    glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
-    checkGL();
-
     GlesEglImage eglImg = hwExt.createImage(
         display, context, kEglGlTexture2DKhr,
         reinterpret_cast<EGLClientBuffer>(static_cast<uintptr_t>(exportTex.id)), nullptr);
@@ -486,11 +528,30 @@ void GlesPhotoContext::exportLinuxDmabufFromWork9(uint32_t w, uint32_t h, bool s
 
     int fourcc = 0;
     int numPlanes = 0;
-    uint64_t modifiers[4]{};
+    constexpr uint64_t kModInvalid = 0x00ffffffffffffffULL;
+    uint64_t modifiers[4]{kModInvalid, kModInvalid, kModInvalid, kModInvalid};
     if (!hwExt.exportDmaBufQuery(display, eglImg, &fourcc, &numPlanes, modifiers) ||
         numPlanes != 1) {
         throw GpuCapabilityLimitError("eglExportDMABUFImageQueryMESA unsupported plane layout");
     }
+    const uint32_t exportedFourcc = static_cast<uint32_t>(fourcc);
+    if (exportedFourcc != kDrmFormatAbgr8888 && exportedFourcc != kDrmFormatArgb8888) {
+        throw GpuCapabilityLimitError("eglExportDMABUFImageQueryMESA unsupported DRM fourcc");
+    }
+    const uint32_t targetFourcc = swapRb ? kDrmFormatArgb8888 : kDrmFormatAbgr8888;
+    const bool shaderSwap = (exportedFourcc != targetFourcc);
+
+    ensureSurfaceStoreProgram();
+    glBindImageTexture(0, exportTex.id, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
+    glUseProgram(surfaceStoreProgram);
+    glUniform2ui(0, w, h);
+    glUniform1ui(1, shaderSwap ? 1u : 0u);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, workBuffers[9]);
+    glDispatchCompute((w + 15u) / 16u, (h + 15u) / 16u, 1u);
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+    glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8);
+    checkGL();
+
     int fds[4]{-1, -1, -1, -1};
     EGLint strides[4]{};
     EGLint offsets[4]{};
@@ -503,13 +564,18 @@ void GlesPhotoContext::exportLinuxDmabufFromWork9(uint32_t w, uint32_t h, bool s
     for (int i = 1; i < 4; ++i) {
         if (fds[i] >= 0) ::close(fds[i]);
     }
-    if (fds[0] < 0 || strides[0] < static_cast<EGLint>(w * 4u) || offsets[0] < 0) {
-        if (fds[0] >= 0) ::close(fds[0]);
+    struct ScopedFd {
+        int fd = -1;
+        ~ScopedFd() { if (fd >= 0) ::close(fd); }
+        int release() noexcept { int out = fd; fd = -1; return out; }
+    } fd0{fds[0]};
+    if (fd0.fd < 0 || strides[0] < 0 ||
+        static_cast<uint64_t>(strides[0]) < static_cast<uint64_t>(w) * 4ull || offsets[0] < 0) {
         throw GpuCapabilityLimitError("GLES DMA-BUF export returned invalid fd or stride");
     }
     waitSurfaceFence();
-    slot->fd = static_cast<int32_t>(fds[0]);
-    slot->drmFourcc = swapRb ? kDrmFormatArgb8888 : static_cast<uint32_t>(fourcc);
+    slot->fd = static_cast<int32_t>(fd0.release());
+    slot->drmFourcc = targetFourcc;
     slot->strideBytes = static_cast<uint32_t>(strides[0]);
     slot->offsetBytes = static_cast<uint32_t>(offsets[0]);
     slot->drmModifier = modifiers[0];
@@ -555,7 +621,10 @@ void GlesPhotoContext::writeSurfaceRgba8FromSsbo(int srcIdx, uint32_t w, uint32_
         throw GpuCapabilityLimitError("eglCreateImageKHR failed for AHardwareBuffer");
     }
 #else
-    if (desc.kind != GpuSurfaceKind::LinuxDmabuf || (desc.pixelFormat != 1u && desc.pixelFormat != 3u)) {
+    if (desc.kind != GpuSurfaceKind::LinuxDmabuf || (desc.pixelFormat != 1u && desc.pixelFormat != 3u) ||
+        (desc.flags & ~(kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport)) != 0u ||
+        (desc.flags & (kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport)) ==
+            (kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport)) {
         throw GpuCapabilityLimitError("Target GPU surface descriptor unsupported by Linux GLES");
     }
     if ((desc.flags & kLinuxDmabufFlagExport) != 0u) {
@@ -566,10 +635,8 @@ void GlesPhotoContext::writeSurfaceRgba8FromSsbo(int srcIdx, uint32_t w, uint32_
         throw GpuCapabilityLimitError("EGL_EXT_image_dma_buf_import unavailable");
     }
     const int32_t fd = *static_cast<const int32_t*>(desc.nativeHandle);
-    if (fd < 0 || desc.strideBytes < w * 4u ||
-        desc.strideBytes > static_cast<uint32_t>(std::numeric_limits<EGLint>::max()) ||
-        desc.resourceOffset > static_cast<uint64_t>(std::numeric_limits<EGLint>::max())) {
-        throw GpuCapabilityLimitError("Invalid Linux DMA-BUF fd, stride, or offset");
+    if (!validateLinuxDmabufImportFd(fd, w, h, desc.strideBytes, desc.resourceOffset, hwExt.isSoftwareRenderer)) {
+        throw GpuCapabilityLimitError("Invalid Linux DMA-BUF fd, backing size, stride, or offset");
     }
     const uint32_t drmFourcc = (desc.pixelFormat == 3u) ? kDrmFormatArgb8888 : kDrmFormatAbgr8888;
     EGLint imgAttribs[20]{};
@@ -636,16 +703,18 @@ void GlesPhotoContext::writeSurfaceRgba8FromSsbo(int, uint32_t, uint32_t, const 
 }
 #endif
 
-bool glesSupportsLinuxDmabufSurface() noexcept {
-#if defined(__linux__) && !defined(__ANDROID__)
-    enum class DmabufProbeState : uint8_t { Unprobed, Unsupported, Supported };
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
+namespace {
+
+bool probeGlesPlatformSurfaceSupport() noexcept {
+    enum class SurfaceProbeState : uint8_t { Unprobed, Unsupported, Supported };
     static std::mutex probeMutex;
-    static std::atomic<DmabufProbeState> cached{DmabufProbeState::Unprobed};
+    static std::atomic<SurfaceProbeState> cached{SurfaceProbeState::Unprobed};
     auto state = cached.load(std::memory_order_acquire);
-    if (state != DmabufProbeState::Unprobed) return state == DmabufProbeState::Supported;
+    if (state != SurfaceProbeState::Unprobed) return state == SurfaceProbeState::Supported;
     std::lock_guard<std::mutex> lock(probeMutex);
     state = cached.load(std::memory_order_relaxed);
-    if (state != DmabufProbeState::Unprobed) return state == DmabufProbeState::Supported;
+    if (state != SurfaceProbeState::Unprobed) return state == SurfaceProbeState::Supported;
     bool supported = false;
     try {
         EGLDisplay dpy = sharedDisplay();
@@ -655,21 +724,21 @@ bool glesSupportsLinuxDmabufSurface() noexcept {
 #if defined(RAWLAB_GLES_OFFSCREEN_EGL)
             const bool surfOk = sony2fuji::createGlesOffscreenSurface(dpy, false, config, surf);
 #else
-            const EGLint configAttributes[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+            const EGLint cfgAttrs[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
                 EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
             EGLint count = 0;
             bool surfOk = false;
-            if (eglChooseConfig(dpy, configAttributes, &config, 1, &count) && count > 0) {
-                const EGLint surfaceAttributes[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
-                surf = eglCreatePbufferSurface(dpy, config, surfaceAttributes);
+            if (eglChooseConfig(dpy, cfgAttrs, &config, 1, &count) && count > 0) {
+                const EGLint surfAttrs[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+                surf = eglCreatePbufferSurface(dpy, config, surfAttrs);
                 surfOk = (surf != EGL_NO_SURFACE);
             }
 #endif
-            const EGLint contextAttributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+            const EGLint ctxAttrs[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
             const auto prevApi = eglQueryAPI();
             EGLContext ctx = EGL_NO_CONTEXT;
             if (surfOk && eglBindAPI(EGL_OPENGL_ES_API)) {
-                ctx = eglCreateContext(dpy, config, EGL_NO_CONTEXT, contextAttributes);
+                ctx = eglCreateContext(dpy, config, EGL_NO_CONTEXT, ctxAttrs);
             }
             if (prevApi != EGL_NONE) eglBindAPI(prevApi);
             if (surfOk && ctx != EGL_NO_CONTEXT) {
@@ -689,9 +758,17 @@ bool glesSupportsLinuxDmabufSurface() noexcept {
     } catch (...) {
         supported = false;
     }
-    cached.store(supported ? DmabufProbeState::Supported : DmabufProbeState::Unsupported,
+    cached.store(supported ? SurfaceProbeState::Supported : SurfaceProbeState::Unsupported,
                  std::memory_order_release);
     return supported;
+}
+
+}
+#endif
+
+bool glesSupportsLinuxDmabufSurface() noexcept {
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    return probeGlesPlatformSurfaceSupport();
 #else
     return false;
 #endif
@@ -699,53 +776,7 @@ bool glesSupportsLinuxDmabufSurface() noexcept {
 
 bool glesSupportsHardwareBufferSurface() noexcept {
 #ifdef __ANDROID__
-    enum class HwBufferProbeState : uint8_t { Unprobed, Unsupported, Supported };
-    static std::mutex probeMutex;
-    static std::atomic<HwBufferProbeState> cached{HwBufferProbeState::Unprobed};
-    auto state = cached.load(std::memory_order_acquire);
-    if (state != HwBufferProbeState::Unprobed) return state == HwBufferProbeState::Supported;
-    std::lock_guard<std::mutex> lock(probeMutex);
-    state = cached.load(std::memory_order_relaxed);
-    if (state != HwBufferProbeState::Unprobed) return state == HwBufferProbeState::Supported;
-    bool supported = false;
-    try {
-        EGLDisplay dpy = sharedDisplay();
-        if (dpy != EGL_NO_DISPLAY) {
-            const EGLint configAttributes[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
-            EGLConfig config{};
-            EGLint count = 0;
-            if (eglChooseConfig(dpy, configAttributes, &config, 1, &count) && count > 0) {
-                const EGLint surfaceAttributes[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
-                EGLSurface surf = eglCreatePbufferSurface(dpy, config, surfaceAttributes);
-                const EGLint contextAttributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
-                const auto prevApi = eglQueryAPI();
-                EGLContext ctx = EGL_NO_CONTEXT;
-                if (eglBindAPI(EGL_OPENGL_ES_API)) {
-                    ctx = eglCreateContext(dpy, config, EGL_NO_CONTEXT, contextAttributes);
-                }
-                if (prevApi != EGL_NONE) eglBindAPI(prevApi);
-                if (surf != EGL_NO_SURFACE && ctx != EGL_NO_CONTEXT) {
-                    EglContextBinding binding(dpy, surf, ctx);
-                    if (binding.bound) {
-                        GLint major = 0, minor = 0;
-                        glGetIntegerv(GL_MAJOR_VERSION, &major);
-                        glGetIntegerv(GL_MINOR_VERSION, &minor);
-                        if (major > 3 || (major == 3 && minor >= 1)) {
-                            supported = probeGlesHwBufferExt(dpy).supported;
-                        }
-                    }
-                }
-                if (ctx != EGL_NO_CONTEXT) eglDestroyContext(dpy, ctx);
-                if (surf != EGL_NO_SURFACE) eglDestroySurface(dpy, surf);
-            }
-        }
-    } catch (...) {
-        supported = false;
-    }
-    cached.store(supported ? HwBufferProbeState::Supported : HwBufferProbeState::Unsupported,
-                 std::memory_order_release);
-    return supported;
+    return probeGlesPlatformSurfaceSupport();
 #else
     return false;
 #endif

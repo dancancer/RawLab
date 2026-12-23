@@ -167,7 +167,7 @@ struct EglContextBinding {
     EglContextBinding& operator=(const EglContextBinding&) = delete;
 };
 
-#if defined(__ANDROID__) || defined(__linux__)
+#if defined(__ANDROID__) || (defined(__linux__) && !defined(SONY2FUJI_FAKE_EGL_GLES))
 #define SONY2FUJI_GLES_HAS_SURFACE 1
 using GlesEglImage = void*;
 using GlesEglSync = void*;
@@ -221,6 +221,7 @@ struct GlesHwBufferExt {
     bool hasDmaBufExport = false;
     bool hasImageStorage = false;
     bool hasFenceSync = false;
+    bool isSoftwareRenderer = false;
     FnEglGetNativeClientBufferAndroid getNativeClientBuffer = nullptr;
     FnEglCreateImageKhr createImage = nullptr;
     FnEglDestroyImageKhr destroyImage = nullptr;
@@ -234,6 +235,16 @@ struct GlesHwBufferExt {
 };
 
 GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept;
+#if !defined(__ANDROID__)
+bool validateLinuxDmabufImportFd(
+    int32_t fd,
+    uint32_t w,
+    uint32_t h,
+    uint32_t strideBytes,
+    uint64_t offsetBytes,
+    bool softwareRenderer
+) noexcept;
+#endif
 #endif
 
 EGLDisplay sharedDisplay();

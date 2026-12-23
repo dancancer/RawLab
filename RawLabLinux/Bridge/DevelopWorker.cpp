@@ -549,16 +549,11 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         );
         const bool wantClip = job.computeClippingMask && !isStage1Pass;
         std::shared_ptr<RenderedFrame> dmabufFrame;
-        QString dmabufErr;
         const DmabufPassOutcome zcOutcome = tryRenderDmabufSurfacePass(
-            job, opts, isStage1Pass, wantClip, dmabufFrame, dmabufErr
+            job, opts, isStage1Pass, wantClip, dmabufFrame
         );
         if (zcOutcome == DmabufPassOutcome::Cancelled) {
             cancelledCount_.fetch_add(1u, std::memory_order_relaxed);
-            return;
-        }
-        if (zcOutcome == DmabufPassOutcome::HardError) {
-            if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) onError_(job.photoEpoch, job.paramEpoch, dmabufErr);
             return;
         }
         if (zcOutcome == DmabufPassOutcome::Rendered && dmabufFrame) {

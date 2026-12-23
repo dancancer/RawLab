@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 class QQuickWindow;
@@ -54,6 +55,19 @@ struct LinuxDmabufFrameBuffer {
     QImage readbackToQImage() const;
 };
 
+struct DmabufContextCaps {
+    bool canImport = false;
+    bool hasModifiers = false;
+    bool isSoftwareGl = false;
+    std::string drmRenderNode;
+
+    bool operator==(const DmabufContextCaps& o) const noexcept {
+        return canImport == o.canImport && hasModifiers == o.hasModifiers &&
+               isSoftwareGl == o.isSoftwareGl && drmRenderNode == o.drmRenderNode;
+    }
+    bool operator!=(const DmabufContextCaps& o) const noexcept { return !(*this == o); }
+};
+
 class LinuxDmabufPool {
 public:
     static constexpr size_t kMaxPooledBuffers = 6u;
@@ -63,19 +77,24 @@ public:
     LinuxDmabufPool(const LinuxDmabufPool&) = delete;
     LinuxDmabufPool& operator=(const LinuxDmabufPool&) = delete;
 
+    void configureTargetDevice(std::string drmRenderNode, bool isSoftwareGl);
+    void disableGbm() noexcept;
     std::shared_ptr<LinuxDmabufFrameBuffer> acquire(uint32_t width, uint32_t height, uint32_t pixelFormat = 1u);
     void clear();
     size_t pooledCount() const noexcept;
 
 private:
     struct GbmState;
-    void ensureGbmProbed();
-    std::shared_ptr<LinuxDmabufFrameBuffer> allocateGbmBuffer(uint32_t width, uint32_t height, uint32_t pixelFormat);
-    std::shared_ptr<LinuxDmabufFrameBuffer> allocateMemfdBuffer(uint32_t width, uint32_t height, uint32_t pixelFormat);
+    struct PoolStorage;
+    void ensureGbmProbedLocked();
+    std::unique_ptr<LinuxDmabufFrameBuffer> allocateGbmBufferLocked(uint32_t width, uint32_t height, uint32_t pixelFormat);
+    std::unique_ptr<LinuxDmabufFrameBuffer> allocateMemfdBuffer(uint32_t width, uint32_t height, uint32_t pixelFormat);
 
-    mutable std::mutex mutex_;
-    std::vector<std::shared_ptr<LinuxDmabufFrameBuffer>> pool_;
+    std::shared_ptr<PoolStorage> storage_;
     std::shared_ptr<GbmState> gbm_;
+    std::string drmRenderNode_;
+    bool isSoftwareGl_ = true;
+    bool gbmDisabled_ = false;
     bool gbmProbed_ = false;
 };
 
@@ -87,6 +106,7 @@ public:
     ImportedGlTextureGuard() = default;
     ImportedGlTextureGuard(
         void* eglDisplay,
+        void* eglContext,
         void* eglImage,
         uint32_t glTexture,
         FnDestroyEglImage destroyImageFn,
@@ -105,6 +125,7 @@ public:
 
 private:
     void* eglDisplay_ = nullptr;
+    void* eglContext_ = nullptr;
     void* eglImage_ = nullptr;
     uint32_t glTexture_ = 0u;
     FnDestroyEglImage destroyImageFn_ = nullptr;
@@ -114,6 +135,7 @@ private:
 
 class LinuxDmabufSurface {
 public:
+    static DmabufContextCaps probeCurrentContext(QQuickWindow* window) noexcept;
     static bool canImportOnCurrentContext(QQuickWindow* window) noexcept;
     static QSGTexture* importToQsgTexture(
         QQuickWindow* window,

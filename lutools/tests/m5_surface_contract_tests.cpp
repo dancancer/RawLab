@@ -17,7 +17,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
 #endif
-#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -530,7 +530,7 @@ void testMetalSurfacesRespectTextureSizeLimit() {
 }
 #endif
 
-#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
 struct LinuxMemfdHolder {
     int32_t fd = -1;
     size_t sizeBytes = 0u;
@@ -673,6 +673,7 @@ void testLinuxDmabufRenderAndStats() {
                   std::memcmp(withClip.clipping_mask.data, cpuClip.data, cpuClip.size_bytes) == 0,
               "Linux DMA-BUF GPU clipping_mask matches CPU reference byte-for-byte");
     auto* bgraMap = static_cast<const uint8_t*>(::mmap(nullptr, bgraMem.sizeBytes, PROT_READ, MAP_SHARED, bgraMem.fd, 0));
+    checkPass(bgraMap != MAP_FAILED, "mmap BGRA8 DMA-BUF for 0-DN pixel verification");
     if (bgraMap != MAP_FAILED) {
         const auto* refBytes = static_cast<const uint8_t*>(refBuf.data);
         bool match = true;
@@ -704,6 +705,32 @@ void testLinuxDmabufRenderAndStats() {
     d3dDesc.surface_kind = SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE;
     checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &d3dDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
               "Linux GLES rejects D3D11_SHARED_HANDLE cleanly");
+
+    // Undersized backing fd must be rejected via fstat without SIGBUS/SIGSEGV.
+    LinuxMemfdHolder tinyMem;
+    tinyMem.fd = ::memfd_create("rawlab-m5-tiny", MFD_CLOEXEC);
+    checkPass(tinyMem.fd >= 0 && ::ftruncate(tinyMem.fd, 64) == 0, "allocate undersized 64-byte memfd");
+    sony2fuji_gpu_surface_desc_v1 tinyDesc = rgbaDesc;
+    tinyDesc.native_handle = &tinyMem.fd;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &tinyDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "Linux DMA-BUF rejects undersized backing fd cleanly without SIGBUS");
+
+    // Unknown or conflicting flags must be rejected cleanly and reset zeroed ExportSlot.fd to -1.
+    sony2fuji_gpu_surface_desc_v1 badFlagsDesc = rgbaDesc;
+    badFlagsDesc.flags = 0x80u;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &badFlagsDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "Linux DMA-BUF rejects unknown flags cleanly");
+
+    struct ConflictExportSlot {
+        int32_t fd = 0; uint32_t fourcc = 0; uint32_t stride = 0; uint32_t offset = 0;
+        uint64_t mod = 0; uint32_t planes = 0; uint32_t reserved = 0;
+    } conflictSlot{};
+    sony2fuji_gpu_surface_desc_v1 conflictDesc = rgbaDesc;
+    conflictDesc.flags = 3u;
+    conflictDesc.native_handle = &conflictSlot;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &conflictDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED &&
+                  conflictSlot.fd == -1,
+              "Linux DMA-BUF rejects conflicting import+export flags and resets ExportSlot.fd to -1");
 
     struct ExportSlot {
         int32_t fd = -1; uint32_t fourcc = 0; uint32_t stride = 0; uint32_t offset = 0;
@@ -739,7 +766,7 @@ int main() {
     testMetalHdrDisplaySurface();
     testMetalSurfacesRespectTextureSizeLimit();
 #endif
-#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
     testLinuxDmabufRenderAndStats();
 #endif
     return rawlab::test::failureCount() == 0 ? 0 : 1;

@@ -123,11 +123,10 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
     }
 
     std::shared_ptr<RenderedFrame> dmabufFrame;
-    QString dmabufErr;
     const DmabufPassOutcome zcOutcome = tryRenderDmabufSurfacePass(
-        job, opts, false, job.computeClippingMask, dmabufFrame, dmabufErr
+        job, opts, false, job.computeClippingMask, dmabufFrame
     );
-    if (zcOutcome == DmabufPassOutcome::Cancelled || zcOutcome == DmabufPassOutcome::HardError) {
+    if (zcOutcome == DmabufPassOutcome::Cancelled) {
         notifyNeutralFailure();
         return;
     }

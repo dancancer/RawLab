@@ -247,42 +247,11 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
     const QString winId = session_.windowId();
     const std::shared_ptr<AsyncLifetime> life = lifetime_;
     const auto frame = owner_->latestEditedFrame_;
-    const QImage cachedSrc = frame ? (!frame->gamutImage.isNull() ? frame->gamutImage : frame->resolveCpuImage()) : QImage();
-    const bool cachedFresh = frame && !cachedSrc.isNull() &&
-                             frame->photoEpoch == owner_->photoEpoch_ &&
-                             frame->paramEpoch == owner_->paramEpoch_ &&
-                             !frame->interactive &&
-                             !frame->isUncroppedFramingPreview;
-    if (cachedFresh) {
-        const QImage src = cachedSrc;
-        const bool hasBins = frame->hasHistogram;
-        const std::array<uint32_t, 768> bins = frame->rgbBins;
-        std::thread([life, src, hasBins, bins, params, winId, reply = std::move(reply)]() mutable {
-            QJsonObject resultObj;
-            QJsonObject errorObj;
-            bool hasError = false;
-            try {
-                resultObj = AgentScopesHelper::analyzeImageScopes(src, hasBins ? &bins : nullptr, params, winId);
-            } catch (const AgentRpcException& ex) {
-                errorObj = ex.toErrorObject(winId);
-                hasError = true;
-            }
-            std::lock_guard<std::mutex> lock(life->mutex);
-            if (!life->alive || life->ptr == nullptr) return;
-            QMetaObject::invokeMethod(
-                life->ptr,
-                [life, hasError, resultObj, errorObj, reply = std::move(reply)]() mutable {
-                    {
-                        std::lock_guard<std::mutex> lk(life->mutex);
-                        if (!life->alive) return;
-                    }
-                    reply(resultObj, hasError ? &errorObj : nullptr);
-                },
-                Qt::QueuedConnection
-            );
-        }).detach();
-        return;
-    }
+    const bool frameEligible = frame && frame->hasPixelPayload() &&
+                               frame->photoEpoch == owner_->photoEpoch_ &&
+                               frame->paramEpoch == owner_->paramEpoch_ &&
+                               !frame->interactive &&
+                               !frame->isUncroppedFramingPreview;
 
     const std::string photoPath = owner_->currentPath_.toStdString();
     const DarkroomState st = owner_->state_;
@@ -294,7 +263,7 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
         editJson = buildCanonicalEditStateJson(st, owner_->catalog_, isRaster, owner_->currentPath_, nullptr);
     }
 
-    std::thread([life, photoPath, st, editJson, isRaster, gpuMode, lensDb, params, winId, reply = std::move(reply)]() mutable {
+    std::thread([life, frame, frameEligible, photoPath, st, editJson, isRaster, gpuMode, lensDb, params, winId, reply = std::move(reply)]() mutable {
         QImage img;
         std::array<uint32_t, 768> bins{};
         bool hasBins = false;
@@ -302,7 +271,16 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
         QJsonObject resultObj;
         QJsonObject errorObj;
         bool hasError = false;
-        if (!renderZeroWritePreviewOnThread(photoPath, st, editJson, isRaster, 1024u, gpuMode, lensDb, img, bins, hasBins, err)) {
+
+        if (frameEligible) {
+            img = !frame->gamutImage.isNull() ? frame->gamutImage : frame->resolveCpuImage();
+            if (!img.isNull() && frame->hasHistogram) {
+                bins = frame->rgbBins;
+                hasBins = true;
+            }
+        }
+        if (img.isNull() &&
+            !renderZeroWritePreviewOnThread(photoPath, st, editJson, isRaster, 1024u, gpuMode, lensDb, img, bins, hasBins, err)) {
             errorObj = AgentRpcException(AgentRpcErrorCode::InternalError, err).toErrorObject(winId);
             hasError = true;
         } else {
@@ -313,6 +291,7 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
                 hasError = true;
             }
         }
+
         std::lock_guard<std::mutex> lock(life->mutex);
         if (!life->alive || life->ptr == nullptr) return;
         QMetaObject::invokeMethod(

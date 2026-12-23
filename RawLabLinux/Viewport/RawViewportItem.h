@@ -89,6 +89,7 @@ public:
     quint64 displayedPhotoEpoch() const noexcept { return displayedPhotoEpoch_; }
     quint64 displayedParamEpoch() const noexcept { return displayedParamEpoch_; }
     bool isDmabufImportCapable() const noexcept { return dmabufImportCapable_.load(std::memory_order_acquire); }
+    DmabufContextCaps dmabufContextCaps() const;
     uint64_t zeroCopyUploadCount() const noexcept { return zeroCopyUploadCount_.load(std::memory_order_acquire); }
     uint64_t hostImageUploadCount() const noexcept { return hostImageUploadCount_.load(std::memory_order_acquire); }
 
@@ -109,6 +110,7 @@ signals:
     void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
     void detailRoiUploaded(quint64 photoEpoch, quint64 paramEpoch);
     void dmabufCapabilityChanged(bool supported);
+    void dmabufImportFailed();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData& value) override;
@@ -116,7 +118,14 @@ protected:
     QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
 private:
+    struct ProbeBridge {
+        std::mutex mutex;
+        RawViewportItem* item = nullptr;
+    };
+
     void probeAndNotifyDmabufCapability(QQuickWindow* win);
+    void handleDmabufImportFailureOnRenderThread();
+    static void applyProbedCapsThroughBridge(const std::shared_ptr<ProbeBridge>& bridge, const DmabufContextCaps& caps);
     double computeFitScale(int imgW, int imgH) const noexcept;
     QRectF computeTargetRect(int imgW, int imgH) const noexcept;
     void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH, int logW, int logH);
@@ -173,6 +182,9 @@ private:
 
     QMetaObject::Connection sgInitConn_;
     QMetaObject::Connection sgInvalidConn_;
+    std::shared_ptr<ProbeBridge> probeBridge_;
+    mutable std::mutex capsMutex_;
+    DmabufContextCaps dmabufCaps_{};
     std::atomic<bool> dmabufProbedOnRenderThread_{false};
     std::atomic<bool> dmabufImportCapable_{false};
     std::atomic<uint64_t> zeroCopyUploadCount_{0u};

@@ -10,14 +10,87 @@
 
 namespace rawlab {
 
-RawViewportItem::RawViewportItem(QQuickItem* parent) : QQuickItem(parent) {
+RawViewportItem::RawViewportItem(QQuickItem* parent)
+    : QQuickItem(parent), probeBridge_(std::make_shared<ProbeBridge>()) {
+    probeBridge_->item = this;
     setFlag(ItemHasContents, true);
     setClip(true);
 }
 
 RawViewportItem::~RawViewportItem() {
+    {
+        std::lock_guard<std::mutex> lock(probeBridge_->mutex);
+        probeBridge_->item = nullptr;
+    }
     QObject::disconnect(sgInitConn_);
     QObject::disconnect(sgInvalidConn_);
+}
+
+DmabufContextCaps RawViewportItem::dmabufContextCaps() const {
+    std::lock_guard<std::mutex> lock(capsMutex_);
+    return dmabufCaps_;
+}
+
+void RawViewportItem::applyProbedCapsThroughBridge(
+    const std::shared_ptr<ProbeBridge>& bridge,
+    const DmabufContextCaps& caps
+) {
+    if (!bridge) return;
+    std::lock_guard<std::mutex> lock(bridge->mutex);
+    RawViewportItem* self = bridge->item;
+    if (self == nullptr) return;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> capsLock(self->capsMutex_);
+        if (self->dmabufCaps_ != caps) {
+            self->dmabufCaps_ = caps;
+            changed = true;
+        }
+    }
+    self->dmabufProbedOnRenderThread_.store(true, std::memory_order_release);
+    const bool prev = self->dmabufImportCapable_.exchange(caps.canImport, std::memory_order_acq_rel);
+    if (prev != caps.canImport || changed) {
+        const bool canImport = caps.canImport;
+        QMetaObject::invokeMethod(
+            self,
+            [bridge, canImport] {
+                RawViewportItem* target = nullptr;
+                {
+                    std::lock_guard<std::mutex> lk(bridge->mutex);
+                    target = bridge->item;
+                }
+                if (target) emit target->dmabufCapabilityChanged(canImport);
+            },
+            Qt::QueuedConnection
+        );
+    }
+}
+
+void RawViewportItem::handleDmabufImportFailureOnRenderThread() {
+    DmabufContextCaps cleared{};
+    {
+        std::lock_guard<std::mutex> capsLock(capsMutex_);
+        cleared = dmabufCaps_;
+        cleared.canImport = false;
+        dmabufCaps_ = cleared;
+    }
+    const bool prevCapable = dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
+    auto bridge = probeBridge_;
+    QMetaObject::invokeMethod(
+        this,
+        [bridge, prevCapable] {
+            RawViewportItem* target = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(bridge->mutex);
+                target = bridge->item;
+            }
+            if (target) {
+                if (prevCapable) emit target->dmabufCapabilityChanged(false);
+                emit target->dmabufImportFailed();
+            }
+        },
+        Qt::QueuedConnection
+    );
 }
 
 void RawViewportItem::itemChange(ItemChange change, const ItemChangeData& value) {
@@ -26,49 +99,59 @@ void RawViewportItem::itemChange(ItemChange change, const ItemChangeData& value)
     QObject::disconnect(sgInitConn_);
     QObject::disconnect(sgInvalidConn_);
     dmabufProbedOnRenderThread_.store(false, std::memory_order_release);
+    const bool prevCapable = dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::mutex> capsLock(capsMutex_);
+        dmabufCaps_ = {};
+    }
+    if (prevCapable) {
+        emit dmabufCapabilityChanged(false);
+    }
     if (QQuickWindow* win = value.window) {
-        QPointer<RawViewportItem> self(this);
+        auto bridge = probeBridge_;
         sgInitConn_ = connect(
             win, &QQuickWindow::sceneGraphInitialized, this,
-            [self, win] {
-                if (self) self->probeAndNotifyDmabufCapability(win);
+            [bridge, win] {
+                const DmabufContextCaps caps = LinuxDmabufSurface::probeCurrentContext(win);
+                applyProbedCapsThroughBridge(bridge, caps);
             },
             Qt::DirectConnection
         );
         sgInvalidConn_ = connect(
             win, &QQuickWindow::sceneGraphInvalidated, this,
-            [self] {
+            [bridge] {
+                std::lock_guard<std::mutex> lock(bridge->mutex);
+                RawViewportItem* self = bridge->item;
                 if (!self) return;
                 self->dmabufProbedOnRenderThread_.store(false, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> capsLock(self->capsMutex_);
+                    self->dmabufCaps_ = {};
+                }
                 const bool prev = self->dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
                 if (prev) {
                     QMetaObject::invokeMethod(
                         self,
-                        [self] { if (self) emit self->dmabufCapabilityChanged(false); },
+                        [bridge] {
+                            RawViewportItem* target = nullptr;
+                            {
+                                std::lock_guard<std::mutex> lk(bridge->mutex);
+                                target = bridge->item;
+                            }
+                            if (target) emit target->dmabufCapabilityChanged(false);
+                        },
                         Qt::QueuedConnection
                     );
                 }
             },
             Qt::DirectConnection
         );
-    } else {
-        const bool prev = dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
-        if (prev) emit dmabufCapabilityChanged(false);
     }
 }
 
 void RawViewportItem::probeAndNotifyDmabufCapability(QQuickWindow* win) {
-    const bool capable = LinuxDmabufSurface::canImportOnCurrentContext(win);
-    dmabufProbedOnRenderThread_.store(true, std::memory_order_release);
-    const bool prev = dmabufImportCapable_.exchange(capable, std::memory_order_acq_rel);
-    if (prev != capable) {
-        QPointer<RawViewportItem> self(this);
-        QMetaObject::invokeMethod(
-            this,
-            [self, capable] { if (self) emit self->dmabufCapabilityChanged(capable); },
-            Qt::QueuedConnection
-        );
-    }
+    const DmabufContextCaps caps = LinuxDmabufSurface::probeCurrentContext(win);
+    applyProbedCapsThroughBridge(probeBridge_, caps);
 }
 
 bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride) {

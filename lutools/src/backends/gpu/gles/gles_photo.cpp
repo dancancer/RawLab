@@ -50,16 +50,22 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
             "GLES AHardwareBuffer EGLImage extensions unavailable"};
         return false;
     }
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
     const auto* gs = params.gpuSurface;
+    const bool exportMode = (gs->flags & kLinuxDmabufFlagExport) != 0u;
+    if (exportMode && gs->nativeHandle != nullptr) {
+        *static_cast<LinuxDmabufExportSlot*>(gs->nativeHandle) = LinuxDmabufExportSlot{};
+    }
     const bool validFmt = (gs->pixelFormat == 1u || gs->pixelFormat == 3u);
+    const bool validFlags = (gs->flags & ~(kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport)) == 0u &&
+                            (gs->flags & (kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport)) !=
+                                (kLinuxDmabufFlagModifier | kLinuxDmabufFlagExport);
     if (gs->kind != GpuSurfaceKind::LinuxDmabuf || !gs->nativeHandle ||
-        gs->width != width || gs->height != height || !validFmt) {
+        gs->width != width || gs->height != height || !validFmt || !validFlags) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Target GPU surface descriptor is unsupported by Linux GLES"};
         return false;
     }
-    const bool exportMode = (gs->flags & kLinuxDmabufFlagExport) != 0u;
     if (exportMode) {
         if (!context.hwExt.hasDmaBufExport) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
@@ -73,11 +79,10 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
             return false;
         }
         const int32_t fd = *static_cast<const int32_t*>(gs->nativeHandle);
-        if (fd < 0 || gs->strideBytes < width * 4u ||
-            gs->strideBytes > static_cast<uint32_t>(std::numeric_limits<EGLint>::max()) ||
-            gs->resourceOffset > static_cast<uint64_t>(std::numeric_limits<EGLint>::max())) {
+        if (!validateLinuxDmabufImportFd(fd, width, height, gs->strideBytes, gs->resourceOffset,
+                                         context.hwExt.isSoftwareRenderer)) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-                "Invalid Linux DMA-BUF surface fd, stride, or offset"};
+                "Invalid Linux DMA-BUF surface fd, backing size, stride, or offset"};
             return false;
         }
         if ((gs->flags & kLinuxDmabufFlagModifier) != 0u && !context.hwExt.hasDmaBufImportModifiers) {
@@ -94,7 +99,7 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
         "GLES surface output is unsupported on this platform"};
     return false;
 #endif
-#if defined(__ANDROID__) || defined(__linux__)
+#if defined(SONY2FUJI_GLES_HAS_SURFACE)
     if (context.tex2DLimit <= 0 || static_cast<GLint>(width) > context.tex2DLimit ||
         static_cast<GLint>(height) > context.tex2DLimit) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
@@ -117,11 +122,12 @@ GpuExecutionPlan planGlesStagesForTarget(
         GpuStageSet bandedStages = stages;
         bandedStages.bits &= ~(uint64_t(1) << static_cast<unsigned>(GpuStage::SurfaceOutput));
         bandedStages.add(GpuStage::DirectUint8Output);
-        const GpuExecutionPlan fb = planGpuExecution(bandedStages, planSize, glesBudget, GpuExecutionTier::Banded);
+        GpuExecutionPlan fb = planGpuExecution(bandedStages, planSize, glesBudget, GpuExecutionTier::Banded);
         const uint64_t outBytes = static_cast<uint64_t>(planSize.outputWidth) *
-            static_cast<uint64_t>(planSize.outputHeight) * (sizeof(RGB) + sizeof(uint32_t));
+            static_cast<uint64_t>(planSize.outputHeight) * (sizeof(RGB) * 2u + sizeof(uint32_t) * 3u);
         if (fb.tier == GpuExecutionTier::Banded &&
             fb.bandedDeviceBytes + outBytes <= glesBudget.residentBudgetBytes) {
+            fb.plannedPeakBytes += outBytes;
             return fb;
         }
     }
@@ -507,7 +513,10 @@ GpuRenderOutcome GlesPhotoRenderer::renderToSurface(const GpuSourceSpan& input, 
     lastReport_ = {};
 #if defined(__ANDROID__)
     const bool validKind = (surface.kind == GpuSurfaceKind::AndroidHardwareBuffer && surface.pixelFormat == 1u);
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    if ((surface.flags & kLinuxDmabufFlagExport) != 0u && surface.nativeHandle != nullptr) {
+        *static_cast<LinuxDmabufExportSlot*>(surface.nativeHandle) = LinuxDmabufExportSlot{};
+    }
     const bool validKind = (surface.kind == GpuSurfaceKind::LinuxDmabuf &&
                             (surface.pixelFormat == 1u || surface.pixelFormat == 3u));
 #else

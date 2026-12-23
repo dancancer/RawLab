@@ -20,15 +20,17 @@ uint32_t scaleEdgeHalfUp(uint32_t src, uint32_t num, uint32_t den) noexcept {
     return static_cast<uint32_t>(std::max<uint64_t>(1ull, scaled));
 }
 
-QString formatSurfaceStatus(const char* prefix, sony2fuji_status status, sony2fuji_session* session) {
-    const char* msg = sony2fuji_status_message(status);
-    QString errMsg = QStringLiteral("%1: %2")
-        .arg(QString::fromUtf8(prefix), QString::fromUtf8(msg != nullptr ? msg : "unknown error"));
-    const char* gpuErr = session ? sony2fuji_session_get_gpu_error(session) : nullptr;
-    if (gpuErr != nullptr && *gpuErr != '\0') {
-        errMsg.append(QStringLiteral(" (%1)").arg(QString::fromUtf8(gpuErr)));
-    }
-    return errMsg;
+bool isExportUnsupportedError(const char* gpuErr) noexcept {
+    if (gpuErr == nullptr || *gpuErr == '\0') return false;
+    return std::strstr(gpuErr, "EGL_MESA_image_dma_buf_export") != nullptr ||
+           std::strstr(gpuErr, "eglExportDMABUFImage") != nullptr ||
+           std::strstr(gpuErr, "DMA-BUF export") != nullptr;
+}
+
+bool isSurfaceSizeMismatchError(const char* gpuErr) noexcept {
+    if (gpuErr == nullptr || *gpuErr == '\0') return false;
+    return std::strstr(gpuErr, "descriptor unsupported") != nullptr ||
+           std::strstr(gpuErr, "exceed GLES max texture size") != nullptr;
 }
 
 void resetImageStatsRequest(sony2fuji_image_stats_result_v1& stats, bool wantClip) noexcept {
@@ -45,6 +47,7 @@ sony2fuji_status tryExportDmabufFrame(
     const sony2fuji_render_options_v1& surfOpts,
     uint32_t targetW,
     uint32_t targetH,
+    bool viewportHasModifiers,
     sony2fuji_image_stats_result_v1& stats,
     std::shared_ptr<LinuxDmabufFrameBuffer>& outBuf
 ) {
@@ -62,6 +65,11 @@ sony2fuji_status tryExportDmabufFrame(
 
     const sony2fuji_status st = sony2fuji_session_render_surface_committed(session, &surfOpts, &expDesc, &stats, nullptr);
     if (st == SONY2FUJI_STATUS_OK && slot.fd >= 0 && slot.strideBytes >= targetW * 4u) {
+        const bool hasExplicitMod = (slot.drmModifier != kDrmFormatModInvalid);
+        if (!viewportHasModifiers && hasExplicitMod && slot.drmModifier != kDrmFormatModLinear) {
+            ::close(slot.fd);
+            return SONY2FUJI_STATUS_UNSUPPORTED;
+        }
         auto buf = std::make_shared<LinuxDmabufFrameBuffer>();
         buf->fd = slot.fd;
         buf->width = targetW;
@@ -71,14 +79,38 @@ sony2fuji_status tryExportDmabufFrame(
         buf->pixelFormat = SONY2FUJI_PIXEL_RGBA8;
         buf->drmFourcc = slot.drmFourcc != 0u ? slot.drmFourcc : kDrmFormatAbgr8888;
         buf->drmModifier = slot.drmModifier;
-        buf->hasExplicitModifier = (slot.drmModifier != kDrmFormatModInvalid);
-        buf->isLinearMappable = (!buf->hasExplicitModifier || slot.drmModifier == kDrmFormatModLinear);
+        buf->hasExplicitModifier = hasExplicitMod;
+        buf->isLinearMappable = (hasExplicitMod && slot.drmModifier == kDrmFormatModLinear);
         buf->exportedFromGpu = true;
         outBuf = std::move(buf);
         return SONY2FUJI_STATUS_OK;
     }
     if (slot.fd >= 0) ::close(slot.fd);
     return (st == SONY2FUJI_STATUS_OK) ? SONY2FUJI_STATUS_UNSUPPORTED : st;
+}
+
+sony2fuji_status renderIntoPooledDmabuf(
+    sony2fuji_session* session,
+    const sony2fuji_render_options_v1& surfOpts,
+    const std::shared_ptr<LinuxDmabufFrameBuffer>& pooled,
+    sony2fuji_image_stats_result_v1& stats
+) {
+    sony2fuji_gpu_surface_desc_v1 impDesc{};
+    impDesc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
+    impDesc.struct_size = sizeof(impDesc);
+    impDesc.surface_kind = SONY2FUJI_GPU_SURFACE_LINUX_DMABUF;
+    impDesc.pixel_format = pooled->pixelFormat;
+    impDesc.width = pooled->width;
+    impDesc.height = pooled->height;
+    impDesc.stride_bytes = pooled->strideBytes;
+    impDesc.resource_offset = pooled->offsetBytes;
+    impDesc.native_handle = &pooled->fd;
+    if (pooled->hasExplicitModifier) {
+        impDesc.flags = kLinuxDmabufFlagModifier;
+        impDesc.adapter_luid_low = static_cast<uint32_t>(pooled->drmModifier & 0xffffffffull);
+        impDesc.adapter_luid_high = static_cast<int32_t>(static_cast<uint32_t>(pooled->drmModifier >> 32u));
+    }
+    return sony2fuji_session_render_surface_committed(session, &surfOpts, &impDesc, &stats, nullptr);
 }
 
 void populateDmabufFrameStats(
@@ -110,6 +142,13 @@ QImage RenderedFrame::resolveCpuImage() const {
     if (!image.isNull()) return image;
     if (dmabuf && dmabuf->isValid()) return dmabuf->readbackToQImage();
     return {};
+}
+
+void DevelopWorker::setViewportDmabufCaps(const DmabufContextCaps& caps) {
+    viewportAcceptsDmabuf_.store(caps.canImport, std::memory_order_release);
+    viewportHasModifiers_.store(caps.hasModifiers, std::memory_order_release);
+    dmabufPool_.configureTargetDevice(caps.drmRenderNode, caps.isSoftwareGl);
+    gpuExportUnsupported_.store(false, std::memory_order_release);
 }
 
 bool DevelopWorker::dmabufSurfaceSupported(sony2fuji_gpu_mode mode) const noexcept {
@@ -172,9 +211,23 @@ uint64_t DevelopWorker::computeSurfaceSizeKey(
     const uint32_t edge = job.previewLongEdge;
     const uint8_t interactive = (forceInteractiveStage || job.interactive) ? 1u : 0u;
     const uint32_t x3f = job.params.x3fMode;
+    const uint32_t procVer = job.params.processingVersion;
+    const uint8_t uncropped = job.isUncroppedFramingPreview ? 1u : 0u;
     mix(&edge, sizeof(edge));
     mix(&interactive, sizeof(interactive));
     mix(&x3f, sizeof(x3f));
+    mix(&procVer, sizeof(procVer));
+    mix(&uncropped, sizeof(uncropped));
+    if (interactive != 0u) {
+        const uint8_t csEn = job.params.captureSharpening.enabled ? 1u : 0u;
+        const uint8_t fxDef = job.params.effects.isDefault() ? 1u : 0u;
+        mix(&job.params.rawNoiseReduction, sizeof(job.params.rawNoiseReduction));
+        mix(&job.params.chromaDenoise, sizeof(job.params.chromaDenoise));
+        mix(&job.params.exposureMode, sizeof(job.params.exposureMode));
+        mix(&job.params.wbMode, sizeof(job.params.wbMode));
+        mix(&csEn, sizeof(csEn));
+        mix(&fxDef, sizeof(fxDef));
+    }
     return h;
 }
 
@@ -200,6 +253,9 @@ bool DevelopWorker::predictTargetSurfaceSize(
     }
 
     if (!job.editStateJson.empty()) {
+        return false;
+    }
+    if ((forceInteractiveStage || job.interactive) && loadedKind_ == SONY2FUJI_FILE_KIND_RAW) {
         return false;
     }
 
@@ -245,8 +301,7 @@ DevelopWorker::DmabufPassOutcome DevelopWorker::tryRenderDmabufSurfacePass(
     const sony2fuji_render_options_v1& baseOpts,
     bool forceInteractiveStage,
     bool wantClip,
-    std::shared_ptr<RenderedFrame>& outFrame,
-    QString& outError
+    std::shared_ptr<RenderedFrame>& outFrame
 ) {
     if (job.gpuMode == SONY2FUJI_GPU_OFF) return DmabufPassOutcome::FallbackToBuffer;
     const bool enabled = viewportAcceptsDmabuf_.load(std::memory_order_acquire) ||
@@ -283,46 +338,48 @@ DevelopWorker::DmabufPassOutcome DevelopWorker::tryRenderDmabufSurfacePass(
 
     std::shared_ptr<LinuxDmabufFrameBuffer> dmabuf;
     sony2fuji_status st = SONY2FUJI_STATUS_UNSUPPORTED;
+    bool exportAttemptedAndFailed = false;
+    const bool vpHasMods = viewportHasModifiers_.load(std::memory_order_acquire) ||
+                           forceDmabufForTest_.load(std::memory_order_acquire);
 
     if (!gpuExportUnsupported_.load(std::memory_order_acquire)) {
-        st = tryExportDmabufFrame(session_, surfOpts, targetW, targetH, stats, dmabuf);
+        st = tryExportDmabufFrame(session_, surfOpts, targetW, targetH, vpHasMods, stats, dmabuf);
         if (st == SONY2FUJI_STATUS_CANCELLED) return DmabufPassOutcome::Cancelled;
         if (st != SONY2FUJI_STATUS_OK) {
+            exportAttemptedAndFailed = true;
+            if (isExportUnsupportedError(sony2fuji_session_get_gpu_error(session_))) {
+                gpuExportUnsupported_.store(true, std::memory_order_release);
+            }
             resetImageStatsRequest(stats, wantClip);
-            gpuExportUnsupported_.store(true, std::memory_order_release);
         }
     }
 
     if (!dmabuf) {
         auto pooled = dmabufPool_.acquire(targetW, targetH, SONY2FUJI_PIXEL_RGBA8);
         if (!pooled || !pooled->isValid()) return DmabufPassOutcome::FallbackToBuffer;
-        sony2fuji_gpu_surface_desc_v1 impDesc{};
-        impDesc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
-        impDesc.struct_size = sizeof(impDesc);
-        impDesc.surface_kind = SONY2FUJI_GPU_SURFACE_LINUX_DMABUF;
-        impDesc.pixel_format = pooled->pixelFormat;
-        impDesc.width = pooled->width;
-        impDesc.height = pooled->height;
-        impDesc.stride_bytes = pooled->strideBytes;
-        impDesc.resource_offset = pooled->offsetBytes;
-        impDesc.native_handle = &pooled->fd;
-        if (pooled->hasExplicitModifier) {
-            impDesc.flags = kLinuxDmabufFlagModifier;
-            impDesc.adapter_luid_low = static_cast<uint32_t>(pooled->drmModifier & 0xffffffffull);
-            impDesc.adapter_luid_high = static_cast<int32_t>(static_cast<uint32_t>(pooled->drmModifier >> 32u));
+        const bool isGbmBacked = !pooled->exportedFromGpu && pooled->backingOwner != nullptr;
+        st = renderIntoPooledDmabuf(session_, surfOpts, pooled, stats);
+        if (st != SONY2FUJI_STATUS_OK && st != SONY2FUJI_STATUS_CANCELLED && isGbmBacked &&
+            !isSurfaceSizeMismatchError(sony2fuji_session_get_gpu_error(session_))) {
+            dmabufPool_.disableGbm();
+            resetImageStatsRequest(stats, wantClip);
+            auto memfdBuf = dmabufPool_.acquire(targetW, targetH, SONY2FUJI_PIXEL_RGBA8);
+            if (memfdBuf && memfdBuf->isValid()) {
+                st = renderIntoPooledDmabuf(session_, surfOpts, memfdBuf, stats);
+                if (st == SONY2FUJI_STATUS_OK) pooled = std::move(memfdBuf);
+            }
         }
-        st = sony2fuji_session_render_surface_committed(session_, &surfOpts, &impDesc, &stats, nullptr);
-        if (st == SONY2FUJI_STATUS_OK) dmabuf = std::move(pooled);
+        if (st == SONY2FUJI_STATUS_OK) {
+            dmabuf = std::move(pooled);
+            if (exportAttemptedAndFailed) {
+                gpuExportUnsupported_.store(true, std::memory_order_release);
+            }
+        }
     }
 
     if (st == SONY2FUJI_STATUS_CANCELLED) return DmabufPassOutcome::Cancelled;
     if (st != SONY2FUJI_STATUS_OK || !dmabuf || !dmabuf->isValid()) {
         surfaceSizeCache_.erase(sizeKey);
-        if (job.gpuMode == SONY2FUJI_GPU_FORCE &&
-            sony2fuji_session_get_unsupported_reason(session_) == SONY2FUJI_UNSUPPORTED_FORCE_GPU) {
-            outError = formatSurfaceStatus("GPU surface render failed", st, session_);
-            return DmabufPassOutcome::HardError;
-        }
         return DmabufPassOutcome::FallbackToBuffer;
     }
 

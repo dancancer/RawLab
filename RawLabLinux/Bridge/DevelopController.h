@@ -677,6 +677,7 @@ private:
     void setBusy(bool value);
     void setErrorMessage(const QString& message);
     void syncViewportTransform();
+    void recoverFromDmabufFallback();
     void syncHistogramFromFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void scanDirectoryEntries(const QString& dirPath);
     void syncParentFolderForFile(const QString& filePath);
@@ -697,6 +698,8 @@ private:
     std::unique_ptr<AgentController> agent_;
     friend class AgentController;
     QPointer<RawViewportItem> viewport_;
+    QMetaObject::Connection vpDmabufCapConn_;
+    QMetaObject::Connection vpDmabufFailConn_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;
     QTimer saveTimer_;

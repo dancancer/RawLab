@@ -217,6 +217,7 @@ public:
     bool waitForIdle(int timeoutMs = 5000);
 
     void setViewportAcceptsDmabuf(bool accepts) noexcept { viewportAcceptsDmabuf_.store(accepts, std::memory_order_release); }
+    void setViewportDmabufCaps(const DmabufContextCaps& caps);
     void setForceDmabufForTest(bool force) noexcept { forceDmabufForTest_.store(force, std::memory_order_release); }
     bool dmabufSurfaceSupported(sony2fuji_gpu_mode mode = SONY2FUJI_GPU_AUTO) const noexcept;
     uint64_t zeroCopyFrameCount() const noexcept { return zeroCopyFrameCount_.load(std::memory_order_acquire); }
@@ -311,7 +312,6 @@ private:
     enum class DmabufPassOutcome {
         Rendered,
         Cancelled,
-        HardError,
         FallbackToBuffer
     };
 
@@ -329,8 +329,7 @@ private:
         const sony2fuji_render_options_v1& baseOpts,
         bool forceInteractiveStage,
         bool wantClip,
-        std::shared_ptr<RenderedFrame>& outFrame,
-        QString& outError
+        std::shared_ptr<RenderedFrame>& outFrame
     );
     std::shared_ptr<RenderedFrame> buildHostRenderedFrame(
         const DevelopJob& job,
@@ -391,6 +390,7 @@ private:
     std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> surfaceSizeCache_;
     LinuxDmabufPool dmabufPool_;
     std::atomic<bool> viewportAcceptsDmabuf_{false};
+    std::atomic<bool> viewportHasModifiers_{false};
     std::atomic<bool> forceDmabufForTest_{false};
     std::atomic<bool> gpuExportUnsupported_{false};
     std::atomic<uint64_t> zeroCopyFrameCount_{0u};

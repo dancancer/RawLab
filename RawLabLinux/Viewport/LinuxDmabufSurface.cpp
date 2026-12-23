@@ -6,10 +6,13 @@
 #include <QtQuick/qsgtexture_platform.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -48,7 +51,9 @@ constexpr uint32_t kGlTextureWrapS = 0x2802u;
 constexpr uint32_t kGlTextureWrapT = 0x2803u;
 constexpr int32_t kGlLinear = 0x2601;
 constexpr int32_t kGlClampToEdge = 0x812F;
+constexpr uint32_t kGlRenderer = 0x1F01u;
 constexpr uint32_t kGlExtensions = 0x1F03u;
+constexpr uint32_t kGlTextureBinding2D = 0x8069u;
 constexpr uint32_t kGlNumExtensions = 0x821Du;
 
 constexpr uint32_t kGbmBoUseRendering = (1u << 2u);
@@ -158,7 +163,13 @@ bool hasGlExt(const EglGlProcs& p, const char* token) noexcept {
 
 }  // namespace
 
+struct LinuxDmabufPool::PoolStorage {
+    mutable std::mutex mutex;
+    std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> freeList;
+};
+
 struct LinuxDmabufPool::GbmState {
+    std::mutex mutex;
     void* lib = nullptr;
     int drmFd = -1;
     void* device = nullptr;
@@ -170,8 +181,10 @@ struct LinuxDmabufPool::GbmState {
     uint32_t (*boGetStride)(void*) = nullptr;
     uint32_t (*boGetOffset)(void*, int) = nullptr;
     uint64_t (*boGetModifier)(void*) = nullptr;
+    int (*boGetPlaneCount)(void*) = nullptr;
 
     ~GbmState() {
+        std::lock_guard<std::mutex> lock(mutex);
         if (device && destroyDevice) destroyDevice(device);
         if (drmFd >= 0) ::close(drmFd);
         if (lib) ::dlclose(lib);
@@ -196,6 +209,22 @@ QImage LinuxDmabufFrameBuffer::readbackToQImage() const {
     }
     void* mapped = ::mmap(nullptr, static_cast<size_t>(needed), PROT_READ, MAP_SHARED, fd, 0);
     if (mapped == MAP_FAILED || mapped == nullptr) return {};
+    struct DmaBufReadSync {
+        int syncFd = -1;
+        bool active = false;
+        explicit DmaBufReadSync(int f) noexcept : syncFd(f) {
+            dma_buf_sync s{};
+            s.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
+            active = (::ioctl(syncFd, DMA_BUF_IOCTL_SYNC, &s) == 0);
+        }
+        ~DmaBufReadSync() {
+            if (active) {
+                dma_buf_sync s{};
+                s.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+                (void)::ioctl(syncFd, DMA_BUF_IOCTL_SYNC, &s);
+            }
+        }
+    } syncGuard(fd);
     QImage out(static_cast<int>(width), static_cast<int>(height), QImage::Format_RGBA8888);
     if (!out.isNull()) {
         const auto* base = static_cast<const uint8_t*>(mapped) + offsetBytes;
@@ -215,39 +244,41 @@ QImage LinuxDmabufFrameBuffer::readbackToQImage() const {
     return out;
 }
 
-LinuxDmabufPool::LinuxDmabufPool() = default;
+LinuxDmabufPool::LinuxDmabufPool() : storage_(std::make_shared<PoolStorage>()) {}
 LinuxDmabufPool::~LinuxDmabufPool() { clear(); }
 
 void LinuxDmabufPool::clear() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    pool_.clear();
+    std::lock_guard<std::mutex> lock(storage_->mutex);
+    storage_->freeList.clear();
 }
 
 size_t LinuxDmabufPool::pooledCount() const noexcept {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return pool_.size();
+    std::lock_guard<std::mutex> lock(storage_->mutex);
+    return storage_->freeList.size();
 }
 
-void LinuxDmabufPool::ensureGbmProbed() {
-    if (gbmProbed_) return;
+void LinuxDmabufPool::configureTargetDevice(std::string drmRenderNode, bool isSoftwareGl) {
+    std::lock_guard<std::mutex> lock(storage_->mutex);
+    if (drmRenderNode_ == drmRenderNode && isSoftwareGl_ == isSoftwareGl) return;
+    drmRenderNode_ = std::move(drmRenderNode);
+    isSoftwareGl_ = isSoftwareGl;
+    gbmProbed_ = false;
+    gbmDisabled_ = false;
+    gbm_.reset();
+    storage_->freeList.clear();
+}
+
+void LinuxDmabufPool::disableGbm() noexcept {
+    std::lock_guard<std::mutex> lock(storage_->mutex);
+    gbmDisabled_ = true;
+    gbm_.reset();
+    storage_->freeList.clear();
+}
+
+void LinuxDmabufPool::ensureGbmProbedLocked() {
+    if (gbmProbed_ || gbmDisabled_ || isSoftwareGl_ || drmRenderNode_.empty()) return;
     gbmProbed_ = true;
-    const char* renderNode = nullptr;
-    const EglGlProcs& procs = resolveEglGlProcs();
-    if (procs.ok && procs.eglQueryDisplayAttribEXT && procs.eglQueryDeviceStringEXT) {
-        EglDisplay curDpy = procs.eglGetCurrentDisplay();
-        EglAttrib devAttr = 0;
-        if (curDpy && procs.eglQueryDisplayAttribEXT(curDpy, kEglDeviceExt, &devAttr) && devAttr != 0) {
-            renderNode = procs.eglQueryDeviceStringEXT(reinterpret_cast<void*>(devAttr), kEglDrmRenderNodeFileExt);
-        }
-    }
-    if (!renderNode || *renderNode == '\0') {
-        if (::access("/dev/dri/renderD128", R_OK | W_OK) == 0) {
-            renderNode = "/dev/dri/renderD128";
-        } else {
-            return;
-        }
-    }
-    const int drmFd = ::open(renderNode, O_RDWR | O_CLOEXEC);
+    const int drmFd = ::open(drmRenderNode_.c_str(), O_RDWR | O_CLOEXEC);
     if (drmFd < 0) return;
     void* lib = ::dlopen("libgbm.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!lib) {
@@ -265,6 +296,7 @@ void LinuxDmabufPool::ensureGbmProbed() {
     state->boGetStride = reinterpret_cast<uint32_t (*)(void*)>(::dlsym(lib, "gbm_bo_get_stride"));
     state->boGetOffset = reinterpret_cast<uint32_t (*)(void*, int)>(::dlsym(lib, "gbm_bo_get_offset"));
     state->boGetModifier = reinterpret_cast<uint64_t (*)(void*)>(::dlsym(lib, "gbm_bo_get_modifier"));
+    state->boGetPlaneCount = reinterpret_cast<int (*)(void*)>(::dlsym(lib, "gbm_bo_get_plane_count"));
     if (!state->createDevice || !state->destroyDevice || !state->boCreate ||
         !state->boDestroy || !state->boGetFd || !state->boGetStride) {
         return;
@@ -275,50 +307,61 @@ void LinuxDmabufPool::ensureGbmProbed() {
     }
 }
 
-std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateGbmBuffer(
+std::unique_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateGbmBufferLocked(
     uint32_t width,
     uint32_t height,
     uint32_t pixelFormat
 ) {
     if (!gbm_ || !gbm_->device) return nullptr;
+    auto gbmRef = gbm_;
+    std::lock_guard<std::mutex> gbmLock(gbmRef->mutex);
     const uint32_t fourcc = (pixelFormat == 3u) ? kDrmFormatArgb8888 : kDrmFormatAbgr8888;
-    void* bo = gbm_->boCreate(gbm_->device, width, height, fourcc, kGbmBoUseRendering | kGbmBoUseLinear);
+    bool requestedLinear = true;
+    void* bo = gbmRef->boCreate(gbmRef->device, width, height, fourcc, kGbmBoUseRendering | kGbmBoUseLinear);
     if (!bo) {
-        bo = gbm_->boCreate(gbm_->device, width, height, fourcc, kGbmBoUseRendering);
+        requestedLinear = false;
+        bo = gbmRef->boCreate(gbmRef->device, width, height, fourcc, kGbmBoUseRendering);
     }
     if (!bo) return nullptr;
 
-    auto gbmRef = gbm_;
     std::shared_ptr<void> boOwner(bo, [gbmRef](void* ptr) {
-        if (ptr && gbmRef && gbmRef->boDestroy) gbmRef->boDestroy(ptr);
+        if (ptr && gbmRef && gbmRef->boDestroy) {
+            std::lock_guard<std::mutex> destroyLock(gbmRef->mutex);
+            gbmRef->boDestroy(ptr);
+        }
     });
-    const int fd = gbm_->boGetFd(bo);
-    const uint32_t stride = gbm_->boGetStride(bo);
-    if (fd < 0 || stride < width * 4u) {
+    if (gbmRef->boGetPlaneCount && gbmRef->boGetPlaneCount(bo) != 1) {
+        return nullptr;
+    }
+    const int fd = gbmRef->boGetFd(bo);
+    const uint32_t stride = gbmRef->boGetStride(bo);
+    if (fd < 0 || static_cast<uint64_t>(stride) < static_cast<uint64_t>(width) * 4ull) {
         if (fd >= 0) ::close(fd);
         return nullptr;
     }
-    auto buf = std::make_shared<LinuxDmabufFrameBuffer>();
+    auto buf = std::make_unique<LinuxDmabufFrameBuffer>();
     buf->fd = static_cast<int32_t>(fd);
     buf->width = width;
     buf->height = height;
     buf->strideBytes = stride;
-    buf->offsetBytes = gbm_->boGetOffset ? gbm_->boGetOffset(bo, 0) : 0u;
+    buf->offsetBytes = gbmRef->boGetOffset ? gbmRef->boGetOffset(bo, 0) : 0u;
     buf->pixelFormat = pixelFormat;
     buf->drmFourcc = fourcc;
-    if (gbm_->boGetModifier) {
-        const uint64_t mod = gbm_->boGetModifier(bo);
+    if (gbmRef->boGetModifier) {
+        const uint64_t mod = gbmRef->boGetModifier(bo);
         if (mod != kDrmFormatModInvalid) {
             buf->drmModifier = mod;
             buf->hasExplicitModifier = true;
         }
     }
-    buf->isLinearMappable = (!buf->hasExplicitModifier || buf->drmModifier == kDrmFormatModLinear);
+    buf->isLinearMappable = buf->hasExplicitModifier
+        ? (buf->drmModifier == kDrmFormatModLinear)
+        : requestedLinear;
     buf->backingOwner = std::move(boOwner);
     return buf;
 }
 
-std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateMemfdBuffer(
+std::unique_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateMemfdBuffer(
     uint32_t width,
     uint32_t height,
     uint32_t pixelFormat
@@ -339,7 +382,7 @@ std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateMemfdBuffer(
         ::close(fd);
         return nullptr;
     }
-    auto buf = std::make_shared<LinuxDmabufFrameBuffer>();
+    auto buf = std::make_unique<LinuxDmabufFrameBuffer>();
     buf->fd = static_cast<int32_t>(fd);
     buf->width = width;
     buf->height = height;
@@ -359,43 +402,53 @@ std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::acquire(
     uint32_t pixelFormat
 ) {
     if (width == 0u || height == 0u || (pixelFormat != 1u && pixelFormat != 3u)) return nullptr;
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& entry : pool_) {
-        if (entry && entry.use_count() == 1 &&
-            entry->width == width && entry->height == height && entry->pixelFormat == pixelFormat) {
-            return entry;
-        }
-    }
-    ensureGbmProbed();
-    auto created = allocateGbmBuffer(width, height, pixelFormat);
-    if (!created) {
-        created = allocateMemfdBuffer(width, height, pixelFormat);
-    }
-    if (!created) return nullptr;
-
-    // Evict stale unused entries of mismatched dimensions before pushing.
-    for (auto it = pool_.begin(); it != pool_.end(); ) {
-        if (!*it || (it->use_count() == 1 && ((*it)->width != width || (*it)->height != height))) {
-            it = pool_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    if (pool_.size() < kMaxPooledBuffers) {
-        pool_.push_back(created);
-    } else {
-        for (auto& slot : pool_) {
-            if (slot.use_count() == 1) {
-                slot = created;
+    std::unique_ptr<LinuxDmabufFrameBuffer> taken;
+    {
+        std::lock_guard<std::mutex> lock(storage_->mutex);
+        for (auto it = storage_->freeList.begin(); it != storage_->freeList.end(); ++it) {
+            if (*it && (*it)->width == width && (*it)->height == height && (*it)->pixelFormat == pixelFormat) {
+                taken = std::move(*it);
+                storage_->freeList.erase(it);
                 break;
             }
         }
+        if (!taken) {
+            // Drop mismatched idle entries before creating a fresh buffer.
+            storage_->freeList.erase(
+                std::remove_if(storage_->freeList.begin(), storage_->freeList.end(),
+                               [width, height](const std::unique_ptr<LinuxDmabufFrameBuffer>& e) {
+                                   return !e || e->width != width || e->height != height;
+                               }),
+                storage_->freeList.end()
+            );
+            ensureGbmProbedLocked();
+            taken = allocateGbmBufferLocked(width, height, pixelFormat);
+            if (!taken) {
+                taken = allocateMemfdBuffer(width, height, pixelFormat);
+            }
+        }
     }
-    return created;
+    if (!taken) return nullptr;
+    std::weak_ptr<PoolStorage> weakStorage = storage_;
+    return std::shared_ptr<LinuxDmabufFrameBuffer>(
+        taken.release(),
+        [weakStorage](LinuxDmabufFrameBuffer* raw) {
+            if (!raw) return;
+            if (auto st = weakStorage.lock()) {
+                std::lock_guard<std::mutex> lock(st->mutex);
+                if (st->freeList.size() < kMaxPooledBuffers) {
+                    st->freeList.emplace_back(raw);
+                    return;
+                }
+            }
+            delete raw;
+        }
+    );
 }
 
 ImportedGlTextureGuard::ImportedGlTextureGuard(
     void* eglDisplay,
+    void* eglContext,
     void* eglImage,
     uint32_t glTexture,
     FnDestroyEglImage destroyImageFn,
@@ -403,6 +456,7 @@ ImportedGlTextureGuard::ImportedGlTextureGuard(
     std::shared_ptr<const LinuxDmabufFrameBuffer> backingBuf
 ) noexcept
     : eglDisplay_(eglDisplay),
+      eglContext_(eglContext),
       eglImage_(eglImage),
       glTexture_(glTexture),
       destroyImageFn_(destroyImageFn),
@@ -413,12 +467,14 @@ ImportedGlTextureGuard::~ImportedGlTextureGuard() { reset(); }
 
 ImportedGlTextureGuard::ImportedGlTextureGuard(ImportedGlTextureGuard&& other) noexcept
     : eglDisplay_(other.eglDisplay_),
+      eglContext_(other.eglContext_),
       eglImage_(other.eglImage_),
       glTexture_(other.glTexture_),
       destroyImageFn_(other.destroyImageFn_),
       deleteTexturesFn_(other.deleteTexturesFn_),
       backingBuf_(std::move(other.backingBuf_)) {
     other.eglDisplay_ = nullptr;
+    other.eglContext_ = nullptr;
     other.eglImage_ = nullptr;
     other.glTexture_ = 0u;
     other.destroyImageFn_ = nullptr;
@@ -429,12 +485,14 @@ ImportedGlTextureGuard& ImportedGlTextureGuard::operator=(ImportedGlTextureGuard
     if (this != &other) {
         reset();
         eglDisplay_ = other.eglDisplay_;
+        eglContext_ = other.eglContext_;
         eglImage_ = other.eglImage_;
         glTexture_ = other.glTexture_;
         destroyImageFn_ = other.destroyImageFn_;
         deleteTexturesFn_ = other.deleteTexturesFn_;
         backingBuf_ = std::move(other.backingBuf_);
         other.eglDisplay_ = nullptr;
+        other.eglContext_ = nullptr;
         other.eglImage_ = nullptr;
         other.glTexture_ = 0u;
         other.destroyImageFn_ = nullptr;
@@ -446,7 +504,8 @@ ImportedGlTextureGuard& ImportedGlTextureGuard::operator=(ImportedGlTextureGuard
 void ImportedGlTextureGuard::reset() noexcept {
     if (glTexture_ != 0u && deleteTexturesFn_ != nullptr) {
         const EglGlProcs& p = resolveEglGlProcs();
-        if (p.eglGetCurrentContext && p.eglGetCurrentContext() != nullptr) {
+        if (p.eglGetCurrentDisplay && p.eglGetCurrentContext &&
+            p.eglGetCurrentDisplay() == eglDisplay_ && p.eglGetCurrentContext() == eglContext_) {
             deleteTexturesFn_(1, &glTexture_);
         }
     }
@@ -455,25 +514,55 @@ void ImportedGlTextureGuard::reset() noexcept {
         destroyImageFn_(eglDisplay_, eglImage_);
     }
     eglImage_ = nullptr;
+    eglContext_ = nullptr;
     eglDisplay_ = nullptr;
     destroyImageFn_ = nullptr;
     deleteTexturesFn_ = nullptr;
     backingBuf_.reset();
 }
 
-bool LinuxDmabufSurface::canImportOnCurrentContext(QQuickWindow* window) noexcept {
-    if (window == nullptr) return false;
+DmabufContextCaps LinuxDmabufSurface::probeCurrentContext(QQuickWindow* window) noexcept {
+    DmabufContextCaps caps{};
+    if (window == nullptr) return caps;
     auto* ri = window->rendererInterface();
-    if (ri == nullptr || ri->graphicsApi() != QSGRendererInterface::OpenGL) return false;
+    if (ri == nullptr || ri->graphicsApi() != QSGRendererInterface::OpenGL) return caps;
     const EglGlProcs& p = resolveEglGlProcs();
-    if (!p.ok) return false;
+    if (!p.ok) return caps;
     EglDisplay dpy = p.eglGetCurrentDisplay();
     EglContext ctx = p.eglGetCurrentContext();
-    if (dpy == nullptr || ctx == nullptr) return false;
+    if (dpy == nullptr || ctx == nullptr) return caps;
     const char* eglExts = p.eglQueryString(dpy, kEglExtensions);
     const bool hasKhr = hasExtToken(eglExts, "EGL_KHR_image_base") || hasExtToken(eglExts, "EGL_KHR_image");
     const bool hasDma = hasExtToken(eglExts, "EGL_EXT_image_dma_buf_import");
-    return hasKhr && hasDma && hasGlExt(p, "GL_OES_EGL_image");
+    caps.canImport = hasKhr && hasDma && hasGlExt(p, "GL_OES_EGL_image");
+    caps.hasModifiers = hasExtToken(eglExts, "EGL_EXT_image_dma_buf_import_modifiers");
+    const char* swEnv = std::getenv("LIBGL_ALWAYS_SOFTWARE");
+    bool envSoft = swEnv != nullptr && swEnv[0] != '\0' && swEnv[0] != '0';
+    bool glSoft = false;
+    if (p.glGetString) {
+        const auto* rend = reinterpret_cast<const char*>(p.glGetString(kGlRenderer));
+        if (rend != nullptr) {
+            glSoft = (std::strstr(rend, "llvmpipe") != nullptr ||
+                      std::strstr(rend, "softpipe") != nullptr ||
+                      std::strstr(rend, "swrast") != nullptr ||
+                      std::strstr(rend, "lavapipe") != nullptr);
+        }
+    }
+    caps.isSoftwareGl = envSoft || glSoft;
+    if (!caps.isSoftwareGl && p.eglQueryDisplayAttribEXT && p.eglQueryDeviceStringEXT) {
+        EglAttrib devAttr = 0;
+        if (p.eglQueryDisplayAttribEXT(dpy, kEglDeviceExt, &devAttr) && devAttr != 0) {
+            const char* node = p.eglQueryDeviceStringEXT(reinterpret_cast<void*>(devAttr), kEglDrmRenderNodeFileExt);
+            if (node != nullptr && *node != '\0' && ::access(node, R_OK | W_OK) == 0) {
+                caps.drmRenderNode = node;
+            }
+        }
+    }
+    return caps;
+}
+
+bool LinuxDmabufSurface::canImportOnCurrentContext(QQuickWindow* window) noexcept {
+    return probeCurrentContext(window).canImport;
 }
 
 QSGTexture* LinuxDmabufSurface::importToQsgTexture(
@@ -483,8 +572,15 @@ QSGTexture* LinuxDmabufSurface::importToQsgTexture(
 ) noexcept {
     outGuard.reset();
     if (!buffer || !buffer->isValid() || !canImportOnCurrentContext(window)) return nullptr;
+    constexpr uint32_t kMaxEglInt = static_cast<uint32_t>(std::numeric_limits<EglInt>::max());
+    if (buffer->width > kMaxEglInt || buffer->height > kMaxEglInt ||
+        buffer->offsetBytes > kMaxEglInt || buffer->strideBytes > kMaxEglInt ||
+        static_cast<uint64_t>(buffer->strideBytes) < static_cast<uint64_t>(buffer->width) * 4ull) {
+        return nullptr;
+    }
     const EglGlProcs& p = resolveEglGlProcs();
     EglDisplay dpy = p.eglGetCurrentDisplay();
+    EglContext ctx = p.eglGetCurrentContext();
     const char* eglExts = p.eglQueryString(dpy, kEglExtensions);
     const bool hasModifiers = hasExtToken(eglExts, "EGL_EXT_image_dma_buf_import_modifiers");
 
@@ -502,7 +598,7 @@ QSGTexture* LinuxDmabufSurface::importToQsgTexture(
     attrs[ai++] = static_cast<EglInt>(buffer->offsetBytes);
     attrs[ai++] = kEglDmaBufPlane0PitchExt;
     attrs[ai++] = static_cast<EglInt>(buffer->strideBytes);
-    if (buffer->hasExplicitModifier) {
+    if (buffer->hasExplicitModifier && (hasModifiers || buffer->drmModifier != kDrmFormatModLinear)) {
         if (!hasModifiers) return nullptr;
         attrs[ai++] = kEglDmaBufPlane0ModLoExt;
         attrs[ai++] = static_cast<EglInt>(static_cast<uint32_t>(buffer->drmModifier & 0xffffffffull));
@@ -515,6 +611,8 @@ QSGTexture* LinuxDmabufSurface::importToQsgTexture(
     if (eglImg == nullptr) return nullptr;
 
     while (p.glGetError() != kGlNoError) {}
+    int32_t prevBinding = 0;
+    if (p.glGetIntegerv) p.glGetIntegerv(kGlTextureBinding2D, &prevBinding);
     uint32_t glTex = 0u;
     p.glGenTextures(1, &glTex);
     if (glTex == 0u) {
@@ -528,7 +626,7 @@ QSGTexture* LinuxDmabufSurface::importToQsgTexture(
     p.glTexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
     p.glEGLImageTargetTexture2DOES(kGlTexture2D, eglImg);
     const uint32_t glErr = p.glGetError();
-    p.glBindTexture(kGlTexture2D, 0u);
+    p.glBindTexture(kGlTexture2D, static_cast<uint32_t>(prevBinding));
     if (glErr != kGlNoError) {
         p.glDeleteTextures(1, &glTex);
         p.eglDestroyImageKHR(dpy, eglImg);
@@ -547,7 +645,7 @@ QSGTexture* LinuxDmabufSurface::importToQsgTexture(
         return nullptr;
     }
 
-    outGuard = ImportedGlTextureGuard(dpy, eglImg, glTex, p.eglDestroyImageKHR, p.glDeleteTextures, buffer);
+    outGuard = ImportedGlTextureGuard(dpy, ctx, eglImg, glTex, p.eglDestroyImageKHR, p.glDeleteTextures, buffer);
     return qsgTex;
 }
 

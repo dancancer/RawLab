@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <vector>
 
 namespace rawlab {
 namespace {
@@ -20,6 +21,19 @@ struct ViewportRootNode final : public QSGNode {
     QSGSimpleTextureNode* beforeClipLayer = nullptr;
     ImportedGlTextureGuard afterDmabufGuard;
     ImportedGlTextureGuard beforeDmabufGuard;
+    std::vector<ImportedGlTextureGuard> retiredGuards[2];
+    uint32_t retireParity = 0u;
+
+    void advanceRetireRing() noexcept {
+        retireParity ^= 1u;
+        retiredGuards[retireParity].clear();
+    }
+
+    void retireGuard(ImportedGlTextureGuard&& guard) {
+        if (guard.isValid()) {
+            retiredGuards[retireParity].push_back(std::move(guard));
+        }
+    }
 
     ~ViewportRootNode() override {
         // Delete child texture nodes (and their QSGTexture wrappers) BEFORE releasing native GL/EGLImage handles.
@@ -30,6 +44,8 @@ struct ViewportRootNode final : public QSGNode {
         afterLayer = beforeLayer = roiLayer = clipLayer = beforeClipLayer = nullptr;
         afterDmabufGuard.reset();
         beforeDmabufGuard.reset();
+        retiredGuards[0].clear();
+        retiredGuards[1].clear();
     }
 };
 
@@ -37,15 +53,18 @@ QSGTexture* createFrameTexture(
     QQuickWindow* win,
     const RenderedFrame& frame,
     ImportedGlTextureGuard& outGuard,
-    bool& outUsedZeroCopy
+    bool& outUsedZeroCopy,
+    bool& outImportFailed
 ) {
     outGuard.reset();
     outUsedZeroCopy = false;
+    outImportFailed = false;
     if (frame.dmabuf && frame.dmabuf->isValid()) {
         if (QSGTexture* zcTex = LinuxDmabufSurface::importToQsgTexture(win, frame.dmabuf, outGuard)) {
             outUsedZeroCopy = true;
             return zcTex;
         }
+        outImportFailed = true;
         const QImage fallback = frame.resolveCpuImage();
         if (!fallback.isNull()) {
             return win->createTextureFromImage(fallback, QQuickWindow::TextureIsOpaque);
@@ -185,11 +204,12 @@ void syncBeforeLayer(
     const QRectF& targetRect,
     double splitPos,
     std::atomic<uint64_t>& zcUploads,
-    std::atomic<uint64_t>& hostUploads
+    std::atomic<uint64_t>& hostUploads,
+    const std::function<void()>& onImportFailed
 ) {
     if (!splitActive) {
         removeLayer(root, root->beforeLayer);
-        root->beforeDmabufGuard.reset();
+        root->retireGuard(std::move(root->beforeDmabufGuard));
         return;
     }
     if (!snap.uploadCompare && root->beforeLayer == nullptr) {
@@ -199,11 +219,14 @@ void syncBeforeLayer(
     if (snap.uploadCompare && snap.compareToUpload) {
         ImportedGlTextureGuard newGuard;
         bool usedZeroCopy = false;
-        QSGTexture* cmpTex = createFrameTexture(win, *snap.compareToUpload, newGuard, usedZeroCopy);
+        bool importFailed = false;
+        QSGTexture* cmpTex = createFrameTexture(win, *snap.compareToUpload, newGuard, usedZeroCopy, importFailed);
+        if (importFailed && onImportFailed) onImportFailed();
         if (cmpTex != nullptr) {
             ImportedGlTextureGuard prevGuard = std::move(root->beforeDmabufGuard);
             (void)attachOrUpdateLayerTexture(root, root->beforeLayer, {root->afterLayer}, cmpTex);
             root->beforeDmabufGuard = std::move(newGuard);
+            root->retireGuard(std::move(prevGuard));
             if (usedZeroCopy) zcUploads.fetch_add(1u, std::memory_order_release);
             else hostUploads.fetch_add(1u, std::memory_order_release);
         }
@@ -264,7 +287,8 @@ bool syncAfterLayerUpload(
     PaintSnapshot& snap,
     std::atomic<uint64_t>& zcUploads,
     std::atomic<uint64_t>& hostUploads,
-    const std::function<void(const RenderedFrame&)>& onFreshUploaded
+    const std::function<void(const RenderedFrame&)>& onFreshUploaded,
+    const std::function<void()>& onImportFailed
 ) {
     if (!snap.uploadNew && (root == nullptr || root->afterLayer == nullptr) && snap.activeFrame) {
         snap.frameToUpload = snap.activeFrame;
@@ -273,12 +297,15 @@ bool syncAfterLayerUpload(
     if (!snap.uploadNew || !snap.frameToUpload) return true;
     ImportedGlTextureGuard newGuard;
     bool usedZeroCopy = false;
-    QSGTexture* tex = createFrameTexture(win, *snap.frameToUpload, newGuard, usedZeroCopy);
+    bool importFailed = false;
+    QSGTexture* tex = createFrameTexture(win, *snap.frameToUpload, newGuard, usedZeroCopy, importFailed);
+    if (importFailed && onImportFailed) onImportFailed();
     if (tex == nullptr) return false;
     if (root == nullptr) root = new ViewportRootNode();
     ImportedGlTextureGuard prevGuard = std::move(root->afterDmabufGuard);
     (void)attachOrUpdateLayerTexture(root, root->afterLayer, {}, tex);
     root->afterDmabufGuard = std::move(newGuard);
+    root->retireGuard(std::move(prevGuard));
     if (usedZeroCopy) zcUploads.fetch_add(1u, std::memory_order_release);
     else hostUploads.fetch_add(1u, std::memory_order_release);
     if (snap.isFreshUpload && onFreshUploaded) onFreshUploaded(*snap.frameToUpload);
@@ -357,6 +384,10 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
     if (snap.shouldClear) { delete oldNode; return nullptr; }
 
     auto* root = static_cast<ViewportRootNode*>(oldNode);
+    if (root != nullptr) {
+        root->advanceRetireRing();
+    }
+    auto onImportFailed = [this] { handleDmabufImportFailureOnRenderThread(); };
     const bool afterOk = syncAfterLayerUpload(
         win, root, snap, zeroCopyUploadCount_, hostImageUploadCount_,
         [this](const RenderedFrame& f) {
@@ -374,9 +405,10 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
                 },
                 Qt::QueuedConnection
             );
-        }
+        },
+        onImportFailed
     );
-    if (!afterOk) return oldNode;
+    if (!afterOk && root == nullptr) return nullptr;
 
     if (root == nullptr || !snap.activeFrame) return root;
 
@@ -389,7 +421,7 @@ QSGNode* RawViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
     const double s = std::clamp(splitPosition_, 0.05, 0.95);
 
     applyFullOrHalfSlice(root->afterLayer, targetRect, splitActive, false, s);
-    syncBeforeLayer(win, root, splitActive, snap, targetRect, s, zeroCopyUploadCount_, hostImageUploadCount_);
+    syncBeforeLayer(win, root, splitActive, snap, targetRect, s, zeroCopyUploadCount_, hostImageUploadCount_, onImportFailed);
 
     const bool roiValid = !snap.clearRoi && snap.activeRoi && !snap.activeFrame->isMaskPreview &&
                           snap.activeRoi->photoEpoch == snap.activeFrame->photoEpoch &&

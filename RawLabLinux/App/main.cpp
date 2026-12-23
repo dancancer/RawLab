@@ -395,8 +395,12 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION") &&
-        !qEnvironmentVariableIsSet("RAWLAB_DISABLE_XCB_EGL")) {
+    const QString disableXcbEgl = qEnvironmentVariable("RAWLAB_DISABLE_XCB_EGL").trimmed();
+    const bool xcbEglDisabled = !disableXcbEgl.isEmpty() &&
+                                disableXcbEgl != QStringLiteral("0") &&
+                                disableXcbEgl.compare(QStringLiteral("false"), Qt::CaseInsensitive) != 0 &&
+                                disableXcbEgl.compare(QStringLiteral("no"), Qt::CaseInsensitive) != 0;
+    if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION") && !xcbEglDisabled) {
         qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
     }
     QGuiApplication app(argc, argv);

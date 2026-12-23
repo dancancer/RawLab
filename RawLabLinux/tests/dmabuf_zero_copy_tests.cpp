@@ -12,10 +12,14 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -25,7 +29,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <mutex>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 namespace {
 
@@ -64,6 +73,43 @@ int maxImageChannelDiff(const QImage& a, const QImage& b, double* outMeanAbs = n
     return maxDiff;
 }
 
+QJsonObject callAgentRpc(const QString& socketPath, const QString& token, const QString& method) {
+    auto fut = std::async(std::launch::async, [=]() -> QJsonObject {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return {};
+        struct timeval tv{5, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray u8 = socketPath.toUtf8();
+        if (static_cast<size_t>(u8.size()) >= sizeof(addr.sun_path)) { ::close(fd); return {}; }
+        std::memcpy(addr.sun_path, u8.constData(), static_cast<size_t>(u8.size()));
+        const socklen_t len = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + u8.size() + 1u);
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), len) != 0) { ::close(fd); return {}; }
+        QJsonObject params{{QStringLiteral("_auth"), QJsonObject{{QStringLiteral("token"), token}}}};
+        QJsonObject req{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")}, {QStringLiteral("id"), 1},
+                        {QStringLiteral("method"), method}, {QStringLiteral("params"), params}};
+        QByteArray line = QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n';
+        if (::send(fd, line.constData(), static_cast<size_t>(line.size()), MSG_NOSIGNAL) <= 0) { ::close(fd); return {}; }
+        QByteArray resp;
+        char buf[4096];
+        while (!resp.contains('\n')) {
+            const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            resp.append(buf, static_cast<qsizetype>(n));
+        }
+        ::close(fd);
+        const int nl = resp.indexOf('\n');
+        return QJsonDocument::fromJson(nl >= 0 ? resp.left(nl) : resp).object();
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (fut.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready &&
+           std::chrono::steady_clock::now() < deadline) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    return fut.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready ? fut.get() : QJsonObject{};
+}
+
 }  // namespace
 
 class DmabufZeroCopyTests : public QObject {
@@ -72,6 +118,7 @@ class DmabufZeroCopyTests : public QObject {
 private slots:
     void testCapsAndPoolFdReuse();
     void testWorkerZeroCopyPixelParityStatsAndFallbacks();
+    void testTiledDmabufLoupeRecoveryAndScopes();
     void testLiveXvfbEglZeroCopyImportParityAndFdLeaks();
 };
 
@@ -200,9 +247,39 @@ void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
     QCOMPARE(offFrame->backend, static_cast<int>(SONY2FUJI_BACKEND_CPU));
     QVERIFY(maxImageChannelDiff(readback, offFrame->image) <= 2);
 
-    // 4. Soft-proofing CPU display transform falls back seamlessly to host buffer in GPU_AUTO
+    // 4. Soft-proofing CPU display transform falls back seamlessly to host buffer in GPU_AUTO and preserves gamut backup
     const auto spFrame = runRender(4u, SONY2FUJI_GPU_AUTO, true, true);
     QVERIFY(spFrame && spFrame->dmabuf == nullptr && !spFrame->image.isNull());
+    QVERIFY(!spFrame->gamutImage.isNull());
+
+    // 4b. GPU_FORCE with progressive Stage-1 and non-default geometry crop succeeds cleanly on GLES without false HardError
+    {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            lastFrame.reset();
+            lastError.clear();
+        }
+        worker.setForceDmabufForTest(true);
+        rawlab::DevelopJob forceJob{};
+        forceJob.type = rawlab::DevelopJob::Type::Render;
+        forceJob.photoEpoch = 2u;
+        forceJob.paramEpoch = 5u;
+        forceJob.photoPath = fixtureDngPath().toStdString();
+        forceJob.params.exposureEv = 0.25;
+        forceJob.params.geometry.cropX = 0.1;
+        forceJob.params.geometry.cropY = 0.1;
+        forceJob.params.geometry.cropWidth = 0.8;
+        forceJob.params.geometry.cropHeight = 0.8;
+        forceJob.previewLongEdge = 512u;
+        forceJob.allowProgressiveStage1 = true;
+        forceJob.gpuMode = SONY2FUJI_GPU_FORCE;
+        worker.enqueueRender(std::move(forceJob));
+        QVERIFY(worker.waitForIdle(10000));
+        std::lock_guard<std::mutex> lock(mtx);
+        QVERIFY2(lastError.isEmpty(), qPrintable(lastError));
+        QVERIFY(lastFrame && lastFrame->hasPixelPayload());
+        QCOMPARE(lastFrame->backend, static_cast<int>(SONY2FUJI_BACKEND_GLES));
+    }
 
     // 5. GPU_FORCE rejects invalid surface descriptors cleanly without faking CPU success
     sony2fuji_session* forceSess = nullptr;
@@ -241,6 +318,83 @@ void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
     QCOMPARE(sony2fuji_session_render_surface(forceSess, &opts, nullptr, &badDesc, nullptr, nullptr),
              SONY2FUJI_STATUS_UNSUPPORTED);
     sony2fuji_session_destroy(forceSess);
+}
+
+void DmabufZeroCopyTests::testTiledDmabufLoupeRecoveryAndScopes() {
+    if (qEnvironmentVariableIntValue("RAWLAB_DMABUF_LIVE_CHILD") == 1) {
+        return;
+    }
+
+    // 1. Synthetic tiled (non-linear) DMA-BUF refuses CPU mmap readback
+    rawlab::LinuxDmabufPool pool;
+    auto tiledBuf = pool.acquire(128u, 96u, SONY2FUJI_PIXEL_RGBA8);
+    QVERIFY(tiledBuf && tiledBuf->isValid());
+    tiledBuf->hasExplicitModifier = true;
+    tiledBuf->drmModifier = 0x0100000000000001ull;
+    tiledBuf->isLinearMappable = false;
+    auto tiledFrame = std::make_shared<rawlab::RenderedFrame>();
+    tiledFrame->dmabuf = tiledBuf;
+    QVERIFY(tiledFrame->hasPixelPayload());
+    QVERIFY(tiledFrame->resolveCpuImage().isNull());
+
+    // 2. Controller + Loupe + Viewport recovery + JPEG estimate + Agent get_scopes
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-tiled-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    rawlab::RawViewportItem viewport;
+    ctrl.attachViewport(&viewport);
+    ctrl.attachViewport(&viewport);  // Repeated attach must not duplicate signals
+
+    ctrl.openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 10000);
+    QVERIFY(ctrl.latestFrame() != nullptr);
+
+    // 2a. Bounded clipping fallback on tiled neutral/compare frames (zero infinite loop)
+    ctrl.loupe()->setClippingWarningsEnabled(true);
+    ctrl.setComparingBefore(true);
+    QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 10000);
+    auto tiledNeutral = std::make_shared<rawlab::RenderedFrame>();
+    tiledNeutral->dmabuf = tiledBuf;
+    tiledNeutral->photoEpoch = ctrl.currentPhotoEpoch();
+    tiledNeutral->paramEpoch = ctrl.currentParamEpoch();
+    tiledNeutral->isNeutralCompare = true;
+    tiledNeutral->hasClippingMask = false;
+    QSignalSpy frameReadySpy(&ctrl, &rawlab::DevelopController::frameReady);
+    ctrl.loupe()->onFrameSettled(tiledNeutral);
+    ctrl.loupe()->onFrameSettled(tiledNeutral);  // Deduplicated: must not loop or re-schedule
+    QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 10000);
+    QVERIFY2(frameReadySpy.count() <= 2,
+             qPrintable(QStringLiteral("Expected bounded neutral clipping fallback, got %1").arg(frameReadySpy.count())));
+    ctrl.setComparingBefore(false);
+    QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 10000);
+
+    // 2b. Runtime dmabufImportFailed recovery switches worker off DMA-BUF and recovers a host-buffer frame
+    ctrl.worker().setForceDmabufForTest(true);
+    const quint64 preZcEpoch = ctrl.currentParamEpoch() + 1u;
+    ctrl.setExposureEv(0.25, false);
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= preZcEpoch, 10000);
+    QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    ctrl.worker().setForceDmabufForTest(false);
+    const quint64 beforeRecoverEpoch = ctrl.currentParamEpoch();
+    emit viewport.dmabufImportFailed();
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > beforeRecoverEpoch, 10000);
+    QVERIFY(ctrl.latestFrame() && !ctrl.latestFrame()->image.isNull());
+
+    // 2c. estimateJpegSize and Agent get_scopes succeed on DMA-BUF frames (without GUI-thread readback)
+    ctrl.worker().setForceDmabufForTest(true);
+    const quint64 zcScopeEpoch = ctrl.currentParamEpoch() + 1u;
+    ctrl.setExposureEv(0.35, false);
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= zcScopeEpoch, 10000);
+    QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    const QVariantMap est = ctrl.estimateJpegSize(90, 0, 1024);
+    QVERIFY(est.value(QStringLiteral("valid")).toBool());
+    QVERIFY(est.value(QStringLiteral("estimatedBytes")).toULongLong() > 0ull);
+
+    QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-dmabuf")));
+    const QJsonObject scResp = callAgentRpc(ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("get_scopes"));
+    QCOMPARE(scResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("histogram")).toArray().size(), 256);
+    ctrl.worker().setForceDmabufForTest(false);
 }
 
 void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {

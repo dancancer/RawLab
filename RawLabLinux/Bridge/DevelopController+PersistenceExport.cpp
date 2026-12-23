@@ -467,21 +467,49 @@ void DevelopController::setPreviewLongEdge(int edge) {
     }
 }
 
+void DevelopController::recoverFromDmabufFallback() {
+    if (!hasPhoto_) return;
+    if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_ &&
+        latestEditedFrame_->paramEpoch == paramEpoch_ &&
+        latestEditedFrame_->image.isNull() && latestEditedFrame_->dmabuf) {
+        scheduleRender(false);
+    }
+    if (comparingBefore_ && !neutralComparePending_ && neutralFrame_ &&
+        neutralFrame_->photoEpoch == photoEpoch_ &&
+        neutralFrame_->image.isNull() && neutralFrame_->dmabuf) {
+        scheduleNeutralCompareRender();
+    }
+    if (loupe_ && loupe_->splitCompareActive()) {
+        const auto& before = loupe_->splitBeforeFrame();
+        if (before && before->photoEpoch == photoEpoch_ &&
+            before->compareToken == loupe_->currentSplitCompareToken() &&
+            before->image.isNull() && before->dmabuf) {
+            scheduleSplitBeforeRender();
+        }
+    }
+}
+
 void DevelopController::attachViewport(RawViewportItem* viewport) {
+    disconnect(vpDmabufCapConn_);
+    disconnect(vpDmabufFailConn_);
     if (viewport_ && viewport_ != viewport) {
         disconnect(viewport_, &RawViewportItem::effectiveFitScaleChanged, this, &DevelopController::viewChanged);
-        disconnect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, nullptr);
     }
     viewport_ = viewport;
     if (viewport_) {
         connect(viewport_, &RawViewportItem::effectiveFitScaleChanged,
                 this, &DevelopController::viewChanged, Qt::UniqueConnection);
-        connect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, [this](bool supported) {
-            if (worker_) worker_->setViewportAcceptsDmabuf(supported);
+        vpDmabufCapConn_ = connect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, [this](bool supported) {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            if (!supported) recoverFromDmabufFallback();
+        });
+        vpDmabufFailConn_ = connect(viewport_, &RawViewportItem::dmabufImportFailed, this, [this]() {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            recoverFromDmabufFallback();
         });
     }
     if (worker_) {
-        worker_->setViewportAcceptsDmabuf(viewport_ != nullptr && viewport_->isDmabufImportCapable());
+        worker_->setViewportDmabufCaps(viewport_ ? viewport_->dmabufContextCaps() : DmabufContextCaps{});
     }
     syncViewportTransform();
     if (viewport_ && hasPhoto_) {
