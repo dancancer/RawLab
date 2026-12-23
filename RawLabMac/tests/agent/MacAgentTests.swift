@@ -1227,8 +1227,8 @@ struct MacAgentTests {
             ("full layer next to shorthand", [full, linear], "a/Mask 1[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
             ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/Mask 1[a-c1:radial_gradient] 0.0,0.0,0.0; \(s)"),
             ("empty component list", [["id": "a", "components": [Any]()]], "a/[] 0.0,0.0,0.0"),
-            ("empty component list and a shape", [["id": "a", "components": [Any](), "kind": "linear", "adjustments": ["light.exposure": 0.5]]],
-             "a/Mask 1[a:linear_gradient] 0.5,0.0,0.0"),
+            ("empty component list and a shape", [["id": "a", "components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.5]]],
+             "a/Mask 1[a:radial_gradient] 0.5,0.0,0.0"),
             ("unknown kind", [["id": "a", "kind": "subject"]], "a/Mask 1[a:radial_gradient] 0.0,0.0,0.0"),
             ("empty list", [Any](), ""),
             ("null", NSNull(), nil),
@@ -1402,10 +1402,10 @@ struct MacAgentTests {
         // 照片里有图像蒙版时，列出来的数值不再换算，写在空列表旁边的形状和缺少的 id 也不会丢。
         let exact: [String: Any] = ["id": "sun", "components": [["kind": "radial_gradient", "op": "add", "radial": [
             "center": ["x": 0.2, "y": 0.3], "radius_x": 0.1, "radius_y": 0.1]]], "adjustments": ["contrast": 1, "highlights": 1]]
-        let drawn: [String: Any] = ["components": [Any](), "kind": "linear", "adjustments": ["light.exposure": 0.3]]
+        let drawn: [String: Any] = ["components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.3]]
         _ = try await apply(listed + [exact, drawn])
         check(describeMasks(model.settings.localMaskSettings.layers.dropFirst(2)) ==
-                "sun/Mask 3[sun-c1:radial_gradient] 0.0,1.0,1.0; mask-4/Mask 4[mask-4-c1:linear_gradient] 0.3,0.0,0.0"
+                "sun/Mask 3[sun-c1:radial_gradient] 0.0,1.0,1.0; mask-4/Mask 4[mask-4-c1:radial_gradient] 0.3,0.0,0.0"
                 && Array(model.settings.localMaskSettings.layers.prefix(2)) == original.layers, "new shapes next to image masks keep their values: \(describeMasks(model.settings.localMaskSettings.layers))")
         _ = try await apply(listed)
         for mode in ["diff", "replace"] {

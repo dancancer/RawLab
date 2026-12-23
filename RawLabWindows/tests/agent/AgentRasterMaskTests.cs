@@ -147,7 +147,7 @@ public sealed class AgentRasterMaskTests
     [InlineData("[" + Full + "," + Linear + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01; s/Mask 2[s:LinearGradient] 0.3,0,0")]
     [InlineData("""[{"components":[""" + Radial + "]}]", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0")]
     [InlineData("""{"layers":[{"enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{}}]}""", "mask-1/[mask-1-c1:RadialGradient] 0,0,0")]
-    [InlineData("""[{"id":"a","components":[],"kind":"linear","adjustments":{"light.exposure":0.5}}]""", "a/Mask 1[a:LinearGradient] 0.5,0,0")]
+    [InlineData("""[{"id":"a","components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.5}}]""", "a/Mask 1[a:RadialGradient] 0.5,0,0")]
     [InlineData("""[{"id":"a","components":[{"kind":"brush","op":"add","brush":{"strokes":[]}}]}]""", "a/Mask 1[a-c1:RadialGradient] 0,0,0")]
     [InlineData("""[{"id":"a","id":"b","kind":"radial"}]""", "b/Mask 1[b:RadialGradient] 0,0,0")]
     [InlineData("""[{"id":"a","kind":"subject"}]""", "a/Mask 1[a:RadialGradient] 0,0,0")]
@@ -173,10 +173,10 @@ public sealed class AgentRasterMaskTests
         var edited = Edit(layers =>
         {
             layers.Add(JsonNode.Parse(Full));
-            layers.Add(JsonNode.Parse("""{"components":[],"kind":"linear","adjustments":{"light.exposure":0.3}}"""));
+            layers.Add(JsonNode.Parse("""{"components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.3}}"""));
         });
         Assert.Equal(TwoImageLayers().Layers, edited.Layers.Take(2));
-        Assert.Equal("a/Mask 3[a-c1:RadialGradient] 0.5,1,1; mask-4/Mask 4[mask-4-c1:LinearGradient] 0.3,0,0", Describe(edited.Layers.Skip(2)));
+        Assert.Equal("a/Mask 3[a-c1:RadialGradient] 0.5,1,1; mask-4/Mask 4[mask-4-c1:RadialGradient] 0.3,0,0", Describe(edited.Layers.Skip(2)));
         Assert.Throws<AgentRpcException>(() => Edit(layers => layers.Add(JsonNode.Parse("""{"id":"new","components":[{"id":"x"}]}"""))));
     }
 
