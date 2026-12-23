@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../AiDenoise/AiExportPreparer.h"
 #include "sony2fuji_c.h"
 
 #include <QString>
@@ -26,6 +27,7 @@ struct BatchExportItemSpec {
     QString outputPath;
     std::string editStateJson;
     bool isRaster = false;
+    bool usesAi = false;
     sony2fuji_output_format outputFormat = SONY2FUJI_OUTPUT_JPEG;
     uint32_t jpegQuality = 92u;
     uint32_t longEdge = 0u;
@@ -40,6 +42,7 @@ struct BatchExportItemUpdate {
     QString outputPath;
     QString message;
     quint64 bytesWritten = 0u;
+    std::optional<AiDenoiseState> ai;  // AI 处理进度，或无法使用 AI 的原因；由界面线程翻译
 };
 
 class BatchExportRunner {
@@ -58,7 +61,8 @@ public:
     bool start(
         std::vector<BatchExportItemSpec> items,
         ItemCallback onItemUpdate,
-        FinishedCallback onFinished
+        FinishedCallback onFinished,
+        std::shared_ptr<AiExportPreparer> aiPreparer = {}
     );
 
     void cancel();
@@ -71,7 +75,8 @@ private:
     void runLoop(
         std::vector<BatchExportItemSpec> items,
         ItemCallback onItemUpdate,
-        FinishedCallback onFinished
+        FinishedCallback onFinished,
+        std::shared_ptr<AiExportPreparer> aiPreparer
     );
 
     std::atomic<bool> running_{false};

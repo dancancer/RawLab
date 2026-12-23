@@ -640,11 +640,12 @@ void LocalToolsController::requestMaskOverlayRefresh(bool interactive) {
     overlayState.params.x3fInput = owner_->isX3fPhoto_;
     job.params = overlayState.params;
     if (overlayState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(overlayState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(overlayState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr);
     }
     job.previewLongEdge = static_cast<uint32_t>(std::clamp(owner_->previewLongEdge_ > 0 ? owner_->previewLongEdge_ : 1024, 256, 1024));
     job.interactive = interactive;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(owner_->gpuMode_);
+    job.ai = owner_->ai_->sessionConfig();
     job.maskOverlayLayerIndex = selectedLayerIndex_;
     job.maskOverlayLayerId = layer.id;
     maskOverlayInteractivePending_ = interactive;

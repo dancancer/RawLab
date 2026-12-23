@@ -17,6 +17,8 @@ complete inventory.
   Modules offered only under GPL or a commercial license, such as QtCharts and
   QtDataVisualization, are not used.
 
+- zlib (https://zlib.net/): loaded as a system library to unpack the AI model archive,
+  used under the zlib License.
 - libgphoto2 2.5 (http://www.gphoto.org/): USB tethering and card import, used under
   `LGPL-2.1-or-later`. RawLab compiles against the distribution's headers and loads the
   distribution's `libgphoto2.so.6` at run time with `dlopen`; it is not linked, not

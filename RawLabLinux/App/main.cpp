@@ -233,7 +233,7 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     const QCommandLineOption previewEdgeOpt(QStringLiteral("preview-edge"), QStringLiteral("Preview long edge in pixels (0 = native)."), QStringLiteral("px"));
     const QCommandLineOption sizeOpt(QStringLiteral("window-size"), QStringLiteral("Override window size as WxH (>= 1000x680)."), QStringLiteral("WxH"));
     const QCommandLineOption openDrawerOpt(QStringLiteral("open-drawer"), QStringLiteral("Open compact library overlay drawer on startup."));
-    const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, or color."), QStringLiteral("tab"));
+    const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, color, or detail."), QStringLiteral("tab"));
     const QCommandLineOption lookOpt(QStringLiteral("look"), QStringLiteral("Apply a bundled look id on startup."), QStringLiteral("id"));
     const QCommandLineOption recipeOpt(QStringLiteral("master-recipe"), QStringLiteral("Apply a master recipe id on startup."), QStringLiteral("id"));
     const QCommandLineOption openProcessingOpt(QStringLiteral("open-processing"), QStringLiteral("Open processing settings popup on startup."));
@@ -316,7 +316,8 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
     }
     if (opts.inspectorTab == QStringLiteral("looks") ||
         opts.inspectorTab == QStringLiteral("light") ||
-        opts.inspectorTab == QStringLiteral("color")) {
+        opts.inspectorTab == QStringLiteral("color") ||
+        opts.inspectorTab == QStringLiteral("detail")) {
         if (QObject* inspector = window->property("inspectorDock").value<QObject*>()) {
             inspector->setProperty("activeGroup", opts.inspectorTab);
         }
@@ -402,6 +403,11 @@ int main(int argc, char* argv[]) {
                                 disableXcbEgl.compare(QStringLiteral("no"), Qt::CaseInsensitive) != 0;
     if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION") && !xcbEglDisabled) {
         qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
+    }
+    // ONNX Runtime 无法指定 WebGPU 用哪块显卡，核心在看到软件 Vulkan 驱动时会拒绝启用 AI 降噪。
+    // 这里让 Vulkan 加载器忽略 lavapipe；必须早于任何线程和 Qt 对象，用户自己设过就不改。
+    if (!qEnvironmentVariableIsSet("VK_LOADER_DRIVERS_DISABLE")) {
+        qputenv("VK_LOADER_DRIVERS_DISABLE", QByteArrayLiteral("*lvp*"));
     }
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));

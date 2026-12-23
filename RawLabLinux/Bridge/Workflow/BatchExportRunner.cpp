@@ -31,6 +31,7 @@ struct SingleExportResult {
     QString outputPath;
     QString message;
     quint64 bytesWritten = 0u;
+    std::optional<AiDenoiseState> ai{};
 };
 
 SingleExportResult exportSingleBatchItem(
@@ -38,7 +39,9 @@ SingleExportResult exportSingleBatchItem(
     const BatchExportItemSpec& item,
     const std::atomic<bool>& cancelRequested,
     const BatchExportRunner::ItemCallback& onItemUpdate,
-    int index
+    int index,
+    AiExportPreparer* aiPreparer,
+    const std::string& lensDatabasePath
 ) {
     if (cancelRequested.load(std::memory_order_acquire)) {
         return {QStringLiteral("cancelled"), item.outputPath, QString(), 0u};
@@ -69,7 +72,7 @@ SingleExportResult exportSingleBatchItem(
         return {QStringLiteral("failed"), finalOutPath, QStringLiteral("Refusing to overwrite source photo"), 0u};
     }
     if (onItemUpdate) {
-        onItemUpdate(BatchExportItemUpdate{index, QStringLiteral("running"), finalOutPath, QString(), 0u});
+        onItemUpdate(BatchExportItemUpdate{index, QStringLiteral("running"), finalOutPath, QString(), 0u, {}});
     }
     if (QFileInfo(finalOutPath).isSymLink()) {
         return {QStringLiteral("failed"), finalOutPath, QStringLiteral("Refusing to write symlink destination"), 0u};
@@ -98,6 +101,34 @@ SingleExportResult exportSingleBatchItem(
             }
             return {QStringLiteral("failed"), finalOutPath, formatExportStatus("Load failed", loadSt), 0u};
         }
+    }
+
+    // 先完成这张照片的 AI 处理；做不到就让它失败并说明原因，不去掉 AI 继续导出。
+    AiSessionConfig ai;
+    if (item.usesAi) {
+        if (!aiPreparer) {
+            return {QStringLiteral("failed"), finalOutPath, formatExportStatus("Export failed", SONY2FUJI_STATUS_AI_NOT_READY), 0u};
+        }
+        const AiDenoiseState outcome = aiPreparer->prepare(
+            inPathUtf8, item.editStateJson, lensDatabasePath,
+            [&](int phase, uint64_t completed, uint64_t total) {
+                if (onItemUpdate) {
+                    onItemUpdate(BatchExportItemUpdate{
+                        index, QStringLiteral("running"), finalOutPath, QString(), 0u, AiPreparing{phase, completed, total}
+                    });
+                }
+                return !cancelRequested.load(std::memory_order_acquire);
+            },
+            ai
+        );
+        if (cancelRequested.load(std::memory_order_acquire)) {
+            return {QStringLiteral("cancelled"), finalOutPath, QString(), 0u};
+        }
+        if (!aiPhotoApplied(outcome)) return {QStringLiteral("failed"), finalOutPath, QString(), 0u, outcome};
+    }
+    if (const sony2fuji_status aiSt = configureAiSession(session, ai); aiSt != SONY2FUJI_STATUS_OK) {
+        return {QStringLiteral("failed"), finalOutPath, QString(), 0u,
+                AiFailed{AiFailed::Stage::Prepare, aiSessionError(session, aiSt), {}}};
     }
     const sony2fuji_status applySt = sony2fuji_apply_params_json(session, item.editStateJson.c_str());
     if (applySt != SONY2FUJI_STATUS_OK) {
@@ -139,6 +170,10 @@ SingleExportResult exportSingleBatchItem(
         return {QStringLiteral("cancelled"), finalOutPath, QString(), 0u};
     }
     if (!existedBefore && QFileInfo::exists(finalOutPath)) (void)QFile::remove(finalOutPath);
+    if (renderSt == SONY2FUJI_STATUS_AI_NOT_READY) {
+        return {QStringLiteral("failed"), finalOutPath, QString(), 0u,
+                AiFailed{AiFailed::Stage::Prepare, aiSessionError(session, renderSt), {}}};
+    }
     return {QStringLiteral("failed"), finalOutPath, formatExportStatus("Export failed", renderSt), 0u};
 }
 
@@ -183,7 +218,8 @@ QString BatchExportRunner::resolveUniqueOutputPath(const QString& desiredPath) {
 bool BatchExportRunner::start(
     std::vector<BatchExportItemSpec> items,
     ItemCallback onItemUpdate,
-    FinishedCallback onFinished
+    FinishedCallback onFinished,
+    std::shared_ptr<AiExportPreparer> aiPreparer
 ) {
     std::lock_guard<std::mutex> lock(threadMutex_);
     if (running_.load(std::memory_order_acquire)) {
@@ -199,7 +235,8 @@ bool BatchExportRunner::start(
         this,
         std::move(items),
         std::move(onItemUpdate),
-        std::move(onFinished)
+        std::move(onFinished),
+        std::move(aiPreparer)
     );
     return true;
 }
@@ -226,7 +263,8 @@ bool BatchExportRunner::waitForFinished(int timeoutMs) {
 void BatchExportRunner::runLoop(
     std::vector<BatchExportItemSpec> items,
     ItemCallback onItemUpdate,
-    FinishedCallback onFinished
+    FinishedCallback onFinished,
+    std::shared_ptr<AiExportPreparer> aiPreparer
 ) {
     int succeeded = 0;
     int failed = 0;
@@ -240,7 +278,7 @@ void BatchExportRunner::runLoop(
             if (onItemUpdate) {
                 onItemUpdate(BatchExportItemUpdate{
                     i, QStringLiteral("failed"), items[static_cast<size_t>(i)].outputPath,
-                    QStringLiteral("Failed to create export session"), 0u
+                    QStringLiteral("Failed to create export session"), 0u, {}
                 });
             }
         }
@@ -256,13 +294,13 @@ void BatchExportRunner::runLoop(
 
     for (int i = 0; i < static_cast<int>(items.size()); ++i) {
         const SingleExportResult r = exportSingleBatchItem(
-            session, items[static_cast<size_t>(i)], cancelRequested_, onItemUpdate, i
+            session, items[static_cast<size_t>(i)], cancelRequested_, onItemUpdate, i, aiPreparer.get(), lensDbPath
         );
         if (r.status == QStringLiteral("succeeded")) ++succeeded;
         else if (r.status == QStringLiteral("skipped")) ++skipped;
         else if (r.status == QStringLiteral("failed")) ++failed;
         if (onItemUpdate) {
-            onItemUpdate(BatchExportItemUpdate{i, r.status, r.outputPath, r.message, r.bytesWritten});
+            onItemUpdate(BatchExportItemUpdate{i, r.status, r.outputPath, r.message, r.bytesWritten, r.ai});
         }
     }
 

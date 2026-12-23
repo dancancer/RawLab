@@ -16,6 +16,7 @@ Rectangle {
 
     signal popupClosed()
     signal savePresetRequested()
+    signal manageAiModelRequested()
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
@@ -381,6 +382,7 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "detail"
                     controller: root.controller
+                    onManageAiModelRequested: root.manageAiModelRequested()
                 }
 
                 EffectsPanel {

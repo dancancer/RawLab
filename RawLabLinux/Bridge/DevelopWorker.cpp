@@ -381,8 +381,17 @@ sony2fuji_status DevelopWorker::commitJobParams(
     sony2fuji_x3f_mode defaultX3fMode,
     const SdrDevelopParams& params,
     const std::string& editStateJson,
+    const AiSessionConfig& ai,
     bool recordTrackerMetrics
 ) {
+    const bool wantsAi = params.aiDenoiseEnabled && kind != SONY2FUJI_FILE_KIND_RASTER;
+    // 照片要求 AI 而调用方没有可用的模型时直接失败，不能悄悄渲染出没有 AI 的画面。
+    if (wantsAi && !ai.enabled) return SONY2FUJI_STATUS_AI_NOT_READY;
+    AiSessionConfig sessionAi = ai;
+    sessionAi.enabled = wantsAi;
+    if (const sony2fuji_status aiStatus = configureAiSession(targetSession, sessionAi); aiStatus != SONY2FUJI_STATUS_OK) {
+        return aiStatus;
+    }
     if (!editStateJson.empty()) {
         tracker.invalidate();
         return sony2fuji_apply_params_json(targetSession, editStateJson.c_str());
@@ -496,6 +505,25 @@ void DevelopWorker::populateSessionMetadataOnFrame(
     frame.orientedSourceHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : frame.nativeHeight;
 }
 
+void DevelopWorker::reportRenderFailure(const DevelopJob& job, const char* prefix, sony2fuji_status status) {
+    if (isSuperseded(job.photoEpoch, job.paramEpoch)) return;
+    if (job.params.aiDenoiseActive() && onAiFailure_) {
+        const bool notReady = status == SONY2FUJI_STATUS_AI_NOT_READY;
+        const char* aiError = sony2fuji_session_get_ai_error(session_);
+        if (notReady || status == SONY2FUJI_STATUS_UNSUPPORTED || (aiError != nullptr && *aiError != '\0')) {
+            onAiFailure_(job.photoEpoch, job.paramEpoch, notReady, aiSessionError(session_, status));
+            return;
+        }
+    }
+    if (!onError_) return;
+    QString message = formatCoreStatus(prefix, status);
+    const char* gpuError = sony2fuji_session_get_gpu_error(session_);
+    if (gpuError != nullptr && *gpuError != '\0') {
+        message.append(QStringLiteral(" (%1)").arg(QString::fromUtf8(gpuError)));
+    }
+    onError_(job.photoEpoch, job.paramEpoch, message);
+}
+
 void DevelopWorker::processRenderJob(const DevelopJob& job) {
     activePhotoEpoch_.store(job.photoEpoch, std::memory_order_release);
     activeJobEpoch_.store(job.paramEpoch, std::memory_order_release);
@@ -523,12 +551,10 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
     }
 
     const sony2fuji_status commitStatus = commitJobParams(
-        session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, true
+        session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, true
     );
     if (commitStatus != SONY2FUJI_STATUS_OK) {
-        if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) {
-            onError_(job.photoEpoch, job.paramEpoch, formatCoreStatus("Parameter commit failed", commitStatus));
-        }
+        reportRenderFailure(job, "Parameter commit failed", commitStatus);
         return;
     }
 
@@ -580,14 +606,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         }
         if (renderStatus != SONY2FUJI_STATUS_OK || outBuf.data == nullptr) {
             sony2fuji_release_buffer(&outBuf);
-            if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) {
-                QString errMsg = formatCoreStatus("Render failed", renderStatus);
-                const char* gpuErr = sony2fuji_session_get_gpu_error(session_);
-                if (gpuErr != nullptr && *gpuErr != '\0') {
-                    errMsg.append(QStringLiteral(" (%1)").arg(QString::fromUtf8(gpuErr)));
-                }
-                onError_(job.photoEpoch, job.paramEpoch, errMsg);
-            }
+            reportRenderFailure(job, "Render failed", renderStatus);
             return;
         }
 

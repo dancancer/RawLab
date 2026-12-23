@@ -63,6 +63,12 @@ void parseDetailEffectsFromSettings(
         outParams.waveletDenoise = outParams.waveletDenoise.normalized();
     }
 
+    // AI 降噪：字段名和刻度与 Mac 相同，强度为 100、模式为极速时省略对应键。
+    outParams.aiDenoiseEnabled = settings.value(QStringLiteral("aiDenoiseEnabled")).toBool(false);
+    const double aiBlend = settings.value(QStringLiteral("aiDenoiseBlend")).toDouble(100.0);
+    outParams.aiDenoiseStrength = static_cast<float>(std::clamp(std::isfinite(aiBlend) ? aiBlend : 100.0, 0.0, 100.0));
+    outParams.aiDenoiseQuality = settings.value(QStringLiteral("aiDenoiseMode")).toString() == QStringLiteral("quality");
+
     // Atmosphere (Clarity / Dehaze / Texture)
     if (settings.value(QStringLiteral("atmosphere")).isObject()) {
         const QJsonObject atm = settings.value(QStringLiteral("atmosphere")).toObject();
@@ -158,6 +164,18 @@ void writeDetailEffectsToSettings(
         settings.insert(QStringLiteral("waveletNoiseReduction"), w);
     } else {
         settings.remove(QStringLiteral("waveletNoiseReduction"));
+    }
+
+    settings.insert(QStringLiteral("aiDenoiseEnabled"), params.aiDenoiseEnabled);
+    if (params.aiDenoiseStrength != 100.0f) {
+        settings.insert(QStringLiteral("aiDenoiseBlend"), static_cast<double>(params.aiDenoiseStrength));
+    } else {
+        settings.remove(QStringLiteral("aiDenoiseBlend"));
+    }
+    if (params.aiDenoiseQuality) {
+        settings.insert(QStringLiteral("aiDenoiseMode"), QStringLiteral("quality"));
+    } else {
+        settings.remove(QStringLiteral("aiDenoiseMode"));
     }
 
     // Atmosphere
