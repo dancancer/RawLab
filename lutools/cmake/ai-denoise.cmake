@@ -155,7 +155,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/onnxruntime")
         file(CREATE_LINK "${RAWLAB_ORT_LIBRARY}" "${RAWLAB_ORT_LINK_LIBRARY}" SYMBOLIC)
     endif()
-    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
+    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_probe.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
     if(SONY2FUJI_ENABLE_DIRECTML)
         if(NOT WIN32 OR NOT EXISTS "${RAWLAB_ORT_INCLUDE}/dml_provider_factory.h")
             message(FATAL_ERROR "DirectML requires Windows and the matching ONNX Runtime DirectML package")
@@ -224,12 +224,12 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
             LABELS ${_rawlab_ai_coreml_hw_labels}
         )
         rawlab_add_test(
-            NAME linux_ai_probe_model
-            SOURCES tests/ai/linux_ai_probe_model_tests.cpp
+            NAME linux_ai_probe
+            SOURCES tests/ai/linux_ai_probe_tests.cpp
             LIBRARIES rawlab_dualdn_runtime
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
-        target_include_directories(linux_ai_probe_model_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+        target_include_directories(linux_ai_probe_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
         if(APPLE)
             rawlab_add_test(
                 NAME coreml_gpu_placement
@@ -310,7 +310,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         endif()
         # Windows 的系统目录先于 PATH，必须在程序旁放置匹配头文件的运行库。
         foreach(ai_binary sony2fuji sony2fuji_cli core_tests ai_device_abi_tests dualdn_probe dualdn_api_tests dualdn_onnx_tests
-                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests linux_ai_probe_model_tests)
+                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests linux_ai_probe_tests)
             if(TARGET ${ai_binary})
                 add_custom_command(TARGET ${ai_binary} POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RAWLAB_AI_RUNTIME_DLLS} "$<TARGET_FILE_DIR:${ai_binary}>"

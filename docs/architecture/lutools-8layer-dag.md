@@ -181,7 +181,8 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/ai/linux/linux_ai_device.cpp` | `lutools/src/backends/ai/linux/linux_ai_device.cpp` | Layer 5 (`backends`) | Linux hardware GPU AI device enumeration & ONNX Runtime GPU EP binding |
 | `lutools/src/backends/ai/linux/linux_ai_device.h` | `lutools/src/backends/ai/linux/linux_ai_device.h` | Layer 5 (`backends`) | Linux hardware GPU AI device enumeration & policy contract |
 | `lutools/src/backends/ai/linux/linux_ai_device_policy.cpp` | `lutools/src/backends/ai/linux/linux_ai_device_policy.cpp` | Layer 5 (`backends`) | Pure cross-platform Linux GPU AI hardware filter, selection & OOM policy |
-| `lutools/src/backends/ai/linux/linux_ai_probe_model.h` | `lutools/src/backends/ai/linux/linux_ai_probe_model.h` | Layer 5 (`backends`) | One-node ONNX model used to prove a GPU execution provider can run |
+| `lutools/src/backends/ai/linux/linux_ai_probe.cpp` | `lutools/src/backends/ai/linux/linux_ai_probe.cpp` | Layer 5 (`backends`) | Convolution self-test that proves a GPU execution provider runs and computes correctly |
+| `lutools/src/backends/ai/linux/linux_ai_probe.h` | `lutools/src/backends/ai/linux/linux_ai_probe.h` | Layer 5 (`backends`) | Convolution self-test that proves a GPU execution provider runs and computes correctly |
 | `lutools/src/backends/ai/windows_file_changes.h` | `lutools/src/backends/ai/windows_file_changes.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
 | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |

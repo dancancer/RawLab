@@ -193,7 +193,7 @@ Linux 硬件加速按双层策略推进：
 
 - **基础包跨厂商 GPU 路线。** 优先评估 ONNX Runtime 的 `WebGPU` 执行后端，该后端在 Linux 上通过 Dawn 调用 Vulkan `1.2` 及以上驱动，单份产物可覆盖 Mesa RADV、Mesa ANV 与 NVIDIA 显卡。在启用前必须对照 [DualDn 降噪接入](../architecture/dualdn-inline-denoise.md) 的 `scripts/ci/ai-replay-tensors.json` 验收全部数值误差上限。若 Dawn WebGPU 存在算子缺口或 FP16 数值越界，则在 `NetworkGraph` 抽象下接入纯 Vulkan 推理库 `ncnn` 的 `BSD-3-Clause` 实现。
 - **厂商扩展加速路线。** 基于 ONNX Runtime `1.23+` 的 Plugin EP 机制（`RegisterExecutionProviderLibrary` / `OrtEpDevice`）在运行时动态加载可选的第三方硬件 GPU 执行后端插件（例如通过 `RAWLAB_ORT_EP_PLUGINS` 或插件目录加载 NVIDIA CUDA / 其他硬件 GPU 插件，同时排除 ORT `1.23.0` 已移除的内置 ROCm EP），避免基础安装包膨胀至数 GB。
-- **运行库版本。** 官方 Linux 版 ONNX Runtime 主包不含 WebGPU，需另装 WebGPU 插件；插件 `0.6.0` 要求 ONNX Runtime `1.24.4` 及以上。其他平台锁定的 `1.23.2` 只用来验证 Linux 编译与无 GPU 拒退，Linux 发行前须单独锁定更新的运行库与插件版本。
+- **运行库版本。** 官方 Linux 版 ONNX Runtime 主包不含 WebGPU，需另装 WebGPU 插件；插件 `0.6.0` 要求 ONNX Runtime `1.24.4` 及以上。其他平台锁定的 `1.23.2` 只用来验证 Linux 编译与无 GPU 拒退，Linux 发行前须单独锁定更新的运行库与插件版本。实测 ONNX Runtime `1.27.0` 内置的 WebGPU 对 6、9、18 通道输入的 3×3 卷积会静默算错，插件 `0.6.0` 结果正确，Ansel 粗网络正好是 6 通道输入。设备探测会实际运行一次这种卷积并核对数值，算错即判为不可用；`ai-replay-tensors.json` 不含 Ansel 网络，实体显卡验收须另外补上粗、细两个网络。
 - **显卡绑定限制。** ONNX Runtime 的 WebGPU 后端忽略传入的设备，由 Dawn 自行选卡；CUDA 后端按枚举顺序编号。为保证绝不静默换卡或落到软件渲染，只有当系统 Vulkan 仅暴露一张设备、它是硬件且就是选中的显卡时才启用 WebGPU；CUDA 仅在系统只有一张 NVIDIA 显卡时启用。其余情况在设备列表中给出原因并拒绝。
 
 ### 相机联机与离线 Flatpak 构建闭包

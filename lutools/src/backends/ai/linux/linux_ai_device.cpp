@@ -1,5 +1,5 @@
 #include "backends/ai/linux/linux_ai_device.h"
-#include "backends/ai/linux/linux_ai_probe_model.h"
+#include "backends/ai/linux/linux_ai_probe.h"
 
 #include "backends/ai/ai_diagnostics.h"
 #include "backends/ai/onnx_graph.h"
@@ -181,8 +181,8 @@ bool probeEpDeviceAttachment(Ort::Env& env, const Ort::ConstEpDevice& epDev, std
         single.push_back(epDev);
         const char* rawName = epDev.EpName();
         opts.AppendExecutionProvider_V2(env, single, epOptionsFor(canonicalLinuxAiProviderName(rawName ? rawName : "", true)));
-        Ort::Session session(env, kLinuxAiProbeModelOnnx, sizeof(kLinuxAiProbeModelOnnx), opts);
-        return session.GetInputCount() == 1 && session.GetOutputCount() == 1;
+        runLinuxAiProbe(env, opts);
+        return true;
     } catch (const std::exception& e) {
         outErr = e.what();
         return false;
@@ -195,8 +195,8 @@ bool probeBuiltInWebGpuAttachment(Ort::Env& env, std::string& outErr) {
         opts.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
         opts.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
         opts.AppendExecutionProvider("WebGPU", epOptionsFor("WebGPU"));
-        Ort::Session session(env, kLinuxAiProbeModelOnnx, sizeof(kLinuxAiProbeModelOnnx), opts);
-        return session.GetInputCount() == 1 && session.GetOutputCount() == 1;
+        runLinuxAiProbe(env, opts);
+        return true;
     } catch (const std::exception& e) {
         outErr = e.what();
         return false;
