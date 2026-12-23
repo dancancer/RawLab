@@ -306,6 +306,64 @@ class AppleShellHygieneTests(unittest.TestCase):
                     self.assertIn("/mock/MacOSX15.sdk", args15)
                     self.assertIn("arm64-apple-macosx15.0", args15)
 
+    def test_init_helpers_default_persistent_swiftpm_cache_only_for_real_sdk_and_respect_opt_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real_sdk = root / "Real.sdk"
+            real_sdk.mkdir()
+            missing_sdk = root / "Missing.sdk"
+            fake_root = root / "repo"
+            fake_root.mkdir()
+            tools = root / "bin"
+            tools.mkdir()
+            (tools / "xcode-select").write_text("#!/bin/sh\necho /fake/Developer\n")
+            (tools / "xcode-select").chmod(0o755)
+            (tools / "xcrun").write_text(f'#!/bin/sh\nprintf "%s\\n" "$TEST_SDK"\n')
+            (tools / "xcrun").chmod(0o755)
+
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("RAWLAB_SWIFTPM_CACHE", "SDKROOT", "SIM_SDK", "MACOSX_DEPLOYMENT_TARGET")
+            }
+            base_env["PATH"] = f"{tools}:{base_env['PATH']}"
+            base_env["RAWLAB_ARCH"] = "arm64"
+
+            for label, lib, fn, sdk_var in (
+                ("mac", COMPILE_LIB, "rawlab_mac_test_init", "SDKROOT"),
+                ("ios-host", IOS_LIB, "rawlab_ios_host_init", "SDKROOT"),
+                ("ios-sim", IOS_LIB, "rawlab_ios_sim_init", "SIM_SDK"),
+            ):
+                cmd = (
+                    f'ROOT="{ROOT}"; source "{lib}"; ROOT="{fake_root}"; '
+                    f'mkdir -p "$ROOT/RawLabMac/scripts" "$ROOT/scripts/ci"; '
+                    f'cp "{ROOT}/RawLabMac/scripts/build-env.sh" "$ROOT/RawLabMac/scripts/"; '
+                    f'cp "{ROOT}/scripts/ci/apple-sdk-env.sh" "$ROOT/scripts/ci/"; '
+                    f'cp "{ROOT}/scripts/ci/swiftpm-rawlabkit.sh" "$ROOT/scripts/ci/"; '
+                    f'{fn}; printf "%s|%s" "${{RAWLAB_SWIFTPM_CACHE+set}}" "${{RAWLAB_SWIFTPM_CACHE:-}}"'
+                )
+                with self.subTest(helper=label, case="real-sdk-default"):
+                    res = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                         env={**base_env, sdk_var: str(real_sdk), "TEST_SDK": str(real_sdk)},
+                                         capture_output=True, text=True, check=True)
+                    self.assertEqual(res.stdout, f"set|{fake_root}/.cache/tmp/swiftpm-rawlabkit")
+                with self.subTest(helper=label, case="missing-sdk-unset"):
+                    res = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                         env={**base_env, sdk_var: str(missing_sdk), "TEST_SDK": str(missing_sdk)},
+                                         capture_output=True, text=True, check=True)
+                    self.assertEqual(res.stdout, "|")
+                with self.subTest(helper=label, case="explicit-empty-opt-out"):
+                    res = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                         env={**base_env, sdk_var: str(real_sdk), "TEST_SDK": str(real_sdk),
+                                              "RAWLAB_SWIFTPM_CACHE": ""},
+                                         capture_output=True, text=True, check=True)
+                    self.assertEqual(res.stdout, "set|")
+                with self.subTest(helper=label, case="explicit-custom-preserved"):
+                    res = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", cmd],
+                                         env={**base_env, sdk_var: str(real_sdk), "TEST_SDK": str(real_sdk),
+                                              "RAWLAB_SWIFTPM_CACHE": "/custom/cache"},
+                                         capture_output=True, text=True, check=True)
+                    self.assertEqual(res.stdout, "set|/custom/cache")
+
 
 if __name__ == "__main__":
     unittest.main()

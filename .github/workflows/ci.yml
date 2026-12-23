@@ -458,15 +458,25 @@ jobs:
           fi
           # The core CTest row (models runs with a core change, and every full gate) needs the core
           # and its tests, not the app.
+          swiftpm_cache="${RAWLAB_CI_SWIFTPM_CACHE:-}"
+          if [[ -n "$swiftpm_cache" && "$RAWLAB_MAC_SUITE" != ctest ]]; then
+            [[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"
+            mkdir -p "$swiftpm_cache/deps"
+            export RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps"
+          fi
           if [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
             ci_timed core-build env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh
           else
             ci_timed app-build bash RawLabMac/build.sh
+            if [[ -n "${RAWLAB_SWIFTPM_CACHE:-}" ]]; then
+              export RAWLAB_SWIFTPM_PREBUILT_MACOS=1
+            fi
           fi
           lutprep_python="$(command -v python)"
           if in_suite core; then
-            swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"
-            [[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"
+            if [[ -z "$swiftpm_cache" ]]; then
+              swiftpm_cache="$PWD"
+            fi
             mkdir -p "$swiftpm_cache/deps" "$swiftpm_cache/tests"
             export RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps"
             ci_timed rawlabkit-tests swift test --scratch-path "$swiftpm_cache/tests"
@@ -482,7 +492,12 @@ jobs:
               inv_ai_args=(--ai-enabled --ai-package-enabled --notice-log "$PWD/build/ci/macos-ai-hardware-gate.log" --write-step-summary)
             fi
             python scripts/ci/check_ctest_inventory.py --build-dir lutools/build-macos --ci-label "ci_macos_${RAWLAB_ARCH}" --platform macos "${inv_ai_args[@]+"${inv_ai_args[@]}"}"
-            ci_timed ctest ctest --test-dir lutools/build-macos --parallel 2 --output-on-failure --no-tests=error \
+            ctest_jobs="${JOBS:-2}"
+            [[ "$ctest_jobs" =~ ^[1-9][0-9]*$ ]] || ctest_jobs=2
+            if (( ctest_jobs > 4 )); then
+              ctest_jobs=4
+            fi
+            ci_timed ctest ctest --test-dir lutools/build-macos --parallel "$ctest_jobs" --output-on-failure --no-tests=error \
               -L "^ci_macos_${RAWLAB_ARCH}$" \
               --output-junit "$PWD/build/ci/macos-ctest.xml"
           fi
@@ -1186,7 +1201,7 @@ jobs:
             $python = (Get-Command python).Source
             Invoke-Checked cmake @('-S', 'RawLabWindows/native', '-B', 'build/windows-native', '-A', 'x64', '-DBUILD_TESTING=ON', '-DSONY2FUJI_TEST_PORTABLE_HDR=ON', '-DRAWLAB_COLLECT_X3F_LICENSES=OFF', "-DPython3_EXECUTABLE=$python")
             Invoke-Checked python @('scripts/ci/check_ctest_inventory.py', '--build-dir', 'build/windows-native', '--ci-label', 'ci_windows', '--platform', 'windows', '--skip-orphan-check')
-            Invoke-Checked cmake @('--build', 'build/windows-native', '--config', 'Release', '--target', 'sony2fuji', 'windows_display_image_tests', 'edit_pixel_golden_tests', 'hdr_portable_tests', 'd3d11_shader_tests', '--parallel', $env:JOBS)
+            Invoke-Checked cmake @('--build', 'build/windows-native', '--config', 'Release', '--target', 'sony2fuji', 'windows_display_image_tests', 'display_image_portable_tests', 'edit_pixel_golden_tests', 'hdr_portable_tests', 'd3d11_shader_tests', '--parallel', $env:JOBS)
             $package = Join-Path $PWD 'build/windows-batch-selection'
             Copy-Item build/windows-native/core/Release/sony2fuji.dll, build/windows-native/Release/raw.dll $package
             $redist = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Where-Object Name -Match '^\d+\.' | Sort-Object Name -Descending | Select-Object -First 1
@@ -1211,6 +1226,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Local native warm tree stamp failed: $LASTEXITCODE" }
           python scripts/ci/local_windows_cache.py stamp --bucket x3f-rust --key "$env:X3F_CACHE_KEY" --path build/windows-native/core/x3f-rust --warm-dir build/windows-native --warm-scope windows-batch-selection
           if ($LASTEXITCODE -ne 0) { throw "Local X3F Rust warm tree stamp failed: $LASTEXITCODE" }
+      - name: Run Windows display-image CTest guard
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\build\windows-batch-selection;$env:PATH"
+          ctest --test-dir build/windows-native -C Release -R '^(windows_display_image|display_image_portable)$' --output-on-failure --no-tests=error --output-junit "$PWD/build/ci/windows-display-image-ctest.xml"
+          if ($LASTEXITCODE -ne 0) { throw "Windows display-image CTest failed: $LASTEXITCODE" }
       # Shader changes otherwise reach hosted Windows CTest only in release/hotfix full gates (#900).
       # The build step above already compiled d3d11_shader_tests; run that one test and nothing else.
       - name: Run the D3D11 shader compile guard for shader changes
@@ -1395,7 +1416,7 @@ jobs:
           exec > >(tee build/ci/android-models.log) 2>&1
           git rev-parse HEAD
           cd RawLabAndroid
-          ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=4
+          ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon --max-workers=4
           find app/build/test-results/testDebugUnitTest -name 'TEST-*.xml' -exec cp {} ../build/ci/ \;
           cd ..
           bash RawLabAndroid/tests/jni-session-lock.sh
@@ -1681,7 +1702,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     # Hosted: xcode-27 (macos-26 carries Xcode 26; this image supplies the iOS 27.1 SDK).
-    # Trusted automatic models runs may get this run's local Apple label instead (affected_platforms.py).
+    # Trusted automatic models runs (and automatic full gates with apple-full) may get this run's local Apple label instead (affected_platforms.py).
     runs-on: ${{ fromJSON(needs.changes.outputs.ios_runner) }}
     timeout-minutes: 180
     env:

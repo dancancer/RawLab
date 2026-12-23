@@ -1305,7 +1305,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         return [("release", self.same_repo_pull(base="main", head="release/0.18.0")),
                 ("hotfix", self.same_repo_pull(head="hotfix/x"))]
 
-    def test_the_full_gate_moves_only_its_arm64_rows_and_only_with_its_own_switch(self):
+    def test_the_full_gate_moves_arm64_and_ios_only_with_its_own_switch(self):
         strip = lambda v: {k: x for k, x in v.items() if k not in ("macos_matrix", "windows_runner", "ios_runner")}
         for case, event in self.full_gates():
             hosted = self.outputs("pull_request", event)
@@ -1319,7 +1319,8 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                     values = self.outputs("pull_request", event, variable=variable)
                     self.assertEqual(strip(values), strip(hosted), "only runner labels differ")
                     rows, windows, ios = self.labels(values)
-                    self.assertEqual((windows, ios), ("windows-2022", "xcode-27"), "iOS and Windows stay hosted")
+                    self.assertEqual((windows, ios), ("windows-2022", self.APPLE),
+                                     "Windows stays hosted while iOS routes with apple-full")
                     expected = [{**row, "runner": self.APPLE, "jobs": selection.LOCAL_MACOS_JOBS}
                                 if row["arch"] == "arm64" else row for row in json.loads(hosted["macos_matrix"])]
                     self.assertEqual(json.loads(values["macos_matrix"]), expected)
@@ -1343,7 +1344,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
             intel = [{**row, "runner": self.APPLE} if row["arch"] == "x86_64" else row for row in rows]
             ctest = [{**row, "jobs": "12"} if row["suite"] == "ctest" else row for row in rows]
             for field, bad, error in (
-                    ("ios_runner", json.dumps(self.APPLE), "iOS routed to a local runner, but automatic/full keeps it hosted"),
+                    ("ios_runner", json.dumps(self.WINDOWS), f"iOS asks for an invalid local runner label: {self.WINDOWS}"),
                     ("windows_runner", json.dumps(self.WINDOWS),
                      "Windows routed to a local runner, but automatic/full keeps it hosted"),
                     ("macos_matrix", json.dumps(intel), f"macOS x86_64 asks for an invalid local runner label: {self.APPLE}"),
@@ -1361,9 +1362,9 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         return [
             ("push", "push", self.push(), "automatic", "models", models),
             ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", models),
-            ("release pull request", "pull_request", release, "automatic", "full", {"macos", "linux"}),
+            ("release pull request", "pull_request", release, "automatic", "full", {"macos", "ios", "linux"}),
             ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full",
-             {"macos", "linux"}),
+             {"macos", "ios", "linux"}),
             *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
                "manual", checks, set() if checks == "contracts" else {"linux"}) for checks in selection.CHECK_GROUPS],
         ]

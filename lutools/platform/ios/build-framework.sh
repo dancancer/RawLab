@@ -7,6 +7,19 @@ BASE="$ROOT/build-ios-libraw/$RAWLAB_LIBRAW_VERSION"
 SOURCES="${RAWLAB_IOS_SOURCE_CACHE:-$BASE/sources}"
 DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-18.0}"
 JOBS="${JOBS:-6}"
+SLICE_JOBS="$JOBS"
+if [ "${RAWLAB_IOS_PARALLEL_SLICES:-0}" = 1 ]; then
+    case "$JOBS" in
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9])
+            if [ "$JOBS" -gt 2 ]; then
+                SLICE_JOBS="$(( (JOBS + 2) / 3 ))"
+                if [ "$SLICE_JOBS" -lt 2 ]; then
+                    SLICE_JOBS=2
+                fi
+            fi
+            ;;
+    esac
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 REQUIRE_EMBEDDED_METAL=OFF
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
@@ -73,7 +86,7 @@ build_slice() {
         -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
         -DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON \
         -DCMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE="$core/output"
-    cmake --build "$core" --config Release --target sony2fuji -j "$JOBS"
+    cmake --build "$core" --config Release --target sony2fuji -j "$SLICE_JOBS"
     framework="$core/output/sony2fuji.framework"
     mkdir -p "$framework/Licenses"
     cp "$ROOT/../LICENSE" "$framework/Licenses/RawLab-GPL-3.0.txt"

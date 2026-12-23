@@ -1057,6 +1057,58 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertNotEqual(res_bundle.returncode, 0, res_bundle.stdout + res_bundle.stderr)
             self.assertIn("must not bundle AI models", res_bundle.stderr)
 
+    def test_macos_build_script_shares_swiftpm_cache_and_reuses_prebuilt_modules(self):
+        build_text = (ROOT / "RawLabMac/build.sh").read_text(encoding="utf-8")
+        start = build_text.index('_HAS_SWIFTPM_HELPER=0')
+        end = build_text.index('SWIFTPM_INCLUDE_FLAGS=(-I "$SWIFTPM_BIN")')
+        snippet = build_text[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "bin"
+            tools.mkdir()
+            calls = root / "swift.log"
+            (tools / "swift").write_text(
+                '#!/bin/bash\nset -euo pipefail\n'
+                'printf "%s\\n" "$*" >> "$SWIFT_LOG"\n'
+                'scratch="" show_bin=0\n'
+                'while [ "$#" -gt 0 ]; do case "$1" in --scratch-path) scratch="$2"; shift 2 ;; --show-bin-path) show_bin=1; shift ;; *) shift ;; esac; done\n'
+                'bin="$scratch/release-bin"\n'
+                'if [ "$show_bin" = 1 ]; then printf "%s\\n" "$bin"; exit 0; fi\n'
+                'mkdir -p "$bin/Modules"\n'
+                'for t in RawLabKit RawLabNativeTypes RawLabInspectionNative RawLabNative; do\n'
+                '  touch "$bin/Modules/$t.swiftmodule" "$bin/lib$t.a"\n'
+                'done\n'
+            )
+            (tools / "swift").chmod(0o755)
+            cache_root = root / "shared-swiftpm"
+            header = (
+                f'ROOT="{ROOT}" BUILD="{root / "build"}" ARCH=arm64 DEPLOYMENT_TARGET=14.0 '
+                f'SDK=/fake/MacOSX27.0.sdk\n'
+            )
+            env = {
+                "PATH": f"{tools}:/usr/bin:/bin",
+                "SWIFT_LOG": str(calls),
+                "RAWLAB_SWIFTPM_CACHE": str(cache_root),
+            }
+            res1 = subprocess.run(
+                ["/bin/bash", "-euo", "pipefail", "-c", header + snippet + '\nprintf "%s" "$SWIFTPM_BIN"'],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            expected_scratch = cache_root / "macos-arm64-MacOSX27.0"
+            expected_bin = expected_scratch / "release-bin"
+            self.assertEqual(res1.stdout, str(expected_bin))
+            self.assertEqual((expected_scratch / ".rawlab-bin-path").read_text().strip(), str(expected_bin))
+            self.assertEqual(len(calls.read_text().splitlines()), 2)
+
+            calls.write_text("")
+            res2 = subprocess.run(
+                ["/bin/bash", "-euo", "pipefail", "-c", header + snippet + '\nprintf "%s" "$SWIFTPM_BIN"'],
+                env={**env, "RAWLAB_SWIFTPM_PREBUILT_MACOS": "1"},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(res2.stdout, str(expected_bin))
+            self.assertEqual(calls.read_text(), "", "prebuilt cache must skip swift build entirely")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1351,11 +1351,24 @@ class WorkflowContractTests(unittest.TestCase):
         for target in (
             "sony2fuji",
             "windows_display_image_tests",
+            "display_image_portable_tests",
             "edit_pixel_golden_tests",
             "hdr_portable_tests",
             "d3d11_shader_tests",
         ):
             self.assertIn(target, script)
+
+        guard_steps = [
+            step for step in batch_job["steps"]
+            if "display_image_portable" in step.get("run", "") and "ctest --test-dir" in step.get("run", "")
+        ]
+        self.assertEqual(len(guard_steps), 1)
+        guard_run = guard_steps[0]["run"]
+        self.assertIn("windows_display_image|display_image_portable", guard_run)
+        self.assertIn("build\\windows-batch-selection", guard_run)
+        self.assertIn("--no-tests=error", guard_run)
+        self.assertNotIn("if", guard_steps[0])
+        self.assertLess(batch_job["steps"].index(build_steps[0]), batch_job["steps"].index(guard_steps[0]))
 
     def test_windows_test_runners_guard_against_zero_matches_and_source_reads(self):
         models_ps1 = WINDOWS_MODELS.read_text(encoding="utf-8")
@@ -1511,6 +1524,7 @@ class WorkflowContractTests(unittest.TestCase):
         models_step = [s for s in steps if "testDebugUnitTest" in s.get("run", "")]
         self.assertEqual(len(models_step), 1)
         self.assertIn("--max-workers=4", models_step[0]["run"])
+        self.assertIn(":app:lintDebug", models_step[0]["run"])
 
         build_step = [s for s in steps if ":app:assembleRelease" in s.get("run", "")]
         self.assertEqual(len(build_step), 1)
@@ -3386,6 +3400,83 @@ class WorkflowContractTests(unittest.TestCase):
         combined_run = "\n".join(step.get("run", "") for step in steps)
         self.assertIn("python -m pytest -v", combined_run)
         self.assertTrue((ROOT / "scripts/ci/test_contract_monotonicity.py").is_file())
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_macos_build_shares_swiftpm_cache_and_bounds_ctest_parallelism(self):
+        step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
+        stubs = "".join(f'{name}() {{ printf "%s\\n" "{name} $*" >> "$CALLS"; }}\n'
+                        for name in ("git", "sw_vers", "xcodebuild", "sysctl", "python", "env", "swift", "ctest",
+                                     "vm_stat"))
+        stubs += (
+            'bash() { printf "bash %s|cache=%s|prebuilt=%s\\n" "$*" "${RAWLAB_SWIFTPM_CACHE:-}" '
+            '"${RAWLAB_SWIFTPM_PREBUILT_MACOS:-}" >> "$CALLS"; }\n'
+            'xcode-select() { echo /dev; }\nxcrun() { echo /sdk; }\n'
+        )
+        for suite, arch, jobs, expected_parallel in (
+            ("all", "arm64", "2", "2"),
+            ("intel", "x86_64", "4", "4"),
+            ("ctest", "arm64", "6", "4"),
+            ("agent", "x86_64", "4", None),
+        ):
+            with self.subTest(suite=suite, arch=arch, jobs=jobs), tempfile.TemporaryDirectory() as directory:
+                calls = Path(directory, "calls")
+                subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step["run"]],
+                    cwd=directory, check=True, capture_output=True, text=True,
+                    env={
+                        **{k: v for k, v in os.environ.items() if k not in ("RAWLAB_SWIFTPM_CACHE", "RAWLAB_SWIFTPM_PREBUILT_MACOS")},
+                        "CALLS": str(calls),
+                        "RAWLAB_MAC_SUITE": suite,
+                        "RAWLAB_CI_NATIVE": "true" if suite != "ctest" else "false",
+                        "RAWLAB_ARCH": arch,
+                        "RAWLAB_CI_CHECKS": "native" if suite == "agent" else "full",
+                        "RAWLAB_CI_SWIFTPM_CACHE": ".cache/ci/swiftpm",
+                        "JOBS": jobs,
+                        "CI_RUNNER_ENVIRONMENT": "github-hosted",
+                    },
+                )
+                recorded = calls.read_text().splitlines()
+                expected_deps = str(Path(directory).resolve() / ".cache/ci/swiftpm/deps")
+                if suite == "ctest":
+                    self.assertIn("env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh", recorded)
+                    self.assertFalse(Path(directory, ".cache/ci/swiftpm/deps").exists())
+                else:
+                    build_line = next(line for line in recorded if line.startswith("bash RawLabMac/build.sh|"))
+                    self.assertEqual(build_line, f"bash RawLabMac/build.sh|cache={expected_deps}|prebuilt=")
+                    downstream = [line for line in recorded if line.startswith("bash RawLabMac/tests/")]
+                    self.assertTrue(downstream, recorded)
+                    for line in downstream:
+                        self.assertIn(f"|cache={expected_deps}|prebuilt=1", line)
+                ctests = [line for line in recorded if line.startswith("ctest ")]
+                if expected_parallel is None or (suite == "all" and arch == "arm64"):
+                    self.assertEqual(ctests, [])
+                else:
+                    self.assertEqual(len(ctests), 1)
+                    self.assertIn(f"--parallel {expected_parallel}", ctests[0])
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_ios_build_framework_bounds_slice_jobs_when_parallel_slices_enabled(self):
+        script_text = (ROOT / "lutools/platform/ios/build-framework.sh").read_text(encoding="utf-8")
+        self.assertIn('cmake --build "$core" --config Release --target sony2fuji -j "$SLICE_JOBS"', script_text)
+        start = script_text.index('JOBS="${JOBS:-6}"')
+        end = script_text.index('export DEVELOPER_DIR=', start)
+        snippet = script_text[start:end]
+        for jobs, parallel, expected in (
+            ("6", "1", "2"),
+            ("9", "1", "3"),
+            ("3", "1", "2"),
+            ("2", "1", "2"),
+            ("08", "1", "08"),
+            ("6", "0", "6"),
+        ):
+            with self.subTest(jobs=jobs, parallel=parallel):
+                res = subprocess.run(
+                    ["/bin/bash", "-euo", "pipefail", "-c", snippet + '\nprintf "%s" "$SLICE_JOBS"'],
+                    env={"PATH": "/usr/bin:/bin", "JOBS": jobs, "RAWLAB_IOS_PARALLEL_SLICES": parallel},
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(res.stdout, expected)
+                self.assertEqual(res.stderr, "")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,12 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.18.3]
+
+### Fixed
+
+- **Large-Frame GPU Capture Sharpening OOM Across All Four Platforms (`lutools`)**: Replaced hard failure on multi-band full-frame staging caps (`256 MiB` desktop / `64 MiB` mobile) with constant-memory in-place band streaming (`savedLuma` overlap, `<= 128 MiB` desktop / `<= 96 MiB` mobile VRAM band budget, `partialMutation` CPU double-sharpen guard, and `SONY2FUJI_SIMULATED_VRAM_BYTES` band-budget enforcement) across Direct3D 11, OpenGL ES 3.1, and Metal, fixing `OutOfMemory` on large RAWs (`> 67 MP` Windows, `> 33.5 MP` macOS, `> 16.7 MP` Android, `> 8.3 MP` iOS). Updated `RawLabMac/tests/dualdn-api-package.sh` to match v2 Core ML `dualdn_native` hardware verification output. (Supersedes unpublished tag `v0.18.2`.)
+
 ## [0.18.2]
 
 ### Added
