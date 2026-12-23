@@ -164,7 +164,7 @@ void LocalToolsController::moveSpotTarget(int index, double srcX, double srcY, b
     };
     const QString gKey = QStringLiteral("spot.target.%1").arg(QString::fromStdString(item.id));
     if (nextTarget == item.target) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("移动修复点"), gKey, interactive);
@@ -189,7 +189,7 @@ void LocalToolsController::moveSpotSource(int index, double srcX, double srcY, b
     };
     const QString gKey = QStringLiteral("spot.source.%1").arg(QString::fromStdString(item.id));
     if (item.sourceMode == SpotHealSourceMode::Manual && nextSrc == item.source) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("移动采样源"), gKey, interactive);
@@ -242,7 +242,7 @@ void LocalToolsController::setSpotItemRadius(int index, double radius, bool inte
                                                      static_cast<double>(kSpotHealMaxRadius)));
     const QString gKey = QStringLiteral("spot.radius.%1").arg(QString::fromStdString(item.id));
     if (std::abs(next - item.radius) < 1e-6f) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("修复半径"), gKey, interactive);
@@ -257,7 +257,7 @@ void LocalToolsController::setSpotItemFeather(int index, double feather, bool in
     const float next = static_cast<float>(std::clamp(std::isfinite(feather) ? feather : 50.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("spot.feather.%1").arg(QString::fromStdString(item.id));
     if (std::abs(next - item.feather) < 1e-4f) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("修复羽化"), gKey, interactive);
@@ -272,7 +272,7 @@ void LocalToolsController::setSpotItemOpacity(int index, double opacity, bool in
     const float next = static_cast<float>(std::clamp(std::isfinite(opacity) ? opacity : 100.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("spot.opacity.%1").arg(QString::fromStdString(item.id));
     if (std::abs(next - item.opacity) < 1e-4f) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("修复不透明度"), gKey, interactive);

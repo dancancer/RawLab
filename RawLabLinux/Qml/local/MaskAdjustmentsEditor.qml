@@ -183,6 +183,7 @@ Rectangle {
                 objectName: "localToneCurveCanvas"
                 anchors.fill: parent
                 anchors.margins: 8
+                readonly property real pad: 6
                 property var curvePoints: root.adj.toneCurvePoints || []
                 onCurvePointsChanged: requestPaint()
                 onWidthChanged: requestPaint()
@@ -191,16 +192,19 @@ Rectangle {
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
+                    const p = pad
+                    const pw = Math.max(1, width - 2 * p)
+                    const ph = Math.max(1, height - 2 * p)
                     ctx.strokeStyle = "#2d3038"
                     ctx.lineWidth = 1
                     for (let i = 1; i <= 3; ++i) {
-                        const gx = width * i / 4
-                        const gy = height * i / 4
-                        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, height); ctx.stroke()
-                        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(width, gy); ctx.stroke()
+                        const gx = p + pw * i / 4
+                        const gy = p + ph * i / 4
+                        ctx.beginPath(); ctx.moveTo(gx, p); ctx.lineTo(gx, p + ph); ctx.stroke()
+                        ctx.beginPath(); ctx.moveTo(p, gy); ctx.lineTo(p + pw, gy); ctx.stroke()
                     }
                     ctx.strokeStyle = "#454854"
-                    ctx.beginPath(); ctx.moveTo(0, height); ctx.lineTo(width, 0); ctx.stroke()
+                    ctx.beginPath(); ctx.moveTo(p, p + ph); ctx.lineTo(p + pw, p); ctx.stroke()
 
                     if (!root.lt || root.layerIdx < 0) return
                     const poly = root.lt.sampleLocalToneCurvePolyline(root.layerIdx, 129)
@@ -209,8 +213,8 @@ Rectangle {
                         ctx.lineWidth = 2
                         ctx.beginPath()
                         for (let i = 0; i < poly.length; ++i) {
-                            const px = poly[i].x * width
-                            const py = (1.0 - poly[i].y) * height
+                            const px = p + poly[i].x * pw
+                            const py = p + (1.0 - poly[i].y) * ph
                             if (i === 0) ctx.moveTo(px, py)
                             else ctx.lineTo(px, py)
                         }
@@ -218,8 +222,8 @@ Rectangle {
                     }
                     const pts = curvePoints || []
                     for (let i = 0; i < pts.length; ++i) {
-                        const px = pts[i].x * width
-                        const py = (1.0 - pts[i].y) * height
+                        const px = p + pts[i].x * pw
+                        const py = p + (1.0 - pts[i].y) * ph
                         ctx.fillStyle = "#181a1f"
                         ctx.strokeStyle = "#f2ce48"
                         ctx.lineWidth = 1.8
@@ -232,50 +236,83 @@ Rectangle {
             }
 
             MouseArea {
+                objectName: "localToneCurveMouseArea"
                 anchors.fill: localCurveCanvas
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 property int dragIndex: -1
+                property bool dragMutated: false
 
+                function toNormX(mx) {
+                    const pw = Math.max(1, width - 2 * localCurveCanvas.pad)
+                    return Math.max(0.0, Math.min(1.0, (mx - localCurveCanvas.pad) / pw))
+                }
+                function toNormY(my) {
+                    const ph = Math.max(1, height - 2 * localCurveCanvas.pad)
+                    return Math.max(0.0, Math.min(1.0, 1.0 - (my - localCurveCanvas.pad) / ph))
+                }
                 function hitPoint(mx, my) {
                     const pts = localCurveCanvas.curvePoints || []
+                    const p = localCurveCanvas.pad
+                    const pw = Math.max(1, width - 2 * p)
+                    const ph = Math.max(1, height - 2 * p)
+                    let bestIdx = -1
+                    let bestDistSq = 144
                     for (let i = 0; i < pts.length; ++i) {
-                        const dx = mx - pts[i].x * width
-                        const dy = my - (1.0 - pts[i].y) * height
-                        if (dx * dx + dy * dy <= 144) return i
+                        const dx = mx - (p + pts[i].x * pw)
+                        const dy = my - (p + (1.0 - pts[i].y) * ph)
+                        const d2 = dx * dx + dy * dy
+                        if (d2 <= bestDistSq) {
+                            bestDistSq = d2
+                            bestIdx = i
+                        }
                     }
-                    return -1
+                    return bestIdx
                 }
 
                 onPressed: function(mouse) {
                     if (!root.lt || root.layerIdx < 0 || width <= 1 || height <= 1) return
                     const hit = hitPoint(mouse.x, mouse.y)
                     if (mouse.button === Qt.RightButton) {
+                        dragIndex = -1
+                        dragMutated = false
                         if (hit >= 0) root.lt.removeLocalToneCurvePoint(root.layerIdx, hit)
                         return
                     }
-                    const nx = Math.max(0.0, Math.min(1.0, mouse.x / width))
-                    const ny = Math.max(0.0, Math.min(1.0, 1.0 - mouse.y / height))
+                    const nx = toNormX(mouse.x)
+                    const ny = toNormY(mouse.y)
                     if (hit >= 0) {
                         dragIndex = hit
+                        dragMutated = false
                     } else {
                         dragIndex = root.lt.insertLocalToneCurvePoint(root.layerIdx, nx, ny, true)
+                        dragMutated = (dragIndex >= 0)
                     }
                 }
                 onPositionChanged: function(mouse) {
                     if (dragIndex < 0 || !pressed || !root.lt || root.layerIdx < 0) return
-                    const nx = Math.max(0.0, Math.min(1.0, mouse.x / width))
-                    const ny = Math.max(0.0, Math.min(1.0, 1.0 - mouse.y / height))
-                    root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, nx, ny, true)
+                    dragMutated = true
+                    root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, toNormX(mouse.x), toNormY(mouse.y), true)
                 }
                 onReleased: function(mouse) {
-                    if (dragIndex >= 0 && root.lt && root.layerIdx >= 0) {
-                        const nx = Math.max(0.0, Math.min(1.0, mouse.x / width))
-                        const ny = Math.max(0.0, Math.min(1.0, 1.0 - mouse.y / height))
-                        root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, nx, ny, false)
+                    if (dragIndex >= 0 && dragMutated && root.lt && root.layerIdx >= 0) {
+                        root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, toNormX(mouse.x), toNormY(mouse.y), false)
                     }
                     dragIndex = -1
+                    dragMutated = false
+                }
+                onCanceled: {
+                    if (dragIndex >= 0 && dragMutated && root.lt && root.layerIdx >= 0) {
+                        const pts = localCurveCanvas.curvePoints || []
+                        if (dragIndex < pts.length) {
+                            root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, pts[dragIndex].x, pts[dragIndex].y, false)
+                        }
+                    }
+                    dragIndex = -1
+                    dragMutated = false
                 }
                 onDoubleClicked: function(mouse) {
+                    dragIndex = -1
+                    dragMutated = false
                     const hit = hitPoint(mouse.x, mouse.y)
                     if (hit >= 0 && root.lt && root.layerIdx >= 0) {
                         root.lt.removeLocalToneCurvePoint(root.layerIdx, hit)

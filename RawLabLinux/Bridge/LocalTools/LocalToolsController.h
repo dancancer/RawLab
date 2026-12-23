@@ -214,6 +214,7 @@ private:
     LocalMaskStackState& mutableMaskStack() noexcept;
     SpotHealStackState& mutableSpotStack() noexcept;
     void reconcileSelection();
+    void finishInteractiveGesture(const QString& gestureKey, bool refreshOverlay);
     void commitMaskMutation(bool interactive, bool refreshOverlay);
     void commitSpotMutation(bool interactive);
     MaskComponentState makeDefaultComponent(MaskComponentKind kind, MaskBooleanOp op) const;
@@ -250,8 +251,9 @@ private:
 
     uint64_t localOverlayEpoch_ = 0u;
     uint64_t rangeSampleRequestId_ = 0u;
-    int rangeSampleLayerIndex_ = -1;
-    int rangeSampleCompIndex_ = -1;
+    std::string rangeSampleLayerId_;
+    std::string rangeSampleCompId_;
+    bool maskOverlayInteractivePending_ = false;
     QImage maskOverlayImage_;
     uint64_t maskOverlayPhotoEpoch_ = 0u;
     uint64_t maskOverlayRequestedPhotoEpoch_ = 0u;

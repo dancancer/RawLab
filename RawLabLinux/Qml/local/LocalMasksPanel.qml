@@ -302,7 +302,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 0
                             text: (layerRow.modelData.name || (root.controller.trKey("蒙版") + " " + (layerRow.index + 1))) +
-                                  (layerRow.modelData.inverted ? " · Inv" : "")
+                                  (layerRow.modelData.inverted ? (" · " + root.controller.trKey("反选")) : "")
                             color: layerRow.selected ? "#f2ce48" : "#eeeef2"
                             font.pixelSize: 11
                             font.weight: layerRow.selected ? Font.DemiBold : Font.Normal

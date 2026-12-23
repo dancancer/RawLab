@@ -19,17 +19,57 @@ std::optional<ProjectedPoint> tryExtrapolateAt(
     const Mapper& mapper
 ) noexcept {
     const auto o0 = mapper(ax, ay);
-    const auto ox = mapper(ax + eps, ay);
-    const auto oy = mapper(ax, ay + eps);
-    if (!o0.has_value() || !ox.has_value() || !oy.has_value()) {
+    if (!o0.has_value()) return std::nullopt;
+
+    auto diffAxis = [&](bool alongX, double& outStep) noexcept -> std::optional<ProjectedPoint> {
+        const double steps[4] = {eps, -eps, eps * 0.25, -eps * 0.25};
+        for (double s : steps) {
+            const auto pt = alongX ? mapper(ax + s, ay) : mapper(ax, ay + s);
+            if (pt.has_value()) {
+                outStep = s;
+                return pt;
+            }
+        }
+        return std::nullopt;
+    };
+
+    double stepX = 0.0;
+    double stepY = 0.0;
+    const auto ox = diffAxis(true, stepX);
+    const auto oy = diffAxis(false, stepY);
+    if (!ox.has_value() || !oy.has_value() || std::abs(stepX) < 1e-12 || std::abs(stepY) < 1e-12) {
         return std::nullopt;
     }
     const double dx = x - ax;
     const double dy = y - ay;
     return ProjectedPoint{
-        o0->x + ((ox->x - o0->x) / eps) * dx + ((oy->x - o0->x) / eps) * dy,
-        o0->y + ((ox->y - o0->y) / eps) * dx + ((oy->y - o0->y) / eps) * dy
+        o0->x + ((ox->x - o0->x) / stepX) * dx + ((oy->x - o0->x) / stepY) * dy,
+        o0->y + ((ox->y - o0->y) / stepX) * dx + ((oy->y - o0->y) / stepY) * dy
     };
+}
+
+template <typename Mapper>
+std::optional<ProjectedPoint> findVisibleSourceAnchor(
+    uint32_t srcW,
+    uint32_t srcH,
+    const sony2fuji_geometry_config& gCfg,
+    const sony2fuji_perspective_config& pCfg,
+    const Mapper& forwardMapper
+) noexcept {
+    static constexpr double kProbes[5][2] = {
+        {0.5, 0.5}, {0.35, 0.35}, {0.65, 0.35}, {0.35, 0.65}, {0.65, 0.65}
+    };
+    for (const auto& p : kProbes) {
+        double sx = 0.0;
+        double sy = 0.0;
+        int32_t valid = 0;
+        if (sony2fuji_geometry_output_norm_to_source_norm(srcW, srcH, &gCfg, &pCfg, p[0], p[1], &sx, &sy, &valid) ==
+                SONY2FUJI_STATUS_OK &&
+            valid != 0 && std::isfinite(sx) && std::isfinite(sy) && forwardMapper(sx, sy).has_value()) {
+            return ProjectedPoint{sx, sy};
+        }
+    }
+    return std::nullopt;
 }
 
 template <typename Mapper>
@@ -38,7 +78,8 @@ std::optional<ProjectedPoint> mapWithJacobianExtrapolation(
     double y,
     const Mapper& mapper,
     double anchorMin,
-    double anchorMax
+    double anchorMax,
+    std::optional<ProjectedPoint> visibleAnchor = std::nullopt
 ) noexcept {
     if (!std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
     if (const auto direct = mapper(x, y); direct.has_value()) {
@@ -50,8 +91,24 @@ std::optional<ProjectedPoint> mapWithJacobianExtrapolation(
     if (const auto ext = tryExtrapolateAt(x, y, ax, ay, kEps, mapper); ext.has_value()) {
         return ext;
     }
-    if (std::abs(ax - 0.5) > 1e-9 || std::abs(ay - 0.5) > 1e-9) {
-        if (const auto centerExt = tryExtrapolateAt(x, y, 0.5, 0.5, kEps, mapper); centerExt.has_value()) {
+    const ProjectedPoint fallbackAnchor = visibleAnchor.value_or(ProjectedPoint{0.5, 0.5});
+    if (mapper(fallbackAnchor.x, fallbackAnchor.y).has_value()) {
+        double lo = 0.0;
+        double hi = 1.0;
+        for (int i = 0; i < 8; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            const double mx = fallbackAnchor.x + (x - fallbackAnchor.x) * mid;
+            const double my = fallbackAnchor.y + (y - fallbackAnchor.y) * mid;
+            if (mapper(mx, my).has_value()) lo = mid;
+            else hi = mid;
+        }
+        const double bx = fallbackAnchor.x + (x - fallbackAnchor.x) * lo;
+        const double by = fallbackAnchor.y + (y - fallbackAnchor.y) * lo;
+        if (const auto edgeExt = tryExtrapolateAt(x, y, bx, by, kEps, mapper); edgeExt.has_value()) {
+            return edgeExt;
+        }
+        if (const auto centerExt = tryExtrapolateAt(x, y, fallbackAnchor.x, fallbackAnchor.y, kEps, mapper);
+            centerExt.has_value()) {
             return centerExt;
         }
     }
@@ -105,7 +162,8 @@ ProjectedPoint projectSourceNormToOutputNorm(
         }
         return std::nullopt;
     };
-    const auto mapped = mapWithJacobianExtrapolation(srcX, srcY, mapper, 0.01, 0.99);
+    const auto visibleAnchor = findVisibleSourceAnchor(srcW, srcH, gCfg, pCfg, mapper);
+    const auto mapped = mapWithJacobianExtrapolation(srcX, srcY, mapper, 0.01, 0.99, visibleAnchor);
     return mapped.value_or(ProjectedPoint{srcX, srcY});
 }
 

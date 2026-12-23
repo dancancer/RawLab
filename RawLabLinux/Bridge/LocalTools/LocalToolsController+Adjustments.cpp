@@ -20,7 +20,7 @@ void LocalToolsController::setLuminanceRange(
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.lumRange.%1").arg(QString::fromStdString(comp.id));
     if (next == comp.luminanceRange) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("亮度范围"), gKey, interactive);
@@ -47,7 +47,7 @@ void LocalToolsController::setColorRange(
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.colorRange.%1").arg(QString::fromStdString(comp.id));
     if (next == comp.colorRange) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("色彩范围"), gKey, interactive);
@@ -68,7 +68,7 @@ void LocalToolsController::setLowSatProtect(
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.lowSat.%1").arg(QString::fromStdString(comp.id));
     if (next == comp.lowSatProtect) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("低饱和保护"), gKey, interactive);
@@ -78,12 +78,12 @@ void LocalToolsController::setLowSatProtect(
 
 void LocalToolsController::sampleRangeAtOutputNorm(double outX, double outY) {
     if (!owner_->hasPhoto() || !owner_->worker_ || !ensureValidComponent(selectedLayerIndex_, selectedComponentIndex_)) return;
-    const auto kind = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)]
-                          .components[static_cast<size_t>(selectedComponentIndex_)].kind;
-    if (kind != MaskComponentKind::ColorRange && kind != MaskComponentKind::LuminanceRange) return;
+    const auto& layer = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)];
+    const auto& comp = layer.components[static_cast<size_t>(selectedComponentIndex_)];
+    if (comp.kind != MaskComponentKind::ColorRange && comp.kind != MaskComponentKind::LuminanceRange) return;
 
-    rangeSampleLayerIndex_ = selectedLayerIndex_;
-    rangeSampleCompIndex_ = selectedComponentIndex_;
+    rangeSampleLayerId_ = layer.id;
+    rangeSampleCompId_ = comp.id;
     DevelopJob job{};
     job.type = DevelopJob::Type::RangeEyedropperSample;
     job.photoEpoch = owner_->photoEpoch_;
@@ -119,14 +119,24 @@ void LocalToolsController::handleRangeSampleResult(const RangeSampleResult& samp
     };
     emit rangeSampleReady(lastRangeSample_);
 
-    if (!ensureValidComponent(rangeSampleLayerIndex_, rangeSampleCompIndex_)) return;
-    auto& comp = mutableMaskStack().layers[static_cast<size_t>(rangeSampleLayerIndex_)]
-                     .components[static_cast<size_t>(rangeSampleCompIndex_)];
+    MaskComponentState* targetComp = nullptr;
+    for (auto& layer : mutableMaskStack().layers) {
+        if (layer.id != rangeSampleLayerId_) continue;
+        for (auto& c : layer.components) {
+            if (c.id == rangeSampleCompId_) {
+                targetComp = &c;
+                break;
+            }
+        }
+        break;
+    }
+    if (targetComp == nullptr) return;
+    auto& comp = *targetComp;
     if (comp.kind == MaskComponentKind::ColorRange) {
         owner_->recordHistoryBefore(QStringLiteral("采样颜色范围"), {}, false);
         comp.colorRange.srcHue = static_cast<float>(sample.hueDeg);
         comp.colorRange.srcSaturation = static_cast<float>(sample.saturationPct / 100.0);
-        comp.colorRange.srcLuminance = static_cast<float>(sample.luminance);
+        comp.colorRange.srcLuminance = static_cast<float>(sample.brightnessPct / 100.0);
         comp.colorRange = comp.colorRange.normalized();
         rangeEyedropperActive_ = false;
         commitMaskMutation(false, true);
@@ -166,10 +176,7 @@ void LocalToolsController::setLocalAdjustment(int layerIndex, const QString& fie
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.%1.%2").arg(QString::fromStdString(layer.id), field);
     if (next == layer.adjustments) {
-        if (!interactive) {
-            owner_->finishHistoryGesture(gKey);
-            if (owner_->settleTimer_.isActive() && owner_->hasPhoto()) owner_->scheduleRender(false);
-        }
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("局部调整"), gKey, interactive);
@@ -195,7 +202,7 @@ int LocalToolsController::insertLocalToneCurvePoint(int layerIndex, double x, do
     const ToneCurveShape next = layer.adjustments.toneCurve.inserting(x, y, &insertedIdx);
     const QString gKey = QStringLiteral("mask.%1.curve").arg(QString::fromStdString(layer.id));
     if (next == layer.adjustments.toneCurve) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return insertedIdx;
     }
     owner_->recordHistoryBefore(QStringLiteral("局部曲线"), gKey, interactive);
@@ -210,7 +217,7 @@ void LocalToolsController::moveLocalToneCurvePoint(int layerIndex, int ptIndex, 
     const ToneCurveShape next = layer.adjustments.toneCurve.moving(ptIndex, x, y);
     const QString gKey = QStringLiteral("mask.%1.curve").arg(QString::fromStdString(layer.id));
     if (next == layer.adjustments.toneCurve) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("局部曲线"), gKey, interactive);
@@ -249,7 +256,7 @@ QVariantList LocalToolsController::sampleLocalToneCurvePolyline(int layerIndex, 
 void LocalToolsController::resetLayerAdjustments(int layerIndex) {
     if (!ensureValidLayer(layerIndex)) return;
     auto& layer = mutableMaskStack().layers[static_cast<size_t>(layerIndex)];
-    if (layer.adjustments.isDefault()) return;
+    if (layer.adjustments == LocalAdjustmentsState{}) return;
     owner_->recordHistoryBefore(QStringLiteral("重置局部调整"), {}, false);
     layer.adjustments = LocalAdjustmentsState{};
     commitMaskMutation(false, false);

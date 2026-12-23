@@ -11,7 +11,7 @@ struct DesktopChromeStringEntry {
 };
 
 // Order matches rawlab::generated::Locale: ZhHans, En, De, Fr, Ja, Es.
-inline constexpr std::array<DesktopChromeStringEntry, 136> kDesktopChromeFallback = {{
+inline constexpr std::array<DesktopChromeStringEntry, 138> kDesktopChromeFallback = {{
     {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
     {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
     {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
@@ -148,6 +148,8 @@ inline constexpr std::array<DesktopChromeStringEntry, 136> kDesktopChromeFallbac
     {"清空污点修复", {"清空污点修复", "Clear Spot Heal", "Bereichsreparatur leeren", "Effacer les retouches", "スポット修復をクリア", "Borrar correcciones"}},
     {"圆点", {"圆点", "Circle", "Kreis", "Cercle", "円点", "Círculo"}},
     {"路径", {"路径", "Stroke", "Strich", "Trait", "ストローク", "Trazo"}},
+    {"反选", {"反选", "Inv", "Umk.", "Inv.", "反転", "Inv."}},
+    {"副本", {"副本", "Copy", "Kopie", "Copie", "コピー", "Copia"}},
 }};
 
 }  // namespace rawlab

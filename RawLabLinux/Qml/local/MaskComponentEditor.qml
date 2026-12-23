@@ -420,7 +420,13 @@ Rectangle {
                     Layout.preferredWidth: 26
                     Layout.preferredHeight: 26
                     radius: 4
-                    color: Qt.hsla((parent.parent.cr.srcHue || 0) / 360.0, Math.max(0.05, parent.parent.cr.srcSaturation || 0.5), Math.max(0.15, Math.min(0.85, parent.parent.cr.srcLuminance || 0.5)), 1.0)
+                    color: {
+                        const c = parent.parent.cr
+                        const h = (c.srcHue !== undefined ? c.srcHue : 210) / 360.0
+                        const s = c.srcSaturation !== undefined ? c.srcSaturation : 0.5
+                        const b = c.srcLuminance !== undefined ? c.srcLuminance : 0.5
+                        return Qt.hsva(h, Math.max(0.0, Math.min(1.0, s)), Math.max(0.0, Math.min(1.0, b)), 1.0)
+                    }
                     border.width: 1
                     border.color: "#eeeef2"
                 }

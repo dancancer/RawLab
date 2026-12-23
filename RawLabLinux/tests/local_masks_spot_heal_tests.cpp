@@ -17,9 +17,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -205,6 +207,7 @@ private slots:
     void testCanonicalRecipeAndNativeStoreRoundTrip();
     void testRealWorkerMaskOverlayEyedropperSpotHealAndUndo();
     void testQmlMainShortcutsOverlayDragsUngrabAndL10n();
+    void testV2InterrogateRegressions();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -285,6 +288,31 @@ void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
     QVERIFY(std::abs(backMid.y - 0.5) < 0.01);
     const auto outExt = rawlab::projectSourceNormToOutputNorm(-0.35, 1.35, 1600u, 1000u, geom);
     QVERIFY(std::isfinite(outExt.x) && std::isfinite(outExt.y));
+
+    // 6. Off-center corner crop (excludes source center 0.5, 0.5) must extrapolate smoothly without raw-coord teleport
+    rawlab::GeometryState cornerCrop{};
+    cornerCrop.cropX = 0.0;
+    cornerCrop.cropY = 0.0;
+    cornerCrop.cropWidth = 0.4;
+    cornerCrop.cropHeight = 0.4;
+    const auto outInCrop = rawlab::projectSourceNormToOutputNorm(0.2, 0.2, 640u, 400u, cornerCrop);
+    const auto outRight1 = rawlab::projectSourceNormToOutputNorm(0.6, 0.2, 640u, 400u, cornerCrop);
+    const auto outRight2 = rawlab::projectSourceNormToOutputNorm(0.8, 0.2, 640u, 400u, cornerCrop);
+    QVERIFY2(std::abs(outInCrop.x - 0.5) < 0.02, qPrintable(QString::number(outInCrop.x)));
+    QVERIFY2(std::abs(outRight1.x - 1.5) < 0.05, qPrintable(QString::number(outRight1.x)));
+    QVERIFY2(std::abs(outRight2.x - 2.0) < 0.05, qPrintable(QString::number(outRight2.x)));
+    const double baseRadPx = rawlab::projectSourceNormRadiusToCanvas(0.2, 0.2, 0.04, 640u, 400u, rawlab::GeometryState{}, 640.0, 400.0);
+    const double cropRadPx = rawlab::projectSourceNormRadiusToCanvas(0.2, 0.2, 0.04, 640u, 400u, cornerCrop, 640.0, 400.0);
+    QVERIFY2(cropRadPx > baseRadPx * 2.1 && cropRadPx < baseRadPx * 2.9,
+             qPrintable(QStringLiteral("base=%1 crop=%2").arg(baseRadPx).arg(cropRadPx)));
+
+    // 7. LocalMaskLayerState::toJson unconditionally emits "adjustments" object (required by Windows ReadRequiredObject)
+    rawlab::LocalMaskLayerState neutralLayer{};
+    neutralLayer.id = "neutral_1";
+    neutralLayer.name = "Neutral";
+    const QJsonObject neutralJson = neutralLayer.toJson();
+    QVERIFY(neutralJson.contains(QStringLiteral("adjustments")));
+    QVERIFY(neutralJson.value(QStringLiteral("adjustments")).isObject());
 }
 
 void LocalMasksSpotHealTests::testRfb1LiveSessionCommitAndReset() {
@@ -384,11 +412,23 @@ void LocalMasksSpotHealTests::testCanonicalRecipeAndNativeStoreRoundTrip() {
     QCoreApplication::processEvents();
     QCOMPARE(ctrl.localTools()->layerCount(), 2);
     QCOMPARE(ctrl.localTools()->spotCount(), 2);
-    if (!catalog.masterRecipes().empty()) {
-        ctrl.applyMasterRecipe(catalog.masterRecipes().front().id);
-        QCOMPARE(ctrl.localTools()->layerCount(), 2);
-        QCOMPARE(ctrl.localTools()->spotCount(), 2);
-    }
+    QVERIFY(!catalog.masterRecipes().empty());
+    ctrl.applyMasterRecipe(catalog.masterRecipes().front().id);
+    QCOMPARE(ctrl.localTools()->layerCount(), 2);
+    QCOMPARE(ctrl.localTools()->spotCount(), 2);
+
+    // Clearing all local tools on a v22 edit (without orthogonal keys) deletes the neutral record cleanly
+    rawlab::DarkroomState v22Only{};
+    v22Only.params.localMasks = buildRichLocalMaskStack();
+    QVERIFY2(store.savePhotoEdit(rasterPhoto, v22Only, true, &err), qPrintable(err));
+    rawlab::DarkroomState v22Loaded{};
+    QVERIFY(store.loadPhotoEdit(rasterPhoto, catalog, v22Loaded, &err, true));
+    QCOMPARE(v22Loaded.preservedSettings.value(QStringLiteral("schemaVersion")).toInt(), 22);
+    v22Loaded.params.localMasks.layers.clear();
+    v22Loaded.params.spotHeal.items.clear();
+    QVERIFY2(store.savePhotoEdit(rasterPhoto, v22Loaded, true, &err), qPrintable(err));
+    rawlab::DarkroomState afterClear{};
+    QVERIFY(!store.loadPhotoEdit(rasterPhoto, catalog, afterClear, &err, true));
 }
 
 void LocalMasksSpotHealTests::testRealWorkerMaskOverlayEyedropperSpotHealAndUndo() {
@@ -441,16 +481,29 @@ void LocalMasksSpotHealTests::testRealWorkerMaskOverlayEyedropperSpotHealAndUndo
     QCOMPARE(outsideOv.alpha(), 0);
 
     // 3. Range eyedropper sample on left blue patch (with localMasks cleared so +2.5 EV does not pollute sample)
-    const int colorCompIdx = lt->addComponentToSelectedLayer(static_cast<int>(rawlab::MaskComponentKind::ColorRange), 0);
-    QCOMPARE(colorCompIdx, 1);
+    const int colorLayerIdx = lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::ColorRange));
+    QCOMPARE(colorLayerIdx, 1);
     QSignalSpy sampleSpy(lt, &rawlab::LocalToolsController::rangeSampleReady);
     lt->sampleRangeAtOutputNorm(0.25, 0.50);
     QVERIFY(ctrl.worker().waitForIdle(10000));
     QCoreApplication::processEvents();
     QCOMPARE(sampleSpy.count(), 1);
-    const double sampledHue = lt->selectedComponent().value(QStringLiteral("colorRange")).toMap().value(QStringLiteral("srcHue")).toDouble();
+    const QVariantMap crMap = lt->selectedComponent().value(QStringLiteral("colorRange")).toMap();
+    const double sampledHue = crMap.value(QStringLiteral("srcHue")).toDouble();
+    const double sampledBright = crMap.value(QStringLiteral("srcLuminance")).toDouble();
     QVERIFY2(sampledHue >= 200.0 && sampledHue <= 245.0,
              qPrintable(QStringLiteral("Expected blue hue ~225 deg, got %1").arg(sampledHue)));
+    QVERIFY2(sampledBright >= 0.65 && sampledBright <= 0.80,
+             qPrintable(QStringLiteral("Expected HSB brightness ~0.72 (not Rec.709 luma ~0.28), got %1").arg(sampledBright)));
+    // Wait for ColorRange overlay refresh and confirm non-zero weight on the exact sampled blue patch
+    QVERIFY(ctrl.worker().waitForIdle(10000));
+    QCoreApplication::processEvents();
+    const QImage colorOv = lt->maskOverlayImage();
+    QVERIFY(!colorOv.isNull());
+    const QColor sampledBlueOv = colorOv.pixelColor(colorOv.width() / 4, colorOv.height() / 2);
+    QVERIFY2(sampledBlueOv.alpha() > 40,
+             qPrintable(QStringLiteral("Expected non-zero ColorRange mask weight at sampled blue pixel, got alpha=%1")
+                            .arg(sampledBlueOv.alpha())));
 
     // 4. Spot Heal circle over white blemish at (0.75, 0.50)
     lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
@@ -558,7 +611,7 @@ void LocalMasksSpotHealTests::testQmlMainShortcutsOverlayDragsUngrabAndL10n() {
     }
     QCOMPARE(qmlWarnings.size(), 0);
 
-    // 6-locale L10n audit: zero Chinese leaks across en_US, de_DE, fr_FR, ja_JP, es_ES
+    // 6-locale L10n audit via QLocale::setDefault across all 6 locales (zh_CN, en_US, de_DE, fr_FR, ja_JP, es_ES)
     const QStringList keysToAudit = {
         QStringLiteral("局部蒙版"), QStringLiteral("污点修复"), QStringLiteral("蒙版叠加"),
         QStringLiteral("新建蒙版"), QStringLiteral("线性渐变"), QStringLiteral("径向渐变"),
@@ -567,21 +620,129 @@ void LocalMasksSpotHealTests::testQmlMainShortcutsOverlayDragsUngrabAndL10n() {
         QStringLiteral("反选蒙版"), QStringLiteral("复制蒙版"), QStringLiteral("自动采样源"),
         QStringLiteral("手动采样源"), QStringLiteral("圆点"), QStringLiteral("路径"),
         QStringLiteral("控制点"), QStringLiteral("自动边缘蒙版"), QStringLiteral("清空"),
-        QStringLiteral("色相容差"), QStringLiteral("饱和度容差"), QStringLiteral("明度容差")
+        QStringLiteral("色相容差"), QStringLiteral("饱和度容差"), QStringLiteral("明度容差"),
+        QStringLiteral("反选"), QStringLiteral("副本")
     };
-    const QByteArray prevLcAll = qgetenv("LC_ALL");
-    const QList<QByteArray> nonZhLocales = {"en_US.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8"};
-    for (const QByteArray& loc : nonZhLocales) {
-        qputenv("LC_ALL", loc);
+    const QLocale prevLocale;
+    QLocale::setDefault(QLocale(QStringLiteral("zh_CN")));
+    for (const QString& key : keysToAudit) {
+        QCOMPARE(ctrl->trKey(key), key);
+    }
+    const QList<QString> nonZhLocales = {
+        QStringLiteral("en_US"), QStringLiteral("de_DE"), QStringLiteral("fr_FR"),
+        QStringLiteral("ja_JP"), QStringLiteral("es_ES")
+    };
+    for (const QString& loc : nonZhLocales) {
+        QLocale::setDefault(QLocale(loc));
         for (const QString& key : keysToAudit) {
             const QString translated = ctrl->trKey(key);
             QVERIFY2(!translated.isEmpty() && translated != key,
                      qPrintable(QStringLiteral("Untranslated key '%1' in locale %2 -> '%3'")
-                                    .arg(key, QString::fromLatin1(loc), translated)));
+                                    .arg(key, loc, translated)));
         }
     }
-    if (prevLcAll.isEmpty()) qunsetenv("LC_ALL");
-    else qputenv("LC_ALL", prevLcAll);
+    QLocale::setDefault(prevLocale);
+}
+
+void LocalMasksSpotHealTests::testV2InterrogateRegressions() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString pngA = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
+    const QString pngB = createSyntheticTestPng(tmp.filePath(QStringLiteral("b.png")));
+
+    QQmlApplicationEngine engine;
+    QList<QQmlError> qmlWarnings;
+    QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine,
+                     [&](const QList<QQmlError>& errs) { qmlWarnings.append(errs); });
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    QVERIFY(window != nullptr);
+    auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(tmp.filePath(QStringLiteral("reg_data")));
+    ctrl->setAutoSaveTimerEnabled(false);
+    ctrl->openFile(pngA);
+    QVERIFY(ctrl->worker().waitForIdle(10000));
+    QCoreApplication::processEvents();
+
+    auto* lt = ctrl->localTools();
+    auto* overlay = window->findChild<rawlab::LocalToolsOverlayItem*>(QStringLiteral("localToolsOverlayItem"));
+    auto* inspectorDock = window->findChild<QQuickItem*>(QStringLiteral("inspectorDock"));
+    QVERIFY(overlay != nullptr);
+    QVERIFY(inspectorDock != nullptr);
+    overlay->setImageBounds(QRectF(100.0, 100.0, 600.0, 400.0));
+
+    // 1. resetLayerAdjustments resets identity custom local tone curve
+    inspectorDock->setProperty("activeGroup", QStringLiteral("masks"));
+    QCoreApplication::processEvents();
+    QVERIFY(lt->localMasksToolActive());
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::RadialGradient)), 0);
+    lt->setLocalToneCurveCustom(0, true);
+    QVERIFY(lt->selectedLayer().value(QStringLiteral("adjustments")).toMap().value(QStringLiteral("toneCurveCustom")).toBool());
+    lt->resetLayerAdjustments(0);
+    QVERIFY(!lt->selectedLayer().value(QStringLiteral("adjustments")).toMap().value(QStringLiteral("toneCurveCustom")).toBool());
+
+    // 2. Local Tone Curve double-click removes interior point without moving white endpoint (1, 1)
+    lt->setLocalToneCurveCustom(0, true);
+    QVERIFY(lt->insertLocalToneCurvePoint(0, 0.5, 0.7, false) == 1);
+    QCoreApplication::processEvents();
+    auto* curveMouse = window->findChild<QQuickItem*>(QStringLiteral("localToneCurveMouseArea"));
+    QVERIFY(curveMouse != nullptr);
+    QVERIFY2(curveMouse->width() > 60.0 && curveMouse->height() > 60.0,
+             qPrintable(QStringLiteral("curveMouse size=%1x%2").arg(curveMouse->width()).arg(curveMouse->height())));
+    const double pad = 6.0;
+    const QPointF midPx(pad + 0.5 * (curveMouse->width() - 2.0 * pad) + 3.0,
+                        pad + (1.0 - 0.7) * (curveMouse->height() - 2.0 * pad) - 2.0);
+    QMouseEvent p1(QEvent::MouseButtonPress, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent r1(QEvent::MouseButtonRelease, midPx, midPx, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QMouseEvent p2(QEvent::MouseButtonPress, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent dbl(QEvent::MouseButtonDblClick, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent r2(QEvent::MouseButtonRelease, midPx, midPx, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(curveMouse, &p1);
+    QCoreApplication::sendEvent(curveMouse, &r1);
+    QCoreApplication::sendEvent(curveMouse, &p2);
+    QCoreApplication::sendEvent(curveMouse, &dbl);
+    QCoreApplication::sendEvent(curveMouse, &r2);
+    const QVariantList ptsAfter = lt->selectedLayer().value(QStringLiteral("adjustments")).toMap()
+                                      .value(QStringLiteral("toneCurvePoints")).toList();
+    QCOMPARE(ptsAfter.size(), 2);
+    QVERIFY(std::abs(ptsAfter.last().toMap().value(QStringLiteral("x")).toDouble() - 1.0) < 1e-4);
+    QVERIFY(std::abs(ptsAfter.last().toMap().value(QStringLiteral("y")).toDouble() - 1.0) < 1e-4);
+
+    // 3. Interrupted Radial drag via space-pan closes history gesture cleanly (next drag is a separate undo step)
+    const int undoBeforeDrag = ctrl->undoCount();
+    const QPointF radCenter(400.0, 300.0);
+    const QPointF radMove1(440.0, 300.0);
+    QMouseEvent rp1(QEvent::MouseButtonPress, radCenter, radCenter, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent rm1(QEvent::MouseMove, radMove1, radMove1, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(overlay, &rp1);
+    QCoreApplication::sendEvent(overlay, &rm1);
+    overlay->setSpacePanActive(true);
+    overlay->setSpacePanActive(false);
+    QCOMPARE(ctrl->undoCount(), undoBeforeDrag + 1);
+    lt->setRadialParams(0, 0, 0.62, 0.50, 0.25, 0.25, 0.0, 50.0, 50.0, false);
+    QCOMPARE(ctrl->undoCount(), undoBeforeDrag + 2);
+
+    // 4. Mid-stroke setActiveTool(ToolNone) finalizes brush gesture cleanly
+    lt->addComponentToSelectedLayer(static_cast<int>(rawlab::MaskComponentKind::Brush), 0);
+    const int undoBeforeBrush = ctrl->undoCount();
+    lt->beginBrushStroke(0.3, 0.3);
+    lt->appendBrushPoint(0.4, 0.4);
+    lt->setActiveTool(rawlab::LocalToolsController::ToolNone);
+    QCOMPARE(ctrl->undoCount(), undoBeforeBrush + 1);
+    lt->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+    lt->beginBrushStroke(0.5, 0.5);
+    lt->endBrushStroke();
+    QCOMPARE(ctrl->undoCount(), undoBeforeBrush + 2);
+
+    // 5. Photo switch while InspectorDock activeGroup == "masks" re-arms ToolLocalMasks
+    inspectorDock->setProperty("activeGroup", QStringLiteral("masks"));
+    ctrl->openFile(pngB);
+    QVERIFY(ctrl->worker().waitForIdle(10000));
+    QCoreApplication::processEvents();
+    QVERIFY(lt->localMasksToolActive());
+    QCOMPARE(qmlWarnings.size(), 0);
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)

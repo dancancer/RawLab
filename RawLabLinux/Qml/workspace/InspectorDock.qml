@@ -14,17 +14,30 @@ Rectangle {
 
     signal popupClosed()
 
+    function syncLocalToolForActiveGroup() {
+        if (!controller || !controller.localTools) return
+        if (activeGroup === "masks" && controller.hasPhoto) {
+            controller.localTools.setActiveTool(1)
+        } else if (activeGroup === "heal" && controller.hasPhoto) {
+            controller.localTools.setActiveTool(2)
+        } else if (controller.localTools.activeTool !== 0) {
+            controller.localTools.deactivateTools()
+        }
+    }
+
     onActiveGroupChanged: {
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
             controller.setCropToolActive(false)
         }
-        if (controller && controller.localTools) {
-            if (activeGroup === "masks" && controller.hasPhoto) {
-                controller.localTools.setActiveTool(1)
-            } else if (activeGroup === "heal" && controller.hasPhoto) {
-                controller.localTools.setActiveTool(2)
-            } else if (controller.localTools.activeTool !== 0) {
-                controller.localTools.deactivateTools()
+        syncLocalToolForActiveGroup()
+    }
+
+    Connections {
+        target: root.controller
+        function onPhotoStateChanged() {
+            if (root.controller && root.controller.hasPhoto &&
+                (root.activeGroup === "masks" || root.activeGroup === "heal")) {
+                root.syncLocalToolForActiveGroup()
             }
         }
     }

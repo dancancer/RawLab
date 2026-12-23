@@ -92,9 +92,10 @@ void LocalToolsController::setActiveTool(int tool) {
     if (clamped != ToolNone && !owner_->hasPhoto()) return;
     if (clamped == activeTool_) return;
 
-    brushStrokeActive_ = false;
-    spotStrokeActive_ = false;
+    if (brushStrokeActive_) endBrushStroke();
+    if (spotStrokeActive_) endSpotStroke();
     rangeEyedropperActive_ = false;
+    ++rangeSampleRequestId_;
 
     if (clamped != ToolNone) {
         if (owner_->cropToolActive()) owner_->setCropToolActive(false);
@@ -152,6 +153,7 @@ void LocalToolsController::setRangeEyedropperActive(bool active) {
     }
     if (rangeEyedropperActive_ == active) return;
     rangeEyedropperActive_ = active;
+    if (!active) ++rangeSampleRequestId_;
     emit uiStateChanged();
 }
 
@@ -267,6 +269,18 @@ MaskComponentState LocalToolsController::makeDefaultComponent(MaskComponentKind 
     return c.normalized();
 }
 
+void LocalToolsController::finishInteractiveGesture(const QString& gestureKey, bool refreshOverlay) {
+    owner_->finishHistoryGesture(gestureKey);
+    if (owner_->hasPhoto()) {
+        if (owner_->settleTimer_.isActive()) {
+            owner_->scheduleRender(false);
+        }
+        if (refreshOverlay && maskOverlayInteractivePending_) {
+            requestMaskOverlayRefresh(false);
+        }
+    }
+}
+
 void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOverlay) {
     mutableMaskStack() = mutableMaskStack().normalized();
     reconcileSelection();
@@ -322,7 +336,10 @@ int LocalToolsController::duplicateSelectedLayer() {
     owner_->recordHistoryBefore(QStringLiteral("复制蒙版"), {}, false);
     LocalMaskLayerState copy = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)];
     copy.id = generateLocalEditId("mask");
-    copy.name = sanitizeLocalEditUtf8(copy.name + " Copy", kLocalMaskMaxNameBytes);
+    copy.name = sanitizeLocalEditUtf8(
+        copy.name + " " + owner_->trKey(QStringLiteral("副本")).toStdString(),
+        kLocalMaskMaxNameBytes
+    );
     for (auto& c : copy.components) {
         c.id = generateLocalEditId("comp");
     }
@@ -335,6 +352,7 @@ int LocalToolsController::duplicateSelectedLayer() {
 
 void LocalToolsController::removeLayer(int layerIndex) {
     if (!ensureValidLayer(layerIndex)) return;
+    ++rangeSampleRequestId_;
     owner_->recordHistoryBefore(QStringLiteral("删除局部蒙版"), {}, false);
     auto& layers = mutableMaskStack().layers;
     layers.erase(layers.begin() + layerIndex);
@@ -343,6 +361,7 @@ void LocalToolsController::removeLayer(int layerIndex) {
 
 void LocalToolsController::removeComponent(int layerIndex, int compIndex) {
     if (!ensureValidComponent(layerIndex, compIndex)) return;
+    ++rangeSampleRequestId_;
     owner_->recordHistoryBefore(QStringLiteral("删除蒙版组件"), {}, false);
     auto& comps = mutableMaskStack().layers[static_cast<size_t>(layerIndex)].components;
     comps.erase(comps.begin() + compIndex);
@@ -383,7 +402,7 @@ void LocalToolsController::setLayerAmount(int layerIndex, double amount, bool in
     const float next = static_cast<float>(std::clamp(std::isfinite(amount) ? amount : 100.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("mask.%1.amount").arg(QString::fromStdString(layer.id));
     if (std::abs(next - layer.amount) < 1e-4f) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, false);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("蒙版强度"), gKey, interactive);
@@ -425,7 +444,7 @@ void LocalToolsController::setComponentOpacity(int layerIndex, int compIndex, do
     const float next = static_cast<float>(std::clamp(std::isfinite(opacity) ? opacity : 100.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("mask.comp.%1.opacity").arg(QString::fromStdString(comp.id));
     if (std::abs(next - comp.opacity) < 1e-4f) {
-        if (!interactive) owner_->finishHistoryGesture(gKey);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("组件不透明度"), gKey, interactive);
@@ -448,13 +467,7 @@ void LocalToolsController::setLinearParams(
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.linear.%1").arg(QString::fromStdString(comp.id));
     if (next == comp.linear) {
-        if (!interactive) {
-            owner_->finishHistoryGesture(gKey);
-            if (owner_->settleTimer_.isActive() && owner_->hasPhoto()) {
-                owner_->scheduleRender(false);
-                requestMaskOverlayRefresh(false);
-            }
-        }
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("线性渐变"), gKey, interactive);
@@ -480,13 +493,7 @@ void LocalToolsController::setRadialParams(
     next = next.normalized();
     const QString gKey = QStringLiteral("mask.radial.%1").arg(QString::fromStdString(comp.id));
     if (next == comp.radial) {
-        if (!interactive) {
-            owner_->finishHistoryGesture(gKey);
-            if (owner_->settleTimer_.isActive() && owner_->hasPhoto()) {
-                owner_->scheduleRender(false);
-                requestMaskOverlayRefresh(false);
-            }
-        }
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("径向渐变"), gKey, interactive);
@@ -569,6 +576,9 @@ void LocalToolsController::onPhotoReset() {
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
     rangeEyedropperActive_ = false;
+    ++rangeSampleRequestId_;
+    rangeSampleLayerId_.clear();
+    rangeSampleCompId_.clear();
     activeTool_ = ToolNone;
     lastRangeSample_.clear();
     clearMaskOverlayImage();
@@ -581,6 +591,7 @@ void LocalToolsController::onPhotoReset() {
 void LocalToolsController::onExternalStateReplaced() {
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
+    ++rangeSampleRequestId_;
     reconcileSelection();
     emit uiStateChanged();
     emit masksChanged();
@@ -595,6 +606,7 @@ void LocalToolsController::onExternalStateReplaced() {
 void LocalToolsController::clearMaskOverlayImage() {
     ++localOverlayEpoch_;
     maskOverlayRequestedPhotoEpoch_ = 0u;
+    maskOverlayInteractivePending_ = false;
     if (owner_->worker_) {
         owner_->worker_->cancelLocalMaskOverlay(localOverlayEpoch_);
     }
@@ -634,6 +646,7 @@ void LocalToolsController::requestMaskOverlayRefresh(bool interactive) {
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(owner_->gpuMode_);
     job.maskOverlayLayerIndex = selectedLayerIndex_;
     job.maskOverlayLayerId = layer.id;
+    maskOverlayInteractivePending_ = interactive;
     maskOverlayRequestedPhotoEpoch_ = owner_->photoEpoch_;
     owner_->worker_->enqueueLocalMaskOverlay(std::move(job));
 }

@@ -40,6 +40,15 @@ void writeLocalToolsToSettings(const DarkroomState& state, QJsonObject& settings
         settings.remove(QStringLiteral("spotHeal"));
     }
     settings.remove(QStringLiteral("spot_heal"));
+
+    if (!masks.isDefault() || !heal.isDefault()) {
+        if (!settings.contains(QStringLiteral("schemaVersion")) ||
+            settings.value(QStringLiteral("schemaVersion")).toInt(0) < 22) {
+            settings.insert(QStringLiteral("schemaVersion"), 22);
+        }
+    } else if (settings.value(QStringLiteral("schemaVersion")).toInt(0) == 22) {
+        settings.remove(QStringLiteral("schemaVersion"));
+    }
 }
 
 }  // namespace rawlab::local_tools_store

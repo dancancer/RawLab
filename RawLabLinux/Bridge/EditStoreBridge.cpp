@@ -160,10 +160,10 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl"),
         QStringLiteral("geometry"), QStringLiteral("lensCorrection"), QStringLiteral("lens_correction"),
         QStringLiteral("localMasks"), QStringLiteral("local_masks"),
-        QStringLiteral("spotHeal"), QStringLiteral("spot_heal")
+        QStringLiteral("spotHeal"), QStringLiteral("spot_heal"), QStringLiteral("schemaVersion")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
-        if (!kManagedKeys.contains(it.key())) {
+        if (it.key() == QStringLiteral("schemaVersion") ? (it.value().toInt(0) > 22) : !kManagedKeys.contains(it.key())) {
             return true;
         }
     }

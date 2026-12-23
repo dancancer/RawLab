@@ -259,9 +259,9 @@ void DevelopController::openFile(const QString& path) {
     panY_ = 0.0;
     syncViewportTransform();
 
+    if (localTools_) localTools_->onPhotoReset();
     emit photoStateChanged();
     emit geometryUiChanged();
-    if (localTools_) localTools_->onPhotoReset();
     emit persistenceChanged();
     emit frameInfoChanged();
     emit viewChanged();
@@ -381,9 +381,9 @@ void DevelopController::clearPhoto() {
         worker_->enqueueClear(photoEpoch_);
     }
 
+    if (localTools_) localTools_->onPhotoReset();
     emit photoStateChanged();
     emit geometryUiChanged();
-    if (localTools_) localTools_->onPhotoReset();
     emit persistenceChanged();
     emit frameInfoChanged();
 }

@@ -483,8 +483,7 @@ QJsonObject LocalMaskLayerState::toJson() const {
     QJsonArray comps;
     for (const auto& c : n.components) comps.append(c.toJson());
     obj.insert(QStringLiteral("components"), comps);
-    const QJsonObject adj = n.adjustments.toJson();
-    if (!adj.isEmpty()) obj.insert(QStringLiteral("adjustments"), adj);
+    obj.insert(QStringLiteral("adjustments"), n.adjustments.toJson());
     return obj;
 }
 

@@ -56,28 +56,28 @@ void LocalToolsOverlayItem::setController(DevelopController* controller) {
         }
     }
     controller_ = controller;
-    finalizeOrCancelDrag();
+    cancelActiveDrag();
     if (controller_) {
         connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
         connect(controller_, &DevelopController::comparingBeforeChanged, this, [this] {
-            if (controller_ && controller_->comparingBefore()) finalizeOrCancelDrag();
+            if (controller_ && controller_->comparingBefore()) finalizeActiveDrag();
             update();
         });
         connect(controller_, &DevelopController::geometryUiChanged, this, [this] {
-            if (controller_ && controller_->cropToolActive()) finalizeOrCancelDrag();
+            if (controller_ && controller_->cropToolActive()) finalizeActiveDrag();
             update();
         });
         connect(controller_, &DevelopController::historyChanged, this, [this] {
-            if (!selfMutating_ && dragKind_ != DragKind::None) finalizeOrCancelDrag();
+            if (!selfMutating_ && dragKind_ != DragKind::None) cancelActiveDrag();
             update();
         });
         connect(controller_, &DevelopController::photoStateChanged, this, [this] {
-            finalizeOrCancelDrag();
+            cancelActiveDrag();
             update();
         });
         if (auto* lt = controller_->localTools()) {
             connect(lt, &LocalToolsController::uiStateChanged, this, [this] {
-                if (!overlayInteractive()) finalizeOrCancelDrag();
+                if (!overlayInteractive()) finalizeActiveDrag();
                 update();
             });
             connect(lt, &LocalToolsController::masksChanged, this, [this] { update(); });
@@ -92,7 +92,7 @@ void LocalToolsOverlayItem::setController(DevelopController* controller) {
 void LocalToolsOverlayItem::setImageBounds(const QRectF& bounds) {
     if (bounds == imageBounds_) return;
     if (dragKind_ != DragKind::None) {
-        finalizeOrCancelDrag();
+        finalizeActiveDrag();
     }
     imageBounds_ = bounds;
     emit imageBoundsChanged();
@@ -103,7 +103,7 @@ void LocalToolsOverlayItem::setSpacePanActive(bool active) {
     if (spacePanActive_ == active) return;
     spacePanActive_ = active;
     if (active && dragKind_ != DragKind::None) {
-        finalizeOrCancelDrag();
+        finalizeActiveDrag();
     }
     if (active) setCursor(Qt::OpenHandCursor);
     else setCursor(Qt::ArrowCursor);
@@ -397,16 +397,17 @@ LocalToolsOverlayItem::DragKind LocalToolsOverlayItem::hitTestMaskGizmo(const QP
     const auto& layer = stack.layers[static_cast<size_t>(li)];
     if (ci < 0 || static_cast<size_t>(ci) >= layer.components.size()) return DragKind::None;
     const auto& comp = layer.components[static_cast<size_t>(ci)];
+    if (!comp.enabled) return DragKind::None;
     constexpr double r2 = kHitRadiusPx * kHitRadiusPx;
 
-    if (comp.kind == MaskComponentKind::LinearGradient) {
+    if (comp.kind == MaskComponentKind::LinearGradient && lt->showMaskPins()) {
         const QPointF pS = sourceNormToCanvas(comp.linear.start.x, comp.linear.start.y);
         const QPointF pE = sourceNormToCanvas(comp.linear.end.x, comp.linear.end.y);
         const QPointF pM = 0.5 * (pS + pE);
         if (distSq(pos, pS) <= r2) return DragKind::LinearStart;
         if (distSq(pos, pE) <= r2) return DragKind::LinearEnd;
         if (distSq(pos, pM) <= r2 * 1.4) return DragKind::LinearCenter;
-    } else if (comp.kind == MaskComponentKind::RadialGradient) {
+    } else if (comp.kind == MaskComponentKind::RadialGradient && lt->showMaskPins()) {
         const auto& rad = comp.radial;
         const double a = static_cast<double>(rad.rotationDeg) * (kPi / 180.0);
         const double cs = std::cos(a);
@@ -505,22 +506,65 @@ void LocalToolsOverlayItem::applyMaskDrag(const QPointF& pos, bool interactive) 
     }
 }
 
-void LocalToolsOverlayItem::finalizeOrCancelDrag() {
+void LocalToolsOverlayItem::cancelActiveDrag() {
+    if (dragKind_ == DragKind::None) return;
+    dragKind_ = DragKind::None;
+    dragLayerIdx_ = -1;
+    dragCompIdx_ = -1;
+    dragSpotIdx_ = -1;
+    setCursor(Qt::ArrowCursor);
+    update();
+}
+
+void LocalToolsOverlayItem::finalizeActiveDrag() {
     if (dragKind_ == DragKind::None) return;
     auto* lt = controller_ ? controller_->localTools() : nullptr;
     const DragKind prev = dragKind_;
+    const int li = dragLayerIdx_;
+    const int ci = dragCompIdx_;
+    const int si = dragSpotIdx_;
     dragKind_ = DragKind::None;
+    dragLayerIdx_ = -1;
+    dragCompIdx_ = -1;
+    dragSpotIdx_ = -1;
     if (lt != nullptr) {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
         if (prev == DragKind::BrushStroke) {
             lt->endBrushStroke();
         } else if (prev == DragKind::SpotNewStroke) {
             lt->endSpotStroke();
+        } else if (prev == DragKind::LinearStart || prev == DragKind::LinearEnd || prev == DragKind::LinearCenter) {
+            const auto& layers = lt->maskStack().layers;
+            if (li >= 0 && static_cast<size_t>(li) < layers.size() &&
+                ci >= 0 && static_cast<size_t>(ci) < layers[static_cast<size_t>(li)].components.size()) {
+                const auto& c = layers[static_cast<size_t>(li)].components[static_cast<size_t>(ci)];
+                if (c.kind == MaskComponentKind::LinearGradient) {
+                    lt->setLinearParams(li, ci, c.linear.start.x, c.linear.start.y,
+                                        c.linear.end.x, c.linear.end.y, c.linear.feather, false);
+                }
+            }
+        } else if (prev == DragKind::RadialCenter || prev == DragKind::RadialRxPos ||
+                   prev == DragKind::RadialRxNeg || prev == DragKind::RadialRyPos ||
+                   prev == DragKind::RadialRyNeg || prev == DragKind::RadialRotate) {
+            const auto& layers = lt->maskStack().layers;
+            if (li >= 0 && static_cast<size_t>(li) < layers.size() &&
+                ci >= 0 && static_cast<size_t>(ci) < layers[static_cast<size_t>(li)].components.size()) {
+                const auto& c = layers[static_cast<size_t>(li)].components[static_cast<size_t>(ci)];
+                if (c.kind == MaskComponentKind::RadialGradient) {
+                    lt->setRadialParams(li, ci, c.radial.center.x, c.radial.center.y,
+                                        c.radial.radiusX, c.radial.radiusY, c.radial.rotationDeg,
+                                        c.radial.feather, c.radial.midpoint, false);
+                }
+            }
+        } else if (prev == DragKind::SpotTarget || prev == DragKind::SpotSource) {
+            const auto& items = lt->spotStack().items;
+            if (si >= 0 && static_cast<size_t>(si) < items.size()) {
+                const auto& it = items[static_cast<size_t>(si)];
+                if (prev == DragKind::SpotTarget) lt->moveSpotTarget(si, it.target.x, it.target.y, false);
+                else lt->moveSpotSource(si, it.source.x, it.source.y, false);
+            }
         }
     }
-    dragLayerIdx_ = -1;
-    dragCompIdx_ = -1;
-    dragSpotIdx_ = -1;
     setCursor(Qt::ArrowCursor);
     update();
 }
@@ -680,7 +724,7 @@ void LocalToolsOverlayItem::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void LocalToolsOverlayItem::mouseUngrabEvent() {
-    finalizeOrCancelDrag();
+    finalizeActiveDrag();
     QQuickPaintedItem::mouseUngrabEvent();
 }
 
