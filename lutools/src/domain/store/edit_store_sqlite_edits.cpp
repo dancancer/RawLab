@@ -25,10 +25,17 @@ std::string labelAt(const Json& node, const char* key) {
     return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+bool mentionsRaster(const Json& node) {
+    if (node.is_object() && (node.contains("raster") || labelAt(node, "kind") == "raster")) return true;
+    return node.is_structured() && std::any_of(node.begin(), node.end(), mentionsRaster);
+}
+
 bool isRasterWithoutData(const Json& component) {
-    if (labelAt(component, "kind") != "raster") return false;
+    if (!component.is_object()) return false;
     const auto raster = component.find("raster");
-    return raster == component.end() || (raster->is_object() && !raster->contains("data"));
+    const bool hasNoKind = !component.contains("kind") || component.at("kind").is_null();
+    if (raster == component.end()) return labelAt(component, "kind") == "raster";
+    return raster->is_object() && !raster->contains("data") && (hasNoKind || labelAt(component, "kind") == "raster");
 }
 
 std::vector<const Json*> rastersInLayer(const Json* layers, const std::string& layerId) {
@@ -57,21 +64,28 @@ Json* localMasksInEdit(Json& edit) {
     return objectAt(objectAt(state ? state : &edit, "settings", "Settings"), "localMasks", "LocalMasks");
 }
 
-bool needsStoredRasterMask(const Json& localMasks) {
+bool lacksRasterData(const Json& localMasks) {
     const Json* layers = arrayAt(localMasks, "layers");
     return layers && std::any_of(layers->begin(), layers->end(), [](const Json& layer) {
         const Json* components = arrayAt(layer, "components");
-        return !components || std::any_of(components->begin(), components->end(), isRasterWithoutData);
+        return components && std::any_of(components->begin(), components->end(), isRasterWithoutData);
     });
 }
 
-void fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
-    if (!arrayAt(localMasks, "layers")) return;
+bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
     Json edit = Json::parse(storedEdit, nullptr, false);
     const Json* stored = localMasksInEdit(edit);
+    if (!mentionsRaster(localMasks) && !(stored && mentionsRaster(*stored))) return false;
+    if (!arrayAt(localMasks, "layers")) return true;
     const Json* storedLayers = stored ? arrayAt(*stored, "layers") : nullptr;
+    // 没有 id 的图层和组件，代理以后没法指明改哪一个。
+    const auto nameIfMissing = [](Json& node, const std::string& id) {
+        if (node.is_object() && (!node.contains("id") || node.at("id") == "")) node["id"] = id;
+    };
+    size_t layerNumber = 0;
     for (Json& layer : localMasks["layers"]) {
         const std::string layerId = labelAt(layer, "id");
+        nameIfMissing(layer, "mask-" + std::to_string(++layerNumber));
         const auto reject = [&](const std::string& componentId) {
             throw StoreError(2, "invalid_argument", "Image mask not found: layer \"" + layerId + "\", component \"" +
                 componentId + "\". Send it back as listed, with the same ids, size and source");
@@ -81,9 +95,11 @@ void fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
             if (!rasters.empty()) reject(labelAt(*rasters.front(), "id"));
             continue;
         }
+        size_t componentNumber = 0;
         for (Json& component : layer["components"]) {
-            if (!isRasterWithoutData(component)) continue;
             const std::string id = labelAt(component, "id");
+            nameIfMissing(component, labelAt(layer, "id") + "-c" + std::to_string(++componentNumber));
+            if (!isRasterWithoutData(component)) continue;
             const Json given = component.value("raster", Json::object());
             const Json* match = nullptr;
             for (const Json* candidate : rasters) {
@@ -95,9 +111,11 @@ void fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
                 match = &raster;
             }
             if (!match) reject(id);
+            component["kind"] = "raster";
             component["raster"] = *match;
         }
     }
+    return true;
 }
 
 void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string& recordJson) {

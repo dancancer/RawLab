@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import platform
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -1400,6 +1401,90 @@ class AgentCommands(unittest.TestCase):
         saved = sync(edited(lambda layers: layers[0]["components"].pop(0)))
         self.assertEqual(rasters(saved), {key: value for key, value in expected.items() if key != ("subject", "person")})
         sync(listed, "Image mask not found")
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_requests_that_would_lose_an_image_mask_are_refused_without_a_trace(self):
+        photo = self.root / "kept.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-kept"
+        mask_data = base64.b64encode(zlib.compress(b"".join(hashlib.sha256(bytes([i])).digest() for i in range(128)), 1)).decode("ascii")
+        raster = {"width": 64, "height": 64, "encoding": "zlib-r8", "data": mask_data}
+        full = {"layers": [{"id": "subject", "components": [{"id": "person", "kind": "raster", "op": "add", "raster": raster}],
+                            "adjustments": {"exposure_ev": 0.5}}]}
+
+        def request(flag, payload, error=None):
+            path = self.root / "kept_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), **payload}), encoding="utf-8")
+            result = self.run_cli(flag, "--request", path, "--json")
+            reply = self.envelope(result, flag.lstrip("-").replace("-", "_"), "invalid_argument" if error else None)
+            if error:
+                self.assertIn(error, reply["error"]["message"])
+            return reply["result"], result.stdout
+
+        def sync(adjustments, error=None):
+            return request("--sync-photo-edit", {"photo_path": str(photo), "is_raster": False, "auto_snapshot": False, "adjustments": adjustments}, error)
+
+        def stored_layers():
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            record = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"].values()))
+            return record["state"]["settings"]["localMasks"]["layers"] if _IS_POSIX_GUI_SYNC else record["Settings"]["LocalMasks"]["layers"]
+
+        def without_data(**component):
+            masks = json.loads(json.dumps(full))
+            item = masks["layers"][0]["components"][0]
+            del item["raster"]["data"]
+            item.update(component)
+            masks["layers"][0]["components"][0] = {key: value for key, value in item.items() if value != "missing"}
+            return masks
+
+        # 没有图像蒙版的请求和以前一样：先校验全部字段，拒绝时不建编辑库；缺 components 或 id 的图层照样保存。
+        no_components = {"layers": [{"id": "a"}]}
+        sync({"local_masks": no_components, "exposure": "x"}, "Adjustment 'exposure' must be a finite number")
+        sync({"local_masks": {"layers": [{"id": "a"}] * 17}}, "exceeds maximum layer count")
+        sync({"local_masks": without_data()}, "Image mask not found")
+        self.assertFalse(data_dir.exists(), "a refused first edit must not create an edit store")
+        radial = {"kind": "radial_gradient", "op": "add", "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.2, "radius_y": 0.2}}
+        sync({"local_masks": {"layers": [{"id": "a"}, {"components": [radial]}]}})
+        self.assertEqual([(layer.get("id"), [item.get("id") for item in layer.get("components", [])]) for layer in stored_layers()],
+                         [("a", []), (None, [None])])
+
+        sync({"local_masks": full})
+        saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+        photo_key = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"]))
+
+        def snapshot(name, masks, error=None):
+            created, _ = request("--snapshots-create", {
+                "photo_key": photo_key, "rendition": "sdr", "name": name, "payload": {"settings": {"settingsVersion": 2, "localMasks": masks}}}, error)
+            if error is None:
+                got, _ = request("--snapshots-get", {"snapshot_id": created["snapshot_id"]})
+                return got["snapshot"]["payload"]["settings"]["localMasks"]["layers"][0]["components"][0]
+
+        for index, kind in enumerate(("missing", None)):
+            item = snapshot(f"Filled {index}", without_data(kind=kind))
+            self.assertEqual((item["kind"], item["raster"]), ("raster", raster), "a snapshot must hold the whole mask")
+        for component in ({"kind": "rastr"}, {"raster": None}, {"raster": {**raster, "data": None}}, {"raster": {**raster, "data": ""}},
+                          {"kind": "missing", "raster": "missing"}):
+            snapshot("Refused", without_data(**component), "edits.local_masks.layers[0].components[0]")
+        listing, _ = request("--snapshots-list", {"photo_key": photo_key})
+        self.assertEqual(sorted(item["name"] for item in listing["snapshots"]), ["Filled 0", "Filled 1"])
+
+        # 损坏的快照行只能给出原文：带图像蒙版的不放进回复，其他的照旧，数据库里都不动。
+        request("--snapshots-create", {"photo_key": photo_key, "rendition": "sdr", "name": "Plain", "payload": {"settings": {"exposure": 0.25}}})
+        database = sqlite3.connect(data_dir / "Edits" / "edits.db")
+        try:
+            database.execute("UPDATE edit_snapshots SET payload_json = substr(payload_json, 1, length(payload_json) - 1) WHERE name IN ('Filled 0', 'Plain')")
+            database.commit()
+            before = database.execute("SELECT name, payload_json FROM edit_snapshots ORDER BY name").fetchall()
+            for _ in range(2):
+                listing, reply = request("--snapshots-list", {"photo_key": photo_key})
+                blobs = sorted(row["raw_unusable_blob"] for row in listing["quarantined"])
+                self.assertEqual(len(blobs), 2)
+                self.assertNotIn(mask_data[:40], reply)
+                self.assertIn("omitted: this damaged row contains an image mask", blobs)
+                self.assertTrue(any('0.25' in blob for blob in blobs), blobs)
+            self.assertEqual(database.execute("SELECT name, payload_json FROM edit_snapshots ORDER BY name").fetchall(), before)
+        finally:
+            database.close()
 
     def test_gpu_flag_and_worker_session_reuse(self):
         caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

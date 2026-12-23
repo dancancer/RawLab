@@ -1202,6 +1202,83 @@ struct MacAgentTests {
         }
     }
 
+    private static func describeMasks(_ layers: some Sequence<LocalMaskLayer>) -> String {
+        layers.map { layer in
+            let components = layer.components.map { "\($0.id):\($0.kind.rawValue)" }.joined(separator: " ")
+            return "\(layer.id)/\(layer.name)[\(components)] \(layer.adjustments.exposureEv),\(layer.adjustments.contrast),\(layer.adjustments.highlights)"
+        }.joined(separator: "; ")
+    }
+
+    /// 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本。唯一的差别是现在每个图层和组件都有 id。
+    @MainActor
+    private static func checkEditsWithoutImageMasks(
+        _ model: EditorModel, apply: (_ masks: Any, _ changes: [String: Any]) async throws -> [String: Any]?
+    ) async throws {
+        let radial: [String: Any] = ["kind": "radial_gradient", "op": "add", "radial": ["center": ["x": 0.2, "y": 0.3], "radius_x": 0.1, "radius_y": 0.1]]
+        let brush: [String: Any] = ["kind": "brush", "op": "add", "brush": ["strokes": [["radius": 0.05, "points": [["x": 0.2, "y": 0.3]]]]]]
+        let linear: [String: Any] = ["id": "s", "kind": "linear", "adjustments": ["light.exposure": 0.3]]
+        let full: [String: Any] = ["id": "a", "components": [radial], "adjustments": ["exposure_ev": 0.5, "contrast": 1, "highlights": 1]]
+        let s = "s/Mask 2[s:linear_gradient] 0.3,0.0,0.0"
+        let table: [(name: String, masks: Any, stored: String?)] = [
+            ("shorthand without ids", [["kind": "radial"], ["kind": "linear"]],
+             "mask-1/Mask 1[mask-1-c1:radial_gradient] 0.0,0.0,0.0; mask-2/Mask 2[mask-2-c1:linear_gradient] 0.0,0.0,0.0"),
+            ("full layer", [full], "a/[a-c1:radial_gradient] 0.5,1.0,1.0"),
+            ("full layer without ids", [["components": [radial, brush]]], "mask-1/[mask-1-c1:radial_gradient mask-1-c2:brush] 0.0,0.0,0.0"),
+            ("full layer next to shorthand", [full, linear], "a/Mask 1[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
+            ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/Mask 1[a-c1:radial_gradient] 0.0,0.0,0.0; \(s)"),
+            ("empty component list", [["id": "a", "components": [Any]()]], "a/[] 0.0,0.0,0.0"),
+            ("empty component list and a shape", [["id": "a", "components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.5]]],
+             "a/Mask 1[a:radial_gradient] 0.5,0.0,0.0"),
+            ("unknown kind", [["id": "a", "kind": "subject"]], "a/Mask 1[a:radial_gradient] 0.0,0.0,0.0"),
+            ("empty list", [Any](), ""),
+            ("null", NSNull(), nil),
+            ("text", "x", nil),
+        ]
+        for (name, masks, stored) in table {
+            model.settings = Adjustments()
+            let reply = try await apply(masks, ["light.contrast": 2])
+            check(reply?["applied_fields"] as? [String] == (stored == nil ? ["light.contrast"] : ["light.contrast", "local.masks"])
+                    && reply?["clamped_fields"] as? [String] == (stored == nil ? ["local.masks"] : [])
+                    && describeMasks(model.settings.localMaskSettings.layers) == stored ?? "",
+                  "without image masks, \(name): \(describeMasks(model.settings.localMaskSettings.layers))")
+            check(model.agentController.steps.last?.status == .completed, "without image masks, \(name): the step shows as completed")
+        }
+        model.settings = Adjustments()
+        let mixed = try await apply([Any](), ["light.contrast": 2, "light.shadows": "x", "nope.field": 1])
+        check(mixed?["clamped_fields"] as? [String] == ["light.shadows"], "without image masks, only invalid fields are reported")
+
+        var hdr = Adjustments()
+        hdr.hdr = HDRSettings()
+        model.settings = hdr
+        let ignored = try await apply([linear], ["light.contrast": 2])
+        check(ignored?["applied_fields"] as? [String] == ["light.contrast"] && ignored?["clamped_fields"] as? [String] == [],
+              "a shape mask on an HDR photo is left out without a report")
+        model.settings = Adjustments()
+        _ = model.saveEdits()
+
+        let scopes = try await model.computeCurrentAgentScopes()
+        for (settings, masks) in [(Adjustments(), JSONValue.null), (hdr, JSONValue.from(foundation: [linear])!)] {
+            nonisolated(unsafe) var steps: [AgentStepRecord] = []
+            let adapter = DarkroomEnvironmentAdapter(
+                isHDREditing: { settings.isHDREditing }, currentSettings: { settings },
+                currentStateUI: { AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: "", activePhotoPath: nil, windowID: "w", isRaw: false) },
+                currentScopes: { scopes }, renderZeroWritePreview: { _ in (scopes: scopes, jpegBase64: nil) },
+                onStepProgress: { if $0.status != .running { steps.append($0) } }, isCancelled: { false }
+            )
+            let run = try await DarkroomAgentOrchestrator(vlmClient: FixedVlmClient(changes: ["light.contrast": .number(3), "local.masks": masks]))
+                .run(userPrompt: "darken the sky", anchors: [], adapter: adapter)
+            check(!steps.isEmpty && steps.allSatisfy { $0.status == .completed && $0.detail == "The sky is bright" }
+                    && run.proposedChanges.keys.sorted() == ["light.contrast"], "without image masks, an assistant step whose masks are left out is completed")
+        }
+    }
+
+    private struct FixedVlmClient: AgentVlmClientProtocol {
+        let changes: [String: JSONValue]
+        func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
+            AgentVlmPlannerResponse(stepSummary: "Darken the sky", reasoning: "The sky is bright", changes: changes, done: true)
+        }
+    }
+
     @MainActor
     static func testAgentsEditImageMasksWithoutTheirData() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-masks-\(UUID().uuidString)")
@@ -1237,25 +1314,27 @@ struct MacAgentTests {
             let object = try JSONSerialization.jsonObject(with: reply) as! [String: Any]
             return (object["result"] as? [String: Any], (object["error"] as? [String: Any])?["message"] as? String, String(decoding: reply, as: UTF8.self))
         }
-        func apply(_ layers: [[String: Any]], mode: String = "diff") async throws -> (result: [String: Any]?, error: String?, text: String) {
+        func apply(_ layers: Any, mode: String = "diff", changes: [String: Any] = [:]) async throws -> (result: [String: Any]?, error: String?, text: String) {
             try await call("apply_edits", [
-                "session_id": "masks", "mode": mode, "changes": [String: Any](), "mask_stack": layers,
+                "session_id": "masks", "mode": mode, "changes": changes, "mask_stack": layers,
                 "provenance": ["source_kind": "agent_mcp", "source_note": "Edit masks"],
             ])
         }
+        try await checkEditsWithoutImageMasks(model) { try await apply($0, changes: $1).result }
         func component(_ id: String, _ blob: Int) -> [String: Any] {
             ["id": id, "kind": "raster", "op": "add", "raster": [
                 "width": 8, "height": 4, "encoding": "zlib-r8", "data": blobs[blob], "source": "test/\(blob)",
             ]]
         }
-        let brush: [String: Any] = ["id": "stroke", "kind": "brush", "op": "subtract", "brush": ["strokes": [["points": [["x": 0.2, "y": 0.3]]]]]]
+        let brush: [String: Any] = ["id": "stroke", "kind": "brush", "op": "subtract", "brush": ["strokes": [["radius": 0.05, "points": [["x": 0.2, "y": 0.3]]]]]]
         let created = try await apply([
             ["id": "subject", "name": "Subject", "components": [component("person", 0), component("dog", 1), brush], "adjustments": ["exposure_ev": 0.5]],
             ["id": "sky", "name": "Sky", "components": [component("person", 1)], "adjustments": ["exposure_ev": -0.5]],
         ])
         let original = model.settings.localMaskSettings
         let carriesData = { (text: String) in blobs.contains { text.replacingOccurrences(of: "\\/", with: "/").contains($0) } }
-        check(created.error == nil && original.layers.map(\.components.count) == [3, 1], "an agent can add image masks with data (\(created.error ?? ""))")
+        check(created.error == nil && original.layers.map { $0.components.map(\.kind) } == [[.raster, .raster, .brush], [.raster]],
+              "an agent can add image masks with data (\(created.error ?? ""))")
         check(!carriesData(created.text), "apply_edits describes image masks without their data")
         let state = try await call("get_state")
         check(!carriesData(state.text) && state.text.contains("\"width\":8"), "get_state describes image masks without their data")
@@ -1293,7 +1372,7 @@ struct MacAgentTests {
         check(model.settings.localMaskSettings.layers.map(\.adjustments) == expected.layers.map(\.adjustments)
                 && model.settings.localMaskSettings.layers[0].components.prefix(2) == original.layers[0].components.prefix(2),
               "an agent changes a slider of an image mask layer")
-        _ = try await apply(listed.reversed())
+        _ = try await apply(Array(listed.reversed()))
         check(model.settings.localMaskSettings.layers == original.layers.reversed(), "reordering keeps each image mask with its layer")
 
         _ = try await apply(listed)
@@ -1308,6 +1387,7 @@ struct MacAgentTests {
             ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
             ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),
             ("unknown kind", edited(0, 0) { $0["kind"] = "subject" }),
+            ("component without a shape", edited(0) { $0["components"] = [["id": "new", "op": "add"]] }),
         ] {
             let reply = try await apply(layers, mode: "replace")
             check(reply.error?.contains("Image mask not found") == true, "\(name): refused with a clear error (\(reply.error ?? "no error"))")
@@ -1318,6 +1398,21 @@ struct MacAgentTests {
         let crowded = try await apply((0..<16).map { ["id": "m\($0)", "kind": "radial", "adjustments": ["light.exposure": 0.1]] } + listed)
         check((crowded.result?["clamped_fields"] as? [String])?.contains("local.masks") == true && model.settings.localMaskSettings == original,
               "an edit that would push an image mask out of the list is refused and reported")
+
+        // 照片里有图像蒙版时，列出来的数值不再换算，写在空列表旁边的形状和缺少的 id 也不会丢。
+        let exact: [String: Any] = ["id": "sun", "components": [["kind": "radial_gradient", "op": "add", "radial": [
+            "center": ["x": 0.2, "y": 0.3], "radius_x": 0.1, "radius_y": 0.1]]], "adjustments": ["contrast": 1, "highlights": 1]]
+        let drawn: [String: Any] = ["components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.3]]
+        _ = try await apply(listed + [exact, drawn])
+        check(describeMasks(model.settings.localMaskSettings.layers.dropFirst(2)) ==
+                "sun/Mask 3[sun-c1:radial_gradient] 0.0,1.0,1.0; mask-4/Mask 4[mask-4-c1:radial_gradient] 0.3,0.0,0.0"
+                && Array(model.settings.localMaskSettings.layers.prefix(2)) == original.layers, "new shapes next to image masks keep their values: \(describeMasks(model.settings.localMaskSettings.layers))")
+        _ = try await apply(listed)
+        for mode in ["diff", "replace"] {
+            let damaged = try await apply(edited(0, 0, raster { $0["data"] = "AAAA" }), mode: mode, changes: ["light.contrast": 2])
+            check(damaged.result?["applied_fields"] as? [String] == ["light.contrast"] && damaged.result?["clamped_fields"] as? [String] == ["local.masks"]
+                    && model.settings.localMaskSettings == original, "\(mode): a damaged image mask is reported and other fields still apply")
+        }
 
         let preview = try await call("render_preview", ["max_edge_px": 64, "adjustments_override": ["changes": [String: Any](), "mask_stack": listed]])
         check(preview.error == nil && !carriesData(preview.text), "render_preview accepts the listed masks (\(preview.error ?? ""))")

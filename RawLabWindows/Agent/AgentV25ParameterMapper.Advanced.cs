@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace RawLab.Windows.Agent;
 
@@ -397,10 +396,18 @@ public static partial class AgentV25ParameterMapper
         {
             var json = ToJsonElement(raw);
             if (json.ValueKind == JsonValueKind.Null) return true;
-            if (TryParseStrictMasks(json.ValueKind == JsonValueKind.Array ? WrapLayers(json) : json) is { } strict)
+            if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("layers", out _))
             {
-                stack = strict;
-                return true;
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<LocalMaskStackSettings>(json.GetRawText());
+                    if (parsed != null && parsed.IsValid)
+                    {
+                        stack = parsed;
+                        return true;
+                    }
+                }
+                catch { /* Fall through to shorthand parser. */ }
             }
 
             var layerArray = json.ValueKind == JsonValueKind.Array
@@ -417,30 +424,10 @@ public static partial class AgentV25ParameterMapper
             foreach (var item in layerArray.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object || layers.Count >= LocalMaskLimits.MaxLayers) continue;
-                idx++;
-                // 状态里原样送回的图层按正式格式读；简写格式会换算单位、丢掉画笔和曲线。
-                if (item.TryGetProperty("components", out _) && TryParseStrictMasks(WrapLayers(new[] { item })) is { } listed)
-                {
-                    layers.Add(listed.Layers[0]);
-                    continue;
-                }
-                var layerId = ReadString(item, "id") ?? $"mask-{idx}";
-                var name = ReadString(item, "name") ?? $"Mask {idx}";
-                var enabled = ReadBool(item, "enabled", defaultValue: true);
-                var inverted = ReadBool(item, "inverted", defaultValue: false);
-                var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
-
-                var components = ParseShorthandComponents(item, layerId);
-                var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
-                var adjs = ParseShorthandMaskAdjustments(adjEl);
-                layers.Add(new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs));
+                layers.Add(ReadShorthandLayer(item, ++idx));
             }
             stack = new LocalMaskStackSettings(layers);
-            // 超出数量上限的图层和组件会被跳过；其中有图像蒙版时整项拒绝，不能悄悄丢掉。
-            var sent = layerArray.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.Object).SelectMany(l =>
-                l.TryGetProperty("components", out var c) && c.ValueKind == JsonValueKind.Array ? c.EnumerateArray().ToArray() : [l]);
-            return stack.IsValid && stack.Layers.Sum(l => l.Components.Count(c => c.Raster != null)) ==
-                sent.Count(c => c.ValueKind == JsonValueKind.Object && (ReadString(c, "kind") ?? InferShorthandKind(c)) == "raster");
+            return stack.IsValid;
         }
         catch
         {
@@ -448,12 +435,18 @@ public static partial class AgentV25ParameterMapper
         }
     }
 
-    private static JsonElement WrapLayers(object layers) => JsonSerializer.SerializeToElement(new { layers });
-
-    private static LocalMaskStackSettings? TryParseStrictMasks(JsonElement json)
+    private static LocalMaskLayer ReadShorthandLayer(JsonElement item, int idx)
     {
-        try { return json.Deserialize<LocalMaskStackSettings>() is { IsValid: true } parsed ? parsed : null; }
-        catch { return null; }
+        var layerId = ReadString(item, "id") ?? $"mask-{idx}";
+        var name = ReadString(item, "name") ?? $"Mask {idx}";
+        var enabled = ReadBool(item, "enabled", defaultValue: true);
+        var inverted = ReadBool(item, "inverted", defaultValue: false);
+        var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
+
+        var components = ParseShorthandComponents(item, layerId);
+        var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
+        var adjs = ParseShorthandMaskAdjustments(adjEl);
+        return new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs);
     }
 
     private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl, string layerId)
@@ -468,9 +461,7 @@ public static partial class AgentV25ParameterMapper
                 cIdx++;
                 comps.Add(BuildShorthandComponent(cEl, $"{layerId}-c{cIdx}"));
             }
-            // 明确写成空列表表示删掉全部组件。
-            var self = JsonObject.Create(layerEl)!;
-            if (comps.Count > 0 || !(NamesShape(self) || IsRaster(self))) return comps;
+            if (comps.Count > 0) return comps;
         }
         comps.Add(BuildShorthandComponent(layerEl, $"{layerId}-c1"));
         return comps;

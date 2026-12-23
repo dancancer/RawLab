@@ -373,14 +373,14 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         )
     }
 
-    /// 蒙版没被接受时只去掉这一项，refusal 是这一步要显示的说明，由调用方标成失败。
+    /// 图像蒙版的修改没被接受时只去掉蒙版这一项，refusal 是原因，由调用方显示并标成失败。
     private static func sanitize(
         _ response: AgentVlmPlannerResponse, currentParams: [String: JSONValue], stored: LocalMaskStackSettings, isHDR: Bool
     ) -> (report: AgentV25ParameterMapper.ClampReport, refusal: String?) {
         var changes = response.changes.mapValues(\.foundationObject)
         var refusal: String?
         do {
-            changes = try AgentV25AdvancedMapper.fillingRasterData(in: changes, from: stored)
+            (changes, refusal) = try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: stored, isHDREditing: isHDR)
         } catch {
             refusal = error.localizedDescription
             changes = changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
@@ -388,7 +388,6 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
             changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true
         )
-        if refusal == nil, report.clampedOrScrubbedFields.contains("local.masks") { refusal = response.reasoning }
         return (report, refusal)
     }
 

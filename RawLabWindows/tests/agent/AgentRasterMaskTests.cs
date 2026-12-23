@@ -132,15 +132,81 @@ public sealed class AgentRasterMaskTests
             Assert.Contains("Image mask not found", Assert.Throws<AgentRpcException>(() => { Edit(change, mode); }).Message + name);
     }
 
+    private const string Radial = """{"kind":"radial_gradient","op":"add","enabled":true,"inverted":false,"opacity":100,"radial":{"center":{"x":0.2,"y":0.3},"radius_x":0.1,"radius_y":0.1,"rotation_deg":0,"feather":50,"midpoint":50}}""";
+    private const string Full = """{"id":"a","enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{"exposure_ev":0.5,"contrast":1,"highlights":1}}""";
+    private const string Linear = """{"id":"s","kind":"linear","adjustments":{"light.exposure":0.3}}""";
+
+    private static string Describe(IEnumerable<LocalMaskLayer> layers) => string.Join("; ", layers.Select(layer => FormattableString.Invariant(
+        $"{layer.Id}/{layer.Name}[{string.Join(" ", layer.Components.Select(c => $"{c.Id}:{c.Kind}"))}] {layer.Adjustments.ExposureEv},{layer.Adjustments.Contrast},{layer.Adjustments.Highlights + 0.0}")));
+
+    // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本。唯一的差别是现在每个图层和组件都有 id。
+    [Theory]
+    [InlineData("""[{"kind":"radial"},{"kind":"linear"}]""", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0; mask-2/Mask 2[mask-2-c1:LinearGradient] 0,0,0")]
+    [InlineData("[" + Full + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01")]
+    [InlineData("{\"layers\":[" + Full + "]}", "a/[a-c1:RadialGradient] 0.5,1,1")]
+    [InlineData("[" + Full + "," + Linear + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01; s/Mask 2[s:LinearGradient] 0.3,0,0")]
+    [InlineData("""[{"components":[""" + Radial + "]}]", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0")]
+    [InlineData("""{"layers":[{"enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{}}]}""", "mask-1/[mask-1-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.5}}]""", "a/Mask 1[a:RadialGradient] 0.5,0,0")]
+    [InlineData("""[{"id":"a","components":[{"kind":"brush","op":"add","brush":{"strokes":[]}}]}]""", "a/Mask 1[a-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","id":"b","kind":"radial"}]""", "b/Mask 1[b:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","kind":"subject"}]""", "a/Mask 1[a:RadialGradient] 0,0,0")]
+    [InlineData("[]", "")]
+    [InlineData("null", "")]
+    [InlineData("\"x\"", null)]
+    public void EditsWithoutImageMasksStayAsTheyWere(string masks, string? stored)
+    {
+        var settings = new Adjustments();
+        string? film = null;
+        using var changes = JsonDocument.Parse("""{"masks":""" + masks + "}");
+        var applied = AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?>
+        {
+            ["mask_stack"] = changes.RootElement.GetProperty("masks"), ["light.contrast"] = 2.0
+        }, settings, ref film);
+        Assert.Equal(stored == null ? ["light.contrast"] : ["local.masks", "light.contrast"], applied);
+        Assert.Equal(stored ?? "", Describe(settings.LocalMasks.Layers));
+    }
+
+    [Fact]
+    public void NewShapesNextToImageMasksKeepTheirValues()
+    {
+        var edited = Edit(layers =>
+        {
+            layers.Add(JsonNode.Parse(Full));
+            layers.Add(JsonNode.Parse("""{"components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.3}}"""));
+        });
+        Assert.Equal(TwoImageLayers().Layers, edited.Layers.Take(2));
+        Assert.Equal("a/Mask 3[a-c1:RadialGradient] 0.5,1,1; mask-4/Mask 4[mask-4-c1:RadialGradient] 0.3,0,0", Describe(edited.Layers.Skip(2)));
+        Assert.Throws<AgentRpcException>(() => Edit(layers => layers.Add(JsonNode.Parse("""{"id":"new","components":[{"id":"x"}]}"""))));
+    }
+
+    [Theory]
+    [InlineData("diff")]
+    [InlineData("replace")]
+    public void AnImageMaskEditThatCannotBeKeptLeavesTheMasksAndAppliesTheRest(string mode)
+    {
+        foreach (var hdr in new[] { false, true })
+        {
+            var layers = Listed();
+            if (!hdr) layers[0]!["components"]![0]!["raster"]!["data"] = null;
+            var settings = new Adjustments { LocalMasks = TwoImageLayers() };
+            if (hdr) settings.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+            string? film = null;
+            var applied = AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = layers, ["light.contrast"] = 2.0 }, settings, ref film, mode: mode);
+            Assert.Equal(["light.contrast"], applied);
+            Assert.Equal(TwoImageLayers(), settings.LocalMasks);
+        }
+    }
+
     [Fact]
     public void AnImageMaskPushedOutOfTheListIsRefusedAndReported()
     {
         var layers = Listed();
         for (var index = 0; index < LocalMaskLimits.MaxLayers; index++)
             layers.Insert(0, JsonNode.Parse("""{"kind":"radial","adjustments":{"light.exposure":0.1}}"""));
-        var changes = AgentV25ParameterMapper.FillRasterData(new Dictionary<string, object?> { ["local.masks"] = layers }, TwoImageLayers());
-        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(changes, "diff", new Dictionary<string, object?>(), false);
-        Assert.Equal(["local.masks"], report.ScrubbedFields);
+        var changes = new Dictionary<string, object?> { ["local.masks"] = layers, ["light.exposure"] = 0.5 };
+        Assert.Equal(["light.exposure"], AgentV25ParameterMapper.ResolveImageMasks(changes, TwoImageLayers(), false, out var refused).Keys);
+        Assert.True(refused);
     }
 
     [Fact]

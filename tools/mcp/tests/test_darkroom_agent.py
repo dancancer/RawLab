@@ -286,6 +286,33 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused["turns"][0]["clamped_fields"], ["local.masks"])
         self.assertIsNone(refused["final_mask_stack"])
 
+    def test_sessions_without_image_masks_ignore_what_the_window_reports(self) -> None:
+        shape = [{"id": "a", "components": [], "adjustments": {}}]
+        case = {
+            "session_id": "plain",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}],
+        }
+
+        class Window(_ReplayMockBackend):
+            reply: dict = {}
+
+            def apply_edits(self, **arguments) -> dict:
+                return {**super().apply_edits(**arguments), **self.reply}
+
+        for reply in ({}, {"state_ui": {"light.exposure": 0.1}}, {"state_ui": {"local.masks": None}, "clamped_fields": ["local.masks", "nope"]}):
+            for mask_stack in (None, shape):
+                with self.subTest(reply=reply, mask_stack=mask_stack):
+                    window = Window(case)
+                    window.reply = reply
+                    turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}, "mask_stack": mask_stack}
+                    client = _ReplayVlmClient([turn])
+                    result = DarkroomAgentOrchestrator(vlm_client=client, backend=window).run(intent="Brighten", session_id="plain").as_dict()
+                    self.assertEqual(result["final_ui_state"], {"light.exposure": 0.1})
+                    self.assertEqual([seen["current_ui_state"] for seen in client.observed_telemetry], [{"light.exposure": 0.0}, {"light.exposure": 0.1}])
+                    self.assertEqual(result["clamped_or_scrubbed_fields"], [])
+                    self.assertEqual(result["final_mask_stack"], mask_stack)
+
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
         packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)

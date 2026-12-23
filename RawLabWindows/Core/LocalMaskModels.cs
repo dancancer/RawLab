@@ -712,7 +712,7 @@ internal static partial class LocalMaskValidation
         return stack;
     }
 
-    private static LocalMaskComponent ReadComponent(JsonElement el)
+    internal static LocalMaskComponent ReadComponent(JsonElement el)
     {
         if (el.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("local_masks component must be an object.");
@@ -832,7 +832,7 @@ internal static partial class LocalMaskValidation
         return comp;
     }
 
-    private static LocalMaskAdjustments ReadAdjustments(JsonElement el)
+    internal static LocalMaskAdjustments ReadAdjustments(JsonElement el)
     {
         RejectUnknownKeys(el,
             "exposure_ev", "contrast", "highlights", "shadows", "black_point", "white_point",

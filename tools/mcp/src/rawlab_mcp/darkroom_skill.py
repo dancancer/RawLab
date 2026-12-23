@@ -223,6 +223,13 @@ def build_darkroom_system_prompt(
     return "\n\n".join(sections)
 
 
+def mentions_raster(value: Any) -> bool:
+    """Whether a mask list or edit contains an image mask, or a field of one."""
+    if isinstance(value, list):
+        return any(mentions_raster(item) for item in value)
+    return isinstance(value, dict) and ("raster" in value or value.get("kind") == "raster" or mentions_raster(list(value.values())))
+
+
 def without_raster_data(value: Any) -> Any:
     """Describe image masks without their pixel data, which is 30-190 KB of base64 a model cannot use."""
     if isinstance(value, list):
@@ -233,6 +240,26 @@ def without_raster_data(value: Any) -> Any:
         key: {k: v for k, v in item.items() if k != "data"} if key == "raster" and isinstance(item, dict) else without_raster_data(item)
         for key, item in value.items()
     }
+
+
+def settle_image_masks(
+    apply_resp: dict[str, Any],
+    *,
+    current_ui: dict[str, Any],
+    next_ui: dict[str, Any],
+    mask_stack: list[dict[str, Any]] | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None, list[str]]:
+    """After an edit that involves an image mask, report what the window refused and go on from the masks it now holds.
+
+    Any other edit comes back unchanged.
+    """
+    if not mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack]):
+        return next_ui, mask_stack, []
+    refused = [str(fid) for fid in apply_resp.get("clamped_fields") or []]
+    if isinstance(apply_resp.get("state_ui"), dict):
+        held = apply_resp["state_ui"].get("local.masks")
+        next_ui = {key: value for key, value in next_ui.items() if key != "local.masks"} | ({"local.masks": held} if held else {})
+    return next_ui, None if "local.masks" in refused else mask_stack, refused
 
 
 def enrich_telemetry_with_skill(
