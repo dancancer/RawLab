@@ -49,16 +49,27 @@ Rectangle {
             visible: root.ai.working
             progress: root.ai.progress
         }
-        RowLayout {
+        // 最多同时出现两个按钮；译文较长、一行放不下时改成上下排列。
+        GridLayout {
+            id: actions
+            readonly property real oneRowWidth: {
+                let total = 0
+                for (const child of children) if (child.visible) total += child.implicitWidth + columnSpacing
+                return total - columnSpacing
+            }
             Layout.alignment: Qt.AlignHCenter
-            spacing: 6
+            columns: oneRowWidth <= column.width ? 4 : 1
+            columnSpacing: 6
+            rowSpacing: 6
             AiActionButton {
+                Layout.alignment: Qt.AlignHCenter
                 objectName: "aiCanvasCancelButton"
                 visible: root.ai.phase === AiDenoiseController.Preparing
                 text: root.controller.trKey("取消")
                 onClicked: root.ai.cancelPrepare()
             }
             AiActionButton {
+                Layout.alignment: Qt.AlignHCenter
                 objectName: "aiCanvasRetryButton"
                 primary: true
                 visible: root.ai.canRetry
@@ -66,6 +77,7 @@ Rectangle {
                 onClicked: root.ai.retry()
             }
             AiActionButton {
+                Layout.alignment: Qt.AlignHCenter
                 objectName: "aiCanvasManageButton"
                 primary: true
                 visible: root.ai.canInstall
@@ -73,6 +85,7 @@ Rectangle {
                 onClicked: root.manageModelRequested()
             }
             AiActionButton {
+                Layout.alignment: Qt.AlignHCenter
                 objectName: "aiCanvasTurnOffButton"
                 visible: root.ai.phase !== AiDenoiseController.Preparing
                 text: root.controller.trKey("关闭 AI 降噪")

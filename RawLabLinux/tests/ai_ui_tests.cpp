@@ -2,7 +2,9 @@
 
 #include "Bridge/AiDenoise/AiDenoiseController.h"
 #include "Bridge/DevelopController.h"
+#include "Bridge/Workflow/WorkflowController.h"
 
+#include <QFileInfo>
 #include <QImage>
 #include <QLocale>
 #include <QQmlApplicationEngine>
@@ -174,6 +176,39 @@ private slots:
         QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
     }
 
+    void batchExportShowsTheReason_data() { locales(); }
+    void batchExportShowsTheReason() {
+        loadWindow();
+        if (QTest::currentTestFailed()) return;
+        const QString photo = data_->filePath(QStringLiteral("photos/a.dng"));
+        QVERIFY(QDir().mkpath(QFileInfo(photo).path()));
+        QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), photo));
+        rawlab::EditStoreBridge store;
+        store.setDataDir(data_->path());
+        rawlab::DarkroomState state;
+        state.params.aiDenoiseEnabled = true;
+        QVERIFY(store.savePhotoEdit(photo, state, false));
+        useServices(package_.descriptor());
+        controller_->openDirectory(QFileInfo(photo).path());
+        QTRY_COMPARE(ai().phase(), Phase::NoModel);
+        QVERIFY(visible("aiCanvasStatus"));
+        check("canvas-no-model", item("aiCanvasStatus"));
+
+        rawlab::WorkflowController& workflow = *controller_->workflow();
+        workflow.selectAllVisible();
+        QObject* dialog = window_->property("batchExportDialog").value<QObject*>();
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(workflow.startBatchExport(data_->filePath(QStringLiteral("out")), {}, 0, 0, 0, 90, 0, 0, 0, false, false));
+        QTRY_VERIFY_WITH_TIMEOUT(!workflow.batchExportRunning(), 15000);
+        QCOMPARE(workflow.batchExportFailed(), 1);
+        QTRY_VERIFY(visible("batchItemMessage"));
+        check("batch-failed", item("batchItemMessage"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString()));
+    }
+
 private:
     static void locales() {
         QTest::addColumn<QString>("locale");
@@ -213,7 +248,19 @@ private:
     }
 
     AiDenoiseController& ai() { return *controller_->ai(); }
-    QQuickItem* item(const char* name) { return window_->findChild<QQuickItem*>(QString::fromLatin1(name)); }
+    // 列表里的行不在 QObject 树上，要沿画面树找。
+    static QQuickItem* findVisual(QQuickItem* root, const QString& name) {
+        if (root->objectName() == name) return root;
+        for (QQuickItem* child : root->childItems()) {
+            if (QQuickItem* found = findVisual(child, name)) return found;
+        }
+        return nullptr;
+    }
+    QQuickItem* item(const char* name) {
+        const QString key = QString::fromLatin1(name);
+        auto* found = window_->findChild<QQuickItem*>(key);
+        return found ? found : findVisual(window_->contentItem(), key);
+    }
     bool visible(const char* name) {
         const QQuickItem* found = item(name);
         return found && found->isVisible();
