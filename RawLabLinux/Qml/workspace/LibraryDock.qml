@@ -8,10 +8,20 @@ Rectangle {
     objectName: "libraryDock"
 
     required property var controller
+    readonly property var wf: root.controller ? root.controller.workflow : null
     property bool selectionMode: false
 
     signal openFolderRequested()
     signal addFolderRequested()
+
+    function colorLabelHex(c) {
+        if (c === "red") return "#e25555"
+        if (c === "yellow") return "#e8c547"
+        if (c === "green") return "#57b86a"
+        if (c === "blue") return "#4e96eb"
+        if (c === "purple") return "#a674e8"
+        return "transparent"
+    }
 
     color: "#232326"
     clip: true
@@ -211,6 +221,7 @@ Rectangle {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 4
 
                     Text {
                         Layout.fillWidth: true
@@ -220,9 +231,32 @@ Rectangle {
                         font.weight: Font.DemiBold
                     }
 
+                    Button {
+                        visible: root.wf && root.wf.hasActiveFilter
+                        implicitHeight: 18
+                        leftPadding: 6
+                        rightPadding: 6
+                        focusPolicy: Qt.NoFocus
+                        onClicked: if (root.wf) root.wf.clearFilters()
+                        contentItem: Text {
+                            text: root.controller.trKey("重置筛选")
+                            color: "#ffb09b"
+                            font.pixelSize: 9
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 3
+                            color: parent.hovered ? "#3b2a2b" : "#2b2122"
+                            border.width: 1
+                            border.color: "#7a4448"
+                        }
+                    }
+
                     Text {
-                        text: root.controller.folderPhotos.length
-                        color: "#b1b1bc"
+                        text: (root.wf && root.wf.hasActiveFilter)
+                            ? (root.controller.folderPhotos.length + "/" + root.wf.totalFolderPhotoCount)
+                            : root.controller.folderPhotos.length
+                        color: (root.wf && root.wf.hasActiveFilter) ? "#f2ce48" : "#b1b1bc"
                         font.family: "monospace"
                         font.pixelSize: 11
                     }
@@ -265,9 +299,13 @@ Rectangle {
                         width: photoGrid.cellWidth
                         height: photoGrid.cellHeight
 
-                        readonly property bool isCurrent: index === root.controller.currentFolderIndex
+                        readonly property int folderIndex: modelData.index !== undefined ? modelData.index : index
+                        readonly property bool isCurrent: folderIndex === root.controller.currentFolderIndex
                         readonly property bool isEdited: Boolean(modelData.isEdited)
                         readonly property bool hasSidecar: Boolean(modelData.hasSidecar)
+                        readonly property int rating: modelData.rating !== undefined ? modelData.rating : 0
+                        readonly property int pickFlag: modelData.pickFlag !== undefined ? modelData.pickFlag : 0
+                        readonly property string colorLabel: modelData.colorLabel || ""
 
                         Rectangle {
                             anchors.fill: parent
@@ -293,6 +331,7 @@ Rectangle {
                                         id: thumbItem
                                         anchors.fill: parent
                                         anchors.margins: 2
+                                        opacity: pickFlag < 0 ? 0.48 : 1.0
                                         sourcePath: modelData.path || ""
                                         editRevision: modelData.editRevision !== undefined ? modelData.editRevision : 0
                                         dataDir: root.controller.dataDir
@@ -326,6 +365,38 @@ Rectangle {
                                             height: 10
                                             kind: "Pencil"
                                             color: "#f2ce48"
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: colorLabel.length > 0
+                                        anchors.top: parent.top
+                                        anchors.left: parent.left
+                                        anchors.margins: 3
+                                        width: 9
+                                        height: 9
+                                        radius: 5
+                                        color: root.colorLabelHex(colorLabel)
+                                        border.width: 1
+                                        border.color: "#212124"
+                                    }
+
+                                    Rectangle {
+                                        visible: rating > 0
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 3
+                                        width: libStarTxt.implicitWidth + 5
+                                        height: 13
+                                        radius: 2
+                                        color: "#cc23252a"
+                                        Text {
+                                            id: libStarTxt
+                                            anchors.centerIn: parent
+                                            text: "★" + rating
+                                            color: "#f2ce48"
+                                            font.family: "monospace"
+                                            font.pixelSize: 8
                                         }
                                     }
 
@@ -365,7 +436,7 @@ Rectangle {
                                 id: tileArea
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onClicked: root.controller.openFolderPhoto(index)
+                                onClicked: root.controller.openFolderPhoto(folderIndex)
                             }
                         }
                     }

@@ -61,6 +61,15 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController.cpp
     Bridge/LocalTools/LocalToolsController+Adjustments.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
+    Bridge/Workflow/AdjustmentTransferBridge.h
+    Bridge/Workflow/AdjustmentTransferBridge.cpp
+    Bridge/Workflow/PresetStoreBridge.h
+    Bridge/Workflow/PresetStoreBridge.cpp
+    Bridge/Workflow/BatchExportRunner.h
+    Bridge/Workflow/BatchExportRunner.cpp
+    Bridge/Workflow/WorkflowController.h
+    Bridge/Workflow/WorkflowController.cpp
+    Bridge/Workflow/WorkflowController+BatchExport.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
     Bridge/DevelopController+History.cpp
@@ -84,6 +93,8 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/ToneCurveCanvasItem.cpp
     Workspace/WorkspaceFolderModel.h
     Workspace/WorkspaceFolderModel.cpp
+    Workspace/XmpSidecarMetadata.h
+    Workspace/XmpSidecarMetadata.cpp
     Workspace/ThumbnailCache.h
     Workspace/ThumbnailCache.cpp
     Workspace/ExternalStoreWatcher.h
@@ -120,6 +131,11 @@ qt_add_qml_module(rawlab_linux_core
         Qml/local/MaskComponentEditor.qml
         Qml/local/MaskAdjustmentsEditor.qml
         Qml/local/SpotHealPanel.qml
+        Qml/workflow/UserPresetsSection.qml
+        Qml/workflow/PresetSaveDialog.qml
+        Qml/workflow/CopyPasteScopeDialog.qml
+        Qml/workflow/FilterCullBar.qml
+        Qml/workflow/BatchExportDialog.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -212,3 +228,12 @@ target_compile_definitions(local_masks_spot_heal_tests PRIVATE
 )
 target_link_libraries(local_masks_spot_heal_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME local_masks_spot_heal_tests COMMAND local_masks_spot_heal_tests)
+
+qt_add_executable(presets_library_batch_tests tests/presets_library_batch_tests.cpp)
+target_compile_options(presets_library_batch_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(presets_library_batch_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(presets_library_batch_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME presets_library_batch_tests COMMAND presets_library_batch_tests)

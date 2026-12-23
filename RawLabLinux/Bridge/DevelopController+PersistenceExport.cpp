@@ -47,6 +47,10 @@ void DevelopController::setDataDir(const QString& dirPath) {
     if (storeWatcher_) {
         storeWatcher_->setDataDir(editStore_.dataDir());
     }
+    if (workflow_) {
+        workflow_->setDataDir(editStore_.dataDir());
+        workflow_->onFolderChanged();
+    }
     emit persistenceChanged();
     emit folderChanged();
 }
@@ -135,6 +139,7 @@ void DevelopController::handleAsyncSaveCompleted(
             ThumbnailCache::shared().invalidatePhoto(photoPath);
             if (workspaceModel_.bumpPhotoRevision(photoPath)) {
                 syncFolderViewFieldsFromWorkspace();
+                if (workflow_) workflow_->onFolderChanged();
                 emit folderChanged();
             }
         } else if (!error.isEmpty()) {
@@ -179,7 +184,10 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
         ThumbnailCache::shared().invalidatePhoto(currentPath_);
         if (workspaceModel_.bumpPhotoRevision(currentPath_)) {
             syncFolderViewFieldsFromWorkspace();
-            if (emitSignals) emit folderChanged();
+            if (emitSignals) {
+                if (workflow_) workflow_->onFolderChanged();
+                emit folderChanged();
+            }
         }
     } else if (!err.isEmpty()) {
         saveStatusText_ = err;

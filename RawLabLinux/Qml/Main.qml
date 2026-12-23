@@ -18,11 +18,14 @@ Window {
     property alias viewport: rawViewport
     property alias inspectorDock: inspectorDock
     property alias exportDialog: exportDialog
+    property alias presetSaveDialog: presetSaveDialog
+    property alias copyPasteScopeDialog: copyPasteScopeDialog
+    property alias batchExportDialog: batchExportDialog
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
 
     property bool libraryDocked: true
     property bool libraryDrawerOpen: false
@@ -153,6 +156,10 @@ Window {
     Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen; onActivated: openFolderDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen; onActivated: openFileDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && (developController.hasPhoto || developController.workflow.filteredFolderPhotoCount > 0); onActivated: batchExportDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && developController.workflow.hasClipboard && (developController.hasPhoto || developController.workflow.selectedPhotoCount > 0); onActivated: developController.workflow.pasteToSelectedPhotos() }
+    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && root.workspaceMode === "selection" && (!root.activeFocusItem || root.activeFocusItem.echoMode === undefined); onActivated: developController.workflow.selectAllVisible() }
     Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
     Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
     Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
@@ -217,6 +224,27 @@ Window {
             } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
                 developController.setCropToolActive(false)
                 event.accepted = true
+            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat &&
+                       (!root.activeFocusItem || root.activeFocusItem.echoMode === undefined)) {
+                const toSel = (root.workspaceMode === "selection")
+                const wf = developController.workflow
+                if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5) {
+                    event.accepted = wf.setRating(event.key - Qt.Key_0, toSel)
+                } else if (event.key === Qt.Key_P) {
+                    event.accepted = wf.togglePickFlag(toSel)
+                } else if (event.key === Qt.Key_X) {
+                    event.accepted = wf.toggleRejectFlag(toSel)
+                } else if (event.key === Qt.Key_U) {
+                    event.accepted = wf.clearPickFlag(toSel)
+                } else if (event.key === Qt.Key_6) {
+                    event.accepted = wf.toggleColorLabel("red", toSel)
+                } else if (event.key === Qt.Key_7) {
+                    event.accepted = wf.toggleColorLabel("yellow", toSel)
+                } else if (event.key === Qt.Key_8) {
+                    event.accepted = wf.toggleColorLabel("green", toSel)
+                } else if (event.key === Qt.Key_9) {
+                    event.accepted = wf.toggleColorLabel("blue", toSel)
+                }
             }
         }
         Keys.onReleased: function(event) {
@@ -245,6 +273,9 @@ Window {
                 onOpenFolderRequested: openFolderDialog.open()
                 onOpenFileRequested: openFileDialog.open()
                 onExportRequested: exportDialog.open()
+                onBatchExportRequested: batchExportDialog.open()
+                onCopyAdjustmentsRequested: copyPasteScopeDialog.openForCopy()
+                onSavePresetRequested: presetSaveDialog.openForNewPreset()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()
                 onToggleInspectorRequested: {
@@ -449,6 +480,9 @@ Window {
                             controller: developController
                             onOpenFolderRequested: openFolderDialog.open()
                             onPhotoDoubleClicked: root.setWorkspaceMode("editing")
+                            onCopyScopeRequested: copyPasteScopeDialog.openForCopy()
+                            onSyncScopeRequested: copyPasteScopeDialog.openForSync()
+                            onBatchExportRequested: batchExportDialog.open()
                         }
 
                         // Empty Welcome View
@@ -634,7 +668,9 @@ Window {
                         Layout.preferredWidth: root.effectiveInspectorWidth
                         Layout.fillHeight: true
                         controller: developController
+                        editingModeActive: root.workspaceMode === "editing"
                         onPopupClosed: keyScope.forceActiveFocus()
+                        onSavePresetRequested: presetSaveDialog.openForNewPreset()
 
                         Rectangle {
                             visible: root.compactLayout
@@ -659,6 +695,27 @@ Window {
 
     ExportDialog {
         id: exportDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    PresetSaveDialog {
+        id: presetSaveDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    CopyPasteScopeDialog {
+        id: copyPasteScopeDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    BatchExportDialog {
+        id: batchExportDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
         onClosed: keyScope.forceActiveFocus()

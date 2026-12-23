@@ -15,6 +15,9 @@ Rectangle {
     signal openFolderRequested()
     signal openFileRequested()
     signal exportRequested()
+    signal batchExportRequested()
+    signal copyAdjustmentsRequested()
+    signal savePresetRequested()
     signal quitRequested()
     signal toggleLibraryRequested()
     signal toggleInspectorRequested()
@@ -152,6 +155,13 @@ Rectangle {
             enabled: root.controller.hasPhoto && !root.controller.exporting
             onTriggered: root.exportRequested()
         }
+        DarkMenuItem {
+            objectName: "batchExportMenuItem"
+            text: root.controller.trKey("批量导出") + "…"
+            shortcutHint: "Ctrl+Alt+E"
+            enabled: (root.controller.workflow && (root.controller.workflow.selectedPhotoCount > 0 || root.controller.workflow.filteredFolderPhotoCount > 0)) || root.controller.hasPhoto
+            onTriggered: root.batchExportRequested()
+        }
         DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("退出")
@@ -175,6 +185,27 @@ Rectangle {
             shortcutHint: "Ctrl+Shift+Z"
             enabled: root.controller.hasPhoto && root.controller.canRedo
             onTriggered: root.controller.redo()
+        }
+        DarkSeparator {}
+        DarkMenuItem {
+            objectName: "copyAdjustmentsMenuItem"
+            text: root.controller.trKey("复制调整参数") + "…"
+            shortcutHint: "Ctrl+Shift+C"
+            enabled: root.controller.hasPhoto
+            onTriggered: root.copyAdjustmentsRequested()
+        }
+        DarkMenuItem {
+            objectName: "pasteAdjustmentsMenuItem"
+            text: root.controller.trKey("粘贴调整参数")
+            shortcutHint: "Ctrl+Shift+V"
+            enabled: root.controller.workflow && root.controller.workflow.hasClipboard && (root.controller.hasPhoto || root.controller.workflow.selectedPhotoCount > 0)
+            onTriggered: root.controller.workflow.pasteToSelectedPhotos()
+        }
+        DarkMenuItem {
+            objectName: "savePresetMenuItem"
+            text: root.controller.trKey("保存用户预设") + "…"
+            enabled: root.controller.hasPhoto
+            onTriggered: root.savePresetRequested()
         }
         DarkSeparator {}
         DarkMenuItem {

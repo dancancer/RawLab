@@ -62,6 +62,7 @@ void DevelopController::openDirectory(const QString& dirPath) {
     (void)workspaceModel_.addRootFolder(info.absoluteFilePath());
     (void)workspaceModel_.selectFolder(info.absoluteFilePath());
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 
     if (!folderPhotoPaths_.isEmpty()) {
@@ -104,6 +105,7 @@ void DevelopController::addWorkspaceFolder(const QString& dirPath) {
         (void)workspaceModel_.selectFolder(trimmed);
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
     if (wasEmpty && !hasPhoto_ && !folderPhotoPaths_.isEmpty()) {
         openFolderPhoto(0);
@@ -123,6 +125,7 @@ void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
         return;
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 }
 
@@ -131,6 +134,7 @@ void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
         return;
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
     if (!folderPhotoPaths_.isEmpty() && currentFolderIndex_ < 0) {
         openFolderPhoto(0);
@@ -165,6 +169,7 @@ void DevelopController::syncParentFolderForFile(const QString& filePath) {
         workspaceModel_.rescanActiveFolder();
         syncFolderViewFieldsFromWorkspace();
     }
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 }
 
@@ -203,12 +208,14 @@ void DevelopController::handleExternalEditsSignal() {
 
 void DevelopController::handleExternalPresetsSignal() {
     catalog_.reload();
+    if (workflow_) workflow_->reloadPresets();
     emit catalogChanged();
 }
 
 void DevelopController::evaluateExternalEditsChange() {
     deferredExternalEditsCheck_ = false;
     if (workspaceModel_.refreshEditedState()) {
+        if (workflow_) workflow_->onFolderChanged();
         emit folderChanged();
     }
 

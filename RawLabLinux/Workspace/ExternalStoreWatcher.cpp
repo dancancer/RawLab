@@ -72,7 +72,8 @@ bool StoreStamp::editsDifferFrom(const StoreStamp& other) const noexcept {
 bool StoreStamp::presetsDifferFrom(const StoreStamp& other) const noexcept {
     return presetsNotifySeq != other.presetsNotifySeq ||
            presetsNotifyMtimeNs != other.presetsNotifyMtimeNs ||
-           presetsNotifySize != other.presetsNotifySize;
+           presetsNotifySize != other.presetsNotifySize ||
+           presetsJsonSha256 != other.presetsJsonSha256;
 }
 
 ExternalStoreWatcher::ExternalStoreWatcher(QObject* parent)
@@ -155,6 +156,7 @@ StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
     const QString editsNotify = root.filePath(QStringLiteral("Edits/.edits.notify"));
     const QString editsJson = root.filePath(QStringLiteral("Edits/edits.json"));
     const QString presetsNotify = root.filePath(QStringLiteral("Presets/.presets.notify"));
+    const QString presetsJson = root.filePath(QStringLiteral("Presets/presets.json"));
 
     statFileStamp(editsNotify, stamp.editsNotifyMtimeNs, stamp.editsNotifySize);
     stamp.editsNotifySeq = EditStoreBridge::readNotifyFileSequence(editsNotify);
@@ -162,7 +164,36 @@ StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
 
     statFileStamp(presetsNotify, stamp.presetsNotifyMtimeNs, stamp.presetsNotifySize);
     stamp.presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotify);
+    stamp.presetsJsonSha256 = hashSmallFile(presetsJson);
     return stamp;
+}
+
+void ExternalStoreWatcher::recordSelfPresetWriteStamp(
+    uint64_t selfPresetsSeq,
+    const QByteArray& selfPresetsJsonSha256,
+    uint64_t expectedMaxStep
+) {
+    refreshWatchPaths();
+    const StoreStamp current = captureCurrentStamp();
+    if (!hasObserved_) {
+        lastObserved_ = current;
+        hasObserved_ = true;
+        return;
+    }
+    const uint64_t step = expectedMaxStep > 0u ? expectedMaxStep : 1u;
+    const bool seqUninterrupted =
+        (current.presetsNotifySeq == selfPresetsSeq) &&
+        (selfPresetsSeq <= lastObserved_.presetsNotifySeq + step);
+    const bool jsonUninterrupted =
+        selfPresetsJsonSha256.isEmpty() || current.presetsJsonSha256 == selfPresetsJsonSha256;
+    if (seqUninterrupted && jsonUninterrupted) {
+        lastObserved_.presetsNotifySeq = current.presetsNotifySeq;
+        lastObserved_.presetsNotifyMtimeNs = current.presetsNotifyMtimeNs;
+        lastObserved_.presetsNotifySize = current.presetsNotifySize;
+        lastObserved_.presetsJsonSha256 = current.presetsJsonSha256;
+    } else {
+        scheduleDebouncedCheck();
+    }
 }
 
 void ExternalStoreWatcher::recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256) {
@@ -212,6 +243,8 @@ void ExternalStoreWatcher::refreshWatchPaths() {
         root.filePath(QStringLiteral("Edits/edits.json")),
         root.filePath(QStringLiteral("Edits/edits.db-wal")),
         root.filePath(QStringLiteral("Presets/.presets.notify")),
+        root.filePath(QStringLiteral("Presets/presets.json")),
+        root.filePath(QStringLiteral("Presets/presets.db-wal")),
     };
     for (const QString& p : candidates) {
         if (!p.isEmpty() && QFileInfo::exists(p)) {
