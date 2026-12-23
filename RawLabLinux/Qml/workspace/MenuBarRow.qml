@@ -51,6 +51,7 @@ Rectangle {
             spacing: 12
             Text {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 text: (item.checkedState ? "✓ " : "") + item.text
                 color: item.enabled ? (item.checkedState ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12
@@ -158,6 +159,21 @@ Rectangle {
 
     DarkMenu {
         id: editMenu
+        DarkMenuItem {
+            objectName: "undoMenuItem"
+            text: root.controller.undoActionText
+            shortcutHint: "Ctrl+Z"
+            enabled: root.controller.hasPhoto && root.controller.canUndo
+            onTriggered: root.controller.undo()
+        }
+        DarkMenuItem {
+            objectName: "redoMenuItem"
+            text: root.controller.redoActionText
+            shortcutHint: "Ctrl+Shift+Z"
+            enabled: root.controller.hasPhoto && root.controller.canRedo
+            onTriggered: root.controller.redo()
+        }
+        DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("重置全部调整")
             enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments

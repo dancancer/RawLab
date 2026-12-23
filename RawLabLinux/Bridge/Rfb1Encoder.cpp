@@ -113,10 +113,16 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.highlights = clampWireUnit(raw.highlights);
     out.shadows = clampWireUnit(raw.shadows);
     out.sCurve = clampWireUnit(raw.sCurve);
+    out.toneCurve = raw.toneCurve.normalized();
+    if (out.toneCurve.master.mode == ToneCurveMode::Custom) {
+        out.sCurve = 0.0f;
+    }
     out.blackPoint = clampWireUnit(raw.blackPoint);
     out.whitePoint = clampWireUnit(raw.whitePoint);
     out.vibrance = clampWireUnit(raw.vibrance);
     out.saturation = clampWireUnit(raw.saturation);
+    out.colorGrading = raw.colorGrading.normalized();
+    out.hsl = raw.hsl.normalized();
     out.sharpening = std::isfinite(raw.sharpening) ? normalizeZero(std::clamp(raw.sharpening, 0.0f, 2.0f)) : 0.0f;
     out.sharpenV2 = raw.sharpenV2.normalized();
     out.rawNoiseReduction = out.rasterInput ? 0 : std::clamp(raw.rawNoiseReduction, 0, 2);
@@ -161,7 +167,12 @@ uint32_t effectiveSchemaVersion(const SdrDevelopParams& p) noexcept {
     if (!p.sharpenV2.isDefault() || p.effects.hasV14Extensions()) {
         ver = std::max<uint32_t>(ver, 20u);
     }
-    if (p.wbMode == kWireWbModeRasterRelative ||
+    if (p.toneCurve.hasFreeEndpointX()) {
+        ver = std::max<uint32_t>(ver, 18u);
+    }
+    if (p.toneCurve.hasV2Extensions() ||
+        p.colorGrading.hasV2Extensions() ||
+        p.wbMode == kWireWbModeRasterRelative ||
         p.outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF)) {
         ver = std::max<uint32_t>(ver, 17u);
     }
@@ -238,10 +249,13 @@ bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& ba
            n.highlights == 0.0f &&
            n.shadows == 0.0f &&
            n.sCurve == 0.0f &&
+           n.toneCurve.isDefault() &&
            n.blackPoint == 0.0f &&
            n.whitePoint == 0.0f &&
            n.vibrance == 0.0f &&
            n.saturation == 0.0f &&
+           n.colorGrading.isDefault() &&
+           n.hsl.isDefault() &&
            n.wbMode == kWireWbModeAsShot &&
            n.wbTempKelvin == 6500.0f &&
            n.wbTint == 0.0f &&
@@ -276,10 +290,13 @@ bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept 
            floatBitsEqual(a.highlights, b.highlights) &&
            floatBitsEqual(a.shadows, b.shadows) &&
            floatBitsEqual(a.sCurve, b.sCurve) &&
+           a.toneCurve == b.toneCurve &&
            floatBitsEqual(a.blackPoint, b.blackPoint) &&
            floatBitsEqual(a.whitePoint, b.whitePoint) &&
            floatBitsEqual(a.vibrance, b.vibrance) &&
            floatBitsEqual(a.saturation, b.saturation) &&
+           a.colorGrading == b.colorGrading &&
+           a.hsl == b.hsl &&
            a.wbMode == b.wbMode &&
            floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin) &&
            floatBitsEqual(a.wbTint, b.wbTint) &&
@@ -442,6 +459,7 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     fb.addU32(Rfb1Tag::WbMode, p.wbMode);
     fb.addF32(Rfb1Tag::WbTempKelvin, p.wbTempKelvin);
     fb.addF32(Rfb1Tag::WbTint, p.wbTint);
+    appendFullCurveAndColor(fb, p);
 
     fb.addF32(Rfb1Tag::VignetteAmount, p.effects.vignetteAmount);
     fb.addF32(Rfb1Tag::VignetteMidpoint, p.effects.vignetteMidpoint);
@@ -520,6 +538,7 @@ std::vector<uint8_t> encodeIncrementalPatch(
     if (a.wbMode != b.wbMode) fb.addU32(Rfb1Tag::WbMode, b.wbMode);
     if (!floatBitsEqual(a.wbTempKelvin, b.wbTempKelvin)) fb.addF32(Rfb1Tag::WbTempKelvin, b.wbTempKelvin);
     if (!floatBitsEqual(a.wbTint, b.wbTint)) fb.addF32(Rfb1Tag::WbTint, b.wbTint);
+    appendCurveAndColorPatch(fb, a, b);
 
     if (!floatBitsEqual(a.effects.vignetteAmount, b.effects.vignetteAmount)) fb.addF32(Rfb1Tag::VignetteAmount, b.effects.vignetteAmount);
     if (!floatBitsEqual(a.effects.vignetteMidpoint, b.effects.vignetteMidpoint)) fb.addF32(Rfb1Tag::VignetteMidpoint, b.effects.vignetteMidpoint);

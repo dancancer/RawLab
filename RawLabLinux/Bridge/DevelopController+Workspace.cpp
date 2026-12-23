@@ -17,7 +17,10 @@ bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool
     pb.rasterInput = isRaster;
     pa.x3fInput = isX3f;
     pb.x3fInput = isX3f;
+    const bool strengthEq = (a.lookKind != QStringLiteral("recipe") ||
+                             std::abs(a.params.lookStrength - b.params.lookStrength) < 1e-6f);
     return pa == pb &&
+           strengthEq &&
            a.lookKind == b.lookKind &&
            a.lookId == b.lookId &&
            a.masterRecipeSettingsVersion == b.masterRecipeSettingsVersion &&
@@ -271,10 +274,12 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     saveTimer_.stop();
     clearDetailRoiOverlay();
     clearMaskPreviews(false);
+    clearHistory();
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
     state_ = diskState;
+    state_.params.rasterInput = isRasterPhoto_;
     state_.params.x3fInput = isX3fPhoto_;
     lastCommittedState_ = state_;
     hasPendingExternalState_ = false;
