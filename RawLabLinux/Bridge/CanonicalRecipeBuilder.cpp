@@ -463,9 +463,11 @@ std::string buildCanonicalEditStateJson(
     const bool hasAnalogDiffusion = state.opticalDiffusion.enabled;
     const bool hasAnalogFilm = state.filmEmulsion.enabled;
     const bool hasNegativeScan = hasAnalogFilm && state.filmEmulsion.usesNegativeScan();
-    const bool hasV24Output = exportOpts != nullptr &&
-        (exportOpts->format == ExportOptions::Format::Tiff16 ||
-         exportOpts->colorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
+    const bool hasV24Output =
+        (exportOpts != nullptr &&
+         (exportOpts->format == ExportOptions::Format::Tiff16 ||
+          exportOpts->colorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB))) ||
+        (exportOpts == nullptr && p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
     const bool hasExportSharpening = exportOpts != nullptr &&
         exportOpts->outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF);
     const bool rasterRelativeActive = isRaster && recipe == nullptr &&
@@ -563,6 +565,15 @@ std::string buildCanonicalEditStateJson(
 
     if (exportOpts != nullptr) {
         root.insert(QStringLiteral("output"), buildExportOutputPayload(*exportOpts));
+    } else if (p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB)) {
+        ExportOptions previewOut{};
+        previewOut.colorSpace = p.exportColorSpace;
+        QJsonObject outObj;
+        const QJsonValue csVal = buildExportOutputPayload(previewOut).value(QStringLiteral("color_space"));
+        if (csVal.isString()) {
+            outObj.insert(QStringLiteral("color_space"), csVal);
+            root.insert(QStringLiteral("output"), outObj);
+        }
     }
     return QJsonDocument(root).toJson(QJsonDocument::Compact).toStdString();
 }

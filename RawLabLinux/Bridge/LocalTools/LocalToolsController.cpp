@@ -100,6 +100,7 @@ void LocalToolsController::setActiveTool(int tool) {
     if (clamped != ToolNone) {
         if (owner_->cropToolActive()) owner_->setCropToolActive(false);
         if (owner_->comparingBefore()) owner_->setComparingBefore(false);
+        if (owner_->loupe() && owner_->loupe()->splitCompareActive()) owner_->loupe()->setSplitCompareActive(false);
         owner_->clearMaskPreviews(true);
     }
     activeTool_ = clamped;

@@ -133,6 +133,10 @@ DevelopWorker::~DevelopWorker() {
         shuttingDown_.store(true, std::memory_order_release);
         urgentPending_.store(1u, std::memory_order_release);
         pendingJob_.reset();
+        pendingNeutralCompareJob_.reset();
+        pendingSplitCompareJob_.reset();
+        pendingAfterClippingJob_.reset();
+        pendingBeforeClippingJob_.reset();
         pendingOverlayJob_.reset();
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
@@ -157,6 +161,11 @@ int32_t DevelopWorker::cancelCallback(void* context) noexcept {
     }
     if (self->exportingActive_.load(std::memory_order_acquire)) {
         return 0;
+    }
+    if (self->compareActive_.load(std::memory_order_acquire)) {
+        return self->activePhotoEpoch_.load(std::memory_order_relaxed) <
+                   self->latestPhotoEpoch_.load(std::memory_order_acquire)
+            ? 1 : 0;
     }
     if (self->prefetchActive_.load(std::memory_order_acquire)) {
         return self->urgentPending_.load(std::memory_order_acquire) != 0u ? 1 : 0;
@@ -219,6 +228,10 @@ void DevelopWorker::enqueueClear(uint64_t photoEpoch) {
         if (photoEpoch > latestPhotoEpoch_.load(std::memory_order_relaxed)) {
             latestPhotoEpoch_.store(photoEpoch, std::memory_order_release);
         }
+        pendingNeutralCompareJob_.reset();
+        pendingSplitCompareJob_.reset();
+        pendingAfterClippingJob_.reset();
+        pendingBeforeClippingJob_.reset();
         pendingOverlayJob_.reset();
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
@@ -303,9 +316,11 @@ bool DevelopWorker::waitForIdle(int timeoutMs) {
         lock,
         std::chrono::milliseconds(timeoutMs),
         [this] {
-            return !busy_ && !pendingJob_.has_value() && !pendingOverlayJob_.has_value() &&
-                   !pendingLocalOverlayJob_.has_value() && !pendingRangeSampleJob_.has_value() &&
-                   !pendingPrefetch_.has_value() && exportQueue_.empty();
+            return !busy_ && !pendingJob_.has_value() &&
+                   !pendingNeutralCompareJob_.has_value() && !pendingSplitCompareJob_.has_value() &&
+                   !pendingAfterClippingJob_.has_value() && !pendingBeforeClippingJob_.has_value() &&
+                   !pendingOverlayJob_.has_value() && !pendingLocalOverlayJob_.has_value() &&
+                   !pendingRangeSampleJob_.has_value() && !pendingPrefetch_.has_value() && exportQueue_.empty();
         }
     );
 }
@@ -576,17 +591,30 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         }
 
         auto frame = std::make_shared<RenderedFrame>();
+        sony2fuji_buffer clipBuf{};
+        const bool wantClip = job.computeClippingMask && !isStage1Pass;
         if (sony2fuji_analyze_image(
                 &outBuf,
                 SONY2FUJI_GPU_AUTO,
                 frame->rgbBins.data(),
                 &frame->shadowClipPixels,
                 &frame->highlightClipPixels,
-                nullptr
+                wantClip ? &clipBuf : nullptr
             ) == SONY2FUJI_STATUS_OK) {
             frame->totalPixels = outBuf.width * outBuf.height;
             frame->hasHistogram = frame->totalPixels > 0u;
+            if (wantClip && clipBuf.data != nullptr && clipBuf.width > 0u && clipBuf.height > 0u) {
+                frame->clippingMaskImage = QImage(
+                    static_cast<const uchar*>(clipBuf.data),
+                    static_cast<int>(clipBuf.width),
+                    static_cast<int>(clipBuf.height),
+                    static_cast<qsizetype>(clipBuf.stride_bytes),
+                    QImage::Format_RGBA8888
+                ).copy();
+                frame->hasClippingMask = !frame->clippingMaskImage.isNull();
+            }
         }
+        sony2fuji_release_buffer(&clipBuf);
 
         QImage copied = QImage(
             static_cast<const uchar*>(outBuf.data),
@@ -602,6 +630,17 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
                 onError_(job.photoEpoch, job.paramEpoch, QStringLiteral("Failed to copy rendered frame buffer"));
             }
             return;
+        }
+
+        const bool previewIntent = (opts.intent == SONY2FUJI_INTENT_PREVIEW);
+        if (previewIntent) {
+            if (job.colorPipeline.requiresPreviewSrgbTransform()) {
+                frame->gamutImage = copied;
+                copied = job.colorPipeline.transformPreviewSrgbToDisplay(std::move(copied));
+            }
+        } else if (job.colorPipeline.requiresGamutBackup()) {
+            frame->gamutImage = copied;
+            copied = job.colorPipeline.transformToDisplay(std::move(copied));
         }
 
         frame->image = std::move(copied);
@@ -624,90 +663,14 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
     }
 }
 
-void DevelopWorker::processExportJob(const ExportJob& job) {
-    exportingActive_.store(true, std::memory_order_release);
-    struct Guard {
-        std::atomic<bool>& flag;
-        ~Guard() { flag.store(false, std::memory_order_release); }
-    } guard{exportingActive_};
-
-    const QString outPathQ = QString::fromStdString(job.outputPath);
-    QString errMsg;
-    bool adoptedWarm = false;
-    if (!ensurePhotoLoaded(job.photoPath, 0u, job.gpuMode, adoptedWarm, errMsg)) {
-        if (onExportFinished_) onExportFinished_(job.exportId, false, outPathQ, errMsg, 0u);
-        return;
-    }
-    if (!applyGpuMode(job.gpuMode, errMsg)) {
-        if (onExportFinished_) onExportFinished_(job.exportId, false, outPathQ, errMsg, 0u);
-        return;
-    }
-
-    commitTracker_.invalidate();
-    const sony2fuji_status commitSt = sony2fuji_apply_params_json(session_, job.editStateJson.c_str());
-    if (commitSt != SONY2FUJI_STATUS_OK) {
-        if (onExportFinished_) {
-            onExportFinished_(job.exportId, false, outPathQ, formatCoreStatus("Export parameter commit failed", commitSt), 0u);
-        }
-        return;
-    }
-
-    sony2fuji_render_options_v1 opts{};
-    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
-    opts.struct_size = sizeof(opts);
-    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
-    opts.intent = SONY2FUJI_INTENT_FINAL;
-    opts.output_target = SONY2FUJI_TARGET_FILE;
-    opts.output_format = job.outputFormat;
-    opts.output_path = job.outputPath.c_str();
-    opts.jpeg_quality = std::clamp(job.jpegQuality, 1u, 100u);
-    opts.metadata_privacy_flags = job.metadataPrivacyFlags;
-    if (job.longEdge > 0u) {
-        opts.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE;
-        opts.long_edge = job.longEdge;
-    } else {
-        opts.size_mode = SONY2FUJI_SIZE_NATIVE;
-    }
-
-    opts.input_path = loadedPath_.c_str();
-    if (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER) {
-        opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
-        opts.input_pixel_format = cachedRaster_.pixel_format;
-        opts.input_pixels = cachedRaster_.data;
-        opts.input_width = cachedRaster_.width;
-        opts.input_height = cachedRaster_.height;
-        opts.input_is_linear = 0;
-    } else {
-        opts.input_type = SONY2FUJI_INPUT_RAW;
-    }
-
-    const sony2fuji_status renderSt = sony2fuji_session_render_committed(session_, &opts, nullptr, nullptr);
-    if (shuttingDown_.load(std::memory_order_acquire)) {
-        return;
-    }
-    if (renderSt != SONY2FUJI_STATUS_OK) {
-        QString msg = formatCoreStatus("Export failed", renderSt);
-        const char* gpuErr = sony2fuji_session_get_gpu_error(session_);
-        if (gpuErr != nullptr && *gpuErr != '\0') {
-            msg.append(QStringLiteral(" (%1)").arg(QString::fromUtf8(gpuErr)));
-        }
-        if (onExportFinished_) onExportFinished_(job.exportId, false, outPathQ, msg, 0u);
-        return;
-    }
-
-    const QFileInfo fi(outPathQ);
-    const quint64 written = fi.exists() ? static_cast<quint64>(fi.size()) : 0u;
-    if (onExportFinished_) {
-        onExportFinished_(job.exportId, true, outPathQ, QString(), written);
-    }
-}
-
 void DevelopWorker::workerLoop() {
     (void)createConfiguredSession(session_, configuredGpuMode_);
 
     while (true) {
         std::optional<ExportJob> exportJob;
         std::optional<DevelopJob> renderJob;
+        std::optional<DevelopJob> compareJob;
+        std::optional<DevelopJob> clippingJob;
         std::optional<DevelopJob> overlayJob;
         std::optional<DevelopJob> localOverlayJob;
         std::optional<DevelopJob> rangeSampleJob;
@@ -718,6 +681,10 @@ void DevelopWorker::workerLoop() {
                 return shuttingDown_.load(std::memory_order_acquire) ||
                        !exportQueue_.empty() ||
                        pendingJob_.has_value() ||
+                       pendingNeutralCompareJob_.has_value() ||
+                       pendingSplitCompareJob_.has_value() ||
+                       pendingAfterClippingJob_.has_value() ||
+                       pendingBeforeClippingJob_.has_value() ||
                        pendingOverlayJob_.has_value() ||
                        pendingLocalOverlayJob_.has_value() ||
                        pendingRangeSampleJob_.has_value() ||
@@ -732,6 +699,18 @@ void DevelopWorker::workerLoop() {
             } else if (pendingJob_.has_value()) {
                 renderJob = std::move(*pendingJob_);
                 pendingJob_.reset();
+            } else if (pendingNeutralCompareJob_.has_value()) {
+                compareJob = std::move(*pendingNeutralCompareJob_);
+                pendingNeutralCompareJob_.reset();
+            } else if (pendingSplitCompareJob_.has_value()) {
+                compareJob = std::move(*pendingSplitCompareJob_);
+                pendingSplitCompareJob_.reset();
+            } else if (pendingAfterClippingJob_.has_value()) {
+                clippingJob = std::move(*pendingAfterClippingJob_);
+                pendingAfterClippingJob_.reset();
+            } else if (pendingBeforeClippingJob_.has_value()) {
+                clippingJob = std::move(*pendingBeforeClippingJob_);
+                pendingBeforeClippingJob_.reset();
             } else if (pendingOverlayJob_.has_value()) {
                 overlayJob = std::move(*pendingOverlayJob_);
                 pendingOverlayJob_.reset();
@@ -761,6 +740,10 @@ void DevelopWorker::workerLoop() {
             } else {
                 processRenderJob(*renderJob);
             }
+        } else if (compareJob.has_value()) {
+            processCompareRenderJob(*compareJob);
+        } else if (clippingJob.has_value()) {
+            processClippingAnalyzeJob(*clippingJob);
         } else if (overlayJob.has_value()) {
             if (overlayJob->type == DevelopJob::Type::DetailRoi) {
                 processDetailRoiJob(*overlayJob);

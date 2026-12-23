@@ -245,11 +245,22 @@ bool WorkflowController::applyTransferPayloadToActivePhoto(
     if (!changed) {
         return true;
     }
+    const bool geomLensChanged =
+        !(owner_->state_.params.geometry == nextState.params.geometry) ||
+        !(owner_->state_.params.lensCorrection == nextState.params.lensCorrection);
+    const bool procChanged =
+        owner_->state_.params.processingVersion != nextState.params.processingVersion ||
+        owner_->state_.params.exposureMode != nextState.params.exposureMode ||
+        owner_->state_.params.x3fMode != nextState.params.x3fMode;
     owner_->recordHistoryBefore(historyLabel, {}, false);
     owner_->state_ = nextState;
     owner_->finalizeHistoryAfter();
     emit owner_->adjustmentsChanged();
     if (owner_->localTools_) owner_->localTools_->onExternalStateReplaced();
+    if (owner_->loupe_) {
+        if (geomLensChanged) owner_->loupe_->onGeometryOrLensChanged();
+        else if (procChanged) owner_->loupe_->onProcessingSettingsChanged();
+    }
     owner_->scheduleRender(false);
     owner_->scheduleSave(false);
     return true;

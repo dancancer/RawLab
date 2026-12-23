@@ -21,11 +21,13 @@ Window {
     property alias presetSaveDialog: presetSaveDialog
     property alias copyPasteScopeDialog: copyPasteScopeDialog
     property alias batchExportDialog: batchExportDialog
+    property alias displayColorPopup: displayColorPopup
+    property alias shortcutsDialog: shortcutsDialog
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
@@ -182,6 +184,12 @@ Window {
     Shortcut { sequence: "{"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
     Shortcut { sequence: "}"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
     Shortcut { sequence: "I"; enabled: !root.modalOpen && !root.textInputFocused; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
+    Shortcut { sequence: "Y"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleSplitCompare() }
+    Shortcut { sequence: "J"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleClippingWarnings() }
+    Shortcut { sequence: "F"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleFocusOverlay() }
+    Shortcut { sequence: "S"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleSoftProof() }
+    Shortcut { sequence: "?"; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
+    Shortcut { sequence: "Ctrl+/"; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
     Item {
@@ -215,6 +223,8 @@ Window {
                     developController.setCropToolActive(false)
                     event.accepted = true
                 } else if (developController.localTools.handleEscape()) {
+                    event.accepted = true
+                } else if (developController.loupe.handleEscape()) {
                     event.accepted = true
                 } else if (root.showOverlayLibrary) {
                     root.libraryDrawerOpen = false
@@ -298,6 +308,8 @@ Window {
                 onToggleCropRequested: root.toggleCropMode()
                 onToggleMasksRequested: root.toggleLocalMasksMode()
                 onToggleSpotHealRequested: root.toggleSpotHealMode()
+                onOpenColorProfileRequested: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
+                onOpenShortcutsRequested: shortcutsDialog.open()
                 onAboutRequested: aboutPopup.open()
             }
 
@@ -451,6 +463,16 @@ Window {
                             }
                         }
 
+                        // AF Focus Point Overlay (F)
+                        FocusPointOverlay {
+                            anchors.fill: rawViewport
+                            z: 3
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
+                                     !developController.cropToolActive && developController.loupe.focusOverlayEnabled
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                        }
+
                         // Interactive Local Masks & Spot Heal Overlay
                         LocalToolsOverlayItem {
                             id: localToolsOverlayItem
@@ -475,6 +497,29 @@ Window {
                             imageBounds: rawViewport.targetImageRect
                         }
 
+                        // Before / After Split-View Divider & Badges (Y)
+                        SplitCompareOverlay {
+                            anchors.fill: rawViewport
+                            z: 6
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
+                                     !developController.cropToolActive && developController.localTools.activeTool === 0 &&
+                                     developController.loupe.splitCompareActive &&
+                                     rawViewport.targetImageRect.width > 4 && rawViewport.targetImageRect.height > 4
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                        }
+
+                        // Soft-Proofing Top-Center Canvas Banner (S)
+                        SoftProofBanner {
+                            anchors.top: parent.top
+                            anchors.topMargin: 12
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: 9
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection" &&
+                                     developController.loupe.softProofEnabled
+                            controller: developController
+                        }
+
                         // Select mode contact sheet & empty notice
                         SelectionContactSheet {
                             anchors.fill: parent
@@ -497,51 +542,15 @@ Window {
                             onOpenFileRequested: openFileDialog.open()
                         }
 
-                        // Floating Photo Info Overlay (I)
-                        Rectangle {
-                            objectName: "photoInfoOverlay"
+                        // Floating EXIF Photo Info HUD Card (I)
+                        ExifInfoCard {
                             visible: root.infoVisible && developController.hasPhoto && root.workspaceMode !== "selection"
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.margins: 14
-                            width: Math.min(360, parent.width - 28)
-                            height: infoCol.implicitHeight + 20
-                            radius: 5
-                            color: "#d923252a"
-                            border.width: 1
-                            border.color: "#444449"
-
-                            Column {
-                                id: infoCol
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 4
-
-                                Text {
-                                    width: parent.width
-                                    text: developController.fileName
-                                    color: "#eeeef2"
-                                    font.pixelSize: 13
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideMiddle
-                                }
-                                Text {
-                                    width: parent.width
-                                    text: developController.currentPath
-                                    color: "#b1b1bc"
-                                    font.family: "monospace"
-                                    font.pixelSize: 10
-                                    elide: Text.ElideMiddle
-                                }
-                                Text {
-                                    text: (developController.imageWidth > 0 && developController.imageHeight > 0)
-                                          ? (developController.imageWidth + " × " + developController.imageHeight + " · " + developController.backendName)
-                                          : developController.backendName
-                                    color: "#eeeef2"
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
-                                }
-                            }
+                            z: 8
+                            controller: developController
+                            onCloseRequested: root.infoVisible = false
                         }
 
                         // Non-blocking external edit conflict banner
@@ -692,8 +701,24 @@ Window {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 controller: developController
+                onColorPillClicked: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
             }
         }
+    }
+
+    DisplayColorPopup {
+        id: displayColorPopup
+        x: Math.max(12, root.width - width - 16)
+        y: Math.max(84, root.height - implicitHeight - 48)
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    ShortcutsDialog {
+        id: shortcutsDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
     }
 
     ExportDialog {

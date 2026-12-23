@@ -58,6 +58,11 @@ void DevelopController::undo() {
     if (!hasPhoto_) {
         return;
     }
+    const GeometryState prevGeom = state_.params.geometry;
+    const LensCorrectionState prevLens = state_.params.lensCorrection;
+    const uint32_t prevPv = state_.params.processingVersion;
+    const uint32_t prevEm = state_.params.exposureMode;
+    const uint32_t prevXm = state_.params.x3fMode;
     const int prevUndo = history_.undoCount();
     if (!history_.undo(state_)) {
         if (history_.undoCount() != prevUndo) {
@@ -73,6 +78,15 @@ void DevelopController::undo() {
     emit adjustmentsChanged();
     emit historyChanged();
     if (localTools_) localTools_->onExternalStateReplaced();
+    if (loupe_) {
+        if (!(prevGeom == state_.params.geometry) || !(prevLens == state_.params.lensCorrection)) {
+            loupe_->onGeometryOrLensChanged();
+        } else if (prevPv != state_.params.processingVersion ||
+                   prevEm != state_.params.exposureMode ||
+                   prevXm != state_.params.x3fMode) {
+            loupe_->onProcessingSettingsChanged();
+        }
+    }
     scheduleRender(false);
     scheduleSave(false);
 }
@@ -81,6 +95,11 @@ void DevelopController::redo() {
     if (!hasPhoto_) {
         return;
     }
+    const GeometryState prevGeom = state_.params.geometry;
+    const LensCorrectionState prevLens = state_.params.lensCorrection;
+    const uint32_t prevPv = state_.params.processingVersion;
+    const uint32_t prevEm = state_.params.exposureMode;
+    const uint32_t prevXm = state_.params.x3fMode;
     const int prevUndo = history_.undoCount();
     if (!history_.redo(state_)) {
         if (history_.undoCount() != prevUndo) {
@@ -96,6 +115,15 @@ void DevelopController::redo() {
     emit adjustmentsChanged();
     emit historyChanged();
     if (localTools_) localTools_->onExternalStateReplaced();
+    if (loupe_) {
+        if (!(prevGeom == state_.params.geometry) || !(prevLens == state_.params.lensCorrection)) {
+            loupe_->onGeometryOrLensChanged();
+        } else if (prevPv != state_.params.processingVersion ||
+                   prevEm != state_.params.exposureMode ||
+                   prevXm != state_.params.x3fMode) {
+            loupe_->onProcessingSettingsChanged();
+        }
+    }
     scheduleRender(false);
     scheduleSave(false);
 }
@@ -469,6 +497,7 @@ void DevelopController::setProcessingVersion(int version) {
     }
     finalizeHistoryAfter();
     emit adjustmentsChanged();
+    if (loupe_) loupe_->onProcessingSettingsChanged();
     if (hasPhoto_) {
         scheduleRender(false);
         scheduleSave(false);
@@ -486,6 +515,7 @@ void DevelopController::setExposureMode(int mode) {
     state_.params.exposureMode = clamped;
     finalizeHistoryAfter();
     emit adjustmentsChanged();
+    if (loupe_) loupe_->onProcessingSettingsChanged();
     if (hasPhoto_) {
         scheduleRender(false);
         scheduleSave(false);
@@ -499,6 +529,7 @@ void DevelopController::setX3fMode(int mode) {
     state_.params.x3fMode = clamped;
     finalizeHistoryAfter();
     emit adjustmentsChanged();
+    if (loupe_) loupe_->onProcessingSettingsChanged();
     if (hasPhoto_) {
         scheduleRender(false);
         scheduleSave(false);
@@ -542,6 +573,7 @@ void DevelopController::resetAdjustments() {
     finalizeHistoryAfter();
     emit adjustmentsChanged();
     if (localTools_) localTools_->onExternalStateReplaced();
+    if (loupe_) loupe_->onGeometryOrLensChanged();
     if (hasPhoto_) {
         scheduleRender(false);
         dirtySave_ = true;

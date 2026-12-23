@@ -8,6 +8,7 @@ Rectangle {
     objectName: "statusBarRow"
 
     required property var controller
+    signal colorPillClicked()
 
     implicitHeight: 40
     color: "#303033"
@@ -99,6 +100,47 @@ Rectangle {
             elide: Text.ElideRight
             Layout.maximumWidth: 260
             verticalAlignment: Text.AlignVCenter
+        }
+
+        Button {
+            id: colorPill
+            objectName: "statusColorProfilePill"
+            readonly property bool proofing: root.controller.loupe && root.controller.loupe.softProofEnabled
+            Layout.preferredHeight: 24
+            leftPadding: 7
+            rightPadding: 7
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            onClicked: root.colorPillClicked()
+
+            contentItem: Row {
+                spacing: 5
+                EditorIcon {
+                    width: 13
+                    height: 13
+                    anchors.verticalCenter: parent.verticalCenter
+                    kind: colorPill.proofing ? "SoftProof" : "ColorProfile"
+                    color: colorPill.proofing ? "#f2ce48" : "#b1b1bc"
+                }
+                Text {
+                    objectName: "statusColorProfileLabel"
+                    text: root.controller.loupe ? root.controller.loupe.statusBarColorLabel : "sRGB"
+                    color: colorPill.proofing ? "#f2ce48" : "#eeeef2"
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            background: Rectangle {
+                radius: 4
+                color: colorPill.proofing ? "#21f2ce48" : (colorPill.hovered ? "#3a3c43" : "#212124")
+                border.width: 1
+                border.color: colorPill.proofing ? "#f2ce48" : "#444449"
+            }
+
+            ToolTip.visible: hovered
+            ToolTip.delay: 450
+            ToolTip.text: root.controller.trKey("显示色彩管理")
         }
 
         Text {

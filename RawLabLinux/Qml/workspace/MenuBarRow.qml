@@ -31,6 +31,8 @@ Rectangle {
     signal toggleCropRequested()
     signal toggleMasksRequested()
     signal toggleSpotHealRequested()
+    signal openColorProfileRequested()
+    signal openShortcutsRequested()
     signal aboutRequested()
 
     implicitHeight: 28
@@ -265,11 +267,48 @@ Rectangle {
             onTriggered: root.toggleSpotHealRequested()
         }
         DarkMenuItem {
+            objectName: "splitCompareMenuItem"
+            text: root.controller.trKey("分屏对比")
+            shortcutHint: "Y"
+            checkedState: root.controller.loupe && root.controller.loupe.splitCompareActive
+            enabled: root.controller.hasPhoto
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleSplitCompare()
+        }
+        DarkMenuItem {
             text: root.controller.trKey("查看调整前")
             shortcutHint: "\\"
             checkedState: root.controller.comparingBefore
             enabled: root.controller.hasPhoto
             onTriggered: root.controller.setComparingBefore(!root.controller.comparingBefore)
+        }
+        DarkMenuItem {
+            objectName: "clippingMenuItem"
+            text: root.controller.trKey("溢出警告")
+            shortcutHint: "J"
+            checkedState: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
+            enabled: root.controller.hasPhoto
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+        }
+        DarkMenuItem {
+            objectName: "focusPointMenuItem"
+            text: root.controller.trKey("显示对焦点")
+            shortcutHint: "F"
+            checkedState: root.controller.loupe && root.controller.loupe.focusOverlayEnabled
+            enabled: root.controller.hasPhoto
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
+        }
+        DarkMenuItem {
+            objectName: "softProofMenuItem"
+            text: root.controller.trKey("软打样")
+            shortcutHint: "S"
+            checkedState: root.controller.loupe && root.controller.loupe.softProofEnabled
+            enabled: root.controller.hasPhoto
+            onTriggered: if (root.controller.loupe) root.controller.loupe.toggleSoftProof()
+        }
+        DarkMenuItem {
+            objectName: "displayColorMenuItem"
+            text: root.controller.trKey("显示色彩管理") + "…"
+            onTriggered: root.openColorProfileRequested()
         }
         DarkSeparator {}
         DarkMenuItem {
@@ -306,6 +345,13 @@ Rectangle {
 
     DarkMenu {
         id: helpMenu
+        DarkMenuItem {
+            objectName: "shortcutsMenuItem"
+            text: root.controller.trKey("快捷键参考")
+            shortcutHint: "?"
+            onTriggered: root.openShortcutsRequested()
+        }
+        DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("关于 RawLab")
             onTriggered: root.aboutRequested()

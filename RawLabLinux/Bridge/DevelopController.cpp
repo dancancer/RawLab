@@ -46,6 +46,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     workflow_ = std::make_unique<WorkflowController>(this);
     workflow_->setDataDir(editStore_.dataDir());
     workflow_->onFolderChanged();
+    loupe_ = std::make_unique<LoupeController>(this);
+    loupe_->setDataDir(editStore_.dataDir());
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -100,6 +102,15 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
             Qt::QueuedConnection
         );
     });
+    worker_->setClippingCallback([this](uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, QImage mask) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, photoEpoch, paramEpoch, isCompare, compareToken, isNeutral, mask = std::move(mask)] {
+                if (loupe_) loupe_->onClippingMaskReady(photoEpoch, paramEpoch, isCompare, compareToken, isNeutral, mask);
+            },
+            Qt::QueuedConnection
+        );
+    });
 }
 
 DevelopController::~DevelopController() {
@@ -129,9 +140,7 @@ QString DevelopController::backendToString(int backend) {
 
 void DevelopController::openFile(const QString& path) {
     const QString trimmed = path.trimmed();
-    if (trimmed.isEmpty()) {
-        return;
-    }
+    if (trimmed.isEmpty()) return;
 
     (void)flushPendingSave();
     const bool hadPhoto = hasPhoto_;
@@ -139,9 +148,7 @@ void DevelopController::openFile(const QString& path) {
     saveTimer_.stop();
     detailRoiTimer_.stop();
     prefetchTimer_.stop();
-    if (worker_) {
-        worker_->cancelPrefetch();
-    }
+    if (worker_) worker_->cancelPrefetch();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
     exitCropToolInternal(false);
@@ -159,7 +166,9 @@ void DevelopController::openFile(const QString& path) {
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
-    neutralRequestEpoch_ = 0u;
+    ++neutralCompareToken_;
+    neutralComparePending_ = false;
+    geometryDirtyDuringDrag_ = false;
     hasAsShotWb_ = false;
     asShotTempKelvin_ = 6500.0f;
     asShotTint_ = 0.0f;
@@ -236,12 +245,8 @@ void DevelopController::openFile(const QString& path) {
         comparingBefore_ = false;
         emit comparingBeforeChanged();
     }
-    if (viewport_) {
-        viewport_->clearFrame(photoEpoch_);
-    }
-    if (histogram_) {
-        histogram_->clearBins();
-    }
+    if (viewport_) viewport_->clearFrame(photoEpoch_);
+    if (histogram_) histogram_->clearBins();
 
     hasPhoto_ = true;
     currentPath_ = normalizedPath;
@@ -267,6 +272,7 @@ void DevelopController::openFile(const QString& path) {
 
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
+    if (loupe_) loupe_->onPhotoOpened(normalizedPath, isRasterPhoto_);
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();
@@ -333,7 +339,9 @@ void DevelopController::clearPhoto() {
     ++photoEpoch_;
     latestEditedFrame_.reset();
     neutralFrame_.reset();
-    neutralRequestEpoch_ = 0u;
+    ++neutralCompareToken_;
+    neutralComparePending_ = false;
+    geometryDirtyDuringDrag_ = false;
     hasAsShotWb_ = false;
     shadowClipped_ = false;
     highlightClipped_ = false;
@@ -390,6 +398,7 @@ void DevelopController::clearPhoto() {
 
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
+    if (loupe_) loupe_->onPhotoCleared();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();

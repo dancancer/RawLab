@@ -27,6 +27,11 @@ class RawViewportItem : public QQuickItem {
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameMetadataChanged)
     Q_PROPERTY(int imageHeight READ imageHeight NOTIFY frameMetadataChanged)
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameMetadataChanged)
+    Q_PROPERTY(bool hasCompareFrame READ hasCompareFrame NOTIFY compareStateChanged)
+    Q_PROPERTY(bool splitCompareActive READ splitCompareActive WRITE setSplitCompareActive NOTIFY compareStateChanged)
+    Q_PROPERTY(double splitPosition READ splitPosition WRITE setSplitPosition NOTIFY compareStateChanged)
+    Q_PROPERTY(bool clippingOverlayVisible READ clippingOverlayVisible WRITE setClippingOverlayVisible NOTIFY clippingOverlayChanged)
+    Q_PROPERTY(bool hasClippingMask READ hasClippingMask NOTIFY clippingOverlayChanged)
     Q_PROPERTY(bool hasDetailRoi READ hasDetailRoi NOTIFY detailRoiChanged)
     Q_PROPERTY(quint64 detailRoiParamEpoch READ detailRoiParamEpoch NOTIFY detailRoiChanged)
     Q_PROPERTY(quint64 displayedPhotoEpoch READ displayedPhotoEpoch NOTIFY frameMetadataChanged)
@@ -37,6 +42,9 @@ public:
     ~RawViewportItem() override;
 
     bool submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride = false);
+    bool submitCompareFrame(std::shared_ptr<const RenderedFrame> frame);
+    void clearCompareFrame();
+    bool submitClippingMask(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, const QImage& mask);
     bool submitDetailRoi(std::shared_ptr<const DetailRoiFrame> roi);
     void clearDetailRoi();
     void clearFrame(uint64_t newPhotoEpoch);
@@ -64,6 +72,14 @@ public:
     int logicalWidth() const noexcept { return logicalWidth_; }
     int logicalHeight() const noexcept { return logicalHeight_; }
     bool hasFrame() const noexcept { return hasFrame_; }
+    bool hasCompareFrame() const noexcept { return hasCompareFrame_; }
+    bool splitCompareActive() const noexcept { return splitCompareActive_; }
+    void setSplitCompareActive(bool active);
+    double splitPosition() const noexcept { return splitPosition_; }
+    void setSplitPosition(double pos);
+    bool clippingOverlayVisible() const noexcept { return clippingOverlayVisible_; }
+    void setClippingOverlayVisible(bool visible);
+    bool hasClippingMask() const noexcept { return hasClippingMask_; }
     bool hasDetailRoi() const noexcept { return hasDetailRoi_; }
     quint64 detailRoiParamEpoch() const noexcept { return detailRoiParamEpoch_; }
     quint64 displayedPhotoEpoch() const noexcept { return displayedPhotoEpoch_; }
@@ -72,6 +88,7 @@ public:
     uint64_t highestSubmittedPhotoEpoch() const noexcept;
     uint64_t highestSubmittedParamEpoch() const noexcept;
     std::shared_ptr<const RenderedFrame> submittedFrame() const noexcept;
+    std::shared_ptr<const RenderedFrame> submittedCompareFrame() const noexcept;
     std::shared_ptr<const DetailRoiFrame> submittedDetailRoi() const noexcept;
 
 signals:
@@ -79,6 +96,8 @@ signals:
     void effectiveFitScaleChanged();
     void targetImageRectChanged();
     void frameMetadataChanged();
+    void compareStateChanged();
+    void clippingOverlayChanged();
     void detailRoiChanged();
     void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
     void detailRoiUploaded(quint64 photoEpoch, quint64 paramEpoch);
@@ -96,9 +115,24 @@ private:
     mutable std::mutex frameMutex_;
     std::shared_ptr<const RenderedFrame> pendingFrame_;
     std::shared_ptr<const RenderedFrame> displayedFrame_;
+    std::shared_ptr<const RenderedFrame> pendingCompareFrame_;
+    std::shared_ptr<const RenderedFrame> displayedCompareFrame_;
     std::shared_ptr<const DetailRoiFrame> pendingRoi_;
     std::shared_ptr<const DetailRoiFrame> displayedRoi_;
+    QImage pendingClippingMask_;
+    QImage displayedClippingMask_;
+    uint64_t clippingMaskPhotoEpoch_ = 0u;
+    uint64_t clippingMaskParamEpoch_ = 0u;
+    bool clippingMaskIsNeutral_ = false;
+    QImage pendingBeforeClippingMask_;
+    QImage displayedBeforeClippingMask_;
+    uint64_t beforeClippingPhotoEpoch_ = 0u;
+    uint64_t beforeClippingCompareToken_ = 0u;
     bool frameDirty_ = false;
+    bool compareFrameDirty_ = false;
+    bool compareClearPending_ = false;
+    bool clippingMaskDirty_ = false;
+    bool beforeClippingMaskDirty_ = false;
     bool roiDirty_ = false;
     bool roiClearPending_ = false;
     bool clearPending_ = false;
@@ -117,6 +151,11 @@ private:
     int logicalWidth_ = 0;
     int logicalHeight_ = 0;
     bool hasFrame_ = false;
+    bool hasCompareFrame_ = false;
+    bool splitCompareActive_ = false;
+    double splitPosition_ = 0.5;
+    bool clippingOverlayVisible_ = false;
+    bool hasClippingMask_ = false;
     bool hasDetailRoi_ = false;
     quint64 detailRoiParamEpoch_ = 0u;
     quint64 displayedPhotoEpoch_ = 0u;

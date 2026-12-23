@@ -268,6 +268,7 @@ void DevelopController::upgradeToV4ForCaptureSharpening() {
     state_.params.captureSharpening = openBaselineCaptureSharpening_;
     state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     applyDetailEffectsMutation(false, false, false);
+    if (loupe_) loupe_->onProcessingSettingsChanged();
 }
 
 void DevelopController::setCaptureSharpeningDefaults(bool enabled, const QString& radiusMode, double radiusPx) {
@@ -294,6 +295,7 @@ void DevelopController::setCaptureSharpeningMaskPreview(bool active) {
         const bool changed = !captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_;
         exitCropToolInternal(false);
         if (localTools_) localTools_->deactivateTools();
+        if (loupe_ && loupe_->splitCompareActive()) loupe_->setSplitCompareActive(false);
         sharpenMaskPreviewActive_ = false;
         captureSharpeningMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -313,6 +315,7 @@ void DevelopController::setSharpenMaskPreview(bool active) {
         const bool changed = !sharpenMaskPreviewActive_ || captureSharpeningMaskPreviewActive_;
         exitCropToolInternal(false);
         if (localTools_) localTools_->deactivateTools();
+        if (loupe_ && loupe_->splitCompareActive()) loupe_->setSplitCompareActive(false);
         captureSharpeningMaskPreviewActive_ = false;
         sharpenMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -373,17 +376,22 @@ void DevelopController::requestDetailRoiNow() {
     const double outH = std::ceil(normRect.height() * static_cast<double>(nativeHeight_) * zoomScale_);
     const uint32_t reqEdge = static_cast<uint32_t>(std::clamp(std::max(outW, outH), 256.0, 2048.0));
 
+    const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
     DevelopJob job{};
     job.type = DevelopJob::Type::DetailRoi;
     job.photoEpoch = photoEpoch_;
     job.paramEpoch = paramEpoch_;
     job.overlayEpoch = ++overlayEpoch_;
     job.photoPath = currentPath_.toStdString();
-    job.params = state_.params;
-    job.params.x3fInput = isX3fPhoto_;
-    if (state_.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
+    DarkroomState roiState = state_;
+    roiState.params.x3fInput = isX3fPhoto_;
+    roiState.params.rasterInput = isRasterPhoto_;
+    roiState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
+    job.params = roiState.params;
+    if (roiState.requiresJsonCommit()) {
+        job.editStateJson = buildCanonicalEditStateJson(roiState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
+    job.colorPipeline = colorCfg;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     job.roiNormX0 = normRect.left();
     job.roiNormY0 = normRect.top();
@@ -511,6 +519,8 @@ void DevelopController::triggerAdjacentPrefetchNow() {
         candState.params.x3fInput = isX3f;
     }
 
+    const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
+    candState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
     PrefetchJob job{};
     job.photoPath = candidate.toStdString();
     job.params = candState.params;

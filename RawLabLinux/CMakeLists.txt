@@ -71,6 +71,12 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Workflow/WorkflowController.h
     Bridge/Workflow/WorkflowController.cpp
     Bridge/Workflow/WorkflowController+BatchExport.cpp
+    Bridge/Loupe/ExifMetadataFormatter.h
+    Bridge/Loupe/ExifMetadataFormatter.cpp
+    Bridge/Loupe/LoupeController.h
+    Bridge/Loupe/LoupeController.cpp
+    Bridge/Loupe/DevelopWorker+ColorLoupe.cpp
+    Bridge/Loupe/DevelopController+Loupe.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
     Bridge/DevelopController+History.cpp
@@ -84,12 +90,15 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
     Viewport/CropOverlayItem.cpp
+    Viewport/LinuxColorMonitor.h
+    Viewport/LinuxColorMonitor.cpp
     Viewport/LocalToolsOverlayItem.h
     Viewport/LocalToolsOverlayItem.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
     Viewport/RawViewportItem.cpp
+    Viewport/RawViewportItem+SceneGraph.cpp
     Viewport/ToneCurveCanvasItem.h
     Viewport/ToneCurveCanvasItem.cpp
     Workspace/WorkspaceFolderModel.h
@@ -137,6 +146,12 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workflow/CopyPasteScopeDialog.qml
         Qml/workflow/FilterCullBar.qml
         Qml/workflow/BatchExportDialog.qml
+        Qml/loupe/DisplayColorPopup.qml
+        Qml/loupe/SplitCompareOverlay.qml
+        Qml/loupe/FocusPointOverlay.qml
+        Qml/loupe/SoftProofBanner.qml
+        Qml/loupe/ExifInfoCard.qml
+        Qml/loupe/ShortcutsDialog.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -151,7 +166,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
 target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
-target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji)
+target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji ${CMAKE_DL_LIBS})
 
 qt_add_executable(rawlab App/main.cpp)
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
@@ -238,3 +253,12 @@ target_compile_definitions(presets_library_batch_tests PRIVATE
 )
 target_link_libraries(presets_library_batch_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME presets_library_batch_tests COMMAND presets_library_batch_tests)
+
+qt_add_executable(color_loupe_tests tests/color_loupe_tests.cpp)
+target_compile_options(color_loupe_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(color_loupe_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(color_loupe_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME color_loupe_tests COMMAND color_loupe_tests)

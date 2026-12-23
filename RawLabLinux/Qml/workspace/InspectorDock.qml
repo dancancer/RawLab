@@ -130,39 +130,104 @@ Rectangle {
             Layout.bottomMargin: 6
             spacing: 4
 
-            Button {
-                objectName: "histogramToggleButton"
+            RowLayout {
                 Layout.fillWidth: true
-                implicitHeight: 20
-                padding: 0
-                focusPolicy: Qt.NoFocus
-                onClicked: root.controller.setHistogramCollapsed(!root.controller.histogramCollapsed)
+                spacing: 4
 
-                contentItem: RowLayout {
-                    spacing: 5
-                    EditorIcon {
-                        Layout.preferredWidth: 13
-                        Layout.preferredHeight: 13
-                        kind: "Histogram"
-                        color: "#b1b1bc"
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.controller.trKey("RGB 直方图")
-                        color: "#b1b1bc"
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
+                Button {
+                    objectName: "shadowClipToggle"
+                    readonly property bool active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
+                    implicitWidth: 20
+                    implicitHeight: 20
+                    padding: 0
+                    hoverEnabled: true
+                    focusPolicy: Qt.NoFocus
+                    enabled: root.controller.hasPhoto
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+                    contentItem: Text {
+                        anchors.centerIn: parent
+                        text: "▲"
+                        font.pixelSize: 9
+                        color: root.controller.shadowClipped ? "#4ea8ff" : (parent.active ? "#8fc4ff" : "#6c6c76")
+                        horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
-                    EditorIcon {
-                        Layout.preferredWidth: 11
-                        Layout.preferredHeight: 11
-                        kind: "ChevronDown"
-                        rotation: root.controller.histogramCollapsed ? -90 : 0
-                        color: "#b1b1bc"
+                    background: Rectangle {
+                        radius: 3
+                        color: parent.active ? "#2a4ea8ff" : (parent.hovered ? "#3a3c43" : "transparent")
+                        border.width: parent.active ? 1 : 0
+                        border.color: "#4ea8ff"
                     }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.controller.trKey("阴影溢出") + " (" +
+                                  (root.controller.loupe ? root.controller.loupe.shadowClipPctText : "0.0%") + ") · J"
                 }
-                background: Rectangle { color: "transparent" }
+
+                Button {
+                    objectName: "histogramToggleButton"
+                    Layout.fillWidth: true
+                    implicitHeight: 20
+                    padding: 0
+                    focusPolicy: Qt.NoFocus
+                    onClicked: root.controller.setHistogramCollapsed(!root.controller.histogramCollapsed)
+
+                    contentItem: RowLayout {
+                        spacing: 5
+                        EditorIcon {
+                            Layout.preferredWidth: 13
+                            Layout.preferredHeight: 13
+                            kind: "Histogram"
+                            color: "#b1b1bc"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.controller.trKey("RGB 直方图")
+                            color: "#b1b1bc"
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        EditorIcon {
+                            Layout.preferredWidth: 11
+                            Layout.preferredHeight: 11
+                            kind: "ChevronDown"
+                            rotation: root.controller.histogramCollapsed ? -90 : 0
+                            color: "#b1b1bc"
+                        }
+                    }
+                    background: Rectangle { color: "transparent" }
+                }
+
+                Button {
+                    objectName: "highlightClipToggle"
+                    readonly property bool active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
+                    implicitWidth: 20
+                    implicitHeight: 20
+                    padding: 0
+                    hoverEnabled: true
+                    focusPolicy: Qt.NoFocus
+                    enabled: root.controller.hasPhoto
+                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
+                    contentItem: Text {
+                        anchors.centerIn: parent
+                        text: "▲"
+                        font.pixelSize: 9
+                        color: root.controller.highlightClipped ? "#ff5c5c" : (parent.active ? "#ff9898" : "#6c6c76")
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: 3
+                        color: parent.active ? "#2aff5c5c" : (parent.hovered ? "#3a3c43" : "transparent")
+                        border.width: parent.active ? 1 : 0
+                        border.color: "#ff5c5c"
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.controller.trKey("高光溢出") + " (" +
+                                  (root.controller.loupe ? root.controller.loupe.highlightClipPctText : "0.0%") + ") · J"
+                }
             }
 
             HistogramItem {
