@@ -318,7 +318,8 @@ public enum AgentV25ParameterMapper {
         for (rawFieldID, rawVal) in rawChanges {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
             if fieldID == "local.masks" {
-                if allowLocalMasks, !isHDREditing, let clampedMask = sanitizeLocalMasksJSON(rawVal) {
+                guard allowLocalMasks, !isHDREditing else { continue }
+                if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
                     sanitized[fieldID] = clampedMask
                     nextState[fieldID] = clampedMask
                 } else {
@@ -623,7 +624,9 @@ public enum AgentV25ParameterMapper {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
-        let rawChanges = try AgentV25AdvancedMapper.fillingRasterData(in: rawChanges, from: settings.localMaskSettings)
+        let (rawChanges, maskRefusal) = try AgentV25AdvancedMapper.resolvingImageMasks(
+            in: rawChanges, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing
+        )
 
         if mode == "replace" {
             let preservedProcessing = settings.processing
@@ -637,6 +640,7 @@ public enum AgentV25ParameterMapper {
             reset.captureSharpening = preservedCaptureSharpening
             reset.x3fMode = preservedX3f
             if preservedHDR != nil { reset.hdr = preservedHDR }
+            if maskRefusal != nil { reset.localMaskSettings = settings.localMaskSettings }
             reset.resolveWhiteBalance(preservedAsShot)
             reset.resolveRawNoiseReductionSupport(preservedRawNR)
             settings = reset
@@ -874,7 +878,7 @@ public enum AgentV25ParameterMapper {
             }
         }
         AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
-        return clampReport.clampedOrScrubbedFields
+        return (clampReport.clampedOrScrubbedFields + (maskRefusal == nil ? [] : ["local.masks"])).sorted()
     }
 
     private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {
@@ -899,18 +903,25 @@ public enum AgentV25ParameterMapper {
     }
 
     public static func sanitizeLocalMasksJSON(_ rawVal: Any) -> JSONValue? {
-        guard let decoded = decodeLocalMaskStack(rawVal),
-              let data = try? JSONEncoder().encode(decoded),
-              let obj = try? JSONSerialization.jsonObject(with: data) else {
-            return nil
-        }
+        decodeLocalMaskStack(rawVal).flatMap(localMasksJSON)
+    }
+
+    static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
+        guard let data = try? JSONEncoder().encode(stack), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return JSONValue.from(foundation: obj)
     }
 
     public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
+        guard var stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
               (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
-        return stack
+        // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
+        for index in stack.layers.indices {
+            if stack.layers[index].id.isEmpty { stack.layers[index].id = "mask-\(index + 1)" }
+            for number in stack.layers[index].components.indices where stack.layers[index].components[number].id.isEmpty {
+                stack.layers[index].components[number].id = "\(stack.layers[index].id)-c\(number + 1)"
+            }
+        }
+        return stack.canonicalClamped()
     }
 
     public static func numericValue(_ value: Any) -> Double? {

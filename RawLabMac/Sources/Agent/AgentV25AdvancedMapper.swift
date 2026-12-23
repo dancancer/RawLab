@@ -355,18 +355,67 @@ public enum AgentV25AdvancedMapper {
         }
     }
 
-    /// 代理送回的栅格蒙版没有数据，从照片当前的蒙版补齐：图层 id、组件 id 和给出的其他栅格字段都要一致。
-    /// 找不到唯一对应的蒙版就抛错，调用方不得应用这次修改。
-    static func fillingRasterData(in changes: [String: Any], from stored: LocalMaskStackSettings) throws -> [String: Any] {
-        var filled = changes
-        for (key, value) in changes where resolveCanonicalFieldID(key) == "local.masks" {
-            var stack = value as? [String: Any]
-            guard var layers = (stack?["layers"] ?? value) as? [[String: Any]] else { continue }
-            for index in layers.indices { try fillRasterData(in: &layers[index], from: stored) }
-            stack?["layers"] = layers
-            filled[key] = stack ?? layers
+    /// 代理修改图像蒙版的唯一入口。照片当前的蒙版 stored 和这次修改里都没有图像蒙版时原样返回，解析和回复都不变。
+    /// 代理看到的图像蒙版没有数据，在这里从 stored 补齐；找不到唯一对应的蒙版就抛错，调用方不得应用这次修改。
+    /// 其他接受不了的情况去掉蒙版这一项，refusal 是原因。
+    static func resolvingImageMasks(
+        in changes: [String: Any], from stored: LocalMaskStackSettings, isHDREditing: Bool
+    ) throws -> (changes: [String: Any], refusal: String?) {
+        let masks = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
+        guard !masks.isEmpty, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil) }
+        var resolved = changes
+        for (key, value) in masks {
+            resolved[key] = nil
+            guard !isHDREditing else { return (resolved, "Image masks cannot be edited in HDR mode") }
+            guard let stack = try decodeImageMaskStack(value, from: stored).flatMap(AgentV25ParameterMapper.localMasksJSON),
+                  let masks = AgentV25ParameterMapper.sanitizeLocalMasksJSON(stack.foundationObject) else {
+                return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit")
+            }
+            resolved[key] = masks.foundationObject
         }
-        return filled
+        return (resolved, nil)
+    }
+
+    private static func mentionsRaster(_ value: Any) -> Bool {
+        if let dict = value as? [String: Any] {
+            return dict["raster"] != nil || dict["kind"] as? String == "raster" || dict.values.contains(where: mentionsRaster)
+        }
+        return (value as? [Any])?.contains(where: mentionsRaster) ?? false
+    }
+
+    private static func decodeImageMaskStack(_ value: Any, from stored: LocalMaskStackSettings) throws -> LocalMaskStackSettings? {
+        guard var items = ((value as? [String: Any])?["layers"] ?? value) as? [[String: Any]] else { return nil }
+        for index in items.indices { try fillRasterData(in: &items[index], from: stored) }
+        var stack = LocalMaskStackSettings()
+        for (index, item) in items.enumerated() {
+            guard var layer = imageMaskLayer(item, index: index) else { return nil }
+            if item["name"] == nil, stored.layers.contains(where: { $0.id == layer.id && $0.name.isEmpty }) { layer.name = "" }
+            stack.layers.append(layer)
+        }
+        return stack.isValid ? stack : nil
+    }
+
+    /// 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
+    private static func imageMaskLayer(_ dict: [String: Any], index: Int) -> LocalMaskLayer? {
+        guard var layer = shorthandLayer(dict, index: index) else { return nil }
+        guard !isAbsent(dict["components"]) else { return keepsKind(dict, layer.components[0]) ? layer : nil }
+        guard let items = dict["components"] as? [[String: Any]], items.count <= LocalMaskLimits.maxComponentsPerLayer else { return nil }
+        layer.components = []
+        for (number, item) in items.enumerated() {
+            let fallbackID = "\(layer.id)-c\(number + 1)"
+            guard let component = decodeStrict(LocalMaskComponent.self, from: item) ?? buildComponent(from: item, fallbackID: fallbackID),
+                  keepsKind(item, component) else { return nil }
+            layer.components.append(component)
+        }
+        if let adjustments = dict["adjustments"], let exact = decodeStrict(LocalMaskAdjustments.self, from: adjustments) { layer.adjustments = exact }
+        return layer
+    }
+
+    /// 简写格式把认不出的 kind 和读不了的画笔都当成径向渐变，这里不接受。
+    private static func keepsKind(_ dict: [String: Any], _ component: LocalMaskComponent) -> Bool {
+        guard !isAbsent(dict["kind"]) else { return true }
+        let kind = component.kind.rawValue
+        return dict["kind"] as? String == kind || (dict["kind"] as? String).map { "\($0)_gradient" == kind } ?? false
     }
 
     private static func fillRasterData(in layer: inout [String: Any], from stored: LocalMaskStackSettings) throws {
@@ -384,6 +433,8 @@ public enum AgentV25AdvancedMapper {
             AgentRpcError(code: .invalidParams, message: "Image mask not found: layer \"\(layerID)\", component \"\(componentID)\". "
                 + "Send it back as listed, with the same ids, size and source")
         }
+        // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
+        if (layer["components"] as? [Any])?.isEmpty == true, !layerKeys.isSuperset(of: layer.keys) { layer["components"] = nil }
         guard var components = layer["components"] as? [[String: Any]] else {
             // 没有组件列表的图层会被当成一个新形状，不能让它顶替已有的图像蒙版。
             if isRaster(layer) {
@@ -396,7 +447,8 @@ public enum AgentV25AdvancedMapper {
         for index in components.indices {
             let id = components[index]["id"] as? String ?? ""
             guard isRaster(components[index]) else {
-                if !namesShape(components[index]), rasters.contains(where: { $0.id == id }) { throw notFound(id) }
+                let isBare = componentKeys.isSuperset(of: components[index].keys)
+                if !namesShape(components[index]), isBare || rasters.contains(where: { $0.id == id }) { throw notFound(id) }
                 continue
             }
             let raster = components[index]["raster"]
@@ -410,6 +462,10 @@ public enum AgentV25AdvancedMapper {
         }
         layer["components"] = components
     }
+
+    private static let layerKeys: Set<String> = ["id", "name", "enabled", "inverted", "amount", "components", "adjustments"]
+    /// 只有这些字段的组件没说自己是什么形状。
+    private static let componentKeys: Set<String> = ["id", "kind", "raster", "op", "enabled", "inverted", "opacity"]
 
     private static func isRaster(_ dict: [String: Any]) -> Bool {
         dict["kind"] as? String == "raster" || (isAbsent(dict["kind"]) && !isAbsent(dict["raster"]))
@@ -434,7 +490,9 @@ public enum AgentV25AdvancedMapper {
 
     public static func decodeFlexibleLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
         let obj: Any = (rawVal as? [Any]).map { ["layers": $0] } ?? rawVal
-        if let decoded = decodeStrict(LocalMaskStackSettings.self, from: obj) {
+        if JSONSerialization.isValidJSONObject(obj),
+           let data = try? JSONSerialization.data(withJSONObject: obj),
+           let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) {
             let clamped = decoded.canonicalClamped()
             return clamped.isValid ? clamped : nil
         }
@@ -443,35 +501,28 @@ public enum AgentV25AdvancedMapper {
         }
         var layers: [LocalMaskLayer] = []
         for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
-            // 状态里原样送回的图层按正式格式读，免得经过简写格式丢掉画笔和曲线。
-            if layerDict["components"] != nil, let layer = decodeStrict(LocalMaskLayer.self, from: layerDict) {
-                layers.append(layer)
-                continue
-            }
-            let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(idx + 1)"
-            let name = (layerDict["name"] as? String) ?? "Mask \(idx + 1)"
-            let enabled = (layerDict["enabled"] as? Bool) ?? true
-            let inverted = (layerDict["inverted"] as? Bool) ?? false
-            let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? 100.0, 0, 100)
-            // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
-            guard let components = parseShorthandComponents(layerDict, layerID: id) else { return nil }
-            let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any])
-            layers.append(LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj))
+            guard let layer = shorthandLayer(layerDict, index: idx) else { return nil }
+            layers.append(layer)
         }
         let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
-        // 超出数量或数据上限时图像蒙版会被截掉，整项拒绝而不是悄悄丢失。
-        let sent = rawLayers.flatMap { $0["components"] as? [[String: Any]] ?? [$0] }.filter(isRaster).count
-        let kept = stack.layers.flatMap(\.components).filter { $0.kind == .raster }.count
-        return stack.isValid && kept == sent ? stack : nil
+        return stack.isValid ? stack : nil
+    }
+
+    private static func shorthandLayer(_ layerDict: [String: Any], index: Int) -> LocalMaskLayer? {
+        let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(index + 1)"
+        let name = (layerDict["name"] as? String) ?? "Mask \(index + 1)"
+        let enabled = (layerDict["enabled"] as? Bool) ?? true
+        let inverted = (layerDict["inverted"] as? Bool) ?? false
+        let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? 100.0, 0, 100)
+        // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
+        guard let components = parseShorthandComponents(layerDict, layerID: id) else { return nil }
+        let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any])
+        return LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj)
     }
 
     private static func parseShorthandComponents(_ layerDict: [String: Any], layerID: String) -> [LocalMaskComponent]? {
         var rawComps = layerDict["components"] as? [[String: Any]] ?? []
-        if rawComps.isEmpty {
-            // 明确写成空列表表示删掉全部组件。
-            if layerDict["components"] is [Any], !namesShape(layerDict), !isRaster(layerDict) { return [] }
-            rawComps = [layerDict]
-        }
+        if rawComps.isEmpty { rawComps = [layerDict] }
         var components: [LocalMaskComponent] = []
         for (idx, cDict) in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer).enumerated() {
             guard let component = buildComponent(from: cDict, fallbackID: "\(layerID)-c\(idx + 1)") else { return nil }
