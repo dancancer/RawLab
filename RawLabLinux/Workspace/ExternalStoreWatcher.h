@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -59,6 +60,17 @@ private:
     void refreshWatchPaths();
     void scheduleDebouncedCheck();
     void evaluateChanges();
+    QByteArray hashIfChanged(const QString& path) const;
+
+    // 每 450 毫秒在界面线程检查一次。带图像蒙版的记录会让 edits.json 长到十几 MB，
+    // 文件没变时沿用上次的哈希，不反复读完整个文件。
+    struct HashedFile {
+        qint64 mtimeNs = 0;
+        qint64 size = 0;
+        quint64 inode = 0u;
+        QByteArray sha256;
+    };
+    mutable QHash<QString, HashedFile> hashedFiles_;
 
     QString dataDir_;
     bool enabled_ = true;

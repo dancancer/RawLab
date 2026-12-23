@@ -605,16 +605,6 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
-    const QString jsonPath = editsJsonPath();
-    const QByteArray diskSha = sha256OfFile(jsonPath);
-    const bool externalDiskJson = !diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_;
-
-    QJsonObject diskRecord;
-    bool foundOnDisk = false;
-    if (externalDiskJson) {
-        (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
-    }
-
     QJsonObject nativeRecord;
     bool foundNative = false;
     bool dbOpened = false;
@@ -649,6 +639,16 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
+    // edits.json 只在数据库打不开时才用得上；带图像蒙版后它会很大，不必每次打开照片都读一遍。
+    QJsonObject diskRecord;
+    bool foundOnDisk = false;
+    if (!dbOpened) {
+        const QByteArray diskSha = sha256OfFile(editsJsonPath());
+        if (!diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_) {
+            (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
+        }
+    }
+
     QJsonObject chosenRecord;
     if (foundNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
@@ -662,7 +662,7 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
-    } else if (foundOnDisk && !dbOpened) {
+    } else if (foundOnDisk) {
         chosenRecord = diskRecord;
     } else {
         return false;

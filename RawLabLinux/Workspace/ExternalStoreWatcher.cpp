@@ -13,15 +13,17 @@
 namespace rawlab {
 namespace {
 
-void statFileStamp(const QString& path, qint64& outMtimeNs, qint64& outSize) {
+void statFileStamp(const QString& path, qint64& outMtimeNs, qint64& outSize, quint64* outInode = nullptr) {
     outMtimeNs = 0;
     outSize = 0;
+    if (outInode != nullptr) *outInode = 0u;
     struct stat st{};
     const QByteArray utf8 = path.toUtf8();
     if (::stat(utf8.constData(), &st) != 0) {
         return;
     }
     outSize = static_cast<qint64>(st.st_size);
+    if (outInode != nullptr) *outInode = static_cast<quint64>(st.st_ino);
 #if defined(__APPLE__)
     outMtimeNs = static_cast<qint64>(st.st_mtimespec.tv_sec) * 1000000000LL +
                  static_cast<qint64>(st.st_mtimespec.tv_nsec);
@@ -147,6 +149,20 @@ void ExternalStoreWatcher::setEnabled(bool enabled) {
     }
 }
 
+QByteArray ExternalStoreWatcher::hashIfChanged(const QString& path) const {
+    HashedFile now{};
+    // 先取文件标识再读内容：读的途中被改写时，下一次检查会看到新标识并重新计算。
+    statFileStamp(path, now.mtimeNs, now.size, &now.inode);
+    const auto it = hashedFiles_.constFind(path);
+    if (it != hashedFiles_.constEnd() && now.inode != 0u && it->mtimeNs == now.mtimeNs &&
+        it->size == now.size && it->inode == now.inode) {
+        return it->sha256;
+    }
+    now.sha256 = hashSmallFile(path);
+    hashedFiles_.insert(path, now);
+    return now.sha256;
+}
+
 StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
     StoreStamp stamp{};
     if (dataDir_.isEmpty()) {
@@ -160,11 +176,11 @@ StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
 
     statFileStamp(editsNotify, stamp.editsNotifyMtimeNs, stamp.editsNotifySize);
     stamp.editsNotifySeq = EditStoreBridge::readNotifyFileSequence(editsNotify);
-    stamp.editsJsonSha256 = hashSmallFile(editsJson);
+    stamp.editsJsonSha256 = hashIfChanged(editsJson);
 
     statFileStamp(presetsNotify, stamp.presetsNotifyMtimeNs, stamp.presetsNotifySize);
     stamp.presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotify);
-    stamp.presetsJsonSha256 = hashSmallFile(presetsJson);
+    stamp.presetsJsonSha256 = hashIfChanged(presetsJson);
     return stamp;
 }
 
