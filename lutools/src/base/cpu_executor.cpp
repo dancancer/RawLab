@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
+#include <exception>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -65,15 +66,34 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
         return;
     }
 
+    // An exception must not leave a chunk directly: on a worker or inside libdispatch it terminates the process, and on
+    // the calling thread it would unwind the stack that the other workers still use. Keep the first one, let every
+    // thread run out of chunks, and rethrow on the calling thread.
+    std::atomic<bool> failed{false};
+    std::exception_ptr failure;
+    auto guardedChunk = [&](size_t chunk) {
+        if (failed.load(std::memory_order_relaxed)) {
+            return;
+        }
+        try {
+            runChunk(chunk);
+        } catch (...) {
+            if (!failed.exchange(true, std::memory_order_relaxed)) {
+                failure = std::current_exception();
+            }
+        }
+    };
+    using GuardedChunk = decltype(guardedChunk);
+
 #ifdef __APPLE__
     const size_t workerSlots = std::min<size_t>(static_cast<size_t>(threads), totalChunks);
     struct AppleState {
         std::atomic<size_t> nextChunk{0};
         size_t totalChunks = 0;
-        JobFn* runChunk = nullptr;
+        GuardedChunk* runChunk = nullptr;
     } state;
     state.totalChunks = totalChunks;
-    state.runChunk = &runChunk;
+    state.runChunk = &guardedChunk;
 
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     dispatch_apply_f(
@@ -219,10 +239,14 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
     static PersistentPool pool;
     JobDescriptor job;
     job.totalChunks = totalChunks;
-    job.context = &runChunk;
-    job.run = [](void* ctx, size_t chunk) { (*static_cast<JobFn*>(ctx))(chunk); };
+    job.context = &guardedChunk;
+    job.run = [](void* ctx, size_t chunk) { (*static_cast<GuardedChunk*>(ctx))(chunk); };
     pool.dispatch(job, threads);
 #endif
+
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
 }
 
 }
