@@ -100,6 +100,11 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/DevelopController+OverlayPrefetch.cpp
     Bridge/DevelopController+PersistenceExport.cpp
     Bridge/DevelopController+Workspace.cpp
+    Tether/CameraTypes.h
+    Tether/CameraImportManifest.h
+    Tether/CameraImportManifest.cpp
+    Tether/CameraImportStore.h
+    Tether/CameraImportStore.cpp
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
@@ -301,3 +306,8 @@ target_compile_definitions(dmabuf_zero_copy_tests PRIVATE
 )
 target_link_libraries(dmabuf_zero_copy_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME dmabuf_zero_copy_tests COMMAND dmabuf_zero_copy_tests)
+
+qt_add_executable(camera_import_store_tests tests/camera_import_store_tests.cpp)
+target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)
+target_link_libraries(camera_import_store_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME camera_import_store_tests COMMAND camera_import_store_tests)
