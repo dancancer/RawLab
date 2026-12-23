@@ -74,8 +74,10 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         let scopeVersion: Int
         let source: AdjustmentTransferSource
         let values: [String: AdjustmentTransferValue]
+        var localMasks: LocalMaskStackSettings?
         enum CodingKeys: String, CodingKey {
             case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values
+            case localMasks = "local_masks"
         }
     }
 
@@ -145,15 +147,19 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
                     payloadVersion: payloadVersion, scopeVersion: scopeVersion, source: source, values: values
                 ))
             }
-            do {
-                _ = try backend.validatePayloadJSON(String(decoding: jsonData, as: UTF8.self))
-            } catch let error as CoreBackendError {
-                switch error.reason {
-                case "unsupported_version": throw AdjustmentTransferError.unsupportedVersion
-                case "empty_scope": throw AdjustmentTransferError.emptyScope
-                case "incompatible": throw AdjustmentTransferError.incompatible(error.message)
-                default: throw AdjustmentTransferError.invalidPayload(error.message)
-                }
+            try Self.validateInCore(jsonData, backend: backend)
+        }
+    }
+
+    private static func validateInCore(_ json: Data, backend: CoreTransferBackend) throws {
+        do {
+            _ = try backend.validatePayloadJSON(String(decoding: json, as: UTF8.self))
+        } catch let error as CoreBackendError {
+            switch error.reason {
+            case "unsupported_version": throw AdjustmentTransferError.unsupportedVersion
+            case "empty_scope": throw AdjustmentTransferError.emptyScope
+            case "incompatible": throw AdjustmentTransferError.incompatible(error.message)
+            default: throw AdjustmentTransferError.invalidPayload(error.message)
             }
         }
     }
@@ -235,7 +241,18 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         let encoder = JSONEncoder(); encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
         return try encoder.encode(self)
     }
-    public static func decodeTransferJSON(_ data: Data) throws -> AdjustmentTransferPayload { try JSONDecoder().decode(AdjustmentTransferPayload.self, from: data) }
+    public static func decodeTransferJSON(_ data: Data) throws -> AdjustmentTransferPayload {
+        let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: data)
+        // 栅格数据只有 lutools 能解码。外部文件在这里查一次，否则坏数据会存进编辑，照片随后无法渲染。
+        if let backend = RawLabCoreBackends.transfer, let masks = payload.localMasks,
+           masks.layers.contains(where: { $0.components.contains { $0.kind == .raster } }) {
+            try validateInCore(JSONEncoder().encode(CoreValidationEnvelope(
+                payloadVersion: payload.payloadVersion, scopeVersion: payload.scopeVersion,
+                source: payload.source, values: payload.values, localMasks: masks
+            )), backend: backend)
+        }
+        return payload
+    }
 }
 
 private struct TransferCodingKey: CodingKey {
