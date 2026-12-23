@@ -14,6 +14,7 @@ Item {
     signal copyScopeRequested()
     signal syncScopeRequested()
     signal batchExportRequested()
+    signal focusCanvasRequested()
 
     function colorLabelHex(c) {
         if (c === "red") return "#e25555"
@@ -35,6 +36,7 @@ Item {
             onCopyScopeRequested: root.copyScopeRequested()
             onSyncScopeRequested: root.syncScopeRequested()
             onBatchExportRequested: root.batchExportRequested()
+            onEscapeFocusRequested: root.focusCanvasRequested()
         }
 
         Item {
@@ -59,8 +61,8 @@ Item {
                     height: contactSheet.cellHeight
                     readonly property int folderIndex: modelData.index !== undefined ? modelData.index : index
                     readonly property bool isCurrent: folderIndex === root.controller.currentFolderIndex
-                    readonly property bool isSelected: (root.wf && root.wf.selectedPhotoPaths.length >= 0)
-                        ? root.wf.isPhotoSelected(modelData.path || "")
+                    readonly property bool isSelected: (root.wf && root.wf.selectedPhotoCount >= 0)
+                        ? root.wf.isCanonicalPathSelected(modelData.canonicalPath || "")
                         : false
                     readonly property bool isEdited: Boolean(modelData.isEdited)
                     readonly property bool hasSidecar: Boolean(modelData.hasSidecar)
@@ -247,6 +249,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             onClicked: function(mouse) {
+                                root.focusCanvasRequested()
                                 const path = modelData.path || ""
                                 if (root.wf && (mouse.modifiers & Qt.ControlModifier)) {
                                     root.wf.togglePhotoSelected(path)

@@ -14,6 +14,7 @@ ColumnLayout {
     property string renamingText: ""
 
     signal savePresetRequested()
+    signal focusFinished()
 
     spacing: 6
 
@@ -147,17 +148,26 @@ ColumnLayout {
                     }
 
                     TextField {
+                        objectName: "renamePresetField_" + presetRow.index
                         visible: presetRow.isRenaming
                         Layout.fillWidth: true
                         Layout.preferredHeight: 24
                         text: root.renamingText
                         color: "#eeeef2"
                         font.pixelSize: 11
+                        onVisibleChanged: if (visible) { forceActiveFocus(); selectAll() }
                         onTextEdited: root.renamingText = text
+                        Keys.onEscapePressed: function(event) {
+                            root.renamingId = ""
+                            root.renamingText = ""
+                            root.focusFinished()
+                            event.accepted = true
+                        }
                         onAccepted: {
                             if (root.wf.renamePreset(presetRow.modelData.id, root.renamingText)) {
                                 root.renamingId = ""
                                 root.renamingText = ""
+                                root.focusFinished()
                             }
                         }
                         background: Rectangle {
@@ -179,6 +189,7 @@ ColumnLayout {
                             if (root.wf.renamePreset(presetRow.modelData.id, root.renamingText)) {
                                 root.renamingId = ""
                                 root.renamingText = ""
+                                root.focusFinished()
                             }
                         }
                     }

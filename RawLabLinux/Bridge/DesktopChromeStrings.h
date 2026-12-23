@@ -11,7 +11,7 @@ struct DesktopChromeStringEntry {
 };
 
 // Order matches rawlab::generated::Locale: ZhHans, En, De, Fr, Ja, Es.
-inline constexpr std::array<DesktopChromeStringEntry, 206> kDesktopChromeFallback = {{
+inline constexpr std::array<DesktopChromeStringEntry, 207> kDesktopChromeFallback = {{
     {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
     {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
     {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
@@ -218,6 +218,7 @@ inline constexpr std::array<DesktopChromeStringEntry, 206> kDesktopChromeFallbac
     {"缺少对应的外观 LUT 资源", {"缺少对应的外观 LUT 资源", "Required look LUT asset is missing", "Benötigte Look-LUT-Datei fehlt", "Fichier LUT de rendu manquant", "必要なルック LUT ファイルが見つかりません", "Falta el archivo LUT de aspecto requerido"}},
     {"部分参数与目标照片格式不兼容", {"部分参数与目标照片格式不兼容", "Some adjustments are incompatible with target photo", "Einige Anpassungen sind mit dem Zielfoto nicht kompatibel", "Certains réglages sont incompatibles avec la photo cible", "一部の調整は対象写真の形式と互換性がありません", "Algunos ajustes son incompatibles con la foto de destino"}},
     {"部分参数超出目标照片可表示范围", {"部分参数超出目标照片可表示范围", "Some adjustments exceed target representable range", "Einige Anpassungen überschreiten den zulässigen Bereich", "Certains réglages dépassent la plage de la photo cible", "一部の調整が対象写真の表現範囲を超えています", "Algunos ajustes superan el rango representable de destino"}},
+    {"重命名预设失败", {"重命名预设失败", "Failed to rename preset", "Vorgabe konnte nicht umbenannt werden", "Échec du renommage du préréglage", "プリセット名の変更に失敗しました", "Error al renombrar el ajuste preestablecido"}},
 }};
 
 }  // namespace rawlab

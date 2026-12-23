@@ -266,6 +266,12 @@ void parseRecordIntoDarkroomState(
         if (const BundledLookInfo* look = catalog.findBundledLook(filmId)) {
             outState.lookId = look->id;
             outState.params.lookPath = look->lutPath.toStdString();
+        } else if (filmId.startsWith(QStringLiteral("recipe-lut:")) && !catalog.assetsRoot().isEmpty()) {
+            if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(filmId.mid(11))) {
+                const QString lf = !mr->lutFileName.isEmpty() ? mr->lutFileName : mr->legacyLutFileName;
+                const QString p = QDir(catalog.assetsRoot()).filePath(QStringLiteral("RawLabMac/Resources/MasterRecipes/%1").arg(lf));
+                if (!lf.isEmpty() && QFileInfo::exists(p)) outState.params.lookPath = QDir::cleanPath(p).toStdString();
+            }
         }
     }
 

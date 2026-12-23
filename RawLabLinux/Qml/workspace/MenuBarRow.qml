@@ -8,6 +8,7 @@ Rectangle {
     objectName: "menuBarRow"
 
     required property var controller
+    property bool selectionMode: false
     property bool libraryVisible: true
     property bool inspectorVisible: true
     property bool infoVisible: false
@@ -159,7 +160,7 @@ Rectangle {
             objectName: "batchExportMenuItem"
             text: root.controller.trKey("批量导出") + "…"
             shortcutHint: "Ctrl+Alt+E"
-            enabled: (root.controller.workflow && (root.controller.workflow.selectedPhotoCount > 0 || root.controller.workflow.filteredFolderPhotoCount > 0)) || root.controller.hasPhoto
+            enabled: root.controller.workflow && root.controller.workflow.batchTargetCount > 0
             onTriggered: root.batchExportRequested()
         }
         DarkSeparator {}
@@ -198,8 +199,11 @@ Rectangle {
             objectName: "pasteAdjustmentsMenuItem"
             text: root.controller.trKey("粘贴调整参数")
             shortcutHint: "Ctrl+Shift+V"
-            enabled: root.controller.workflow && root.controller.workflow.hasClipboard && (root.controller.hasPhoto || root.controller.workflow.selectedPhotoCount > 0)
-            onTriggered: root.controller.workflow.pasteToSelectedPhotos()
+            enabled: root.controller.workflow && root.controller.workflow.hasClipboard && (root.selectionMode ? (root.controller.workflow.selectedPhotoCount > 0 || root.controller.hasPhoto) : root.controller.hasPhoto)
+            onTriggered: {
+                if (root.selectionMode) root.controller.workflow.pasteToSelectedPhotos()
+                else root.controller.workflow.pasteToCurrentPhoto()
+            }
         }
         DarkMenuItem {
             objectName: "savePresetMenuItem"

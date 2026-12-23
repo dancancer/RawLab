@@ -8,16 +8,22 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
-#include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace rawlab {
 namespace {
+
+constexpr qint64 kMaxMigrationScanBytes = 16 * 1024 * 1024;
 
 QString consumeBlob(sony2fuji_blob& blob) {
     QString out;
@@ -33,6 +39,10 @@ bool isCanonicalUuidLower(const QString& id) {
         QStringLiteral("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     );
     return kUuidRe.match(id).hasMatch();
+}
+
+bool isPresetTrimChar(QChar ch) {
+    return ch.isSpace() || ch.unicode() == 0x200B || ch.unicode() == 0xFEFF;
 }
 
 void removeDbFilesIfPresent(const QString& dbPath) {
@@ -51,6 +61,141 @@ QJsonObject makeIndependentPresetPayload(const QJsonObject& payload, const QStri
     return out;
 }
 
+struct ScopedPosixFlock {
+    int fd = -1;
+    explicit ScopedPosixFlock(const QString& lockPath) {
+        const QByteArray utf8 = lockPath.toUtf8();
+        fd = ::open(utf8.constData(), O_CREAT | O_RDWR, 0600);
+        if (fd >= 0 && ::flock(fd, LOCK_EX) != 0) {
+            ::close(fd);
+            fd = -1;
+        }
+    }
+    ~ScopedPosixFlock() {
+        if (fd >= 0) {
+            (void)::flock(fd, LOCK_UN);
+            ::close(fd);
+        }
+    }
+    bool locked() const noexcept { return fd >= 0; }
+};
+
+// Extracts top-level JSON element slices inside the root "presets" array of a migrated presets.json
+// to deterministically reconstruct lutools's __unusable__:N primary keys without touching SQLite directly.
+QStringList extractPresetsArrayRawSlices(const QByteArray& raw) {
+    QStringList slices;
+    const int n = raw.size();
+    auto skipWs = [&](int i) {
+        while (i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n')) ++i;
+        return i;
+    };
+    auto skipJsonValue = [&](int i) -> int {
+        i = skipWs(i);
+        if (i >= n) return n;
+        if (raw[i] == '"') {
+            ++i;
+            while (i < n) {
+                if (raw[i] == '\\') { i += 2; continue; }
+                if (raw[i] == '"') return i + 1;
+                ++i;
+            }
+            return n;
+        }
+        if (raw[i] == '{' || raw[i] == '[') {
+            int depth = 0;
+            bool inStr = false;
+            while (i < n) {
+                const char c = raw[i];
+                if (inStr) {
+                    if (c == '\\') { i += 2; continue; }
+                    if (c == '"') inStr = false;
+                } else {
+                    if (c == '"') inStr = true;
+                    else if (c == '{' || c == '[') ++depth;
+                    else if (c == '}' || c == ']') {
+                        --depth;
+                        if (depth == 0) return i + 1;
+                    }
+                }
+                ++i;
+            }
+            return n;
+        }
+        while (i < n && raw[i] != ',' && raw[i] != '}' && raw[i] != ']' &&
+               raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\r' && raw[i] != '\n') {
+            ++i;
+        }
+        return i;
+    };
+
+    int pos = skipWs(0);
+    if (pos >= n || raw[pos] != '{') return slices;
+    ++pos;
+    while (pos < n) {
+        pos = skipWs(pos);
+        if (pos >= n || raw[pos] == '}') break;
+        if (raw[pos] != '"') break;
+        const int keyStart = pos + 1;
+        const int keyEnd = skipJsonValue(pos) - 1;
+        const QByteArray key = raw.mid(keyStart, std::max(0, keyEnd - keyStart));
+        pos = skipWs(keyEnd + 1);
+        if (pos >= n || raw[pos] != ':') break;
+        pos = skipWs(pos + 1);
+        if (key == "presets" && pos < n && raw[pos] == '[') {
+            ++pos;
+            while (pos < n) {
+                pos = skipWs(pos);
+                if (pos >= n || raw[pos] == ']') break;
+                const int elStart = pos;
+                const int elEnd = skipJsonValue(pos);
+                slices.push_back(QString::fromUtf8(raw.mid(elStart, elEnd - elStart)));
+                pos = skipWs(elEnd);
+                if (pos < n && raw[pos] == ',') ++pos;
+            }
+            break;
+        }
+        pos = skipWs(skipJsonValue(pos));
+        if (pos < n && raw[pos] == ',') ++pos;
+    }
+    return slices;
+}
+
+QHash<QString, QStringList> reconstructMigratedUnusableRowIds(
+    const QString& presetsDirPath,
+    const QSet<QString>& validIds
+) {
+    QHash<QString, QStringList> out;
+    const QString migPath = QDir(presetsDirPath).filePath(QStringLiteral("presets.json.migrated"));
+    const QString jsonPath = QDir(presetsDirPath).filePath(QStringLiteral("presets.json"));
+    const QString srcPath = QFileInfo::exists(migPath) ? migPath : jsonPath;
+    const QFileInfo fi(srcPath);
+    if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.size() > kMaxMigrationScanBytes) {
+        return out;
+    }
+    QFile f(srcPath);
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    const QStringList slices = extractPresetsArrayRawSlices(f.readAll());
+    QSet<QString> seenIds;
+    int unusableSeq = 0;
+    for (const QString& slice : slices) {
+        const QJsonDocument doc = QJsonDocument::fromJson(slice.toUtf8());
+        QString candId;
+        if (doc.isObject() && doc.object().value(QStringLiteral("id")).isString()) {
+            candId = doc.object().value(QStringLiteral("id")).toString();
+        }
+        if (!candId.isEmpty() && validIds.contains(candId) && !seenIds.contains(candId)) {
+            seenIds.insert(candId);
+            continue;
+        }
+        const QString rowId = (!candId.isEmpty() && !validIds.contains(candId) && !seenIds.contains(candId))
+            ? candId
+            : QStringLiteral("__unusable__:%1").arg(unusableSeq++);
+        seenIds.insert(rowId);
+        out[slice].push_back(rowId);
+    }
+    return out;
+}
+
 }  // namespace
 
 PresetStoreBridge::PresetStoreBridge()
@@ -66,11 +211,14 @@ void PresetStoreBridge::setDataDir(const QString& dirPath) {
     const QString trimmed = dirPath.trimmed();
     dataDir_ = trimmed.isEmpty() ? EditStoreBridge::defaultXdgDataDir() : QDir(trimmed).absolutePath();
     migratedOnce_ = false;
-    lastWrittenJsonSha256_.clear();
 }
 
 QString PresetStoreBridge::normalizePresetName(const QString& raw) {
-    return raw.trimmed().normalized(QString::NormalizationForm_C);
+    int start = 0;
+    int end = raw.size();
+    while (start < end && isPresetTrimChar(raw.at(start))) ++start;
+    while (end > start && isPresetTrimChar(raw.at(end - 1))) --end;
+    return raw.mid(start, end - start).normalized(QString::NormalizationForm_C);
 }
 
 QString PresetStoreBridge::presetsDirPath() const {
@@ -83,6 +231,22 @@ QString PresetStoreBridge::presetsJsonPath() const {
 
 QString PresetStoreBridge::presetsNotifyPath() const {
     return QDir(presetsDirPath()).filePath(QStringLiteral(".presets.notify"));
+}
+
+QString PresetStoreBridge::presetsLockPath() const {
+    return QDir(presetsDirPath()).filePath(QStringLiteral(".presets.lock"));
+}
+
+QByteArray PresetStoreBridge::readCurrentPresetsJsonSha256() const {
+    const QFileInfo fi(presetsJsonPath());
+    if (!fi.exists() || fi.isSymLink() || !fi.isFile() || fi.size() > kMaxMigrationScanBytes) {
+        return {};
+    }
+    QFile f(presetsJsonPath());
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(&f);
+    return hash.result();
 }
 
 bool PresetStoreBridge::readNativeSnapshot(
@@ -107,6 +271,7 @@ bool PresetStoreBridge::readNativeSnapshot(
         return false;
     }
     const QJsonObject root = doc.object();
+    QSet<QString> validIds;
     const QJsonArray presets = root.value(QStringLiteral("presets")).toArray();
     for (const QJsonValue& v : presets) {
         if (!v.isObject()) continue;
@@ -118,9 +283,17 @@ bool PresetStoreBridge::readNativeSnapshot(
         e.updatedAt = o.value(QStringLiteral("updated_at")).toInteger(e.createdAt);
         e.payload = o.value(QStringLiteral("payload")).toObject();
         e.isCorrupt = false;
+        if (!e.id.isEmpty()) validIds.insert(e.id);
         outEntries.push_back(std::move(e));
     }
+
     const QJsonArray unusable = root.value(QStringLiteral("unusable_raw")).toArray();
+    QHash<QString, QStringList> migratedMap;
+    if (!unusable.isEmpty()) {
+        migratedMap = reconstructMigratedUnusableRowIds(presetsDirPath(), validIds);
+    }
+    QSet<QString> claimedBadIds = validIds;
+    int fallbackUnusableSeq = 0;
     for (const QJsonValue& v : unusable) {
         const QString rawStr = v.isString()
             ? v.toString()
@@ -129,9 +302,32 @@ bool PresetStoreBridge::readNativeSnapshot(
         bad.isCorrupt = true;
         bad.rawUnusableJson = rawStr;
         const QJsonDocument badDoc = QJsonDocument::fromJson(rawStr.toUtf8());
+        QString candId;
         if (badDoc.isObject()) {
-            bad.id = badDoc.object().value(QStringLiteral("id")).toString();
-            bad.name = badDoc.object().value(QStringLiteral("name")).toString();
+            const QJsonObject bo = badDoc.object();
+            if (bo.value(QStringLiteral("id")).isString()) {
+                candId = bo.value(QStringLiteral("id")).toString();
+            }
+            if (bo.value(QStringLiteral("name")).isString()) {
+                bad.name = normalizePresetName(bo.value(QStringLiteral("name")).toString());
+            }
+        }
+        auto it = migratedMap.find(rawStr);
+        if (it != migratedMap.end() && !it->isEmpty()) {
+            const QString mappedId = it->takeFirst();
+            if (!validIds.contains(mappedId)) {
+                bad.id = mappedId;
+                claimedBadIds.insert(mappedId);
+            }
+        }
+        if (bad.id.isEmpty()) {
+            if (!candId.isEmpty() && !claimedBadIds.contains(candId)) {
+                bad.id = candId;
+                claimedBadIds.insert(candId);
+            } else {
+                bad.id = QStringLiteral("__unusable__:%1").arg(fallbackUnusableSeq++);
+                claimedBadIds.insert(bad.id);
+            }
         }
         outEntries.push_back(std::move(bad));
     }
@@ -175,7 +371,12 @@ bool PresetStoreBridge::openAndMigrateStore(void** outStorePtr, QString* errorOu
         if (readNativeSnapshot(store, entries, retired, nullptr) && entries.isEmpty() && retired.isEmpty()) {
             sony2fuji_store_close(store);
             store = nullptr;
-            removeDbFilesIfPresent(QDir(presetsDirPath()).filePath(QStringLiteral("presets.db")));
+            {
+                ScopedPosixFlock fileLock(presetsLockPath());
+                if (fileLock.locked() && QFileInfo::exists(jsonPath) && !QFileInfo::exists(migratedPath)) {
+                    removeDbFilesIfPresent(QDir(presetsDirPath()).filePath(QStringLiteral("presets.db")));
+                }
+            }
             if (!openAndMig(store)) {
                 return false;
             }
@@ -183,52 +384,6 @@ bool PresetStoreBridge::openAndMigrateStore(void** outStorePtr, QString* errorOu
     }
     migratedOnce_ = true;
     *outStorePtr = store;
-    return true;
-}
-
-bool PresetStoreBridge::mirrorJsonFromStore(void* storePtr, QByteArray& outSha256, QString* errorOut) {
-    QVector<UserPresetEntry> entries;
-    QStringList retired;
-    if (!readNativeSnapshot(storePtr, entries, retired, errorOut)) {
-        return false;
-    }
-    const QString jsonPath = presetsJsonPath();
-    if (QFileInfo(jsonPath).isSymLink()) {
-        if (errorOut) *errorOut = QStringLiteral("Refusing to overwrite symlinked presets.json");
-        return false;
-    }
-
-    QByteArray encoded = "{\"presets\":[";
-    bool first = true;
-    for (const UserPresetEntry& e : entries) {
-        if (!first) encoded.append(',');
-        first = false;
-        if (e.isCorrupt && !e.rawUnusableJson.isEmpty()) {
-            encoded.append(e.rawUnusableJson.toUtf8());
-        } else {
-            QJsonObject obj;
-            obj.insert(QStringLiteral("id"), e.id);
-            obj.insert(QStringLiteral("name"), e.name);
-            obj.insert(QStringLiteral("created_at"), e.createdAt);
-            obj.insert(QStringLiteral("updated_at"), e.updatedAt);
-            obj.insert(QStringLiteral("payload"), e.payload);
-            encoded.append(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-        }
-    }
-    QJsonArray retArr;
-    for (const QString& r : retired) retArr.append(r);
-    encoded.append("],\"registry_version\":1,\"retired_ids\":");
-    encoded.append(QJsonDocument(retArr).toJson(QJsonDocument::Compact));
-    encoded.append('}');
-
-    QSaveFile save(jsonPath);
-    if (!save.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        save.write(encoded) != encoded.size() || !save.commit()) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to write presets.json mirror");
-        return false;
-    }
-    outSha256 = QCryptographicHash::hash(encoded, QCryptographicHash::Sha256);
-    lastWrittenJsonSha256_ = outSha256;
     return true;
 }
 
@@ -339,11 +494,9 @@ bool PresetStoreBridge::savePreset(
         return false;
     }
 
-    QByteArray sha;
-    (void)mirrorJsonFromStore(storePtr, sha, nullptr);
     if (outStamp) {
         outStamp->presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotifyPath());
-        outStamp->presetsJsonSha256 = sha;
+        outStamp->presetsJsonSha256 = readCurrentPresetsJsonSha256();
         outStamp->valid = true;
     }
     if (outSaved) {
@@ -394,7 +547,11 @@ bool PresetStoreBridge::renamePreset(
         if (existing[i].id == id && !existing[i].isCorrupt) {
             targetIdx = i;
         } else if (existing[i].name == normName) {
-            if (errorOut) *errorOut = QStringLiteral("同名预设已存在");
+            if (errorOut) {
+                *errorOut = existing[i].isCorrupt
+                    ? QStringLiteral("名称与损坏的预设冲突")
+                    : QStringLiteral("同名预设已存在");
+            }
             return false;
         }
     }
@@ -413,6 +570,11 @@ bool PresetStoreBridge::renamePreset(
         if (errorOut) *errorOut = QString::fromUtf8(sony2fuji_store_last_error(store));
         return false;
     }
+    if (deleted == 0) {
+        // Externally deleted between snapshot and delete; never resurrect or suppress watcher.
+        if (errorOut) *errorOut = QStringLiteral("未找到该预设");
+        return false;
+    }
 
     const qint64 nextUpdated = std::max<qint64>(QDateTime::currentMSecsSinceEpoch(), prev.updatedAt + 1);
     QJsonObject req;
@@ -428,7 +590,7 @@ bool PresetStoreBridge::renamePreset(
     const sony2fuji_status upSt = sony2fuji_presets_upsert(store, reqBytes.constData(), &outBlob);
     consumeBlob(outBlob);
     if (upSt != SONY2FUJI_STATUS_OK) {
-        // Roll back previous entry
+        const QString savedErr = QString::fromUtf8(sony2fuji_store_last_error(store));
         QJsonObject rb;
         rb.insert(QStringLiteral("id"), prev.id);
         rb.insert(QStringLiteral("name"), prev.name);
@@ -439,15 +601,15 @@ bool PresetStoreBridge::renamePreset(
         sony2fuji_blob rbBlob{};
         (void)sony2fuji_presets_upsert(store, QJsonDocument(rb).toJson(QJsonDocument::Compact).constData(), &rbBlob);
         sony2fuji_release_blob(&rbBlob);
-        if (errorOut) *errorOut = QString::fromUtf8(sony2fuji_store_last_error(store));
+        if (errorOut) {
+            *errorOut = savedErr.isEmpty() ? QStringLiteral("重命名预设失败") : savedErr;
+        }
         return false;
     }
 
-    QByteArray sha;
-    (void)mirrorJsonFromStore(storePtr, sha, nullptr);
     if (outStamp) {
         outStamp->presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotifyPath());
-        outStamp->presetsJsonSha256 = sha;
+        outStamp->presetsJsonSha256 = readCurrentPresetsJsonSha256();
         outStamp->valid = true;
     }
     if (outRenamed) {
@@ -460,13 +622,13 @@ bool PresetStoreBridge::renamePreset(
 
 bool PresetStoreBridge::deletePreset(
     const QString& id,
-    bool retireId,
+    bool isCorruptTarget,
     PresetWriteStamp* outStamp,
     QString* errorOut
 ) {
     if (outStamp) *outStamp = PresetWriteStamp{};
     if (id.trimmed().isEmpty()) {
-        if (errorOut) *errorOut = QStringLiteral("Invalid preset ID");
+        if (errorOut) *errorOut = QStringLiteral("未找到该预设");
         return false;
     }
 
@@ -481,19 +643,49 @@ bool PresetStoreBridge::deletePreset(
         ~StoreCloser() { if (s) sony2fuji_store_close(s); }
     } closer{store};
 
+    QVector<UserPresetEntry> existing;
+    QStringList retired;
+    if (!readNativeSnapshot(storePtr, existing, retired, errorOut)) {
+        return false;
+    }
+
+    int syntheticCorruptCount = 0;
+    int idOccurrences = 0;
+    for (const auto& e : existing) {
+        if (e.id == id) {
+            ++idOccurrences;
+            if (isCorruptTarget && !e.isCorrupt) {
+                if (errorOut) *errorOut = QStringLiteral("删除预设失败");
+                return false;
+            }
+        }
+        if (e.isCorrupt && e.id.startsWith(QStringLiteral("__unusable__:"))) {
+            ++syntheticCorruptCount;
+        }
+    }
+
+    const bool canRetire = isCanonicalUuidLower(id) &&
+        (!isCorruptTarget || (idOccurrences <= 1 && !retired.contains(id)));
     int32_t deleted = 0;
-    const int32_t shouldRetire = (retireId && isCanonicalUuidLower(id)) ? 1 : 0;
-    const sony2fuji_status st = sony2fuji_presets_delete(store, id.toUtf8().constData(), shouldRetire, &deleted);
+    const sony2fuji_status st = sony2fuji_presets_delete(store, id.toUtf8().constData(), canRetire ? 1 : 0, &deleted);
     if (st != SONY2FUJI_STATUS_OK) {
         if (errorOut) *errorOut = QString::fromUtf8(sony2fuji_store_last_error(store));
         return false;
     }
+    if (deleted == 0 && isCorruptTarget && id.startsWith(QStringLiteral("__unusable__:")) &&
+        syntheticCorruptCount == 1) {
+        for (int k = 0; k < 64 && deleted == 0; ++k) {
+            const QString cand = QStringLiteral("__unusable__:%1").arg(k);
+            if (cand == id) continue;
+            if (sony2fuji_presets_delete(store, cand.toUtf8().constData(), 0, &deleted) != SONY2FUJI_STATUS_OK) {
+                break;
+            }
+        }
+    }
 
-    QByteArray sha;
-    (void)mirrorJsonFromStore(storePtr, sha, nullptr);
-    if (outStamp) {
+    if (deleted != 0 && outStamp) {
         outStamp->presetsNotifySeq = EditStoreBridge::readNotifyFileSequence(presetsNotifyPath());
-        outStamp->presetsJsonSha256 = sha;
+        outStamp->presetsJsonSha256 = readCurrentPresetsJsonSha256();
         outStamp->valid = true;
     }
     return deleted != 0;

@@ -25,48 +25,35 @@ void detectPhotoKind(const QString& path, bool& outIsRaster, bool& outIsX3f) {
     }
 }
 
-std::optional<std::pair<double, double>> probeRawAsShotWb(const QString& path) {
-    sony2fuji_session* session = nullptr;
-    if (sony2fuji_session_create(&session) != SONY2FUJI_STATUS_OK || session == nullptr) {
-        return std::nullopt;
-    }
-    struct SessionCloser {
-        sony2fuji_session* s;
-        ~SessionCloser() { if (s) (void)sony2fuji_session_destroy(s); }
-    } closer{session};
-
-    sony2fuji_gpu_config gpu{};
-    gpu.version = SONY2FUJI_GPU_CONFIG_VERSION;
-    gpu.struct_size = sizeof(gpu);
-    gpu.mode = SONY2FUJI_GPU_OFF;
-    (void)sony2fuji_session_set_gpu_config(session, &gpu);
-
+std::optional<std::pair<double, double>> probeRawAsShotWbWithSession(
+    sony2fuji_session* session,
+    const QString& path,
+    uint32_t processingVersion,
+    uint32_t x3fMode,
+    uint32_t exposureMode
+) {
+    if (session == nullptr) return std::nullopt;
     const std::string utf8 = path.toStdString();
-    sony2fuji_render_options_v1 opts{};
-    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
-    opts.struct_size = sizeof(opts);
-    opts.input_type = SONY2FUJI_INPUT_RAW;
-    opts.input_path = utf8.c_str();
-    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
-    opts.intent = SONY2FUJI_INTENT_PREVIEW;
-    opts.output_target = SONY2FUJI_TARGET_BUFFER;
-    opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
-    opts.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE;
-    opts.long_edge = 256u;
+    sony2fuji_recipe_wb_request req{};
+    req.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
+    req.struct_size = sizeof(req);
+    req.input_path = utf8.c_str();
+    req.processing_version = static_cast<sony2fuji_processing_version>(std::clamp<uint32_t>(processingVersion, 1u, 4u));
+    req.x3f_mode = static_cast<sony2fuji_x3f_mode>(x3fMode);
+    req.exposure_mode = static_cast<sony2fuji_raw_exposure_mode>(exposureMode);
+    req.recipe_active = 1;
+    req.recipe_strength = 1.0f;
+    req.custom_wb = 0;
+    req.temperature = 6500.0f;
+    req.tint = 1.0f;
 
-    sony2fuji_buffer outBuf{};
-    const sony2fuji_status st = sony2fuji_session_render_committed(session, &opts, &outBuf, nullptr);
-    sony2fuji_release_buffer(&outBuf);
-    if (st != SONY2FUJI_STATUS_OK) {
-        return std::nullopt;
-    }
-    float temp = 6500.0f;
-    float tint = 0.0f;
-    if (sony2fuji_session_get_effective_raw_white_balance(session, &temp, &tint) == SONY2FUJI_STATUS_OK) {
-        return std::make_pair(static_cast<double>(temp), static_cast<double>(tint));
-    }
-    if (sony2fuji_session_get_raw_white_balance(session, &temp, &tint) == SONY2FUJI_STATUS_OK) {
-        return std::make_pair(static_cast<double>(temp), static_cast<double>(tint));
+    sony2fuji_recipe_wb_result res{};
+    res.version = SONY2FUJI_RECIPE_WB_RESULT_VERSION;
+    res.struct_size = sizeof(res);
+    if (sony2fuji_session_resolve_recipe_wb(session, &req, &res) == SONY2FUJI_STATUS_OK &&
+        res.camera_calibrated != 0 &&
+        std::isfinite(res.camera_temperature) && std::isfinite(res.camera_tint)) {
+        return std::make_pair(static_cast<double>(res.camera_temperature), static_cast<double>(res.camera_tint));
     }
     return std::nullopt;
 }
@@ -108,10 +95,12 @@ void WorkflowController::onFolderChanged() {
     if (selChanged) emit selectionChanged();
     emit filterChanged();
     emit cullChanged();
+    emit batchTargetsChanged();
 }
 
 void WorkflowController::onPhotoChanged() {
     emit cullChanged();
+    emit batchTargetsChanged();
 }
 
 QVariantList WorkflowController::userPresets() const {
@@ -201,6 +190,7 @@ bool WorkflowController::renamePreset(const QString& id, const QString& newName)
     PresetWriteStamp stamp;
     QString err;
     if (!presetStore_.renamePreset(id, newName, &renamed, &stamp, &err)) {
+        reloadPresets();
         presetStatusMessage_ = owner_->trKey(err);
         emit presetsChanged();
         return false;
@@ -216,7 +206,7 @@ bool WorkflowController::renamePreset(const QString& id, const QString& newName)
 bool WorkflowController::deletePreset(const QString& id, bool isCorrupt) {
     PresetWriteStamp stamp;
     QString err;
-    const bool ok = presetStore_.deletePreset(id, !isCorrupt, &stamp, &err);
+    const bool ok = presetStore_.deletePreset(id, isCorrupt, &stamp, &err);
     if (!ok) {
         presetStatusMessage_ = err.isEmpty() ? owner_->trKey(QStringLiteral("删除预设失败")) : owner_->trKey(err);
         emit presetsChanged();
@@ -245,9 +235,11 @@ bool WorkflowController::applyTransferPayloadToActivePhoto(
     }
     DarkroomState nextState;
     bool changed = false;
+    QString rawErr;
     if (!AdjustmentTransferBridge::prepareAndApplyTransfer(
             payload, owner_->state_, owner_->catalog_, owner_->isRasterPhoto_, owner_->isX3fPhoto_,
-            owner_->currentPath_, wb, nextState, changed, errorOut)) {
+            owner_->currentPath_, wb, nextState, changed, &rawErr)) {
+        if (errorOut) *errorOut = owner_->trKey(rawErr);
         return false;
     }
     if (!changed) {
@@ -276,6 +268,12 @@ int WorkflowController::applyTransferPayloadToPaths(
     int applied = 0;
     int skipped = 0;
     QString lastErr;
+    sony2fuji_session* wbProbeSession = nullptr;
+    struct ProbeSessionCloser {
+        sony2fuji_session*& s;
+        ~ProbeSessionCloser() { if (s) (void)sony2fuji_session_destroy(s); }
+    } wbSessionGuard{wbProbeSession};
+
     for (const QString& path : targetPaths) {
         const QString canon = WorkspaceFolderModel::canonicalizePath(path);
         if (!activeCanon.isEmpty() && canon == activeCanon) {
@@ -304,7 +302,12 @@ int WorkflowController::applyTransferPayloadToPaths(
         std::optional<std::pair<double, double>> targetWb;
         const bool payloadHasRecipe = payload.value(QStringLiteral("source")).toObject().contains(QStringLiteral("recipe"));
         if (!isRaster && (payloadHasRecipe || curState.lookKind == QStringLiteral("recipe"))) {
-            targetWb = probeRawAsShotWb(path);
+            if (wbProbeSession == nullptr) {
+                (void)sony2fuji_session_create(&wbProbeSession);
+            }
+            targetWb = probeRawAsShotWbWithSession(
+                wbProbeSession, path, curState.params.processingVersion, curState.params.x3fMode, curState.params.exposureMode
+            );
         }
         DarkroomState nextState;
         bool changed = false;
@@ -336,6 +339,7 @@ int WorkflowController::applyTransferPayloadToPaths(
 
     if (applied > 0) {
         owner_->syncFolderViewFieldsFromWorkspace();
+        onFolderChanged();
         emit owner_->folderChanged();
     }
     if (statusOut) {
@@ -377,7 +381,7 @@ int WorkflowController::applyPresetToSelection(const QString& id) {
         return 0;
     }
     const QStringList targets = selectedPhotoPaths();
-    if (targets.isEmpty() && owner_->hasPhoto()) {
+    if (targets.isEmpty() && isActivePhotoVisibleInFilter()) {
         return applyPresetToCurrent(id) ? 1 : 0;
     }
     QString status;
@@ -424,7 +428,7 @@ bool WorkflowController::pasteToCurrentPhoto() {
 int WorkflowController::pasteToSelectedPhotos() {
     if (!hasClipboard_) return 0;
     QStringList targets = selectedPhotoPaths();
-    if (targets.isEmpty() && owner_->hasPhoto()) {
+    if (targets.isEmpty() && isActivePhotoVisibleInFilter()) {
         return pasteToCurrentPhoto() ? 1 : 0;
     }
     QString status;
@@ -531,6 +535,7 @@ void WorkflowController::selectPhotoSingle(const QString& photoPath) {
     selectedCanonPaths_.insert(canon);
     selectionAnchorPath_ = canon;
     emit selectionChanged();
+    emit batchTargetsChanged();
 }
 
 void WorkflowController::togglePhotoSelected(const QString& photoPath) {
@@ -543,6 +548,7 @@ void WorkflowController::togglePhotoSelected(const QString& photoPath) {
         selectionAnchorPath_ = canon;
     }
     emit selectionChanged();
+    emit batchTargetsChanged();
 }
 
 void WorkflowController::selectPhotoRangeTo(const QString& photoPath) {
@@ -566,6 +572,7 @@ void WorkflowController::selectPhotoRangeTo(const QString& photoPath) {
         selectedCanonPaths_.insert(visibleCanon.at(i));
     }
     emit selectionChanged();
+    emit batchTargetsChanged();
 }
 
 void WorkflowController::selectAllVisible() {
@@ -574,6 +581,7 @@ void WorkflowController::selectAllVisible() {
         selectedCanonPaths_.insert(WorkspaceFolderModel::canonicalizePath(p));
     }
     emit selectionChanged();
+    emit batchTargetsChanged();
 }
 
 void WorkflowController::clearSelection() {
@@ -581,6 +589,7 @@ void WorkflowController::clearSelection() {
     selectedCanonPaths_.clear();
     selectionAnchorPath_.clear();
     emit selectionChanged();
+    emit batchTargetsChanged();
 }
 
 // --- Star Rating, Pick/Reject Flag, Color Label (XMP Sidecars) ---
@@ -600,9 +609,22 @@ QString WorkflowController::currentPhotoColorLabel() const {
     return owner_->workspaceModel_.photoCullMetadata(owner_->currentPath_).colorLabel;
 }
 
+bool WorkflowController::isActivePhotoVisibleInFilter() const {
+    if (!owner_->hasPhoto() || owner_->currentPath_.isEmpty()) return false;
+    if (owner_->workspaceModel_.totalPhotoCount() == 0) return true;
+    const QString activeCanon = WorkspaceFolderModel::canonicalizePath(owner_->currentPath_);
+    for (const QString& p : owner_->workspaceModel_.filteredPhotoPaths()) {
+        if (WorkspaceFolderModel::canonicalizePath(p) == activeCanon) return true;
+    }
+    return false;
+}
+
 QStringList WorkflowController::resolveCullTargets(bool applyToSelection) const {
-    if (applyToSelection && !selectedCanonPaths_.isEmpty()) {
-        return selectedPhotoPaths();
+    if (applyToSelection) {
+        if (!selectedCanonPaths_.isEmpty()) {
+            return selectedPhotoPaths();
+        }
+        return isActivePhotoVisibleInFilter() ? QStringList{owner_->currentPath_} : QStringList{};
     }
     if (owner_->hasPhoto() && !owner_->currentPath_.isEmpty()) {
         return {owner_->currentPath_};

@@ -56,7 +56,7 @@ public:
 
     bool deletePreset(
         const QString& id,
-        bool retireId,
+        bool isCorruptTarget,
         PresetWriteStamp* outStamp = nullptr,
         QString* errorOut = nullptr
     );
@@ -65,19 +65,19 @@ private:
     QString presetsDirPath() const;
     QString presetsJsonPath() const;
     QString presetsNotifyPath() const;
+    QString presetsLockPath() const;
     bool openAndMigrateStore(void** outStorePtr, QString* errorOut);
-    bool mirrorJsonFromStore(void* storePtr, QByteArray& outSha256, QString* errorOut);
     bool readNativeSnapshot(
         void* storePtr,
         QVector<UserPresetEntry>& outEntries,
         QStringList& outRetiredIds,
         QString* errorOut
     );
+    QByteArray readCurrentPresetsJsonSha256() const;
 
     mutable std::mutex ioMutex_;
     QString dataDir_;
     bool migratedOnce_ = false;
-    QByteArray lastWrittenJsonSha256_;
 };
 
 }  // namespace rawlab

@@ -436,7 +436,10 @@ Rectangle {
                                 id: tileArea
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onClicked: root.controller.openFolderPhoto(folderIndex)
+                                onClicked: {
+                                    if (root.wf) root.wf.clearSelection()
+                                    root.controller.openFolderPhoto(folderIndex)
+                                }
                             }
                         }
                     }
@@ -446,7 +449,9 @@ Rectangle {
                     visible: root.controller.folderPhotos.length === 0
                     anchors.centerIn: parent
                     width: parent.width - 24
-                    text: root.controller.trKey("无照片")
+                    text: (root.wf && root.wf.totalFolderPhotoCount > 0 && root.wf.hasActiveFilter)
+                        ? root.controller.trKey("无匹配照片")
+                        : root.controller.trKey("无照片")
                     color: "#848490"
                     font.pixelSize: 11
                     horizontalAlignment: Text.AlignHCenter

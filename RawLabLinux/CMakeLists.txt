@@ -63,6 +63,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
+    Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
     Bridge/Workflow/PresetStoreBridge.h
     Bridge/Workflow/PresetStoreBridge.cpp
     Bridge/Workflow/BatchExportRunner.h

@@ -4,8 +4,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QRegularExpression>
+#include <QHash>
 #include <QSaveFile>
+#include <QSet>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -17,6 +18,16 @@ constexpr qint64 kMaxXmpFileBytes = 8 * 1024 * 1024;
 constexpr const char* kXmpNs = "http://ns.adobe.com/xap/1.0/";
 constexpr const char* kXmpDmNs = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
 constexpr const char* kRawLabNs = "https://rawlab.xyz/ns/xmp/1.0/";
+constexpr const char* kRdfNs = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+bool isRasterExtension(const QString& photoPath) {
+    const QString ext = QFileInfo(photoPath).suffix().toLower();
+    return ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg") ||
+           ext == QStringLiteral("png") || ext == QStringLiteral("tif") ||
+           ext == QStringLiteral("tiff") || ext == QStringLiteral("heic") ||
+           ext == QStringLiteral("heif") || ext == QStringLiteral("hif") ||
+           ext == QStringLiteral("avif") || ext == QStringLiteral("webp");
+}
 
 bool hasSiblingPhotoWithSameBaseName(const QString& photoPath) {
     const QFileInfo fi(photoPath);
@@ -49,9 +60,15 @@ bool readFileUtf8Safe(const QString& path, QString& outText) {
     return true;
 }
 
-void parseCullXmlContent(const QString& xmlText, PhotoCullMetadata& outMeta, bool& outHasThirdParty) {
+bool parseCullXmlContent(
+    const QString& xmlText,
+    PhotoCullMetadata& outMeta,
+    bool& outHasThirdParty,
+    QString& outPreservedCustomLabel
+) {
     outMeta = PhotoCullMetadata{};
     outHasThirdParty = false;
+    outPreservedCustomLabel.clear();
 
     bool hasExplicitFlag = false;
     int explicitFlag = 0;
@@ -86,7 +103,13 @@ void parseCullXmlContent(const QString& xmlText, PhotoCullMetadata& outMeta, boo
                 }
             }
         } else if (ns == QLatin1String(kXmpNs) && local == QLatin1String("Label")) {
-            outMeta.colorLabel = XmpSidecarMetadata::normalizeColorLabel(trimmed);
+            const QString norm = XmpSidecarMetadata::normalizeColorLabel(trimmed);
+            if (!norm.isEmpty()) {
+                outMeta.colorLabel = norm;
+            } else if (!trimmed.isEmpty()) {
+                outHasThirdParty = true;
+                outPreservedCustomLabel = trimmed;
+            }
         } else if (ns == QLatin1String(kRawLabNs) && local == QLatin1String("PickFlag")) {
             bool ok = false;
             const int f = trimmed.toInt(&ok);
@@ -113,7 +136,7 @@ void parseCullXmlContent(const QString& xmlText, PhotoCullMetadata& outMeta, boo
         if (tok == QXmlStreamReader::StartElement) {
             const QStringView name = xr.name();
             const QStringView ns = xr.namespaceUri();
-            if (name == QLatin1String("Description")) {
+            if (name == QLatin1String("Description") && ns == QLatin1String(kRdfNs)) {
                 ++descDepth;
                 const auto attrs = xr.attributes();
                 for (const auto& a : attrs) {
@@ -134,10 +157,13 @@ void parseCullXmlContent(const QString& xmlText, PhotoCullMetadata& outMeta, boo
                 }
             }
         } else if (tok == QXmlStreamReader::EndElement) {
-            if (xr.name() == QLatin1String("Description") && descDepth > 0) {
+            if (xr.name() == QLatin1String("Description") && xr.namespaceUri() == QLatin1String(kRdfNs) && descDepth > 0) {
                 --descDepth;
             }
         }
+    }
+    if (xr.hasError()) {
+        return false;
     }
 
     if (hasExplicitFlag) {
@@ -148,6 +174,7 @@ void parseCullXmlContent(const QString& xmlText, PhotoCullMetadata& outMeta, boo
         outMeta.pickFlag = -1;
     }
     outMeta = outMeta.normalized();
+    return true;
 }
 
 QString buildFreshXmpDocument(const PhotoCullMetadata& meta) {
@@ -178,75 +205,306 @@ QString buildFreshXmpDocument(const PhotoCullMetadata& meta) {
     ).arg(attrs);
 }
 
-QString stripXmlAttr(QString tag, const QString& attrName) {
-    const QRegularExpression re(
-        QStringLiteral("\\s+") + QRegularExpression::escape(attrName) + QStringLiteral("\\s*=\\s*(?:\"[^\"]*\"|'[^']*')")
-    );
-    tag.remove(re);
-    return tag;
+struct ParsedAttrSpan {
+    int spanStart = 0;  // includes leading whitespace
+    int spanEnd = 0;
+    QString qname;
+    QString value;
+};
+
+struct ParsedTag {
+    int start = 0;
+    int end = 0;  // exclusive (after '>')
+    bool isEndTag = false;
+    bool isSelfClosing = false;
+    QString qname;
+    QVector<ParsedAttrSpan> attrs;
+};
+
+bool isXmlNameChar(QChar c) {
+    return c.isLetterOrNumber() || c == QLatin1Char(':') || c == QLatin1Char('_') ||
+           c == QLatin1Char('-') || c == QLatin1Char('.');
 }
 
-QString stripChildElement(QString xml, const QString& tagName) {
-    const QRegularExpression re(
-        QStringLiteral("\\s*<") + QRegularExpression::escape(tagName) +
-        QStringLiteral("(?:\\s[^>]*)?>[\\s\\S]*?</") + QRegularExpression::escape(tagName) + QStringLiteral(">"),
-        QRegularExpression::CaseInsensitiveOption
-    );
-    xml.remove(re);
-    return xml;
+int findTagEndQuoteAware(const QString& xml, int ltPos) {
+    const int n = xml.size();
+    QChar quote;
+    for (int i = ltPos + 1; i < n; ++i) {
+        const QChar c = xml.at(i);
+        if (!quote.isNull()) {
+            if (c == quote) quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+        } else if (c == QLatin1Char('>')) {
+            return i + 1;
+        }
+    }
+    return -1;
 }
 
-bool mergeCullIntoExistingXmp(const QString& existingXml, const PhotoCullMetadata& meta, QString& outXml) {
-    QString work = existingXml;
-    work = stripChildElement(work, QStringLiteral("xmp:Rating"));
-    work = stripChildElement(work, QStringLiteral("xmp:Label"));
-    work = stripChildElement(work, QStringLiteral("xmpDM:good"));
-    work = stripChildElement(work, QStringLiteral("rawlab:PickFlag"));
+bool parseXmlElementTag(const QString& xml, int ltPos, ParsedTag& out) {
+    const int endPos = findTagEndQuoteAware(xml, ltPos);
+    if (endPos < 0) return false;
+    out = ParsedTag{};
+    out.start = ltPos;
+    out.end = endPos;
+    int i = ltPos + 1;
+    if (i < endPos - 1 && xml.at(i) == QLatin1Char('/')) {
+        out.isEndTag = true;
+        ++i;
+    }
+    const int nameStart = i;
+    while (i < endPos - 1 && isXmlNameChar(xml.at(i))) ++i;
+    out.qname = xml.mid(nameStart, i - nameStart);
+    if (out.qname.isEmpty()) return false;
+    if (out.isEndTag) return true;
 
-    const QRegularExpression descRe(QStringLiteral("<rdf:Description\\b([^>]*?)(/?)>"));
-    const QRegularExpressionMatch m = descRe.match(work);
-    if (!m.hasMatch()) {
-        return false;
+    int contentEnd = endPos - 1;
+    if (contentEnd > i && xml.at(contentEnd - 1) == QLatin1Char('/')) {
+        out.isSelfClosing = true;
+        --contentEnd;
     }
-
-    QString attrBody = m.captured(1);
-    const QString selfClose = m.captured(2);
-    attrBody = stripXmlAttr(attrBody, QStringLiteral("xmp:Rating"));
-    attrBody = stripXmlAttr(attrBody, QStringLiteral("xmp:Label"));
-    attrBody = stripXmlAttr(attrBody, QStringLiteral("xmpDM:good"));
-    attrBody = stripXmlAttr(attrBody, QStringLiteral("rawlab:PickFlag"));
-
-    const bool needXmp = (meta.rating > 0 || meta.pickFlag == -1 || !meta.colorLabel.isEmpty());
-    const bool needDm = (meta.pickFlag != 0);
-    const bool needRawLab = (meta.pickFlag != 0);
-
-    if (needXmp && !work.contains(QStringLiteral("xmlns:xmp="))) {
-        attrBody += QStringLiteral("\n    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"");
+    while (i < contentEnd) {
+        const int wsStart = i;
+        while (i < contentEnd && xml.at(i).isSpace()) ++i;
+        if (i >= contentEnd) break;
+        const int aStart = i;
+        while (i < contentEnd && isXmlNameChar(xml.at(i))) ++i;
+        const QString attrName = xml.mid(aStart, i - aStart);
+        if (attrName.isEmpty()) break;
+        while (i < contentEnd && xml.at(i).isSpace()) ++i;
+        if (i >= contentEnd || xml.at(i) != QLatin1Char('=')) break;
+        ++i;
+        while (i < contentEnd && xml.at(i).isSpace()) ++i;
+        if (i >= contentEnd || (xml.at(i) != QLatin1Char('"') && xml.at(i) != QLatin1Char('\''))) break;
+        const QChar q = xml.at(i++);
+        const int vStart = i;
+        while (i < contentEnd && xml.at(i) != q) ++i;
+        if (i >= contentEnd) return false;
+        const QString attrVal = xml.mid(vStart, i - vStart);
+        ++i;  // skip closing quote
+        out.attrs.push_back(ParsedAttrSpan{wsStart, i, attrName, attrVal});
     }
-    if (needDm && !work.contains(QStringLiteral("xmlns:xmpDM="))) {
-        attrBody += QStringLiteral("\n    xmlns:xmpDM=\"http://ns.adobe.com/xmp/1.0/DynamicMedia/\"");
-    }
-    if (needRawLab && !work.contains(QStringLiteral("xmlns:rawlab="))) {
-        attrBody += QStringLiteral("\n    xmlns:rawlab=\"https://rawlab.xyz/ns/xmp/1.0/\"");
-    }
-
-    if (meta.rating > 0) {
-        attrBody += QStringLiteral("\n    xmp:Rating=\"%1\"").arg(meta.rating);
-    } else if (meta.pickFlag == -1) {
-        attrBody += QStringLiteral("\n    xmp:Rating=\"-1\"");
-    }
-    if (!meta.colorLabel.isEmpty()) {
-        attrBody += QStringLiteral("\n    xmp:Label=\"%1\"").arg(XmpSidecarMetadata::canonicalXmpLabel(meta.colorLabel));
-    }
-    if (meta.pickFlag == 1) {
-        attrBody += QStringLiteral("\n    xmpDM:good=\"True\"\n    rawlab:PickFlag=\"1\"");
-    } else if (meta.pickFlag == -1) {
-        attrBody += QStringLiteral("\n    xmpDM:good=\"False\"\n    rawlab:PickFlag=\"-1\"");
-    }
-
-    const QString replacement = QStringLiteral("<rdf:Description%1%2>").arg(attrBody, selfClose);
-    outXml = work.left(m.capturedStart()) + replacement + work.mid(m.capturedEnd());
     return true;
+}
+
+QString resolveNamespaceUri(const QString& qname, const QVector<QHash<QString, QString>>& nsStack, QString& outLocal) {
+    const int colon = qname.indexOf(QLatin1Char(':'));
+    const QString prefix = colon >= 0 ? qname.left(colon) : QString();
+    outLocal = colon >= 0 ? qname.mid(colon + 1) : qname;
+    for (int i = nsStack.size() - 1; i >= 0; --i) {
+        auto it = nsStack.at(i).constFind(prefix);
+        if (it != nsStack.at(i).constEnd()) return it.value();
+    }
+    return {};
+}
+
+QString findBoundPrefixForNs(const QVector<QHash<QString, QString>>& nsStack, const QString& nsUri) {
+    for (int i = nsStack.size() - 1; i >= 0; --i) {
+        for (auto it = nsStack.at(i).constBegin(); it != nsStack.at(i).constEnd(); ++it) {
+            if (it.value() == nsUri && !it.key().isEmpty()) {
+                return it.key();
+            }
+        }
+    }
+    return {};
+}
+
+bool isManagedCullName(
+    const QString& nsUri,
+    const QString& local,
+    bool preserveCustomLabel,
+    const QString& rawAttrVal
+) {
+    if (nsUri == QLatin1String(kXmpNs)) {
+        if (local == QLatin1String("Rating")) return true;
+        if (local == QLatin1String("Label")) {
+            if (preserveCustomLabel && !rawAttrVal.trimmed().isEmpty() &&
+                XmpSidecarMetadata::normalizeColorLabel(rawAttrVal).isEmpty()) {
+                return false;
+            }
+            return true;
+        }
+    }
+    if (nsUri == QLatin1String(kXmpDmNs) && local == QLatin1String("good")) return true;
+    if (nsUri == QLatin1String(kRawLabNs) && local == QLatin1String("PickFlag")) return true;
+    return false;
+}
+
+QString rewriteDescriptionStartTag(
+    const QString& xml,
+    const ParsedTag& tag,
+    const QVector<QHash<QString, QString>>& nsStack,
+    bool isFirstDescription,
+    bool preserveCustomLabel,
+    const PhotoCullMetadata& meta
+) {
+    QString out;
+    int cursor = tag.start;
+    for (const auto& a : tag.attrs) {
+        if (a.qname.startsWith(QStringLiteral("xmlns")) &&
+            (a.qname.size() == 5 || a.qname.at(5) == QLatin1Char(':'))) {
+            continue;
+        }
+        QString local;
+        const QString nsUri = resolveNamespaceUri(a.qname, nsStack, local);
+        if (isManagedCullName(nsUri, local, preserveCustomLabel, a.value)) {
+            out += xml.mid(cursor, a.spanStart - cursor);
+            cursor = a.spanEnd;
+        }
+    }
+    const int suffixStart = tag.isSelfClosing ? (tag.end - 2) : (tag.end - 1);
+    out += xml.mid(cursor, suffixStart - cursor);
+
+    if (isFirstDescription) {
+        const bool needXmp = (meta.rating > 0 || meta.pickFlag == -1 || !meta.colorLabel.isEmpty());
+        const bool needDm = (meta.pickFlag != 0);
+        const bool needRawLab = (meta.pickFlag != 0);
+
+        QString xmpPrefix = findBoundPrefixForNs(nsStack, QString::fromLatin1(kXmpNs));
+        QString dmPrefix = findBoundPrefixForNs(nsStack, QString::fromLatin1(kXmpDmNs));
+        QString rlPrefix = findBoundPrefixForNs(nsStack, QString::fromLatin1(kRawLabNs));
+        if (needXmp && xmpPrefix.isEmpty()) {
+            xmpPrefix = QStringLiteral("xmp");
+            out += QStringLiteral("\n    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"");
+        }
+        if (needDm && dmPrefix.isEmpty()) {
+            dmPrefix = QStringLiteral("xmpDM");
+            out += QStringLiteral("\n    xmlns:xmpDM=\"http://ns.adobe.com/xmp/1.0/DynamicMedia/\"");
+        }
+        if (needRawLab && rlPrefix.isEmpty()) {
+            rlPrefix = QStringLiteral("rawlab");
+            out += QStringLiteral("\n    xmlns:rawlab=\"https://rawlab.xyz/ns/xmp/1.0/\"");
+        }
+        if (meta.rating > 0) {
+            out += QStringLiteral("\n    %1:Rating=\"%2\"").arg(xmpPrefix).arg(meta.rating);
+        } else if (meta.pickFlag == -1) {
+            out += QStringLiteral("\n    %1:Rating=\"-1\"").arg(xmpPrefix);
+        }
+        if (!meta.colorLabel.isEmpty()) {
+            out += QStringLiteral("\n    %1:Label=\"%2\"")
+                       .arg(xmpPrefix, XmpSidecarMetadata::canonicalXmpLabel(meta.colorLabel));
+        }
+        if (meta.pickFlag == 1) {
+            out += QStringLiteral("\n    %1:good=\"True\"\n    %2:PickFlag=\"1\"").arg(dmPrefix, rlPrefix);
+        } else if (meta.pickFlag == -1) {
+            out += QStringLiteral("\n    %1:good=\"False\"\n    %2:PickFlag=\"-1\"").arg(dmPrefix, rlPrefix);
+        }
+    }
+
+    out += xml.mid(suffixStart, tag.end - suffixStart);
+    return out;
+}
+
+bool mergeCullIntoExistingXmp(
+    const QString& existingXml,
+    const PhotoCullMetadata& meta,
+    bool preserveCustomLabel,
+    QString& outXml
+) {
+    outXml.clear();
+    QVector<QHash<QString, QString>> nsStack;
+    bool foundDescription = false;
+    int descDepth = 0;
+    int pos = 0;
+    const int n = existingXml.size();
+
+    while (pos < n) {
+        const int lt = existingXml.indexOf(QLatin1Char('<'), pos);
+        if (lt < 0) {
+            outXml += existingXml.mid(pos);
+            break;
+        }
+        outXml += existingXml.mid(pos, lt - pos);
+        if (existingXml.mid(lt, 4) == QStringLiteral("<!--")) {
+            const int endC = existingXml.indexOf(QStringLiteral("-->"), lt + 4);
+            if (endC < 0) return false;
+            outXml += existingXml.mid(lt, endC + 3 - lt);
+            pos = endC + 3;
+            continue;
+        }
+        if (existingXml.mid(lt, 9) == QStringLiteral("<![CDATA[")) {
+            const int endCd = existingXml.indexOf(QStringLiteral("]]>"), lt + 9);
+            if (endCd < 0) return false;
+            outXml += existingXml.mid(lt, endCd + 3 - lt);
+            pos = endCd + 3;
+            continue;
+        }
+        if (existingXml.mid(lt, 2) == QStringLiteral("<?") || existingXml.mid(lt, 2) == QStringLiteral("<!")) {
+            const int endPi = findTagEndQuoteAware(existingXml, lt);
+            if (endPi < 0) return false;
+            outXml += existingXml.mid(lt, endPi - lt);
+            pos = endPi;
+            continue;
+        }
+
+        ParsedTag tag;
+        if (!parseXmlElementTag(existingXml, lt, tag)) return false;
+
+        if (tag.isEndTag) {
+            QString local;
+            const QString nsUri = resolveNamespaceUri(tag.qname, nsStack, local);
+            if (local == QLatin1String("Description") && nsUri == QLatin1String(kRdfNs) && descDepth > 0) {
+                --descDepth;
+            }
+            if (!nsStack.isEmpty()) nsStack.pop_back();
+            outXml += existingXml.mid(tag.start, tag.end - tag.start);
+            pos = tag.end;
+            continue;
+        }
+
+        QHash<QString, QString> scopeNs;
+        for (const auto& a : tag.attrs) {
+            if (a.qname == QStringLiteral("xmlns")) scopeNs.insert(QString(), a.value);
+            else if (a.qname.startsWith(QStringLiteral("xmlns:"))) scopeNs.insert(a.qname.mid(6), a.value);
+        }
+        nsStack.push_back(scopeNs);
+
+        QString local;
+        const QString nsUri = resolveNamespaceUri(tag.qname, nsStack, local);
+        const bool isDesc = (local == QLatin1String("Description") && nsUri == QLatin1String(kRdfNs));
+
+        if (isDesc) {
+            const bool isFirst = !foundDescription;
+            foundDescription = true;
+            outXml += rewriteDescriptionStartTag(existingXml, tag, nsStack, isFirst, preserveCustomLabel, meta);
+            if (!tag.isSelfClosing) ++descDepth;
+            else nsStack.pop_back();
+            pos = tag.end;
+            continue;
+        }
+
+        if (descDepth > 0 && isManagedCullName(nsUri, local, false, QString())) {
+            int elemEnd = tag.end;
+            QString innerText;
+            if (!tag.isSelfClosing) {
+                const QString closePat = QStringLiteral("</") + tag.qname + QStringLiteral(">");
+                const int closePos = existingXml.indexOf(closePat, tag.end);
+                if (closePos < 0) return false;
+                innerText = existingXml.mid(tag.end, closePos - tag.end);
+                elemEnd = closePos + closePat.size();
+            }
+            const bool keepCustomLabel = (nsUri == QLatin1String(kXmpNs) && local == QLatin1String("Label") &&
+                                          preserveCustomLabel && !innerText.trimmed().isEmpty() &&
+                                          XmpSidecarMetadata::normalizeColorLabel(innerText).isEmpty());
+            nsStack.pop_back();
+            if (keepCustomLabel) {
+                outXml += existingXml.mid(tag.start, elemEnd - tag.start);
+            }
+            pos = elemEnd;
+            continue;
+        }
+
+        outXml += existingXml.mid(tag.start, tag.end - tag.start);
+        if (tag.isSelfClosing) nsStack.pop_back();
+        pos = tag.end;
+    }
+
+    if (!foundDescription) return false;
+    QXmlStreamReader verify(outXml);
+    verify.setEntityExpansionLimit(0);
+    while (!verify.atEnd()) verify.readNext();
+    return !verify.hasError();
 }
 
 }  // namespace
@@ -267,7 +525,7 @@ QString XmpSidecarMetadata::normalizeColorLabel(const QString& raw) {
         return QStringLiteral("red");
     }
     if (v == QStringLiteral("yellow") || v == QStringLiteral("黄色") || v == QStringLiteral("黄") ||
-        v == QStringLiteral("gelb") || v == QStringLiteral("jaune") || v == QStringLiteral("黄") || v == QStringLiteral("amarillo")) {
+        v == QStringLiteral("gelb") || v == QStringLiteral("jaune") || v == QStringLiteral("amarillo")) {
         return QStringLiteral("yellow");
     }
     if (v == QStringLiteral("green") || v == QStringLiteral("绿色") || v == QStringLiteral("绿") ||
@@ -279,7 +537,7 @@ QString XmpSidecarMetadata::normalizeColorLabel(const QString& raw) {
         return QStringLiteral("blue");
     }
     if (v == QStringLiteral("purple") || v == QStringLiteral("magenta") || v == QStringLiteral("紫色") || v == QStringLiteral("紫") ||
-        v == QStringLiteral("violett") || v == QStringLiteral("violet") || v == QStringLiteral("紫") || v == QStringLiteral("púrpura") ||
+        v == QStringLiteral("violett") || v == QStringLiteral("violet") || v == QStringLiteral("púrpura") ||
         v == QStringLiteral("morado")) {
         return QStringLiteral("purple");
     }
@@ -300,12 +558,15 @@ QString XmpSidecarMetadata::findExistingSidecar(const QString& photoPath) {
     if (photoPath.trimmed().isEmpty()) return {};
     const QFileInfo fi(photoPath);
     const QDir dir = fi.absoluteDir();
-    const QStringList candidates = {
+    QStringList candidates = {
         photoPath + QStringLiteral(".xmp"),
         photoPath + QStringLiteral(".XMP"),
-        dir.filePath(fi.completeBaseName() + QStringLiteral(".xmp")),
-        dir.filePath(fi.completeBaseName() + QStringLiteral(".XMP")),
     };
+    // Per Adobe/Lightroom convention, shared basename.xmp belongs to the RAW sibling, never a Raster sibling.
+    if (!hasSiblingPhotoWithSameBaseName(photoPath) || !isRasterExtension(photoPath)) {
+        candidates << dir.filePath(fi.completeBaseName() + QStringLiteral(".xmp"))
+                   << dir.filePath(fi.completeBaseName() + QStringLiteral(".XMP"));
+    }
     for (const QString& c : candidates) {
         const QFileInfo cfi(c);
         if (cfi.exists() && cfi.isFile() && !cfi.isSymLink()) {
@@ -340,7 +601,10 @@ PhotoCullMetadata XmpSidecarMetadata::readSidecar(const QString& photoPath, bool
     }
     PhotoCullMetadata meta{};
     bool hasThirdParty = false;
-    parseCullXmlContent(xmlText, meta, hasThirdParty);
+    QString customLabel;
+    if (!parseCullXmlContent(xmlText, meta, hasThirdParty, customLabel)) {
+        return {};
+    }
     return meta;
 }
 
@@ -363,9 +627,18 @@ bool XmpSidecarMetadata::writeSidecar(
 
     QString existingXml;
     bool hasThirdParty = false;
-    if (!existing.isEmpty() && readFileUtf8Safe(existing, existingXml)) {
+    QString preservedCustomLabel;
+    if (!existing.isEmpty()) {
+        // Fail closed on >8MB, unreadable, or malformed existing XMP sidecars (never delete or overwrite).
+        if (!readFileUtf8Safe(existing, existingXml)) {
+            if (errorOut) *errorOut = QStringLiteral("Failed to read existing XMP sidecar");
+            return false;
+        }
         PhotoCullMetadata ignored{};
-        parseCullXmlContent(existingXml, ignored, hasThirdParty);
+        if (!parseCullXmlContent(existingXml, ignored, hasThirdParty, preservedCustomLabel)) {
+            if (errorOut) *errorOut = QStringLiteral("Refusing to modify malformed XMP sidecar");
+            return false;
+        }
     }
 
     if (meta.isNeutral()) {
@@ -381,12 +654,13 @@ bool XmpSidecarMetadata::writeSidecar(
         }
     }
 
+    const bool keepCustomLabel = meta.colorLabel.isEmpty() && !preservedCustomLabel.isEmpty();
     QString outXml;
-    if (!existingXml.isEmpty() && mergeCullIntoExistingXmp(existingXml, meta, outXml)) {
-        // merged cleanly preserving all third-party attributes/tags
-    } else if (!existingXml.isEmpty() && hasThirdParty) {
-        if (errorOut) *errorOut = QStringLiteral("Unsupported XMP sidecar structure");
-        return false;
+    if (!existingXml.isEmpty()) {
+        if (!mergeCullIntoExistingXmp(existingXml, meta, keepCustomLabel, outXml)) {
+            if (errorOut) *errorOut = QStringLiteral("Unsupported XMP sidecar structure");
+            return false;
+        }
     } else {
         outXml = buildFreshXmpDocument(meta);
     }

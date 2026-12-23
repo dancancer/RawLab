@@ -23,7 +23,7 @@ Popup {
     property int outputSharpening: 0
     property bool includeLocation: false
     property bool includeSerials: false
-    property int targetCount: 0
+    readonly property int targetCount: root.wf ? root.wf.batchTargetCount : 0
 
     width: 540
     modal: true
@@ -32,11 +32,52 @@ Popup {
     closePolicy: (root.wf && root.wf.batchExportRunning) ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
     function prepareForOpen() {
-        if (root.wf) {
-            if (outputDir.trim().length === 0) {
-                outputDir = root.wf.defaultBatchOutputDir()
+        if (root.wf && outputDir.trim().length === 0) {
+            outputDir = root.wf.defaultBatchOutputDir()
+        }
+    }
+
+    component DarkComboBox: ComboBox {
+        id: combo
+        focusPolicy: Qt.ClickFocus
+        contentItem: Text {
+            leftPadding: 8; rightPadding: 20
+            text: combo.displayText
+            color: "#eeeef2"
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 4; color: "#212124"; border.width: 1
+            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
+        }
+        delegate: ItemDelegate {
+            width: Math.max(0, combo.width - 8)
+            height: 26
+            highlighted: combo.highlightedIndex === index
+            contentItem: Text {
+                text: modelData
+                color: highlighted ? "#f2ce48" : "#eeeef2"
+                font.pixelSize: 11
+                verticalAlignment: Text.AlignVCenter
             }
-            targetCount = root.wf.batchTargetPaths().length
+            background: Rectangle {
+                color: highlighted ? "#41454d" : "transparent"
+            }
+        }
+        popup: Popup {
+            y: combo.height + 2
+            width: combo.width
+            padding: 4
+            contentItem: ListView {
+                clip: true
+                implicitHeight: contentHeight
+                model: combo.popup.visible ? combo.delegateModel : null
+                currentIndex: combo.highlightedIndex
+            }
+            background: Rectangle {
+                radius: 5; color: "#292c32"; border.width: 1; border.color: "#444449"
+            }
         }
     }
 
@@ -149,7 +190,7 @@ Popup {
                 background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: parent.activeFocus ? "#f2ce48" : "#444449" }
             }
             Text { text: root.controller.trKey("重名策略"); color: "#b1b1bc"; font.pixelSize: 11 }
-            ComboBox {
+            DarkComboBox {
                 id: conflictCombo
                 Layout.fillWidth: true
                 Layout.preferredHeight: 26
@@ -161,8 +202,6 @@ Popup {
                 ]
                 currentIndex: root.conflictPolicy
                 onActivated: function(i) { root.conflictPolicy = i }
-                contentItem: Text { leftPadding: 8; rightPadding: 20; text: conflictCombo.displayText; color: "#eeeef2"; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: conflictCombo.popup.visible ? "#f2ce48" : "#444449" }
             }
         }
 
@@ -187,7 +226,7 @@ Popup {
                 contentItem: Text { text: root.controller.trKey("16-bit TIFF"); color: parent.selected ? "#252110" : "#eeeef2"; font.pixelSize: 11; font.weight: parent.selected ? Font.DemiBold : Font.Normal; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.selected ? "#f2ce48" : "#212124"; border.width: 1; border.color: parent.selected ? "#f2ce48" : "#444449" }
             }
-            ComboBox {
+            DarkComboBox {
                 id: batchCsCombo
                 Layout.fillWidth: true
                 Layout.preferredHeight: 26
@@ -195,8 +234,6 @@ Popup {
                 model: ["sRGB", "Display P3", "Adobe RGB (1998)", "ProPhoto RGB"]
                 currentIndex: root.colorSpace
                 onActivated: function(i) { root.colorSpace = i }
-                contentItem: Text { leftPadding: 8; rightPadding: 20; text: batchCsCombo.displayText; color: "#eeeef2"; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: "#212124"; border.width: 1; border.color: batchCsCombo.popup.visible ? "#f2ce48" : "#444449" }
             }
         }
 
@@ -445,6 +482,13 @@ Popup {
                 enabled: (!root.wf || !root.wf.batchExportRunning) && root.targetCount > 0 && root.outputDir.trim().length > 0
                 text: root.controller.trKey("开始批量导出")
                 onClicked: {
+                    if (root.limitLongEdge && batchLongEdgeSpin.contentItem) {
+                        const parsed = parseInt(batchLongEdgeSpin.contentItem.text, 10)
+                        if (!isNaN(parsed)) {
+                            root.longEdgePx = Math.max(512, Math.min(65500, parsed))
+                            batchLongEdgeSpin.value = root.longEdgePx
+                        }
+                    }
                     if (root.wf) {
                         root.wf.startBatchExport(
                             root.outputDir,

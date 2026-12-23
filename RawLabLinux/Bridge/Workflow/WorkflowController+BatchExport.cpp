@@ -26,11 +26,58 @@ void detectBatchPhotoKind(const QString& path, bool& outIsRaster, bool& outIsX3f
 }
 
 QString sanitizePrefix(const QString& prefix) {
-    QString clean = prefix.trimmed();
-    clean.remove(QLatin1Char('/'));
-    clean.remove(QLatin1Char('\\'));
-    clean.remove(QStringLiteral(".."));
-    return clean;
+    QString clean;
+    clean.reserve(prefix.size());
+    for (const QChar ch : prefix.trimmed()) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7F || ch == QLatin1Char('/') || ch == QLatin1Char('\\')) {
+            continue;
+        }
+        clean.append(ch);
+    }
+    while (clean.contains(QStringLiteral(".."))) {
+        clean.remove(QStringLiteral(".."));
+    }
+    while (clean.startsWith(QLatin1Char('.'))) {
+        clean.remove(0, 1);
+    }
+    return clean.trimmed();
+}
+
+QStringList resolveBatchOutputPaths(
+    const QStringList& targets,
+    const QString& cleanDir,
+    const QString& prefix,
+    const QString& ext
+) {
+    QHash<QString, int> stemCounts;
+    for (const QString& path : targets) {
+        const QFileInfo fi(path);
+        const QString baseStem = prefix.isEmpty()
+            ? fi.completeBaseName()
+            : QStringLiteral("%1_%2").arg(prefix, fi.completeBaseName());
+        stemCounts[baseStem.toLower()] += 1;
+    }
+
+    QStringList outPaths;
+    outPaths.reserve(targets.size());
+    QSet<QString> claimed;
+    for (const QString& path : targets) {
+        const QFileInfo fi(path);
+        const QString baseStem = prefix.isEmpty()
+            ? fi.completeBaseName()
+            : QStringLiteral("%1_%2").arg(prefix, fi.completeBaseName());
+        QString candStem = baseStem;
+        if (stemCounts.value(baseStem.toLower(), 0) > 1 && !fi.suffix().isEmpty()) {
+            candStem = QStringLiteral("%1_%2").arg(baseStem, fi.suffix().toUpper());
+        }
+        QString outPath = QDir(cleanDir).filePath(QStringLiteral("%1.%2").arg(candStem, ext));
+        for (int n = 2; claimed.contains(QDir::cleanPath(outPath).toLower()) && n < 10000; ++n) {
+            outPath = QDir(cleanDir).filePath(QStringLiteral("%1_%2.%3").arg(candStem).arg(n).arg(ext));
+        }
+        claimed.insert(QDir::cleanPath(outPath).toLower());
+        outPaths.push_back(outPath);
+    }
+    return outPaths;
 }
 
 }  // namespace
@@ -45,6 +92,10 @@ QString WorkflowController::defaultBatchOutputDir() const {
     return QDir::home().filePath(QStringLiteral("Pictures/RawLabExports"));
 }
 
+int WorkflowController::batchTargetCount() const {
+    return batchTargetPaths().size();
+}
+
 QStringList WorkflowController::batchTargetPaths() const {
     if (!selectedCanonPaths_.isEmpty()) {
         return selectedPhotoPaths();
@@ -53,7 +104,7 @@ QStringList WorkflowController::batchTargetPaths() const {
     if (!visible.isEmpty()) {
         return visible;
     }
-    if (owner_->hasPhoto() && !owner_->currentPath_.isEmpty()) {
+    if (owner_->workspaceModel_.totalPhotoCount() == 0 && owner_->hasPhoto() && !owner_->currentPath_.isEmpty()) {
         return {owner_->currentPath_};
     }
     return {};
@@ -103,13 +154,12 @@ bool WorkflowController::startBatchExport(
     specs.reserve(static_cast<size_t>(targets.size()));
     batchExportItems_.clear();
     batchExportItems_.reserve(targets.size());
+    const QStringList resolvedOutputs = resolveBatchOutputPaths(targets, cleanDir, prefix, ext);
 
-    for (const QString& path : targets) {
+    for (int i = 0; i < targets.size(); ++i) {
+        const QString& path = targets.at(i);
         const QFileInfo fi(path);
-        const QString outName = prefix.isEmpty()
-            ? QStringLiteral("%1.%2").arg(fi.completeBaseName(), ext)
-            : QStringLiteral("%1_%2.%3").arg(prefix, fi.completeBaseName(), ext);
-        const QString outPath = QDir(cleanDir).filePath(outName);
+        const QString& outPath = resolvedOutputs.at(i);
 
         bool isRaster = false;
         bool isX3f = false;

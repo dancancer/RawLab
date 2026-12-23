@@ -41,7 +41,7 @@ struct TransferModuleScope {
                geometry || optics || localMasks || spotHeal;
     }
 
-    QStringList selectedTransferFields() const;
+    QStringList selectedTransferFields(bool includeRecipeRefinements = false) const;
     QVariantMap toVariantMap() const;
     static TransferModuleScope fromVariantMap(const QVariantMap& map);
 };
@@ -87,6 +87,10 @@ public:
     );
 
     static QString summarizePayloadBrief(const QJsonObject& payloadObj);
+
+    // Internal shared helpers used across AdjustmentTransferBridge translation units
+    static QString consumeBlobString(sony2fuji_blob& blob);
+    static QString extractTransferError(sony2fuji_blob& errBlob, sony2fuji_status st);
 };
 
 }  // namespace rawlab

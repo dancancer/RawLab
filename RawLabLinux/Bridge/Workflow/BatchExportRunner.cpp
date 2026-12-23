@@ -1,4 +1,6 @@
 #include "BatchExportRunner.h"
+#include "../DevelopWorker.h"
+#include "../../Workspace/WorkspaceFolderModel.h"
 
 #include <QDir>
 #include <QFile>
@@ -11,25 +13,11 @@
 namespace rawlab {
 namespace {
 
-std::string discoverBatchLensDbPath() {
-    if (const char* envPath = std::getenv("RAWLAB_LENSFUN_DB_DIR"); envPath != nullptr && *envPath != '\0') {
-        const QFileInfo fi(QString::fromUtf8(envPath));
-        if (fi.exists() && fi.isDir()) {
-            return fi.absoluteFilePath().toStdString();
-        }
-    }
-    static const QStringList kCandidates = {
-        QStringLiteral("/usr/share/lensfun/version_2"),
-        QStringLiteral("/usr/share/lensfun/version_1"),
-        QStringLiteral("/usr/local/share/lensfun/version_2"),
-        QStringLiteral("/usr/local/share/lensfun/version_1"),
-    };
-    for (const QString& c : kCandidates) {
-        if (QFileInfo(c).isDir()) {
-            return c.toStdString();
-        }
-    }
-    return {};
+bool isSameCanonicalPath(const QString& a, const QString& b) {
+    const QString ca = WorkspaceFolderModel::canonicalizePath(a);
+    const QString cb = WorkspaceFolderModel::canonicalizePath(b);
+    if (!ca.isEmpty() && !cb.isEmpty() && ca == cb) return true;
+    return QDir::cleanPath(QFileInfo(a).absoluteFilePath()) == QDir::cleanPath(QFileInfo(b).absoluteFilePath());
 }
 
 QString formatExportStatus(const char* prefix, sony2fuji_status st) {
@@ -56,13 +44,26 @@ SingleExportResult exportSingleBatchItem(
         return {QStringLiteral("cancelled"), item.outputPath, QString(), 0u};
     }
     QString finalOutPath = item.outputPath;
-    if (QFileInfo::exists(finalOutPath)) {
+    const bool sameAsSource = isSameCanonicalPath(finalOutPath, item.photoPath);
+    if (sameAsSource) {
+        if (item.conflictPolicy == BatchExportConflictPolicy::UniqueSuffix) {
+            finalOutPath = BatchExportRunner::resolveUniqueOutputPath(finalOutPath);
+        } else {
+            return {QStringLiteral("failed"), finalOutPath, QStringLiteral("Refusing to overwrite source photo"), 0u};
+        }
+    } else if (QFileInfo::exists(finalOutPath) || QFileInfo(finalOutPath).isSymLink()) {
         if (item.conflictPolicy == BatchExportConflictPolicy::SkipExisting) {
             return {QStringLiteral("skipped"), finalOutPath, QString(), 0u};
         }
         if (item.conflictPolicy == BatchExportConflictPolicy::UniqueSuffix) {
             finalOutPath = BatchExportRunner::resolveUniqueOutputPath(finalOutPath);
         }
+    }
+    if (finalOutPath.isEmpty()) {
+        return {QStringLiteral("failed"), item.outputPath, QStringLiteral("Unable to allocate unique output filename"), 0u};
+    }
+    if (isSameCanonicalPath(finalOutPath, item.photoPath)) {
+        return {QStringLiteral("failed"), finalOutPath, QStringLiteral("Refusing to overwrite source photo"), 0u};
     }
     if (onItemUpdate) {
         onItemUpdate(BatchExportItemUpdate{index, QStringLiteral("running"), finalOutPath, QString(), 0u});
@@ -126,16 +127,16 @@ SingleExportResult exportSingleBatchItem(
 
     const bool existedBefore = QFileInfo::exists(finalOutPath);
     const sony2fuji_status renderSt = sony2fuji_session_render_committed(session, &opts, nullptr, nullptr);
+    if (renderSt == SONY2FUJI_STATUS_OK) {
+        const QFileInfo outFi(finalOutPath);
+        return {QStringLiteral("succeeded"), finalOutPath, QString(), outFi.exists() ? static_cast<quint64>(outFi.size()) : 0u};
+    }
     if (cancelRequested.load(std::memory_order_acquire) || renderSt == SONY2FUJI_STATUS_CANCELLED) {
         if (!existedBefore && QFileInfo::exists(finalOutPath)) (void)QFile::remove(finalOutPath);
         return {QStringLiteral("cancelled"), finalOutPath, QString(), 0u};
     }
-    if (renderSt != SONY2FUJI_STATUS_OK) {
-        if (!existedBefore && QFileInfo::exists(finalOutPath)) (void)QFile::remove(finalOutPath);
-        return {QStringLiteral("failed"), finalOutPath, formatExportStatus("Export failed", renderSt), 0u};
-    }
-    const QFileInfo outFi(finalOutPath);
-    return {QStringLiteral("succeeded"), finalOutPath, QString(), outFi.exists() ? static_cast<quint64>(outFi.size()) : 0u};
+    if (!existedBefore && QFileInfo::exists(finalOutPath)) (void)QFile::remove(finalOutPath);
+    return {QStringLiteral("failed"), finalOutPath, formatExportStatus("Export failed", renderSt), 0u};
 }
 
 }  // namespace
@@ -157,7 +158,7 @@ int BatchExportRunner::cancelCallback(void* userData) noexcept {
 
 QString BatchExportRunner::resolveUniqueOutputPath(const QString& desiredPath) {
     const QFileInfo fi(desiredPath);
-    if (!fi.exists()) {
+    if (!fi.exists() && !fi.isSymLink()) {
         return desiredPath;
     }
     const QDir dir = fi.absoluteDir();
@@ -168,11 +169,12 @@ QString BatchExportRunner::resolveUniqueOutputPath(const QString& desiredPath) {
             ? QStringLiteral("%1_%2").arg(base).arg(i)
             : QStringLiteral("%1_%2.%3").arg(base).arg(i).arg(ext);
         const QString cand = dir.filePath(name);
-        if (!QFileInfo::exists(cand)) {
+        const QFileInfo cfi(cand);
+        if (!cfi.exists() && !cfi.isSymLink()) {
             return cand;
         }
     }
-    return desiredPath;
+    return {};
 }
 
 bool BatchExportRunner::start(
@@ -226,7 +228,7 @@ void BatchExportRunner::runLoop(
     int succeeded = 0;
     int failed = 0;
     int skipped = 0;
-    const std::string lensDbPath = discoverBatchLensDbPath();
+    const std::string lensDbPath = DevelopWorker::discoverLensDatabasePath();
 
     sony2fuji_session* session = nullptr;
     if (sony2fuji_session_create(&session) != SONY2FUJI_STATUS_OK || session == nullptr) {

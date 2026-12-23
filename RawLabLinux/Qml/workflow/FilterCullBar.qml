@@ -13,6 +13,7 @@ Rectangle {
     signal copyScopeRequested()
     signal syncScopeRequested()
     signal batchExportRequested()
+    signal escapeFocusRequested()
 
     implicitHeight: 74
     color: "#25262a"
@@ -49,6 +50,12 @@ Rectangle {
                 color: "#eeeef2"
                 font.pixelSize: 11
                 onTextEdited: if (root.wf) root.wf.setFilterSearchQuery(text)
+                onAccepted: root.escapeFocusRequested()
+                Keys.onEscapePressed: function(event) {
+                    focus = false
+                    root.escapeFocusRequested()
+                    event.accepted = true
+                }
                 background: Rectangle {
                     radius: 4
                     color: "#1c1d21"
@@ -279,10 +286,10 @@ Rectangle {
             Button {
                 objectName: "batchExportBarButton"
                 implicitHeight: 24; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.NoFocus
-                enabled: root.wf && (root.wf.selectedPhotoCount > 0 || root.wf.filteredFolderPhotoCount > 0)
+                enabled: root.wf && root.wf.batchTargetCount > 0
                 onClicked: root.batchExportRequested()
                 contentItem: Text {
-                    readonly property int cnt: root.wf ? (root.wf.selectedPhotoCount > 0 ? root.wf.selectedPhotoCount : root.wf.filteredFolderPhotoCount) : 0
+                    readonly property int cnt: root.wf ? root.wf.batchTargetCount : 0
                     text: root.controller.trKey("批量导出") + " (" + cnt + ")"
                     color: parent.enabled ? "#252110" : "#6c6d78"
                     font.pixelSize: 10

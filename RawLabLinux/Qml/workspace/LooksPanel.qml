@@ -12,6 +12,7 @@ ColumnLayout {
     property bool bundledExpanded: true
 
     signal savePresetRequested()
+    signal focusFinished()
 
     spacing: 10
 
@@ -95,6 +96,7 @@ ColumnLayout {
         Layout.fillWidth: true
         controller: root.controller
         onSavePresetRequested: root.savePresetRequested()
+        onFocusFinished: root.focusFinished()
     }
 
     // Master Recipes (14)

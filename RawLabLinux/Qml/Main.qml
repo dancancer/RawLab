@@ -26,6 +26,7 @@ Window {
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
     readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
     property bool libraryDrawerOpen: false
@@ -88,6 +89,7 @@ Window {
             workspaceMode = "editing"
             inspectorVisible = true
         }
+        keyScope.forceActiveFocus()
     }
 
     function toggleCropMode() {
@@ -156,30 +158,30 @@ Window {
     Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen; onActivated: openFolderDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen; onActivated: openFileDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
-    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && (developController.hasPhoto || developController.workflow.filteredFolderPhotoCount > 0); onActivated: batchExportDialog.open() }
+    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
-    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && developController.workflow.hasClipboard && (developController.hasPhoto || developController.workflow.selectedPhotoCount > 0); onActivated: developController.workflow.pasteToSelectedPhotos() }
-    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && root.workspaceMode === "selection" && (!root.activeFocusItem || root.activeFocusItem.echoMode === undefined); onActivated: developController.workflow.selectAllVisible() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
-    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
-    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
+    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && !root.textInputFocused && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
     Shortcut { sequence: "Ctrl+Alt+L"; enabled: !root.modalOpen && root.workspaceMode !== "preview"; onActivated: root.toggleLibrary() }
     Shortcut { sequence: "Ctrl+Alt+A"; enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto; onActivated: root.inspectorVisible = !root.inspectorVisible }
     Shortcut { sequence: "Ctrl+0"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (!developController.fitMode) developController.toggleFitActual() } }
     Shortcut { sequence: "Ctrl+1"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.setActualSize() } }
-    Shortcut { sequence: "Z"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.toggleFitActual() } }
+    Shortcut { sequence: "Z"; enabled: !root.modalOpen && !root.textInputFocused && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.toggleFitActual() } }
     Shortcut { sequence: "Ctrl++"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
     Shortcut { sequence: "Ctrl+="; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
     Shortcut { sequence: "Ctrl+-"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(0.8) }
-    Shortcut { sequence: "C"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleCropMode() }
-    Shortcut { sequence: "M"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
-    Shortcut { sequence: "Q"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
-    Shortcut { sequence: "O"; enabled: !root.modalOpen && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
-    Shortcut { sequence: "["; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
-    Shortcut { sequence: "]"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
-    Shortcut { sequence: "{"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
-    Shortcut { sequence: "}"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
-    Shortcut { sequence: "I"; enabled: !root.modalOpen; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
+    Shortcut { sequence: "C"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleCropMode() }
+    Shortcut { sequence: "M"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
+    Shortcut { sequence: "Q"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
+    Shortcut { sequence: "O"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
+    Shortcut { sequence: "["; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
+    Shortcut { sequence: "]"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
+    Shortcut { sequence: "{"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
+    Shortcut { sequence: "}"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
+    Shortcut { sequence: "I"; enabled: !root.modalOpen && !root.textInputFocused; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
     Item {
@@ -224,8 +226,7 @@ Window {
             } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
                 developController.setCropToolActive(false)
                 event.accepted = true
-            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat &&
-                       (!root.activeFocusItem || root.activeFocusItem.echoMode === undefined)) {
+            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat && !root.textInputFocused) {
                 const toSel = (root.workspaceMode === "selection")
                 const wf = developController.workflow
                 if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5) {
@@ -267,6 +268,7 @@ Window {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 controller: developController
+                selectionMode: root.workspaceMode === "selection"
                 libraryVisible: root.libraryVisible
                 inspectorVisible: root.showInspectorDock
                 infoVisible: root.infoVisible
@@ -483,6 +485,7 @@ Window {
                             onCopyScopeRequested: copyPasteScopeDialog.openForCopy()
                             onSyncScopeRequested: copyPasteScopeDialog.openForSync()
                             onBatchExportRequested: batchExportDialog.open()
+                            onFocusCanvasRequested: keyScope.forceActiveFocus()
                         }
 
                         // Empty Welcome View

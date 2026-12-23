@@ -202,6 +202,7 @@ public:
     uint64_t prefetchCancelledCount() const noexcept { return prefetchCancelledCount_.load(std::memory_order_acquire); }
     uint64_t detailRoiCompletedCount() const noexcept { return detailRoiCompletedCount_.load(std::memory_order_acquire); }
     size_t warmStandbyCount() const noexcept { return warmStandbyCount_.load(std::memory_order_acquire); }
+    static std::string discoverLensDatabasePath();
 
 private:
     struct DiskFileStamp {

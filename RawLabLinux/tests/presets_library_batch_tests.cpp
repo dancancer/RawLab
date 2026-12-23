@@ -24,11 +24,13 @@
 #include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QXmlStreamReader>
 
 #include <cmath>
 #include <cstdlib>
@@ -96,11 +98,24 @@ private slots:
         QCOMPARE(ctrl.workflow()->presetCount(), 1);
         QVERIFY(ctrl.workflow()->presetNameExists(QStringLiteral("Warm Street")));
 
-        // Verify both presets.db and presets.json mirror exist
+        // Verify presets.db holds the preset WITHOUT writing a desynced Presets/presets.json mirror
         const QString presetsJsonPath = QDir(dataDir.path()).filePath(QStringLiteral("Presets/presets.json"));
-        QVERIFY(QFileInfo::exists(presetsJsonPath));
-        const QJsonObject mirrorRoot = QJsonDocument::fromJson(readUtf8File(presetsJsonPath).toUtf8()).object();
-        QCOMPARE(mirrorRoot.value(QStringLiteral("presets")).toArray().size(), 1);
+        QVERIFY(!QFileInfo::exists(presetsJsonPath));
+        QJsonObject storedPresetObj;
+        {
+            sony2fuji_store* checkStore = nullptr;
+            const QByteArray dirUtf8 = dataDir.path().toUtf8();
+            QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &checkStore), SONY2FUJI_STATUS_OK);
+            sony2fuji_blob blob{};
+            QCOMPARE(sony2fuji_presets_list(checkStore, &blob), SONY2FUJI_STATUS_OK);
+            const QJsonObject root = QJsonDocument::fromJson(
+                QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+            ).object();
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(checkStore);
+            QCOMPARE(root.value(QStringLiteral("presets")).toArray().size(), 1);
+            storedPresetObj = root.value(QStringLiteral("presets")).toArray().at(0).toObject();
+        }
 
         // Duplicate refusal when overwrite == false, succeeds preserving UUID when overwrite == true
         const QString origId = ctrl.workflow()->userPresets().at(0).toMap().value(QStringLiteral("id")).toString();
@@ -111,7 +126,7 @@ private slots:
         QCOMPARE(ctrl.workflow()->presetCount(), 1);
         QCOMPARE(ctrl.workflow()->userPresets().at(0).toMap().value(QStringLiteral("id")).toString(), origId);
 
-        // Rename preset: must NOT cause watcher self-echo
+        // Rename preset: must NOT cause watcher self-echo; U+200B zero-width whitespace collides on normalized name
         QSignalSpy presetsSpy(ctrl.workflow(), &rawlab::WorkflowController::presetsChanged);
         QVERIFY(ctrl.workflow()->renamePreset(origId, QStringLiteral("Golden Hour")));
         const int spyCountAfterRename = presetsSpy.count();
@@ -120,6 +135,7 @@ private slots:
         QCOMPARE(presetsSpy.count(), spyCountAfterRename);
         QCOMPARE(ctrl.workflow()->userPresets().at(0).toMap().value(QStringLiteral("name")).toString(),
                  QStringLiteral("Golden Hour"));
+        QVERIFY(ctrl.workflow()->presetNameExists(QStringLiteral("\u200B  Golden Hour  ")));
 
         // Reset photo to neutral, apply preset, then test Undo / Redo
         ctrl.resetAdjustments();
@@ -147,7 +163,7 @@ private slots:
             sony2fuji_store* extStore = nullptr;
             const QByteArray dirUtf8 = dataDir.path().toUtf8();
             QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &extStore), SONY2FUJI_STATUS_OK);
-            const QJsonObject existingPreset = mirrorRoot.value(QStringLiteral("presets")).toArray().at(0).toObject();
+            const QJsonObject existingPreset = storedPresetObj;
             const QString extUuid = QStringLiteral("11111111-2222-4333-8444-555555555555");
             QJsonObject extPayload = existingPreset.value(QStringLiteral("payload")).toObject();
             QJsonObject extSrc = extPayload.value(QStringLiteral("source")).toObject();
@@ -171,33 +187,92 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(ctrl.workflow()->presetCount(), 2);
 
-        // Delete valid preset -> retires UUID in presets.json mirror
-        QVERIFY(ctrl.workflow()->deletePreset(origId, false));
-        QCOMPARE(ctrl.workflow()->presetCount(), 1);
-        const QJsonObject mirrorAfterDel = QJsonDocument::fromJson(readUtf8File(presetsJsonPath).toUtf8()).object();
-        const QJsonArray retired = mirrorAfterDel.value(QStringLiteral("retired_ids")).toArray();
-        bool foundRetired = false;
-        for (const QJsonValue& rv : retired) {
-            if (rv.toString() == origId) foundRetired = true;
+        // External delete + stale renamePreset must NOT resurrect the deleted preset
+        {
+            sony2fuji_store* extStore = nullptr;
+            const QByteArray dirUtf8 = dataDir.path().toUtf8();
+            QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &extStore), SONY2FUJI_STATUS_OK);
+            int32_t extDeleted = 0;
+            QCOMPARE(
+                sony2fuji_presets_delete(extStore, "11111111-2222-4333-8444-555555555555", 1, &extDeleted),
+                SONY2FUJI_STATUS_OK
+            );
+            QCOMPARE(extDeleted, 1);
+            sony2fuji_store_close(extStore);
         }
-        QVERIFY(foundRetired);
+        QVERIFY(!ctrl.workflow()->renamePreset(QStringLiteral("11111111-2222-4333-8444-555555555555"), QStringLiteral("Should Not Resurrect")));
+        QCOMPARE(ctrl.workflow()->presetCount(), 1);
 
-        // Corrupt unusable_raw isolation test in a fresh data dir
+        // Delete valid preset -> retires UUID in native presets.db
+        QVERIFY(ctrl.workflow()->deletePreset(origId, false));
+        QCOMPARE(ctrl.workflow()->presetCount(), 0);
+        {
+            sony2fuji_store* checkStore = nullptr;
+            const QByteArray dirUtf8 = dataDir.path().toUtf8();
+            QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &checkStore), SONY2FUJI_STATUS_OK);
+            sony2fuji_blob blob{};
+            QCOMPARE(sony2fuji_presets_list(checkStore, &blob), SONY2FUJI_STATUS_OK);
+            const QJsonObject root = QJsonDocument::fromJson(
+                QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+            ).object();
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(checkStore);
+            const QJsonArray retired = root.value(QStringLiteral("retired_ids")).toArray();
+            bool foundRetired = false;
+            for (const QJsonValue& rv : retired) {
+                if (rv.toString() == origId) foundRetired = true;
+            }
+            QVERIFY(foundRetired);
+        }
+
+        // Corrupt unusable_raw isolation test: corrupt entry colliding with a valid preset UUID + ID-less corrupt entry
         QTemporaryDir corruptDataDir;
         QVERIFY(corruptDataDir.isValid());
+        const QString validUuid = QStringLiteral("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        QJsonObject validPreset = storedPresetObj;
+        validPreset.insert(QStringLiteral("id"), validUuid);
+        validPreset.insert(QStringLiteral("name"), QStringLiteral("Survivor Valid"));
+        QJsonObject validPayload = validPreset.value(QStringLiteral("payload")).toObject();
+        QJsonObject validSrc = validPayload.value(QStringLiteral("source")).toObject();
+        validSrc.insert(QStringLiteral("identifier"), QStringLiteral("preset:") + validUuid);
+        validPayload.insert(QStringLiteral("source"), validSrc);
+        validPreset.insert(QStringLiteral("payload"), validPayload);
+
+        QJsonObject collidingCorrupt{
+            {QStringLiteral("id"), validUuid},
+            {QStringLiteral("name"), QStringLiteral("Colliding Broken")},
+            {QStringLiteral("payload"), QJsonObject{{QStringLiteral("version"), 999}}}
+        };
+        QJsonObject idlessCorrupt{
+            {QStringLiteral("name"), QStringLiteral("No ID Broken")},
+            {QStringLiteral("payload"), QJsonObject{{QStringLiteral("version"), 999}}}
+        };
+        const QJsonObject legacyRoot{
+            {QStringLiteral("registry_version"), 1},
+            {QStringLiteral("retired_ids"), QJsonArray{}},
+            {QStringLiteral("presets"), QJsonArray{validPreset, collidingCorrupt, idlessCorrupt}}
+        };
         const QString legacyJson = QDir(corruptDataDir.path()).filePath(QStringLiteral("Presets/presets.json"));
-        writeUtf8File(
-            legacyJson,
-            QStringLiteral(R"({"registry_version":1,"retired_ids":[],"presets":[{"id":"not-a-uuid","name":"Broken Preset","payload":{"version":999}}]})")
-        );
+        writeUtf8File(legacyJson, QString::fromUtf8(QJsonDocument(legacyRoot).toJson(QJsonDocument::Compact)));
+
         rawlab::DevelopController ctrl2;
         ctrl2.setDataDir(corruptDataDir.path());
+        QCOMPARE(ctrl2.workflow()->presetCount(), 3);
+        int corruptDeleted = 0;
+        for (const QVariant& item : ctrl2.workflow()->userPresets()) {
+            const QVariantMap row = item.toMap();
+            if (row.value(QStringLiteral("isCorrupt")).toBool()) {
+                QVERIFY(!ctrl2.workflow()->applyPresetToCurrent(row.value(QStringLiteral("id")).toString()));
+                QVERIFY(ctrl2.workflow()->deletePreset(row.value(QStringLiteral("id")).toString(), true));
+                ++corruptDeleted;
+            }
+        }
+        QCOMPARE(corruptDeleted, 2);
         QCOMPARE(ctrl2.workflow()->presetCount(), 1);
-        const QVariantMap badRow = ctrl2.workflow()->userPresets().at(0).toMap();
-        QVERIFY(badRow.value(QStringLiteral("isCorrupt")).toBool());
-        QVERIFY(!ctrl2.workflow()->applyPresetToCurrent(badRow.value(QStringLiteral("id")).toString()));
-        QVERIFY(ctrl2.workflow()->deletePreset(badRow.value(QStringLiteral("id")).toString(), true));
-        QCOMPARE(ctrl2.workflow()->presetCount(), 0);
+        const QVariantMap survivor = ctrl2.workflow()->userPresets().at(0).toMap();
+        QVERIFY(!survivor.value(QStringLiteral("isCorrupt")).toBool());
+        QCOMPARE(survivor.value(QStringLiteral("id")).toString(), validUuid);
+        QCOMPARE(survivor.value(QStringLiteral("name")).toString(), QStringLiteral("Survivor Valid"));
     }
 
     void testSelectiveCopyPasteSyncAndOrthogonalPreservation() {
@@ -330,6 +405,145 @@ private slots:
         QVERIFY(ctrl.workflow()->pasteToCurrentPhoto());
         QCOMPARE(ctrl.wbMode(), static_cast<int>(SONY2FUJI_WB_CAMERA));
         QVERIFY(std::abs(ctrl.wbTempKelvin() - 8200.0) > 100.0);
+
+        // Verify Camera WB paste onto RAW+Recipe resets wbTint to 0.0f
+        if (!appliedRecipeId.isEmpty()) {
+            ctrl.applyMasterRecipe(appliedRecipeId);
+            ctrl.setWbTempKelvin(7800.0, false);
+            ctrl.setWbTint(32.0, false);
+            QVERIFY(ctrl.workflow()->pasteToCurrentPhoto());
+            QCOMPARE(ctrl.wbMode(), static_cast<int>(SONY2FUJI_WB_CAMERA));
+            QVERIFY(std::abs(ctrl.wbTint()) < 1e-3);
+        }
+
+        // Verify Editing-mode pasteToCurrentPhoto does NOT mutate hidden selection targets
+        ctrl.workflow()->selectAllVisible();
+        QCOMPARE(ctrl.workflow()->selectedPhotoCount(), 3);
+        ctrl.openFile(rawA);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
+        ctrl.setExposureEv(1.75, false);
+        QVariantMap lightOnly;
+        for (const QString& k : copyScope.keys()) lightOnly.insert(k, false);
+        lightOnly.insert(QStringLiteral("light"), true);
+        QVERIFY(ctrl.workflow()->copyCurrentAdjustments(lightOnly));
+        ctrl.openFile(rawB);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
+        double pngCBefore = 0.0;
+        {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(dataDir.path());
+            rawlab::DarkroomState cState{};
+            QVERIFY(store.loadPhotoEdit(pngC, rawlab::CatalogRepository{}, cState));
+            pngCBefore = cState.params.exposureEv;
+        }
+        QVERIFY(ctrl.workflow()->pasteToCurrentPhoto());
+        QVERIFY(std::abs(ctrl.exposureEv() - 1.75) < 0.02);
+        {
+            rawlab::EditStoreBridge store;
+            store.setDataDir(dataDir.path());
+            rawlab::DarkroomState cState{};
+            QVERIFY(store.loadPhotoEdit(pngC, rawlab::CatalogRepository{}, cState));
+            QVERIFY(std::abs(cState.params.exposureEv - pngCBefore) < 0.02);
+        }
+    }
+
+    void testTransferBridgeEdgeCasesAndContractHardening() {
+        rawlab::CatalogRepository catalog;
+
+        // 1) v5 Master Recipe capture preserves calibration/selective_color + Raster+Recipe preserves "none" WB
+        if (!catalog.masterRecipes().empty()) {
+            const auto& mr = catalog.masterRecipes().front();
+            rawlab::DarkroomState rasterRecipe{};
+            rasterRecipe.lookKind = QStringLiteral("recipe");
+            rasterRecipe.lookId = mr.id;
+            rasterRecipe.masterRecipeSettingsVersion = 5;
+            rasterRecipe.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_CAMERA);
+            QJsonObject fullPayload;
+            QString err;
+            QVERIFY2(
+                rawlab::AdjustmentTransferBridge::buildFullTransferPayload(
+                    rasterRecipe, catalog, true, QStringLiteral("/tmp/r.png"), fullPayload, &err
+                ),
+                qPrintable(err)
+            );
+            const QJsonObject vals = fullPayload.value(QStringLiteral("values")).toObject();
+            QCOMPARE(vals.value(QStringLiteral("color.white_balance.mode")).toString(), QStringLiteral("none"));
+            QVERIFY(vals.contains(QStringLiteral("color.calibration.shadow_tint")));
+            QVERIFY(vals.contains(QStringLiteral("color.selective_color")));
+
+            // 2) Partial-scope recipe_lut resolves to bundled LUT instead of neutral; non-look paste preserves version & analog
+            QJsonObject refObj;
+            refObj.insert(QStringLiteral("kind"), QStringLiteral("recipe_lut"));
+            refObj.insert(QStringLiteral("id"), mr.id);
+            QJsonObject lutVals;
+            lutVals.insert(QStringLiteral("looks.reference"), refObj);
+            lutVals.insert(QStringLiteral("looks.strength"), 0.8);
+            QJsonObject lutSrc;
+            lutSrc.insert(QStringLiteral("identifier"), QStringLiteral("src"));
+            lutSrc.insert(QStringLiteral("is_raw"), false);
+            lutSrc.insert(QStringLiteral("processing_version"), 4);
+            QJsonObject recipeLutPayload;
+            recipeLutPayload.insert(QStringLiteral("payload_version"), 1);
+            recipeLutPayload.insert(QStringLiteral("scope_version"), 1);
+            recipeLutPayload.insert(QStringLiteral("source"), lutSrc);
+            recipeLutPayload.insert(QStringLiteral("values"), lutVals);
+
+            rawlab::DarkroomState target{};
+            target.masterRecipeSettingsVersion = 5;
+            target.opticalDiffusion.enabled = true;
+            target.opticalDiffusion.intensity = 0.45;
+            rawlab::DarkroomState outState{};
+            bool changed = false;
+            QVERIFY2(
+                rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+                    recipeLutPayload, target, catalog, true, false, QStringLiteral("/tmp/t.png"),
+                    std::nullopt, outState, changed, &err
+                ),
+                qPrintable(err)
+            );
+            QCOMPARE(outState.lookKind, QStringLiteral("builtin"));
+            QVERIFY(!outState.lookId.isEmpty());
+            QVERIFY(outState.opticalDiffusion.enabled);
+            QVERIFY(std::abs(outState.opticalDiffusion.intensity - 0.45) < 0.01);
+
+            // Non-look exposure-only payload must preserve target's masterRecipeSettingsVersion
+            QJsonObject expOnly;
+            expOnly.insert(QStringLiteral("payload_version"), 1);
+            expOnly.insert(QStringLiteral("scope_version"), 1);
+            expOnly.insert(QStringLiteral("source"), lutSrc);
+            expOnly.insert(QStringLiteral("values"), QJsonObject{{QStringLiteral("light.exposure"), 0.6}});
+            rawlab::DarkroomState expOut{};
+            QVERIFY2(rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+                expOnly, target, catalog, false, false, QStringLiteral("/tmp/t.dng"),
+                std::make_pair(5600.0, 0.0), expOut, changed, &err
+            ), qPrintable(err));
+            QCOMPARE(expOut.masterRecipeSettingsVersion, 5);
+        }
+
+        // 3) Standalone non-recipe B&W payload fails with localized incompatible message
+        QJsonObject bwSrc;
+        bwSrc.insert(QStringLiteral("identifier"), QStringLiteral("src"));
+        bwSrc.insert(QStringLiteral("is_raw"), false);
+        bwSrc.insert(QStringLiteral("processing_version"), 4);
+        QJsonObject bwPayload;
+        bwPayload.insert(QStringLiteral("payload_version"), 1);
+        bwPayload.insert(QStringLiteral("scope_version"), 1);
+        bwPayload.insert(QStringLiteral("source"), bwSrc);
+        bwPayload.insert(QStringLiteral("values"), QJsonObject{{QStringLiteral("color.bw.enabled"), true}});
+        rawlab::DarkroomState target{};
+        rawlab::DarkroomState bwOut{};
+        bool changed = false;
+        QString bwErr;
+        QVERIFY(!rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+            bwPayload, target, catalog, true, false, QStringLiteral("/tmp/t.png"),
+            std::nullopt, bwOut, changed, &bwErr
+        ));
+        QCOMPARE(bwErr, QStringLiteral("部分参数与目标照片格式不兼容"));
+        const QLocale savedLocale;
+        QLocale::setDefault(QLocale(QStringLiteral("en_US")));
+        rawlab::DevelopController trCtrl;
+        QVERIFY(!containsCjk(trCtrl.trKey(bwErr)));
+        QLocale::setDefault(savedLocale);
     }
 
     void testXmpSidecarRmmAndLibraryFiltering() {
@@ -344,7 +558,7 @@ private slots:
         const QString dngFixture = fixturePath(QStringLiteral("bayer-demosaic.dng"));
         QVERIFY(QFile::copy(dngFixture, p2Raw));
 
-        // Pre-seed 01_alpha.xmp with third-party Adobe Lightroom crs:* and dc:subject tags
+        // Pre-seed 01_alpha.xmp with third-party Adobe Lightroom crs:*, dc:subject, quoted '>', custom xmp:Label, and second xap:Rating block
         const QString alphaXmp = photoDir.filePath(QStringLiteral("01_alpha.xmp"));
         writeUtf8File(alphaXmp, QStringLiteral(
             "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n"
@@ -352,12 +566,20 @@ private slots:
             "  <rdf:Description rdf:about=\"\"\n"
             "    xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"\n"
             "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"\n"
+            "    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n"
+            "    exif:UserComment=\"A > B\"\n"
+            "    xmp:Label=\"Approved\"\n"
             "    crs:Exposure2012=\"+0.50\">\n"
             "   <dc:subject><rdf:Bag><rdf:li>street</rdf:li></rdf:Bag></dc:subject>\n"
             "  </rdf:Description>\n"
+            "  <rdf:Description rdf:about=\"\" xmlns:xap=\"http://ns.adobe.com/xap/1.0/\" xap:Rating=\"2\"/>\n"
             " </rdf:RDF>\n"
             "</x:xmpmeta>\n"
         ));
+        const rawlab::PhotoCullMetadata preRead = rawlab::XmpSidecarMetadata::readSidecar(p1);
+        QCOMPARE(preRead.rating, 2);
+        QCOMPARE(preRead.colorLabel, QString());
 
         // 6-locale color normalization check
         QCOMPARE(rawlab::XmpSidecarMetadata::normalizeColorLabel(QStringLiteral("Rot")), QStringLiteral("red"));
@@ -366,7 +588,20 @@ private slots:
         QCOMPARE(rawlab::XmpSidecarMetadata::normalizeColorLabel(QStringLiteral("Azul")), QStringLiteral("blue"));
         QCOMPARE(rawlab::XmpSidecarMetadata::normalizeColorLabel(QStringLiteral("紫")), QStringLiteral("purple"));
 
-        // Write cull metadata to 01_alpha.png -> preserves crs:Exposure2012 and dc:subject
+        // Write rating+pick with empty colorLabel -> preserves custom xmp:Label="Approved", exif:UserComment="A > B", crs:*, dc:subject, valid XML
+        QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p1, rawlab::PhotoCullMetadata{5, 1, QString()}));
+        const QString preservedLabelXml = readUtf8File(alphaXmp);
+        QVERIFY(preservedLabelXml.contains(QStringLiteral("xmp:Label=\"Approved\"")));
+        QVERIFY(preservedLabelXml.contains(QStringLiteral("exif:UserComment=\"A > B\"")));
+        QVERIFY(preservedLabelXml.contains(QStringLiteral("xmp:Rating=\"5\"")));
+        QVERIFY(!preservedLabelXml.contains(QStringLiteral("xap:Rating=\"2\"")));
+        {
+            QXmlStreamReader xr(preservedLabelXml);
+            while (!xr.atEnd()) xr.readNext();
+            QVERIFY2(!xr.hasError(), qPrintable(xr.errorString()));
+        }
+
+        // Write explicit RawLab color label -> overwrites xmp:Label with Red while keeping crs:Exposure2012 & dc:subject
         rawlab::PhotoCullMetadata m1{5, 1, QStringLiteral("red")};
         QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p1, m1));
         const QString mergedXml = readUtf8File(alphaXmp);
@@ -375,6 +610,17 @@ private slots:
         QVERIFY(mergedXml.contains(QStringLiteral("xmp:Rating=\"5\"")));
         QVERIFY(mergedXml.contains(QStringLiteral("xmp:Label=\"Red\"")));
 
+        // Malformed sidecar fail-closed: MUST return false and NEVER overwrite or delete
+        const QString malformedPhoto = createTestPng(photoDir.filePath(QStringLiteral("04_malformed.png")), QColor(90, 90, 90));
+        const QString malformedXmp = photoDir.filePath(QStringLiteral("04_malformed.xmp"));
+        const QString brokenXml = QStringLiteral("<x:xmpmeta><rdf:RDF><rdf:Description unclosed");
+        writeUtf8File(malformedXmp, brokenXml);
+        QVERIFY(!rawlab::XmpSidecarMetadata::writeSidecar(malformedPhoto, rawlab::PhotoCullMetadata{3, 0, QString()}));
+        QVERIFY(!rawlab::XmpSidecarMetadata::writeSidecar(malformedPhoto, rawlab::PhotoCullMetadata{}));
+        QVERIFY(QFileInfo::exists(malformedXmp));
+        QCOMPARE(readUtf8File(malformedXmp), brokenXml);
+        QVERIFY(QFile::remove(malformedPhoto) && QFile::remove(malformedXmp));
+
         // Clearing 01_alpha cull metadata keeps file on disk because third-party tags exist
         QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p1, rawlab::PhotoCullMetadata{}));
         QVERIFY(QFileInfo::exists(alphaXmp));
@@ -382,11 +628,24 @@ private slots:
         QVERIFY(clearedXml.contains(QStringLiteral("crs:Exposure2012=\"+0.50\"")));
         QVERIFY(!clearedXml.contains(QStringLiteral("xmp:Rating")));
 
-        // Re-apply 5 stars on 01_alpha and test RAW+JPEG sibling disambiguation on 02_beta.arw
+        // Re-apply 5 stars on 01_alpha and test RAW+JPEG sibling disambiguation on 02_beta.arw + pre-existing 02_beta.xmp
         QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p1, m1));
+        const QString rawOwnedBaseXmp = photoDir.filePath(QStringLiteral("02_beta.xmp"));
+        writeUtf8File(rawOwnedBaseXmp, QStringLiteral(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+            "<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"1\"/></rdf:RDF></x:xmpmeta>\n"
+        ));
+        QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p2Jpg, rawlab::PhotoCullMetadata{4, 1, QStringLiteral("yellow")}));
+        QVERIFY(QFileInfo::exists(p2Jpg + QStringLiteral(".xmp")));
+        QCOMPARE(rawlab::XmpSidecarMetadata::readSidecar(p2Raw).rating, 1);
+        QCOMPARE(rawlab::XmpSidecarMetadata::readSidecar(p2Jpg).rating, 4);
+        QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p2Jpg, rawlab::PhotoCullMetadata{}));
+        QVERIFY(!QFileInfo::exists(p2Jpg + QStringLiteral(".xmp")));
+        QVERIFY(QFile::remove(rawOwnedBaseXmp));
+
         QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p2Raw, rawlab::PhotoCullMetadata{3, -1, QStringLiteral("blue")}));
         QVERIFY(QFileInfo::exists(p2Raw + QStringLiteral(".xmp")));
-        QVERIFY(!QFileInfo::exists(photoDir.filePath(QStringLiteral("02_beta.xmp"))));
+        QVERIFY(!QFileInfo::exists(rawOwnedBaseXmp));
         QCOMPARE(rawlab::XmpSidecarMetadata::readSidecar(p2Jpg).rating, 0);
 
         // Clearing 02_beta.arw deletes its neutral sidecar cleanly (no 3P tags)
@@ -418,12 +677,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
         QCOMPARE(ctrl.fileName(), QStringLiteral("03_gamma.png"));
 
-        // Search query filter
+        // Search query filter + zero-match filter makes batchTargetCount == 0
         ctrl.workflow()->clearFilters();
         ctrl.workflow()->setFilterSearchQuery(QStringLiteral("alpha"));
         QCOMPARE(ctrl.workflow()->filteredFolderPhotoCount(), 1);
         QCOMPARE(ctrl.folderPhotos().at(0).toMap().value(QStringLiteral("name")).toString(),
                  QStringLiteral("01_alpha.png"));
+        ctrl.workflow()->setFilterSearchQuery(QStringLiteral("does-not-exist-xyz"));
+        QCOMPARE(ctrl.workflow()->filteredFolderPhotoCount(), 0);
+        QCOMPARE(ctrl.workflow()->batchTargetCount(), 0);
+        QVERIFY(ctrl.workflow()->batchTargetPaths().isEmpty());
     }
 
     void testBatchExportPoliciesAndCancellation() {
@@ -505,6 +768,49 @@ private slots:
         QVERIFY(ctrl.workflow()->waitForBatchExportFinished(30000));
         QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
         QVERIFY(!ctrl.workflow()->batchExportRunning());
+
+        // 6) Same-basename RAW+JPEG intra-batch collision disambiguation & source-file overwrite refusal
+        QTemporaryDir pairDir;
+        QTemporaryDir pairOutDir;
+        QVERIFY(pairDir.isValid() && pairOutDir.isValid());
+        const QString pairRaw = pairDir.filePath(QStringLiteral("pair.dng"));
+        const QString pairJpg = pairDir.filePath(QStringLiteral("pair.jpg"));
+        QVERIFY(QFile::copy(dngFixture, pairRaw));
+        QImage srcJpg(80, 60, QImage::Format_RGB888);
+        srcJpg.fill(QColor(210, 40, 40));
+        QVERIFY(srcJpg.save(pairJpg, "JPEG", 95));
+        QFile fOrig(pairJpg);
+        QVERIFY(fOrig.open(QIODevice::ReadOnly));
+        const QByteArray origBytes = fOrig.readAll();
+        fOrig.close();
+
+        ctrl.openDirectory(pairDir.path());
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
+        ctrl.workflow()->selectAllVisible();
+        QCOMPARE(ctrl.workflow()->selectedPhotoCount(), 2);
+
+        doneSpy.clear();
+        QVERIFY(ctrl.workflow()->startBatchExport(
+            pairOutDir.path(), QString(), 0, 0, 0, 90, 0, 320, 0, false, false
+        ));
+        QVERIFY(ctrl.workflow()->waitForBatchExportFinished(30000));
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
+        QCOMPARE(ctrl.workflow()->batchExportSucceeded(), 2);
+        QVERIFY(QFileInfo::exists(pairOutDir.filePath(QStringLiteral("pair_DNG.jpg"))));
+        QVERIFY(QFileInfo::exists(pairOutDir.filePath(QStringLiteral("pair_JPG.jpg"))));
+
+        // Exporting pair.jpg back into pairDir with Overwrite & empty prefix MUST refuse to overwrite source
+        ctrl.workflow()->selectPhotoSingle(pairJpg);
+        doneSpy.clear();
+        QVERIFY(ctrl.workflow()->startBatchExport(
+            pairDir.path(), QString(), 0, 0, 0, 90, 0, 320, 0, false, false
+        ));
+        QVERIFY(ctrl.workflow()->waitForBatchExportFinished(15000));
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
+        QCOMPARE(ctrl.workflow()->batchExportFailed(), 1);
+        QFile fAfter(pairJpg);
+        QVERIFY(fAfter.open(QIODevice::ReadOnly));
+        QCOMPARE(fAfter.readAll(), origBytes);
     }
 
     void testMainQmlWorkflowIntegrationAndSixLocaleL10n() {
@@ -547,10 +853,49 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() >= 1u, 15000);
         QCOMPARE(ctrl->localTools()->activeTool(), 0);
 
-        // Keyboard culling via Main.qml keyScope
+        // Returning to Editing mode with masks tab active MUST re-arm ToolLocalMasks (1 -> 0 -> 1)
+        QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("editing")));
+        QCOMPARE(ctrl->localTools()->activeTool(), 1);
+        QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QStringLiteral("selection")));
+        QCOMPARE(ctrl->localTools()->activeTool(), 0);
+
+        // Keyboard culling + TextField focus guard via Main.qml
         window->show();
         QVERIFY(QTest::qWaitForWindowActive(window, 3000) || true);
         QCoreApplication::processEvents();
+
+        auto* searchField = window->findChild<QQuickItem*>(QStringLiteral("librarySearchField"));
+        QVERIFY(searchField != nullptr);
+        searchField->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QVERIFY(window->property("textInputFocused").toBool());
+        QTest::keyClick(window, Qt::Key_C);
+        QTest::keyClick(window, Qt::Key_M);
+        QTest::keyClick(window, Qt::Key_Q);
+        QTest::keyClick(window, Qt::Key_I);
+        QTest::keyClick(window, Qt::Key_Z);
+        QCoreApplication::processEvents();
+        QCOMPARE(window->property("workspaceMode").toString(), QStringLiteral("selection"));
+        QVERIFY(!ctrl->cropToolActive());
+        QCOMPARE(ctrl->localTools()->activeTool(), 0);
+        QVERIFY(!window->property("infoVisible").toBool());
+        QCOMPARE(ctrl->workflow()->filterSearchQuery(), QStringLiteral("cmqiz"));
+        QCOMPARE(ctrl->workflow()->filteredFolderPhotoCount(), 0);
+
+        // Escape exits searchField back to keyScope; while 0 photos match filter, hidden photo is protected
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QVERIFY(!window->property("textInputFocused").toBool());
+        QTest::keyClick(window, Qt::Key_5);
+        QCoreApplication::processEvents();
+        QCOMPARE(ctrl->workflow()->currentPhotoRating(), 0);
+
+        // Clearing filter restores visible photo and cull shortcuts work cleanly
+        ctrl->workflow()->clearFilters();
+        QCoreApplication::processEvents();
+        QTest::keyClick(window, Qt::Key_5);
+        QCoreApplication::processEvents();
+        QCOMPARE(ctrl->workflow()->currentPhotoRating(), 5);
         QTest::keyClick(window, Qt::Key_4);
         QCoreApplication::processEvents();
         QCOMPARE(ctrl->workflow()->currentPhotoRating(), 4);
@@ -568,7 +913,7 @@ private slots:
         const QStringList p2eKeys = {
             QStringLiteral("用户预设"), QStringLiteral("保存预设"), QStringLiteral("保存用户预设"),
             QStringLiteral("预设名称"), QStringLiteral("包含模块"), QStringLiteral("覆盖同名预设"),
-            QStringLiteral("重命名预设"), QStringLiteral("删除预设"), QStringLiteral("损坏的预设"),
+            QStringLiteral("重命名预设"), QStringLiteral("重命名预设失败"), QStringLiteral("删除预设"), QStringLiteral("损坏的预设"),
             QStringLiteral("复制调整参数"), QStringLiteral("粘贴调整参数"), QStringLiteral("同步调整至所选照片"),
             QStringLiteral("选择要复制的模块"), QStringLiteral("同步至所选"), QStringLiteral("搜索文件名…"),
             QStringLiteral("留用"), QStringLiteral("淘汰"), QStringLiteral("未淘汰"),

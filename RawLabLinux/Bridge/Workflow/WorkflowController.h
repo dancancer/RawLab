@@ -52,6 +52,7 @@ class WorkflowController : public QObject {
     Q_PROPERTY(QString currentPhotoColorLabel READ currentPhotoColorLabel NOTIFY cullChanged)
 
     // Batch Export Queue
+    Q_PROPERTY(int batchTargetCount READ batchTargetCount NOTIFY batchTargetsChanged)
     Q_PROPERTY(bool batchExportRunning READ batchExportRunning NOTIFY batchExportChanged)
     Q_PROPERTY(int batchExportTotal READ batchExportTotal NOTIFY batchExportChanged)
     Q_PROPERTY(int batchExportCompleted READ batchExportCompleted NOTIFY batchExportChanged)
@@ -128,6 +129,9 @@ public:
     int selectedPhotoCount() const noexcept { return selectedCanonPaths_.size(); }
 
     Q_INVOKABLE bool isPhotoSelected(const QString& photoPath) const;
+    Q_INVOKABLE bool isCanonicalPathSelected(const QString& canonicalPath) const noexcept {
+        return selectedCanonPaths_.contains(canonicalPath);
+    }
     Q_INVOKABLE void selectPhotoSingle(const QString& photoPath);
     Q_INVOKABLE void togglePhotoSelected(const QString& photoPath);
     Q_INVOKABLE void selectPhotoRangeTo(const QString& photoPath);
@@ -146,6 +150,7 @@ public:
     Q_INVOKABLE bool toggleColorLabel(const QString& color, bool applyToSelection = false);
 
     // Batch Export Queue
+    int batchTargetCount() const;
     bool batchExportRunning() const noexcept { return batchExportRunning_; }
     int batchExportTotal() const noexcept { return batchExportTotal_; }
     int batchExportCompleted() const noexcept { return batchExportCompleted_; }
@@ -182,6 +187,7 @@ signals:
     void filterChanged();
     void selectionChanged();
     void cullChanged();
+    void batchTargetsChanged();
     void batchExportChanged();
     void batchExportFinished(bool cancelled, int succeeded, int failed, int skipped);
 
@@ -190,6 +196,7 @@ private:
     bool applyTransferPayloadToActivePhoto(const QJsonObject& payload, const QString& historyLabel, QString* errorOut);
     int applyTransferPayloadToPaths(const QJsonObject& payload, const QStringList& targetPaths, const QString& historyLabel, QString* statusOut);
     QStringList resolveCullTargets(bool applyToSelection) const;
+    bool isActivePhotoVisibleInFilter() const;
     void applyFilterSpec(const LibraryFilterSpec& next);
     void handleBatchItemUpdate(const BatchExportItemUpdate& upd);
     void handleBatchFinished(bool cancelled, int succeeded, int failed, int skipped);
