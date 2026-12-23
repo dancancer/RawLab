@@ -105,7 +105,7 @@ sony2fuji --list-dng-profiles photo.dng --json
 - `result.edits` 可直接作为配方的 `edits`；`result.recipe` 是完整起点配方，补上 `output` 即可渲染或导出（配方里 `highlights` 正值为压暗）。
 - `result.notes` 逐项给出 `field`、`confidence`、`reason_code` 和中文理由；`result.changed` 为 `false` 表示照片保持原样。
 - `--scene` 可选 `auto`、`night`、`sunset`、`silhouette`、`snow`、`stage`、`high_key`、`low_key`、`backlit`；不给提示时自行判断。
-- 普通 X3F 不估白平衡；看起来偏色但拿不准时返回 `white_balance_uncertain`，不校正；HDR 图像返回 `unsupported`。
+- 普通 X3F 不估白平衡；拿不准有没有偏色时返回 `white_balance_uncertain`，不校正；HDR 图像返回 `unsupported`。
 
 ---
 

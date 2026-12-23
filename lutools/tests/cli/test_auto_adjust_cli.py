@@ -144,23 +144,33 @@ class AutoAdjust(unittest.TestCase):
         plain = dict(result["recipe"], edits={"exposure": {"mode": "sensor"}})
         self.assertLess(read_png_mean(self.render(only, "pulled")), read_png_mean(self.render(plain, "plain")))
 
-    def green_excess(self, path):
-        red, green, blue = (read_png_mean(path, channel) for channel in range(3))
-        return green - (red + blue) / 2
-
     def test_white_balance_correction_moves_grey_towards_neutral(self):
-        # 相机把红蓝记高了 8%，灰看起来偏绿；栅格图直接带绿。两条换算路径都要往洋红方向校。
-        raw, raster = self.root / "green.dng", self.root / "green.png"
-        write_dng(raw, (.54, 1.0, .675))
-        write_png(raster, 96, 64, lambda x, y: [int(v * (20 + 200 * x)) for v in (.95, 1.0, .95)])
-        for photo, mode in ((raw, "temperature"), (raster, "relative")):
-            with self.subTest(mode=mode):
+        # 灰阶画面分别带绿、带蓝；偏蓝的两例能发现红蓝写反。RAW 靠记错的拍摄白平衡造出偏色，栅格图直接带色。
+        def green(means):
+            return means[1] - (means[0] + means[2]) / 2
+
+        def blue(means):
+            return means[2] - means[0]
+
+        cases = (("green.dng", (.54, 1.0, .675), "temperature", green), ("green.png", (.95, 1.0, .95), "relative", green),
+                 ("blue.dng", (.70, 1.0, .52), "temperature", blue), ("blue.png", (.8, 1.0, 1.12), "relative", blue))
+        for name, colour, mode, cast in cases:
+            with self.subTest(name=name):
+                photo = self.root / name
+                if name.endswith(".dng"):
+                    write_dng(photo, colour)
+                else:
+                    write_png(photo, 96, 64, lambda x, y: [int(v * (20 + 190 * x)) for v in colour])
                 result = self.result(photo)
                 balance = result["edits"]["white_balance"]
                 self.assertEqual(balance["mode"], mode)
                 exposure = {"exposure": {"mode": result["edits"]["exposure"]["mode"]}}
-                before = self.green_excess(self.render(dict(result["recipe"], edits=exposure), "before"))
-                after = self.green_excess(self.render(dict(result["recipe"], edits={**exposure, "white_balance": balance}), "after"))
+
+                def measure(edits, title):
+                    target = self.render(dict(result["recipe"], edits=edits), title)
+                    return cast([read_png_mean(target, channel) for channel in range(3)])
+
+                before, after = measure(exposure, "before"), measure({**exposure, "white_balance": balance}, "after")
                 self.assertGreater(before, 1)
                 self.assertLess(after, before * .8)
                 self.assertGreater(after, -before * .2)

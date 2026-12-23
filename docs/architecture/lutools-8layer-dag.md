@@ -2,7 +2,7 @@
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
 > **Scope**: `lutools/src/` (533 files across 8 unidirectional layers + independent `analog/` plugin).
-> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1408/1408` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
+> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
 This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
 

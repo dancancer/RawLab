@@ -309,7 +309,7 @@ bool estimateIlluminant(const std::vector<RGB>& grid, bool displayReferred, Illu
 // 相机自动白平衡通常比画面统计可靠，只纠正明显偏色；暖光与霞光是气氛，不校成中性。
 bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput& input, RGB& gain, AutoAdjustNote& note) {
     note = {"white_balance", .8f, "white_balance_ok", "没有明显偏色，沿用拍摄时白平衡"};
-    const AutoAdjustNote uncertain{"white_balance", .3f, "white_balance_uncertain", "可能有偏色，但拿不准，沿用拍摄时白平衡"};
+    const AutoAdjustNote uncertain{"white_balance", .3f, "white_balance_uncertain", "拿不准有没有偏色，沿用拍摄时白平衡"};
     Illuminant light;
     if (!estimateIlluminant(grid.pixels, input.displayReferred, light)) {
         note = uncertain;

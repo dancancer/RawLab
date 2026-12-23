@@ -141,6 +141,11 @@ void whiteBalanceFixesCastsButKeepsMood() {
     assert(green.whiteBalanceChanged);
     assert(green.neutral.r < 1 && green.neutral.b < 1);
     assert(green.neutral.r > .94f / 1.08f && green.neutral.b > .94f / 1.08f);
+    // 室内整体偏蓝：中性点落在偏蓝一侧，校正是压蓝提红。
+    auto cool = tinted(.714f, 1, 1.2f, 7.0f);
+    const auto blue = run(cool);
+    assert(blue.whiteBalanceChanged && !std::strcmp(note(blue.report, "white_balance")->reasonCode, "cool_cast"));
+    assert(blue.neutral.r < 1 && blue.neutral.b > 1 && blue.neutral.r > .714f && blue.neutral.b < 1.2f);
     // 白天室外大片偏蓝是天空和远山。
     auto sky = tinted(.7f, 1.02f, 1.3f, kDaylight);
     assert(!run(sky).whiteBalanceChanged);
