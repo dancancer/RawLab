@@ -9,6 +9,7 @@
 #include <cctype>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +19,14 @@ namespace sony2fuji::ai {
 namespace {
 
 using Json = nlohmann::json;
+
+constexpr LinuxAiProvider kProviders[] = {
+    {"webgpu", "WebGPU", 0u},
+    {"migraphx", "MIGraphX", 0x1002u},
+    {"openvino", "OpenVINO-GPU", 0x8086u},
+    {"tensorrt", "TensorRT", 0x10deu},
+    {"cuda", "CUDA", 0x10deu},
+};
 
 std::string hexLower(uint64_t value) {
     std::ostringstream out;
@@ -76,16 +85,6 @@ bool isLikelyIntegratedGpu(uint32_t vendorId, std::string_view pciSlot, uint64_t
         return vramBytes > 0u && vramBytes <= 1024ull * 1024ull * 1024ull;
     }
     return false;
-}
-
-int providerPreferenceRank(LinuxAiProviderKind kind) noexcept {
-    switch (kind) {
-    case LinuxAiProviderKind::WebGPU: return 0;
-    case LinuxAiProviderKind::PluginGpu: return 1;
-    case LinuxAiProviderKind::Cuda: return 2;
-    case LinuxAiProviderKind::Unknown: return 3;
-    }
-    return 3;
 }
 
 std::string driverNameFromSymlink(const std::filesystem::path& devDir) {
@@ -174,40 +173,12 @@ bool isHardwareLinuxGpu(
     }
 }
 
-LinuxAiProviderKind classifyLinuxAiProvider(std::string_view epName, bool isPluginEp) noexcept {
-    try {
-        const std::string lower = sony2fuji::asciiLowerString(epName);
-        if (lower.empty() || lower.find("cpu") != std::string::npos ||
-            sony2fuji::isSoftwareGpuRendererName(lower)) {
-            return LinuxAiProviderKind::Unknown;
-        }
-        if (lower.find("webgpu") != std::string::npos) return LinuxAiProviderKind::WebGPU;
-        if (lower.find("cuda") != std::string::npos) return LinuxAiProviderKind::Cuda;
-        if (lower.find("migraphx") != std::string::npos ||
-            lower.find("openvino") != std::string::npos ||
-            lower.find("tensorrt") != std::string::npos ||
-            lower.find("vulkan") != std::string::npos) {
-            return LinuxAiProviderKind::PluginGpu;
-        }
-        return isPluginEp ? LinuxAiProviderKind::PluginGpu : LinuxAiProviderKind::Unknown;
-    } catch (...) {
-        return LinuxAiProviderKind::Unknown;
-    }
-}
-
-std::string canonicalLinuxAiProviderName(std::string_view epName, bool isPluginEp) {
+const LinuxAiProvider* findLinuxAiProvider(std::string_view epName) {
     const std::string lower = sony2fuji::asciiLowerString(epName);
-    if (lower.empty() || lower.find("cpu") != std::string::npos ||
-        sony2fuji::isSoftwareGpuRendererName(lower)) {
-        return {};
+    for (const auto& provider : kProviders) {
+        if (lower.find(provider.token) != std::string::npos) return &provider;
     }
-    if (lower.find("webgpu") != std::string::npos) return "WebGPU";
-    if (lower.find("cuda") != std::string::npos) return "CUDA";
-    if (lower.find("migraphx") != std::string::npos) return "MIGraphX";
-    if (lower.find("openvino") != std::string::npos) return "OpenVINO-GPU";
-    if (lower.find("tensorrt") != std::string::npos) return "TensorRT";
-    if (isPluginEp) return std::string("LinuxGPU:") + std::string(epName);
-    return {};
+    return nullptr;
 }
 
 std::string normalizeLinuxPciSlot(std::string_view rawSlot) {
@@ -289,15 +260,34 @@ std::vector<LinuxPciGpuInfo> scanLinuxPciGpus(
     return result;
 }
 
-std::string linuxWebGpuBindingError(
+std::string linuxAiBindingError(
+    const LinuxAiProvider& provider,
+    const std::vector<LinuxPciGpuInfo>& pciGpus,
     const std::vector<LinuxVulkanDeviceInfo>& vulkanDevices,
     uint32_t vendorId,
     uint32_t deviceId) {
+    const std::string name(provider.name);
+    if (provider.vendorId != 0u) {
+        const auto candidates = std::count_if(pciGpus.begin(), pciGpus.end(),
+            [&](const LinuxPciGpuInfo& pci) { return pci.vendor == provider.vendorId; });
+        if (vendorId != provider.vendorId || candidates == 0) {
+            return name + " does not support this GPU";
+        }
+        if (candidates > 1) {
+            return name + " cannot be bound to one GPU while several " + vendorLabel(provider.vendorId) +
+                   " GPUs are present";
+        }
+        return {};
+    }
+
+    const auto twins = std::count_if(pciGpus.begin(), pciGpus.end(),
+        [&](const LinuxPciGpuInfo& pci) { return pci.vendor == vendorId && pci.device == deviceId; });
+    if (twins != 1) return name + " needs the selected GPU to be the only one of its model";
     const auto hardwareCount = std::count_if(vulkanDevices.begin(), vulkanDevices.end(),
         [](const LinuxVulkanDeviceInfo& device) { return device.hardware; });
-    if (hardwareCount == 0) return "No hardware Vulkan driver is available for WebGPU";
+    if (hardwareCount == 0) return "No hardware Vulkan driver is available for " + name;
     if (hardwareCount > 1) {
-        return "WebGPU cannot be bound to one GPU while several Vulkan GPUs are visible; "
+        return name + " cannot be bound to one GPU while several Vulkan GPUs are visible; "
                "limit the Vulkan loader to a single driver (VK_LOADER_DRIVERS_SELECT)";
     }
     if (vulkanDevices.size() != 1u) {
@@ -311,28 +301,29 @@ std::string linuxWebGpuBindingError(
     return {};
 }
 
-std::string linuxCudaBindingError(const std::vector<LinuxPciGpuInfo>& pciGpus) {
-    const auto nvidiaCount = std::count_if(pciGpus.begin(), pciGpus.end(),
-        [](const LinuxPciGpuInfo& pci) { return pci.vendor == 0x10deu; });
-    if (nvidiaCount == 1) return {};
-    return nvidiaCount == 0
-        ? "No NVIDIA GPU is present for the CUDA execution provider"
-        : "CUDA cannot be bound to one GPU while several NVIDIA GPUs are present";
+std::string linuxAiProviderBuild(const LinuxEpDeviceInfo& ep) {
+    return ep.epName + "|" + ep.epVersion + "|" + ep.libraryPath + "|" + ep.libraryStamp;
+}
+
+bool linuxAiEpMatchesAdapter(const LinuxEpDeviceInfo& ep, const DirectMLAdapter& adapter) {
+    if (ep.hardwareType != 1 || linuxAiProviderBuild(ep) != adapter.providerBuild) return false;
+    if (ep.vendorId != adapter.vendor || ep.deviceId != adapter.device) return false;
+    const std::string slot = normalizeLinuxPciSlot(ep.pciBusId);
+    return slot.empty() || adapter.luid.empty() || slot == adapter.luid;
 }
 
 std::vector<DirectMLAdapter> buildLinuxAiAdapters(
     const std::vector<LinuxPciGpuInfo>& pciGpus,
-    const std::vector<LinuxEpDeviceInfo>& runtimeEps) {
+    const std::vector<LinuxEpDeviceInfo>& runtimeEps,
+    const std::string& pluginProblems) {
     std::vector<DirectMLAdapter> adapters;
     std::vector<bool> pciClaimed(pciGpus.size(), false);
 
     for (const auto& ep : runtimeEps) {
         // Strictly reject non-GPU hardware devices (CPU / NPU) and software renderers (e.g. lavapipe).
         if (ep.hardwareType != 1) continue;
-        const LinuxAiProviderKind kind = classifyLinuxAiProvider(ep.epName, ep.isPluginEp);
-        if (kind == LinuxAiProviderKind::Unknown) continue;
-        const std::string providerName = canonicalLinuxAiProviderName(ep.epName, ep.isPluginEp);
-        if (providerName.empty()) continue;
+        const LinuxAiProvider* provider = findLinuxAiProvider(ep.epName);
+        if (provider == nullptr) continue;
 
         const LinuxPciGpuInfo* matchedPci = matchPciGpu(pciGpus, ep);
         const uint32_t vendor = ep.vendorId != 0u ? ep.vendorId : (matchedPci ? matchedPci->vendor : 0u);
@@ -342,8 +333,9 @@ std::vector<DirectMLAdapter> buildLinuxAiAdapters(
 
         DirectMLAdapter ad;
         ad.index = ep.providerDeviceIndex;
-        ad.preference = providerPreferenceRank(kind);
-        ad.provider = providerName;
+        ad.preference = static_cast<int>(provider - kProviders);
+        ad.provider = std::string(provider->name);
+        ad.providerBuild = linuxAiProviderBuild(ep);
         ad.vendor = vendor;
         ad.device = device;
         ad.luid = matchedPci ? matchedPci->pciSlot : normalizeLinuxPciSlot(ep.pciBusId);
@@ -398,7 +390,8 @@ std::vector<DirectMLAdapter> buildLinuxAiAdapters(
         ad.dedicatedMemory = pci.vramBytes;
         ad.integrated = pci.integrated;
         ad.available = false;
-        ad.error = "No compatible ONNX Runtime hardware GPU execution provider is available for this GPU";
+        ad.error = "No compatible ONNX Runtime hardware GPU execution provider is available for this GPU" +
+                   (pluginProblems.empty() ? std::string() : " (" + pluginProblems + ")");
         ad.identity = linuxAiAdapterIdentity(ad);
         adapters.push_back(std::move(ad));
     }
@@ -429,18 +422,20 @@ DirectMLAdapter selectLinuxAiAdapter(
         }
     }
     if (selected && selected->available) return *selected;
+    if (selected) throw std::runtime_error("The selected AI GPU is unavailable: " + selected->error);
     if (!requestedID.empty()) {
-        throw std::runtime_error("The selected AI GPU is unavailable; choose an available GPU or Auto in Settings");
+        throw std::runtime_error("The selected AI GPU is missing; choose an available GPU or Auto in Settings");
     }
-    throw std::runtime_error(
-        "Linux AI denoising requires a hardware GPU execution provider (WebGPU/Vulkan or plugin GPU EP); "
-        "CPU neural inference is not supported");
+    std::string message = "Linux AI denoising requires a hardware GPU execution provider; "
+                          "CPU neural inference is not supported";
+    for (const auto& adapter : adapters) message += "; " + adapter.name + ": " + adapter.error;
+    throw std::runtime_error(message);
 }
 
 std::string linuxAiAdapterIdentity(const DirectMLAdapter& adapter) {
     return adapter.id + ":" + adapter.provider + ":" + adapter.luid + ":" +
            std::to_string(adapter.vendor) + ":" + std::to_string(adapter.device) + ":" +
-           adapter.driverVersion;
+           adapter.driverVersion + ":" + adapter.providerBuild;
 }
 
 std::string formatLinuxAiDevicesJSON(
@@ -461,13 +456,8 @@ std::string formatLinuxAiDevicesJSON(
 }
 
 bool isLinuxGpuProducerName(std::string_view producer) noexcept {
-    if (producer.empty()) return false;
-    return producer == "WebGPU" ||
-           producer == "CUDA" ||
-           producer == "MIGraphX" ||
-           producer == "OpenVINO-GPU" ||
-           producer == "TensorRT" ||
-           producer.rfind("LinuxGPU:", 0) == 0;
+    return std::any_of(std::begin(kProviders), std::end(kProviders),
+        [&](const LinuxAiProvider& provider) { return provider.name == producer; });
 }
 
 bool isLinuxAiOutOfMemoryMessage(const std::string& message) {
@@ -484,9 +474,7 @@ bool isLinuxAiOutOfMemoryMessage(const std::string& message) {
         "cudnn_status_alloc_failed",
         "vk_error_out_of_device_memory",
         "vk_error_out_of_host_memory",
-        "vk_error_device_lost",
         "hiperroroutofmemory",
-        "device lost",
         "failed to allocate"
     };
     for (const char* pat : kPatterns) {

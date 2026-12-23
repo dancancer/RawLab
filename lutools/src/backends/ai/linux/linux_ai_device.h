@@ -17,12 +17,13 @@ namespace sony2fuji::ai {
 
 class AIDiagnostics;
 
-enum class LinuxAiProviderKind : uint8_t {
-    Unknown = 0,
-    WebGPU = 1,
-    PluginGpu = 2,
-    Cuda = 3,
+// The execution providers this backend may use, in order of preference. Anything else is refused.
+struct LinuxAiProvider {
+    std::string_view token;   // Lower-case fragment of the ONNX Runtime provider name.
+    std::string_view name;    // Name reported as cache producer and in diagnostics.
+    uint32_t vendorId;        // The only GPU vendor it can run on, or 0 for any.
 };
+const LinuxAiProvider* findLinuxAiProvider(std::string_view epName);
 
 struct LinuxPciGpuInfo {
     std::string pciSlot;
@@ -42,6 +43,7 @@ struct LinuxEpDeviceInfo {
     std::string epVendor;
     std::string epVersion;
     std::string libraryPath;
+    std::string libraryStamp;  // Size and time of the plugin file when it was loaded.
     // Matches OrtHardwareDeviceType: 0 = CPU, 1 = GPU, 2 = NPU.
     int hardwareType = 0;
     uint32_t vendorId = 0;
@@ -51,7 +53,6 @@ struct LinuxEpDeviceInfo {
     std::string driverVersion;
     uint64_t dedicatedMemoryBytes = 0;
     bool isDiscrete = false;
-    bool isPluginEp = false;
     bool sessionProbePassed = false;
     int providerDeviceIndex = 0;
     std::string probeError;
@@ -74,8 +75,6 @@ bool isHardwareLinuxGpu(
     std::string_view driverName,
     std::string_view deviceName) noexcept;
 
-LinuxAiProviderKind classifyLinuxAiProvider(std::string_view epName, bool isPluginEp) noexcept;
-std::string canonicalLinuxAiProviderName(std::string_view epName, bool isPluginEp);
 std::string normalizeLinuxPciSlot(std::string_view rawSlot);
 std::string linuxAiDeviceId(const LinuxPciGpuInfo& pci);
 std::string linuxEpFallbackDeviceId(const LinuxEpDeviceInfo& ep);
@@ -84,18 +83,26 @@ std::vector<LinuxPciGpuInfo> scanLinuxPciGpus(
     const std::filesystem::path& pciDevicesRoot = "/sys/bus/pci/devices",
     const std::filesystem::path& moduleRoot = "/sys/module");
 
-// ONNX Runtime's WebGPU EP ignores the requested OrtHardwareDevice (Dawn picks an adapter itself), and its
-// CUDA EP numbers NVIDIA GPUs by enumeration order. Neither can prove which card runs the network once there
-// is a choice, so these return a non-empty reason unless the requested GPU is the only possible target.
-std::string linuxWebGpuBindingError(
+// ONNX Runtime does not prove which card a provider runs on: its WebGPU EP ignores the requested device and
+// lets Dawn pick one, its CUDA EP numbers cards by enumeration order, and its OpenVINO EP maps every Intel GPU
+// to the only one OpenVINO sees. So a GPU is accepted only when it is the provider's single possible target.
+// Returns an empty string, or the reason for refusing.
+std::string linuxAiBindingError(
+    const LinuxAiProvider& provider,
+    const std::vector<LinuxPciGpuInfo>& pciGpus,
     const std::vector<LinuxVulkanDeviceInfo>& vulkanDevices,
     uint32_t vendorId,
     uint32_t deviceId);
-std::string linuxCudaBindingError(const std::vector<LinuxPciGpuInfo>& pciGpus);
+
+// Identifies the exact provider binary, so a session binds the one that passed the probe and results of an
+// older plugin are not reused.
+std::string linuxAiProviderBuild(const LinuxEpDeviceInfo& ep);
+bool linuxAiEpMatchesAdapter(const LinuxEpDeviceInfo& ep, const DirectMLAdapter& adapter);
 
 std::vector<DirectMLAdapter> buildLinuxAiAdapters(
     const std::vector<LinuxPciGpuInfo>& pciGpus,
-    const std::vector<LinuxEpDeviceInfo>& runtimeEps);
+    const std::vector<LinuxEpDeviceInfo>& runtimeEps,
+    const std::string& pluginProblems = {});
 
 DirectMLAdapter selectLinuxAiAdapter(
     const std::vector<DirectMLAdapter>& adapters,
@@ -121,7 +128,6 @@ bool linuxAiHardwareAvailable(bool forceRefresh = false);
 std::string linuxAiDevicesJSON(bool forceRefresh = false);
 std::string linuxAiRuntimeVersion(const DirectMLAdapter* adapter = nullptr);
 
-void registerLinuxAiPluginLibraries(Ort::Env& env, AIDiagnostics* diagnostics = nullptr);
 void appendLinuxAiExecutionProvider(
     Ort::Env& env,
     Ort::SessionOptions& options,

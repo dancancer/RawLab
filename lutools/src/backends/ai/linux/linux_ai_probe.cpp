@@ -17,8 +17,8 @@ constexpr int kSize = 8;
 constexpr int kKernel = 3;
 
 // ONNX IR v8 / opset 13: y[1,4,8,8] = Conv(x[1,6,8,8], w[4,6,3,3]), pads 1.
-// Six input channels are deliberate: the WebGPU EP of ONNX Runtime 1.27.0 silently returns wrong
-// results for 3x3 convolutions with 6, 9 or 18 input channels, and the Ansel coarse networks take 6.
+// Six input channels are deliberate: with its default NHWC layout the WebGPU EP of ONNX Runtime 1.27.0 silently
+// returns wrong results for 3x3 convolutions with 6, 9 or 18 input channels, and the Ansel coarse networks take 6.
 constexpr uint8_t kProbeModelOnnx[] = {
     0x08, 0x08, 0x3a, 0x95, 0x01, 0x0a, 0x39, 0x0a, 0x01, 0x78, 0x0a, 0x01, 0x77, 0x12, 0x01, 0x79,
     0x22, 0x04, 0x43, 0x6f, 0x6e, 0x76, 0x2a, 0x15, 0x0a, 0x0c, 0x6b, 0x65, 0x72, 0x6e, 0x65, 0x6c,
@@ -38,6 +38,12 @@ std::vector<float> probeValues(int count, int step, int modulus, float offset) {
     return values;
 }
 
+// Periods coprime with the channel size keep every channel different, so a wrong channel index shows up.
+std::vector<float> probeInput() { return probeValues(kInChannels * kSize * kSize, 37, 101, 0.0f); }
+std::vector<float> probeKernel() {
+    return probeValues(kOutChannels * kInChannels * kKernel * kKernel, 29, 53, 0.2f);
+}
+
 float expectedAt(const std::vector<float>& x, const std::vector<float>& w, int channel, int row, int column) {
     float sum = 0.0f;
     for (int c = 0; c < kInChannels; ++c) {
@@ -55,11 +61,10 @@ float expectedAt(const std::vector<float>& x, const std::vector<float>& w, int c
 
 }  // namespace
 
-void runLinuxAiProbe(Ort::Env& env, const Ort::SessionOptions& options) {
+std::vector<float> computeLinuxAiProbe(Ort::Env& env, const Ort::SessionOptions& options) {
     Ort::Session session(env, kProbeModelOnnx, sizeof(kProbeModelOnnx), options);
-    // Periods coprime with the channel size keep every channel different, so a wrong channel index shows up.
-    auto x = probeValues(kInChannels * kSize * kSize, 37, 101, 0.0f);
-    auto w = probeValues(kOutChannels * kInChannels * kKernel * kKernel, 29, 53, 0.2f);
+    auto x = probeInput();
+    auto w = probeKernel();
     const std::array<int64_t, 4> xShape{1, kInChannels, kSize, kSize};
     const std::array<int64_t, 4> wShape{kOutChannels, kInChannels, kKernel, kKernel};
     const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
@@ -70,18 +75,30 @@ void runLinuxAiProbe(Ort::Env& env, const Ort::SessionOptions& options) {
     const char* outputNames[] = {"y"};
     const auto outputs =
         session.Run(Ort::RunOptions{nullptr}, inputNames, inputs.data(), inputs.size(), outputNames, 1);
-    const float* actual = outputs.at(0).GetTensorData<float>();
+    const float* data = outputs.at(0).GetTensorData<float>();
+    return {data, data + outputs.at(0).GetTensorTypeAndShapeInfo().GetElementCount()};
+}
+
+bool isLinuxAiProbeResultCorrect(const std::vector<float>& actual) {
+    if (actual.size() != static_cast<size_t>(kOutChannels * kSize * kSize)) return false;
+    const auto x = probeInput();
+    const auto w = probeKernel();
     for (int c = 0; c < kOutChannels; ++c) {
         for (int row = 0; row < kSize; ++row) {
             for (int column = 0; column < kSize; ++column) {
-                const float expected = expectedAt(x, w, c, row, column);
+                const float value = actual[static_cast<size_t>((c * kSize + row) * kSize + column)];
                 // Written so that NaN fails too.
-                if (!(std::abs(actual[(c * kSize + row) * kSize + column] - expected) <= 1e-4f)) {
-                    throw std::runtime_error(
-                        "This GPU execution provider computes wrong results; update the ONNX Runtime GPU plugin");
-                }
+                if (!(std::abs(value - expectedAt(x, w, c, row, column)) <= 1e-4f)) return false;
             }
         }
+    }
+    return true;
+}
+
+void runLinuxAiProbe(Ort::Env& env, const Ort::SessionOptions& options) {
+    if (!isLinuxAiProbeResultCorrect(computeLinuxAiProbe(env, options))) {
+        throw std::runtime_error(
+            "This GPU execution provider computes wrong results; update the ONNX Runtime GPU plugin");
     }
 }
 

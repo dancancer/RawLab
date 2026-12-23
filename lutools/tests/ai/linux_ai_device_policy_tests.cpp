@@ -202,12 +202,10 @@ void testBindingRankingAndSelection() {
     nvidiaCuda.pciBusId = "02:00.0";
     nvidiaCuda.deviceName = "NVIDIA RTX 4090";
     nvidiaCuda.isDiscrete = true;
-    nvidiaCuda.isPluginEp = true;
     nvidiaCuda.sessionProbePassed = true;
 
     LinuxEpDeviceInfo nvidiaWebGpu = nvidiaCuda;
     nvidiaWebGpu.epName = "WebGpuExecutionProvider";
-    nvidiaWebGpu.isPluginEp = false;
 
     // 1. CPU & software-only EPs must never yield an available adapter.
     {
@@ -275,29 +273,100 @@ void testBindingRankingAndSelection() {
     }
 }
 
+LinuxPciGpuInfo pciGpu(const std::string& slot, uint32_t vendor, uint32_t device) {
+    LinuxPciGpuInfo gpu{};
+    gpu.pciSlot = slot;
+    gpu.vendor = vendor;
+    gpu.device = device;
+    return gpu;
+}
+
 void testSingleTargetBinding() {
-    const LinuxVulkanDeviceInfo amd{0x1002u, 0x744cu, 1u, "AMD Radeon RX 7900 XTX (RADV NAVI31)", true, true};
-    const LinuxVulkanDeviceInfo intel{0x8086u, 0x46a6u, 1u, "Intel Iris Xe", true, false};
+    const LinuxVulkanDeviceInfo amdVk{0x1002u, 0x744cu, 1u, "AMD Radeon RX 7900 XTX (RADV NAVI31)", true, true};
+    const LinuxVulkanDeviceInfo intelVk{0x8086u, 0x46a6u, 1u, "Intel Iris Xe", true, false};
     const LinuxVulkanDeviceInfo lavapipe{0x10005u, 0u, 1u, "llvmpipe (LLVM 18.1.3, 256 bits)", false, false};
+    const auto amd = pciGpu("0000:01:00.0", 0x1002u, 0x744cu);
+    const auto amdTwin = pciGpu("0000:02:00.0", 0x1002u, 0x744cu);
+    const auto iris = pciGpu("0000:00:02.0", 0x8086u, 0x46a6u);
+    const auto arc = pciGpu("0000:03:00.0", 0x8086u, 0x56a0u);
+    const auto nvidia = pciGpu("0000:04:00.0", 0x10deu, 0x2684u);
+    const auto nvidiaOther = pciGpu("0000:05:00.0", 0x10deu, 0x1eb8u);
 
-    require(linuxWebGpuBindingError({amd}, 0x1002u, 0x744cu).empty(), "The only Vulkan GPU must be accepted");
-    const auto rejected = [&](const std::vector<LinuxVulkanDeviceInfo>& devices) {
-        return !linuxWebGpuBindingError(devices, 0x1002u, 0x744cu).empty();
+    const auto accepts = [](const char* ep, const std::vector<LinuxPciGpuInfo>& gpus,
+                            const std::vector<LinuxVulkanDeviceInfo>& vulkan, const LinuxPciGpuInfo& chosen) {
+        const auto* provider = findLinuxAiProvider(ep);
+        require(provider != nullptr, "Known provider not found");
+        return linuxAiBindingError(*provider, gpus, vulkan, chosen.vendor, chosen.device).empty();
     };
-    require(rejected({}), "WebGPU without a Vulkan driver must be rejected");
-    require(rejected({lavapipe}), "Software-only Vulkan must be rejected");
-    require(rejected({amd, lavapipe}), "Dawn could still pick lavapipe, so a visible software driver must be rejected");
-    require(rejected({amd, intel}) && rejected({intel, amd}), "Two Vulkan GPUs leave the choice to Dawn");
-    require(rejected({amd, amd}), "Two identical Vulkan GPUs leave the choice to Dawn");
-    require(rejected({intel}), "A GPU without its own Vulkan driver must not borrow another GPU");
+    const char* webgpu = "WebGpuExecutionProvider";
+    require(accepts(webgpu, {amd, iris}, {amdVk}, amd), "The only Vulkan GPU must be accepted");
+    require(!accepts(webgpu, {amd}, {}, amd), "WebGPU without a Vulkan driver must be rejected");
+    require(!accepts(webgpu, {amd}, {lavapipe}, amd), "Software-only Vulkan must be rejected");
+    require(!accepts(webgpu, {amd}, {amdVk, lavapipe}, amd), "Dawn could still pick a visible software driver");
+    require(!accepts(webgpu, {amd, iris}, {amdVk, intelVk}, amd) && !accepts(webgpu, {amd, iris}, {intelVk, amdVk}, amd),
+            "Two Vulkan GPUs leave the choice to Dawn");
+    require(!accepts(webgpu, {amd, iris}, {intelVk}, amd), "A GPU without its own Vulkan driver must not borrow another");
+    require(!accepts(webgpu, {amd, amdTwin}, {amdVk}, amd), "A hidden identical twin must not stand in for the selected GPU");
 
-    LinuxPciGpuInfo nvidia{};
-    nvidia.vendor = 0x10deu;
-    LinuxPciGpuInfo other{};
-    other.vendor = 0x8086u;
-    require(linuxCudaBindingError({nvidia, other}).empty(), "A single NVIDIA GPU must be accepted for CUDA");
-    require(!linuxCudaBindingError({nvidia, nvidia}).empty(), "CUDA device order is unproven with two NVIDIA GPUs");
-    require(!linuxCudaBindingError({other}).empty(), "CUDA without an NVIDIA GPU must be rejected");
+    require(accepts("CUDAExecutionProvider", {nvidia, iris}, {}, nvidia), "A single NVIDIA GPU must be accepted for CUDA");
+    require(!accepts("CUDAExecutionProvider", {nvidia, nvidiaOther}, {}, nvidia), "CUDA order is unproven with two GPUs");
+    require(!accepts("CUDAExecutionProvider", {nvidia, iris}, {}, iris), "CUDA must not claim an Intel GPU");
+    require(accepts("OpenVINOExecutionProvider", {arc, nvidia}, {}, arc), "A single Intel GPU must be accepted for OpenVINO");
+    require(!accepts("OpenVINOExecutionProvider", {iris, arc}, {}, arc),
+            "OpenVINO maps every Intel GPU to the one it sees, so two Intel GPUs must be rejected");
+    require(!accepts("MIGraphXExecutionProvider", {amd, amdTwin}, {}, amd), "Two AMD GPUs must be rejected for MIGraphX");
+}
+
+void testProviderBuildIdentity() {
+    const auto amd = pciGpu("0000:01:00.0", 0x1002u, 0x744cu);
+    LinuxEpDeviceInfo plugin{};
+    plugin.epName = "WebGpuExecutionProvider";
+    plugin.epVersion = "0.5.0";
+    plugin.libraryPath = "/opt/plugins/libonnxruntime_providers_webgpu.so";
+    plugin.libraryStamp = "100@1.0";
+    plugin.hardwareType = 1;
+    plugin.vendorId = amd.vendor;
+    plugin.deviceId = amd.device;
+    plugin.driverVersion = "1";
+    plugin.sessionProbePassed = true;
+    LinuxEpDeviceInfo builtIn = plugin;
+    builtIn.epVersion = "1.27.0";
+    builtIn.libraryPath.clear();
+    builtIn.libraryStamp.clear();
+    builtIn.sessionProbePassed = false;
+
+    const auto adapters = buildLinuxAiAdapters({amd}, {builtIn, plugin});
+    require(adapters.size() == 1 && adapters[0].available, "The provider that passed the probe must represent the GPU");
+    require(linuxAiEpMatchesAdapter(plugin, adapters[0]), "The checked provider must match its adapter");
+    require(!linuxAiEpMatchesAdapter(builtIn, adapters[0]), "A same-named provider that failed the probe must not match");
+    auto otherSlot = plugin;
+    otherSlot.pciBusId = "0000:09:00.0";
+    require(!linuxAiEpMatchesAdapter(otherSlot, adapters[0]), "A provider on another PCI slot must not match");
+
+    const auto identityWith = [&](auto change) {
+        auto ep = plugin;
+        change(ep);
+        return linuxAiAdapterIdentity(buildLinuxAiAdapters({amd}, {ep})[0]);
+    };
+    const auto original = linuxAiAdapterIdentity(adapters[0]);
+    require(identityWith([](auto&) {}) == original, "An unchanged provider must keep its cached results");
+    require(identityWith([](auto& ep) { ep.epVersion = "0.6.0"; }) != original, "A plugin update must drop old results");
+    require(identityWith([](auto& ep) { ep.libraryStamp = "101@2.0"; }) != original,
+            "A plugin rebuilt under the same version must drop old results");
+    require(identityWith([](auto& ep) { ep.driverVersion = "2"; }) != original, "A Vulkan driver update must drop old results");
+}
+
+void testUnavailableReasonsReachTheUser() {
+    const auto amd = pciGpu("0000:01:00.0", 0x1002u, 0x744cu);
+    const auto adapters = buildLinuxAiAdapters({amd}, {}, "libonnxruntime_providers_webgpu.so: requires a newer runtime");
+    const auto messageFor = [&](const std::string& id) -> std::string {
+        try { (void)selectLinuxAiAdapter(adapters, id); }
+        catch (const std::runtime_error& error) { return error.what(); }
+        return {};
+    };
+    require(messageFor("").find("requires a newer runtime") != std::string::npos, "Auto must say why no GPU is usable");
+    require(messageFor(adapters[0].id).find("requires a newer runtime") != std::string::npos,
+            "An explicitly selected GPU must say why it is unusable");
 }
 
 void testProducerAndOomHelpers() {
@@ -306,21 +375,20 @@ void testProducerAndOomHelpers() {
     require(isLinuxGpuProducerName("MIGraphX"), "MIGraphX must be valid GPU producer");
     require(isLinuxGpuProducerName("OpenVINO-GPU"), "OpenVINO-GPU must be valid GPU producer");
     require(isLinuxGpuProducerName("TensorRT"), "TensorRT must be valid GPU producer");
-    require(isLinuxGpuProducerName("LinuxGPU:CustomEp"), "LinuxGPU:* must be valid GPU producer");
+    require(!isLinuxGpuProducerName("LinuxGPU:CustomEp"), "Unknown plugins must not be trusted as GPU producers");
     require(!isLinuxGpuProducerName(""), "Empty producer must be rejected");
     require(!isLinuxGpuProducerName("CPU"), "CPU producer must be rejected");
     require(!isLinuxGpuProducerName("CPUExecutionProvider"), "CPUExecutionProvider must be rejected");
     require(!isLinuxGpuProducerName("llvmpipe"), "llvmpipe must be rejected");
 
-    require(classifyLinuxAiProvider("CPUExecutionProvider", true) == LinuxAiProviderKind::Unknown,
-            "CPUExecutionProvider must be rejected even if flagged as plugin");
-    require(canonicalLinuxAiProviderName("CPUExecutionProvider", true).empty(),
-            "CPUExecutionProvider canonical name must be empty");
+    require(findLinuxAiProvider("CPUExecutionProvider") == nullptr, "CPUExecutionProvider must be refused");
+    require(findLinuxAiProvider("SomeVendorExecutionProvider") == nullptr, "Unknown plugins must be refused");
 
     require(isLinuxAiOutOfMemoryMessage("CUDA failure: cudaErrorMemoryAllocation"), "CUDA OOM not detected");
     require(isLinuxAiOutOfMemoryMessage("Dawn Vulkan error: VK_ERROR_OUT_OF_DEVICE_MEMORY"), "Vulkan OOM not detected");
     require(isLinuxAiOutOfMemoryMessage("hipErrorOutOfMemory while allocating tensor"), "HIP OOM not detected");
     require(isLinuxAiOutOfMemoryMessage("std::bad_alloc"), "bad_alloc not detected");
+    require(!isLinuxAiOutOfMemoryMessage("VK_ERROR_DEVICE_LOST"), "A driver crash is not an out-of-memory error");
     require(!isLinuxAiOutOfMemoryMessage("Invalid zoom factor in graph"), "Non-OOM 'zoom' falsely flagged as OOM");
     require(!isLinuxAiOutOfMemoryMessage("Invalid protobuf header"), "Non-OOM error falsely flagged as OOM");
 
@@ -346,6 +414,8 @@ int main() {
         testSysfsScanAndStableIdentity();
         testBindingRankingAndSelection();
         testSingleTargetBinding();
+        testProviderBuildIdentity();
+        testUnavailableReasonsReachTheUser();
         testProducerAndOomHelpers();
         std::cout << "PASS Linux AI GPU hardware policy, sysfs scan, EP binding, ranking, and OOM diagnostics\n";
         return 0;

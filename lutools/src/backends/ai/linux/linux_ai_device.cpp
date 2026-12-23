@@ -11,8 +11,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <mutex>
-#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -125,18 +125,16 @@ std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices() {
     return out;
 }
 
-bool isSafePluginLibraryFile(const std::filesystem::path& path) noexcept {
-    std::error_code ec;
-    if (!path.is_absolute()) return false;
-    const auto st = std::filesystem::symlink_status(path, ec);
-    if (ec || !std::filesystem::exists(st) || std::filesystem::is_symlink(st) ||
-        !std::filesystem::is_regular_file(st)) {
-        return false;
-    }
+// Plugins are code: accept only an absolute path to a regular file that not everyone can write.
+// Returns the file's size and time, or an empty string when it is refused.
+std::string pluginLibraryStamp(const std::filesystem::path& path) {
     struct stat sb{};
-    if (::stat(path.c_str(), &sb) != 0) return false;
-    // Refuse world-writable plugin shared objects.
-    return (sb.st_mode & S_IWOTH) == 0;
+    if (!path.is_absolute() || ::lstat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode) ||
+        (sb.st_mode & S_IWOTH) != 0) {
+        return {};
+    }
+    return std::to_string(sb.st_size) + "@" + std::to_string(sb.st_mtim.tv_sec) + "." +
+           std::to_string(sb.st_mtim.tv_nsec);
 }
 
 std::filesystem::path currentModuleDirectory() {
@@ -172,137 +170,143 @@ std::unordered_map<std::string, std::string> epOptionsFor(const std::string& pro
     return {};
 }
 
-bool probeEpDeviceAttachment(Ort::Env& env, const Ort::ConstEpDevice& epDev, std::string& outErr) {
-    try {
-        Ort::SessionOptions opts;
-        opts.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-        opts.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-        std::vector<Ort::ConstEpDevice> single;
-        single.push_back(epDev);
-        const char* rawName = epDev.EpName();
-        opts.AppendExecutionProvider_V2(env, single, epOptionsFor(canonicalLinuxAiProviderName(rawName ? rawName : "", true)));
-        runLinuxAiProbe(env, opts);
-        return true;
-    } catch (const std::exception& e) {
-        outErr = e.what();
-        return false;
-    }
+struct PluginRegistry {
+    std::mutex mutex;
+    std::map<std::string, std::string> loadedStamps;  // By library path. ONNX Runtime keeps the first load.
+};
+
+PluginRegistry& pluginRegistry() {
+    static PluginRegistry registry;
+    return registry;
 }
 
-bool probeBuiltInWebGpuAttachment(Ort::Env& env, std::string& outErr) {
-    try {
-        Ort::SessionOptions opts;
-        opts.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-        opts.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-        opts.AppendExecutionProvider("WebGPU", epOptionsFor("WebGPU"));
-        runLinuxAiProbe(env, opts);
-        return true;
-    } catch (const std::exception& e) {
-        outErr = e.what();
-        return false;
+std::vector<std::filesystem::path> pluginCandidates() {
+    std::vector<std::filesystem::path> candidates;
+    if (const char* configured = std::getenv("RAWLAB_ORT_EP_PLUGINS"); configured && *configured) {
+        std::stringstream paths(configured);
+        std::string item;
+        while (std::getline(paths, item, ':')) {
+            if (!item.empty()) candidates.emplace_back(item);
+        }
     }
+    const auto moduleDirectory = currentModuleDirectory();
+    if (moduleDirectory.empty()) return candidates;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(moduleDirectory / "ort-plugins", ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const auto name = it->path().filename().string();
+        if (name.rfind("libonnxruntime_providers_", 0) == 0 && it->path().extension() == ".so" &&
+            name != "libonnxruntime_providers_shared.so") {
+            candidates.push_back(it->path());
+        }
+    }
+    return candidates;
 }
 
-bool matchesEpDevice(const DirectMLAdapter& adapter, const Ort::ConstEpDevice& epDev) {
+// Loads plugins that are not loaded yet and returns why any of them could not be used.
+std::string registerPluginLibraries(Ort::Env& env) {
+    auto& registry = pluginRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    std::string problems;
+    for (const auto& path : pluginCandidates()) {
+        const std::string key = path.string();
+        if (registry.loadedStamps.count(key) != 0) continue;
+        std::string problem;
+        const std::string stamp = pluginLibraryStamp(path);
+        if (stamp.empty()) {
+            problem = "must be an absolute path to a regular file that is not world-writable";
+        } else {
+            try {
+                env.RegisterExecutionProviderLibrary(path.stem().string().c_str(), key);
+                registry.loadedStamps.emplace(key, stamp);
+            } catch (const std::exception& e) {
+                problem = e.what();
+            }
+        }
+        if (!problem.empty()) problems += (problems.empty() ? "" : "; ") + path.filename().string() + ": " + problem;
+    }
+    return problems;
+}
+
+LinuxEpDeviceInfo describeEpDevice(const Ort::ConstEpDevice& epDev, const std::vector<LinuxVulkanDeviceInfo>& vulkan) {
     const auto hw = epDev.Device();
-    if (hw.Type() != OrtHardwareDeviceType_GPU) return false;
-    const char* rawEpName = epDev.EpName();
-    if (!rawEpName || canonicalLinuxAiProviderName(rawEpName, true) != adapter.provider) return false;
     const auto hwMeta = hw.Metadata().GetKeyValuePairs();
-    const std::string epSlot = normalizeLinuxPciSlot(firstMetaValue(hwMeta, {"pci_bus_id", "pci_slot", "bus_id", "luid"}));
-    if (!adapter.luid.empty() && !epSlot.empty() && epSlot != adapter.luid) return false;
-    if (adapter.vendor != 0u && hw.VendorId() != 0u && hw.VendorId() != adapter.vendor) return false;
-    if (adapter.device != 0u && hw.DeviceId() != 0u && hw.DeviceId() != adapter.device) return false;
-    const std::string devName = firstMetaValue(hwMeta, {"name", "device_name", "description"});
-    return isHardwareLinuxGpu(hw.VendorId(), hw.DeviceId(), "", devName);
+    const auto epMeta = epDev.EpMetadata().GetKeyValuePairs();
+    LinuxEpDeviceInfo info;
+    if (const char* name = epDev.EpName()) info.epName = name;
+    if (const char* vendor = epDev.EpVendor()) info.epVendor = vendor;
+    info.epVersion = firstMetaValue(epMeta, {"version"});
+    info.libraryPath = firstMetaValue(epMeta, {"library_path"});
+    {
+        auto& registry = pluginRegistry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto stamp = registry.loadedStamps.find(info.libraryPath);
+        if (stamp != registry.loadedStamps.end()) info.libraryStamp = stamp->second;
+    }
+    info.hardwareType = static_cast<int>(hw.Type());
+    info.vendorId = hw.VendorId();
+    info.deviceId = hw.DeviceId();
+    info.deviceName = firstMetaValue(hwMeta, {"name", "device_name", "description"});
+    info.pciBusId = normalizeLinuxPciSlot(firstMetaValue(hwMeta, {"pci_bus_id", "pci_slot", "bus_id", "luid"}));
+    info.driverVersion = firstMetaValue(hwMeta, {"driver_version"});
+    info.isDiscrete = isDiscreteFromMeta(hwMeta);
+    const auto* provider = findLinuxAiProvider(info.epName);
+    if (provider && provider->vendorId == 0u) {
+        // The Vulkan driver, not the kernel module, compiles the shaders, so its version belongs to the results.
+        for (const auto& device : vulkan) {
+            if (device.vendorId != info.vendorId || device.deviceId != info.deviceId) continue;
+            info.driverVersion = std::to_string(device.driverVersion);
+            if (info.deviceName.empty()) info.deviceName = device.deviceName;
+        }
+    }
+    return info;
 }
 
-std::string providerBindingError(
-    const std::string& provider,
-    const std::vector<LinuxPciGpuInfo>& pciGpus,
-    uint32_t vendorId,
-    uint32_t deviceId) {
-    if (provider == "WebGPU") return linuxWebGpuBindingError(probeVulkanDevices(), vendorId, deviceId);
-    if (provider == "CUDA") return linuxCudaBindingError(pciGpus);
-    return {};
+void configureGpuOnly(Ort::Env& env, Ort::SessionOptions& options, const Ort::ConstEpDevice& epDev,
+                      const std::string& provider) {
+    options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+    std::vector<Ort::ConstEpDevice> single;
+    single.push_back(epDev);
+    options.AppendExecutionProvider_V2(env, single, epOptionsFor(provider));
 }
 
-std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(
-    Ort::Env& env, const std::vector<LinuxPciGpuInfo>& pciGpus, AIDiagnostics* diagnostics) {
-    registerLinuxAiPluginLibraries(env, diagnostics);
+std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(Ort::Env& env, const std::vector<LinuxPciGpuInfo>& pciGpus) {
+    const auto vulkan = probeVulkanDevices();
     std::vector<LinuxEpDeviceInfo> result;
-
-    // 1. Primary path: ONNX Runtime 1.22+ Plugin EP / OrtEpDevice discovery (exact hardware device binding).
-    try {
-        const auto epDevices = env.GetEpDevices();
-        int idx = 0;
-        for (const auto& epDev : epDevices) {
-            const auto hw = epDev.Device();
-            if (hw.Type() != OrtHardwareDeviceType_GPU) continue;
-            const char* epName = epDev.EpName();
-            if (!epName || !*epName) continue;
-            const auto hwMeta = hw.Metadata().GetKeyValuePairs();
-            const auto epMeta = epDev.EpMetadata().GetKeyValuePairs();
-            const std::string devName = firstMetaValue(hwMeta, {"name", "device_name", "description"});
-            if (!isHardwareLinuxGpu(hw.VendorId(), hw.DeviceId(), "", devName)) continue;
-
-            LinuxEpDeviceInfo info;
-            info.epName = epName;
-            info.epVendor = epDev.EpVendor() ? epDev.EpVendor() : "";
-            info.epVersion = firstMetaValue(epMeta, {"version"});
-            info.libraryPath = firstMetaValue(epMeta, {"library_path"});
-            info.hardwareType = static_cast<int>(hw.Type());
-            info.vendorId = hw.VendorId();
-            info.deviceId = hw.DeviceId();
-            info.deviceName = devName;
-            info.pciBusId = normalizeLinuxPciSlot(firstMetaValue(hwMeta, {"pci_bus_id", "pci_slot", "bus_id", "luid"}));
-            info.driverVersion = firstMetaValue(hwMeta, {"driver_version"});
-            info.isDiscrete = isDiscreteFromMeta(hwMeta);
-            info.isPluginEp = true;
-            info.providerDeviceIndex = idx++;
-            info.probeError = providerBindingError(
-                canonicalLinuxAiProviderName(info.epName, true), pciGpus, info.vendorId, info.deviceId);
-            info.sessionProbePassed = info.probeError.empty() && probeEpDeviceAttachment(env, epDev, info.probeError);
-            result.push_back(std::move(info));
+    for (const auto& epDev : env.GetEpDevices()) {
+        auto info = describeEpDevice(epDev, vulkan);
+        const auto* provider = findLinuxAiProvider(info.epName);
+        if (info.hardwareType != 1 || provider == nullptr ||
+            !isHardwareLinuxGpu(info.vendorId, info.deviceId, "", info.deviceName)) {
+            continue;
         }
-    } catch (const std::exception& e) {
-        if (diagnostics) diagnostics->log(2, "LinuxAI", std::string("GetEpDevices failed: ") + e.what());
-    }
-
-    // 2. Built-in WebGPU EP fallback (only when its single possible Vulkan target is a hardware GPU).
-    const auto providers = Ort::GetAvailableProviders();
-    const bool hasBuiltInWebGpu = std::find(providers.begin(), providers.end(), "WebGpuExecutionProvider") != providers.end();
-    const bool alreadyHasWebGpu = std::any_of(result.begin(), result.end(), [](const LinuxEpDeviceInfo& e) {
-        return classifyLinuxAiProvider(e.epName, e.isPluginEp) == LinuxAiProviderKind::WebGPU && e.sessionProbePassed;
-    });
-    if (hasBuiltInWebGpu && !alreadyHasWebGpu) {
-        const auto vkDevices = probeVulkanDevices();
-        for (size_t i = 0; i < vkDevices.size(); ++i) {
-            const auto& vk = vkDevices[i];
-            if (!vk.hardware) continue;
-            LinuxEpDeviceInfo info;
-            info.epName = "WebGpuExecutionProvider";
-            info.epVendor = "Dawn-Vulkan";
-            info.hardwareType = 1;
-            info.vendorId = vk.vendorId;
-            info.deviceId = vk.deviceId;
-            info.deviceName = vk.deviceName;
-            info.driverVersion = std::to_string(vk.driverVersion);
-            info.isDiscrete = vk.discrete;
-            info.isPluginEp = false;
-            info.providerDeviceIndex = static_cast<int>(i);
-            info.probeError = linuxWebGpuBindingError(vkDevices, vk.vendorId, vk.deviceId);
-            info.sessionProbePassed = info.probeError.empty() && probeBuiltInWebGpuAttachment(env, info.probeError);
-            result.push_back(std::move(info));
+        info.providerDeviceIndex = static_cast<int>(result.size());
+        info.probeError = linuxAiBindingError(*provider, pciGpus, vulkan, info.vendorId, info.deviceId);
+        if (info.probeError.empty()) {
+            try {
+                Ort::SessionOptions options;
+                configureGpuOnly(env, options, epDev, std::string(provider->name));
+                runLinuxAiProbe(env, options);
+                info.sessionProbePassed = true;
+            } catch (const std::exception& e) {
+                info.probeError = e.what();
+            }
         }
+        result.push_back(std::move(info));
     }
-
     return result;
+}
+
+std::string pciSnapshot(const std::vector<LinuxPciGpuInfo>& pciGpus) {
+    std::string snapshot;
+    for (const auto& pci : pciGpus) snapshot += linuxAiDeviceId(pci) + "|" + pci.driverName + "|" + pci.driverVersion + ";";
+    return snapshot;
 }
 
 struct LinuxAdapterCache {
     std::mutex mutex;
-    bool initialized = false;
+    std::string pciSnapshot;
     std::vector<DirectMLAdapter> adapters;
 };
 
@@ -313,67 +317,31 @@ LinuxAdapterCache& adapterCache() {
 
 }  // namespace
 
-void registerLinuxAiPluginLibraries(Ort::Env& env, AIDiagnostics* diagnostics) {
-    static std::mutex regMutex;
-    static std::set<std::string> registered;
-    std::lock_guard<std::mutex> lock(regMutex);
-
-    std::vector<std::filesystem::path> candidates;
-    if (const char* envPlugins = std::getenv("RAWLAB_ORT_EP_PLUGINS"); envPlugins && *envPlugins) {
-        std::stringstream ss(envPlugins);
-        std::string item;
-        while (std::getline(ss, item, ':')) {
-            if (!item.empty()) candidates.emplace_back(item);
-        }
-    }
-    const auto modDir = currentModuleDirectory();
-    if (!modDir.empty()) {
-        std::error_code ec;
-        const auto pluginDir = modDir / "ort-plugins";
-        if (std::filesystem::is_directory(pluginDir, ec)) {
-            for (const auto& entry : std::filesystem::directory_iterator(pluginDir, ec)) {
-                if (ec) break;
-                const auto name = entry.path().filename().string();
-                if (name.rfind("libonnxruntime_providers_", 0) == 0 && name.size() > 3 &&
-                    name.compare(name.size() - 3, 3, ".so") == 0 &&
-                    name != "libonnxruntime_providers_shared.so") {
-                    candidates.push_back(entry.path());
-                }
-            }
-        }
-    }
-
-    for (const auto& path : candidates) {
-        if (!isSafePluginLibraryFile(path)) continue;
-        const std::string key = path.string();
-        if (registered.count(key) != 0) continue;
-        const std::string regName = path.stem().string();
-        try {
-            env.RegisterExecutionProviderLibrary(regName.c_str(), key);
-            registered.insert(key);
-        } catch (const std::exception& e) {
-            if (diagnostics) {
-                diagnostics->log(2, "LinuxAI", "Plugin EP registration failed (" + regName + "): " + e.what());
-            }
-        }
-    }
-}
-
 std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool forceRefresh) {
     auto& cache = adapterCache();
     std::lock_guard<std::mutex> lock(cache.mutex);
-    if (!forceRefresh && cache.initialized) {
-        return cache.adapters;
-    }
     const auto pciGpus = scanLinuxPciGpus();
-    const auto epDevices = collectRuntimeEpDevices(sharedOrtEnvironment(), pciGpus, nullptr);
-    cache.adapters = buildLinuxAiAdapters(pciGpus, epDevices);
-    cache.initialized = true;
+    const auto snapshot = pciSnapshot(pciGpus);
+    // A list without a usable GPU is never reused: full VRAM or a driver restart must not disable AI until the
+    // app restarts.
+    const bool reusable = snapshot == cache.pciSnapshot &&
+        std::any_of(cache.adapters.begin(), cache.adapters.end(), [](const auto& adapter) { return adapter.available; });
+    if (forceRefresh || !reusable) {
+        auto& env = sharedOrtEnvironment();
+        const auto problems = registerPluginLibraries(env);
+        cache.adapters = buildLinuxAiAdapters(pciGpus, collectRuntimeEpDevices(env, pciGpus), problems);
+        cache.pciSnapshot = snapshot;
+    }
     return cache.adapters;
 }
 
 DirectMLAdapter findLinuxAiAdapter(const std::string& requestedID, bool forceRefresh) {
-    return selectLinuxAiAdapter(enumerateLinuxAiAdapters(forceRefresh), requestedID);
+    auto adapters = enumerateLinuxAiAdapters(forceRefresh);
+    const bool requestedUnavailable = !requestedID.empty() &&
+        std::none_of(adapters.begin(), adapters.end(),
+            [&](const auto& adapter) { return adapter.id == requestedID && adapter.available; });
+    if (requestedUnavailable && !forceRefresh) adapters = enumerateLinuxAiAdapters(true);
+    return selectLinuxAiAdapter(adapters, requestedID);
 }
 
 bool linuxAiHardwareAvailable(bool forceRefresh) {
@@ -408,43 +376,30 @@ void appendLinuxAiExecutionProvider(
     Ort::SessionOptions& options,
     const DirectMLAdapter& adapter,
     AIDiagnostics* diagnostics) {
-    if (!adapter.available || adapter.provider.empty()) {
+    const auto* provider = findLinuxAiProvider(adapter.provider);
+    if (!adapter.available || provider == nullptr) {
         throw std::runtime_error("Selected Linux AI GPU adapter has no available hardware execution provider");
     }
-    registerLinuxAiPluginLibraries(env, diagnostics);
-    options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-
-    // The set of visible GPUs may have changed since enumeration, so the binding is proven again per session.
-    const std::string bindingError =
-        providerBindingError(adapter.provider, scanLinuxPciGpus(), adapter.vendor, adapter.device);
+    // The visible GPUs may have changed since enumeration, so the binding is proven again for every session.
+    const auto vulkan = probeVulkanDevices();
+    const auto bindingError =
+        linuxAiBindingError(*provider, scanLinuxPciGpus(), vulkan, adapter.vendor, adapter.device);
     if (!bindingError.empty()) throw std::runtime_error(bindingError);
 
-    const auto epDevices = env.GetEpDevices();
-    for (const auto& epDev : epDevices) {
-        if (!matchesEpDevice(adapter, epDev)) continue;
-        std::vector<Ort::ConstEpDevice> single;
-        single.push_back(epDev);
-        options.AppendExecutionProvider_V2(env, single, epOptionsFor(adapter.provider));
-        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-        if (diagnostics) diagnostics->field("selected_ep_binding", "plugin_v2:" + adapter.provider);
-        return;
+    std::vector<Ort::ConstEpDevice> matches;
+    for (const auto& epDev : env.GetEpDevices()) {
+        if (linuxAiEpMatchesAdapter(describeEpDevice(epDev, vulkan), adapter)) matches.push_back(epDev);
     }
-
-    if (adapter.provider == "WebGPU") {
-        options.AppendExecutionProvider("WebGPU", epOptionsFor(adapter.provider));
-        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-        if (diagnostics) diagnostics->field("selected_ep_binding", "builtin:WebGPU");
-        return;
+    if (matches.size() != 1u) {
+        throw std::runtime_error("The " + adapter.provider +
+                                 " provider that was checked for this GPU is no longer the one loaded");
     }
-
-    throw std::runtime_error(
-        "The selected Linux AI GPU execution provider (" + adapter.provider +
-        ") is no longer registered; refusing silent fallback");
+    configureGpuOnly(env, options, matches.front(), adapter.provider);
+    if (diagnostics) diagnostics->field("selected_provider_build", adapter.providerBuild);
 }
 
 #else
 
-void registerLinuxAiPluginLibraries(Ort::Env&, AIDiagnostics*) {}
 std::vector<DirectMLAdapter> enumerateLinuxAiAdapters(bool) { return {}; }
 DirectMLAdapter findLinuxAiAdapter(const std::string&, bool) {
     throw std::runtime_error("Linux GPU AI backend is unavailable on this platform");
