@@ -19,6 +19,13 @@ complete inventory.
 
 - zlib (https://zlib.net/): loaded as a system library to unpack the AI model archive,
   used under the zlib License.
+- libgphoto2 2.5 (http://www.gphoto.org/): USB tethering and card import, used under
+  `LGPL-2.1-or-later`. RawLab compiles against the distribution's headers and loads the
+  distribution's `libgphoto2.so.6` at run time with `dlopen`; it is not linked, not
+  bundled and not modified, and RawLab starts without it. A package that ships
+  libgphoto2 must add its license text, its corresponding source and those of the
+  libraries it loads (libgphoto2_port, libusb, libexif, libltdl).
+
 - `libsony2fuji.so` is RawLab's own core (`GPL-3.0-only` with the exceptions listed in
   `docs/reference/licensing.md`). The components built into it and the system
   libraries it loads on Linux (Lensfun, zlib, libgomp, EGL and GLES) keep the notices

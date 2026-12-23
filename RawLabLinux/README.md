@@ -6,7 +6,7 @@ Linux 桌面客户端（Qt 6.8 Quick + C++17），与其他客户端一样只经
 
 ## 构建
 
-依赖：Ubuntu 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 13、`uv`（用来运行 `aqtinstall`）、OpenGL 与 zlib 开发包（`libgl-dev`、`zlib1g-dev`）。Ubuntu 24.04 软件源只有 Qt 6.4，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.8.3。
+依赖：Ubuntu 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 13、`uv`（用来运行 `aqtinstall`）、OpenGL 与 zlib 开发包（`libgl-dev`、`zlib1g-dev`）、USB 联机的头文件（`libgphoto2-dev`，可选，见下文）。Ubuntu 24.04 软件源只有 Qt 6.4，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.8.3。
 
 先构建核心库（同时跑完核心测试），再构建应用：
 
@@ -23,6 +23,8 @@ bash RawLabLinux/build.sh
 | `RAWLAB_LUTOOLS_BUILD_DIR` | `$RAWLAB_LINUX_BUILD_DIR/core` | 含 `libsony2fuji.so` 的 lutools 构建目录，与 `verify-headless.sh` 默认位置一致 |
 | `RAWLAB_LINUX_APP_BUILD_DIR` | `.cache/tmp/rawlab-linux-app` | 应用构建目录，产物为其中的 `rawlab` |
 | `JOBS` | `nproc` | 并行编译数 |
+| `RAWLAB_GPHOTO2` | `AUTO` | USB 联机：`AUTO` 有头文件才编译，`ON` 缺头文件时报错（CI 使用），`OFF` 不编译 |
+| `RAWLAB_VIRTUAL_CAMERA_PREFIX` | 空 | 指向 `scripts/build-virtual-camera.sh` 的安装目录时，多构建 `virtual_camera_tests` |
 
 ## AI 降噪
 
@@ -42,6 +44,20 @@ bash RawLabLinux/scripts/ci-build-smoke.sh   # CI 入口：以 root 运行时先
 ```
 
 冒烟用 `xvfb-run` 加软件渲染（`LIBGL_ALWAYS_SOFTWARE=1`）启动 `rawlab --smoke <png>`；没装 xvfb 时改用 `QT_QPA_PLATFORM=offscreen`。通过条件：应用打印 `libsony2fuji request ABI v…` 并以 0 退出，首帧截图中至少 99% 的像素是画布底色 `#1C1C1E`（由 `tests/check_smoke_screenshot.py` 检查）。
+
+## USB 联机与原件导入
+
+`Tether/` 对着系统 `libgphoto2` 的头文件编译，运行时才用 `dlopen` 加载 `libgphoto2.so.6`（Ubuntu 包 `libgphoto2-6t64`）；没装时应用照常启动，状态里能读到原因。界面只用 [`CameraTetherSession.h`](Tether/CameraTetherSession.h)，接口约定写在头文件里。
+
+原件默认存到图片目录下的 `RawLab Imports/<相机>/`，清单与跨进程锁在 `$XDG_DATA_HOME/RawLab/CameraImports/`。存储卡里的文件从不删除。
+
+没有实体相机时，用虚拟相机跑通真实的 `libgphoto2` 与 `ptp2` 驱动：
+
+```bash
+bash RawLabLinux/scripts/build-virtual-camera.sh .cache/shared/virtual-camera
+RAWLAB_VIRTUAL_CAMERA_PREFIX="$PWD/.cache/shared/virtual-camera" bash RawLabLinux/build.sh
+ctest --test-dir .cache/tmp/rawlab-linux-app -R 'camera|gphoto' --output-on-failure
+```
 
 ## 约定
 
