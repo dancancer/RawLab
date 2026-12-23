@@ -428,6 +428,31 @@ private slots:
         QVERIFY(QFile::exists(out));
     }
 
+    void workerRefusesAiPhotosWithoutAModel() {
+        // 即使上层漏掉拦截，后台显影也不能把要求 AI 的照片渲染成普通画面。
+        std::atomic<int> frames{0};
+        std::atomic<int> refusals{0};
+        rawlab::DevelopWorker worker([&](std::shared_ptr<const rawlab::RenderedFrame>) { ++frames; }, {});
+        worker.setAiFailureCallback([&](uint64_t, uint64_t, bool notReady, const QString&) { if (notReady) ++refusals; });
+        const auto render = [&](uint64_t epoch, bool ai) {
+            rawlab::DevelopJob job;
+            job.photoEpoch = 1u;
+            job.paramEpoch = epoch;
+            job.photoPath = fixture("bayer-demosaic.dng").toStdString();
+            job.params.aiDenoiseEnabled = ai;
+            job.previewLongEdge = 128u;
+            job.gpuMode = SONY2FUJI_GPU_OFF;
+            worker.enqueueRender(std::move(job));
+            QVERIFY(worker.waitForIdle(15000));
+        };
+        render(1u, false);
+        QVERIFY(frames.load() > 0);
+        const int before = frames.load();
+        render(2u, true);
+        QCOMPARE(refusals.load(), 1);
+        QCOMPARE(frames.load(), before);
+    }
+
     void failedOrCancelledFirstUseKeepsTheOrdinaryPhoto() {
         Editor editor;
         editor.installModel();
@@ -479,9 +504,12 @@ private slots:
             .object().value(QStringLiteral("edits")).toObject().value(QStringLiteral("white_balance")).toObject();
         QVERIFY(QJsonDocument(whiteBalance).toJson().contains("4200"));
         QVERIFY(editor.ai().requested());
+        // 模式不变、只改色温，也要重新处理。
+        editor.controller.setWbTempKelvin(6100.0);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{3});
 
         editor.ai().setEnabled(false);
-        QTRY_COMPARE(held.cancelled.load(), 2);
+        QTRY_COMPARE(held.cancelled.load(), 3);
         QCOMPARE(editor.ai().phase(), Phase::Ready);
     }
 

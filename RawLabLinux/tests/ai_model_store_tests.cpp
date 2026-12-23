@@ -233,12 +233,14 @@ private slots:
             return gzip(tarStream(members));
         };
         const QByteArray raw = package.member("raw.onnx");
-        QTest::newRow("symlink instead of file") << replaced({"raw.onnx", {}, '2', "/etc/passwd"});
-        QTest::newRow("hard link instead of file") << replaced({"raw.onnx", {}, '1', "manifest.json"});
-        QTest::newRow("character device") << replaced({"raw.onnx", {}, '3'});
-        QTest::newRow("block device") << replaced({"raw.onnx", {}, '4'});
-        QTest::newRow("directory instead of file") << replaced({"raw.onnx", {}, '5'});
-        QTest::newRow("fifo") << replaced({"raw.onnx", {}, '6'});
+        // 大小与声明一致，只有类型不对；否则只会测到大小检查。
+        QTest::newRow("symlink instead of file") << replaced({"raw.onnx", raw, '2', "/etc/passwd"});
+        QTest::newRow("hard link instead of file") << replaced({"raw.onnx", raw, '1', "manifest.json"});
+        QTest::newRow("character device") << replaced({"raw.onnx", raw, '3'});
+        QTest::newRow("block device") << replaced({"raw.onnx", raw, '4'});
+        QTest::newRow("directory instead of file") << replaced({"raw.onnx", raw, '5'});
+        QTest::newRow("fifo") << replaced({"raw.onnx", raw, '6'});
+        QTest::newRow("empty symlink") << replaced({"raw.onnx", {}, '2', "/etc/passwd"});
         QTest::newRow("pax header") << appended({"PaxHeaders/raw.onnx", "20 path=../escaped\n", 'x'});
         QTest::newRow("GNU long name") << appended({"././@LongLink", QByteArray("../escaped\0", 11), 'L'});
         QTest::newRow("parent traversal") << appended({"../escaped", "evil"});
