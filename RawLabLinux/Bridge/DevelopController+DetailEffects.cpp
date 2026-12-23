@@ -21,7 +21,10 @@ bool DevelopController::sharpeningModified() const noexcept {
 bool DevelopController::denoiseModified() const noexcept {
     return state_.params.rawNoiseReduction != 0 ||
            state_.params.chromaDenoise != 0 ||
-           !state_.params.waveletDenoise.isDefault();
+           !state_.params.waveletDenoise.isDefault() ||
+           state_.params.aiDenoiseEnabled ||
+           state_.params.aiDenoiseStrength != 100.0f ||
+           state_.params.aiDenoiseQuality;
 }
 
 bool DevelopController::atmosphereModified() const noexcept {
@@ -238,14 +241,18 @@ void DevelopController::setWaveletCoarse(double value, bool interactive) {
 }
 
 void DevelopController::resetDenoise() {
-    if (state_.params.rawNoiseReduction == 0 && state_.params.chromaDenoise == 0 &&
-        state_.params.waveletDenoise.isDefault()) {
+    // 首次处理还没完成时也要停下，否则重置之后 AI 又会自己打开。
+    ai_->resetPhotoTask();
+    if (!denoiseModified()) {
         return;
     }
     recordHistoryBefore(QStringLiteral("降噪"), {}, false);
     state_.params.rawNoiseReduction = 0;
     state_.params.chromaDenoise = 0;
     state_.params.waveletDenoise = WaveletDenoiseState{};
+    state_.params.aiDenoiseEnabled = false;
+    state_.params.aiDenoiseStrength = 100.0f;
+    state_.params.aiDenoiseQuality = false;
     applyDetailEffectsMutation(false, false, false);
 }
 

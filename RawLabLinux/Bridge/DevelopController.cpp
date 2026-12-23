@@ -50,6 +50,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     loupe_->setDataDir(editStore_.dataDir());
     agent_ = std::make_unique<AgentController>(this);
     agent_->setDataDir(editStore_.dataDir());
+    ai_ = std::make_unique<AiDenoiseController>(this);
+    ai_->setDataDir(editStore_.dataDir());
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -86,6 +88,15 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
             );
         }
     );
+    worker_->setAiFailureCallback([this](uint64_t photoEpoch, uint64_t paramEpoch, bool notReady, const QString& message) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, photoEpoch, paramEpoch, notReady, message] {
+                handleWorkerAiFailure(photoEpoch, paramEpoch, notReady, message);
+            },
+            Qt::QueuedConnection
+        );
+    });
     worker_->setLocalMaskOverlayCallback([this](std::shared_ptr<const LocalMaskOverlayFrame> frame) {
         QMetaObject::invokeMethod(
             this,
@@ -210,6 +221,7 @@ void DevelopController::openFile(const QString& path) {
     if (loadedFromDisk) {
         loadedState.params.rasterInput = isRasterPhoto_;
         loadedState.params.x3fInput = isX3fPhoto_;
+        loadedState.params.dropAiForNormalX3f();
         openBaselineCaptureSharpening_ = (isV4RawForCs && loadedState.params.processingVersion == 4u &&
             !loadedState.params.captureSharpening.isLegacyV4Default() &&
             !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
@@ -279,6 +291,7 @@ void DevelopController::openFile(const QString& path) {
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
     if (loupe_) loupe_->onPhotoOpened(normalizedPath, isRasterPhoto_);
+    if (ai_) ai_->resetPhotoTask();
     if (agent_) agent_->onActivePhotoChanged(normalizedPath);
     emit photoStateChanged();
     emit geometryUiChanged();
@@ -408,6 +421,7 @@ void DevelopController::clearPhoto() {
     if (workflow_) workflow_->onPhotoChanged();
     if (agent_) agent_->onActivePhotoChanged({});
     if (loupe_) loupe_->onPhotoCleared();
+    if (ai_) ai_->resetPhotoTask();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();

@@ -24,6 +24,8 @@ Popup {
     property bool includeLocation: false
     property bool includeSerials: false
     readonly property int targetCount: root.wf ? root.wf.batchTargetCount : 0
+    readonly property bool hasAiFailure: root.wf ? root.wf.batchExportItems.some(item => item.aiFailed === true) : false
+    signal manageAiModelRequested()
 
     width: 540
     modal: true
@@ -412,12 +414,29 @@ Popup {
                     delegate: Rectangle {
                         required property var modelData
                         width: ListView.view.width
-                        height: 28
+                        height: messageText.visible ? messageText.implicitHeight + 34 : 28
                         radius: 3
                         color: "#25272d"
 
+                        Text {
+                            id: messageText
+                            objectName: "batchItemMessage"
+                            visible: text.length > 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 8
+                            text: modelData.message || ""
+                            color: modelData.status === "failed" ? "#ffb09b" : "#a5a5b0"
+                            font.pixelSize: 10
+                            wrapMode: Text.Wrap
+                        }
+
                         RowLayout {
-                            anchors.fill: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 28
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
                             spacing: 8
@@ -450,6 +469,14 @@ Popup {
                     }
                 }
             }
+        }
+
+        AiActionButton {
+            objectName: "batchAiManageButton"
+            visible: root.hasAiFailure && root.controller.ai.phase !== AiDenoiseController.UnavailableBuild
+            enabled: !root.wf.batchExportRunning
+            text: root.controller.trKey("AI 降噪模型管理")
+            onClicked: root.manageAiModelRequested()
         }
 
         // Footer actions

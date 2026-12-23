@@ -34,6 +34,7 @@ Rectangle {
     signal openColorProfileRequested()
     signal openShortcutsRequested()
     signal openAgentSettingsRequested()
+    signal openAiModelRequested()
     signal aboutRequested()
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
@@ -227,6 +228,7 @@ Rectangle {
 
     DarkMenu {
         id: viewMenu
+        width: 324  // 西班牙语的“AI 降噪模型管理”在默认宽度下放不下
         DarkMenuItem {
             text: root.controller.trKey("文件树")
             shortcutHint: "Ctrl+Alt+L"
@@ -313,6 +315,11 @@ Rectangle {
             objectName: "displayColorMenuItem"
             text: root.controller.trKey("显示色彩管理") + "…"
             onTriggered: root.openColorProfileRequested()
+        }
+        DarkMenuItem {
+            objectName: "aiModelMenuItem"
+            text: root.controller.trKey("AI 降噪模型管理") + "…"
+            onTriggered: root.openAiModelRequested()
         }
         DarkMenuItem {
             objectName: "agentSettingsMenuItem"

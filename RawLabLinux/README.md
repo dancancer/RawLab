@@ -6,7 +6,7 @@ Linux 桌面客户端（Qt 6.8 Quick + C++17），与其他客户端一样只经
 
 ## 构建
 
-依赖：Ubuntu 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 13、`uv`（用来运行 `aqtinstall`）、OpenGL 开发包（`libgl-dev`）、USB 联机的头文件（`libgphoto2-dev`，可选，见下文）。Ubuntu 24.04 软件源只有 Qt 6.4，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.8.3。
+依赖：Ubuntu 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 13、`uv`（用来运行 `aqtinstall`）、OpenGL 与 zlib 开发包（`libgl-dev`、`zlib1g-dev`）、USB 联机的头文件（`libgphoto2-dev`，可选，见下文）。Ubuntu 24.04 软件源只有 Qt 6.4，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.8.3。
 
 先构建核心库（同时跑完核心测试），再构建应用：
 
@@ -25,6 +25,16 @@ bash RawLabLinux/build.sh
 | `JOBS` | `nproc` | 并行编译数 |
 | `RAWLAB_GPHOTO2` | `AUTO` | USB 联机：`AUTO` 有头文件才编译，`ON` 缺头文件时报错（CI 使用），`OFF` 不编译 |
 | `RAWLAB_VIRTUAL_CAMERA_PREFIX` | 空 | 指向 `scripts/build-virtual-camera.sh` 的安装目录时，多构建 `virtual_camera_tests` |
+
+## AI 降噪
+
+核心库默认不带 AI，此时面板只说明“此版本未包含 AI 降噪功能”，不提供下载。用 `-DSONY2FUJI_ENABLE_AI_DENOISE=ON` 构建的核心可以直接替换，应用不必重编。
+
+- 模型用 `Shared/ai-models/catalog.json` 里的 `windows-x64` ONNX 包，装在 `<数据目录>/AI/DualDn/<清单摘要>/`；处理结果缓存在 `~/.cache/RawLab/DualDn/`，所选显卡记在 `<数据目录>/ai-denoise.json`。
+- `RAWLAB_AI_MODEL_OVERRIDE` 指向本地模型目录时直接使用该目录，不校验也不下载。
+- 启动时若没有设置 `VK_LOADER_DRIVERS_DISABLE`，应用会设为 `*lvp*`，让 Vulkan 忽略软件驱动 lavapipe；用户自己的设置优先。
+
+`RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
 
 ## 无头冒烟
 

@@ -128,6 +128,8 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.rawNoiseReduction = out.rasterInput ? 0 : std::clamp(raw.rawNoiseReduction, 0, 2);
     out.chromaDenoise = std::clamp(raw.chromaDenoise, 0, 2);
     out.waveletDenoise = raw.waveletDenoise.normalized();
+    out.aiDenoiseStrength = std::isfinite(raw.aiDenoiseStrength)
+        ? normalizeZero(std::clamp(raw.aiDenoiseStrength, 0.0f, 100.0f)) : 100.0f;
     out.effects = raw.effects.normalized();
     out.geometry = raw.geometry.normalized();
     out.lensCorrection = raw.lensCorrection.normalized(out.rasterInput);
@@ -272,6 +274,9 @@ bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& ba
            n.rawNoiseReduction == 0 &&
            n.chromaDenoise == 0 &&
            n.waveletDenoise.isDefault() &&
+           !n.aiDenoiseEnabled &&
+           n.aiDenoiseStrength == 100.0f &&
+           !n.aiDenoiseQuality &&
            n.effects.isDefault() &&
            n.geometry.isDefault() &&
            n.lensCorrection.isDefault() &&
@@ -316,6 +321,9 @@ bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept 
            a.rawNoiseReduction == b.rawNoiseReduction &&
            a.chromaDenoise == b.chromaDenoise &&
            a.waveletDenoise == b.waveletDenoise &&
+           a.aiDenoiseEnabled == b.aiDenoiseEnabled &&
+           floatBitsEqual(a.aiDenoiseStrength, b.aiDenoiseStrength) &&
+           a.aiDenoiseQuality == b.aiDenoiseQuality &&
            a.effects == b.effects &&
            a.geometry == b.geometry &&
            a.lensCorrection == b.lensCorrection &&
@@ -505,6 +513,8 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     fb.addI32(Rfb1Tag::RawNoiseReduction, p.rawNoiseReduction);
     fb.addI32(Rfb1Tag::ChromaDenoise, p.chromaDenoise);
     fb.addWavelet(p.waveletDenoise);
+    fb.addF32(Rfb1Tag::AiDenoiseBlend, p.aiDenoiseBlend());
+    fb.addU32(Rfb1Tag::AiDenoiseMode, p.aiDenoiseQuality ? 1u : 0u);
     appendFullGeometryAndOptics(fb, p);
     appendFullLocalTools(fb, p);
 
@@ -586,6 +596,8 @@ std::vector<uint8_t> encodeIncrementalPatch(
     if (a.rawNoiseReduction != b.rawNoiseReduction) fb.addI32(Rfb1Tag::RawNoiseReduction, b.rawNoiseReduction);
     if (a.chromaDenoise != b.chromaDenoise) fb.addI32(Rfb1Tag::ChromaDenoise, b.chromaDenoise);
     if (a.waveletDenoise != b.waveletDenoise) fb.addWavelet(b.waveletDenoise);
+    if (!floatBitsEqual(a.aiDenoiseBlend(), b.aiDenoiseBlend())) fb.addF32(Rfb1Tag::AiDenoiseBlend, b.aiDenoiseBlend());
+    if (a.aiDenoiseQuality != b.aiDenoiseQuality) fb.addU32(Rfb1Tag::AiDenoiseMode, b.aiDenoiseQuality ? 1u : 0u);
     appendGeometryAndOpticsPatch(fb, a, b);
     appendLocalToolsPatch(fb, a, b);
 

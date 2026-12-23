@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AiDenoise/AiDenoiseController.h"
 #include "CatalogModels.h"
 #include "DevelopWorker.h"
 #include "EditHistoryLedger.h"
@@ -216,6 +217,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(rawlab::WorkflowController* workflow READ workflow CONSTANT)
     Q_PROPERTY(rawlab::LoupeController* loupe READ loupe CONSTANT)
     Q_PROPERTY(rawlab::AgentController* agent READ agent CONSTANT)
+    Q_PROPERTY(rawlab::AiDenoiseController* ai READ ai CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -294,6 +296,7 @@ public:
     WorkflowController* workflow() const noexcept { return workflow_.get(); }
     LoupeController* loupe() const noexcept { return loupe_.get(); }
     AgentController* agent() const noexcept { return agent_.get(); }
+    AiDenoiseController* ai() const noexcept { return ai_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -392,8 +395,7 @@ public:
     double parametricSplitHighlight() const noexcept { return state_.params.toneCurve.parametric.splitHighlight; }
 
     bool hslModified() const noexcept { return !state_.params.hsl.isDefault(); }
-    QVariantList hslHueValues() const;
-    QVariantList hslSaturationValues() const;
+    QVariantList hslHueValues() const; QVariantList hslSaturationValues() const;
     QVariantList hslLightnessValues() const;
 
     bool colorGradingModified() const noexcept { return !state_.params.colorGrading.isDefault(); }
@@ -621,9 +623,7 @@ signals:
     void photoStateChanged();
     void folderChanged();
     void externalReloadChanged();
-    void gpuModeChanged();
-    void busyChanged();
-    void errorMessageChanged();
+    void gpuModeChanged(); void busyChanged(); void errorMessageChanged();
     void frameInfoChanged();
     void adjustmentsChanged();
     void historyChanged();
@@ -644,9 +644,8 @@ signals:
     void loadFailed(const QString& message);
 
 private:
-    friend class LocalToolsController;
-    friend class LoupeController;
-    friend class WorkflowController;
+    friend class LocalToolsController; friend class LoupeController; friend class WorkflowController;
+    friend class AgentController; friend class AiDenoiseController;
     static QString backendToString(int backend);
     void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
     void scheduleNeutralCompareRender();
@@ -674,8 +673,8 @@ private:
     void handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message);
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
-    void setBusy(bool value);
-    void setErrorMessage(const QString& message);
+    void handleWorkerAiFailure(uint64_t photoEpoch, uint64_t paramEpoch, bool notReady, const QString& message);
+    void setBusy(bool value); void setErrorMessage(const QString& message);
     void syncViewportTransform();
     void recoverFromDmabufFallback();
     void syncHistogramFromFrame(const std::shared_ptr<const RenderedFrame>& frame);
@@ -696,7 +695,7 @@ private:
     std::unique_ptr<WorkflowController> workflow_;
     std::unique_ptr<LoupeController> loupe_;
     std::unique_ptr<AgentController> agent_;
-    friend class AgentController;
+    std::unique_ptr<AiDenoiseController> ai_;
     QPointer<RawViewportItem> viewport_;
     QMetaObject::Connection vpDmabufCapConn_;
     QMetaObject::Connection vpDmabufFailConn_;
@@ -790,8 +789,7 @@ private:
 
     double zoomScale_ = 1.0;
     bool fitMode_ = true;
-    double panX_ = 0.0;
-    double panY_ = 0.0;
+    double panX_ = 0.0; double panY_ = 0.0;
     bool comparingBefore_ = false;
     double canvasMargin_ = 0.0;
     int previewLongEdge_ = 2048;

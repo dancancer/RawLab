@@ -250,6 +250,7 @@ void DevelopController::evaluateExternalEditsChange() {
         }
     } else {
         diskState.params.x3fInput = isX3fPhoto_;
+        diskState.params.dropAiForNormalX3f();
         if (!isRasterPhoto_ && hasAsShotWb_ &&
             diskState.params.wbMode == 0u &&
             diskState.lookKind != QStringLiteral("recipe")) {

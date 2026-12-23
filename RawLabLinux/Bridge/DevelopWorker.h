@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DetailEffectsTypes.h"
+#include "AiDenoise/AiDenoiseCore.h"
 #include "Rfb1Encoder.h"
 #include "../Viewport/LinuxColorMonitor.h"
 #include "../Viewport/LinuxDmabufSurface.h"
@@ -133,6 +134,7 @@ struct DevelopJob {
     bool isUncroppedFramingPreview = false;
     QImage analyzeSourceImage;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+    AiSessionConfig ai{};
 
     // Optional normalized ROI / mask preview parameters.
     double roiNormX0 = 0.0;
@@ -167,12 +169,15 @@ struct ExportJob {
     uint32_t longEdge = 0u;
     uint32_t metadataPrivacyFlags = SONY2FUJI_METADATA_PRIVACY_NONE;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+    AiSessionConfig ai{};
+    QString aiPendingText;
 };
 
 class DevelopWorker {
 public:
     using FrameCallback = std::function<void(std::shared_ptr<const RenderedFrame>)>;
     using ErrorCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message)>;
+    using AiFailureCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool notReady, const QString& message)>;
     using ClearCallback = std::function<void(uint64_t photoEpoch)>;
     using ExportCallback = std::function<void(
         uint64_t exportId,
@@ -203,6 +208,7 @@ public:
     void enqueueCompareRender(DevelopJob job);
     void enqueueClippingAnalyze(DevelopJob job);
     void setClippingCallback(ClippingCallback cb);
+    void setAiFailureCallback(AiFailureCallback cb);
     void enqueueDetailRoi(DevelopJob job);
     void enqueueMaskPreview(DevelopJob job);
     void cancelOverlays(uint64_t newOverlayEpoch);
@@ -307,8 +313,10 @@ private:
         sony2fuji_x3f_mode defaultX3fMode,
         const SdrDevelopParams& params,
         const std::string& editStateJson,
+        const AiSessionConfig& ai,
         bool recordTrackerMetrics
     );
+    void reportRenderFailure(const DevelopJob& job, const char* prefix, sony2fuji_status status);
     enum class DmabufPassOutcome {
         Rendered,
         Cancelled,
@@ -363,6 +371,7 @@ private:
     LocalMaskOverlayCallback onLocalMaskOverlay_;
     RangeSampleCallback onRangeSample_;
     ClippingCallback onClipping_;
+    AiFailureCallback onAiFailure_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;

@@ -21,6 +21,11 @@ void DevelopWorker::setClippingCallback(ClippingCallback cb) {
     onClipping_ = std::move(cb);
 }
 
+void DevelopWorker::setAiFailureCallback(AiFailureCallback cb) {
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    onAiFailure_ = std::move(cb);
+}
+
 void DevelopWorker::enqueueCompareRender(DevelopJob job) {
     job.type = DevelopJob::Type::CompareRender;
     {
@@ -91,7 +96,7 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
         return;
     }
     if (commitJobParams(
-            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
+            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         notifyNeutralFailure();
         return;
@@ -241,6 +246,19 @@ void DevelopWorker::processExportJob(const ExportJob& job) {
         return;
     }
 
+    const auto reportFailure = [&](const char* prefix, sony2fuji_status status) {
+        QString msg = formatLoupeCoreStatus(prefix, status);
+        if (status == SONY2FUJI_STATUS_AI_NOT_READY) {
+            msg = job.aiPendingText;
+        } else if (job.ai.enabled) {
+            msg.append(QStringLiteral(" (%1)").arg(aiSessionError(session_, status)));
+        }
+        if (onExportFinished_) onExportFinished_(job.exportId, false, outPathQ, msg, 0u);
+    };
+    if (const sony2fuji_status aiSt = configureAiSession(session_, job.ai); aiSt != SONY2FUJI_STATUS_OK) {
+        reportFailure("AI denoise setup failed", aiSt);
+        return;
+    }
     commitTracker_.invalidate();
     const sony2fuji_status commitSt = sony2fuji_apply_params_json(session_, job.editStateJson.c_str());
     if (commitSt != SONY2FUJI_STATUS_OK) {
