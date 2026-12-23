@@ -135,10 +135,11 @@ public enum AgentIpcErrorCode: Int, Sendable, Equatable {
     }
 }
 
-public struct AgentRpcError: Error, Sendable, Equatable {
+public struct AgentRpcError: LocalizedError, Sendable, Equatable {
     public let code: AgentIpcErrorCode
     public let message: String
     public let data: [String: JSONValue]
+    public var errorDescription: String? { message }
 
     public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:]) {
         self.code = code
@@ -317,8 +318,7 @@ public enum AgentV25ParameterMapper {
         for (rawFieldID, rawVal) in rawChanges {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
             if fieldID == "local.masks" {
-                guard allowLocalMasks, !isHDREditing else { continue }
-                if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
+                if allowLocalMasks, !isHDREditing, let clampedMask = sanitizeLocalMasksJSON(rawVal) {
                     sanitized[fieldID] = clampedMask
                     nextState[fieldID] = clampedMask
                 } else {
@@ -575,7 +575,7 @@ public enum AgentV25ParameterMapper {
            let maskData = try? JSONEncoder().encode(settings.localMaskSettings),
            let maskAny = try? JSONSerialization.jsonObject(with: maskData),
            let maskJSON = JSONValue.from(foundation: maskAny) {
-            params["local.masks"] = maskJSON
+            params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
         }
         AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
 
@@ -623,6 +623,7 @@ public enum AgentV25ParameterMapper {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
+        let rawChanges = try AgentV25AdvancedMapper.fillingRasterData(in: rawChanges, from: settings.localMaskSettings)
 
         if mode == "replace" {
             let preservedProcessing = settings.processing
