@@ -90,9 +90,23 @@ void CameraTetherSession::enqueue(Command command) {
 void CameraTetherSession::recoverInterruptedImports() { enqueue([this] { recoverOnce(); }); }
 void CameraTetherSession::scanCameras() { enqueue([this] { scan(); }); }
 void CameraTetherSession::connectCamera(const CameraPort& port, CaptureTarget target) {
-    enqueue([this, port, target] { connectTo(port, target); });
+    const auto abort = std::make_shared<std::atomic<bool>>(false);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        connectAbort_ = abort;
+    }
+    enqueue([this, port, target, abort] {
+        abandon_ = abort;
+        connectTo(port, target);
+    });
 }
-void CameraTetherSession::disconnectCamera() { enqueue([this] { disconnectNow(); }); }
+void CameraTetherSession::disconnectCamera() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (connectAbort_) connectAbort_->store(true, std::memory_order_release);
+    }
+    enqueue([this] { disconnectNow(); });
+}
 void CameraTetherSession::listCard() { enqueue([this] { list(); }); }
 void CameraTetherSession::importFromCard(const QVector<CardPhoto>& photos) {
     enqueue([this, queue = std::vector<CardPhoto>(photos.begin(), photos.end())] { startImport(queue); });
@@ -132,6 +146,7 @@ void CameraTetherSession::shutdown() {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_.store(true, std::memory_order_release);
         cancelCard_.store(true, std::memory_order_release);
+        if (connectAbort_) connectAbort_->store(true, std::memory_order_release);
     }
     wake_.notify_one();
 }
@@ -169,6 +184,7 @@ void CameraTetherSession::tick() {
     pollCapture();
     if (status_.phase == CameraPhase::Importing) importNextFromCard();
     if (status_.phase == CameraPhase::Ready && status_.liveView) previewIfDue();
+    if (status_.phase == CameraPhase::Ready) fetchWantedPreview();
 }
 
 void CameraTetherSession::enter(CameraPhase next, const CameraError& error) {
@@ -187,6 +203,10 @@ void CameraTetherSession::publish() {
         std::lock_guard<std::mutex> lock(mutex_);
         published_ = status_;
         if (!status_.liveView) mailbox_.reset();
+        if (!isConnected(status_.phase)) {
+            wantedThumbnails_.clear();
+            wantedPreview_.reset();
+        }
     }
     emit statusChanged();
 }
@@ -229,7 +249,7 @@ void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target
     status_.port = port;
     enter(CameraPhase::Connecting);
     CameraInfo info;
-    if (const CameraError error = transport_->open(port, target, &info)) {
+    if (const CameraError error = transport_->open(port, target, &info, *abandon_)) {
         enter(CameraPhase::Idle, error);
         emit operationFailed(error);
         return;
@@ -278,6 +298,7 @@ void CameraTetherSession::list() {
     const CameraError error = transport_->listCard(&photos, cancelCard_);
     if (error) emit operationFailed(error);
     if (leaveIfLost(error)) return;
+    if (!error) store_->markImported(status_.camera.sourceId(), &photos);
     enter(CameraPhase::Ready, error);
     if (!error) emit cardListed(QVector<CardPhoto>(photos.begin(), photos.end()));
 }
@@ -323,7 +344,7 @@ void CameraTetherSession::switchLiveView(bool enabled) {
 void CameraTetherSession::pollCapture() {
     const auto now = Clock::now();
     auto wait = timing_.eventPoll;
-    if (status_.phase == CameraPhase::Importing) {
+    if (status_.phase == CameraPhase::Importing || (status_.phase == CameraPhase::Ready && previewsWanted())) {
         wait = std::chrono::milliseconds(0);
     } else if (status_.liveView && status_.phase == CameraPhase::Ready) {
         const auto untilFrame = std::chrono::duration_cast<std::chrono::milliseconds>(nextFrameAt_ - now);
@@ -361,7 +382,7 @@ void CameraTetherSession::ingest(const CapturedPhoto& photo) {
     HeldCapture held{std::get<MemoryCapture>(photo), {}};
     const CameraError error = transport_->download(photo, [&held](const char* data, size_t size) {
         held.bytes.append(data, static_cast<qsizetype>(size));
-    }, kNeverAbort);
+    }, [](quint64) {}, kNeverAbort);
     if (error || held.bytes.isEmpty()) {
         const CameraError failure = error ? error
             : CameraError{CameraErrorCode::TransferIncomplete, QStringLiteral("camera returned no data"), {}};
@@ -412,7 +433,13 @@ CameraError CameraTetherSession::importCardPhoto(const CardPhoto& photo, Importe
     CameraError error;
     const auto transfer = store_->begin(sourceId, photo, &error);
     if (!transfer) return error;
-    error = transport_->download(photo, [&transfer](const char* data, size_t size) { transfer->write(data, size); }, stopping_);
+    quint64 received = 0;
+    const auto write = [&](const char* data, size_t size) {
+        transfer->write(data, size);
+        reportImportProgress(received += size);
+    };
+    error = transport_->download(photo, write, [this](quint64 bytes) { reportImportProgress(bytes); },
+                                 transport_->canAbandonDownload() ? cancelCard_ : stopping_);
     return error ? error : transfer->commit(original);
 }
 
@@ -420,10 +447,14 @@ void CameraTetherSession::importNextFromCard() {
     if (cancelCard_.load(std::memory_order_acquire)) return finishImport({CameraErrorCode::Cancelled, {}, {}});
     if (importNext_ == importQueue_.size()) return finishImport({});
     const CardPhoto photo = importQueue_[importNext_];
+    status_.importName = photo.name;
+    status_.importSize = photo.size;
+    status_.importBytes = 0;
     ImportedOriginal original;
     const CameraError error = importCardPhoto(photo, &original);
     if (error.code == CameraErrorCode::Cancelled) return finishImport(error);
     ++importNext_;
+    emit cardPhotoFinished(photo, error);
     if (error) {
         ++importSummary_.failed;
         emit photoFailed(photo.name, error);
@@ -445,6 +476,8 @@ void CameraTetherSession::finishImport(const CameraError& stoppedBy) {
     importSummary_.stoppedBy = stoppedBy;
     importQueue_.clear();
     importNext_ = 0;
+    status_.importName.clear();
+    status_.importBytes = status_.importSize = 0;
     enter(CameraPhase::Ready, stoppedBy);
     emit importFinished(importSummary_);
 }

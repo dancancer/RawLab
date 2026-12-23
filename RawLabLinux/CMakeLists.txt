@@ -124,6 +124,7 @@ qt_add_library(rawlab_linux_core STATIC
     Tether/CameraImportStore.cpp
     Tether/CameraTetherSession.h
     Tether/CameraTetherSession.cpp
+    Tether/CameraTetherSession+Previews.cpp
     Tether/UsbDeviceHolder.h
     Tether/UsbDeviceHolder.cpp
     Tether/GphotoUsbTransport.h

@@ -147,9 +147,13 @@ int gp_camera_file_get_info(Camera*, const char* folder, const char* name, Camer
     info->file.mtime = 1700000000;
     return GP_OK;
 }
-int gp_camera_file_get(Camera*, const char* folder, const char* name, CameraFileType, CameraFile* file, GPContext* context) {
+int gp_camera_file_get(Camera*, const char* folder, const char* name, CameraFileType type, CameraFile* file, GPContext* context) {
     const auto it = state.files.find(joined(folder, name));
     if (it == state.files.end()) return GP_ERROR_FILE_NOT_FOUND;
+    if (file->handler == nullptr) {
+        file->bytes = (type == GP_FILE_TYPE_PREVIEW ? "thumb:" : "") + it->second;
+        return GP_OK;
+    }
     // 与 ptp2 的分块下载一样，不理会写回调的返回值。
     constexpr size_t kChunk = 1000;
     for (size_t at = 0; at < it->second.size(); at += kChunk) {

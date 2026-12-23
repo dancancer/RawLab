@@ -49,6 +49,9 @@ struct CameraTetherStatus {
     bool liveView = false;
     int importDone = 0;   // 仅 Importing 时有意义
     int importTotal = 0;
+    QString importName;       // 正在接收的卡内照片
+    quint64 importBytes = 0;  // 它已收到的字节数，约每 100 毫秒更新一次
+    quint64 importSize = 0;
     CameraError error;    // 最近一次失败；下一个操作开始时清空。没装 libgphoto2 也从这里读到
 };
 
@@ -76,7 +79,7 @@ struct CameraImportSummary {
 //   session.pressShutter();           → shutterFinished；照片本身走 photoImported
 //
 // 每个写入本机的原件（读卡、遥控、机身快门）都恰好发一次 photoImported。
-// 存储卡里的文件从不删除。disconnectCamera / shutdown 会先取完相机内存里已经拍好的照片。
+// 存储卡里的文件从不删除。disconnectCamera / shutdown 会先取完相机内存里已经拍好的照片，还没连上时则取消连接。
 // 析构会等线程退出，最坏要等当前这次相机调用返回；不想让界面等待时先调 shutdown()，看到 Closed 再析构。
 class CameraTetherSession : public QObject {
     Q_OBJECT
@@ -105,7 +108,11 @@ public:
     void disconnectCamera();
     void listCard();
     void importFromCard(const QVector<CardPhoto>& photos);
-    void cancelCardOperation();  // 只对正在进行的有效：列卡立即停，导入在当前这张完成后停
+    // 只对正在进行的有效。列卡立即停；导入在当前这张完成后停，Wi-Fi 连接则立即放弃当前这张。
+    void cancelCardOperation();
+    // 声明当前想看的缩略图，按顺序取，后一次调用整体替换前一次。只在 Ready 且没有别的事时取，结果走 thumbnailReady。
+    void setWantedThumbnails(const QVector<CardPhoto>& photos);
+    void requestPreview(const CardPhoto& photo);  // 较大的预览，只保留最近一次请求，优先于缩略图
     void pressShutter();
     void setLiveView(bool enabled);
     void setImportFolder(const QString& originalsRoot);  // 只影响之后的照片
@@ -121,6 +128,9 @@ signals:
     void camerasFound(const QVector<rawlab::CameraPort>& cameras);
     void cardListed(const QVector<rawlab::CardPhoto>& photos);
     void photoImported(const rawlab::ImportedOriginal& original);
+    void cardPhotoFinished(const rawlab::CardPhoto& photo, const rawlab::CameraError& error);  // importFromCard 的每一张
+    void thumbnailReady(const rawlab::CardPhoto& photo, const QImage& image);  // 相机没有提供时 image 为空
+    void previewReady(const rawlab::CardPhoto& photo, const QImage& image);
     void photoFailed(const QString& cameraName, const rawlab::CameraError& error);
     void importFinished(const rawlab::CameraImportSummary& summary);
     void shutterFinished(const rawlab::CameraError& error);
@@ -161,6 +171,9 @@ private:
     void finishImport(const CameraError& stoppedBy);
     void finishShutter(const CameraError& error);
     void previewIfDue();
+    bool previewsWanted() const;
+    void fetchWantedPreview();
+    void reportImportProgress(quint64 received);
 
     const Timing timing_;
 
@@ -170,6 +183,9 @@ private:
     std::deque<Command> commands_;
     CameraTetherStatus published_;
     std::optional<CameraLiveViewFrame> mailbox_;
+    std::deque<CardPhoto> wantedThumbnails_;
+    std::optional<CardPhoto> wantedPreview_;
+    std::shared_ptr<std::atomic<bool>> connectAbort_;  // 最近一次 connectCamera 的取消标志，断开和退出时置位
 
     std::atomic<bool> stopping_{false};
     std::atomic<bool> cancelCard_{false};
@@ -185,7 +201,9 @@ private:
     std::optional<HeldCapture> held_;
     std::chrono::steady_clock::time_point shutterDeadline_{};
     std::chrono::steady_clock::time_point nextFrameAt_{};
+    std::chrono::steady_clock::time_point nextProgressAt_{};
     quint64 frameSequence_ = 0;
+    std::shared_ptr<const std::atomic<bool>> abandon_ = std::make_shared<std::atomic<bool>>(false);  // 本次连接的取消标志
     int eventFailures_ = 0;
     int previewFailures_ = 0;
 

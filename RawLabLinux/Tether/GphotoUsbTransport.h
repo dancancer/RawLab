@@ -16,11 +16,13 @@ public:
     ~GphotoUsbTransport() override;
 
     CameraError enumerate(std::vector<CameraPort>* ports) override;
-    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info) override;
+    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) override;
     void close() override;
     CameraError listCard(std::vector<CardPhoto>* photos, const std::atomic<bool>& cancel) override;
     CameraError readCard(const CardPhoto& photo, quint64 offset, char* buffer, size_t size) override;
-    CameraError download(const CapturedPhoto& photo, const ByteSink& sink, const std::atomic<bool>& abort) override;
+    CameraError download(const CapturedPhoto& photo, const ByteSink& sink, const Progress& progress,
+                         const std::atomic<bool>& abort) override;
+    CameraError cardPreview(const CardPhoto& photo, bool large, QByteArray* jpeg, const std::atomic<bool>& abort) override;
     CameraError pressShutter() override;
     CameraError nextCapture(int timeoutMs, std::optional<CapturedPhoto>* photo) override;
     CameraError previewFrame(QByteArray* jpeg) override;

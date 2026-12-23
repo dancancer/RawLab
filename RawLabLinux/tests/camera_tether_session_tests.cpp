@@ -186,6 +186,107 @@ private slots:
         QCOMPARE(rig.summaries[1].imported, 2);
     }
 
+    void aConnectionThatIsStillOpeningCanBeCancelled() {
+        Rig rig;
+        rig.camera->set([](FakeCamera& c) { c.holdOpen = true; });
+        rig.session->connectCamera({});
+        QTRY_COMPARE(rig.phase(), CameraPhase::Connecting);
+        rig.session->disconnectCamera();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        QCOMPARE(rig.rejected.size(), 1);
+        QCOMPARE(rig.rejected[0].code, CameraErrorCode::Cancelled);
+        // 取消只对那一次连接有效。
+        rig.camera->set([](FakeCamera& c) { c.holdOpen = false; });
+        rig.connectCamera();
+    }
+
+    void aCancelledWirelessImportGivesUpTheCurrentPhoto() {
+        Rig rig;
+        rig.camera->abandonsDownloads = true;
+        rig.camera->putOnCard(QStringLiteral("A.ARW"), payload('a'));
+        rig.connectCamera();
+        const QVector<CardPhoto> photos = rig.listCard();
+        rig.camera->set([](FakeCamera& c) { c.hold = true; });
+        rig.session->importFromCard(photos);
+        QTRY_VERIFY(rig.camera->get(&FakeCamera::halfway));
+        QTRY_VERIFY(rig.session->status().importBytes > 0);
+        QCOMPARE(rig.session->status().importName, QStringLiteral("A.ARW"));
+        QCOMPARE(rig.session->status().importSize, quint64(payload('a').size()));
+        rig.session->cancelCardOperation();
+        QTRY_COMPARE(rig.summaries.size(), 1);
+        QCOMPARE(rig.summaries[0].stoppedBy.code, CameraErrorCode::Cancelled);
+        QCOMPARE(rig.summaries[0].imported, 0);
+        QCOMPARE(rig.summaries[0].notStarted, 1);
+        QVERIFY(rig.files().isEmpty());
+        QVERIFY(rig.partials().isEmpty());
+        QCOMPARE(rig.phase(), CameraPhase::Ready);
+        QVERIFY(rig.session->status().importName.isEmpty());
+    }
+
+    void aListingMarksWhatWasImportedBefore() {
+        Rig rig;
+        rig.camera->putOnCard(QStringLiteral("A.ARW"), payload('a'));
+        rig.camera->putOnCard(QStringLiteral("B.ARW"), payload('b'));
+        rig.connectCamera();
+        const QVector<CardPhoto> before = rig.listCard();
+        QVERIFY(!before[0].imported && !before[1].imported);
+        rig.session->importFromCard({before[0]});
+        QTRY_COMPARE(rig.summaries.size(), 1);
+        const QVector<CardPhoto> after = rig.listCard();
+        QCOMPARE(after[0].name, QStringLiteral("A.ARW"));
+        QVERIFY(after[0].imported);
+        QVERIFY(!after[1].imported);
+        // 用户删掉了原件，就不再算已导入。
+        QVERIFY(QFile::remove(rig.imported[0].path));
+        QVERIFY(!rig.listCard()[0].imported);
+    }
+
+    void thumbnailsFollowWhatIsOnScreenAndYieldToTheUser() {
+        Rig rig;
+        QImage large(3000, 2000, QImage::Format_RGB32);
+        large.fill(Qt::red);
+        QByteArray jpegBytes;
+        QBuffer buffer(&jpegBytes);
+        QVERIFY(large.save(&buffer, "JPEG"));
+        for (const char* name : {"A.ARW", "B.ARW", "C.ARW", "D.ARW"}) rig.camera->putOnCard(QString::fromLatin1(name), payload(name[0]));
+        rig.camera->thumbnails = {{QStringLiteral("A.ARW"), jpegBytes}, {QStringLiteral("C.ARW"), "not a jpeg"}, {QStringLiteral("D.ARW"), jpegBytes}};
+        rig.connectCamera();
+        const QVector<CardPhoto> photos = rig.listCard();
+        QVector<QPair<QString, QSize>> thumbnails, previews;
+        connect(rig.session.get(), &CameraTetherSession::thumbnailReady, this, [&](const CardPhoto& photo, const QImage& image) {
+            thumbnails.push_back({photo.name, image.size()});
+        });
+        connect(rig.session.get(), &CameraTetherSession::previewReady, this, [&](const CardPhoto& photo, const QImage& image) {
+            previews.push_back({photo.name, image.size()});
+        });
+
+        rig.camera->set([](FakeCamera& c) { c.holdPreviews = true; });
+        rig.session->setWantedThumbnails({photos[0], photos[1], photos[2]});
+        QTRY_COMPARE(rig.camera->get(&FakeCamera::previewed).size(), 1u);
+        // 滚动之后不再需要 B 和 C；看大图优先于缩略图。
+        rig.session->setWantedThumbnails({photos[3], photos[2]});
+        rig.session->requestPreview(photos[0]);
+        rig.camera->set([](FakeCamera& c) { c.holdPreviews = false; });
+        QTRY_COMPARE(thumbnails.size(), 3);
+        const std::vector<std::pair<QString, bool>> order{{photos[0].name, false}, {photos[0].name, true}, {photos[3].name, false}, {photos[2].name, false}};
+        QCOMPARE(rig.camera->get(&FakeCamera::previewed), order);
+        QCOMPARE(thumbnails[0].second, QSize(320, 213));
+        QCOMPARE(previews.size(), 1);
+        QCOMPARE(previews[0].second, QSize(1920, 1280));
+        // 坏数据和没有缩略图都只是空图，连接不受影响。
+        QCOMPARE(thumbnails[2], qMakePair(QStringLiteral("C.ARW"), QSize(0, 0)));
+        QCOMPARE(rig.phase(), CameraPhase::Ready);
+        QVERIFY(rig.rejected.isEmpty());
+
+        // 正在等相机给缩略图时断开，不能等到它回答。
+        rig.camera->set([](FakeCamera& c) { c.holdPreviews = true; });
+        rig.session->setWantedThumbnails({photos[0], photos[1]});
+        QTRY_COMPARE(rig.camera->get(&FakeCamera::previewed).size(), 5u);
+        rig.session->disconnectCamera();
+        QTRY_COMPARE(rig.phase(), CameraPhase::Idle);
+        QCOMPARE(thumbnails.size(), 3);
+    }
+
     void remoteShutterSavesThePhoto_data() {
         QTest::addColumn<bool>("toCard");
         QTest::newRow("memory card") << true;

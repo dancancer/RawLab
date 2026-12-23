@@ -327,6 +327,17 @@ std::optional<ImportedOriginal> CameraImportStore::findImported(
     return std::nullopt;
 }
 
+void CameraImportStore::markImported(const QString& sourceId, std::vector<CardPhoto>* photos) {
+    CameraImportManifest::Lock lock(manifest_);
+    if (lock.error()) return;
+    for (CardPhoto& photo : *photos) {
+        for (const QString& id : manifest_.committedFromCard(sourceId, photo)) {
+            const CameraImportManifest::Entry entry = manifest_.entries().value(id);
+            photo.imported = photo.imported || isRegularFileOfSize(entry.path, entry.size);
+        }
+    }
+}
+
 CameraError CameraImportStore::recover(CameraRecoveryReport* report) {
     CameraImportManifest::Lock lock(manifest_);
     if (lock.error()) return lock.error();

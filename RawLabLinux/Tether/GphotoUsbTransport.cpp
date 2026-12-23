@@ -230,8 +230,10 @@ CameraError GphotoUsbTransport::enumerate(std::vector<CameraPort>* ports) {
     return {};
 }
 
-CameraError GphotoUsbTransport::open(const CameraPort& port, CaptureTarget target, CameraInfo* info) {
+CameraError GphotoUsbTransport::open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) {
     close();
+    // 驱动的初始化不能中断，只能在开始前看一眼。
+    if (abort.load(std::memory_order_acquire)) return {CameraErrorCode::Cancelled, {}, {}};
     if (CameraError error = d->prepare()) return error;
     const GphotoLibrary& gp = d->gp;
     Handle<GPPortInfoList, decltype(gp.gp_port_info_list_free)> ports(gp.gp_port_info_list_free);
@@ -291,7 +293,8 @@ CameraError GphotoUsbTransport::readCard(const CardPhoto& photo, quint64 offset,
     return {};
 }
 
-CameraError GphotoUsbTransport::download(const CapturedPhoto& photo, const ByteSink& sink, const std::atomic<bool>& abort) {
+CameraError GphotoUsbTransport::download(const CapturedPhoto& photo, const ByteSink& sink, const Progress&,
+                                         const std::atomic<bool>& abort) {
     if (d->camera == nullptr) return d->notConnected();
     const GphotoLibrary& gp = d->gp;
     const auto [folder, name] = std::visit(
@@ -311,6 +314,27 @@ CameraError GphotoUsbTransport::download(const CapturedPhoto& photo, const ByteS
     if (code < GP_OK) return d->errorFor(code, "download");
     // disk 驱动取消后仍返回成功。
     if (abort.load(std::memory_order_acquire)) return {CameraErrorCode::Cancelled, {}, {}};
+    return {};
+}
+
+CameraError GphotoUsbTransport::cardPreview(const CardPhoto& photo, bool large, QByteArray* jpeg, const std::atomic<bool>& abort) {
+    if (d->camera == nullptr) return d->notConnected();
+    // 驱动只提供小缩略图。看大图时 JPEG 直接取原文件，RAW 仍用缩略图。
+    constexpr quint64 kMaxPreviewBytes = 64ull << 20;
+    const bool whole = large && photo.size <= kMaxPreviewBytes &&
+        (photo.name.endsWith(QLatin1String(".jpg"), Qt::CaseInsensitive) || photo.name.endsWith(QLatin1String(".jpeg"), Qt::CaseInsensitive));
+    const GphotoLibrary& gp = d->gp;
+    Handle<CameraFile, decltype(gp.gp_file_unref)> file(gp.gp_file_unref);
+    if (gp.gp_file_new(&file.value) < GP_OK) return d->errorFor(GP_ERROR_NO_MEMORY, "preview");
+    gp.gp_context_set_cancel_func(d->context, cancelRequested, const_cast<std::atomic<bool>*>(&abort));
+    int code = gp.gp_camera_file_get(d->camera, photo.folder.toUtf8().constData(), photo.name.toUtf8().constData(),
+                                     whole ? GP_FILE_TYPE_NORMAL : GP_FILE_TYPE_PREVIEW, file.value, d->context);
+    gp.gp_context_set_cancel_func(d->context, nullptr, nullptr);
+    const char* data = nullptr;
+    unsigned long size = 0;
+    if (code >= GP_OK) code = gp.gp_file_get_data_and_size(file.value, &data, &size);
+    if (code < GP_OK) return d->errorFor(code, "preview");
+    *jpeg = QByteArray(data, static_cast<qsizetype>(size));
     return {};
 }
 
