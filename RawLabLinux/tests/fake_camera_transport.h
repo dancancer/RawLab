@@ -1,0 +1,190 @@
+#pragma once
+
+#include "Tether/CameraTransport.h"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+// 测试线程摆布的假相机。FakeCameraTransport 是会话看到的那一面，在会话线程上访问它。
+class FakeCamera {
+public:
+    using Error = rawlab::CameraError;
+    using Code = rawlab::CameraErrorCode;
+
+    void putOnCard(const QString& name, const QByteArray& bytes, qint64 modified = 1700000000) {
+        std::lock_guard<std::mutex> lock(mutex);
+        card[name] = {bytes, modified};
+    }
+    // 机身快门：照片进卡或只在相机内存里，下一次取事件时出现。
+    void shootToCard(const QString& name, const QByteArray& bytes) {
+        std::lock_guard<std::mutex> lock(mutex);
+        addCardShot(name, bytes);
+    }
+    void shootToMemory(const QString& name, const QByteArray& bytes) {
+        std::lock_guard<std::mutex> lock(mutex);
+        addMemoryShot(name, bytes);
+    }
+    void set(const std::function<void(FakeCamera&)>& change) {
+        std::lock_guard<std::mutex> lock(mutex);
+        change(*this);
+        changed.notify_all();
+    }
+    template <typename T>
+    T get(T FakeCamera::* member) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return this->*member;
+    }
+
+    void addCardShot(const QString& name, const QByteArray& bytes) {
+        card[name] = {bytes, 1700000000};
+        shots.push_back(rawlab::CardPhoto{kFolder, name, static_cast<quint64>(bytes.size()), 1700000000});
+    }
+    void addMemoryShot(const QString& name, const QByteArray& bytes) {
+        memory.push_back({name, bytes});
+        shots.push_back(rawlab::MemoryCapture{QStringLiteral("/"), name, static_cast<quint64>(bytes.size())});
+    }
+
+    struct CardFile { QByteArray bytes; qint64 modified = 0; };
+    inline static const QString kFolder = QStringLiteral("/store_00010001/DCIM/100MSDCF");
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::map<QString, CardFile> card;
+    std::deque<std::pair<QString, QByteArray>> memory;
+    std::deque<rawlab::CapturedPhoto> shots;
+    std::function<void(FakeCamera&)> onShutter;
+    Error enumerateError, openError;
+    bool plugged = true;
+    bool hold = false;                 // 置位时，列卡和下载停在半路，直到清除或拔线
+    qint64 unplugAfterBytes = -1;      // 下载到这么多字节时拔线
+    bool halfway = false;              // 有一次列卡或下载正停在半路
+    QByteArray previewJpeg;
+    int previewFrames = 0, previewStops = 0, shutters = 0, downloads = 0;
+    rawlab::CaptureTarget target = rawlab::CaptureTarget::MemoryCard;
+    QString serial = QStringLiteral("0001");
+    std::thread::id thread;
+    bool oneThread = true, destroyed = false;
+};
+
+class FakeCameraTransport final : public rawlab::CameraTransport {
+public:
+    explicit FakeCameraTransport(std::shared_ptr<FakeCamera> camera) : camera_(std::move(camera)) {}
+    ~FakeCameraTransport() override {
+        const Access access(*this);
+        camera_->destroyed = true;
+    }
+
+    rawlab::CameraError enumerate(std::vector<rawlab::CameraPort>* ports) override {
+        const Access access(*this);
+        if (camera_->plugged) ports->push_back({QStringLiteral("Sony ILCE-7M4"), QStringLiteral("usb:001,007")});
+        return camera_->enumerateError;
+    }
+    rawlab::CameraError open(const rawlab::CameraPort&, rawlab::CaptureTarget target, rawlab::CameraInfo* info) override {
+        const Access access(*this);
+        if (!camera_->plugged) return gone();
+        if (camera_->openError) return camera_->openError;
+        camera_->target = target;
+        *info = {QStringLiteral("Sony"), QStringLiteral("ILCE-7M4"), camera_->serial, true, !camera_->previewJpeg.isEmpty()};
+        return {};
+    }
+    void close() override { const Access access(*this); }
+
+    rawlab::CameraError listCard(std::vector<rawlab::CardPhoto>* photos, const std::atomic<bool>& cancel) override {
+        Access access(*this);
+        waitHalfway(access, cancel);
+        if (cancel) return {FakeCamera::Code::Cancelled, {}, {}};
+        if (!camera_->plugged) return gone();
+        for (const auto& [name, file] : camera_->card) {
+            photos->push_back({FakeCamera::kFolder, name, static_cast<quint64>(file.bytes.size()), file.modified});
+        }
+        return {};
+    }
+    rawlab::CameraError readCard(const rawlab::CardPhoto& photo, quint64 offset, char* buffer, size_t size) override {
+        const Access access(*this);
+        const auto file = camera_->card.find(photo.name);
+        if (!camera_->plugged || file == camera_->card.end()) return gone();
+        std::memcpy(buffer, file->second.bytes.constData() + offset, size);
+        return {};
+    }
+    rawlab::CameraError download(const rawlab::CapturedPhoto& photo, const ByteSink& sink, const std::atomic<bool>& abort) override {
+        Access access(*this);
+        ++camera_->downloads;
+        QByteArray bytes;
+        if (const auto* card = std::get_if<rawlab::CardPhoto>(&photo)) {
+            const auto file = camera_->card.find(card->name);
+            if (file == camera_->card.end()) return {FakeCamera::Code::CameraFault, QStringLiteral("no such file"), {}};
+            bytes = file->second.bytes;
+        } else {
+            // 取走即从相机内存消失。
+            if (camera_->memory.empty()) return {FakeCamera::Code::CameraFault, QStringLiteral("already taken"), {}};
+            bytes = camera_->memory.front().second;
+            camera_->memory.pop_front();
+        }
+        const qsizetype half = bytes.size() / 2;
+        sink(bytes.constData(), static_cast<size_t>(half));
+        if (camera_->unplugAfterBytes >= 0 && camera_->unplugAfterBytes <= half) camera_->plugged = false;
+        waitHalfway(access, abort);
+        if (abort) return {FakeCamera::Code::Cancelled, {}, {}};
+        if (!camera_->plugged) return gone();
+        sink(bytes.constData() + half, static_cast<size_t>(bytes.size() - half));
+        return {};
+    }
+
+    rawlab::CameraError pressShutter() override {
+        const Access access(*this);
+        if (!camera_->plugged) return gone();
+        ++camera_->shutters;
+        if (camera_->onShutter) camera_->onShutter(*camera_);
+        return {};
+    }
+    rawlab::CameraError nextCapture(int timeoutMs, std::optional<rawlab::CapturedPhoto>* photo) override {
+        Access access(*this);
+        photo->reset();
+        camera_->changed.wait_for(access.lock, std::chrono::milliseconds(timeoutMs),
+                                  [this] { return !camera_->shots.empty() || !camera_->plugged; });
+        if (!camera_->shots.empty()) {
+            *photo = camera_->shots.front();
+            camera_->shots.pop_front();
+            return {};
+        }
+        return camera_->plugged ? rawlab::CameraError{} : gone();
+    }
+    rawlab::CameraError previewFrame(QByteArray* jpeg) override {
+        const Access access(*this);
+        if (!camera_->plugged) return gone();
+        ++camera_->previewFrames;
+        *jpeg = camera_->previewJpeg;
+        return {};
+    }
+    void stopPreview() override {
+        const Access access(*this);
+        ++camera_->previewStops;
+    }
+
+private:
+    struct Access {
+        explicit Access(FakeCameraTransport& self) : lock(self.camera_->mutex) {
+            FakeCamera& camera = *self.camera_;
+            if (camera.thread == std::thread::id()) camera.thread = std::this_thread::get_id();
+            camera.oneThread = camera.oneThread && camera.thread == std::this_thread::get_id();
+        }
+        std::unique_lock<std::mutex> lock;
+    };
+
+    static rawlab::CameraError gone() { return {FakeCamera::Code::ConnectionLost, QStringLiteral("unplugged"), {}}; }
+
+    void waitHalfway(Access& access, const std::atomic<bool>& stop) {
+        camera_->halfway = camera_->hold;
+        while (camera_->hold && camera_->plugged && !stop) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
+        camera_->halfway = false;
+    }
+
+    std::shared_ptr<FakeCamera> camera_;
+};

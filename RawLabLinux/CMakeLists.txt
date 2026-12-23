@@ -101,10 +101,13 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/DevelopController+PersistenceExport.cpp
     Bridge/DevelopController+Workspace.cpp
     Tether/CameraTypes.h
+    Tether/CameraTransport.h
     Tether/CameraImportManifest.h
     Tether/CameraImportManifest.cpp
     Tether/CameraImportStore.h
     Tether/CameraImportStore.cpp
+    Tether/CameraTetherSession.h
+    Tether/CameraTetherSession.cpp
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
@@ -311,3 +314,8 @@ qt_add_executable(camera_import_store_tests tests/camera_import_store_tests.cpp)
 target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_import_store_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME camera_import_store_tests COMMAND camera_import_store_tests)
+
+qt_add_executable(camera_tether_session_tests tests/camera_tether_session_tests.cpp tests/fake_camera_transport.h)
+target_compile_options(camera_tether_session_tests PRIVATE -Wall -Wextra)
+target_link_libraries(camera_tether_session_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME camera_tether_session_tests COMMAND camera_tether_session_tests)
