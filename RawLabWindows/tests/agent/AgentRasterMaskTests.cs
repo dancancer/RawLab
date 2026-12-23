@@ -5,7 +5,6 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
-[Trait("Suite", "agent")]
 [Trait("Category", "Model")]
 public sealed class AgentRasterMaskTests
 {
