@@ -118,7 +118,7 @@ public:
     // 每次安排预览前调用：按当前照片参数启动、重启或结束 AI 处理。返回 false 时不要渲染，
     // 因为照片要求 AI 而结果还没就绪，渲染出来会是另一种画面。
     bool syncForRender();
-    void onPhotoChanged() { resetPhotoTask(); }
+    void resetPhotoTask();
     void onRenderFailure(bool notReady, const QString& message);
     void setDataDir(const QString& dataDir);
 
@@ -179,7 +179,6 @@ private:
     void startPrepare();
     void finishPrepare(const CancelFlag& token, const AiPrepareResult& result);
     void stopPrepare();
-    void resetPhotoTask();
 
     DevelopController* owner_;
     AiDenoiseServices services_;

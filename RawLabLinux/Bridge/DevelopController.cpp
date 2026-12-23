@@ -221,6 +221,7 @@ void DevelopController::openFile(const QString& path) {
     if (loadedFromDisk) {
         loadedState.params.rasterInput = isRasterPhoto_;
         loadedState.params.x3fInput = isX3fPhoto_;
+        loadedState.params.dropAiForNormalX3f();
         openBaselineCaptureSharpening_ = (isV4RawForCs && loadedState.params.processingVersion == 4u &&
             !loadedState.params.captureSharpening.isLegacyV4Default() &&
             !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
@@ -290,7 +291,7 @@ void DevelopController::openFile(const QString& path) {
     if (localTools_) localTools_->onPhotoReset();
     if (workflow_) workflow_->onPhotoChanged();
     if (loupe_) loupe_->onPhotoOpened(normalizedPath, isRasterPhoto_);
-    if (ai_) ai_->onPhotoChanged();
+    if (ai_) ai_->resetPhotoTask();
     if (agent_) agent_->onActivePhotoChanged(normalizedPath);
     emit photoStateChanged();
     emit geometryUiChanged();
@@ -420,7 +421,7 @@ void DevelopController::clearPhoto() {
     if (workflow_) workflow_->onPhotoChanged();
     if (agent_) agent_->onActivePhotoChanged({});
     if (loupe_) loupe_->onPhotoCleared();
-    if (ai_) ai_->onPhotoChanged();
+    if (ai_) ai_->resetPhotoTask();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();

@@ -610,7 +610,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
         neutralFrame_ = frame;
         neutralComparePending_ = false;
-        if (settledEpoch_ == paramEpoch_) setBusy(false);
+        // AI 没就绪时不会再有编辑后的画面来结束忙碌状态。
+        if (settledEpoch_ == paramEpoch_ || ai_->previewBlocked()) setBusy(false);
         if (comparingBefore_) {
             if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);

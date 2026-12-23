@@ -104,7 +104,8 @@ void AiDenoiseController::setEnabled(bool enabled) {
         if (canStart()) requestPhoto();
         return;
     }
-    if (!editable()) return;
+    // 裁剪时也要能关闭，否则画面和导出对话框里的“关闭 AI 降噪”点了没有反应。
+    if (owner_->exporting_ || (owner_->agent_ && owner_->agent_->takeoverLocked())) return;
     const bool wasActive = active();
     resetPhotoTask();
     if (!wasActive) return;

@@ -183,6 +183,9 @@ bool WorkflowController::startBatchExport(
                     st.params.captureSharpening = owner_->captureSharpeningDefaults_.toNewRawSettings();
                     st.params.rawDetail = st.params.captureSharpening.enabled;
                 }
+            } else {
+                st.params.x3fInput = isX3f;
+                st.params.dropAiForNormalX3f();
             }
         }
 
@@ -278,6 +281,7 @@ void WorkflowController::handleBatchItemUpdate(const BatchExportItemUpdate& upd)
     row.insert(QStringLiteral("status"), upd.status);
     row.insert(QStringLiteral("outputPath"), upd.outputPath);
     row.insert(QStringLiteral("message"), upd.ai ? owner_->ai_->exportItemText(*upd.ai) : upd.message);
+    row.insert(QStringLiteral("aiFailed"), upd.ai && upd.status == QStringLiteral("failed"));
     row.insert(QStringLiteral("bytesWritten"), static_cast<qulonglong>(upd.bytesWritten));
     batchExportItems_[upd.index] = row;
 

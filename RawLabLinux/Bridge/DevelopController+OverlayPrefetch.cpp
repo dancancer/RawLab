@@ -519,6 +519,7 @@ void DevelopController::triggerAdjacentPrefetchNow() {
         }
     } else {
         candState.params.x3fInput = isX3f;
+        candState.params.dropAiForNormalX3f();
     }
 
     // 预取不为没打开的照片启动 AI 处理。

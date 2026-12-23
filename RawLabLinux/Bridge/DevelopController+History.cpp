@@ -542,6 +542,7 @@ void DevelopController::setX3fMode(int mode) {
 
 void DevelopController::resetAdjustments() {
     if (agent_ && agent_->takeoverLocked()) return;
+    ai_->resetPhotoTask();
     SdrDevelopParams reset{};
     reset.processingVersion = state_.params.processingVersion;
     reset.x3fMode = state_.params.x3fMode;

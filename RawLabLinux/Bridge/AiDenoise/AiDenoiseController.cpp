@@ -78,6 +78,7 @@ AiDenoiseController::AiDenoiseController(DevelopController* owner)
     connect(owner, &DevelopController::busyChanged, this, &AiDenoiseController::changed);
     connect(owner, &DevelopController::exportStateChanged, this, &AiDenoiseController::changed);
     connect(owner, &DevelopController::geometryUiChanged, this, &AiDenoiseController::changed);
+    connect(owner->workflow(), &WorkflowController::batchExportChanged, this, &AiDenoiseController::changed);
     rebuildStore();
 }
 

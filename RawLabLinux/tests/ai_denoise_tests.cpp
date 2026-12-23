@@ -67,11 +67,13 @@ struct Editor {
     }
 
     // 为照片存一份已启用 AI 的编辑记录，模拟以前处理过的照片。
-    void saveEditWithAi(const QString& path) {
+    void saveEditWithAi(const QString& path, uint32_t x3fMode = SONY2FUJI_X3F_LEGACY, float exposureEv = 0.0f) {
         rawlab::EditStoreBridge store;
         store.setDataDir(data.path());
         rawlab::DarkroomState state;
         state.params.aiDenoiseEnabled = true;
+        state.params.x3fMode = x3fMode;
+        state.params.exposureEv = exposureEv;
         QString error;
         QVERIFY2(store.savePhotoEdit(path, state, false, &error), qPrintable(error));
     }
@@ -603,6 +605,22 @@ private slots:
         QTRY_COMPARE(editor.core->requests().size(), size_t{2});
     }
 
+    void comparingBeforeOnABlockedPhotoStopsBeingBusy() {
+        Editor editor;
+        editor.installModel();
+        const QString photo = fixture("bayer-demosaic.dng");
+        editor.saveEditWithAi(photo);
+        editor.core->onPrepare = [](const auto&, const auto&) { return prepareFailure("device lost"); };
+        editor.controller.openFile(photo);
+        QTRY_COMPARE(editor.ai().phase(), Phase::Failed);
+        editor.controller.setComparingBefore(true);
+        QVERIFY(editor.controller.busy());
+        QTRY_VERIFY_WITH_TIMEOUT(!editor.controller.busy(), 15000);
+        editor.controller.setComparingBefore(false);
+        QVERIFY(!editor.controller.busy());
+        QVERIFY(editor.ai().previewBlocked());
+    }
+
     void savedAiPhotoResumesOnceTheModelArrives() {
         Editor editor;
         LoopbackServer server({200, editor.package.archive});
@@ -709,12 +727,22 @@ private slots:
                 if (!message.isEmpty() && !messages.contains(message)) messages.append(message);
             }
         });
+        // 导出期间不能换显卡或删除模型，结束后要恢复，界面靠 changed 得知。
+        editor.ai().activate();
+        QTRY_VERIFY(editor.ai().canSelectDevice());
+        QList<bool> selectable;
+        connect(&editor.ai(), &AiDenoiseController::changed, this, [&] { selectable.append(editor.ai().canSelectDevice()); });
         const auto run = [&](const QString& out) {
+            selectable.clear();
             workflow.selectAllVisible();
             QVERIFY(workflow.startBatchExport(out, {}, 0, 0, 0, 90, 0, 0, 0, false, false));
             QTRY_VERIFY_WITH_TIMEOUT(!workflow.batchExportRunning(), 30000);
             QCOMPARE(workflow.batchExportSucceeded(), 1);
             QCOMPARE(workflow.batchExportFailed(), 1);
+            QVERIFY(selectable.contains(false));
+            QVERIFY(selectable.last());
+            QVERIFY(!workflow.batchExportItems().at(0).toMap().value(QStringLiteral("aiFailed")).toBool());
+            QVERIFY(workflow.batchExportItems().at(1).toMap().value(QStringLiteral("aiFailed")).toBool());
             QCOMPARE(QDir(out).entryList(QDir::Files), QStringList{QStringLiteral("a_plain.jpg")});
         };
         run(editor.data.filePath(QStringLiteral("out1")));
@@ -727,6 +755,43 @@ private slots:
         run(editor.data.filePath(QStringLiteral("out2")));
         QVERIFY(messages.join(QLatin1Char('\n')).contains(QStringLiteral("尚未下载 AI 降噪模型")));
         disconnect(&workflow, &rawlab::WorkflowController::batchExportChanged, this, nullptr);
+        disconnect(&editor.ai(), &AiDenoiseController::changed, this, nullptr);
+    }
+
+    void normalX3fRecordsNeverAskForAi() {
+        // 旧记录可能同时存了普通 X3F 模式和 AI 开关，而这个模式不支持 AI。
+        Editor editor;
+        editor.installModel();
+        QTemporaryDir photos;
+        const QString dng = photos.filePath(QStringLiteral("a.dng"));
+        const QString x3f = photos.filePath(QStringLiteral("b.x3f"));
+        QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), dng));
+        QVERIFY(QFile::copy(fixture("bayer-demosaic.dng"), x3f));
+        editor.saveEditWithAi(x3f, SONY2FUJI_X3F_NORMAL);
+        editor.controller.openDirectory(photos.path());
+        QCOMPARE(QFileInfo(editor.controller.currentPath()).fileName(), QStringLiteral("a.dng"));
+
+        rawlab::WorkflowController& workflow = *editor.controller.workflow();
+        workflow.selectAllVisible();
+        QVERIFY(workflow.startBatchExport(editor.data.filePath(QStringLiteral("out")), {}, 0, 0, 0, 90, 0, 0, 0, false, false));
+        QTRY_VERIFY_WITH_TIMEOUT(!workflow.batchExportRunning(), 30000);
+        QCOMPARE(workflow.batchExportItems().size(), 2);
+        QVERIFY(!workflow.batchExportItems().at(1).toMap().value(QStringLiteral("aiFailed")).toBool());
+        QCOMPARE(editor.core->requests().size(), size_t{0});
+
+        editor.controller.openFile(x3f);
+        QCOMPARE(editor.controller.x3fMode(), static_cast<int>(SONY2FUJI_X3F_NORMAL));
+        QVERIFY(!editor.ai().active());
+        QVERIFY(!editor.ai().previewBlocked());
+        // 其他客户端改了同一份记录时，重新读取也要修正。
+        editor.saveEditWithAi(x3f, SONY2FUJI_X3F_NORMAL, 0.6f);
+        QTRY_VERIFY(std::abs(editor.controller.exposureEv() - 0.6) < 0.01);
+        QVERIFY(!editor.ai().active());
+
+        // 模式字段只对 X3F 有意义，其他 RAW 的 AI 开关不受影响。
+        editor.saveEditWithAi(dng, SONY2FUJI_X3F_NORMAL);
+        editor.controller.openFile(dng);
+        QVERIFY(editor.ai().active());
     }
 
     void pastingKeepsTheTargetsAiChoice() {
@@ -751,6 +816,43 @@ private slots:
         QVERIFY(std::abs(state.params.exposureEv - 0.7f) < 0.02f);
         QVERIFY(state.params.aiDenoiseEnabled);
         QCOMPARE(state.params.waveletDenoise.luma, 0.0f);
+    }
+
+    void resettingStopsTheFirstUseToo() {
+        Editor editor;
+        editor.installModel();
+        HeldPrepare held;
+        held.install(*editor.core);
+        editor.open();
+        editor.ai().activate();
+        QTRY_VERIFY(editor.ai().canStart());
+        int round = 0;
+        const auto resetWhilePreparing = [&](auto reset) {
+            ++round;
+            editor.controller.setWaveletEnabled(true);
+            editor.controller.setWaveletLuma(33.0);
+            editor.ai().setEnabled(true);
+            QTRY_COMPARE(editor.core->requests().size(), static_cast<size_t>(round));
+            reset();
+            QVERIFY(!editor.ai().requested());
+            QTRY_COMPARE(held.cancelled.load(), round);
+        };
+        resetWhilePreparing([&] { editor.controller.resetDenoise(); });
+        resetWhilePreparing([&] { editor.controller.resetAdjustments(); });
+    }
+
+    void aiCanBeTurnedOffWhileCropping() {
+        Editor editor;
+        editor.installModel();
+        const QString photo = fixture("bayer-demosaic.dng");
+        editor.saveEditWithAi(photo);
+        editor.core->onPrepare = [](const auto&, const auto&) { return prepareFailure("device lost"); };
+        editor.controller.openFile(photo);
+        QTRY_COMPARE(editor.ai().phase(), Phase::Failed);
+        editor.controller.setCropToolActive(true);
+        QVERIFY(editor.controller.cropToolActive());
+        editor.ai().setEnabled(false);
+        QVERIFY(!editor.ai().blocksOutput());
     }
 
     void resetDenoiseAndX3fNormalTurnAiOff() {

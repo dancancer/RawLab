@@ -596,7 +596,26 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     const QJsonObject scResp = callRpcPumpingEvents(
         ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("get_scopes"), {}, 31
     );
-    QCOMPARE(scResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("histogram")).toArray().size(), 256);
+    const QJsonObject scRes = scResp.value(QStringLiteral("result")).toObject();
+    QCOMPARE(scRes.value(QStringLiteral("histogram")).toArray().size(), 256);
+    QVERIFY(!scRes.contains(QStringLiteral("ai_denoise_applied")));
+
+    // 照片要求 AI 但编辑器里还没有画面时，统计来自没有 AI 的临时渲染，要告诉 Agent。
+    rawlab::DarkroomState withAi;
+    withAi.params.aiDenoiseEnabled = true;
+    rawlab::EditStoreBridge store;
+    store.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data-ai")));
+    QVERIFY(store.savePhotoEdit(fixtureDngPath(), withAi, false));
+    rawlab::DevelopController aiCtrl;
+    aiCtrl.setDataDir(store.dataDir());
+    aiCtrl.openFile(fixtureDngPath());
+    QVERIFY(aiCtrl.ai()->previewBlocked());
+    QVERIFY(aiCtrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc-ai")), QStringLiteral("win-ai")));
+    const QJsonObject aiScopes = callRpcPumpingEvents(
+        aiCtrl.agent()->endpointPath(), aiCtrl.agent()->bearerToken(), QStringLiteral("get_scopes"), {}, 32
+    ).value(QStringLiteral("result")).toObject();
+    QCOMPARE(aiScopes.value(QStringLiteral("histogram")).toArray().size(), 256);
+    QCOMPARE(aiScopes.value(QStringLiteral("ai_denoise_applied")), QJsonValue(false));
 }
 
 void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n() {

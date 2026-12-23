@@ -195,6 +195,10 @@ struct SdrDevelopParams {
     CaptureSharpeningSettings effectiveCaptureSharpening() const noexcept;
     // 普通图片没有 RAW 阶段，保存过的 AI 开关对它不生效。
     bool aiDenoiseActive() const noexcept { return aiDenoiseEnabled && !rasterInput; }
+    // 普通 X3F 显影不支持 AI，旧记录里却可能同时存在；读取后关掉，与 Mac 的 repairLegacyNormalX3f 一致。
+    void dropAiForNormalX3f() noexcept {
+        if (x3fInput && x3fMode == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL)) aiDenoiseEnabled = false;
+    }
     float aiDenoiseBlend() const noexcept { return aiDenoiseActive() ? aiDenoiseStrength / 100.0f : 1.0f; }
     bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
     bool operator==(const SdrDevelopParams& other) const noexcept;

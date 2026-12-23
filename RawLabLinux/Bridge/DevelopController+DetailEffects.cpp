@@ -241,6 +241,8 @@ void DevelopController::setWaveletCoarse(double value, bool interactive) {
 }
 
 void DevelopController::resetDenoise() {
+    // 首次处理还没完成时也要停下，否则重置之后 AI 又会自己打开。
+    ai_->resetPhotoTask();
     if (!denoiseModified()) {
         return;
     }
