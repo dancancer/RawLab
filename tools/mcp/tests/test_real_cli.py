@@ -1,4 +1,5 @@
 """Opt-in MCP/CLI parity checks using an explicit trusted CLI build."""
+import base64
 import hashlib
 import json
 import os
@@ -1319,6 +1320,43 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertFalse(hdr_after.is_error, str(hdr_after))
                 self.assertEqual([s["snapshot_id"] for s in hdr_after.structured_content["result"]["snapshots"]], [hdr_id])
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    async def test_snapshots_of_a_photo_with_an_image_mask_stay_listable(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-masks-") as directory:
+            root = Path(directory).resolve()
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI, "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(root / "appdata"),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+            side = 300
+            pixels = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(side * side // 32 + 1))[:side * side]
+            data = base64.b64encode(zlib.compress(pixels, 1)).decode("ascii")
+            masks = {"layers": [{"id": "subject", "components": [{"id": "person", "kind": "raster", "op": "add", "raster": {
+                "width": side, "height": side, "encoding": "zlib-r8", "data": data}}], "adjustments": {"exposure_ev": 0.5}}]}
+
+            async with Client(params) as client:
+                async def call(tool, **arguments):
+                    reply = await client.call_tool(tool, arguments)
+                    self.assertFalse(reply.is_error, str(reply)[:2000])
+                    return reply.structured_content["result"]
+
+                await call("sync_photo_edit", photo_path=str(source), adjustments={"local_masks": masks}, auto_snapshot=False)
+                for session in range(45):
+                    synced = await call("sync_photo_edit", photo_path=str(source), adjustments={"exposure": session / 100},
+                                        auto_snapshot=True, snapshot_session_id=f"s{session}", snapshot_name=f"Session {session}")
+                listing = await call("list_edit_snapshots", photo_key=synced["photo_path"])
+                self.assertEqual(len(listing["snapshots"]), 45)
+                self.assertLess(len(json.dumps(listing)), len(data) * 2)
+
+                snapshot = listing["snapshots"][0]
+                listed = snapshot["payload"]["settings"]["localMasks"]
+                self.assertEqual(listed["layers"][0]["components"][0]["raster"], {"width": side, "height": side, "encoding": "zlib-r8"})
+                await call("sync_photo_edit", photo_path=str(source), adjustments={"local_masks": listed}, auto_snapshot=False)
+                full = await call("get_edit_snapshot", snapshot_id=snapshot["snapshot_id"])
+                self.assertEqual(full["snapshot"]["payload"]["settings"]["localMasks"]["layers"][0]["components"][0]["raster"]["data"], data)
 
     async def test_v24_tiff_validate_and_export(self):
         with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v24-") as directory:

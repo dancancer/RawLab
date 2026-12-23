@@ -223,6 +223,18 @@ def build_darkroom_system_prompt(
     return "\n\n".join(sections)
 
 
+def without_raster_data(value: Any) -> Any:
+    """Describe image masks without their pixel data, which is 30-190 KB of base64 a model cannot use."""
+    if isinstance(value, list):
+        return [without_raster_data(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: {k: v for k, v in item.items() if k != "data"} if key == "raster" and isinstance(item, dict) else without_raster_data(item)
+        for key, item in value.items()
+    }
+
+
 def enrich_telemetry_with_skill(
     telemetry: dict[str, Any],
     *,

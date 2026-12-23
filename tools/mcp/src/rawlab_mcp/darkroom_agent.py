@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
-from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, strip_thinking_blocks
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, strip_thinking_blocks, without_raster_data
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -359,7 +359,7 @@ def pack_darkroom_telemetry(
             "is_raw": bool(is_raw),
             "rendition": rendition,
         },
-        "current_ui_state": dict(current_ui_state or {}),
+        "current_ui_state": without_raster_data(current_ui_state or {}),
         "scopes": dict(scopes or {}),
         "bsh_diagnostics": dict(bsh_diagnostics or {}),
         "region_anchors": packed_anchors,
@@ -643,6 +643,9 @@ class DarkroomSessionResult:
     error_code: str | None = None
     error_message: str | None = None
 
+    def add_clamped(self, fields: list[str]) -> None:
+        self.clamped_or_scrubbed_fields += [fid for fid in fields if fid not in self.clamped_or_scrubbed_fields]
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
@@ -656,10 +659,10 @@ class DarkroomSessionResult:
             "undo_steps_to_initial": self.undo_steps_to_initial,
             "undo_reverts_mask_stack_v1": self.undo_reverts_mask_stack_v1,
             "clamped_or_scrubbed_fields": list(self.clamped_or_scrubbed_fields),
-            "final_ui_state": dict(self.final_ui_state),
+            "final_ui_state": without_raster_data(self.final_ui_state),
             "final_scopes": dict(self.final_scopes),
             "final_source_kind": self.final_source_kind,
-            "final_mask_stack": self.final_mask_stack,
+            "final_mask_stack": without_raster_data(self.final_mask_stack),
             "turns": list(self.turns),
             "error_code": self.error_code,
             "error_message": self.error_message,
@@ -785,16 +788,10 @@ class DarkroomAgentOrchestrator:
                         spec_v25=self.spec_v25,
                         rendition=rendition,
                     )
-                    override_payload = {
-                        "units": override_in.get("units", "ui"),
-                        "changes": sanitized_ov,
-                    }
-                    if "mask_stack" in override_in and override_in["mask_stack"] is not None:
+                    override_payload = {"units": override_in.get("units", "ui"), "changes": sanitized_ov}
+                    if override_in.get("mask_stack") is not None:
                         override_payload["mask_stack"] = override_in["mask_stack"]
-                    prev_resp = self.backend.render_preview(
-                        target_photo_path=photo_path or None,
-                        adjustments_override=override_payload,
-                    )
+                    prev_resp = self.backend.render_preview(target_photo_path=photo_path or None, adjustments_override=override_payload)
                     if isinstance(prev_resp.get("image_base64"), str):
                         last_preview_b64 = prev_resp["image_base64"]
                         last_preview_mime = "image/png" if prev_resp.get("format") == "png" else "image/jpeg"
@@ -827,9 +824,7 @@ class DarkroomAgentOrchestrator:
                     spec_v25=self.spec_v25,
                     rendition=rendition,
                 )
-                for fid in clamped:
-                    if fid not in result.clamped_or_scrubbed_fields:
-                        result.clamped_or_scrubbed_fields.append(fid)
+                result.add_clamped(clamped)
 
                 turn_confirm = bool(confirm_large_jump or turn.get("confirm_large_jump", False))
                 check_large_jump(
@@ -857,10 +852,15 @@ class DarkroomAgentOrchestrator:
                     provenance=prov,
                     undo_group_label=f"Agent: {prov['source_note'][:64] or 'Darkroom Edit'}",
                 )
+                refused = [str(fid) for fid in apply_resp.get("clamped_fields") or [] if fid not in clamped]
+                result.add_clamped(refused)
+                # The next turn must start from the masks the window now holds, not from the ones listed at the start.
+                if isinstance(apply_resp.get("state_ui"), dict):
+                    next_ui["local.masks"] = apply_resp["state_ui"].get("local.masks")
                 current_ui = next_ui
                 result.final_ui_state = dict(current_ui)
                 result.final_source_kind = prov["source_kind"]
-                if mask_stack is not None:
+                if mask_stack is not None and "local.masks" not in refused:
                     result.final_mask_stack = mask_stack
                     result.undo_reverts_mask_stack_v1 = True
                 if result.baseline_snapshot_id is None:
@@ -878,7 +878,7 @@ class DarkroomAgentOrchestrator:
                     "step": step_idx,
                     "action": "apply_edits",
                     "is_convergence_step": is_conv,
-                    "clamped_fields": clamped,
+                    "clamped_fields": clamped + refused,
                     "baseline_snapshot_id": result.baseline_snapshot_id,
                     "provenance": prov,
                 })
