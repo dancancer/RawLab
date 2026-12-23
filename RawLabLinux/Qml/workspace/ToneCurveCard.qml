@@ -39,8 +39,8 @@ Rectangle {
 
             EditorIcon {
                 kind: "ToneCurve"
-                width: 15
-                height: 15
+                Layout.preferredWidth: 15
+                Layout.preferredHeight: 15
                 color: root.controller.toneCurveModified ? "#f2ce48" : "#c6c6d0"
             }
 
@@ -56,8 +56,8 @@ Rectangle {
 
             Rectangle {
                 visible: root.controller.toneCurveModified
-                width: 6
-                height: 6
+                Layout.preferredWidth: 6
+                Layout.preferredHeight: 6
                 radius: 3
                 color: "#f2ce48"
             }

@@ -52,8 +52,8 @@ Rectangle {
             spacing: 6
 
             Rectangle {
-                width: 8
-                height: 8
+                Layout.preferredWidth: 8
+                Layout.preferredHeight: 8
                 radius: 4
                 color: rowRoot.swatchColor
             }
@@ -161,8 +161,8 @@ Rectangle {
 
             EditorIcon {
                 kind: "Hsl"
-                width: 15
-                height: 15
+                Layout.preferredWidth: 15
+                Layout.preferredHeight: 15
                 color: root.controller.hslModified ? "#f2ce48" : "#c6c6d0"
             }
 
@@ -178,8 +178,8 @@ Rectangle {
 
             Rectangle {
                 visible: root.controller.hslModified
-                width: 6
-                height: 6
+                Layout.preferredWidth: 6
+                Layout.preferredHeight: 6
                 radius: 3
                 color: "#f2ce48"
             }
@@ -245,8 +245,8 @@ Rectangle {
                         }
                         Rectangle {
                             visible: axisMod && !selected
-                            width: 4
-                            height: 4
+                            Layout.preferredWidth: 4
+                            Layout.preferredHeight: 4
                             radius: 2
                             color: "#f2ce48"
                         }

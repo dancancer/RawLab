@@ -436,7 +436,7 @@ std::string buildCanonicalEditStateJson(
     const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
     const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions();
     const bool hasV12 = rasterRelativeActive || hasExportSharpening || hasCurveOrGradingV2 ||
-                        (recipe != nullptr && recipe->settingsVersion >= 4);
+                        (recipe != nullptr && effectiveRecipeVer >= 4);
 
     int schemaVersion = isRaster ? 5 : 7;
     if (hasCsV27) schemaVersion = 27;

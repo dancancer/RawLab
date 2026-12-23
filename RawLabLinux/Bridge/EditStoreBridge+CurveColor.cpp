@@ -5,20 +5,10 @@
 
 namespace rawlab::curve_color_store {
 
-void parseCurveColorFromSettings(
-    const QJsonObject& settings,
-    const MasterRecipeInfo* recipe,
-    int effectiveRecipeVer,
-    SdrDevelopParams& outParams
-) {
+void parseCurveColorFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams) {
     if (settings.value(QStringLiteral("toneCurveConfig")).isObject()) {
         outParams.toneCurve = ToneCurveState::fromStoreJson(
             settings.value(QStringLiteral("toneCurveConfig")).toObject()
-        );
-    } else if (recipe != nullptr && effectiveRecipeVer >= 4 &&
-               recipe->rawRecipe.value(QStringLiteral("curve")).isObject()) {
-        outParams.toneCurve = ToneCurveState::fromStoreJson(
-            recipe->rawRecipe.value(QStringLiteral("curve")).toObject()
         );
     } else {
         outParams.toneCurve = ToneCurveState{};
@@ -31,11 +21,6 @@ void parseCurveColorFromSettings(
         outParams.colorGrading = ColorGradingState::fromStoreJson(
             settings.value(QStringLiteral("colorGrading")).toObject()
         );
-    } else if (recipe != nullptr && effectiveRecipeVer >= 4 &&
-               recipe->rawRecipe.value(QStringLiteral("grading")).isObject()) {
-        outParams.colorGrading = ColorGradingState::fromStoreJson(
-            recipe->rawRecipe.value(QStringLiteral("grading")).toObject()
-        );
     } else {
         outParams.colorGrading = ColorGradingState{};
     }
@@ -44,23 +29,17 @@ void parseCurveColorFromSettings(
         outParams.hsl = HslState::fromStoreJson(
             settings.value(QStringLiteral("hsl")).toObject()
         );
-    } else if (recipe != nullptr && effectiveRecipeVer >= 3 &&
-               recipe->rawRecipe.value(QStringLiteral("hsl")).isObject()) {
-        outParams.hsl = HslState::fromStoreJson(
-            recipe->rawRecipe.value(QStringLiteral("hsl")).toObject()
-        );
     } else {
         outParams.hsl = HslState{};
     }
 }
 
 void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings) {
-    const bool isRecipe = (state.lookKind == QStringLiteral("recipe")) && !state.lookId.isEmpty();
     const ToneCurveState tc = state.params.toneCurve.normalized();
     const ColorGradingState cg = state.params.colorGrading.normalized();
     const HslState hsl = state.params.hsl.normalized();
 
-    if (!tc.isDefault() || isRecipe) {
+    if (!tc.isDefault()) {
         settings.insert(QStringLiteral("toneCurveConfig"), tc.toStoreJson());
     } else {
         settings.remove(QStringLiteral("toneCurveConfig"));
@@ -69,13 +48,13 @@ void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings
         settings.insert(QStringLiteral("toneCurve"), 0.0);
     }
 
-    if (!cg.isDefault() || isRecipe) {
+    if (!cg.isDefault()) {
         settings.insert(QStringLiteral("colorGrading"), cg.toStoreJson());
     } else {
         settings.remove(QStringLiteral("colorGrading"));
     }
 
-    if (!hsl.isDefault() || isRecipe) {
+    if (!hsl.isDefault()) {
         settings.insert(QStringLiteral("hsl"), hsl.toStoreJson());
     } else {
         settings.remove(QStringLiteral("hsl"));

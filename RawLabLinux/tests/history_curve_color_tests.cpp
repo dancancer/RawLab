@@ -35,11 +35,6 @@ Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
 namespace {
 
-QString cliBinaryPath() {
-    return QDir(QStringLiteral(RAWLAB_LUTOOLS_BUILD_DIR))
-        .filePath(QStringLiteral("bin/sony2fuji"));
-}
-
 QImage makeColorfulGradientRaster(int w, int h) {
     QImage img(w, h, QImage::Format_RGB888);
     for (int y = 0; y < h; ++y) {
@@ -108,6 +103,17 @@ bool rfb1FindTag(const std::vector<uint8_t>& buf, uint16_t targetTag, uint32_t* 
     return false;
 }
 
+QQuickItem* findQuickItemByObjectName(QQuickItem* root, const QString& name) {
+    if (!root) return nullptr;
+    if (root->objectName() == name) return root;
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* found = findQuickItemByObjectName(child, name)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 bool waitSettled(rawlab::DevelopController& ctrl, int timeoutMs = 8000) {
     const uint64_t target = ctrl.currentParamEpoch();
     return QTest::qWaitFor([&] {
@@ -171,6 +177,38 @@ void HistoryCurveColorTests::testToneCurveCAbiSampling() {
     }
     QVERIFY(maxRgbDelta > 0.02);
     QVERIFY(maxRedDelta < 1e-6);
+
+    // IEEE-754 boundary pairs (e.g. 0.28 + 0.02 = 0.30000000000000004 > 0.30) must satisfy zero-epsilon validation
+    const std::pair<double, double> edgePairs[] = {{0.28, 0.30}, {0.40, 0.42}, {0.68, 0.70}};
+    rawlab::CatalogRepository catalog;
+    for (const auto& [lo, hi] : edgePairs) {
+        rawlab::ToneCurveParametricState ps{};
+        if (hi <= 0.75 && lo <= 0.45) {
+            ps.splitShadow = static_cast<float>(lo);
+            ps.splitMidtone = static_cast<float>(hi);
+            ps.splitHighlight = 0.75f;
+        } else {
+            ps.splitShadow = 0.25f;
+            ps.splitMidtone = static_cast<float>(lo);
+            ps.splitHighlight = static_cast<float>(hi);
+        }
+        const rawlab::ToneCurveParametricState norm = ps.normalized();
+        const QJsonObject j = norm.toJson();
+        QVERIFY(j.value(QStringLiteral("split_shadow")).toDouble() + 0.02 <= j.value(QStringLiteral("split_midtone")).toDouble());
+        QVERIFY(j.value(QStringLiteral("split_midtone")).toDouble() + 0.02 <= j.value(QStringLiteral("split_highlight")).toDouble());
+        rawlab::DarkroomState ds{};
+        ds.params.toneCurve.parametric = norm;
+        rawlab::ExportOptions expOpts{};
+        expOpts.outputPath = QStringLiteral("/tmp/split_out.jpg");
+        const std::string recipeJson = rawlab::buildCanonicalEditStateJson(ds, catalog, true, QStringLiteral("/tmp/split.png"), &expOpts);
+        sony2fuji_blob errBlob{};
+        const sony2fuji_status vst = sony2fuji_edit_recipe_validate_json(recipeJson.c_str(), &errBlob);
+        const QString errStr = (errBlob.data && errBlob.size_bytes > 0)
+            ? QString::fromUtf8(static_cast<const char*>(errBlob.data), static_cast<qsizetype>(errBlob.size_bytes))
+            : QString();
+        sony2fuji_release_blob(&errBlob);
+        QVERIFY2(vst == SONY2FUJI_STATUS_OK, qPrintable(errStr));
+    }
 }
 
 void HistoryCurveColorTests::testRfb1RecipeParityAndPixelRender() {
@@ -308,6 +346,16 @@ void HistoryCurveColorTests::testMasterRecipeCurveHslGradingLifecycle() {
     const bool hadGrading = ctrl.colorGradingModified();
     QVERIFY(hadCurve || hadHsl || hadGrading);
 
+    // Master Recipe strength adjustment must record in Undo/Redo stack
+    const int beforeStrengthUndo = ctrl.undoCount();
+    ctrl.setLookStrength(0.60, false);
+    QCOMPARE(ctrl.undoCount(), beforeStrengthUndo + 1);
+    QVERIFY(std::abs(ctrl.lookStrength() - 0.60) < 1e-4);
+    ctrl.undo();
+    QVERIFY(std::abs(ctrl.lookStrength() - 1.0) < 1e-4);
+    ctrl.redo();
+    QVERIFY(std::abs(ctrl.lookStrength() - 0.60) < 1e-4);
+
     // User explicitly resets HSL & Curve on top of Master Recipe -> must persist across reload without re-injecting recipe defaults
     ctrl.resetHslAll();
     ctrl.resetToneCurveAll();
@@ -375,20 +423,45 @@ void HistoryCurveColorTests::testEditsDbRoundTripAndCliInterop() {
     QCOMPARE(loaded.params.sCurve, 0.0f);
     QVERIFY(loaded.preservedSettings.value(QStringLiteral("lensCorrection")).toObject().value(QStringLiteral("distortion")).toBool());
 
-    // Verify native sony2fuji CLI can read the saved edits.db record cleanly
-    if (QFileInfo::exists(cliBinaryPath())) {
-        QProcess proc;
-        proc.start(cliBinaryPath(), {
-            QStringLiteral("edits"), QStringLiteral("show"),
-            QStringLiteral("--data-dir"), dataDir,
-            photoPath
-        });
-        QVERIFY(proc.waitForFinished(8000));
-        const QByteArray stdoutBytes = proc.readAllStandardOutput();
-        if (proc.exitCode() == 0) {
-            QVERIFY(stdoutBytes.contains("toneCurveConfig") || stdoutBytes.contains("colorGrading") || stdoutBytes.contains("hsl"));
-        }
-    }
+    // Unconditional validation: canonical recipe JSON + native SQLite store readback
+    rawlab::ExportOptions expOpts{};
+    expOpts.outputPath = tmp.filePath(QStringLiteral("validated_out.jpg"));
+    const std::string loadedRecipeJson = rawlab::buildCanonicalEditStateJson(loaded, catalog, true, photoPath, &expOpts);
+    sony2fuji_blob errBlob{};
+    const sony2fuji_status valSt = sony2fuji_edit_recipe_validate_json(loadedRecipeJson.c_str(), &errBlob);
+    const QString valErr = (errBlob.data && errBlob.size_bytes > 0)
+        ? QString::fromUtf8(static_cast<const char*>(errBlob.data), static_cast<qsizetype>(errBlob.size_bytes))
+        : QString();
+    sony2fuji_release_blob(&errBlob);
+    QVERIFY2(valSt == SONY2FUJI_STATUS_OK, qPrintable(valErr));
+
+    sony2fuji_store* nativeStore = nullptr;
+    const QByteArray dirUtf8 = dataDir.toUtf8();
+    QCOMPARE(sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore), SONY2FUJI_STATUS_OK);
+    QVERIFY(nativeStore != nullptr);
+    sony2fuji_blob listBlob{};
+    QCOMPARE(sony2fuji_edits_list(nativeStore, &listBlob), SONY2FUJI_STATUS_OK);
+    const QJsonObject listObj = QJsonDocument::fromJson(
+        QByteArray(static_cast<const char*>(listBlob.data), static_cast<qsizetype>(listBlob.size_bytes))
+    ).object();
+    sony2fuji_release_blob(&listBlob);
+    QCOMPARE(listObj.value(QStringLiteral("unusable")).toArray().size(), 0);
+    QVERIFY(!listObj.value(QStringLiteral("keys")).toArray().isEmpty());
+    const QByteArray storedKey = listObj.value(QStringLiteral("keys")).toArray().first().toString().toUtf8();
+    int32_t foundNative = 0;
+    sony2fuji_blob recBlob{};
+    QCOMPARE(sony2fuji_edits_get(nativeStore, storedKey.constData(), 0, &foundNative, &recBlob), SONY2FUJI_STATUS_OK);
+    QCOMPARE(foundNative, 1);
+    const QJsonObject recObj = QJsonDocument::fromJson(
+        QByteArray(static_cast<const char*>(recBlob.data), static_cast<qsizetype>(recBlob.size_bytes))
+    ).object();
+    sony2fuji_release_blob(&recBlob);
+    sony2fuji_store_close(nativeStore);
+    const QJsonObject storedSettings = recObj.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+    QVERIFY(storedSettings.value(QStringLiteral("toneCurveConfig")).isObject());
+    QVERIFY(storedSettings.value(QStringLiteral("colorGrading")).isObject());
+    QVERIFY(storedSettings.value(QStringLiteral("hsl")).isObject());
+    QCOMPARE(storedSettings.value(QStringLiteral("toneCurve")).toDouble(-1.0), 0.0);
 }
 
 void HistoryCurveColorTests::testUndoRedoMultiStepAndGestureCoalescing() {
@@ -485,6 +558,38 @@ void HistoryCurveColorTests::testUndoRedoMultiStepAndGestureCoalescing() {
     QCOMPARE(ctrl.undoCount(), 0);
     QCOMPARE(ctrl.redoCount(), 0);
 
+    // Raster relative WB edits must record in Undo/Redo and reset via resetAdjustments()
+    ctrl.setWbTempKelvin(7400.0, false);
+    QCOMPARE(ctrl.undoCount(), 1);
+    QVERIFY(ctrl.hasModifiedAdjustments());
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 7400.0) < 1e-2);
+    ctrl.resetAdjustments();
+    QCOMPARE(ctrl.undoCount(), 2);
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1e-2);
+    ctrl.undo();
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 7400.0) < 1e-2);
+    ctrl.undo();
+    QVERIFY(std::abs(ctrl.wbTempKelvin() - 6500.0) < 1e-2);
+
+    // Net-zero active drag followed by mid-drag undo() must undo the real prior step (no phantom no-op)
+    ctrl.setExposureEv(0.4, false);
+    QCOMPARE(ctrl.undoCount(), 1);
+    ctrl.setContrast(0.3, true);
+    ctrl.setContrast(0.0, true);  // back to start without release
+    ctrl.undo();                  // must prune net-zero contrast drag and undo exposure=0.4!
+    QCOMPARE(ctrl.exposureEv(), 0.0);
+    QCOMPARE(ctrl.undoCount(), 0);
+    QCOMPARE(ctrl.redoCount(), 1);
+
+    // Net-zero active drag followed by switching to another control without release must prune phantom entry
+    ctrl.setContrast(0.25, true);
+    ctrl.setContrast(0.0, true);  // back to start without release
+    ctrl.setHighlights(0.30, false);
+    QCOMPARE(ctrl.undoCount(), 1);
+    ctrl.undo();
+    QCOMPARE(ctrl.highlights(), 0.0);
+    QCOMPARE(ctrl.undoCount(), 0);
+
     // External hot-reload clears history cleanly
     ctrl.setExposureEv(0.75, false);
     QVERIFY(ctrl.flushPendingSave());
@@ -552,6 +657,16 @@ void HistoryCurveColorTests::testQmlUiInstantiationAndUndoBindings() {
 
     ctrl->redo();
     QCOMPARE(lumSwitch->property("checked").toBool(), true);
+
+    // Activate Color tab and verify mini color wheel sizes to non-zero layout dimensions (>= 70x70)
+    auto* dock = win->findChild<QQuickItem*>(QStringLiteral("inspectorDock"));
+    QVERIFY(dock != nullptr);
+    dock->setProperty("activeGroup", QStringLiteral("color"));
+    QTest::qWait(80);
+    auto* miniWheel = findQuickItemByObjectName(dock, QStringLiteral("gradingMiniWheel_0"));
+    QVERIFY(miniWheel != nullptr);
+    QVERIFY2(miniWheel->width() >= 70.0 && miniWheel->height() >= 70.0,
+             qPrintable(QStringLiteral("miniWheel size=%1x%2").arg(miniWheel->width()).arg(miniWheel->height())));
     QVERIFY(warnings.isEmpty());
 }
 

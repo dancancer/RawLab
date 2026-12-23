@@ -159,6 +159,7 @@ void DevelopController::openFile(const QString& path) {
                                 editStore_.loadPhotoEdit(normalizedPath, catalog_, loadedState);
     const bool isV4RawForCs = !isRasterPhoto_ && !isX3fPhoto_;
     if (loadedFromDisk) {
+        loadedState.params.rasterInput = isRasterPhoto_;
         loadedState.params.x3fInput = isX3fPhoto_;
         openBaselineCaptureSharpening_ = (isV4RawForCs && loadedState.params.processingVersion == 4u &&
             !loadedState.params.captureSharpening.isLegacyV4Default() &&
@@ -170,6 +171,7 @@ void DevelopController::openFile(const QString& path) {
         emit adjustmentsChanged();
     } else if (hadPhoto || state_.isNeutral()) {
         state_ = DarkroomState{};
+        state_.params.rasterInput = isRasterPhoto_;
         state_.params.x3fInput = isX3fPhoto_;
         openBaselineCaptureSharpening_ = isV4RawForCs
             ? captureSharpeningDefaults_.toNewRawSettings()
@@ -179,9 +181,12 @@ void DevelopController::openFile(const QString& path) {
         lastCommittedState_ = state_;
         emit adjustmentsChanged();
     } else {
+        state_.params.rasterInput = isRasterPhoto_;
         state_.params.x3fInput = isX3fPhoto_;
         openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
         lastCommittedState_ = DarkroomState{};
+        lastCommittedState_.params.rasterInput = isRasterPhoto_;
+        lastCommittedState_.params.x3fInput = isX3fPhoto_;
         if (!state_.isNeutral(openBaselineCaptureSharpening_)) {
             dirtySave_ = true;
         }

@@ -312,14 +312,16 @@ ToneCurveParametricState ToneCurveParametricState::normalized() const noexcept {
     double s0 = round4(std::clamp(std::isfinite(splitShadow) ? static_cast<double>(splitShadow) : 0.25, 0.05, 0.45));
     double s1 = round4(std::clamp(std::isfinite(splitMidtone) ? static_cast<double>(splitMidtone) : 0.50, 0.25, 0.75));
     double s2 = round4(std::clamp(std::isfinite(splitHighlight) ? static_cast<double>(splitHighlight) : 0.75, 0.55, 0.95));
-    if (s0 + 0.02 > s1) {
-        s1 = std::min(0.75, round4(s0 + 0.02));
-        if (s0 + 0.02 > s1) s0 = std::max(0.05, round4(s1 - 0.02));
-    }
-    if (s1 + 0.02 > s2) {
-        s2 = std::min(0.95, round4(s1 + 0.02));
-        if (s1 + 0.02 > s2) s1 = std::max(0.25, round4(s2 - 0.02));
-    }
+    auto r4f = [](double v) noexcept { return round4(static_cast<double>(static_cast<float>(v))); };
+    auto enforceGap = [&](double& lo, double& hi, double loMin, double hiMax) noexcept {
+        if (r4f(lo) + 0.02 > r4f(hi)) {
+            hi = std::min(hiMax, round4(r4f(lo) + 0.02));
+            while (r4f(lo) + 0.02 > r4f(hi) && round4(hi + 0.0001) <= hiMax) hi = round4(hi + 0.0001);
+            while (r4f(lo) + 0.02 > r4f(hi) && round4(lo - 0.0001) >= loMin) lo = round4(lo - 0.0001);
+        }
+    };
+    enforceGap(s0, s1, 0.05, 0.75);
+    enforceGap(s1, s2, 0.25, 0.95);
     p.splitShadow = static_cast<float>(s0);
     p.splitMidtone = static_cast<float>(s1);
     p.splitHighlight = static_cast<float>(s2);

@@ -51,6 +51,7 @@ Rectangle {
             spacing: 12
             Text {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 text: (item.checkedState ? "✓ " : "") + item.text
                 color: item.enabled ? (item.checkedState ? "#f2ce48" : "#eeeef2") : "#787882"
                 font.pixelSize: 12

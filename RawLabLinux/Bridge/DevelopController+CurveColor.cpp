@@ -208,8 +208,10 @@ void DevelopController::setParametricShadows(double value, bool interactive) {
 }
 
 void DevelopController::setParametricSplitShadow(double value, bool interactive) {
-    const double hi = std::min(0.45, static_cast<double>(state_.params.toneCurve.parametric.splitMidtone) - 0.02);
-    const double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.25, 0.05, std::max(0.05, hi)) * 10000.0) / 10000.0;
+    auto r4f = [](double v) noexcept { return std::round(static_cast<double>(static_cast<float>(v)) * 10000.0) / 10000.0; };
+    const double mid = r4f(state_.params.toneCurve.parametric.splitMidtone);
+    double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.25, 0.05, std::min(0.45, std::max(0.05, mid - 0.02))) * 10000.0) / 10000.0;
+    while (r4f(clean) + 0.02 > mid && clean > 0.05) clean = std::max(0.05, std::round((clean - 0.0001) * 10000.0) / 10000.0);
     const float clamped = static_cast<float>(clean);
     const QString gKey = QStringLiteral("curve.param.splitShadow");
     if (std::abs(clamped - state_.params.toneCurve.parametric.splitShadow) < 1e-5f) {
@@ -226,9 +228,14 @@ void DevelopController::setParametricSplitShadow(double value, bool interactive)
 }
 
 void DevelopController::setParametricSplitMidtone(double value, bool interactive) {
-    const double lo = std::max(0.25, static_cast<double>(state_.params.toneCurve.parametric.splitShadow) + 0.02);
-    const double hi = std::min(0.75, static_cast<double>(state_.params.toneCurve.parametric.splitHighlight) - 0.02);
-    const double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.50, lo, std::max(lo, hi)) * 10000.0) / 10000.0;
+    auto r4f = [](double v) noexcept { return std::round(static_cast<double>(static_cast<float>(v)) * 10000.0) / 10000.0; };
+    const double sh = r4f(state_.params.toneCurve.parametric.splitShadow);
+    const double hiSplit = r4f(state_.params.toneCurve.parametric.splitHighlight);
+    const double lo = std::max(0.25, sh + 0.02);
+    const double hi = std::min(0.75, hiSplit - 0.02);
+    double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.50, lo, std::max(lo, hi)) * 10000.0) / 10000.0;
+    while (sh + 0.02 > r4f(clean) && clean < 0.75) clean = std::min(0.75, std::round((clean + 0.0001) * 10000.0) / 10000.0);
+    while (r4f(clean) + 0.02 > hiSplit && clean > 0.25) clean = std::max(0.25, std::round((clean - 0.0001) * 10000.0) / 10000.0);
     const float clamped = static_cast<float>(clean);
     const QString gKey = QStringLiteral("curve.param.splitMidtone");
     if (std::abs(clamped - state_.params.toneCurve.parametric.splitMidtone) < 1e-5f) {
@@ -245,8 +252,11 @@ void DevelopController::setParametricSplitMidtone(double value, bool interactive
 }
 
 void DevelopController::setParametricSplitHighlight(double value, bool interactive) {
-    const double lo = std::max(0.55, static_cast<double>(state_.params.toneCurve.parametric.splitMidtone) + 0.02);
-    const double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.75, lo, 0.95) * 10000.0) / 10000.0;
+    auto r4f = [](double v) noexcept { return std::round(static_cast<double>(static_cast<float>(v)) * 10000.0) / 10000.0; };
+    const double mid = r4f(state_.params.toneCurve.parametric.splitMidtone);
+    const double lo = std::max(0.55, mid + 0.02);
+    double clean = std::round(std::clamp(std::isfinite(value) ? value : 0.75, lo, 0.95) * 10000.0) / 10000.0;
+    while (mid + 0.02 > r4f(clean) && clean < 0.95) clean = std::min(0.95, std::round((clean + 0.0001) * 10000.0) / 10000.0);
     const float clamped = static_cast<float>(clean);
     const QString gKey = QStringLiteral("curve.param.splitHighlight");
     if (std::abs(clamped - state_.params.toneCurve.parametric.splitHighlight) < 1e-5f) {

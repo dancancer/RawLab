@@ -1,5 +1,7 @@
 #include "EditHistoryLedger.h"
 
+#include <cmath>
+
 namespace rawlab {
 
 EditableSnapshot EditableSnapshot::fromState(const DarkroomState& state) {
@@ -27,7 +29,10 @@ void EditableSnapshot::applyToState(DarkroomState& dst) const {
 }
 
 bool EditableSnapshot::operator==(const EditableSnapshot& other) const {
+    const bool strengthEq = (lookKind != QStringLiteral("recipe") ||
+                             std::abs(params.lookStrength - other.params.lookStrength) < 1e-6f);
     return params == other.params &&
+           strengthEq &&
            lookKind == other.lookKind &&
            lookId == other.lookId &&
            masterRecipeSettingsVersion == other.masterRecipeSettingsVersion &&
@@ -46,6 +51,10 @@ void EditHistoryLedger::recordBeforeMutation(
             activeGestureKey_.clear();
         }
         return;
+    }
+
+    if (!activeGestureKey_.isEmpty()) {
+        (void)endGesture({}, beforeState);
     }
 
     Entry entry{EditableSnapshot::fromState(beforeState), labelKey};
@@ -96,7 +105,7 @@ QString EditHistoryLedger::topRedoLabelKey() const {
 }
 
 bool EditHistoryLedger::undo(DarkroomState& inOutState) {
-    activeGestureKey_.clear();
+    (void)endGesture({}, inOutState);
     if (undoStack_.empty()) {
         return false;
     }
@@ -114,7 +123,7 @@ bool EditHistoryLedger::undo(DarkroomState& inOutState) {
 }
 
 bool EditHistoryLedger::redo(DarkroomState& inOutState) {
-    activeGestureKey_.clear();
+    (void)endGesture({}, inOutState);
     if (redoStack_.empty()) {
         return false;
     }

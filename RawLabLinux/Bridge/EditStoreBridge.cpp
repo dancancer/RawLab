@@ -27,12 +27,7 @@ void writeDetailEffectsToSettings(const SdrDevelopParams& params, bool isRaster,
 }  // namespace detail_store
 
 namespace curve_color_store {
-void parseCurveColorFromSettings(
-    const QJsonObject& settings,
-    const MasterRecipeInfo* recipe,
-    int effectiveRecipeVer,
-    SdrDevelopParams& outParams
-);
+void parseCurveColorFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
 void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings);
 }  // namespace curve_color_store
 
@@ -317,12 +312,7 @@ void parseRecordIntoDarkroomState(
         outState.filmEmulsion = AnalogFilmState::fromJson(settings.value(QStringLiteral("filmEmulsion")).toObject());
     }
     detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
-    const MasterRecipeInfo* recipeInfo = (outState.lookKind == QStringLiteral("recipe"))
-        ? catalog.findMasterRecipe(outState.lookId)
-        : nullptr;
-    curve_color_store::parseCurveColorFromSettings(
-        settings, recipeInfo, outState.masterRecipeSettingsVersion, outState.params
-    );
+    curve_color_store::parseCurveColorFromSettings(settings, outState.params);
 }
 
 QJsonObject buildMergedMacRecord(

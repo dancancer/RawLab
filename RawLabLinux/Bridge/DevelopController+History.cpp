@@ -41,6 +41,9 @@ void DevelopController::finishHistoryGesture(const QString& gestureKey) {
     if (history_.endGesture(gestureKey, state_)) {
         emit historyChanged();
     }
+    if (dirtySave_ && autoSaveTimerEnabled_ && !externalReloadBannerVisible_ && !saveTimer_.isActive()) {
+        saveTimer_.start();
+    }
 }
 
 void DevelopController::clearHistory() {
@@ -491,6 +494,7 @@ void DevelopController::resetAdjustments() {
     reset.processingVersion = state_.params.processingVersion;
     reset.x3fMode = state_.params.x3fMode;
     reset.exposureMode = state_.params.exposureMode;
+    reset.rasterInput = isRasterPhoto_;
     reset.x3fInput = isX3fPhoto_;
     if (!isRasterPhoto_ && !isX3fPhoto_ && reset.processingVersion == 4u) {
         reset.captureSharpening = openBaselineCaptureSharpening_;

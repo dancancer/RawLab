@@ -25,6 +25,8 @@ double wrapHue(double deg) noexcept {
 }  // namespace
 
 ColorWheelItem::ColorWheelItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
+    setImplicitWidth(72.0);
+    setImplicitHeight(72.0);
     setAcceptedMouseButtons(Qt::LeftButton);
     setAntialiasing(true);
 }
@@ -48,6 +50,9 @@ void ColorWheelItem::setSaturation(double saturation) {
 void ColorWheelItem::setInteractiveEnabled(bool enabled) {
     if (enabled == interactiveEnabled_) return;
     interactiveEnabled_ = enabled;
+    if (!interactiveEnabled_) {
+        dragging_ = false;
+    }
     emit interactiveEnabledChanged();
     update();
 }
@@ -192,7 +197,9 @@ void ColorWheelItem::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
     dragging_ = false;
-    emitFromPointer(event->position(), (event->modifiers() & Qt::ShiftModifier) != 0, false);
+    if (interactiveEnabled_) {
+        emitFromPointer(event->position(), (event->modifiers() & Qt::ShiftModifier) != 0, false);
+    }
     event->accept();
 }
 

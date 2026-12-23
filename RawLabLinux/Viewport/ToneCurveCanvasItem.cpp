@@ -43,13 +43,25 @@ ToneCurveCanvasItem::ToneCurveCanvasItem(QQuickItem* parent) : QQuickPaintedItem
 void ToneCurveCanvasItem::setController(DevelopController* controller) {
     if (controller_.data() == controller) return;
     if (controller_) {
-        disconnect(controller_, &DevelopController::adjustmentsChanged, this, &QQuickItem::update);
-        disconnect(controller_, &DevelopController::frameInfoChanged, this, &QQuickItem::update);
+        disconnect(controller_, nullptr, this, nullptr);
     }
     controller_ = controller;
+    draggedIndex_ = -1;
+    hoveredIndex_ = -1;
     if (controller_) {
         connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
         connect(controller_, &DevelopController::frameInfoChanged, this, [this] { update(); });
+        connect(controller_, &DevelopController::historyChanged, this, [this] {
+            if (draggedIndex_ != -1) {
+                draggedIndex_ = -1;
+                update();
+            }
+        });
+        connect(controller_, &DevelopController::photoStateChanged, this, [this] {
+            draggedIndex_ = -1;
+            hoveredIndex_ = -1;
+            update();
+        });
     }
     emit controllerChanged();
     update();
@@ -77,6 +89,9 @@ void ToneCurveCanvasItem::setParametricMode(bool parametric) {
 void ToneCurveCanvasItem::setInteractiveEnabled(bool enabled) {
     if (enabled == interactiveEnabled_) return;
     interactiveEnabled_ = enabled;
+    if (!interactiveEnabled_) {
+        draggedIndex_ = -1;
+    }
     emit interactiveEnabledChanged();
     update();
 }

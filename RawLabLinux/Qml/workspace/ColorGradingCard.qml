@@ -48,8 +48,8 @@ Rectangle {
 
             EditorIcon {
                 kind: "ColorGrading"
-                width: 15
-                height: 15
+                Layout.preferredWidth: 15
+                Layout.preferredHeight: 15
                 color: root.controller.colorGradingModified ? "#f2ce48" : "#c6c6d0"
             }
 
@@ -65,8 +65,8 @@ Rectangle {
 
             Rectangle {
                 visible: root.controller.colorGradingModified
-                width: 6
-                height: 6
+                Layout.preferredWidth: 6
+                Layout.preferredHeight: 6
                 radius: 3
                 color: "#f2ce48"
             }
@@ -113,8 +113,8 @@ Rectangle {
                     ColorWheelItem {
                         objectName: "gradingMiniWheel_" + index
                         Layout.alignment: Qt.AlignHCenter
-                        width: 72
-                        height: 72
+                        Layout.preferredWidth: 72
+                        Layout.preferredHeight: 72
                         compact: true
                         hue: wState.hue || 0.0
                         saturation: wState.saturation || 0.0
@@ -175,8 +175,8 @@ Rectangle {
                         }
                         Rectangle {
                             visible: zoneMod && !selected
-                            width: 4
-                            height: 4
+                            Layout.preferredWidth: 4
+                            Layout.preferredHeight: 4
                             radius: 2
                             color: "#f2ce48"
                         }
@@ -196,8 +196,8 @@ Rectangle {
             objectName: "gradingGlobalWheel"
             visible: root.activeZone === 3
             Layout.alignment: Qt.AlignHCenter
-            width: 112
-            height: 112
+            Layout.preferredWidth: 112
+            Layout.preferredHeight: 112
             compact: false
             hue: root.controller.gradingGlobal.hue || 0.0
             saturation: root.controller.gradingGlobal.saturation || 0.0
