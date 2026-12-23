@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QPointer>
 #include <QTemporaryDir>
 
 using namespace rawlab;
@@ -52,7 +53,9 @@ struct Rig : QObject {
         session = std::make_unique<CameraTetherSession>(
             std::make_unique<FakeCameraTransport>(camera), CameraImportStore::Locations{root, metadata}, timing_);
         CameraTetherSession* s = session.get();
-        connect(s, &CameraTetherSession::statusChanged, this, [this, s] { phases.push_back(s->status().phase); });
+        connect(s, &CameraTetherSession::statusChanged, this, [this, live = QPointer(s)] {
+            if (live) phases.push_back(live->status().phase);  // 排着队的信号可能在会话销毁之后才送到
+        });
         connect(s, &CameraTetherSession::camerasFound, this, [this](const QVector<CameraPort>& found) { scans.push_back(found); });
         connect(s, &CameraTetherSession::cardListed, this, [this](const QVector<CardPhoto>& photos) { listings.push_back(photos); });
         connect(s, &CameraTetherSession::photoImported, this, [this](const ImportedOriginal& original) { imported.push_back(original); });
