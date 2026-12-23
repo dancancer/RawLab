@@ -373,7 +373,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         )
     }
 
-    /// 蒙版没被接受时只去掉这一项，并给出原因，由调用方把这一步显示为失败。
+    /// 蒙版没被接受时只去掉这一项，refusal 是这一步要显示的说明，由调用方标成失败。
     private static func sanitize(
         _ response: AgentVlmPlannerResponse, currentParams: [String: JSONValue], stored: LocalMaskStackSettings, isHDR: Bool
     ) -> (report: AgentV25ParameterMapper.ClampReport, refusal: String?) {
@@ -388,7 +388,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
             changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true
         )
-        if refusal == nil, report.clampedOrScrubbedFields.contains("local.masks") { refusal = "local.masks was not applied" }
+        if refusal == nil, report.clampedOrScrubbedFields.contains("local.masks") { refusal = response.reasoning }
         return (report, refusal)
     }
 
