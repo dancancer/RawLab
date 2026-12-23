@@ -141,7 +141,8 @@ AiDenoiseController::ModelSnapshot AiDenoiseController::readModel(const AiModelS
 }
 
 void AiDenoiseController::activate() {
-    if (probeRequested_) return;
+    // 没有可用显卡时，打开面板就重新检测一次，插上显卡或装好驱动后不用重启应用。
+    if (probeRequested_ && !std::holds_alternative<AiNoHardware>(state_)) return;
     probeRequested_ = true;
     startProbe();
 }

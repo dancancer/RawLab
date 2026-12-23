@@ -151,7 +151,8 @@ bool AiDenoiseController::syncForRender() {
 }
 
 void AiDenoiseController::synchronize(int delayMs) {
-    activate();
+    // 每次渲染都会走到这里，只保证检测过一次；重新检测由打开面板或用户点击触发。
+    if (!probeRequested_) activate();
     if (!aiModelUsable(state_) || modelCancel_) return;
     if (const QString reason = photoBlockReason(); !reason.isEmpty()) {
         stopPrepare();

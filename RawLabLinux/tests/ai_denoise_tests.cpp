@@ -243,6 +243,29 @@ private slots:
         QCOMPARE(device.value(QStringLiteral("error")).toString(), QStringLiteral("hide lavapipe and try again"));
     }
 
+    void openingThePanelRetriesAMissingGpuButRenderingDoesNot() {
+        Editor editor;
+        editor.installModel();
+        editor.core->capability.hardware = false;
+        const QString photo = fixture("bayer-demosaic.dng");
+        editor.saveEditWithAi(photo);
+        editor.controller.openFile(photo);
+        QTRY_COMPARE(editor.ai().phase(), Phase::NoHardware);
+        for (const double ev : {0.1, 0.2, 0.3}) {
+            editor.controller.setExposureEv(ev);
+            QTest::qWait(60);
+        }
+        QCOMPARE(editor.core->probes.load(), 1);
+
+        editor.core->capability.hardware = true;
+        editor.ai().activate();
+        QTRY_COMPARE(editor.core->requests().size(), size_t{1});
+        QCOMPARE(editor.core->probes.load(), 2);
+        editor.ai().activate();
+        QTest::qWait(60);
+        QCOMPARE(editor.core->probes.load(), 2);
+    }
+
     void probingIsLazyAndOffTheUiThread() {
         class ThreadProbe final : public rawlab::AiDenoiseCore {
         public:

@@ -233,7 +233,7 @@ int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     const QCommandLineOption previewEdgeOpt(QStringLiteral("preview-edge"), QStringLiteral("Preview long edge in pixels (0 = native)."), QStringLiteral("px"));
     const QCommandLineOption sizeOpt(QStringLiteral("window-size"), QStringLiteral("Override window size as WxH (>= 1000x680)."), QStringLiteral("WxH"));
     const QCommandLineOption openDrawerOpt(QStringLiteral("open-drawer"), QStringLiteral("Open compact library overlay drawer on startup."));
-    const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, or color."), QStringLiteral("tab"));
+    const QCommandLineOption tabOpt(QStringLiteral("inspector-tab"), QStringLiteral("Initial inspector tab: looks, light, color, or detail."), QStringLiteral("tab"));
     const QCommandLineOption lookOpt(QStringLiteral("look"), QStringLiteral("Apply a bundled look id on startup."), QStringLiteral("id"));
     const QCommandLineOption recipeOpt(QStringLiteral("master-recipe"), QStringLiteral("Apply a master recipe id on startup."), QStringLiteral("id"));
     const QCommandLineOption openProcessingOpt(QStringLiteral("open-processing"), QStringLiteral("Open processing settings popup on startup."));
@@ -316,7 +316,8 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
     }
     if (opts.inspectorTab == QStringLiteral("looks") ||
         opts.inspectorTab == QStringLiteral("light") ||
-        opts.inspectorTab == QStringLiteral("color")) {
+        opts.inspectorTab == QStringLiteral("color") ||
+        opts.inspectorTab == QStringLiteral("detail")) {
         if (QObject* inspector = window->property("inspectorDock").value<QObject*>()) {
             inspector->setProperty("activeGroup", opts.inspectorTab);
         }
