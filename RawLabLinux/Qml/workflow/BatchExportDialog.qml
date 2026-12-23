@@ -316,6 +316,7 @@ Popup {
             }
             SpinBox {
                 id: batchLongEdgeSpin
+                objectName: "batchLongEdgeSpin"
                 visible: root.limitLongEdge
                 Layout.preferredWidth: 126
                 Layout.preferredHeight: 26
@@ -482,11 +483,18 @@ Popup {
                 enabled: (!root.wf || !root.wf.batchExportRunning) && root.targetCount > 0 && root.outputDir.trim().length > 0
                 text: root.controller.trKey("开始批量导出")
                 onClicked: {
-                    if (root.limitLongEdge && batchLongEdgeSpin.contentItem) {
-                        const parsed = parseInt(batchLongEdgeSpin.contentItem.text, 10)
-                        if (!isNaN(parsed)) {
-                            root.longEdgePx = Math.max(512, Math.min(65500, parsed))
-                            batchLongEdgeSpin.value = root.longEdgePx
+                    if (batchLongEdgeSpin.activeFocus) {
+                        root.forceActiveFocus()
+                    }
+                    if (root.limitLongEdge && batchLongEdgeSpin.contentItem && batchLongEdgeSpin.contentItem.text !== undefined) {
+                        const txt = String(batchLongEdgeSpin.contentItem.text).trim()
+                        if (txt.length > 0) {
+                            try {
+                                const parsed = Number(batchLongEdgeSpin.valueFromText(txt, batchLongEdgeSpin.locale))
+                                if (isFinite(parsed)) {
+                                    root.longEdgePx = Math.max(batchLongEdgeSpin.from, Math.min(batchLongEdgeSpin.to, Math.round(parsed)))
+                                }
+                            } catch (e) {}
                         }
                     }
                     if (root.wf) {

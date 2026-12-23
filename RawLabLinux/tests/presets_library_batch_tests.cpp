@@ -518,6 +518,27 @@ private slots:
                 std::make_pair(5600.0, 0.0), expOut, changed, &err
             ), qPrintable(err));
             QCOMPARE(expOut.masterRecipeSettingsVersion, 5);
+
+            // 2b) Capturing v5 Master Recipe with detail == false (keeping looks/light/curve/wb/color/effects) MUST preserve full recipe
+            rawlab::TransferModuleScope noDetailScope = rawlab::TransferModuleScope::copyDefault();
+            noDetailScope.detail = false;
+            QJsonObject noDetailPayload;
+            QVERIFY2(
+                rawlab::AdjustmentTransferBridge::captureTransferPayload(
+                    rasterRecipe, catalog, true, QStringLiteral("/tmp/r.png"), noDetailScope, noDetailPayload, &err
+                ),
+                qPrintable(err)
+            );
+            rawlab::DarkroomState noDetailOut{};
+            QVERIFY2(
+                rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+                    noDetailPayload, rawlab::DarkroomState{}, catalog, true, false, QStringLiteral("/tmp/t2.png"),
+                    std::nullopt, noDetailOut, changed, &err
+                ),
+                qPrintable(err)
+            );
+            QCOMPARE(noDetailOut.lookKind, QStringLiteral("recipe"));
+            QCOMPARE(noDetailOut.lookId, mr.id);
         }
 
         // 3) Standalone non-recipe B&W payload fails with localized incompatible message
@@ -620,6 +641,16 @@ private slots:
         QVERIFY(QFileInfo::exists(malformedXmp));
         QCOMPARE(readUtf8File(malformedXmp), brokenXml);
         QVERIFY(QFile::remove(malformedPhoto) && QFile::remove(malformedXmp));
+
+        // Valid XML without <rdf:Description> fails closed and must NOT be deleted or overwritten by neutral clear
+        const QString nonRdfPhoto = createTestPng(photoDir.filePath(QStringLiteral("05_nonrdf.png")), QColor(70, 70, 70));
+        const QString nonRdfXmp = photoDir.filePath(QStringLiteral("05_nonrdf.xmp"));
+        const QString nonRdfXml = QStringLiteral("<customMeta version=\"1\"><note>keep</note></customMeta>\n");
+        writeUtf8File(nonRdfXmp, nonRdfXml);
+        QVERIFY(!rawlab::XmpSidecarMetadata::writeSidecar(nonRdfPhoto, rawlab::PhotoCullMetadata{}));
+        QVERIFY(QFileInfo::exists(nonRdfXmp));
+        QCOMPARE(readUtf8File(nonRdfXmp), nonRdfXml);
+        QVERIFY(QFile::remove(nonRdfPhoto) && QFile::remove(nonRdfXmp));
 
         // Clearing 01_alpha cull metadata keeps file on disk because third-party tags exist
         QVERIFY(rawlab::XmpSidecarMetadata::writeSidecar(p1, rawlab::PhotoCullMetadata{}));
@@ -811,6 +842,16 @@ private slots:
         QFile fAfter(pairJpg);
         QVERIFY(fAfter.open(QIODevice::ReadOnly));
         QCOMPARE(fAfter.readAll(), origBytes);
+
+        // Under SkipExisting, source-same-path reports skipped (0 failed) and keeps source untouched
+        doneSpy.clear();
+        QVERIFY(ctrl.workflow()->startBatchExport(
+            pairDir.path(), QStringLiteral(". ."), 2, 0, 0, 90, 0, 320, 0, false, false
+        ));
+        QVERIFY(ctrl.workflow()->waitForBatchExportFinished(15000));
+        QTRY_COMPARE_WITH_TIMEOUT(doneSpy.count(), 1, 5000);
+        QCOMPARE(ctrl.workflow()->batchExportSkipped(), 1);
+        QCOMPARE(ctrl.workflow()->batchExportFailed(), 0);
     }
 
     void testMainQmlWorkflowIntegrationAndSixLocaleL10n() {
@@ -908,6 +949,43 @@ private slots:
         QTest::keyClick(window, Qt::Key_U);
         QCoreApplication::processEvents();
         QCOMPARE(ctrl->workflow()->currentPhotoPickFlag(), 0);
+
+        // BatchExportDialog SpinBox locale-separator regression (en_US "2,048" & de_DE "2.048" MUST NOT clamp to 512)
+        const QLocale preDialogLocale;
+        auto* batchDlg = window->property("batchExportDialog").value<QObject*>();
+        QVERIFY(batchDlg != nullptr);
+        auto* spinObj = batchDlg->findChild<QObject*>(QStringLiteral("batchLongEdgeSpin"));
+        auto* startBtn = batchDlg->findChild<QObject*>(QStringLiteral("batchExportStartButton"));
+        QVERIFY(spinObj != nullptr && startBtn != nullptr);
+        for (const char* locName : {"en_US", "de_DE"}) {
+            QTemporaryDir batchLocOut;
+            QVERIFY(batchLocOut.isValid());
+            QLocale::setDefault(QLocale(QString::fromLatin1(locName)));
+            spinObj->setProperty("locale", QLocale(QString::fromLatin1(locName)));
+            batchDlg->setProperty("outputDir", batchLocOut.path());
+            batchDlg->setProperty("limitLongEdge", true);
+            batchDlg->setProperty("longEdgePx", 2048);
+            QCoreApplication::processEvents();
+            QMetaObject::invokeMethod(startBtn, "clicked");
+            QVERIFY(ctrl->workflow()->waitForBatchExportFinished(30000));
+            QCoreApplication::processEvents();
+            QCOMPARE(batchDlg->property("longEdgePx").toInt(), 2048);
+        }
+        // Uncommitted typed SpinBox value "3072" commits cleanly on click
+        {
+            QTemporaryDir typedOut;
+            QVERIFY(typedOut.isValid());
+            batchDlg->setProperty("outputDir", typedOut.path());
+            auto* spinContent = spinObj->property("contentItem").value<QObject*>();
+            QVERIFY(spinContent != nullptr);
+            spinContent->setProperty("text", QStringLiteral("3072"));
+            QCoreApplication::processEvents();
+            QMetaObject::invokeMethod(startBtn, "clicked");
+            QVERIFY(ctrl->workflow()->waitForBatchExportFinished(30000));
+            QCoreApplication::processEvents();
+            QCOMPARE(batchDlg->property("longEdgePx").toInt(), 3072);
+        }
+        QLocale::setDefault(preDialogLocale);
 
         // 6-locale L10n completeness audit
         const QStringList p2eKeys = {

@@ -155,6 +155,7 @@ ColumnLayout {
                         text: root.renamingText
                         color: "#eeeef2"
                         font.pixelSize: 11
+                        Component.onCompleted: if (visible) { forceActiveFocus(); selectAll() }
                         onVisibleChanged: if (visible) { forceActiveFocus(); selectAll() }
                         onTextEdited: root.renamingText = text
                         Keys.onEscapePressed: function(event) {

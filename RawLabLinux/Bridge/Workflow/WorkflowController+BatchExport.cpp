@@ -37,10 +37,12 @@ QString sanitizePrefix(const QString& prefix) {
     while (clean.contains(QStringLiteral(".."))) {
         clean.remove(QStringLiteral(".."));
     }
+    clean = clean.trimmed();
     while (clean.startsWith(QLatin1Char('.'))) {
         clean.remove(0, 1);
+        clean = clean.trimmed();
     }
-    return clean.trimmed();
+    return clean;
 }
 
 QStringList resolveBatchOutputPaths(

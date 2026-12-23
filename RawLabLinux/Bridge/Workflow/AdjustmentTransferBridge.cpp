@@ -343,7 +343,7 @@ bool AdjustmentTransferBridge::captureTransferPayload(
 
     const bool includeRecipeDeps =
         (state.lookKind == QStringLiteral("recipe") && !state.lookId.isEmpty() &&
-         scope.looks && scope.color && scope.detail);
+         scope.looks && scope.light && scope.curve && scope.wb && scope.color && scope.effects);
     QJsonArray fieldsArr;
     for (const QString& fid : scope.selectedTransferFields(includeRecipeDeps)) {
         fieldsArr.append(fid);

@@ -131,12 +131,14 @@ bool parseCullXmlContent(
     QXmlStreamReader xr(xmlText);
     xr.setEntityExpansionLimit(0);
     int descDepth = 0;
+    bool foundDescription = false;
     while (!xr.atEnd()) {
         const auto tok = xr.readNext();
         if (tok == QXmlStreamReader::StartElement) {
             const QStringView name = xr.name();
             const QStringView ns = xr.namespaceUri();
             if (name == QLatin1String("Description") && ns == QLatin1String(kRdfNs)) {
+                foundDescription = true;
                 ++descDepth;
                 const auto attrs = xr.attributes();
                 for (const auto& a : attrs) {
@@ -164,6 +166,9 @@ bool parseCullXmlContent(
     }
     if (xr.hasError()) {
         return false;
+    }
+    if (!foundDescription) {
+        outHasThirdParty = true;
     }
 
     if (hasExplicitFlag) {

@@ -46,6 +46,9 @@ SingleExportResult exportSingleBatchItem(
     QString finalOutPath = item.outputPath;
     const bool sameAsSource = isSameCanonicalPath(finalOutPath, item.photoPath);
     if (sameAsSource) {
+        if (item.conflictPolicy == BatchExportConflictPolicy::SkipExisting) {
+            return {QStringLiteral("skipped"), finalOutPath, QString(), 0u};
+        }
         if (item.conflictPolicy == BatchExportConflictPolicy::UniqueSuffix) {
             finalOutPath = BatchExportRunner::resolveUniqueOutputPath(finalOutPath);
         } else {
