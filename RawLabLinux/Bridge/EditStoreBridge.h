@@ -56,7 +56,8 @@ public:
         const DarkroomState& state,
         bool isRaster,
         QString* errorOut = nullptr,
-        EditWriteStamp* outStamp = nullptr
+        EditWriteStamp* outStamp = nullptr,
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
     );
 
     uint64_t bumpSaveEpoch() noexcept { return latestSaveEpoch_.fetch_add(1u, std::memory_order_acq_rel) + 1u; }
@@ -66,7 +67,8 @@ public:
         const QString& photoPath,
         const DarkroomState& state,
         bool isRaster,
-        SaveCompleteCallback onDone = {}
+        SaveCompleteCallback onDone = {},
+        const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
     );
     size_t inFlightSaveCount() const noexcept;
     bool drainPendingSaves(int timeoutMs = 5000);
@@ -81,6 +83,7 @@ private:
         QString photoPath;
         DarkroomState state;
         bool isRaster = false;
+        CaptureSharpeningSettings baselineCs = CaptureSharpeningSettings::v4LegacyDefault();
         SaveCompleteCallback onDone;
     };
 

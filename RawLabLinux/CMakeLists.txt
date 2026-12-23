@@ -23,6 +23,9 @@ set_target_properties(rawlab_sony2fuji PROPERTIES
 )
 
 qt_add_library(rawlab_linux_core STATIC
+    Bridge/DesktopChromeStrings.h
+    Bridge/DetailEffectsTypes.h
+    Bridge/DetailEffectsTypes.cpp
     Bridge/Rfb1Encoder.h
     Bridge/Rfb1Encoder.cpp
     Bridge/CatalogModels.h
@@ -30,11 +33,15 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditStoreBridge.h
     Bridge/EditStoreBridge.cpp
+    Bridge/EditStoreBridge+DetailEffects.cpp
     Bridge/EditStoreBridge+Async.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
+    Bridge/DevelopWorker+PoolAndOverlay.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
+    Bridge/DevelopController+DetailEffects.cpp
+    Bridge/DevelopController+OverlayPrefetch.cpp
     Bridge/DevelopController+PersistenceExport.cpp
     Bridge/DevelopController+Workspace.cpp
     Viewport/HistogramItem.h
@@ -58,6 +65,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml
         Qml/controls/ParameterRow.qml
+        Qml/controls/DarkSwitch.qml
         Qml/workspace/MenuBarRow.qml
         Qml/workspace/ToolbarRow.qml
         Qml/workspace/LibraryDock.qml
@@ -66,6 +74,9 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/AnalogPanel.qml
         Qml/workspace/LightPanel.qml
         Qml/workspace/ColorPanel.qml
+        Qml/workspace/CaptureSharpeningCard.qml
+        Qml/workspace/DetailPanel.qml
+        Qml/workspace/EffectsPanel.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -122,3 +133,12 @@ target_compile_definitions(workspace_hotreload_tests PRIVATE
 )
 target_link_libraries(workspace_hotreload_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME workspace_hotreload_tests COMMAND workspace_hotreload_tests)
+
+qt_add_executable(detail_effects_perf_tests tests/detail_effects_perf_tests.cpp)
+target_compile_options(detail_effects_perf_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(detail_effects_perf_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(detail_effects_perf_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME detail_effects_perf_tests COMMAND detail_effects_perf_tests)

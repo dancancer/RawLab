@@ -137,43 +137,64 @@ QJsonArray scaleHslAxis(const QJsonArray& arr, double scale) {
     return out;
 }
 
-QJsonObject buildRecipeEffectsPayload(const QJsonObject& rawRecipe, double scale) {
-    const QJsonObject atm = rawRecipe.value(QStringLiteral("atmosphere")).toObject();
-    const QJsonObject gr = rawRecipe.value(QStringLiteral("grain")).toObject();
-    const QJsonObject fo = rawRecipe.value(QStringLiteral("filmOptics")).toObject();
+QJsonObject buildEffectsPayload(
+    const EffectsState& userFxRaw,
+    const MasterRecipeInfo* recipe,
+    int effectiveRecipeVer,
+    double scale
+) {
+    const EffectsState u = userFxRaw.normalized();
+    const bool hasRecipe = (recipe != nullptr && !recipe->rawRecipe.isEmpty());
+    const double refScale = (hasRecipe && effectiveRecipeVer >= 4) ? scale : 1.0;
+    const double v5Scale = (hasRecipe && effectiveRecipeVer >= 5) ? scale : 1.0;
+
+    const double clarityPct = static_cast<double>(u.clarity);
+    const double dehazePct = static_cast<double>(u.dehaze);
+    const double texturePct = static_cast<double>(u.texture);
+    const double grainAmt = static_cast<double>(u.grainAmount);
+    const double grainSize = static_cast<double>(u.grainSize);
+    const double grainRough = static_cast<double>(u.grainRoughness);
+    const QString gtc = EffectsState::grainToneCurveWireValue(u.grainToneCurve);
+    const QString gfp = EffectsState::grainFormatPresetWireValue(u.grainFormatPreset);
+    const double halAmt = static_cast<double>(u.halationAmount) * v5Scale;
+    const double halThresh = static_cast<double>(u.halationThreshold);
+    const double halRadius = static_cast<double>(u.halationRadius);
+    const double halHue = static_cast<double>(u.halationHue);
+    const double bloomAmt = static_cast<double>(u.bloomAmount) * v5Scale;
+    const double bloomThresh = static_cast<double>(u.bloomThreshold);
+    const double bloomRadius = static_cast<double>(u.bloomRadius);
+
     QJsonObject fx;
-    fx.insert(QStringLiteral("vignette_amount"), 0.0);
-    fx.insert(QStringLiteral("vignette_midpoint"), 50.0);
-    fx.insert(QStringLiteral("vignette_roundness"), 0.0);
-    fx.insert(QStringLiteral("vignette_feather"), 50.0);
-    fx.insert(QStringLiteral("vignette_highlights"), 0.0);
-    fx.insert(QStringLiteral("grain_amount"), clampFinite(gr.value(QStringLiteral("amount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0));
-    fx.insert(QStringLiteral("grain_size"), gr.value(QStringLiteral("size")).toDouble(25.0));
-    fx.insert(QStringLiteral("grain_roughness"), gr.value(QStringLiteral("roughness")).toDouble(50.0));
-    fx.insert(QStringLiteral("clarity"), clampFinite(atm.value(QStringLiteral("clarity")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0));
-    fx.insert(QStringLiteral("dehaze"), clampFinite(atm.value(QStringLiteral("dehaze")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0));
-    const double texture = clampFinite(atm.value(QStringLiteral("texture")).toDouble(0.0) * scale / 100.0, -1.0, 1.0, 0.0);
-    if (std::abs(texture) > 1e-9) fx.insert(QStringLiteral("texture"), texture);
-    const QString gtc = readStr(gr, QStringLiteral("toneCurve"), QStringLiteral("legacy"));
+    fx.insert(QStringLiteral("vignette_amount"), static_cast<double>(u.vignetteAmount));
+    fx.insert(QStringLiteral("vignette_midpoint"), static_cast<double>(u.vignetteMidpoint));
+    fx.insert(QStringLiteral("vignette_roundness"), static_cast<double>(u.vignetteRoundness));
+    fx.insert(QStringLiteral("vignette_feather"), static_cast<double>(u.vignetteFeather));
+    fx.insert(QStringLiteral("vignette_highlights"), static_cast<double>(u.vignetteHighlights));
+    fx.insert(QStringLiteral("grain_amount"), clampFinite(grainAmt * v5Scale, 0.0, 100.0, 0.0));
+    fx.insert(QStringLiteral("grain_size"), clampFinite(grainSize, 0.0, 100.0, 25.0));
+    fx.insert(QStringLiteral("grain_roughness"), clampFinite(grainRough, 0.0, 100.0, 50.0));
+    fx.insert(QStringLiteral("clarity"), clampFinite(clarityPct * refScale / 100.0, -1.0, 1.0, 0.0));
+    fx.insert(QStringLiteral("dehaze"), clampFinite(dehazePct * refScale / 100.0, -1.0, 1.0, 0.0));
+    const double textureWire = clampFinite(texturePct * v5Scale / 100.0, -1.0, 1.0, 0.0);
+    if (std::abs(textureWire) > 1e-9) fx.insert(QStringLiteral("texture"), textureWire);
     if (gtc != QStringLiteral("legacy")) fx.insert(QStringLiteral("grain_tone_curve"), gtc);
-    const QString gfp = readStr(gr, QStringLiteral("formatPreset"), QStringLiteral("custom"));
     if (gfp != QStringLiteral("custom")) fx.insert(QStringLiteral("grain_format_preset"), gfp);
 
-    const double halAmt = clampFinite(fo.value(QStringLiteral("halationAmount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0);
-    if (halAmt > 0.0) {
+    const bool hasHalation = !u.isHalationDefault();
+    if (hasHalation) {
         QJsonObject hal;
-        hal.insert(QStringLiteral("amount"), halAmt);
-        hal.insert(QStringLiteral("threshold"), fo.value(QStringLiteral("halationThreshold")).toDouble(75.0));
-        hal.insert(QStringLiteral("radius"), fo.value(QStringLiteral("halationRadius")).toDouble(35.0));
-        hal.insert(QStringLiteral("hue"), fo.value(QStringLiteral("halationHue")).toDouble(0.0));
+        hal.insert(QStringLiteral("amount"), clampFinite(halAmt, 0.0, 100.0, 0.0));
+        hal.insert(QStringLiteral("threshold"), clampFinite(halThresh, 0.0, 100.0, 75.0));
+        hal.insert(QStringLiteral("radius"), clampFinite(halRadius, 0.0, 100.0, 35.0));
+        hal.insert(QStringLiteral("hue"), clampFinite(halHue, -100.0, 100.0, 0.0));
         fx.insert(QStringLiteral("halation"), hal);
     }
-    const double bloomAmt = clampFinite(fo.value(QStringLiteral("bloomAmount")).toDouble(0.0) * scale, 0.0, 100.0, 0.0);
-    if (bloomAmt > 0.0) {
+    const bool hasBloom = !u.isBloomDefault();
+    if (hasBloom) {
         QJsonObject bl;
-        bl.insert(QStringLiteral("amount"), bloomAmt);
-        bl.insert(QStringLiteral("threshold"), fo.value(QStringLiteral("bloomThreshold")).toDouble(70.0));
-        bl.insert(QStringLiteral("radius"), fo.value(QStringLiteral("bloomRadius")).toDouble(40.0));
+        bl.insert(QStringLiteral("amount"), clampFinite(bloomAmt, 0.0, 100.0, 0.0));
+        bl.insert(QStringLiteral("threshold"), clampFinite(bloomThresh, 0.0, 100.0, 70.0));
+        bl.insert(QStringLiteral("radius"), clampFinite(bloomRadius, 0.0, 100.0, 40.0));
         fx.insert(QStringLiteral("bloom"), bl);
     }
     return fx;
@@ -281,11 +302,6 @@ void populateRecipeRefinements(
         hsl.insert(QStringLiteral("lightness"), scaleHslAxis(h.value(QStringLiteral("lightness")).toArray(), scale));
         edits.insert(QStringLiteral("hsl"), hsl);
     }
-    if (recipe.rawRecipe.value(QStringLiteral("atmosphere")).isObject() ||
-        recipe.rawRecipe.value(QStringLiteral("filmOptics")).isObject() ||
-        recipe.rawRecipe.value(QStringLiteral("grain")).isObject()) {
-        edits.insert(QStringLiteral("effects"), buildRecipeEffectsPayload(recipe.rawRecipe, scale));
-    }
 }
 
 void populateWhiteBalancePayload(
@@ -323,6 +339,47 @@ void populateWhiteBalancePayload(
     }
 }
 
+void appendDetailDenoiseAndEffects(
+    const SdrDevelopParams& p,
+    const MasterRecipeInfo* recipe,
+    int effectiveRecipeVer,
+    double scale,
+    bool isRaster,
+    bool hasCsV27,
+    const CaptureSharpeningSettings& effCs,
+    QJsonObject& edits
+) {
+    const SharpenV2State sv2 = p.sharpenV2.normalized();
+    QJsonObject detail;
+    detail.insert(QStringLiteral("sharpening"), clampFinite(p.sharpening, 0.0, 2.0, 0.0));
+    if (!sv2.isDefault()) {
+        detail.insert(QStringLiteral("luminance_v2"), sv2.luminanceV2);
+        detail.insert(QStringLiteral("sharpening_radius"), static_cast<double>(sv2.radius));
+        detail.insert(QStringLiteral("sharpening_detail"), static_cast<double>(sv2.detail));
+        detail.insert(QStringLiteral("sharpening_masking"), static_cast<double>(sv2.masking));
+    }
+    edits.insert(QStringLiteral("detail"), detail);
+
+    const WaveletDenoiseState wav = p.waveletDenoise.normalized();
+    QJsonObject wavObj;
+    wavObj.insert(QStringLiteral("enabled"), wav.enabled);
+    wavObj.insert(QStringLiteral("luma"), static_cast<double>(wav.luma));
+    wavObj.insert(QStringLiteral("chroma"), static_cast<double>(wav.chroma));
+    wavObj.insert(QStringLiteral("coarse"), static_cast<double>(wav.coarse));
+    QJsonObject denoise;
+    denoise.insert(QStringLiteral("raw_level"), isRaster ? 0 : std::clamp(p.rawNoiseReduction, 0, 2));
+    denoise.insert(QStringLiteral("chroma_mode"), std::clamp(p.chromaDenoise, 0, 2));
+    denoise.insert(QStringLiteral("wavelet"), wavObj);
+    edits.insert(QStringLiteral("denoise"), denoise);
+
+    if (!p.effects.isDefault()) {
+        edits.insert(QStringLiteral("effects"), buildEffectsPayload(p.effects, recipe, effectiveRecipeVer, scale));
+    }
+    if (hasCsV27) {
+        edits.insert(QStringLiteral("capture_sharpening"), effCs.toCanonicalJson());
+    }
+}
+
 }  // namespace
 
 std::string buildCanonicalEditStateJson(
@@ -342,10 +399,16 @@ std::string buildCanonicalEditStateJson(
     const MasterRecipeInfo* recipe = isRecipe ? catalog.findMasterRecipe(state.lookId) : nullptr;
     const double scale = (recipe != nullptr) ? clampFinite(p.lookStrength, 0.0, 2.0, 1.0) : 1.0;
 
+    const bool isX3f = p.x3fInput || inputPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && procVer == 4u)
+        ? CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening)
+        : CaptureSharpeningSettings::v4LegacyDefault();
+    const bool hasCsV27 = effCs.requiresSchemaV27();
+    const bool rawDetailOff = effCs.isLegacyV4SimpleOff();
+
     const bool hasAnalogDiffusion = state.opticalDiffusion.enabled;
     const bool hasAnalogFilm = state.filmEmulsion.enabled;
     const bool hasNegativeScan = hasAnalogFilm && state.filmEmulsion.usesNegativeScan();
-    const bool rawDetailOff = !isRaster && procVer == 4u && !p.rawDetail;
     const bool hasV24Output = exportOpts != nullptr &&
         (exportOpts->format == ExportOptions::Format::Tiff16 ||
          exportOpts->colorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
@@ -357,14 +420,16 @@ std::string buildCanonicalEditStateJson(
         ? state.masterRecipeSettingsVersion
         : (recipe != nullptr ? recipe->settingsVersion : 0);
     const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
+    const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions();
     const bool hasV12 = rasterRelativeActive || hasExportSharpening || (recipe != nullptr && recipe->settingsVersion >= 4);
 
     int schemaVersion = isRaster ? 5 : 7;
-    if (hasNegativeScan) schemaVersion = 26;
+    if (hasCsV27) schemaVersion = 27;
+    else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
     else if (rawDetailOff) schemaVersion = 23;
     else if (hasAnalogDiffusion || hasAnalogFilm) schemaVersion = 21;
-    else if (hasV5Recipe) schemaVersion = 20;
+    else if (hasV5Recipe || hasV14DetailOrEffects) schemaVersion = 20;
     else if (hasV12) schemaVersion = 17;
 
     QJsonObject root;
@@ -445,6 +510,7 @@ std::string buildCanonicalEditStateJson(
         populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
     }
     edits.insert(QStringLiteral("color"), color);
+    appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, edits);
     if (!masterRecipeObj.isEmpty()) edits.insert(QStringLiteral("master_recipe"), masterRecipeObj);
     if (hasAnalogDiffusion) edits.insert(QStringLiteral("optical_diffusion"), state.opticalDiffusion.toJson(false));
     if (hasAnalogFilm) edits.insert(QStringLiteral("film_emulsion"), state.filmEmulsion.toJson(false));

@@ -131,7 +131,7 @@ struct DarkroomState {
 
     bool hasLookOrAnalog() const;
     bool requiresJsonCommit() const;
-    bool isNeutral() const;
+    bool isNeutral(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const;
 };
 
 struct ExportOptions {

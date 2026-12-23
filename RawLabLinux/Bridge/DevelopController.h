@@ -89,10 +89,72 @@ class DevelopController : public QObject {
     Q_PROPERTY(int x3fMode READ x3fMode NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString processingSummaryText READ processingSummaryText NOTIFY adjustmentsChanged)
 
+    Q_PROPERTY(bool supportsRawNoiseReduction READ supportsRawNoiseReduction NOTIFY frameInfoChanged)
+    Q_PROPERTY(bool supportsCaptureSharpening READ supportsCaptureSharpening NOTIFY frameInfoChanged)
+    Q_PROPERTY(bool captureSharpeningEnabled READ captureSharpeningEnabled NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QString captureSharpeningRadiusMode READ captureSharpeningRadiusMode NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double captureSharpeningRadius READ captureSharpeningRadius NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QString captureSharpeningThresholdMode READ captureSharpeningThresholdMode NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double captureSharpeningThreshold READ captureSharpeningThreshold NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int captureSharpeningIterations READ captureSharpeningIterations NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool captureSharpeningAntiRinging READ captureSharpeningAntiRinging NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double captureSharpeningCornerBoost READ captureSharpeningCornerBoost NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool captureSharpeningModified READ captureSharpeningModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool captureSharpeningFineModified READ captureSharpeningFineModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap captureSharpeningReport READ captureSharpeningReport NOTIFY frameInfoChanged)
+    Q_PROPERTY(QString captureSharpeningAutoCaption READ captureSharpeningAutoCaption NOTIFY frameInfoChanged)
+    Q_PROPERTY(QVariantMap captureSharpeningDefaults READ captureSharpeningDefaults NOTIFY captureSharpeningDefaultsChanged)
+    Q_PROPERTY(bool captureSharpeningMaskPreviewActive READ captureSharpeningMaskPreviewActive NOTIFY maskPreviewChanged)
+    Q_PROPERTY(bool sharpenMaskPreviewActive READ sharpenMaskPreviewActive NOTIFY maskPreviewChanged)
+
+    Q_PROPERTY(double sharpening READ sharpening NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool sharpenV2Luminance READ sharpenV2Luminance NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double sharpenV2Radius READ sharpenV2Radius NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double sharpenV2Detail READ sharpenV2Detail NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double sharpenV2Masking READ sharpenV2Masking NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int rawNoiseReduction READ rawNoiseReduction NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int chromaDenoise READ chromaDenoise NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool waveletEnabled READ waveletEnabled NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QString waveletPreset READ waveletPreset NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double waveletLuma READ waveletLuma NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double waveletChroma READ waveletChroma NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double waveletCoarse READ waveletCoarse NOTIFY adjustmentsChanged)
+
+    Q_PROPERTY(double clarity READ clarity NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double dehaze READ dehaze NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double texture READ texture NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double vignetteAmount READ vignetteAmount NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double vignetteMidpoint READ vignetteMidpoint NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double vignetteRoundness READ vignetteRoundness NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double vignetteFeather READ vignetteFeather NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double vignetteHighlights READ vignetteHighlights NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double grainAmount READ grainAmount NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double grainSize READ grainSize NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double grainRoughness READ grainRoughness NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int grainToneCurve READ grainToneCurve NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int grainFormatPreset READ grainFormatPreset NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double halationAmount READ halationAmount NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double halationThreshold READ halationThreshold NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double halationRadius READ halationRadius NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double halationHue READ halationHue NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double bloomAmount READ bloomAmount NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double bloomThreshold READ bloomThreshold NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double bloomRadius READ bloomRadius NOTIFY adjustmentsChanged)
+
     Q_PROPERTY(bool hasModifiedAdjustments READ hasModifiedAdjustments NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool looksGroupModified READ looksGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool lightGroupModified READ lightGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool colorGroupModified READ colorGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool detailGroupModified READ detailGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool effectsGroupModified READ effectsGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool sharpeningModified READ sharpeningModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool denoiseModified READ denoiseModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool atmosphereModified READ atmosphereModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool vignetteModified READ vignetteModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool grainModified READ grainModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool halationModified READ halationModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool bloomModified READ bloomModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double actualZoomRatio READ actualZoomRatio NOTIFY viewChanged)
 
     Q_PROPERTY(bool histogramCollapsed READ histogramCollapsed WRITE setHistogramCollapsed NOTIFY histogramUiChanged)
     Q_PROPERTY(bool shadowClipped READ shadowClipped NOTIFY frameInfoChanged)
@@ -176,10 +238,72 @@ public:
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
     QString processingSummaryText() const;
 
-    bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(); }
+    bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_); }
     bool looksGroupModified() const noexcept;
     bool lightGroupModified() const noexcept;
     bool colorGroupModified() const noexcept;
+    bool detailGroupModified() const noexcept;
+    bool effectsGroupModified() const noexcept;
+    bool sharpeningModified() const noexcept;
+    bool denoiseModified() const noexcept;
+    bool atmosphereModified() const noexcept;
+    bool vignetteModified() const noexcept;
+    bool grainModified() const noexcept;
+    bool halationModified() const noexcept;
+    bool bloomModified() const noexcept;
+    double actualZoomRatio() const noexcept;
+
+    bool supportsRawNoiseReduction() const noexcept;
+    bool supportsCaptureSharpening() const noexcept;
+    bool captureSharpeningEnabled() const noexcept { return state_.params.captureSharpening.enabled; }
+    QString captureSharpeningRadiusMode() const { return state_.params.captureSharpening.radiusModeWireValue(); }
+    double captureSharpeningRadius() const noexcept { return state_.params.captureSharpening.radius; }
+    QString captureSharpeningThresholdMode() const { return state_.params.captureSharpening.thresholdModeWireValue(); }
+    double captureSharpeningThreshold() const noexcept { return state_.params.captureSharpening.threshold; }
+    int captureSharpeningIterations() const noexcept { return state_.params.captureSharpening.iterations; }
+    bool captureSharpeningAntiRinging() const noexcept { return state_.params.captureSharpening.antiRinging; }
+    double captureSharpeningCornerBoost() const noexcept { return state_.params.captureSharpening.cornerBoost; }
+    bool captureSharpeningModified() const noexcept;
+    bool captureSharpeningFineModified() const noexcept { return state_.params.captureSharpening.hasFineAdjustmentsModified(); }
+    QVariantMap captureSharpeningReport() const { return captureSharpeningReport_.toVariantMap(); }
+    QString captureSharpeningAutoCaption() const;
+    QVariantMap captureSharpeningDefaults() const { return captureSharpeningDefaults_.toVariantMap(); }
+    bool captureSharpeningMaskPreviewActive() const noexcept { return captureSharpeningMaskPreviewActive_; }
+    bool sharpenMaskPreviewActive() const noexcept { return sharpenMaskPreviewActive_; }
+
+    double sharpening() const noexcept { return state_.params.sharpening; }
+    bool sharpenV2Luminance() const noexcept { return state_.params.sharpenV2.luminanceV2; }
+    double sharpenV2Radius() const noexcept { return state_.params.sharpenV2.radius; }
+    double sharpenV2Detail() const noexcept { return state_.params.sharpenV2.detail; }
+    double sharpenV2Masking() const noexcept { return state_.params.sharpenV2.masking; }
+    int rawNoiseReduction() const noexcept { return state_.params.rawNoiseReduction; }
+    int chromaDenoise() const noexcept { return state_.params.chromaDenoise; }
+    bool waveletEnabled() const noexcept { return state_.params.waveletDenoise.enabled; }
+    QString waveletPreset() const { return state_.params.waveletDenoise.presetName(); }
+    double waveletLuma() const noexcept { return state_.params.waveletDenoise.luma; }
+    double waveletChroma() const noexcept { return state_.params.waveletDenoise.chroma; }
+    double waveletCoarse() const noexcept { return state_.params.waveletDenoise.coarse; }
+
+    double clarity() const noexcept { return state_.params.effects.clarity; }
+    double dehaze() const noexcept { return state_.params.effects.dehaze; }
+    double texture() const noexcept { return state_.params.effects.texture; }
+    double vignetteAmount() const noexcept { return state_.params.effects.vignetteAmount; }
+    double vignetteMidpoint() const noexcept { return state_.params.effects.vignetteMidpoint; }
+    double vignetteRoundness() const noexcept { return state_.params.effects.vignetteRoundness; }
+    double vignetteFeather() const noexcept { return state_.params.effects.vignetteFeather; }
+    double vignetteHighlights() const noexcept { return state_.params.effects.vignetteHighlights; }
+    double grainAmount() const noexcept { return state_.params.effects.grainAmount; }
+    double grainSize() const noexcept { return state_.params.effects.grainSize; }
+    double grainRoughness() const noexcept { return state_.params.effects.grainRoughness; }
+    int grainToneCurve() const noexcept { return static_cast<int>(state_.params.effects.grainToneCurve); }
+    int grainFormatPreset() const noexcept { return static_cast<int>(state_.params.effects.grainFormatPreset); }
+    double halationAmount() const noexcept { return state_.params.effects.halationAmount; }
+    double halationThreshold() const noexcept { return state_.params.effects.halationThreshold; }
+    double halationRadius() const noexcept { return state_.params.effects.halationRadius; }
+    double halationHue() const noexcept { return state_.params.effects.halationHue; }
+    double bloomAmount() const noexcept { return state_.params.effects.bloomAmount; }
+    double bloomThreshold() const noexcept { return state_.params.effects.bloomThreshold; }
+    double bloomRadius() const noexcept { return state_.params.effects.bloomRadius; }
 
     bool histogramCollapsed() const noexcept { return histogramCollapsed_; }
     bool shadowClipped() const noexcept { return shadowClipped_; }
@@ -238,6 +362,61 @@ public:
     Q_INVOKABLE void setX3fMode(int mode);
     Q_INVOKABLE void resetAdjustments();
 
+    Q_INVOKABLE void setCaptureSharpeningEnabled(bool enabled);
+    Q_INVOKABLE void setCaptureSharpeningRadiusMode(const QString& mode);
+    Q_INVOKABLE void setCaptureSharpeningRadius(double radius, bool interactive = false);
+    Q_INVOKABLE void setCaptureSharpeningThresholdMode(const QString& mode);
+    Q_INVOKABLE void setCaptureSharpeningThreshold(double threshold, bool interactive = false);
+    Q_INVOKABLE void setCaptureSharpeningIterations(int iterations, bool interactive = false);
+    Q_INVOKABLE void setCaptureSharpeningAntiRinging(bool enabled);
+    Q_INVOKABLE void setCaptureSharpeningCornerBoost(double boost, bool interactive = false);
+    Q_INVOKABLE void resetCaptureSharpening();
+    Q_INVOKABLE void upgradeToV4ForCaptureSharpening();
+    Q_INVOKABLE void setCaptureSharpeningDefaults(bool enabled, const QString& radiusMode, double radiusPx);
+    Q_INVOKABLE void setCaptureSharpeningMaskPreview(bool active);
+    Q_INVOKABLE void setSharpenMaskPreview(bool active);
+
+    Q_INVOKABLE void setSharpening(double amount, bool interactive = false);
+    Q_INVOKABLE void setSharpenV2Luminance(bool enabled);
+    Q_INVOKABLE void setSharpenV2Radius(double radius, bool interactive = false);
+    Q_INVOKABLE void setSharpenV2Detail(double detail, bool interactive = false);
+    Q_INVOKABLE void setSharpenV2Masking(double masking, bool interactive = false);
+    Q_INVOKABLE void resetSharpening();
+    Q_INVOKABLE void setRawNoiseReduction(int level);
+    Q_INVOKABLE void setChromaDenoise(int mode);
+    Q_INVOKABLE void setWaveletEnabled(bool enabled);
+    Q_INVOKABLE void applyWaveletPreset(const QString& preset);
+    Q_INVOKABLE void setWaveletLuma(double value, bool interactive = false);
+    Q_INVOKABLE void setWaveletChroma(double value, bool interactive = false);
+    Q_INVOKABLE void setWaveletCoarse(double value, bool interactive = false);
+    Q_INVOKABLE void resetDenoise();
+
+    Q_INVOKABLE void setClarity(double value, bool interactive = false);
+    Q_INVOKABLE void setDehaze(double value, bool interactive = false);
+    Q_INVOKABLE void setTexture(double value, bool interactive = false);
+    Q_INVOKABLE void resetAtmosphere();
+    Q_INVOKABLE void setVignetteAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setVignetteMidpoint(double value, bool interactive = false);
+    Q_INVOKABLE void setVignetteRoundness(double value, bool interactive = false);
+    Q_INVOKABLE void setVignetteFeather(double value, bool interactive = false);
+    Q_INVOKABLE void setVignetteHighlights(double value, bool interactive = false);
+    Q_INVOKABLE void resetVignette();
+    Q_INVOKABLE void setGrainAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setGrainSize(double value, bool interactive = false);
+    Q_INVOKABLE void setGrainRoughness(double value, bool interactive = false);
+    Q_INVOKABLE void setGrainToneCurve(int curve);
+    Q_INVOKABLE void setGrainFormatPreset(int preset);
+    Q_INVOKABLE void resetGrain();
+    Q_INVOKABLE void setHalationAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setHalationThreshold(double value, bool interactive = false);
+    Q_INVOKABLE void setHalationRadius(double value, bool interactive = false);
+    Q_INVOKABLE void setHalationHue(double value, bool interactive = false);
+    Q_INVOKABLE void resetHalation();
+    Q_INVOKABLE void setBloomAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setBloomThreshold(double value, bool interactive = false);
+    Q_INVOKABLE void setBloomRadius(double value, bool interactive = false);
+    Q_INVOKABLE void resetBloom();
+
     Q_INVOKABLE void setHistogramCollapsed(bool collapsed);
     Q_INVOKABLE void attachHistogram(rawlab::HistogramItem* histogram);
 
@@ -277,9 +456,14 @@ public:
     const CatalogRepository& catalog() const noexcept { return catalog_; }
     const WorkspaceFolderModel& workspaceModel() const noexcept { return workspaceModel_; }
     std::shared_ptr<const RenderedFrame> latestFrame() const noexcept { return latestEditedFrame_; }
+    std::shared_ptr<const RenderedFrame> maskPreviewFrame() const noexcept { return maskPreviewFrame_; }
     bool drainPendingSaves(int timeoutMs = 5000);
     void checkExternalStoreNow();
     void setAutoSaveTimerEnabled(bool enabled);
+    QString pickAdjacentPrefetchCandidate() const;
+    void triggerAdjacentPrefetchNow();
+    void requestDetailRoiNow();
+    const CaptureSharpeningSettings& openBaselineCaptureSharpening() const noexcept { return openBaselineCaptureSharpening_; }
 
 signals:
     void photoStateChanged();
@@ -290,6 +474,8 @@ signals:
     void errorMessageChanged();
     void frameInfoChanged();
     void adjustmentsChanged();
+    void captureSharpeningDefaultsChanged();
+    void maskPreviewChanged();
     void catalogChanged();
     void histogramUiChanged();
     void persistenceChanged();
@@ -299,13 +485,22 @@ signals:
     void comparingBeforeChanged();
     void previewLongEdgeChanged();
     void frameReady(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
+    void progressiveStage1Ready(quint64 photoEpoch, quint64 paramEpoch);
     void loadFailed(const QString& message);
 
 private:
     static QString backendToString(int backend);
 
-    void scheduleRender(bool interactive);
+    void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
     void scheduleNeutralCompareRender();
+    void scheduleDetailRoiDebounced();
+    void clearDetailRoiOverlay();
+    void scheduleActiveMaskPreview();
+    void clearMaskPreviews(bool restoreViewport);
+    void scheduleAdjacentPrefetch();
+    void handleWorkerDetailRoi(const std::shared_ptr<const DetailRoiFrame>& roi);
+    void reloadCaptureSharpeningDefaults();
+    void applyDetailEffectsMutation(bool interactive, bool refreshCaptureMask, bool refreshSharpenMask);
     void scheduleSave(bool interactive);
     void enqueueAsyncSaveCurrent();
     bool flushPendingSaveInternal(bool emitSignals);
@@ -336,12 +531,15 @@ private:
     void scanDirectoryEntries(const QString& dirPath);
     void syncParentFolderForFile(const QString& filePath);
     void clearRecipeAdjustmentsIfNeeded();
+    void applyUnitSlider(float& field, double value, bool interactive);
 
     std::unique_ptr<DevelopWorker> worker_;
     QPointer<RawViewportItem> viewport_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;
     QTimer saveTimer_;
+    QTimer detailRoiTimer_;
+    QTimer prefetchTimer_;
     CatalogRepository catalog_;
     EditStoreBridge editStore_;
     WorkspaceFolderModel workspaceModel_;
@@ -391,9 +589,20 @@ private:
 
     uint64_t photoEpoch_ = 0u;
     uint64_t paramEpoch_ = 0u;
+    uint64_t overlayEpoch_ = 0u;
     quint64 frameEpoch_ = 0u;
     quint64 settledEpoch_ = 0u;
     uint64_t neutralRequestEpoch_ = 0u;
+    int navigationDirection_ = 1;
+    uint32_t rawCapabilities_ = 0u;
+    bool hasRawCapabilities_ = false;
+
+    CaptureSharpeningDefaults captureSharpeningDefaults_{};
+    CaptureSharpeningSettings openBaselineCaptureSharpening_{};
+    CaptureSharpeningReportInfo captureSharpeningReport_{};
+    bool captureSharpeningMaskPreviewActive_ = false;
+    bool sharpenMaskPreviewActive_ = false;
+    std::shared_ptr<const RenderedFrame> maskPreviewFrame_;
 
     DarkroomState state_{};
     std::shared_ptr<const RenderedFrame> latestEditedFrame_;

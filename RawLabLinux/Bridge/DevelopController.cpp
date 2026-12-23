@@ -28,7 +28,20 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
         enqueueAsyncSaveCurrent();
     });
 
+    detailRoiTimer_.setSingleShot(true);
+    detailRoiTimer_.setInterval(80);
+    connect(&detailRoiTimer_, &QTimer::timeout, this, [this] {
+        requestDetailRoiNow();
+    });
+
+    prefetchTimer_.setSingleShot(true);
+    prefetchTimer_.setInterval(350);
+    connect(&prefetchTimer_, &QTimer::timeout, this, [this] {
+        triggerAdjacentPrefetchNow();
+    });
+
     initWorkspaceAndWatcher();
+    reloadCaptureSharpeningDefaults();
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -56,6 +69,13 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
                 },
                 Qt::QueuedConnection
             );
+        },
+        [this](std::shared_ptr<const DetailRoiFrame> roi) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, roi = std::move(roi)] { handleWorkerDetailRoi(roi); },
+                Qt::QueuedConnection
+            );
         }
     );
 }
@@ -63,6 +83,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
 DevelopController::~DevelopController() {
     settleTimer_.stop();
     saveTimer_.stop();
+    detailRoiTimer_.stop();
+    prefetchTimer_.stop();
     if (storeWatcher_) {
         storeWatcher_->setEnabled(false);
     }
@@ -90,6 +112,13 @@ void DevelopController::openFile(const QString& path) {
     const bool hadPhoto = hasPhoto_;
     settleTimer_.stop();
     saveTimer_.stop();
+    detailRoiTimer_.stop();
+    prefetchTimer_.stop();
+    if (worker_) {
+        worker_->cancelPrefetch();
+    }
+    clearMaskPreviews(false);
+    clearDetailRoiOverlay();
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
@@ -102,6 +131,9 @@ void DevelopController::openFile(const QString& path) {
     asShotTint_ = 0.0f;
     shadowClipped_ = false;
     highlightClipped_ = false;
+    rawCapabilities_ = 0u;
+    hasRawCapabilities_ = false;
+    captureSharpeningReport_ = {};
 
     const QFileInfo openInfo(trimmed);
     const QString normalizedPath = openInfo.exists()
@@ -124,17 +156,32 @@ void DevelopController::openFile(const QString& path) {
     DarkroomState loadedState{};
     const bool loadedFromDisk = openInfo.exists() && openInfo.isFile() &&
                                 editStore_.loadPhotoEdit(normalizedPath, catalog_, loadedState);
+    const bool isV4RawForCs = !isRasterPhoto_ && !isX3fPhoto_;
     if (loadedFromDisk) {
+        loadedState.params.x3fInput = isX3fPhoto_;
+        openBaselineCaptureSharpening_ = (isV4RawForCs && loadedState.params.processingVersion == 4u &&
+            !loadedState.params.captureSharpening.isLegacyV4Default() &&
+            !loadedState.params.captureSharpening.isLegacyV4SimpleOff())
+                ? captureSharpeningDefaults_.toNewRawSettings()
+                : CaptureSharpeningSettings::v4LegacyDefault();
         state_ = std::move(loadedState);
         lastCommittedState_ = state_;
         emit adjustmentsChanged();
-    } else if (hadPhoto) {
+    } else if (hadPhoto || state_.isNeutral()) {
         state_ = DarkroomState{};
+        state_.params.x3fInput = isX3fPhoto_;
+        openBaselineCaptureSharpening_ = isV4RawForCs
+            ? captureSharpeningDefaults_.toNewRawSettings()
+            : CaptureSharpeningSettings::v4LegacyDefault();
+        state_.params.captureSharpening = openBaselineCaptureSharpening_;
+        state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
         lastCommittedState_ = state_;
         emit adjustmentsChanged();
     } else {
+        state_.params.x3fInput = isX3fPhoto_;
+        openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
         lastCommittedState_ = DarkroomState{};
-        if (!state_.isNeutral()) {
+        if (!state_.isNeutral(openBaselineCaptureSharpening_)) {
             dirtySave_ = true;
         }
     }
@@ -184,7 +231,7 @@ void DevelopController::openFile(const QString& path) {
     emit viewChanged();
 
     syncParentFolderForFile(trimmed);
-    scheduleRender(false);
+    scheduleRender(false, !isRasterPhoto_ && !isX3fPhoto_);
 }
 
 void DevelopController::openUrl(const QUrl& url) {
@@ -224,6 +271,10 @@ void DevelopController::clearPhoto() {
     (void)flushPendingSave();
     settleTimer_.stop();
     saveTimer_.stop();
+    detailRoiTimer_.stop();
+    prefetchTimer_.stop();
+    clearMaskPreviews(false);
+    clearDetailRoiOverlay();
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
@@ -234,6 +285,10 @@ void DevelopController::clearPhoto() {
     hasAsShotWb_ = false;
     shadowClipped_ = false;
     highlightClipped_ = false;
+    rawCapabilities_ = 0u;
+    hasRawCapabilities_ = false;
+    captureSharpeningReport_ = {};
+    openBaselineCaptureSharpening_ = CaptureSharpeningSettings::v4LegacyDefault();
 
     if (comparingBefore_) {
         comparingBefore_ = false;
@@ -362,13 +417,13 @@ void DevelopController::setExposureEv(double value, bool interactive) {
     }
 }
 
-void DevelopController::setContrast(double value, bool interactive) {
+void DevelopController::applyUnitSlider(float& field, double value, bool interactive) {
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.contrast) < 1e-6f) {
+    if (std::abs(clamped - field) < 1e-6f) {
         if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
         return;
     }
-    state_.params.contrast = clamped;
+    field = clamped;
     emit adjustmentsChanged();
     if (hasPhoto_) {
         scheduleRender(interactive);
@@ -376,103 +431,14 @@ void DevelopController::setContrast(double value, bool interactive) {
     }
 }
 
-void DevelopController::setHighlights(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.highlights) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.highlights = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setShadows(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.shadows) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.shadows = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setSCurve(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.sCurve) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.sCurve = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setWhitePoint(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.whitePoint) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.whitePoint = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setBlackPoint(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.blackPoint) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.blackPoint = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setVibrance(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.vibrance) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.vibrance = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
-
-void DevelopController::setSaturation(double value, bool interactive) {
-    const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
-    if (std::abs(clamped - state_.params.saturation) < 1e-6f) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
-        return;
-    }
-    state_.params.saturation = clamped;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(interactive);
-        scheduleSave(interactive);
-    }
-}
+void DevelopController::setContrast(double value, bool interactive) { applyUnitSlider(state_.params.contrast, value, interactive); }
+void DevelopController::setHighlights(double value, bool interactive) { applyUnitSlider(state_.params.highlights, value, interactive); }
+void DevelopController::setShadows(double value, bool interactive) { applyUnitSlider(state_.params.shadows, value, interactive); }
+void DevelopController::setSCurve(double value, bool interactive) { applyUnitSlider(state_.params.sCurve, value, interactive); }
+void DevelopController::setWhitePoint(double value, bool interactive) { applyUnitSlider(state_.params.whitePoint, value, interactive); }
+void DevelopController::setBlackPoint(double value, bool interactive) { applyUnitSlider(state_.params.blackPoint, value, interactive); }
+void DevelopController::setVibrance(double value, bool interactive) { applyUnitSlider(state_.params.vibrance, value, interactive); }
+void DevelopController::setSaturation(double value, bool interactive) { applyUnitSlider(state_.params.saturation, value, interactive); }
 
 void DevelopController::setWbMode(int mode) {
     const uint32_t nextMode = (mode == static_cast<int>(SONY2FUJI_WB_TEMPERATURE))
@@ -563,6 +529,10 @@ void DevelopController::clearRecipeAdjustmentsIfNeeded() {
     state_.params.whitePoint = 0.0f;
     state_.params.vibrance = 0.0f;
     state_.params.saturation = 0.0f;
+    state_.params.effects.resetAtmosphere();
+    state_.params.effects.resetGrain();
+    state_.params.effects.resetHalation();
+    state_.params.effects.resetBloom();
     if (state_.params.wbMode == 0u) {
         state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
         state_.params.wbTint = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTint_ : 0.0f;
@@ -628,6 +598,24 @@ void DevelopController::applyMasterRecipe(const QString& recipeId) {
     state_.params.blackPoint = static_cast<float>(tone.value(QStringLiteral("blackPoint")).toDouble(0.0) / 100.0);
     state_.params.whitePoint = static_cast<float>(tone.value(QStringLiteral("whitePoint")).toDouble(0.0) / 100.0);
     state_.params.vibrance = static_cast<float>(tone.value(QStringLiteral("vibrance")).toDouble(0.0) / 100.0);
+    const QJsonObject atm = recipe->rawRecipe.value(QStringLiteral("atmosphere")).toObject();
+    state_.params.effects.clarity = static_cast<float>(atm.value(QStringLiteral("clarity")).toDouble(0.0));
+    state_.params.effects.dehaze = static_cast<float>(atm.value(QStringLiteral("dehaze")).toDouble(0.0));
+    state_.params.effects.texture = static_cast<float>(atm.value(QStringLiteral("texture")).toDouble(0.0));
+    const QJsonObject gr = recipe->rawRecipe.value(QStringLiteral("grain")).toObject();
+    state_.params.effects.grainAmount = static_cast<float>(gr.value(QStringLiteral("amount")).toDouble(0.0));
+    state_.params.effects.grainSize = static_cast<float>(gr.value(QStringLiteral("size")).toDouble(25.0));
+    state_.params.effects.grainRoughness = static_cast<float>(gr.value(QStringLiteral("roughness")).toDouble(50.0));
+    state_.params.effects.grainToneCurve = EffectsState::parseGrainToneCurve(gr.value(QStringLiteral("toneCurve")).toString());
+    state_.params.effects.grainFormatPreset = EffectsState::parseGrainFormatPreset(gr.value(QStringLiteral("formatPreset")).toString());
+    const QJsonObject fo = recipe->rawRecipe.value(QStringLiteral("filmOptics")).toObject();
+    state_.params.effects.halationAmount = static_cast<float>(fo.value(QStringLiteral("halationAmount")).toDouble(0.0));
+    state_.params.effects.halationThreshold = static_cast<float>(fo.value(QStringLiteral("halationThreshold")).toDouble(75.0));
+    state_.params.effects.halationRadius = static_cast<float>(fo.value(QStringLiteral("halationRadius")).toDouble(35.0));
+    state_.params.effects.halationHue = static_cast<float>(fo.value(QStringLiteral("halationHue")).toDouble(0.0));
+    state_.params.effects.bloomAmount = static_cast<float>(fo.value(QStringLiteral("bloomAmount")).toDouble(0.0));
+    state_.params.effects.bloomThreshold = static_cast<float>(fo.value(QStringLiteral("bloomThreshold")).toDouble(70.0));
+    state_.params.effects.bloomRadius = static_cast<float>(fo.value(QStringLiteral("bloomRadius")).toDouble(40.0));
 
     setErrorMessage({});
     emit adjustmentsChanged();
@@ -681,7 +669,12 @@ void DevelopController::setProcessingVersion(int version) {
     }
     state_.params.processingVersion = clamped;
     if (clamped != 4u) {
+        state_.params.captureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
         state_.params.rawDetail = true;
+        clearMaskPreviews(true);
+    } else if (supportsCaptureSharpening()) {
+        state_.params.captureSharpening = openBaselineCaptureSharpening_;
+        state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
     emit adjustmentsChanged();
     if (hasPhoto_) {
@@ -691,15 +684,7 @@ void DevelopController::setProcessingVersion(int version) {
 }
 
 void DevelopController::setRawDetail(bool enabled) {
-    if (enabled == state_.params.rawDetail) {
-        return;
-    }
-    state_.params.rawDetail = enabled;
-    emit adjustmentsChanged();
-    if (hasPhoto_) {
-        scheduleRender(false);
-        scheduleSave(false);
-    }
+    setCaptureSharpeningEnabled(enabled);
 }
 
 void DevelopController::setExposureMode(int mode) {
@@ -733,7 +718,11 @@ void DevelopController::resetAdjustments() {
     reset.processingVersion = state_.params.processingVersion;
     reset.x3fMode = state_.params.x3fMode;
     reset.exposureMode = state_.params.exposureMode;
-    reset.rawDetail = state_.params.rawDetail;
+    reset.x3fInput = isX3fPhoto_;
+    if (!isRasterPhoto_ && !isX3fPhoto_ && reset.processingVersion == 4u) {
+        reset.captureSharpening = openBaselineCaptureSharpening_;
+        reset.rawDetail = openBaselineCaptureSharpening_.enabled;
+    }
     const bool alreadyReset = (reset == state_.params) &&
                               state_.lookKind == QStringLiteral("neutral") &&
                               state_.lookId.isEmpty() &&
@@ -742,6 +731,7 @@ void DevelopController::resetAdjustments() {
     if (alreadyReset) {
         return;
     }
+    clearMaskPreviews(false);
     state_.params = reset;
     if (!isRasterPhoto_ && hasAsShotWb_) {
         state_.params.wbTempKelvin = asShotTempKelvin_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DetailEffectsTypes.h"
 #include "sony2fuji_c.h"
 
 #include <cstddef>
@@ -43,6 +44,11 @@ enum class Rfb1Tag : uint16_t {
     RawDetail = 0x000Bu,
     TiffCompression = 0x000Cu,
     ExportColorSpace = 0x000Du,
+    CaptureSharpeningFlags = 0x0015u,
+    CaptureSharpeningRadius = 0x0016u,
+    CaptureSharpeningThreshold = 0x0017u,
+    CaptureSharpeningIterations = 0x0018u,
+    CaptureSharpeningCornerBoost = 0x0019u,
 
     LookPath = 0x0100u,
     LookStrength = 0x0101u,
@@ -61,7 +67,37 @@ enum class Rfb1Tag : uint16_t {
     WbMode = 0x0300u,
     WbTempKelvin = 0x0301u,
     WbTint = 0x0302u,
-    Saturation = 0x0303u
+    Saturation = 0x0303u,
+
+    VignetteAmount = 0x0400u,
+    VignetteMidpoint = 0x0401u,
+    VignetteRoundness = 0x0402u,
+    VignetteFeather = 0x0403u,
+    VignetteHighlights = 0x0404u,
+    GrainAmount = 0x0405u,
+    GrainSize = 0x0406u,
+    GrainRoughness = 0x0407u,
+    GrainToneCurve = 0x0408u,
+    GrainFormatPreset = 0x0409u,
+    AtmosphereClarity = 0x040Au,
+    AtmosphereDehaze = 0x040Bu,
+    AtmosphereTexture = 0x040Cu,
+    HalationAmount = 0x0410u,
+    HalationThreshold = 0x0411u,
+    HalationRadius = 0x0412u,
+    HalationHue = 0x0413u,
+    BloomAmount = 0x0414u,
+    BloomThreshold = 0x0415u,
+    BloomRadius = 0x0416u,
+
+    Sharpening = 0x0500u,
+    SharpenV2Luminance = 0x0501u,
+    SharpenV2Radius = 0x0502u,
+    SharpenV2Detail = 0x0503u,
+    SharpenV2Masking = 0x0504u,
+    RawNoiseReduction = 0x0505u,
+    ChromaDenoise = 0x0506u,
+    WaveletDenoise = 0x0507u
 };
 
 struct SdrDevelopParams {
@@ -70,7 +106,9 @@ struct SdrDevelopParams {
     uint32_t x3fMode = static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY);
     uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     bool rawDetail = true;
+    CaptureSharpeningSettings captureSharpening{};
     bool rasterInput = false;
+    bool x3fInput = false;
     uint32_t exportColorSpace = 0u;  // 0 = sRGB for Phase 1 unmanaged viewport
     uint32_t tiffCompression = static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE);
     uint32_t outputSharpening = static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF);
@@ -93,7 +131,15 @@ struct SdrDevelopParams {
     float wbTempKelvin = 6500.0f;
     float wbTint = 0.0f;
 
-    bool hasNeutralAdjustments() const noexcept;
+    float sharpening = 0.0f;           // [0.0, 2.0] (UI 0..200%)
+    SharpenV2State sharpenV2{};
+    int32_t rawNoiseReduction = 0;     // 0 | 1 | 2 (FBDD)
+    int32_t chromaDenoise = 0;         // 0 | 1 | 2
+    WaveletDenoiseState waveletDenoise{};
+    EffectsState effects{};
+
+    CaptureSharpeningSettings effectiveCaptureSharpening() const noexcept;
+    bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
     bool operator==(const SdrDevelopParams& other) const noexcept;
     bool operator!=(const SdrDevelopParams& other) const noexcept { return !(*this == other); }
 };
@@ -107,6 +153,8 @@ public:
     void addI32(Rfb1Tag tag, int32_t value);
     void addF32(Rfb1Tag tag, float value);
     void addUtf8(Rfb1Tag tag, std::string_view value);
+    void addBlob(Rfb1Tag tag, const void* data, uint32_t len);
+    void addWavelet(const WaveletDenoiseState& wavelet);
     void addNull(Rfb1Tag tag, Rfb1ValueType valueType);
     void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len);
 

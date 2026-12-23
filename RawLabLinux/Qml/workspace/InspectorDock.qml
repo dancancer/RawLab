@@ -21,10 +21,21 @@ Rectangle {
     clip: true
 
     readonly property var groups: [
-        { id: "looks", labelKey: "外观", modified: root.controller.looksGroupModified },
-        { id: "light", labelKey: "光线", modified: root.controller.lightGroupModified },
-        { id: "color", labelKey: "颜色", modified: root.controller.colorGroupModified }
+        { id: "looks", labelKey: "外观" },
+        { id: "light", labelKey: "光线" },
+        { id: "color", labelKey: "颜色" },
+        { id: "detail", labelKey: "细节" },
+        { id: "effects", labelKey: "效果" }
     ]
+
+    function isGroupModified(groupId) {
+        if (groupId === "looks") return root.controller.looksGroupModified
+        if (groupId === "light") return root.controller.lightGroupModified
+        if (groupId === "color") return root.controller.colorGroupModified
+        if (groupId === "detail") return root.controller.detailGroupModified
+        if (groupId === "effects") return root.controller.effectsGroupModified
+        return false
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -160,7 +171,7 @@ Rectangle {
                         }
 
                         Rectangle {
-                            visible: modelData.modified
+                            visible: root.isGroupModified(modelData.id)
                             width: 4
                             height: 4
                             radius: 2
@@ -213,6 +224,18 @@ Rectangle {
                 ColorPanel {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "color"
+                    controller: root.controller
+                }
+
+                DetailPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "detail"
+                    controller: root.controller
+                }
+
+                EffectsPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "effects"
                     controller: root.controller
                 }
 
@@ -306,5 +329,9 @@ Rectangle {
         x: root.width - width - 8
         y: Math.max(8, footerBar.y - implicitHeight - 6)
         onClosed: root.popupClosed()
+        onJumpToDetailRequested: {
+            root.activeGroup = "detail"
+            processingPopup.close()
+        }
     }
 }

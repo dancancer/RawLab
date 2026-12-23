@@ -64,7 +64,7 @@ const QStringList& WorkspaceFolderModel::supportedPhotoFilters() {
         QStringLiteral("*.iiq"), QStringLiteral("*.fff"), QStringLiteral("*.x3f"),
         QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.png"),
         QStringLiteral("*.tif"), QStringLiteral("*.tiff"), QStringLiteral("*.heic"),
-        QStringLiteral("*.heif"), QStringLiteral("*.avif"), QStringLiteral("*.webp"),
+        QStringLiteral("*.heif"), QStringLiteral("*.hif"), QStringLiteral("*.avif"), QStringLiteral("*.webp"),
     };
     return kFilters;
 }

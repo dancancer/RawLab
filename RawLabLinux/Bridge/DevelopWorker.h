@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DetailEffectsTypes.h"
 #include "Rfb1Encoder.h"
 #include "sony2fuji_c.h"
 
@@ -11,6 +12,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -25,7 +27,11 @@ struct RenderedFrame {
     QImage image;
     uint64_t photoEpoch = 0u;
     uint64_t paramEpoch = 0u;
+    uint64_t overlayEpoch = 0u;
     bool interactive = false;
+    bool isProgressiveStage1 = false;
+    bool isMaskPreview = false;
+    bool isNeutralCompare = false;
     int backend = static_cast<int>(SONY2FUJI_BACKEND_CPU);
     std::array<uint32_t, 768> rgbBins{};
     uint32_t shadowClipPixels = 0u;
@@ -39,22 +45,60 @@ struct RenderedFrame {
     float asShotTint = 0.0f;
     uint32_t nativeWidth = 0u;
     uint32_t nativeHeight = 0u;
+    uint32_t rawCapabilities = 0u;
+    bool hasRawCapabilities = false;
+    CaptureSharpeningReportInfo captureSharpeningReport{};
+};
+
+struct DetailRoiFrame {
+    QImage image;
+    uint64_t photoEpoch = 0u;
+    uint64_t paramEpoch = 0u;
+    double normX0 = 0.0;
+    double normY0 = 0.0;
+    double normX1 = 1.0;
+    double normY1 = 1.0;
+    uint32_t fullNativeWidth = 0u;
+    uint32_t fullNativeHeight = 0u;
 };
 
 struct DevelopJob {
     enum class Type {
         Render,
-        Clear
+        Clear,
+        DetailRoi,
+        CaptureSharpeningMask,
+        SharpenMask
     };
 
     Type type = Type::Render;
     uint64_t photoEpoch = 0u;
     uint64_t paramEpoch = 0u;
+    uint64_t overlayEpoch = 0u;
     std::string photoPath;
     SdrDevelopParams params{};
     std::string editStateJson;  // When non-empty, committed atomically via sony2fuji_apply_params_json
     uint32_t previewLongEdge = 2048u;  // 0 = native FINAL render
     bool interactive = false;
+    bool allowProgressiveStage1 = false;
+    bool isNeutralCompare = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+
+    // Optional normalized ROI / mask preview parameters.
+    double roiNormX0 = 0.0;
+    double roiNormY0 = 0.0;
+    double roiNormX1 = 1.0;
+    double roiNormY1 = 1.0;
+    uint32_t roiMaxLongEdge = 1536u;
+    float sharpenMaskRadius = 1.0f;
+    float sharpenMasking = 0.0f;
+};
+
+struct PrefetchJob {
+    std::string photoPath;
+    SdrDevelopParams params{};
+    std::string editStateJson;
+    uint32_t previewLongEdge = 2048u;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 };
 
@@ -82,12 +126,14 @@ public:
         const QString& message,
         quint64 bytesWritten
     )>;
+    using DetailRoiCallback = std::function<void(std::shared_ptr<const DetailRoiFrame>)>;
 
     DevelopWorker(
         FrameCallback onFrame,
         ErrorCallback onError,
         ClearCallback onCleared = {},
-        ExportCallback onExportFinished = {}
+        ExportCallback onExportFinished = {},
+        DetailRoiCallback onDetailRoi = {}
     );
     ~DevelopWorker();
 
@@ -96,6 +142,11 @@ public:
 
     void enqueueRender(DevelopJob job);
     void enqueueClear(uint64_t photoEpoch);
+    void enqueueDetailRoi(DevelopJob job);
+    void enqueueMaskPreview(DevelopJob job);
+    void cancelOverlays(uint64_t newOverlayEpoch);
+    void enqueuePrefetch(PrefetchJob job);
+    void cancelPrefetch();
     void enqueueExport(ExportJob job);
     bool waitForIdle(int timeoutMs = 5000);
 
@@ -105,24 +156,98 @@ public:
     uint64_t completedCount() const noexcept { return completedCount_.load(std::memory_order_acquire); }
     uint64_t fullSnapshotCount() const noexcept { return fullSnapshotCount_.load(std::memory_order_acquire); }
     uint64_t incrementalPatchCount() const noexcept { return incrementalPatchCount_.load(std::memory_order_acquire); }
+    uint64_t warmSessionHitCount() const noexcept { return warmSessionHitCount_.load(std::memory_order_acquire); }
+    uint64_t progressiveStage1Count() const noexcept { return progressiveStage1Count_.load(std::memory_order_acquire); }
+    uint64_t prefetchCompletedCount() const noexcept { return prefetchCompletedCount_.load(std::memory_order_acquire); }
+    uint64_t prefetchCancelledCount() const noexcept { return prefetchCancelledCount_.load(std::memory_order_acquire); }
+    uint64_t detailRoiCompletedCount() const noexcept { return detailRoiCompletedCount_.load(std::memory_order_acquire); }
+    size_t warmStandbyCount() const noexcept { return warmStandbyCount_.load(std::memory_order_acquire); }
 
 private:
+    struct DiskFileStamp {
+        std::string canonicalPath;
+        int64_t size = 0;
+        int64_t mtimeSec = 0;
+        int64_t mtimeNsec = 0;
+        uint64_t inode = 0u;
+        bool valid = false;
+
+        bool operator==(const DiskFileStamp& o) const noexcept {
+            return valid && o.valid &&
+                   canonicalPath == o.canonicalPath &&
+                   size == o.size &&
+                   mtimeSec == o.mtimeSec &&
+                   mtimeNsec == o.mtimeNsec &&
+                   inode == o.inode;
+        }
+        bool operator!=(const DiskFileStamp& o) const noexcept { return !(*this == o); }
+    };
+
+    struct WarmSessionSlot {
+        DiskFileStamp stamp{};
+        sony2fuji_session* session = nullptr;
+        sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+        SessionCommitTracker commitTracker{};
+        sony2fuji_buffer cachedRaster{};
+        sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
+        bool isX3f = false;
+        sony2fuji_x3f_mode x3fMode = SONY2FUJI_X3F_LEGACY;
+        bool hasAsShotWb = false;
+        float asShotTemp = 6500.0f;
+        float asShotTint = 0.0f;
+        uint32_t nativeWidth = 0u;
+        uint32_t nativeHeight = 0u;
+        uint32_t rawCapabilities = 0u;
+        bool hasRawCapabilities = false;
+    };
+
+    static constexpr size_t kMaxWarmStandbySessions = 2u;
+
     static int32_t cancelCallback(void* context) noexcept;
+    static DiskFileStamp readDiskFileStamp(const std::string& path);
+    static void destroyWarmSlot(WarmSessionSlot& slot) noexcept;
 
     void workerLoop();
-    bool createConfiguredSession();
+    bool createConfiguredSession(sony2fuji_session*& outSession, sony2fuji_gpu_mode& outGpuMode);
     void destroySession();
-    void resetPhotoState();
-    bool ensurePhotoLoaded(const std::string& photoPath, uint64_t photoEpoch, QString& errorOut);
+    void resetPhotoState(bool clearWarmPool);
+    void parkActiveIntoWarmPool();
+    bool tryAdoptWarmSession(const DiskFileStamp& stamp, sony2fuji_gpu_mode desiredGpuMode, uint64_t photoEpoch);
+    void clearWarmPool();
+    void updateCachedRasterMetric();
+    bool ensurePhotoLoaded(
+        const std::string& photoPath,
+        uint64_t photoEpoch,
+        sony2fuji_gpu_mode desiredGpuMode,
+        bool& outAdoptedWarm,
+        QString& errorOut
+    );
     bool applyGpuMode(sony2fuji_gpu_mode gpuMode, QString& errorOut);
+    sony2fuji_status commitJobParams(
+        sony2fuji_session* targetSession,
+        SessionCommitTracker& tracker,
+        sony2fuji_file_kind kind,
+        bool isX3f,
+        sony2fuji_x3f_mode defaultX3fMode,
+        const SdrDevelopParams& params,
+        const std::string& editStateJson,
+        bool recordTrackerMetrics
+    );
     void processRenderJob(const DevelopJob& job);
+    void populateSessionMetadataOnFrame(RenderedFrame& frame, bool isStage1Pass);
+    void processDetailRoiJob(const DevelopJob& job);
+    void processCaptureSharpeningMaskJob(const DevelopJob& job);
+    void processSharpenMaskJob(const DevelopJob& job);
+    void processPrefetchJob(const PrefetchJob& job);
     void processExportJob(const ExportJob& job);
     bool isSuperseded(uint64_t photoEpoch, uint64_t paramEpoch) const noexcept;
+    bool isOverlaySuperseded(uint64_t photoEpoch, uint64_t paramEpoch, uint64_t overlayEpoch) const noexcept;
 
     FrameCallback onFrame_;
     ErrorCallback onError_;
     ClearCallback onCleared_;
     ExportCallback onExportFinished_;
+    DetailRoiCallback onDetailRoi_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
@@ -130,6 +255,7 @@ private:
     SessionCommitTracker commitTracker_;
 
     sony2fuji_buffer cachedRaster_{};
+    DiskFileStamp loadedStamp_{};
     std::string loadedPath_;
     uint64_t loadedPhotoEpoch_ = 0u;
     sony2fuji_file_kind loadedKind_ = SONY2FUJI_FILE_KIND_UNKNOWN;
@@ -140,27 +266,44 @@ private:
     float loadedAsShotTint_ = 0.0f;
     uint32_t loadedNativeWidth_ = 0u;
     uint32_t loadedNativeHeight_ = 0u;
+    uint32_t loadedRawCapabilities_ = 0u;
+    bool loadedHasRawCapabilities_ = false;
+
+    std::deque<WarmSessionSlot> warmStandby_;
 
     std::mutex queueMutex_;
     std::condition_variable queueCv_;
     std::condition_variable idleCv_;
     std::optional<DevelopJob> pendingJob_;
+    std::optional<DevelopJob> pendingOverlayJob_;
+    std::optional<PrefetchJob> pendingPrefetch_;
     std::queue<ExportJob> exportQueue_;
     bool busy_ = false;
 
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> exportingActive_{false};
+    std::atomic<bool> prefetchActive_{false};
+    std::atomic<bool> overlayActive_{false};
+    std::atomic<uint32_t> urgentPending_{0u};
     std::atomic<uint64_t> latestPhotoEpoch_{0u};
     std::atomic<uint64_t> latestParamEpoch_{0u};
+    std::atomic<uint64_t> latestOverlayEpoch_{0u};
     std::atomic<uint64_t> activePhotoEpoch_{0u};
     std::atomic<uint64_t> activeJobEpoch_{0u};
+    std::atomic<uint64_t> activeOverlayEpoch_{0u};
 
     std::atomic<size_t> cachedRasterBytes_{0u};
+    std::atomic<size_t> warmStandbyCount_{0u};
     std::atomic<uint64_t> cancelledCount_{0u};
     std::atomic<uint64_t> coalescedCount_{0u};
     std::atomic<uint64_t> completedCount_{0u};
     std::atomic<uint64_t> fullSnapshotCount_{0u};
     std::atomic<uint64_t> incrementalPatchCount_{0u};
+    std::atomic<uint64_t> warmSessionHitCount_{0u};
+    std::atomic<uint64_t> progressiveStage1Count_{0u};
+    std::atomic<uint64_t> prefetchCompletedCount_{0u};
+    std::atomic<uint64_t> prefetchCancelledCount_{0u};
+    std::atomic<uint64_t> detailRoiCompletedCount_{0u};
 
     std::thread workerThread_;
 };
