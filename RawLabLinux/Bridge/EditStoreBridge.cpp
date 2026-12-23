@@ -31,6 +31,11 @@ void parseCurveColorFromSettings(const QJsonObject& settings, SdrDevelopParams& 
 void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings);
 }  // namespace curve_color_store
 
+namespace geometry_optics_store {
+void parseGeometryOpticsFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
+void writeGeometryOpticsToSettings(const DarkroomState& state, bool isRaster, QJsonObject& settings);
+}  // namespace geometry_optics_store
+
 namespace {
 
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
@@ -147,7 +152,8 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
         QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"),
         QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics"),
-        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl")
+        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl"),
+        QStringLiteral("geometry"), QStringLiteral("lensCorrection"), QStringLiteral("lens_correction")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
         if (!kManagedKeys.contains(it.key())) {
@@ -313,6 +319,7 @@ void parseRecordIntoDarkroomState(
     }
     detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
     curve_color_store::parseCurveColorFromSettings(settings, outState.params);
+    geometry_optics_store::parseGeometryOpticsFromSettings(settings, outState.params);
 }
 
 QJsonObject buildMergedMacRecord(
@@ -347,6 +354,7 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("toneCurve"), static_cast<double>(state.params.sCurve) * 100.0);
     settings.insert(QStringLiteral("saturation"), static_cast<double>(state.params.saturation) * 100.0);
     curve_color_store::writeCurveColorToSettings(state, settings);
+    geometry_optics_store::writeGeometryOpticsToSettings(state, isRaster, settings);
     settings.insert(QStringLiteral("supportsRawNoiseReduction"), !isRaster);
     settings.insert(QStringLiteral("masterRecipeSettingsVersion"), state.masterRecipeSettingsVersion);
     settings.remove(QStringLiteral("settingsVersion"));

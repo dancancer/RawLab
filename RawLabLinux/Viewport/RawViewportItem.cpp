@@ -76,6 +76,7 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
         if (metaChanged) {
             emit frameMetadataChanged();
             emit effectiveFitScaleChanged();
+            emit targetImageRectChanged();
         }
         if (roiInvalidated && (hasDetailRoi_ || detailRoiParamEpoch_ != 0u)) {
             hasDetailRoi_ = false;
@@ -180,6 +181,7 @@ void RawViewportItem::clearFrame(uint64_t newPhotoEpoch) {
     if (changed) {
         emit frameMetadataChanged();
         emit effectiveFitScaleChanged();
+        emit targetImageRectChanged();
     }
     if (roiChanged) {
         emit detailRoiChanged();
@@ -194,6 +196,7 @@ void RawViewportItem::setZoomScale(double scale) {
     }
     zoomScale_ = clamped;
     emit viewportTransformChanged();
+    emit targetImageRectChanged();
     update();
 }
 
@@ -203,6 +206,7 @@ void RawViewportItem::setFitMode(bool fit) {
     }
     fitMode_ = fit;
     emit viewportTransformChanged();
+    emit targetImageRectChanged();
     update();
 }
 
@@ -213,6 +217,7 @@ void RawViewportItem::setPanX(double x) {
     }
     panX_ = clean;
     emit viewportTransformChanged();
+    emit targetImageRectChanged();
     update();
 }
 
@@ -223,6 +228,7 @@ void RawViewportItem::setPanY(double y) {
     }
     panY_ = clean;
     emit viewportTransformChanged();
+    emit targetImageRectChanged();
     update();
 }
 
@@ -234,6 +240,7 @@ void RawViewportItem::setCanvasMargin(double margin) {
     canvasMargin_ = clamped;
     emit viewportTransformChanged();
     emit effectiveFitScaleChanged();
+    emit targetImageRectChanged();
     update();
 }
 
@@ -244,6 +251,15 @@ double RawViewportItem::effectiveFitScale() const noexcept {
         return 1.0;
     }
     return computeFitScale(lw, lh);
+}
+
+QRectF RawViewportItem::targetImageRect() const noexcept {
+    const int lw = logicalWidth_ > 0 ? logicalWidth_ : imageWidth_;
+    const int lh = logicalHeight_ > 0 ? logicalHeight_ : imageHeight_;
+    if (!hasFrame_ || lw <= 0 || lh <= 0) {
+        return {};
+    }
+    return computeTargetRect(lw, lh);
 }
 
 QRectF RawViewportItem::visibleNormalizedRect(double overscanRatio) const noexcept {
@@ -276,6 +292,7 @@ void RawViewportItem::geometryChange(const QRectF& newGeometry, const QRectF& ol
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
         emit effectiveFitScaleChanged();
+        emit targetImageRectChanged();
         update();
     }
 }
@@ -357,6 +374,7 @@ void RawViewportItem::notifyUploadedOnGuiThread(
     }
     if (sizeChanged) {
         emit effectiveFitScaleChanged();
+        emit targetImageRectChanged();
     }
     emit frameUploaded(photoEpoch, paramEpoch, interactive);
 }

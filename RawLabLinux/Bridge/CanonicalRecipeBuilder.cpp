@@ -384,6 +384,50 @@ void appendDetailDenoiseAndEffects(
     }
 }
 
+void appendToneColorAndGeometry(
+    const SdrDevelopParams& p,
+    const MasterRecipeInfo* recipe,
+    bool isRaster,
+    bool hasCustomCurve,
+    bool hasV5Recipe,
+    double scale,
+    double refScale,
+    double hslScale,
+    const QJsonObject& curveObj,
+    const LensCorrectionState& effLens,
+    QJsonObject& edits
+) {
+    QJsonObject tone;
+    tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
+    tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
+    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("curve"), curveObj);
+    edits.insert(QStringLiteral("tone"), tone);
+
+    if (!p.colorGrading.isDefault()) {
+        edits.insert(QStringLiteral("color_grading"), buildGradingPayloadFromState(p.colorGrading, refScale));
+    }
+    if (!p.hsl.isDefault()) {
+        edits.insert(QStringLiteral("hsl"), buildHslPayloadFromState(p.hsl, hslScale));
+    }
+    QJsonObject color;
+    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * refScale, -1.0, 1.0, 0.0));
+    if (recipe != nullptr) {
+        populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
+    }
+    edits.insert(QStringLiteral("color"), color);
+    if (!p.geometry.isDefault()) {
+        edits.insert(QStringLiteral("geometry"), p.geometry.toCanonicalRecipeJson());
+    }
+    if (!effLens.isDefault()) {
+        edits.insert(QStringLiteral("lens_correction"), effLens.toCanonicalRecipeJson(isRaster));
+    }
+}
+
 }  // namespace
 
 std::string buildCanonicalEditStateJson(
@@ -433,8 +477,9 @@ std::string buildCanonicalEditStateJson(
     const bool hasCurveOrGradingV2 = p.toneCurve.hasV2Extensions() || scaledCurveState.hasV2Extensions() ||
                                      p.colorGrading.hasV2Extensions();
 
+    const LensCorrectionState effLens = p.lensCorrection.normalized(isRaster);
     const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
-    const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions();
+    const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions() || effLens.hasDefringeSettings();
     const bool hasV12 = rasterRelativeActive || hasExportSharpening || hasCurveOrGradingV2 ||
                         (recipe != nullptr && effectiveRecipeVer >= 4);
 
@@ -495,34 +540,13 @@ std::string buildCanonicalEditStateJson(
         look.insert(QStringLiteral("strength"), 1.0);
     }
 
-    QJsonObject tone;
-    tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
-    tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
-    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * refScale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * refScale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * refScale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("curve"), curveObj);
-
-    QJsonObject color;
-    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * refScale, -1.0, 1.0, 0.0));
-
     QJsonObject edits;
     edits.insert(QStringLiteral("exposure"), exposure);
     edits.insert(QStringLiteral("white_balance"), whiteBalance);
     edits.insert(QStringLiteral("look"), look);
-    edits.insert(QStringLiteral("tone"), tone);
-    if (!p.colorGrading.isDefault()) {
-        edits.insert(QStringLiteral("color_grading"), buildGradingPayloadFromState(p.colorGrading, refScale));
-    }
-    if (!p.hsl.isDefault()) {
-        edits.insert(QStringLiteral("hsl"), buildHslPayloadFromState(p.hsl, hslScale));
-    }
-    if (recipe != nullptr) {
-        populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
-    }
-    edits.insert(QStringLiteral("color"), color);
+    appendToneColorAndGeometry(
+        p, recipe, isRaster, hasCustomCurve, hasV5Recipe, scale, refScale, hslScale, curveObj, effLens, edits
+    );
     appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, edits);
     if (!masterRecipeObj.isEmpty()) edits.insert(QStringLiteral("master_recipe"), masterRecipeObj);
     if (hasAnalogDiffusion) edits.insert(QStringLiteral("optical_diffusion"), state.opticalDiffusion.toJson(false));

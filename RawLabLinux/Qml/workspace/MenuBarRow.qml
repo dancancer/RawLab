@@ -24,6 +24,7 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal toggleCropRequested()
     signal aboutRequested()
 
     implicitHeight: 28
@@ -201,6 +202,14 @@ Rectangle {
             checkedState: root.infoVisible
             enabled: root.controller.hasPhoto
             onTriggered: root.toggleInfoRequested()
+        }
+        DarkMenuItem {
+            objectName: "cropMenuItem"
+            text: root.controller.trKey("裁切与几何")
+            shortcutHint: "C"
+            checkedState: root.controller.cropToolActive
+            enabled: root.controller.hasPhoto
+            onTriggered: root.toggleCropRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("查看调整前")

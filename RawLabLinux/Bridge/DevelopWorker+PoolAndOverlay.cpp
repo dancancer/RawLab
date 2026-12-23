@@ -89,6 +89,8 @@ void DevelopWorker::parkActiveIntoWarmPool() {
     slot.nativeHeight = loadedNativeHeight_;
     slot.rawCapabilities = loadedRawCapabilities_;
     slot.hasRawCapabilities = loadedHasRawCapabilities_;
+    slot.initialLensReport = loadedInitialLensReport_;
+    slot.lensInspected = loadedLensInspected_;
 
     session_ = nullptr;
     commitTracker_.invalidate();
@@ -148,6 +150,8 @@ bool DevelopWorker::tryAdoptWarmSession(
         loadedNativeHeight_ = adopted.nativeHeight;
         loadedRawCapabilities_ = adopted.rawCapabilities;
         loadedHasRawCapabilities_ = adopted.hasRawCapabilities;
+        loadedInitialLensReport_ = adopted.initialLensReport;
+        loadedLensInspected_ = adopted.lensInspected;
         (void)sony2fuji_session_set_cancellation_callback(session_, &DevelopWorker::cancelCallback, this);
         warmSessionHitCount_.fetch_add(1u, std::memory_order_release);
         updateCachedRasterMetric();
@@ -174,6 +178,8 @@ void DevelopWorker::resetPhotoState(bool clearWarmPoolFlag) {
     loadedNativeHeight_ = 0u;
     loadedRawCapabilities_ = 0u;
     loadedHasRawCapabilities_ = false;
+    loadedInitialLensReport_ = {};
+    loadedLensInspected_ = false;
     commitTracker_.invalidate();
 
     destroySession();
@@ -280,6 +286,36 @@ bool DevelopWorker::ensurePhotoLoaded(
     loadedPath_ = effectivePath;
     loadedPhotoEpoch_ = photoEpoch;
     return true;
+}
+
+void DevelopWorker::ensureRawLensInspected() {
+    if (loadedLensInspected_ || session_ == nullptr || loadedKind_ != SONY2FUJI_FILE_KIND_RAW || loadedPath_.empty()) {
+        return;
+    }
+    loadedLensInspected_ = true;
+    sony2fuji_lens_report_v2 rep{};
+    uint32_t count = 0u;
+    const sony2fuji_status probeSt =
+        sony2fuji_session_inspect_lens_v2(session_, loadedPath_.c_str(), &rep, nullptr, 0u, &count);
+    if (probeSt != SONY2FUJI_STATUS_OK) {
+        return;
+    }
+    std::vector<LensCandidateInfo> candidates;
+    if (count > 0u) {
+        const uint32_t cap = std::min<uint32_t>(count, 512u);
+        std::vector<sony2fuji_lens_profile_v2> rawProfiles(cap);
+        uint32_t fetched = 0u;
+        if (sony2fuji_session_inspect_lens_v2(
+                session_, loadedPath_.c_str(), &rep, rawProfiles.data(), cap, &fetched
+            ) == SONY2FUJI_STATUS_OK) {
+            const uint32_t limit = std::min(cap, fetched);
+            candidates.reserve(limit);
+            for (uint32_t i = 0u; i < limit; ++i) {
+                candidates.push_back(LensCandidateInfo::fromNative(rawProfiles[i]));
+            }
+        }
+    }
+    loadedInitialLensReport_ = LensReportInfo::fromNative(rep, std::move(candidates));
 }
 
 void DevelopWorker::processDetailRoiJob(const DevelopJob& job) {
@@ -442,8 +478,14 @@ void DevelopWorker::processCaptureSharpeningMaskJob(const DevelopJob& job) {
     frame->isMaskPreview = true;
     frame->isRaster = false;
     frame->isX3f = false;
-    frame->nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame->image.width());
-    frame->nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame->image.height());
+    uint32_t maskW = 0u;
+    uint32_t maskH = 0u;
+    if (!job.params.geometry.computeOutputSize(loadedNativeWidth_, loadedNativeHeight_, maskW, maskH)) {
+        maskW = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame->image.width());
+        maskH = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame->image.height());
+    }
+    frame->nativeWidth = maskW;
+    frame->nativeHeight = maskH;
     if (onFrame_) {
         onFrame_(std::move(frame));
     }
@@ -534,8 +576,14 @@ void DevelopWorker::processSharpenMaskJob(const DevelopJob& job) {
     frame->isMaskPreview = true;
     frame->isRaster = (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER);
     frame->isX3f = loadedIsX3f_;
-    frame->nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame->image.width());
-    frame->nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame->image.height());
+    uint32_t maskW = 0u;
+    uint32_t maskH = 0u;
+    if (!job.params.geometry.computeOutputSize(loadedNativeWidth_, loadedNativeHeight_, maskW, maskH)) {
+        maskW = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame->image.width());
+        maskH = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame->image.height());
+    }
+    frame->nativeWidth = maskW;
+    frame->nativeHeight = maskH;
     if (onFrame_) {
         onFrame_(std::move(frame));
     }

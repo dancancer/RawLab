@@ -148,6 +148,23 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool colorGroupModified READ colorGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool detailGroupModified READ detailGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool effectsGroupModified READ effectsGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool geometryGroupModified READ geometryGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool geometryModified READ geometryModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool cropModified READ cropModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool perspectiveModified READ perspectiveModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool lensCorrectionModified READ lensCorrectionModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool defringeModified READ defringeModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool supportsLensProfileCorrection READ supportsLensProfileCorrection NOTIFY photoStateChanged)
+    Q_PROPERTY(bool cropToolActive READ cropToolActive WRITE setCropToolActive NOTIFY geometryUiChanged)
+    Q_PROPERTY(int cropGridMode READ cropGridMode WRITE setCropGridMode NOTIFY geometryUiChanged)
+    Q_PROPERTY(int cropAspectPreset READ cropAspectPreset NOTIFY geometryUiChanged)
+    Q_PROPERTY(bool cropAspectLocked READ cropAspectLocked NOTIFY geometryUiChanged)
+    Q_PROPERTY(bool cropAspectSwapped READ cropAspectSwapped NOTIFY geometryUiChanged)
+    Q_PROPERTY(bool straightenInteracting READ straightenInteracting NOTIFY geometryUiChanged)
+    Q_PROPERTY(QVariantMap geometryState READ geometryState NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap lensCorrectionState READ lensCorrectionState NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap lensReport READ lensReport NOTIFY frameInfoChanged)
+    Q_PROPERTY(QString croppedDimensionsText READ croppedDimensionsText NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool sharpeningModified READ sharpeningModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool denoiseModified READ denoiseModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool atmosphereModified READ atmosphereModified NOTIFY adjustmentsChanged)
@@ -227,7 +244,6 @@ public:
     QString appVersion() const;
     quint64 frameEpoch() const noexcept { return frameEpoch_; }
     quint64 settledEpoch() const noexcept { return settledEpoch_; }
-
     QString currentFolderPath() const { return currentFolderPath_; }
     QString currentFolderName() const { return currentFolderName_; }
     QStringList folderPhotoNames() const { return folderPhotoNames_; }
@@ -237,7 +253,6 @@ public:
     QString dataDir() const { return editStore_.dataDir(); }
     bool externalReloadBannerVisible() const noexcept { return externalReloadBannerVisible_; }
     QString externalReloadMessage() const { return externalReloadMessage_; }
-
     double exposureEv() const noexcept { return state_.params.exposureEv; }
     double exposureMinEv() const noexcept;
     double exposureMaxEv() const noexcept;
@@ -253,7 +268,6 @@ public:
     double wbTempKelvin() const noexcept { return state_.params.wbTempKelvin; }
     double wbTint() const noexcept { return state_.params.wbTint; }
     bool hasAsShotWb() const noexcept { return hasAsShotWb_; }
-
     QString lookKind() const { return state_.lookKind; }
     QString lookId() const { return state_.lookId; }
     double lookStrength() const noexcept { return state_.params.lookStrength; }
@@ -261,12 +275,10 @@ public:
     QVariantList bundledLooks() const { return catalog_.bundledLooksVariant(); }
     QVariantList masterRecipes() const { return catalog_.masterRecipesVariant(); }
     bool lutAssetsAvailable() const noexcept { return catalog_.lutAssetsAvailable(); }
-
     bool analogAvailable() const noexcept { return catalog_.analogAvailable(); }
     QVariantMap analogCatalog() const { return catalog_.analogCatalogVariant(); }
     QVariantMap analogDiffusion() const { return state_.opticalDiffusion.toVariantMap(); }
     QVariantMap analogFilm() const { return state_.filmEmulsion.toVariantMap(); }
-
     int processingVersion() const noexcept { return static_cast<int>(state_.params.processingVersion); }
     bool rawDetail() const noexcept { return state_.params.rawDetail; }
     int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
@@ -279,6 +291,26 @@ public:
     bool colorGroupModified() const noexcept;
     bool detailGroupModified() const noexcept;
     bool effectsGroupModified() const noexcept;
+    bool geometryGroupModified() const noexcept;
+    bool geometryModified() const noexcept;
+    bool cropModified() const noexcept;
+    bool perspectiveModified() const noexcept;
+    bool lensCorrectionModified() const noexcept;
+    bool defringeModified() const noexcept;
+    bool supportsLensProfileCorrection() const noexcept;
+    bool cropToolActive() const noexcept { return cropToolActive_; }
+    int cropGridMode() const noexcept { return cropGridMode_; }
+    int cropAspectPreset() const noexcept { return cropAspectPreset_; }
+    bool cropAspectLocked() const noexcept { return cropAspectPreset_ != 0 || cropAspectLockedRatio_.has_value(); }
+    bool cropAspectSwapped() const noexcept { return cropAspectSwapped_; }
+    bool straightenInteracting() const noexcept { return straightenInteracting_; }
+    QVariantMap geometryState() const { return state_.params.geometry.toVariantMap(); }
+    QVariantMap lensCorrectionState() const { return state_.params.lensCorrection.toVariantMap(); }
+    QVariantMap lensReport() const;
+    QString croppedDimensionsText() const;
+    std::optional<double> activeCropAspectRatio() const noexcept;
+    bool uncroppedCanvasSize(uint32_t& outWidth, uint32_t& outHeight) const noexcept;
+    bool postGeometryNativeSize(uint32_t& outWidth, uint32_t& outHeight) const noexcept;
     bool sharpeningModified() const noexcept;
     bool denoiseModified() const noexcept;
     bool atmosphereModified() const noexcept;
@@ -521,6 +553,38 @@ public:
     Q_INVOKABLE void setBloomRadius(double value, bool interactive = false);
     Q_INVOKABLE void resetBloom();
 
+    Q_INVOKABLE void setCropToolActive(bool active);
+    Q_INVOKABLE void setCropGridMode(int mode);
+    Q_INVOKABLE void setCropAspectPreset(int preset);
+    Q_INVOKABLE void toggleCropAspectLock();
+    Q_INVOKABLE void swapCropAspect();
+    Q_INVOKABLE void setCropRect(double x, double y, double w, double h, bool interactive = false);
+    Q_INVOKABLE void setCropComponentPercent(int component, double pct, bool interactive = false);
+    Q_INVOKABLE void rotateLeft90();
+    Q_INVOKABLE void rotateRight90();
+    Q_INVOKABLE void toggleFlipHorizontal();
+    Q_INVOKABLE void toggleFlipVertical();
+    Q_INVOKABLE void setStraightenDegrees(double deg, bool interactive = false);
+    Q_INVOKABLE void setPerspectiveHorizontal(double pct, bool interactive = false);
+    Q_INVOKABLE void setPerspectiveVertical(double pct, bool interactive = false);
+    Q_INVOKABLE void resetCropAndTransform();
+    Q_INVOKABLE void resetPerspective();
+    Q_INVOKABLE void resetGeometry();
+    Q_INVOKABLE QVariantList filteredLensCandidates(const QString& query) const;
+    Q_INVOKABLE void setLensProfileMode(bool manual);
+    Q_INVOKABLE void selectLensProfile(const QString& profileId);
+    Q_INVOKABLE void setLensDistortion(bool enabled);
+    Q_INVOKABLE void setLensTca(bool enabled);
+    Q_INVOKABLE void setLensVignetting(bool enabled);
+    Q_INVOKABLE void setLensAutoCrop(bool enabled);
+    Q_INVOKABLE void resetLensProfileCorrection();
+    Q_INVOKABLE void setDefringePurpleAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setDefringePurpleHue(double value, bool interactive = false);
+    Q_INVOKABLE void setDefringeGreenAmount(double value, bool interactive = false);
+    Q_INVOKABLE void setDefringeGreenHue(double value, bool interactive = false);
+    Q_INVOKABLE void resetDefringe();
+    Q_INVOKABLE void resetOpticsAll();
+
     Q_INVOKABLE void setHistogramCollapsed(bool collapsed);
     Q_INVOKABLE void attachHistogram(rawlab::HistogramItem* histogram);
 
@@ -529,18 +593,8 @@ public:
 
     Q_INVOKABLE QVariantMap estimateJpegSize(int quality, int colorSpace, int longEdge) const;
     Q_INVOKABLE QString defaultExportPath(int format) const;
-    Q_INVOKABLE void startExport(
-        const QString& outputPath,
-        int format,
-        int colorSpace,
-        int jpegQuality,
-        int tiffCompression,
-        int longEdge,
-        int outputSharpening,
-        bool includeLocation,
-        bool includeSerials
-    );
-
+    Q_INVOKABLE void startExport(const QString& outputPath, int format, int colorSpace, int jpegQuality,
+        int tiffCompression, int longEdge, int outputSharpening, bool includeLocation, bool includeSerials);
     Q_INVOKABLE void toggleFitActual();
     Q_INVOKABLE void setActualSize();
     Q_INVOKABLE void setZoomScale(double scale);
@@ -580,6 +634,7 @@ signals:
     void adjustmentsChanged();
     void historyChanged();
     void toneCurveUiChanged();
+    void geometryUiChanged();
     void captureSharpeningDefaultsChanged();
     void maskPreviewChanged();
     void catalogChanged();
@@ -616,17 +671,9 @@ private:
     void handleExternalPresetsSignal();
     void evaluateExternalEditsChange();
     void applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced);
-    void handleAsyncSaveCompleted(
-        uint64_t epoch,
-        const QString& photoPath,
-        bool ok,
-        bool skipped,
-        const EditWriteStamp& writeStamp,
-        const QString& error,
-        uint64_t savedPhotoEpoch,
-        uint64_t savedGeneration,
-        const DarkroomState& stateSnapshot
-    );
+    void handleAsyncSaveCompleted(uint64_t epoch, const QString& photoPath, bool ok, bool skipped,
+        const EditWriteStamp& writeStamp, const QString& error, uint64_t savedPhotoEpoch,
+        uint64_t savedGeneration, const DarkroomState& stateSnapshot);
     void handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame);
     void handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message);
     void handleExportFinished(uint64_t exportId, bool success, const QString& outputPath, const QString& message, quint64 bytesWritten);
@@ -643,6 +690,8 @@ private:
     void finishHistoryGesture(const QString& gestureKey);
     void clearHistory();
     void commitCurveOrColorChange(bool interactive);
+    void commitGeometryChange(bool interactive, bool cropBoxOnly);
+    void exitCropToolInternal(bool renderCroppedIfNeeded);
 
     std::unique_ptr<DevelopWorker> worker_;
     QPointer<RawViewportItem> viewport_;
@@ -672,6 +721,15 @@ private:
     int imageHeight_ = 0;
     uint32_t nativeWidth_ = 0u;
     uint32_t nativeHeight_ = 0u;
+    uint32_t orientedSourceWidth_ = 0u;
+    uint32_t orientedSourceHeight_ = 0u;
+    LensReportInfo lensReport_{};
+    bool cropToolActive_ = false;
+    bool straightenInteracting_ = false;
+    int cropGridMode_ = static_cast<int>(CropGridMode::Thirds);
+    int cropAspectPreset_ = static_cast<int>(CropAspectPreset::Free);
+    std::optional<double> cropAspectLockedRatio_;
+    bool cropAspectSwapped_ = false;
     QString backendName_ = QStringLiteral("CPU");
     int gpuMode_ = static_cast<int>(SONY2FUJI_GPU_AUTO);
 

@@ -32,6 +32,7 @@ struct RenderedFrame {
     bool isProgressiveStage1 = false;
     bool isMaskPreview = false;
     bool isNeutralCompare = false;
+    bool isUncroppedFramingPreview = false;
     int backend = static_cast<int>(SONY2FUJI_BACKEND_CPU);
     std::array<uint32_t, 768> rgbBins{};
     uint32_t shadowClipPixels = 0u;
@@ -45,9 +46,12 @@ struct RenderedFrame {
     float asShotTint = 0.0f;
     uint32_t nativeWidth = 0u;
     uint32_t nativeHeight = 0u;
+    uint32_t orientedSourceWidth = 0u;
+    uint32_t orientedSourceHeight = 0u;
     uint32_t rawCapabilities = 0u;
     bool hasRawCapabilities = false;
     CaptureSharpeningReportInfo captureSharpeningReport{};
+    LensReportInfo lensReport{};
 };
 
 struct DetailRoiFrame {
@@ -82,6 +86,7 @@ struct DevelopJob {
     bool interactive = false;
     bool allowProgressiveStage1 = false;
     bool isNeutralCompare = false;
+    bool isUncroppedFramingPreview = false;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 
     // Optional normalized ROI / mask preview parameters.
@@ -199,6 +204,8 @@ private:
         uint32_t nativeHeight = 0u;
         uint32_t rawCapabilities = 0u;
         bool hasRawCapabilities = false;
+        LensReportInfo initialLensReport{};
+        bool lensInspected = false;
     };
 
     static constexpr size_t kMaxWarmStandbySessions = 2u;
@@ -234,7 +241,8 @@ private:
         bool recordTrackerMetrics
     );
     void processRenderJob(const DevelopJob& job);
-    void populateSessionMetadataOnFrame(RenderedFrame& frame, bool isStage1Pass);
+    void ensureRawLensInspected();
+    void populateSessionMetadataOnFrame(RenderedFrame& frame, const SdrDevelopParams& jobParams, bool isStage1Pass);
     void processDetailRoiJob(const DevelopJob& job);
     void processCaptureSharpeningMaskJob(const DevelopJob& job);
     void processSharpenMaskJob(const DevelopJob& job);
@@ -268,6 +276,8 @@ private:
     uint32_t loadedNativeHeight_ = 0u;
     uint32_t loadedRawCapabilities_ = 0u;
     bool loadedHasRawCapabilities_ = false;
+    LensReportInfo loadedInitialLensReport_{};
+    bool loadedLensInspected_ = false;
 
     std::deque<WarmSessionSlot> warmStandby_;
 

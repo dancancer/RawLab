@@ -24,6 +24,7 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal toggleCropRequested()
     signal exportRequested()
 
     implicitHeight: 48
@@ -123,6 +124,16 @@ Rectangle {
                     enabled: root.controller.hasPhoto && root.controller.canRedo
                     tooltipText: root.controller.redoActionText + " (Ctrl+Shift+Z)"
                     onClicked: root.controller.redo()
+                }
+
+                ToolbarIconButton {
+                    objectName: "cropToolbarButton"
+                    iconKind: "Geometry"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.cropToolActive
+                    tooltipText: root.controller.trKey("裁切与几何") + " (C)"
+                    onClicked: root.toggleCropRequested()
                 }
 
                 ToolbarIconButton {

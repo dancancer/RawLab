@@ -28,9 +28,12 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CurveColorTypes.cpp
     Bridge/DetailEffectsTypes.h
     Bridge/DetailEffectsTypes.cpp
+    Bridge/GeometryOpticsTypes.h
+    Bridge/GeometryOpticsTypes.cpp
     Bridge/Rfb1Encoder.h
     Bridge/Rfb1Encoder.cpp
     Bridge/Rfb1Encoder+CurveColor.cpp
+    Bridge/Rfb1Encoder+GeometryOptics.cpp
     Bridge/CatalogModels.h
     Bridge/CatalogModels.cpp
     Bridge/CanonicalRecipeBuilder.cpp
@@ -40,6 +43,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/EditStoreBridge.cpp
     Bridge/EditStoreBridge+CurveColor.cpp
     Bridge/EditStoreBridge+DetailEffects.cpp
+    Bridge/EditStoreBridge+GeometryOptics.cpp
     Bridge/EditStoreBridge+Async.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
@@ -49,11 +53,14 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/DevelopController+History.cpp
     Bridge/DevelopController+CurveColor.cpp
     Bridge/DevelopController+DetailEffects.cpp
+    Bridge/DevelopController+GeometryOptics.cpp
     Bridge/DevelopController+OverlayPrefetch.cpp
     Bridge/DevelopController+PersistenceExport.cpp
     Bridge/DevelopController+Workspace.cpp
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
+    Viewport/CropOverlayItem.h
+    Viewport/CropOverlayItem.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
@@ -92,6 +99,8 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/CaptureSharpeningCard.qml
         Qml/workspace/DetailPanel.qml
         Qml/workspace/EffectsPanel.qml
+        Qml/workspace/GeometryPanel.qml
+        Qml/workspace/OpticsCard.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -166,3 +175,12 @@ target_compile_definitions(history_curve_color_tests PRIVATE
 )
 target_link_libraries(history_curve_color_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME history_curve_color_tests COMMAND history_curve_color_tests)
+
+qt_add_executable(geometry_optics_tests tests/geometry_optics_tests.cpp)
+target_compile_options(geometry_optics_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(geometry_optics_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(geometry_optics_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME geometry_optics_tests COMMAND geometry_optics_tests)

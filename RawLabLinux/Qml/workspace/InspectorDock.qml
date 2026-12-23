@@ -10,8 +10,15 @@ Rectangle {
     required property var controller
     property string activeGroup: "light"
     readonly property bool processingPopupOpen: processingPopup.opened
+    readonly property bool lensPickerOpen: geometryPanel.lensPickerOpen
 
     signal popupClosed()
+
+    onActiveGroupChanged: {
+        if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
+            controller.setCropToolActive(false)
+        }
+    }
 
     function openProcessingPopup() {
         processingPopup.open()
@@ -25,7 +32,8 @@ Rectangle {
         { id: "light", labelKey: "光线" },
         { id: "color", labelKey: "颜色" },
         { id: "detail", labelKey: "细节" },
-        { id: "effects", labelKey: "效果" }
+        { id: "effects", labelKey: "效果" },
+        { id: "geometry", labelKey: "几何" }
     ]
 
     function isGroupModified(groupId) {
@@ -34,6 +42,7 @@ Rectangle {
         if (groupId === "color") return root.controller.colorGroupModified
         if (groupId === "detail") return root.controller.detailGroupModified
         if (groupId === "effects") return root.controller.effectsGroupModified
+        if (groupId === "geometry") return root.controller.geometryGroupModified
         return false
     }
 
@@ -237,6 +246,14 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "effects"
                     controller: root.controller
+                }
+
+                GeometryPanel {
+                    id: geometryPanel
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "geometry"
+                    controller: root.controller
+                    onPopupClosed: root.popupClosed()
                 }
 
                 Item {
