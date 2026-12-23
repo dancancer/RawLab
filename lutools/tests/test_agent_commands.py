@@ -1336,11 +1336,13 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(rasters(got["snapshot"]["payload"]["settings"]["localMasks"]), expected)
 
         for index in range(44):
-            payload = {"settings": {"settingsVersion": 2, "localMasks": listed}}
+            spelling = "LocalMasks" if index == 0 else "localMasks"
+            payload = {"settings": {"settingsVersion": 2, spelling: listed}}
             body = {"payload": payload} if index % 2 else {"payload_json": json.dumps(payload)}
             made, _ = request("--snapshots-create", {**snapshot, "name": f"Copy {index}", **body})
-        got, _ = request("--snapshots-get", {"snapshot_id": made["snapshot_id"]})
-        self.assertEqual(rasters(got["snapshot"]["payload"]["settings"]["localMasks"]), expected)
+            if index in (0, 43):
+                got, _ = request("--snapshots-get", {"snapshot_id": made["snapshot_id"]})
+                self.assertEqual(rasters(got["snapshot"]["payload"]["settings"][spelling]), expected)
         renamed, _ = request("--snapshots-rename", {"snapshot_id": made["snapshot_id"], "name": "Renamed"})
         self.assertNotIn("data", rasters(renamed["payload"]["settings"]["localMasks"])["sky", "person"])
         listing, reply = request("--snapshots-list", {"photo_key": photo_key, "rendition": ""})
@@ -1348,8 +1350,9 @@ class AgentCommands(unittest.TestCase):
         self.assertLess(len(reply), len(expected["sky", "person"]["data"]) * 2, "45 snapshots must not carry their masks")
         foreign = json.loads(json.dumps(listed))
         foreign["layers"][0]["id"] = "other"
-        request("--snapshots-create", {**snapshot, "name": "Foreign",
-                                       "payload": {"settings": {"settingsVersion": 2, "localMasks": foreign}}}, "Image mask not found")
+        for spelling in ("localMasks", "LocalMasks"):
+            request("--snapshots-create", {**snapshot, "name": "Foreign",
+                                           "payload": {"settings": {"settingsVersion": 2, spelling: foreign}}}, "Image mask not found")
 
         self.assertEqual(sync(listed), stored, "the state sent back unchanged keeps every mask")
 

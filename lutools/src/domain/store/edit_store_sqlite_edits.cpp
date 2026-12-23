@@ -47,14 +47,14 @@ std::vector<const Json*> rastersInLayer(const Json* layers, const std::string& l
 }
 
 Json* localMasksInEdit(Json& edit) {
-    const auto objectAt = [](Json* node, const char* key) -> Json* {
+    const auto objectAt = [](Json* node, const char* key, const char* windowsKey) -> Json* {
         if (!node || !node->is_object()) return nullptr;
-        const auto it = node->find(key);
+        auto it = node->find(key);
+        if (it == node->end()) it = node->find(windowsKey);
         return it != node->end() && it->is_object() ? &*it : nullptr;
     };
-    if (Json* windows = objectAt(objectAt(&edit, "Settings"), "LocalMasks")) return windows;
-    Json* state = objectAt(&edit, "state");
-    return objectAt(objectAt(state ? state : &edit, "settings"), "localMasks");
+    Json* state = objectAt(&edit, "state", "State");
+    return objectAt(objectAt(state ? state : &edit, "settings", "Settings"), "localMasks", "LocalMasks");
 }
 
 bool needsStoredRasterMask(const Json& localMasks) {
