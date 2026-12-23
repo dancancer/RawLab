@@ -42,6 +42,30 @@ import SwiftUI
         try check(try store.load(identity: identity, committed: committed) == nil, "Changed committed settings invalidate recovery")
         try store.clear(identity: identity)
         try check(try store.load(identity: identity, committed: original) == nil, "Cancel removes the matching draft")
+        for lengths in [[45_000], [188_000], [188_000, 188_000, 188_000]] {
+            var masked = RawSettings.default
+            masked.localMaskSettings = LocalMaskStackSettings(layers: try lengths.enumerated().map { index, length in
+                let raster = LocalMaskRaster(width: 1536, height: 1024, data: String(repeating: "\(index)Ab+", count: length / 4),
+                                             source: "apple-vision/subject/1")
+                return LocalMaskLayer(id: "l\(index)", name: "Subject", components: [
+                    LocalMaskComponent(id: "c\(index)", op: .add, payload: .raster(try checkPresent(raster, "Raster mask \(index) is valid")))
+                ])
+            })
+            var maskDraft = EditorToolDraft.localMasks(original: masked)
+            for edit in 1...100 {
+                var next = maskDraft.value
+                next.localMaskSettings.layers[0].adjustments.exposureEv = Double(edit) * 0.02
+                maskDraft.update(next)
+            }
+            for _ in 0..<40 { maskDraft.undo() }
+            try store.save(identity: identity, draft: maskDraft)
+            try check(try store.load(identity: identity, committed: masked) == maskDraft,
+                "\(lengths.count) image masks of \(lengths[0]) characters survive 100 undo and redo steps")
+            try check(try store.load(identity: PhotoIdentity(contentIdentifier: "different"), committed: .default) == nil,
+                "A long image mask draft does not block another photo")
+            try store.clear(identity: identity)
+            try check(try store.load(identity: identity, committed: masked) == nil, "A long image mask draft can be cleared")
+        }
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
         try check(staleLens.afterSourceChange.collapsedEditorTool == nil,
             "A new photo never inherits the collapsed editor tool of the old one")
