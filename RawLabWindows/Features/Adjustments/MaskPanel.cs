@@ -516,6 +516,7 @@ public sealed partial class MaskPanel : StackPanel
         addCompGrid.Children.Clear();
         foreach (var kind in Enum.GetValues<LocalMaskComponentKind>())
         {
+            if (kind == LocalMaskComponentKind.Raster) continue; // 本端没有生成入口，只显示已有的栅格组件。
             var createBtn = new Button
             {
                 Content = Loc.Text(KindLabelKey(kind)),

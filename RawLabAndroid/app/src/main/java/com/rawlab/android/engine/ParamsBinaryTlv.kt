@@ -26,6 +26,7 @@ import com.rawlab.android.settings.SpotHealSettings
 import com.rawlab.android.settings.ToneCurveParametric
 import com.rawlab.android.settings.ToneCurveShape
 import com.rawlab.android.settings.canonicalZero
+import com.rawlab.android.settings.hasRaster
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -536,6 +537,7 @@ internal class ParamsCanonicalState private constructor(
                 renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
                 renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                settings.localMasks.hasRaster -> 28L
                 requiresCsV27 -> 27L
                 sendsInputProfile -> 25L
                 hasV24OutputOptions -> 24L
@@ -1297,6 +1299,7 @@ internal object ParamsBinaryTlv {
                         f32(comp.lowSatProtect.feather)
                         f32(comp.lowSatProtect.strength)
                     }
+                    MaskComponentKind.RASTER -> with(requireNotNull(comp.raster)) { u32(width); u32(height); label(source.orEmpty(), com.rawlab.android.settings.RasterMask.MAX_SOURCE_BYTES); label(data, data.length) }
                 }
             }
             val adj = layer.adjustments
