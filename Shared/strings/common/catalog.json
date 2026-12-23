@@ -3295,6 +3295,14 @@
     "ja": "固定半径",
     "zh-Hans": "固定半径"
   },
+  "图像蒙版": {
+    "de": "Bildmaske",
+    "en": "Image Mask",
+    "es": "Máscara de imagen",
+    "fr": "Masque image",
+    "ja": "画像マスク",
+    "zh-Hans": "图像蒙版"
+  },
   "圆度": {
     "de": "Rundheit",
     "en": "Roundness",

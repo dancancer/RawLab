@@ -376,6 +376,7 @@
 "四分之一灵敏度" = "Quarter Sensitivity";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
+"图像蒙版" = "Image Mask";
 "图像锐度估计" = "Image Sharpness Estimate";
 "圆度" = "Roundness";
 "在参考视图中对比" = "Compare in Reference View";

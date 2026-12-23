@@ -578,7 +578,7 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.sendsCaptureSharpeningV27 ? 27 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))
+        let schemaVer: UInt32 = state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))
         let outputFormatCode: UInt32 = {
             switch outputFormat {
             case .png: return 1
@@ -1602,6 +1602,7 @@ internal struct FrameWriter {
                 case .luminanceRange: kindCode = 3
                 case .colorRange: kindCode = 4
                 case .lowSatProtect: kindCode = 5
+                case .raster: kindCode = 6
                 }
                 appendU32(&buf, kindCode)
                 let opCode: UInt32
@@ -1662,6 +1663,11 @@ internal struct FrameWriter {
                     appendF32(&buf, Float(lsp.threshold))
                     appendF32(&buf, Float(lsp.feather))
                     appendF32(&buf, Float(lsp.strength))
+                case .raster(let raster):
+                    appendU32(&buf, UInt32(raster.width))
+                    appendU32(&buf, UInt32(raster.height))
+                    appendLabel(&buf, raster.source ?? "")
+                    appendLabel(&buf, raster.data)
                 }
             }
             let adj = layer.adjustments
@@ -1720,11 +1726,8 @@ internal struct FrameWriter {
     }
 
     private func appendLabel(_ d: inout Data, _ s: String) {
-        let utf8 = Array(s.utf8)
-        appendU32(&d, UInt32(utf8.count))
-        if !utf8.isEmpty {
-            d.append(contentsOf: utf8)
-        }
+        appendU32(&d, UInt32(s.utf8.count))
+        d.append(contentsOf: s.utf8)
     }
 
     func build() -> Data {

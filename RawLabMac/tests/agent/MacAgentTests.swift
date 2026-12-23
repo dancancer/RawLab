@@ -340,6 +340,7 @@ struct MacAgentTests {
         check(settings.localMaskSettings.layers.count == 1 && settings.localMaskSettings.layers[0].components.count == 2, "v25 shorthand local.masks with 2 components applied")
         check(abs(settings.localMaskSettings.layers[0].adjustments.highlights - 0.20) < 1e-6, "v25 shorthand mask UI highlights -20 maps to +0.20 model")
 
+        checkRasterMasks()
         let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
         let ui = snap["state_ui"]?.objectValue ?? [:]
         check(ui["effects.grain.tone_curve"] == .string("negative_asymmetric"), "snapshot includes grain tone_curve")
@@ -888,6 +889,30 @@ struct MacAgentTests {
                 check(result.proposedChanges["light.contrast"] == nil, "\(id): NaN contrast scrubbed")
             }
         }
+    }
+
+    private static func checkRasterMasks() {
+        let raster: [String: Any] = ["width": 8, "height": 4, "encoding": "zlib-r8", "data": "eJxjYGBg", "source": "test/1"]
+        let decode = { (component: [String: Any]) in
+            AgentV25ParameterMapper.decodeLocalMaskStack([["id": "m", "components": [component], "adjustments": ["light.exposure": 0.5]]])
+        }
+        // adjustments 用简写单位，走的是简写解析这条路。
+        let kept = decode(["kind": "raster", "inverted": true, "opacity": 40, "raster": raster])
+        check(kept?.layers.first?.components.first.map { $0.kind == .raster && $0.inverted && $0.opacity == 40 } == true,
+              "agent mask edits keep an image mask")
+        var stripped = raster
+        stripped["data"] = nil
+        check(decode(["kind": "raster", "raster": stripped]) == nil && decode(["raster": stripped]) == nil,
+              "an image mask without data is refused instead of becoming a radial mask")
+
+        var settings = Adjustments()
+        settings.localMaskSettings = kept ?? .init()
+        let snapshot = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+        let telemetry = DarkroomAgentOrchestrator.packTelemetryJSON(
+            userPrompt: "", stepIndex: 1, phase: .reasoning, scopes: parseFixtureScopes([:]), anchors: [],
+            currentParameters: snapshot["state_ui"]?.objectValue ?? [:])
+        check(telemetry.contains("\"raster\"") && telemetry.contains("\"width\":8") && !telemetry.contains("eJxjYGBg"),
+              "the model prompt describes an image mask without its data")
     }
 
     private static func parseFixtureScopes(_ dict: [String: Any]) -> AgentScopesMetrics {

@@ -555,7 +555,7 @@ extension ContentView {
         }
     }
 
-    func makeDefaultComponent(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp = .add) -> LocalMaskComponent {
+    func makeDefaultComponent(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp = .add) -> LocalMaskComponent? {
         let compID = "comp-\(UUID().uuidString.prefix(12))"
         let payload: LocalMaskComponentPayload
         switch kind {
@@ -571,18 +571,20 @@ extension ContentView {
             payload = .colorRange(.init(srcHue: 0.0, srcSaturation: 0.5, srcLuminance: 0.5, range: 50.0, hueRange: 50.0, satRange: 50.0, lumRange: 50.0))
         case .lowSatProtect:
             payload = .lowSatProtect(.init(threshold: 0.35, feather: 0.25, strength: 100.0))
+        case .raster:
+            return nil
         }
         return LocalMaskComponent(id: compID, op: op, enabled: true, inverted: false, opacity: 100.0, payload: payload)
     }
 
     func addLocalMaskLayer(kind: LocalMaskComponentKind) {
         guard !workingSettings.isHDREditing,
-              workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers else {
+              workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers,
+              let comp = makeDefaultComponent(kind: kind, op: .add) else {
             return
         }
         let nextIndex = workingSettings.localMaskSettings.layers.count + 1
         let layerID = "mask-\(UUID().uuidString.prefix(12))"
-        let comp = makeDefaultComponent(kind: kind, op: .add)
         let defaultName = L10n.format("蒙版 %d", nextIndex)
         let layer = LocalMaskLayer(
             id: layerID,
@@ -611,10 +613,10 @@ extension ContentView {
 
     func addComponentToSelectedLayer(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp) {
         guard let layer = selectedLocalMaskLayer(),
-              layer.components.count < LocalMaskLimits.maxComponentsPerLayer else {
+              layer.components.count < LocalMaskLimits.maxComponentsPerLayer,
+              let comp = makeDefaultComponent(kind: kind, op: op)?.canonicalClamped() else {
             return
         }
-        let comp = makeDefaultComponent(kind: kind, op: op).canonicalClamped()
         setSliderEditing(true)
         mutateLocalMaskLayer(layerID: layer.id) { mutableLayer in
             mutableLayer.components.append(comp)
@@ -635,5 +637,31 @@ extension ContentView {
             layerID: targetLayerID,
             interactive: interactive
         )
+    }
+}
+
+extension LocalMaskComponentKind {
+    var title: String {
+        switch self {
+        case .linearGradient: return L10n.text("线性渐变")
+        case .radialGradient: return L10n.text("径向渐变")
+        case .brush: return L10n.text("画笔")
+        case .luminanceRange: return L10n.text("亮度范围")
+        case .colorRange: return L10n.text("颜色范围")
+        case .lowSatProtect: return L10n.text("低饱和保护")
+        case .raster: return L10n.text("图像蒙版")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .linearGradient: return "rectangle.tophalf.inset.filled"
+        case .radialGradient: return "circle.dashed.inset.filled"
+        case .brush: return "paintbrush.pointed"
+        case .luminanceRange: return "sun.min"
+        case .colorRange: return "eyedropper"
+        case .lowSatProtect: return "shield.lefthalf.filled"
+        case .raster: return "photo"
+        }
     }
 }

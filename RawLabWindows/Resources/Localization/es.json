@@ -404,6 +404,7 @@
     "固定半径": "Radio fijo",
     "固定数值": "Valor fijo",
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": "Las dimensiones, textura o búfer superan los límites de Direct3D 11",
+    "图像蒙版": "Máscara de imagen",
     "图层 {0}": "Capa {0}",
     "图层名称": "Nombre de capa",
     "圆度": "Redondez",

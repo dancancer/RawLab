@@ -180,7 +180,7 @@ enum MaskCanvasGeometry {
                     }
                 }
 
-            case .brush, .luminanceRange, .colorRange, .lowSatProtect:
+            case .brush, .luminanceRange, .colorRange, .lowSatProtect, .raster:
                 break
             }
         }

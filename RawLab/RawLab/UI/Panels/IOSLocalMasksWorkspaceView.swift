@@ -96,11 +96,11 @@ struct IOSLocalMasksWorkspaceView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Menu {
-                    ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+                    ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                         Button {
                             onAddLayer(kind)
                         } label: {
-                            Label(componentKindTitle(kind), systemImage: componentKindSymbol(kind))
+                            Label(kind.title, systemImage: kind.symbolName)
                         }
                     }
                 } label: {
@@ -259,11 +259,11 @@ struct IOSLocalMasksWorkspaceView: View {
                 Menu {
                     ForEach(LocalMaskBooleanOp.allCases, id: \.rawValue) { op in
                         Menu(booleanOpTitle(op)) {
-                            ForEach(LocalMaskComponentKind.allCases, id: \.rawValue) { kind in
+                            ForEach(LocalMaskComponentKind.parametricCases, id: \.rawValue) { kind in
                                 Button {
                                     onAddComponent(kind, op)
                                 } label: {
-                                    Label(componentKindTitle(kind), systemImage: componentKindSymbol(kind))
+                                    Label(kind.title, systemImage: kind.symbolName)
                                 }
                             }
                         }
@@ -287,9 +287,9 @@ struct IOSLocalMasksWorkspaceView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: componentKindSymbol(comp.kind))
+                            Image(systemName: comp.kind.symbolName)
                                 .font(.caption2)
-                            Text("\(booleanOpShortSymbol(comp.op)) \(componentKindTitle(comp.kind))")
+                            Text("\(booleanOpShortSymbol(comp.op)) \(comp.kind.title)")
                                 .font(.caption2.weight(selected ? .semibold : .regular))
                         }
                         .padding(.horizontal, 8)
@@ -310,6 +310,25 @@ struct IOSLocalMasksWorkspaceView: View {
             }
             .padding(.horizontal, 12)
         }
+    }
+
+    private func componentOpacityControl(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
+        AdjustmentControl(
+            title: L10n.text("选区不透明度"),
+            value: componentBinding(layer.id, component.id, keyPath: \.opacity),
+            range: LocalMaskLimits.percentRange,
+            step: 1,
+            defaultValue: 100,
+            unit: "%",
+            formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
+            identifier: "localMask.component.opacity",
+            compactNumber: true,
+            compactDecimals: 0,
+            onEditingChanged: { editing in
+                onEditingChanged(editing)
+                if !editing { onOverlayStateChanged() }
+            }
+        )
     }
 
     private func componentDetailControls(layer: LocalMaskLayer, component: LocalMaskComponent) -> some View {
@@ -361,22 +380,7 @@ struct IOSLocalMasksWorkspaceView: View {
             }
             .padding(.horizontal, 12)
 
-            AdjustmentControl(
-                title: L10n.text("选区不透明度"),
-                value: componentBinding(layer.id, component.id, keyPath: \.opacity),
-                range: LocalMaskLimits.percentRange,
-                step: 1,
-                defaultValue: 100,
-                unit: "%",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                identifier: "localMask.component.opacity",
-                compactNumber: true,
-                compactDecimals: 0,
-                onEditingChanged: { editing in
-                    onEditingChanged(editing)
-                    if !editing { onOverlayStateChanged() }
-                }
-            )
+            componentOpacityControl(layer: layer, component: component)
 
             switch component.payload {
             case .linear(let linear):
@@ -649,6 +653,9 @@ struct IOSLocalMasksWorkspaceView: View {
                         if !editing { onOverlayStateChanged() }
                     }
                 )
+
+            case .raster:
+                EmptyView()
             }
         }
     }
@@ -1178,28 +1185,6 @@ struct IOSLocalMasksWorkspaceView: View {
             return adjustments.texture != 0 || adjustments.clarity != 0 || adjustments.dehaze != 0
         case .detail:
             return adjustments.sharpening != 0 || adjustments.denoise != 0
-        }
-    }
-
-    private func componentKindTitle(_ kind: LocalMaskComponentKind) -> String {
-        switch kind {
-        case .linearGradient: return L10n.text("线性渐变")
-        case .radialGradient: return L10n.text("径向渐变")
-        case .brush: return L10n.text("画笔")
-        case .luminanceRange: return L10n.text("亮度范围")
-        case .colorRange: return L10n.text("颜色范围")
-        case .lowSatProtect: return L10n.text("低饱和保护")
-        }
-    }
-
-    private func componentKindSymbol(_ kind: LocalMaskComponentKind) -> String {
-        switch kind {
-        case .linearGradient: return "rectangle.tophalf.inset.filled"
-        case .radialGradient: return "circle.dashed.inset.filled"
-        case .brush: return "paintbrush.pointed"
-        case .luminanceRange: return "sun.min"
-        case .colorRange: return "eyedropper"
-        case .lowSatProtect: return "shield.lefthalf.filled"
         }
     }
 

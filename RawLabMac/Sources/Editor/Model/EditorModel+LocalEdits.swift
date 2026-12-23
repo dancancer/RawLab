@@ -312,6 +312,7 @@ extension EditorModel {
         maskRangeEyedropperEnabled = false
         maskRangeEyedropperSampling = false
         maskRangeEyedropperNotice = nil
+        cancelSubjectMask()
         activeBrushPreview.stroke = nil
         activeBrushPreview = ActiveBrushPreviewState()
         activeMaskBrushEntrySelection = nil

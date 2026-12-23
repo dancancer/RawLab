@@ -123,6 +123,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             "AI batch raster targets explain that AI denoise was not used")
         try asyncCommitAndTerminationFlushChecks(root: root, photo: first)
         try localMaskAndSpotHealChecks(root: root, first: first, second: second)
+        try SubjectMaskChecks.run(root: root)
         try waveAP0Checks(root: root, first: first)
         try waveBChecks(root: root, first: first)
         try waveCChecks(root: root, first: first)
