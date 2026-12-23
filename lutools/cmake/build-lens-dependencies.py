@@ -77,6 +77,19 @@ def prepare_glib_subprojects(glib, specs, archives):
         )
 
 
+def glib_setup_inputs(specs, cross, platform_name):
+    pins = {name: spec["sha256"] for name, spec in specs.items() if "sha256" in spec}
+    return json.dumps({"cross": cross, "options": glib_options(platform_name), "pins": pins}, sort_keys=True)
+
+
+def glib_setup_flags(glib_build, record, inputs):
+    if not (glib_build / "meson-private/coredata.dat").is_file():
+        return []
+    # --reconfigure 沿用旧配置里的子项目选项表；子项目换版本后新增的选项会报 Unknown option，只能 --wipe。
+    unchanged = record.is_file() and record.read_text(encoding="utf-8") == inputs
+    return ["--reconfigure" if unchanged else "--wipe"]
+
+
 def tool_wheel_key(name):
     if name == "meson":
         return "meson"
@@ -270,7 +283,6 @@ def main():
     prepare_glib_subprojects(glib, specs, archives)
     machine = glib_build.parent / "cross.ini"
     cross = cross_file(args)
-    cross_changed = machine.exists() and machine.read_text() != cross
     machine.write_text(cross)
     entry = glib_build.parent / "meson.py"
     entry.write_text("import sys\nsys.path.insert(0, " + repr(str(tools)) + ")\n"
@@ -279,9 +291,11 @@ def main():
     glib_install_prefix = glib_prefix if args.platform == "macos" else prefix
     configure = [*meson, "setup", glib_build, glib, "--cross-file", machine, "--prefix", glib_install_prefix,
                  *glib_options(args.platform)]
-    if (glib_build / "meson-private/coredata.dat").is_file():
-        configure.append("--wipe" if cross_changed else "--reconfigure")
+    setup_record = glib_build.parent / "glib-setup.json"
+    setup_inputs = glib_setup_inputs(specs, cross, args.platform)
+    configure += glib_setup_flags(glib_build, setup_record, setup_inputs)
     run(configure, env)
+    setup_record.write_text(setup_inputs, encoding="utf-8")
     run([*meson, "compile", "-C", glib_build, "-j", args.jobs, "glib-2.0", "pcre2-8", "intl"], env)
     if args.platform == "macos":
         run([*meson, "install", "-C", glib_build], env)
