@@ -37,7 +37,11 @@ struct CaptureSharpeningPipelines {
 namespace {
 
 constexpr float kCornerBoostThreshold = 1e-4f;
-constexpr uint64_t kDesktopMetalCaptureBudgetBytes = 48ull * 1024ull * 1024ull;
+#if TARGET_OS_IPHONE
+constexpr uint64_t kMobileMetalCaptureBudgetBytes = 96ull * 1024ull * 1024ull;
+#else
+constexpr uint64_t kDesktopMetalCaptureBudgetBytes = 128ull * 1024ull * 1024ull;
+#endif
 constexpr uint64_t kMinMetalCaptureBudgetBytes = 16ull * 1024ull * 1024ull;
 
 struct CaptureSharpenParams {
@@ -86,6 +90,7 @@ void setGaussian(CaptureSharpenParams& p, const PrecomputedGaussian& g) noexcept
 uint64_t resolveMetalCaptureBandBudget(id<MTLDevice> device) noexcept {
     if (!device) return kMinMetalCaptureBudgetBytes;
     const uint64_t maxBuf = static_cast<uint64_t>(device.maxBufferLength);
+    const uint64_t simVram = simulatedVramBytes();
 #if TARGET_OS_IPHONE
     IosMetalMemoryInput input;
     input.procAvailableBytes = iosProcessAvailableMemoryBytes();
@@ -95,17 +100,20 @@ uint64_t resolveMetalCaptureBandBudget(id<MTLDevice> device) noexcept {
         input.recommendedMaxWorkingSetBytes = static_cast<uint64_t>(device.recommendedMaxWorkingSetSize);
     }
     input.maxBufferLength = maxBuf;
-    input.simulatedVramBytes = simulatedVramBytes();
-    input.defaultBandBytes = 24ull * 1024ull * 1024ull;
+    input.simulatedVramBytes = simVram;
+    input.defaultBandBytes = kMobileMetalCaptureBudgetBytes;
     const GpuMemoryBudget budget = iosMetalMemoryBudget(input);
     const uint64_t raw = budget.bandBudgetBytes > 0 ? budget.bandBudgetBytes : kMinMetalCaptureBudgetBytes;
-    return std::min<uint64_t>(std::clamp(raw, kMinMetalCaptureBudgetBytes, kDesktopMetalCaptureBudgetBytes), maxBuf);
+    uint64_t target = std::clamp(raw, kMinMetalCaptureBudgetBytes, kMobileMetalCaptureBudgetBytes);
+    if (simVram > 0u) target = std::min<uint64_t>(target, simVram);
+    return std::min<uint64_t>(target, maxBuf);
 #else
     uint64_t target = kDesktopMetalCaptureBudgetBytes;
-    const uint64_t rec = capVramBytes(static_cast<uint64_t>(device.recommendedMaxWorkingSetSize), simulatedVramBytes());
+    const uint64_t rec = capVramBytes(static_cast<uint64_t>(device.recommendedMaxWorkingSetSize), simVram);
     if (rec > 0) {
         target = std::min<uint64_t>(target, std::max<uint64_t>(kMinMetalCaptureBudgetBytes, rec / 12ull));
     }
+    if (simVram > 0u) target = std::min<uint64_t>(target, simVram);
     return std::min<uint64_t>(target, maxBuf);
 #endif
 }
@@ -272,6 +280,7 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
                              std::vector<float>& cpuGuard,
                              double& totalMaskSum,
                              uint16_t (*stagedOutput)[4],
+                             CaptureSharpeningGpuResult* result,
                              std::unique_ptr<ProcessingCancellationScope>& suppress) {
     const int width = request.width;
     const int height = request.height;
@@ -359,14 +368,19 @@ bool executeMetalCaptureBand(const CaptureSharpeningPipelines& pipes,
         std::memcpy(savedLuma.data(), lumaSrc, savedLuma.size() * sizeof(float));
     }
 
-    checkProcessingCancellation();
+    if (!suppress) {
+        checkProcessingCancellation();
+    }
     const auto* rgbOutSrc = static_cast<const uint16_t (*)[4]>(bufs.rgb.contents) +
         static_cast<size_t>(outOffset) * static_cast<size_t>(width);
     if (stagedOutput) {
         uint16_t (*rgbOutDst)[4] = stagedOutput + static_cast<size_t>(bandStart) * static_cast<size_t>(width);
         std::memcpy(rgbOutDst, rgbOutSrc, static_cast<size_t>(outRows) * static_cast<size_t>(width) * 4u * sizeof(uint16_t));
     } else {
-        suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+        if (!suppress) {
+            suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
+        }
+        if (result) result->partialMutation = true;
         uint16_t (*rgbOutDst)[4] = request.image + static_cast<size_t>(bandStart) * static_cast<size_t>(width);
         std::memcpy(rgbOutDst, rgbOutSrc, static_cast<size_t>(outRows) * static_cast<size_t>(width) * 4u * sizeof(uint16_t));
     }
@@ -391,9 +405,8 @@ CaptureSharpenParams buildMetalCaptureBaseParams(const CaptureSharpeningGpuReque
     return p;
 }
 
-bool allocateMetalCaptureStaging(int width, int height,
-                                 std::vector<std::array<uint16_t, 4>>& stagedRgb,
-                                 CaptureSharpeningGpuResult* result) noexcept {
+bool tryAllocateMetalCaptureStaging(int width, int height,
+                                    std::vector<std::array<uint16_t, 4>>& stagedRgb) noexcept {
     const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
     const uint64_t stagedBytes = pixelCount * 8u;
 #if TARGET_OS_IPHONE
@@ -406,22 +419,14 @@ bool allocateMetalCaptureStaging(int width, int height,
     const uint64_t simVram = simulatedVramBytes();
     if (simVram > 0u) maxStagedBytes = std::min(maxStagedBytes, simVram / 2u);
     if (stagedBytes > maxStagedBytes) {
-        lastGpuFilterOutcome() = {
-            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
-            "Metal capture sharpening multi-band staging exceeds memory budget"
-        };
-        if (result) result->errorCode = ErrorCode::OutOfMemory;
         return false;
     }
     try {
         stagedRgb.resize(static_cast<size_t>(pixelCount));
         return true;
     } catch (const std::bad_alloc&) {
-        lastGpuFilterOutcome() = {
-            GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget,
-            "Failed to allocate Metal capture sharpening staging buffer"
-        };
-        if (result) result->errorCode = ErrorCode::OutOfMemory;
+        stagedRgb.clear();
+        stagedRgb.shrink_to_fit();
         return false;
     }
 }
@@ -483,10 +488,11 @@ bool runMetalCaptureSharpeningBands(
     if (maxTotalRowsAllowed <= static_cast<uint64_t>(2 * halo) + 15u &&
         maxTotalRowsAllowed < static_cast<uint64_t>(height)) {
         lastGpuFilterOutcome() = {
-            GpuFailureKind::Unsupported,
+            GpuFailureKind::OutOfMemory,
             GpuBackendFault::VramBudget,
             "Metal capture sharpening band exceeds GPU memory budget"
         };
+        if (result) result->errorCode = ErrorCode::OutOfMemory;
         return false;
     }
 
@@ -531,8 +537,7 @@ bool runMetalCaptureSharpeningBands(
     const bool multiBand = bandRows < height;
     std::vector<std::array<uint16_t, 4>> stagedRgb;
     uint16_t (*stagedOutPtr)[4] = nullptr;
-    if (multiBand) {
-        if (!allocateMetalCaptureStaging(width, height, stagedRgb, result)) return false;
+    if (multiBand && tryAllocateMetalCaptureStaging(width, height, stagedRgb)) {
         stagedOutPtr = reinterpret_cast<uint16_t (*)[4]>(stagedRgb.data());
     }
     int savedFirst = 0, savedRows = 0;
@@ -548,7 +553,7 @@ bool runMetalCaptureSharpeningBands(
                     pipes, request, baseParams, rowHasClip, useDualKernel, hasClip,
                     g1, gPsf, gCorner, halo, bandStart, bandEnd, bands,
                     bufs, savedLuma, savedFirst, savedRows, dilatedScratch, cpuGuard, totalMaskSum,
-                    stagedOutPtr, suppress)) {
+                    stagedOutPtr, result, suppress)) {
                 return false;
             }
         }
@@ -559,13 +564,14 @@ bool runMetalCaptureSharpeningBands(
         return false;
     }
 
-    if (multiBand) {
+    if (stagedOutPtr) {
         suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
         std::memcpy(request.image, stagedOutPtr, stagedRgb.size() * 4u * sizeof(uint16_t));
     }
     suppress.reset();
     if (result) {
         result->applied = true;
+        result->partialMutation = false;
         result->bands = bands;
         result->clippedPixels = clippedPixels;
         result->meanMask = totalMaskSum / (static_cast<double>(width) * static_cast<double>(height));
