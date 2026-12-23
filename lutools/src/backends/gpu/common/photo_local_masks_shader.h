@@ -83,9 +83,9 @@ struct alignas(16) LocalMaskGpuComponent {
     uint32_t strokeCount = 0u;
 
     float opacityNorm = 1.0f;
-    uint32_t strokeOffset = 0u;
-    uint32_t _pad0 = 0u;
-    uint32_t _pad1 = 0u;
+    uint32_t strokeOffset = 0u;  // brush: 首个 stroke 序号；raster: 像素数据在描述符里的字偏移
+    uint32_t rasterWidth = 0u;
+    uint32_t rasterHeight = 0u;
 
     float p0[4]{};
     float p1[4]{};
@@ -248,6 +248,7 @@ inline bool packLocalMasksGpuDescriptor(
     std::vector<LocalMaskGpuComponent> gpuComponents;
     std::vector<LocalMaskGpuStroke> gpuStrokes;
     std::vector<LocalMaskGpuPoint> gpuPoints;
+    std::vector<const RasterMaskImage*> rasterImages;
     size_t anchorCursor = 0u;
 
     for (const auto& layer : options.layers) {
@@ -455,29 +456,26 @@ inline bool packLocalMasksGpuDescriptor(
                 gc.p0[2] = std::clamp(comp.lowSatProtect.strength * 0.01f, 0.0f, 1.0f);
                 break;
             }
+            case MaskComponentKind::Raster: {
+                const RasterMaskImage& image = *comp.raster.image;
+                gc.strokeOffset = static_cast<uint32_t>(rasterImages.size());  // 布局确定后改写为字偏移
+                gc.rasterWidth = image.width; gc.rasterHeight = image.height;
+                expandBbox(image.bounds[0], image.bounds[1], image.bounds[2], image.bounds[3]);
+                rasterImages.push_back(&image);
+                break;
+            }
             }
             gpuComponents.push_back(gc);
         }
 
         gl.componentCount = static_cast<uint32_t>(gpuComponents.size()) - gl.componentOffset;
-        if (tightCandidate && hasBoundedComp) {
+        // 不能收紧时沿用 LocalMaskGpuLayer 默认的整幅范围；没有可限定的组件时 bboxMin/Max 保持初值，即空盒。
+        if (tightCandidate) {
             gl.tightBboxValid = 1u;
             gl.bbox[0] = bboxMinX;
             gl.bbox[1] = bboxMinY;
             gl.bbox[2] = bboxMaxX;
             gl.bbox[3] = bboxMaxY;
-        } else if (tightCandidate && !hasBoundedComp) {
-            gl.tightBboxValid = 1u;
-            gl.bbox[0] = 1.0f;
-            gl.bbox[1] = 1.0f;
-            gl.bbox[2] = 0.0f;
-            gl.bbox[3] = 0.0f;
-        } else {
-            gl.tightBboxValid = 0u;
-            gl.bbox[0] = 0.0f;
-            gl.bbox[1] = 0.0f;
-            gl.bbox[2] = 1.0f;
-            gl.bbox[3] = 1.0f;
         }
 
         if (meta.hasSpatialOps) {
@@ -509,6 +507,12 @@ inline bool packLocalMasksGpuDescriptor(
         static_cast<uint32_t>(gpuStrokes.size()) * kLocalMaskGpuStrokeWords;
     hdr.totalWords = hdr.pointsWordOffset +
         static_cast<uint32_t>(gpuPoints.size()) * kLocalMaskGpuPointWords;
+    for (auto& c : gpuComponents) {
+        if (c.kind != static_cast<uint32_t>(MaskComponentKind::Raster)) continue;
+        const size_t rasterWords = rasterImages[c.strokeOffset]->packedWordCount();
+        c.strokeOffset = hdr.totalWords;
+        hdr.totalWords += static_cast<uint32_t>(rasterWords);
+    }
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
     hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) | (unbounded ? 4u : 0u);
 
@@ -524,6 +528,11 @@ inline bool packLocalMasksGpuDescriptor(
     for (uint32_t w : out.words) {
         h ^= static_cast<uint64_t>(w);
         h *= 1099511628211ULL;
+    }
+    for (const RasterMaskImage* image : rasterImages) {
+        // 像素已由 contentHash 代表，不逐字再算。
+        h = (h ^ image->contentHash) * 1099511628211ULL;
+        image->appendPackedWords(out.words);
     }
     out.descriptorHash = h;
     return true;
@@ -736,6 +745,19 @@ LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
 }
 )lm");
     out.append(R"lm(
+LM_FN float lmRasterTexel(uint wordOffset, uint w, uint h, int x, int y LM_CTX_DECL) {
+    uint idx = uint(clamp(y, 0, int(h) - 1)) * w + uint(clamp(x, 0, int(w) - 1));
+    return float((LM_DESC_U(wordOffset + (idx >> 2u)) >> ((idx & 3u) * 8u)) & 255u);
+}
+LM_FN float lmSampleRasterMask(uint wordOffset, uint w, uint h, float u, float v LM_CTX_DECL) {
+    if (!(u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0)) return 0.0;
+    float x = u * float(w) - 0.5, y = v * float(h) - 0.5;
+    int ix = int(floor(x)), iy = int(floor(y));
+    float tx = x - floor(x), ty = y - floor(y);
+    float top = lmRasterTexel(wordOffset, w, h, ix, iy LM_CTX_ARG) * (1.0 - tx) + lmRasterTexel(wordOffset, w, h, ix + 1, iy LM_CTX_ARG) * tx;
+    float bottom = lmRasterTexel(wordOffset, w, h, ix, iy + 1 LM_CTX_ARG) * (1.0 - tx) + lmRasterTexel(wordOffset, w, h, ix + 1, iy + 1 LM_CTX_ARG) * tx;
+    return (top * (1.0 - ty) + bottom * ty) / 255.0;
+}
 LM_FN float lmEvalComponentWeight(
     uint compBase,
     float u,
@@ -876,6 +898,8 @@ LM_FN float lmEvalComponentWeight(
         float nl = min(1.0, abs(hsb.z - srcLum) * invLumHalf);
         float d = min(1.0, sqrt(nh * nh + ns * ns + nl * nl));
         outW = 1.0 - d * d * (3.0 - 2.0 * d);
+    } else if (kind == 6u) {
+        outW = lmSampleRasterMask(LM_DESC_U(compBase + 5u), LM_DESC_U(compBase + 6u), LM_DESC_U(compBase + 7u), u, v LM_CTX_ARG);
     } else {
         float threshold = LM_DESC_F(compBase + 8u);
         float invFeather = LM_DESC_F(compBase + 9u);
