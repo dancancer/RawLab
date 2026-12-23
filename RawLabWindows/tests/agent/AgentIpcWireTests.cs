@@ -236,6 +236,16 @@ public sealed class AgentIpcWireTests
                     Assert.Equal("agent_cli", appRes.GetProperty("provenance").GetProperty("source_kind").GetString());
                     Assert.Equal("Nested provenance wire test", appRes.GetProperty("provenance").GetProperty("source_note").GetString());
 
+                    // 不涉及图像蒙版时，未知和无效的字段照旧不出现在 clamped_fields 里。
+                    var mixedRes = (await Rpc(12, "apply_edits", new
+                    {
+                        session_id = "wire-sess-01",
+                        changes = new Dictionary<string, object?> { ["light.contrast"] = 1.0, ["light.shadows"] = "abc", ["nope.field"] = 3, ["local.masks"] = "x" },
+                        provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
+                    })).GetProperty("result");
+                    Assert.Equal("""["light.contrast"]""", mixedRes.GetProperty("applied_fields").GetRawText());
+                    Assert.Equal("[]", mixedRes.GetProperty("clamped_fields").GetRawText());
+
                     const string maskData = "eJxjcGj4L6AAAAaDAfA";
                     async Task<JsonElement> ApplyMasks(int id, object layers) => await Rpc(id, "apply_edits", new
                     {

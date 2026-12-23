@@ -238,20 +238,21 @@ public sealed class DarkroomAgentOrchestrator
         }
     }
 
-    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；补不上时只去掉蒙版这一项，并和其他被拒绝的字段一起显示给用户。
+    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；接受不了时只去掉蒙版这一项，并和其他被拒绝的字段一起显示给用户。
     private static (AgentClampSanitizeReport Report, List<string> Refused) Sanitize(
         AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings photoMasks, bool isHdr)
     {
-        var refused = new List<string>();
         IReadOnlyDictionary<string, object?> changes;
-        try { changes = AgentV25ParameterMapper.FillRasterData(plan.Changes, photoMasks); }
+        bool refused;
+        try { changes = AgentV25ParameterMapper.ResolveImageMasks(plan.Changes, photoMasks, isHdr, out refused); }
         catch (AgentRpcException)
         {
             changes = plan.Changes.Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value);
-            refused.Add("local.masks");
+            refused = true;
         }
         var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(changes, plan.Mode, uiState, isHdr, allowLocalMasks: true);
-        return (report, refused.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList());
+        string[] masks = refused ? ["local.masks"] : [];
+        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList());
     }
 
     public static Dictionary<string, object?> ComputeNetDiff(
