@@ -84,7 +84,7 @@ ColumnLayout {
     ParameterRow {
         objectName: "sCurveSliderRow"
         Layout.fillWidth: true
-        enabled: root.controller.hasPhoto && root.controller.lookKind !== "recipe"
+        enabled: root.controller.hasPhoto && root.controller.lookKind !== "recipe" && !root.controller.toneCurveMasterCustom
         iconKind: "ToneCurve"
         label: root.controller.trKey("色调曲线")
         value: root.controller.sCurve * 100.0
@@ -133,5 +133,10 @@ ColumnLayout {
         onValueEdited: function(newValue, interactive) {
             root.controller.setBlackPoint(newValue / 100.0, interactive)
         }
+    }
+
+    ToneCurveCard {
+        Layout.fillWidth: true
+        controller: root.controller
     }
 }

@@ -2,6 +2,7 @@
 
 #include "CatalogModels.h"
 #include "DevelopWorker.h"
+#include "EditHistoryLedger.h"
 #include "EditStoreBridge.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
@@ -161,6 +162,40 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool highlightClipped READ highlightClipped NOTIFY frameInfoChanged)
 
     Q_PROPERTY(QString saveStatusText READ saveStatusText NOTIFY persistenceChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(QString undoActionText READ undoActionText NOTIFY historyChanged)
+    Q_PROPERTY(QString redoActionText READ redoActionText NOTIFY historyChanged)
+    Q_PROPERTY(int undoCount READ undoCount NOTIFY historyChanged)
+    Q_PROPERTY(int redoCount READ redoCount NOTIFY historyChanged)
+
+    Q_PROPERTY(bool toneCurveModified READ toneCurveModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool toneCurveMasterCustom READ toneCurveMasterCustom NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool toneCurveApplyToLuminosity READ toneCurveApplyToLuminosity NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool parametricCurveModified READ parametricCurveModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(int activeToneCurveChannel READ activeToneCurveChannel WRITE setActiveToneCurveChannel NOTIFY toneCurveUiChanged)
+    Q_PROPERTY(QVariantList activeToneCurvePoints READ activeToneCurvePoints NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricHighlights READ parametricHighlights NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricLights READ parametricLights NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricDarks READ parametricDarks NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricShadows READ parametricShadows NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricSplitShadow READ parametricSplitShadow NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricSplitMidtone READ parametricSplitMidtone NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double parametricSplitHighlight READ parametricSplitHighlight NOTIFY adjustmentsChanged)
+
+    Q_PROPERTY(bool hslModified READ hslModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantList hslHueValues READ hslHueValues NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantList hslSaturationValues READ hslSaturationValues NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantList hslLightnessValues READ hslLightnessValues NOTIFY adjustmentsChanged)
+
+    Q_PROPERTY(bool colorGradingModified READ colorGradingModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap gradingShadows READ gradingShadows NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap gradingMidtones READ gradingMidtones NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap gradingHighlights READ gradingHighlights NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap gradingGlobal READ gradingGlobal NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double gradingBlending READ gradingBlending NOTIFY adjustmentsChanged)
+    Q_PROPERTY(double gradingBalance READ gradingBalance NOTIFY adjustmentsChanged)
+
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportStateChanged)
     Q_PROPERTY(QString exportStatusMessage READ exportStatusMessage NOTIFY exportStateChanged)
 
@@ -309,6 +344,40 @@ public:
     bool shadowClipped() const noexcept { return shadowClipped_; }
     bool highlightClipped() const noexcept { return highlightClipped_; }
     QString saveStatusText() const { return saveStatusText_; }
+    bool canUndo() const noexcept { return hasPhoto_ && history_.canUndo(); }
+    bool canRedo() const noexcept { return hasPhoto_ && history_.canRedo(); }
+    QString undoActionText() const;
+    QString redoActionText() const;
+    int undoCount() const noexcept { return hasPhoto_ ? history_.undoCount() : 0; }
+    int redoCount() const noexcept { return hasPhoto_ ? history_.redoCount() : 0; }
+
+    bool toneCurveModified() const noexcept { return !state_.params.toneCurve.isDefault(); }
+    bool toneCurveMasterCustom() const noexcept { return state_.params.toneCurve.master.mode == ToneCurveMode::Custom; }
+    bool toneCurveApplyToLuminosity() const noexcept { return state_.params.toneCurve.applyToLuminosity; }
+    bool parametricCurveModified() const noexcept { return !state_.params.toneCurve.parametric.isDefault(); }
+    int activeToneCurveChannel() const noexcept { return activeToneCurveChannel_; }
+    QVariantList activeToneCurvePoints() const;
+    double parametricHighlights() const noexcept { return state_.params.toneCurve.parametric.highlights; }
+    double parametricLights() const noexcept { return state_.params.toneCurve.parametric.lights; }
+    double parametricDarks() const noexcept { return state_.params.toneCurve.parametric.darks; }
+    double parametricShadows() const noexcept { return state_.params.toneCurve.parametric.shadows; }
+    double parametricSplitShadow() const noexcept { return state_.params.toneCurve.parametric.splitShadow; }
+    double parametricSplitMidtone() const noexcept { return state_.params.toneCurve.parametric.splitMidtone; }
+    double parametricSplitHighlight() const noexcept { return state_.params.toneCurve.parametric.splitHighlight; }
+
+    bool hslModified() const noexcept { return !state_.params.hsl.isDefault(); }
+    QVariantList hslHueValues() const;
+    QVariantList hslSaturationValues() const;
+    QVariantList hslLightnessValues() const;
+
+    bool colorGradingModified() const noexcept { return !state_.params.colorGrading.isDefault(); }
+    QVariantMap gradingShadows() const { return state_.params.colorGrading.shadows.toVariantMap(); }
+    QVariantMap gradingMidtones() const { return state_.params.colorGrading.midtones.toVariantMap(); }
+    QVariantMap gradingHighlights() const { return state_.params.colorGrading.highlights.toVariantMap(); }
+    QVariantMap gradingGlobal() const { return state_.params.colorGrading.global.toVariantMap(); }
+    double gradingBlending() const noexcept { return state_.params.colorGrading.blending; }
+    double gradingBalance() const noexcept { return state_.params.colorGrading.balance; }
+
     bool exporting() const noexcept { return exporting_; }
     QString exportStatusMessage() const { return exportStatusMessage_; }
 
@@ -361,6 +430,41 @@ public:
     Q_INVOKABLE void setExposureMode(int mode);
     Q_INVOKABLE void setX3fMode(int mode);
     Q_INVOKABLE void resetAdjustments();
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+
+    Q_INVOKABLE void setActiveToneCurveChannel(int channel);
+    Q_INVOKABLE bool toneCurveChannelModified(int channel) const;
+    Q_INVOKABLE void setToneCurveChannelMode(int channel, bool custom);
+    Q_INVOKABLE int insertToneCurvePoint(int channel, double x, double y, bool interactive = false);
+    Q_INVOKABLE void moveToneCurvePoint(int channel, int index, double x, double y, bool interactive = false);
+    Q_INVOKABLE void removeToneCurvePoint(int channel, int index);
+    Q_INVOKABLE void setToneCurveApplyToLuminosity(bool enabled);
+    Q_INVOKABLE void setParametricHighlights(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricLights(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricDarks(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricShadows(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricSplitShadow(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricSplitMidtone(double value, bool interactive = false);
+    Q_INVOKABLE void setParametricSplitHighlight(double value, bool interactive = false);
+    Q_INVOKABLE void resetToneCurveChannel(int channel);
+    Q_INVOKABLE void resetParametricCurve();
+    Q_INVOKABLE void resetToneCurveAll();
+
+    Q_INVOKABLE double hslValue(int axis, int channel) const;
+    Q_INVOKABLE bool hslAxisModified(int axis) const;
+    Q_INVOKABLE bool hslChannelModified(int channel) const;
+    Q_INVOKABLE void setHslValue(int axis, int channel, double value, bool interactive = false);
+    Q_INVOKABLE void resetHslAxis(int axis);
+    Q_INVOKABLE void resetHslChannel(int channel);
+    Q_INVOKABLE void resetHslAll();
+
+    Q_INVOKABLE void setGradingWheel(int zone, double hue, double saturation, bool interactive = false);
+    Q_INVOKABLE void setGradingWheelLuminance(int zone, double luminance, bool interactive = false);
+    Q_INVOKABLE void setGradingBlending(double blending, bool interactive = false);
+    Q_INVOKABLE void setGradingBalance(double balance, bool interactive = false);
+    Q_INVOKABLE void resetGradingWheel(int zone);
+    Q_INVOKABLE void resetColorGrading();
 
     Q_INVOKABLE void setCaptureSharpeningEnabled(bool enabled);
     Q_INVOKABLE void setCaptureSharpeningRadiusMode(const QString& mode);
@@ -474,6 +578,8 @@ signals:
     void errorMessageChanged();
     void frameInfoChanged();
     void adjustmentsChanged();
+    void historyChanged();
+    void toneCurveUiChanged();
     void captureSharpeningDefaultsChanged();
     void maskPreviewChanged();
     void catalogChanged();
@@ -531,7 +637,12 @@ private:
     void scanDirectoryEntries(const QString& dirPath);
     void syncParentFolderForFile(const QString& filePath);
     void clearRecipeAdjustmentsIfNeeded();
-    void applyUnitSlider(float& field, double value, bool interactive);
+    void applyUnitSlider(float& field, double value, bool interactive, const QString& labelKey, const QString& gestureKey);
+    void recordHistoryBefore(const QString& labelKey, const QString& gestureKey, bool interactive);
+    void finalizeHistoryAfter();
+    void finishHistoryGesture(const QString& gestureKey);
+    void clearHistory();
+    void commitCurveOrColorChange(bool interactive);
 
     std::unique_ptr<DevelopWorker> worker_;
     QPointer<RawViewportItem> viewport_;
@@ -605,6 +716,8 @@ private:
     std::shared_ptr<const RenderedFrame> maskPreviewFrame_;
 
     DarkroomState state_{};
+    EditHistoryLedger history_{};
+    int activeToneCurveChannel_ = 0;
     std::shared_ptr<const RenderedFrame> latestEditedFrame_;
     std::shared_ptr<const RenderedFrame> neutralFrame_;
 

@@ -132,6 +132,21 @@ Window {
         onActivated: exportDialog.open()
     }
     Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: !root.modalOpen && developController.hasPhoto && developController.canUndo
+        onActivated: developController.undo()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo
+        onActivated: developController.redo()
+    }
+    Shortcut {
+        sequence: "Ctrl+Y"
+        enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo
+        onActivated: developController.redo()
+    }
+    Shortcut {
         sequence: "Ctrl+Alt+L"
         enabled: !root.modalOpen && root.workspaceMode !== "preview"
         onActivated: root.toggleLibrary()

@@ -271,6 +271,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     saveTimer_.stop();
     clearDetailRoiOverlay();
     clearMaskPreviews(false);
+    clearHistory();
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;

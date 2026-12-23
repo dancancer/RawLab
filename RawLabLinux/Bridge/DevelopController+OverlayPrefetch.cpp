@@ -87,6 +87,7 @@ void DevelopController::setCaptureSharpeningEnabled(bool enabled) {
     if (state_.params.captureSharpening.enabled == enabled && state_.params.rawDetail == enabled) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), {}, false);
     state_.params.captureSharpening.enabled = enabled;
     state_.params.rawDetail = enabled;
     if (!enabled && captureSharpeningMaskPreviewActive_) {
@@ -108,6 +109,7 @@ void DevelopController::setCaptureSharpeningRadiusMode(const QString& mode) {
     if (state_.params.captureSharpening.radiusMode == next) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), {}, false);
     if (next == CaptureSharpeningRadiusMode::Manual &&
         state_.params.captureSharpening.radiusMode == CaptureSharpeningRadiusMode::Auto &&
         captureSharpeningReport_.valid && captureSharpeningReport_.appliedSigma > 0.0f) {
@@ -131,10 +133,15 @@ void DevelopController::setCaptureSharpeningRadius(double radius, bool interacti
         CaptureSharpeningSettings::kRadiusMax
     );
     const bool modeChanged = state_.params.captureSharpening.radiusMode != CaptureSharpeningRadiusMode::Manual;
+    const QString gKey = QStringLiteral("detail.csRadius");
     if (!modeChanged && std::abs(clamped - state_.params.captureSharpening.radius) < 1e-5) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        if (!interactive) {
+            finishHistoryGesture(gKey);
+            if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        }
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), gKey, interactive);
     state_.params.captureSharpening.radiusMode = CaptureSharpeningRadiusMode::Manual;
     state_.params.captureSharpening.radius = clamped;
     applyDetailEffectsMutation(interactive, true, false);
@@ -150,6 +157,7 @@ void DevelopController::setCaptureSharpeningThresholdMode(const QString& mode) {
     if (state_.params.captureSharpening.thresholdMode == next) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), {}, false);
     state_.params.captureSharpening.thresholdMode = next;
     applyDetailEffectsMutation(false, true, false);
 }
@@ -164,10 +172,15 @@ void DevelopController::setCaptureSharpeningThreshold(double threshold, bool int
         CaptureSharpeningSettings::kThresholdMax
     );
     const bool modeChanged = state_.params.captureSharpening.thresholdMode != CaptureSharpeningThresholdMode::Manual;
+    const QString gKey = QStringLiteral("detail.csThreshold");
     if (!modeChanged && std::abs(clamped - state_.params.captureSharpening.threshold) < 1e-5) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        if (!interactive) {
+            finishHistoryGesture(gKey);
+            if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        }
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), gKey, interactive);
     state_.params.captureSharpening.thresholdMode = CaptureSharpeningThresholdMode::Manual;
     state_.params.captureSharpening.threshold = clamped;
     applyDetailEffectsMutation(interactive, true, false);
@@ -182,10 +195,15 @@ void DevelopController::setCaptureSharpeningIterations(int iterations, bool inte
         CaptureSharpeningSettings::kIterationsMin,
         CaptureSharpeningSettings::kIterationsMax
     );
+    const QString gKey = QStringLiteral("detail.csIterations");
     if (clamped == state_.params.captureSharpening.iterations) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        if (!interactive) {
+            finishHistoryGesture(gKey);
+            if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        }
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), gKey, interactive);
     state_.params.captureSharpening.iterations = clamped;
     applyDetailEffectsMutation(interactive, true, false);
 }
@@ -197,6 +215,7 @@ void DevelopController::setCaptureSharpeningAntiRinging(bool enabled) {
     if (enabled == state_.params.captureSharpening.antiRinging) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), {}, false);
     state_.params.captureSharpening.antiRinging = enabled;
     applyDetailEffectsMutation(false, true, false);
 }
@@ -210,10 +229,15 @@ void DevelopController::setCaptureSharpeningCornerBoost(double boost, bool inter
         CaptureSharpeningSettings::kCornerBoostMin,
         CaptureSharpeningSettings::kCornerBoostMax
     );
+    const QString gKey = QStringLiteral("detail.csCornerBoost");
     if (std::abs(clamped - state_.params.captureSharpening.cornerBoost) < 1e-5) {
-        if (!interactive && settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        if (!interactive) {
+            finishHistoryGesture(gKey);
+            if (settleTimer_.isActive() && hasPhoto_) scheduleRender(false);
+        }
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), gKey, interactive);
     state_.params.captureSharpening.cornerBoost = clamped;
     applyDetailEffectsMutation(interactive, true, false);
 }
@@ -225,6 +249,7 @@ void DevelopController::resetCaptureSharpening() {
     if (state_.params.captureSharpening == target && state_.params.rawDetail == target.enabled) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("捕获锐化"), {}, false);
     state_.params.captureSharpening = target;
     state_.params.rawDetail = target.enabled;
     if (!target.enabled && captureSharpeningMaskPreviewActive_) {
@@ -237,6 +262,7 @@ void DevelopController::upgradeToV4ForCaptureSharpening() {
     if (!supportsCaptureSharpening() || state_.params.processingVersion == 4u) {
         return;
     }
+    recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
     state_.params.processingVersion = 4u;
     openBaselineCaptureSharpening_ = captureSharpeningDefaults_.toNewRawSettings();
     state_.params.captureSharpening = openBaselineCaptureSharpening_;

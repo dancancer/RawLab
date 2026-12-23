@@ -1,0 +1,134 @@
+#include "EditHistoryLedger.h"
+
+namespace rawlab {
+
+EditableSnapshot EditableSnapshot::fromState(const DarkroomState& state) {
+    EditableSnapshot snap{};
+    snap.params = state.params;
+    snap.lookKind = state.lookKind;
+    snap.lookId = state.lookId;
+    snap.masterRecipeSettingsVersion = state.masterRecipeSettingsVersion;
+    snap.opticalDiffusion = state.opticalDiffusion;
+    snap.filmEmulsion = state.filmEmulsion;
+    return snap;
+}
+
+void EditableSnapshot::applyToState(DarkroomState& dst) const {
+    const bool keepRaster = dst.params.rasterInput;
+    const bool keepX3f = dst.params.x3fInput;
+    dst.params = params;
+    dst.params.rasterInput = keepRaster;
+    dst.params.x3fInput = keepX3f;
+    dst.lookKind = lookKind;
+    dst.lookId = lookId;
+    dst.masterRecipeSettingsVersion = masterRecipeSettingsVersion;
+    dst.opticalDiffusion = opticalDiffusion;
+    dst.filmEmulsion = filmEmulsion;
+}
+
+bool EditableSnapshot::operator==(const EditableSnapshot& other) const {
+    return params == other.params &&
+           lookKind == other.lookKind &&
+           lookId == other.lookId &&
+           masterRecipeSettingsVersion == other.masterRecipeSettingsVersion &&
+           opticalDiffusion.toJson(false) == other.opticalDiffusion.toJson(false) &&
+           filmEmulsion.toJson(false) == other.filmEmulsion.toJson(false);
+}
+
+void EditHistoryLedger::recordBeforeMutation(
+    const DarkroomState& beforeState,
+    const QString& labelKey,
+    const QString& gestureKey,
+    bool interactive
+) {
+    if (!gestureKey.isEmpty() && activeGestureKey_ == gestureKey && !undoStack_.empty()) {
+        if (!interactive) {
+            activeGestureKey_.clear();
+        }
+        return;
+    }
+
+    Entry entry{EditableSnapshot::fromState(beforeState), labelKey};
+    undoStack_.push_back(std::move(entry));
+    while (undoStack_.size() > kMaxSteps) {
+        undoStack_.pop_front();
+    }
+    redoStack_.clear();
+    activeGestureKey_ = (interactive && !gestureKey.isEmpty()) ? gestureKey : QString();
+}
+
+void EditHistoryLedger::finalizeMutation(const DarkroomState& afterState) {
+    if (!activeGestureKey_.isEmpty() || undoStack_.empty()) {
+        return;
+    }
+    if (EditableSnapshot::fromState(afterState) == undoStack_.back().snapshot) {
+        undoStack_.pop_back();
+    }
+}
+
+bool EditHistoryLedger::endGesture(const QString& gestureKey, const DarkroomState& currentState) {
+    if (activeGestureKey_.isEmpty()) {
+        return false;
+    }
+    if (!gestureKey.isEmpty() && activeGestureKey_ != gestureKey) {
+        return false;
+    }
+    activeGestureKey_.clear();
+    if (!undoStack_.empty() && EditableSnapshot::fromState(currentState) == undoStack_.back().snapshot) {
+        undoStack_.pop_back();
+        return true;
+    }
+    return false;
+}
+
+void EditHistoryLedger::clear() noexcept {
+    undoStack_.clear();
+    redoStack_.clear();
+    activeGestureKey_.clear();
+}
+
+QString EditHistoryLedger::topUndoLabelKey() const {
+    return undoStack_.empty() ? QString() : undoStack_.back().labelKey;
+}
+
+QString EditHistoryLedger::topRedoLabelKey() const {
+    return redoStack_.empty() ? QString() : redoStack_.back().labelKey;
+}
+
+bool EditHistoryLedger::undo(DarkroomState& inOutState) {
+    activeGestureKey_.clear();
+    if (undoStack_.empty()) {
+        return false;
+    }
+    Entry target = std::move(undoStack_.back());
+    undoStack_.pop_back();
+
+    Entry redoEntry{EditableSnapshot::fromState(inOutState), target.labelKey};
+    redoStack_.push_back(std::move(redoEntry));
+    while (redoStack_.size() > kMaxSteps) {
+        redoStack_.pop_front();
+    }
+
+    target.snapshot.applyToState(inOutState);
+    return true;
+}
+
+bool EditHistoryLedger::redo(DarkroomState& inOutState) {
+    activeGestureKey_.clear();
+    if (redoStack_.empty()) {
+        return false;
+    }
+    Entry target = std::move(redoStack_.back());
+    redoStack_.pop_back();
+
+    Entry undoEntry{EditableSnapshot::fromState(inOutState), target.labelKey};
+    undoStack_.push_back(std::move(undoEntry));
+    while (undoStack_.size() > kMaxSteps) {
+        undoStack_.pop_front();
+    }
+
+    target.snapshot.applyToState(inOutState);
+    return true;
+}
+
+}  // namespace rawlab

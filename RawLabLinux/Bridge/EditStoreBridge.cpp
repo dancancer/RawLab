@@ -26,6 +26,16 @@ void parseDetailEffectsFromSettings(const QJsonObject& settings, bool isCanonica
 void writeDetailEffectsToSettings(const SdrDevelopParams& params, bool isRaster, bool isX3f, QJsonObject& settings);
 }  // namespace detail_store
 
+namespace curve_color_store {
+void parseCurveColorFromSettings(
+    const QJsonObject& settings,
+    const MasterRecipeInfo* recipe,
+    int effectiveRecipeVer,
+    SdrDevelopParams& outParams
+);
+void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings);
+}  // namespace curve_color_store
+
 namespace {
 
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
@@ -141,7 +151,8 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("sharpening"), QStringLiteral("sharpenV2"), QStringLiteral("rawNoiseReduction"),
         QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
         QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"),
-        QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics")
+        QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics"),
+        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
         if (!kManagedKeys.contains(it.key())) {
@@ -149,6 +160,49 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         }
     }
     return false;
+}
+
+void unwrapPreservedUnknownSlices(
+    DarkroomState& outState,
+    const QSet<QString>& wrapperKnown,
+    const QSet<QString>& stateKnown
+) {
+    if (outState.preservedUnknownSlices.isEmpty()) {
+        return;
+    }
+    if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
+        const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
+        for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
+            if (!outState.preservedSettings.contains(it.key())) {
+                outState.preservedSettings.insert(it.key(), it.value());
+            }
+        }
+        outState.preservedUnknownSlices.remove(QStringLiteral("settings"));
+    }
+    if (outState.preservedUnknownSlices.value(QStringLiteral("record")).isObject()) {
+        const QJsonObject unkState = outState.preservedUnknownSlices.value(QStringLiteral("record")).toObject();
+        for (auto it = unkState.constBegin(); it != unkState.constEnd(); ++it) {
+            if (!stateKnown.contains(it.key()) && !outState.preservedState.contains(it.key())) {
+                outState.preservedState.insert(it.key(), it.value());
+            }
+        }
+        outState.preservedUnknownSlices.remove(QStringLiteral("record"));
+    }
+    const QStringList keys = outState.preservedUnknownSlices.keys();
+    for (const QString& key : keys) {
+        QString unwrapped;
+        if (key.startsWith(QStringLiteral("record_"))) {
+            unwrapped = key.mid(7);
+        } else if (key.startsWith(QStringLiteral("wrapper_"))) {
+            unwrapped = key.mid(8);
+        }
+        if (!unwrapped.isEmpty() && !wrapperKnown.contains(unwrapped)) {
+            if (!outState.preservedWrapper.contains(unwrapped)) {
+                outState.preservedWrapper.insert(unwrapped, outState.preservedUnknownSlices.value(key));
+            }
+            outState.preservedUnknownSlices.remove(key);
+        }
+    }
 }
 
 void parseRecordIntoDarkroomState(
@@ -186,41 +240,7 @@ void parseRecordIntoDarkroomState(
 
     const QJsonObject settings = stateObj.value(QStringLiteral("settings")).toObject();
     outState.preservedSettings = settings;
-    if (!outState.preservedUnknownSlices.isEmpty()) {
-        if (outState.preservedUnknownSlices.value(QStringLiteral("settings")).isObject()) {
-            const QJsonObject unkSet = outState.preservedUnknownSlices.value(QStringLiteral("settings")).toObject();
-            for (auto it = unkSet.constBegin(); it != unkSet.constEnd(); ++it) {
-                if (!outState.preservedSettings.contains(it.key())) {
-                    outState.preservedSettings.insert(it.key(), it.value());
-                }
-            }
-            outState.preservedUnknownSlices.remove(QStringLiteral("settings"));
-        }
-        if (outState.preservedUnknownSlices.value(QStringLiteral("record")).isObject()) {
-            const QJsonObject unkState = outState.preservedUnknownSlices.value(QStringLiteral("record")).toObject();
-            for (auto it = unkState.constBegin(); it != unkState.constEnd(); ++it) {
-                if (!kStateKnown.contains(it.key()) && !outState.preservedState.contains(it.key())) {
-                    outState.preservedState.insert(it.key(), it.value());
-                }
-            }
-            outState.preservedUnknownSlices.remove(QStringLiteral("record"));
-        }
-        const QStringList keys = outState.preservedUnknownSlices.keys();
-        for (const QString& key : keys) {
-            QString unwrapped;
-            if (key.startsWith(QStringLiteral("record_"))) {
-                unwrapped = key.mid(7);
-            } else if (key.startsWith(QStringLiteral("wrapper_"))) {
-                unwrapped = key.mid(8);
-            }
-            if (!unwrapped.isEmpty() && !kWrapperKnown.contains(unwrapped)) {
-                if (!outState.preservedWrapper.contains(unwrapped)) {
-                    outState.preservedWrapper.insert(unwrapped, outState.preservedUnknownSlices.value(key));
-                }
-                outState.preservedUnknownSlices.remove(key);
-            }
-        }
-    }
+    unwrapPreservedUnknownSlices(outState, kWrapperKnown, kStateKnown);
 
     const QString filmId = stateObj.value(QStringLiteral("filmID")).toString();
     QString recipeId = stateObj.value(QStringLiteral("masterRecipeID")).toString();
@@ -297,6 +317,12 @@ void parseRecordIntoDarkroomState(
         outState.filmEmulsion = AnalogFilmState::fromJson(settings.value(QStringLiteral("filmEmulsion")).toObject());
     }
     detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
+    const MasterRecipeInfo* recipeInfo = (outState.lookKind == QStringLiteral("recipe"))
+        ? catalog.findMasterRecipe(outState.lookId)
+        : nullptr;
+    curve_color_store::parseCurveColorFromSettings(
+        settings, recipeInfo, outState.masterRecipeSettingsVersion, outState.params
+    );
 }
 
 QJsonObject buildMergedMacRecord(
@@ -330,6 +356,7 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("shadows"), static_cast<double>(state.params.shadows) * 100.0);
     settings.insert(QStringLiteral("toneCurve"), static_cast<double>(state.params.sCurve) * 100.0);
     settings.insert(QStringLiteral("saturation"), static_cast<double>(state.params.saturation) * 100.0);
+    curve_color_store::writeCurveColorToSettings(state, settings);
     settings.insert(QStringLiteral("supportsRawNoiseReduction"), !isRaster);
     settings.insert(QStringLiteral("masterRecipeSettingsVersion"), state.masterRecipeSettingsVersion);
     settings.remove(QStringLiteral("settingsVersion"));

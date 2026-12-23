@@ -24,15 +24,21 @@ set_target_properties(rawlab_sony2fuji PROPERTIES
 
 qt_add_library(rawlab_linux_core STATIC
     Bridge/DesktopChromeStrings.h
+    Bridge/CurveColorTypes.h
+    Bridge/CurveColorTypes.cpp
     Bridge/DetailEffectsTypes.h
     Bridge/DetailEffectsTypes.cpp
     Bridge/Rfb1Encoder.h
     Bridge/Rfb1Encoder.cpp
+    Bridge/Rfb1Encoder+CurveColor.cpp
     Bridge/CatalogModels.h
     Bridge/CatalogModels.cpp
     Bridge/CanonicalRecipeBuilder.cpp
+    Bridge/EditHistoryLedger.h
+    Bridge/EditHistoryLedger.cpp
     Bridge/EditStoreBridge.h
     Bridge/EditStoreBridge.cpp
+    Bridge/EditStoreBridge+CurveColor.cpp
     Bridge/EditStoreBridge+DetailEffects.cpp
     Bridge/EditStoreBridge+Async.cpp
     Bridge/DevelopWorker.h
@@ -40,14 +46,20 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/DevelopWorker+PoolAndOverlay.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
+    Bridge/DevelopController+History.cpp
+    Bridge/DevelopController+CurveColor.cpp
     Bridge/DevelopController+DetailEffects.cpp
     Bridge/DevelopController+OverlayPrefetch.cpp
     Bridge/DevelopController+PersistenceExport.cpp
     Bridge/DevelopController+Workspace.cpp
+    Viewport/ColorWheelItem.h
+    Viewport/ColorWheelItem.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
     Viewport/RawViewportItem.cpp
+    Viewport/ToneCurveCanvasItem.h
+    Viewport/ToneCurveCanvasItem.cpp
     Workspace/WorkspaceFolderModel.h
     Workspace/WorkspaceFolderModel.cpp
     Workspace/ThumbnailCache.h
@@ -73,7 +85,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/LooksPanel.qml
         Qml/workspace/AnalogPanel.qml
         Qml/workspace/LightPanel.qml
+        Qml/workspace/ToneCurveCard.qml
         Qml/workspace/ColorPanel.qml
+        Qml/workspace/HslMixerCard.qml
+        Qml/workspace/ColorGradingCard.qml
         Qml/workspace/CaptureSharpeningCard.qml
         Qml/workspace/DetailPanel.qml
         Qml/workspace/EffectsPanel.qml
@@ -142,3 +157,12 @@ target_compile_definitions(detail_effects_perf_tests PRIVATE
 )
 target_link_libraries(detail_effects_perf_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME detail_effects_perf_tests COMMAND detail_effects_perf_tests)
+
+qt_add_executable(history_curve_color_tests tests/history_curve_color_tests.cpp)
+target_compile_options(history_curve_color_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(history_curve_color_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(history_curve_color_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME history_curve_color_tests COMMAND history_curve_color_tests)

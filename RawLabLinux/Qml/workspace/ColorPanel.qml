@@ -144,4 +144,14 @@ ColumnLayout {
             root.controller.setSaturation(newValue / 100.0, interactive)
         }
     }
+
+    HslMixerCard {
+        Layout.fillWidth: true
+        controller: root.controller
+    }
+
+    ColorGradingCard {
+        Layout.fillWidth: true
+        controller: root.controller
+    }
 }

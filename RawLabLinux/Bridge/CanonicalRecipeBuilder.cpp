@@ -92,49 +92,75 @@ QJsonObject buildSelectiveColorPayload(const QJsonObject& src, double scale) {
     return scaled.isObject() ? scaled.toObject() : sc;
 }
 
-QJsonObject buildCurvePayload(const QJsonObject& rawCurve, double scale, bool& outHasCustomCurve) {
-    QJsonObject curveObj;
-    const QString mode = readStr(rawCurve, QStringLiteral("mode"), QStringLiteral("legacy"));
-    if (mode != QStringLiteral("custom")) {
-        outHasCustomCurve = false;
-        curveObj.insert(QStringLiteral("mode"), QStringLiteral("legacy"));
-        curveObj.insert(QStringLiteral("points"), QJsonArray());
-        return curveObj;
+QJsonObject buildCurvePayloadFromState(const ToneCurveState& rawCurve, double scale, bool& outHasCustomCurve) {
+    const ToneCurveState tc = rawCurve.normalized();
+    outHasCustomCurve = (tc.master.mode == ToneCurveMode::Custom);
+
+    QJsonObject input = tc.master.toJson();
+    if (!tc.areChannelsDefault()) {
+        QJsonObject channels;
+        channels.insert(QStringLiteral("red"), tc.red.toJson());
+        channels.insert(QStringLiteral("green"), tc.green.toJson());
+        channels.insert(QStringLiteral("blue"), tc.blue.toJson());
+        input.insert(QStringLiteral("channels"), channels);
     }
 
-    outHasCustomCurve = true;
-    QJsonObject input;
-    input.insert(QStringLiteral("mode"), QStringLiteral("custom"));
-    input.insert(QStringLiteral("points"), rawCurve.value(QStringLiteral("points")).toArray());
-    if (rawCurve.value(QStringLiteral("channels")).isObject()) {
-        input.insert(QStringLiteral("channels"), rawCurve.value(QStringLiteral("channels")).toObject());
+    QJsonObject curveObj = input;
+    if (outHasCustomCurve || !tc.areChannelsDefault()) {
+        const QJsonValue scaledVal = scaleViaCoreRefinement("light.curve", input, scale);
+        if (scaledVal.isObject()) {
+            curveObj = scaledVal.toObject();
+        }
     }
-    const QJsonValue scaledVal = scaleViaCoreRefinement("light.curve", input, scale);
-    curveObj = scaledVal.isObject() ? scaledVal.toObject() : input;
-    if (rawCurve.value(QStringLiteral("apply_to_luminosity")).toBool(false) ||
-        rawCurve.value(QStringLiteral("applyToLuminosity")).toBool(false)) {
+    if (tc.applyToLuminosity) {
         curveObj.insert(QStringLiteral("apply_to_luminosity"), true);
     }
-    if (rawCurve.value(QStringLiteral("parametric")).isObject()) {
+    if (!tc.parametric.isDefault()) {
         const QJsonValue scaledParam = scaleViaCoreRefinement(
             "light.curve.parametric",
-            rawCurve.value(QStringLiteral("parametric")),
+            tc.parametric.toJson(),
             scale
         );
-        if (scaledParam.isObject()) {
-            curveObj.insert(QStringLiteral("parametric"), scaledParam.toObject());
-        }
+        curveObj.insert(
+            QStringLiteral("parametric"),
+            scaledParam.isObject() ? scaledParam.toObject() : tc.parametric.toJson()
+        );
     }
     return curveObj;
 }
 
-QJsonArray scaleHslAxis(const QJsonArray& arr, double scale) {
-    QJsonArray out;
-    for (int i = 0; i < 8; ++i) {
-        const double v = (i < arr.size()) ? arr.at(i).toDouble(0.0) : 0.0;
-        out.append(clampFinite(v * scale, -100.0, 100.0, 0.0));
+QJsonObject buildGradingPayloadFromState(const ColorGradingState& rawGrading, double scale) {
+    const ColorGradingState g = rawGrading.normalized();
+    QJsonObject grading;
+    grading.insert(QStringLiteral("shadows"), buildWheelPayload(g.shadows.toJson(true), "color.grading.shadows", scale));
+    grading.insert(QStringLiteral("midtones"), buildWheelPayload(g.midtones.toJson(true), "color.grading.midtones", scale));
+    grading.insert(QStringLiteral("highlights"), buildWheelPayload(g.highlights.toJson(true), "color.grading.highlights", scale));
+    if (!g.global.isDefault()) {
+        grading.insert(QStringLiteral("global"), buildWheelPayload(g.global.toJson(true), "color.grading.global", scale));
     }
-    return out;
+    if (std::abs(g.blending - ColorGradingState::kDefaultBlending) > 1e-5f) {
+        grading.insert(QStringLiteral("blending"), static_cast<double>(g.blending));
+    }
+    if (std::abs(g.balance - ColorGradingState::kDefaultBalance) > 1e-5f) {
+        grading.insert(QStringLiteral("balance"), static_cast<double>(g.balance));
+    }
+    return grading;
+}
+
+QJsonObject buildHslPayloadFromState(const HslState& rawHsl, double scale) {
+    const HslState h = rawHsl.normalized();
+    auto scaleArr = [scale](const std::array<float, 8>& src) {
+        QJsonArray out;
+        for (float v : src) {
+            out.append(clampFinite(static_cast<double>(v) * scale, -100.0, 100.0, 0.0));
+        }
+        return out;
+    };
+    QJsonObject hsl;
+    hsl.insert(QStringLiteral("hue"), scaleArr(h.hue));
+    hsl.insert(QStringLiteral("saturation"), scaleArr(h.saturation));
+    hsl.insert(QStringLiteral("lightness"), scaleArr(h.lightness));
+    return hsl;
 }
 
 QJsonObject buildEffectsPayload(
@@ -279,29 +305,7 @@ void populateRecipeRefinements(
             buildSelectiveColorPayload(recipe.rawRecipe.value(QStringLiteral("selectiveColor")).toObject(), scale)
         );
     }
-    if (recipe.rawRecipe.value(QStringLiteral("grading")).isObject()) {
-        const QJsonObject g = recipe.rawRecipe.value(QStringLiteral("grading")).toObject();
-        QJsonObject grading;
-        grading.insert(QStringLiteral("shadows"), buildWheelPayload(g.value(QStringLiteral("shadows")).toObject(), "color.grading.shadows", scale));
-        grading.insert(QStringLiteral("midtones"), buildWheelPayload(g.value(QStringLiteral("midtones")).toObject(), "color.grading.midtones", scale));
-        grading.insert(QStringLiteral("highlights"), buildWheelPayload(g.value(QStringLiteral("highlights")).toObject(), "color.grading.highlights", scale));
-        if (g.value(QStringLiteral("global")).isObject()) {
-            grading.insert(QStringLiteral("global"), buildWheelPayload(g.value(QStringLiteral("global")).toObject(), "color.grading.global", scale));
-        }
-        const double blending = g.value(QStringLiteral("blending")).toDouble(50.0);
-        if (std::abs(blending - 50.0) > 1e-9) grading.insert(QStringLiteral("blending"), blending);
-        const double balance = g.value(QStringLiteral("balance")).toDouble(0.0);
-        if (std::abs(balance) > 1e-9) grading.insert(QStringLiteral("balance"), balance);
-        edits.insert(QStringLiteral("color_grading"), grading);
-    }
-    if (recipe.rawRecipe.value(QStringLiteral("hsl")).isObject()) {
-        const QJsonObject h = recipe.rawRecipe.value(QStringLiteral("hsl")).toObject();
-        QJsonObject hsl;
-        hsl.insert(QStringLiteral("hue"), scaleHslAxis(h.value(QStringLiteral("hue")).toArray(), scale));
-        hsl.insert(QStringLiteral("saturation"), scaleHslAxis(h.value(QStringLiteral("saturation")).toArray(), scale));
-        hsl.insert(QStringLiteral("lightness"), scaleHslAxis(h.value(QStringLiteral("lightness")).toArray(), scale));
-        edits.insert(QStringLiteral("hsl"), hsl);
-    }
+    (void)edits;
 }
 
 void populateWhiteBalancePayload(
@@ -419,9 +423,20 @@ std::string buildCanonicalEditStateJson(
     const int effectiveRecipeVer = (state.masterRecipeSettingsVersion > 0)
         ? state.masterRecipeSettingsVersion
         : (recipe != nullptr ? recipe->settingsVersion : 0);
+    const double refScale = (recipe != nullptr && effectiveRecipeVer >= 4) ? scale : 1.0;
+    const double hslScale = (recipe != nullptr && effectiveRecipeVer >= 3) ? scale : 1.0;
+
+    bool hasCustomCurve = false;
+    const QJsonObject curveObj = buildCurvePayloadFromState(p.toneCurve, refScale, hasCustomCurve);
+    const ToneCurveState scaledCurveState = ToneCurveState::fromStoreJson(curveObj);
+    const bool hasCurveFreeEndpointX = p.toneCurve.hasFreeEndpointX() || scaledCurveState.hasFreeEndpointX();
+    const bool hasCurveOrGradingV2 = p.toneCurve.hasV2Extensions() || scaledCurveState.hasV2Extensions() ||
+                                     p.colorGrading.hasV2Extensions();
+
     const bool hasV5Recipe = recipe != nullptr && effectiveRecipeVer >= 5 && !recipe->rawRecipe.isEmpty();
     const bool hasV14DetailOrEffects = !p.sharpenV2.isDefault() || p.effects.hasV14Extensions();
-    const bool hasV12 = rasterRelativeActive || hasExportSharpening || (recipe != nullptr && recipe->settingsVersion >= 4);
+    const bool hasV12 = rasterRelativeActive || hasExportSharpening || hasCurveOrGradingV2 ||
+                        (recipe != nullptr && recipe->settingsVersion >= 4);
 
     int schemaVersion = isRaster ? 5 : 7;
     if (hasCsV27) schemaVersion = 27;
@@ -430,6 +445,7 @@ std::string buildCanonicalEditStateJson(
     else if (rawDetailOff) schemaVersion = 23;
     else if (hasAnalogDiffusion || hasAnalogFilm) schemaVersion = 21;
     else if (hasV5Recipe || hasV14DetailOrEffects) schemaVersion = 20;
+    else if (hasCurveFreeEndpointX) schemaVersion = 18;
     else if (hasV12) schemaVersion = 17;
 
     QJsonObject root;
@@ -479,33 +495,30 @@ std::string buildCanonicalEditStateJson(
         look.insert(QStringLiteral("strength"), 1.0);
     }
 
-    bool hasCustomCurve = false;
-    QJsonObject curveObj;
-    if (recipe != nullptr && recipe->rawRecipe.value(QStringLiteral("curve")).isObject()) {
-        curveObj = buildCurvePayload(recipe->rawRecipe.value(QStringLiteral("curve")).toObject(), scale, hasCustomCurve);
-    } else {
-        curveObj.insert(QStringLiteral("mode"), QStringLiteral("legacy"));
-        curveObj.insert(QStringLiteral("points"), QJsonArray());
-    }
-
     QJsonObject tone;
     tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
     tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
     tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
     tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * refScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * refScale, -1.0, 1.0, 0.0));
     tone.insert(QStringLiteral("curve"), curveObj);
 
     QJsonObject color;
-    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * scale, -1.0, 1.0, 0.0));
+    color.insert(QStringLiteral("vibrance"), clampFinite(static_cast<double>(p.vibrance) * refScale, -1.0, 1.0, 0.0));
 
     QJsonObject edits;
     edits.insert(QStringLiteral("exposure"), exposure);
     edits.insert(QStringLiteral("white_balance"), whiteBalance);
     edits.insert(QStringLiteral("look"), look);
     edits.insert(QStringLiteral("tone"), tone);
+    if (!p.colorGrading.isDefault()) {
+        edits.insert(QStringLiteral("color_grading"), buildGradingPayloadFromState(p.colorGrading, refScale));
+    }
+    if (!p.hsl.isDefault()) {
+        edits.insert(QStringLiteral("hsl"), buildHslPayloadFromState(p.hsl, hslScale));
+    }
     if (recipe != nullptr) {
         populateRecipeRefinements(*recipe, hasV5Recipe, scale, color, edits);
     }

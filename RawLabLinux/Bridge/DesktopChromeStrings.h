@@ -11,7 +11,7 @@ struct DesktopChromeStringEntry {
 };
 
 // Order matches rawlab::generated::Locale: ZhHans, En, De, Fr, Ja, Es.
-inline constexpr std::array<DesktopChromeStringEntry, 72> kDesktopChromeFallback = {{
+inline constexpr std::array<DesktopChromeStringEntry, 83> kDesktopChromeFallback = {{
     {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
     {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
     {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
@@ -84,6 +84,17 @@ inline constexpr std::array<DesktopChromeStringEntry, 72> kDesktopChromeFallback
     {"重置颗粒", {"重置颗粒", "Reset Grain", "Korn zurücksetzen", "Réinitialiser le grain", "粒子をリセット", "Restablecer grano"}},
     {"重置光晕", {"重置光晕", "Reset Halation", "Lichthof zurücksetzen", "Réinitialiser le halo", "ハレーションをリセット", "Restablecer halación"}},
     {"重置辉光", {"重置辉光", "Reset Bloom", "Überstrahlung zurücksetzen", "Réinitialiser la lueur", "ブルームをリセット", "Restablecer resplandor"}},
+    {"亮调", {"亮调", "Lights", "Helle Mitteltöne", "Tons clairs", "ライト", "Tonos claros"}},
+    {"暗调", {"暗调", "Darks", "Dunkle Mitteltöne", "Tons sombres", "ダーク", "Tonos oscuros"}},
+    {"光学柔焦", {"光学柔焦", "Optical Diffusion", "Optische Diffusion", "Diffusion optique", "光学ディフュージョン", "Difusión óptica"}},
+    {"单击添加控制点 · 双击或右键删除", {"单击添加控制点 · 双击或右键删除", "Click to add point · Double/right-click to remove", "Klicken: Punkt hinzufügen · Doppel-/Rechtsklick: entfernen", "Clic : ajouter · Double/clic droit : supprimer", "クリックで追加・ダブル/右クリックで削除", "Clic: añadir punto · Doble/clic derecho: quitar"}},
+    {"单色", {"单色", "Color", "Farbe", "Couleur", "カラー別", "Por color"}},
+    {"浅绿", {"浅绿", "Aqua", "Aquamarin", "Cyan", "アクア", "Aguamarina"}},
+    {"混合", {"混合", "Blending", "Überblendung", "Fusion", "ブレンド", "Fusión"}},
+    {"混色器", {"混色器", "Color Mixer", "Farbmixer", "Mélangeur", "カラーミキサー", "Mezclador"}},
+    {"色彩分级", {"色彩分级", "Color Grading", "Farbgrading", "Étalonnage", "カラーグレーディング", "Gradación de color"}},
+    {"重置当前通道", {"重置当前通道", "Reset Channel", "Kanal zurücksetzen", "Réinit. canal", "チャンネルをリセット", "Restablecer canal"}},
+    {"重置色彩分级", {"重置色彩分级", "Reset Color Grading", "Farbgrading zurücksetzen", "Réinitialiser l'étalonnage", "カラーグレーディングをリセット", "Restablecer gradación"}},
 }};
 
 }  // namespace rawlab

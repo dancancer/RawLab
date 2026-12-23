@@ -108,6 +108,24 @@ Rectangle {
                 spacing: 4
 
                 ToolbarIconButton {
+                    objectName: "undoToolbarButton"
+                    iconKind: "Undo"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && root.controller.canUndo
+                    tooltipText: root.controller.undoActionText + " (Ctrl+Z)"
+                    onClicked: root.controller.undo()
+                }
+
+                ToolbarIconButton {
+                    objectName: "redoToolbarButton"
+                    iconKind: "Redo"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto && root.controller.canRedo
+                    tooltipText: root.controller.redoActionText + " (Ctrl+Shift+Z)"
+                    onClicked: root.controller.redo()
+                }
+
+                ToolbarIconButton {
                     objectName: "compareButton"
                     iconKind: "Compare"
                     iconSize: 21

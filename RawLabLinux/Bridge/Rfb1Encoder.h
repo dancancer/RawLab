@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CurveColorTypes.h"
 #include "DetailEffectsTypes.h"
 #include "sony2fuji_c.h"
 
@@ -60,6 +61,12 @@ enum class Rfb1Tag : uint16_t {
     Highlights = 0x0204u,
     Shadows = 0x0205u,
     SCurve = 0x0206u,
+    ToneCurveMaster = 0x0207u,
+    ToneCurveRed = 0x0208u,
+    ToneCurveGreen = 0x0209u,
+    ToneCurveBlue = 0x020Au,
+    CurveApplyToLuminosity = 0x020Bu,
+    ParametricCurve = 0x020Cu,
     ToneBlackPoint = 0x020Du,
     ToneWhitePoint = 0x020Eu,
     ColorVibrance = 0x020Fu,
@@ -68,6 +75,13 @@ enum class Rfb1Tag : uint16_t {
     WbTempKelvin = 0x0301u,
     WbTint = 0x0302u,
     Saturation = 0x0303u,
+    GradingShadows = 0x0304u,
+    GradingMidtones = 0x0305u,
+    GradingHighlights = 0x0306u,
+    GradingGlobal = 0x0307u,
+    GradingBlending = 0x0308u,
+    GradingBalance = 0x0309u,
+    HslAll = 0x0328u,
 
     VignetteAmount = 0x0400u,
     VignetteMidpoint = 0x0401u,
@@ -122,10 +136,13 @@ struct SdrDevelopParams {
     float highlights = 0.0f;  // UI delta [-1, +1] (negative recovers/darkens, positive brightens); wire Tag::Highlights is sign-inverted (-highlights)
     float shadows = 0.0f;     // [-1, +1]
     float sCurve = 0.0f;      // [-1, +1]
+    ToneCurveState toneCurve{};
     float blackPoint = 0.0f;  // [-1, +1]
     float whitePoint = 0.0f;  // [-1, +1]
     float vibrance = 0.0f;    // [-1, +1]
     float saturation = 0.0f;  // UI delta [-1, +1]; wire Saturation is clamp(1 + saturation, 0, 2)
+    ColorGradingState colorGrading{};
+    HslState hsl{};
 
     uint32_t wbMode = 0u;  // 0 = AsShot (Camera) or Raster None; 3 = RAW Temperature; 4 = Raster Relative
     float wbTempKelvin = 6500.0f;
@@ -152,8 +169,13 @@ public:
     void addU32(Rfb1Tag tag, uint32_t value);
     void addI32(Rfb1Tag tag, int32_t value);
     void addF32(Rfb1Tag tag, float value);
+    void addF64(Rfb1Tag tag, double value);
     void addUtf8(Rfb1Tag tag, std::string_view value);
     void addBlob(Rfb1Tag tag, const void* data, uint32_t len);
+    void addToneCurve(Rfb1Tag tag, const ToneCurveShape& curve);
+    void addParametricCurve(const ToneCurveParametricState& parametric);
+    void addGradingWheel(Rfb1Tag tag, const ColorGradingWheelState& wheel);
+    void addHslAll(const HslState& hsl);
     void addWavelet(const WaveletDenoiseState& wavelet);
     void addNull(Rfb1Tag tag, Rfb1ValueType valueType);
     void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len);
@@ -166,6 +188,9 @@ private:
     uint32_t recordCount_ = 0u;
     std::vector<uint8_t> payload_;
 };
+
+void appendFullCurveAndColor(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
+void appendCurveAndColorPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
 
 std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params);
 
