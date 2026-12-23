@@ -11,6 +11,9 @@ ColumnLayout {
     property bool recipesExpanded: true
     property bool bundledExpanded: true
 
+    signal savePresetRequested()
+    signal focusFinished()
+
     spacing: 10
 
     // Neutral reset button
@@ -86,6 +89,14 @@ ColumnLayout {
             font.pixelSize: 11
             wrapMode: Text.WordWrap
         }
+    }
+
+    // User Presets
+    UserPresetsSection {
+        Layout.fillWidth: true
+        controller: root.controller
+        onSavePresetRequested: root.savePresetRequested()
+        onFocusFinished: root.focusFinished()
     }
 
     // Master Recipes (14)

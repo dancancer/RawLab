@@ -316,6 +316,69 @@ bool WorkspaceFolderModel::bumpPhotoRevision(const QString& photoPath) {
     return matched;
 }
 
+bool WorkspaceFolderModel::updatePhotoCullMetadata(
+    const QString& photoPath,
+    const PhotoCullMetadata& metaIn,
+    bool hasSidecar
+) {
+    const QString canon = canonicalizePath(photoPath);
+    if (canon.isEmpty()) return false;
+    const PhotoCullMetadata meta = metaIn.normalized();
+    for (auto& entry : entries_) {
+        if (entry.canonicalPath == canon) {
+            const bool changed = (entry.rating != meta.rating ||
+                                  entry.pickFlag != meta.pickFlag ||
+                                  entry.colorLabel != meta.colorLabel ||
+                                  entry.hasSidecar != hasSidecar);
+            entry.rating = meta.rating;
+            entry.pickFlag = meta.pickFlag;
+            entry.colorLabel = meta.colorLabel;
+            entry.hasSidecar = hasSidecar;
+            return changed;
+        }
+    }
+    return false;
+}
+
+PhotoCullMetadata WorkspaceFolderModel::photoCullMetadata(const QString& photoPath) const {
+    const QString canon = canonicalizePath(photoPath);
+    for (const auto& entry : entries_) {
+        if (entry.canonicalPath == canon || entry.path == photoPath) {
+            return PhotoCullMetadata{entry.rating, entry.pickFlag, entry.colorLabel};
+        }
+    }
+    return XmpSidecarMetadata::readSidecar(photoPath);
+}
+
+void WorkspaceFolderModel::setFilterSpec(const LibraryFilterSpec& spec) {
+    filter_ = spec;
+    filter_.minRating = std::clamp(filter_.minRating, 0, 5);
+    filter_.colorFilter = XmpSidecarMetadata::normalizeColorLabel(filter_.colorFilter);
+}
+
+bool WorkspaceFolderModel::matchesFilter(const WorkspacePhotoEntry& e) const {
+    if (filter_.minRating > 0 && e.rating < filter_.minRating) return false;
+    if (filter_.flagFilter == 1 && e.pickFlag != 1) return false;
+    if (filter_.flagFilter == -1 && e.pickFlag != -1) return false;
+    if (filter_.flagFilter == 2 && e.pickFlag < 0) return false;
+    if (!filter_.colorFilter.isEmpty() && e.colorLabel != filter_.colorFilter) return false;
+    if (filter_.editedOnly && !e.isEdited) return false;
+    const QString q = filter_.searchQuery.trimmed();
+    if (!q.isEmpty() && !e.name.contains(q, Qt::CaseInsensitive)) return false;
+    return true;
+}
+
+QStringList WorkspaceFolderModel::filteredPhotoPaths() const {
+    QStringList out;
+    out.reserve(entries_.size());
+    for (const auto& e : entries_) {
+        if (matchesFilter(e)) {
+            out.push_back(e.path);
+        }
+    }
+    return out;
+}
+
 void WorkspaceFolderModel::rescanActiveFolder() {
     entries_.clear();
     photoPaths_.clear();
@@ -344,7 +407,10 @@ void WorkspaceFolderModel::rescanActiveFolder() {
         e.canonicalPath = canonicalizePath(e.path);
         e.name = fi.fileName();
         e.isEdited = editedKeys_.contains(e.canonicalPath);
-        e.hasSidecar = detectSidecarXmp(e.path);
+        const PhotoCullMetadata cull = XmpSidecarMetadata::readSidecar(e.path, &e.hasSidecar);
+        e.rating = cull.rating;
+        e.pickFlag = cull.pickFlag;
+        e.colorLabel = cull.colorLabel;
         e.editRevision = revisions_.value(e.canonicalPath, e.isEdited ? 1 : 0);
         photoPaths_.push_back(e.path);
         photoNames_.push_back(e.name);
@@ -357,6 +423,9 @@ QVariantList WorkspaceFolderModel::folderPhotos() const {
     out.reserve(entries_.size());
     for (int i = 0; i < entries_.size(); ++i) {
         const WorkspacePhotoEntry& e = entries_.at(i);
+        if (!matchesFilter(e)) {
+            continue;
+        }
         QVariantMap row;
         row.insert(QStringLiteral("index"), i);
         row.insert(QStringLiteral("path"), e.path);
@@ -365,6 +434,9 @@ QVariantList WorkspaceFolderModel::folderPhotos() const {
         row.insert(QStringLiteral("isEdited"), e.isEdited);
         row.insert(QStringLiteral("hasSidecar"), e.hasSidecar);
         row.insert(QStringLiteral("editRevision"), e.editRevision);
+        row.insert(QStringLiteral("rating"), e.rating);
+        row.insert(QStringLiteral("pickFlag"), e.pickFlag);
+        row.insert(QStringLiteral("colorLabel"), e.colorLabel);
         out.push_back(row);
     }
     return out;

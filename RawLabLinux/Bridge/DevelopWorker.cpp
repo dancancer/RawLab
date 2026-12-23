@@ -12,7 +12,7 @@
 namespace rawlab {
 namespace {
 
-std::string discoverLensDatabasePath() {
+std::string discoverLensDatabasePathImpl() {
     namespace fs = std::filesystem;
     if (const char* envPath = std::getenv("RAWLAB_LENSFUN_DB_DIR"); envPath != nullptr && *envPath != '\0') {
         std::error_code ec;
@@ -40,6 +40,11 @@ std::string discoverLensDatabasePath() {
             }
             cursor = parent;
         }
+    }
+    for (const char* sys : {"/usr/share/lensfun/version_2", "/usr/share/lensfun/version_1",
+                            "/usr/local/share/lensfun/version_2", "/usr/local/share/lensfun/version_1"}) {
+        std::error_code ec;
+        if (fs::exists(sys, ec)) return sys;
     }
     return {};
 }
@@ -103,6 +108,10 @@ sony2fuji_render_options_v1 buildPreviewRenderOptions(
 
 }  // namespace
 
+std::string DevelopWorker::discoverLensDatabasePath() {
+    return discoverLensDatabasePathImpl();
+}
+
 DevelopWorker::DevelopWorker(
     FrameCallback onFrame,
     ErrorCallback onError,
@@ -115,7 +124,7 @@ DevelopWorker::DevelopWorker(
       onCleared_(std::move(onCleared)),
       onExportFinished_(std::move(onExportFinished)),
       onDetailRoi_(std::move(onDetailRoi)),
-      lensDbPath_(discoverLensDatabasePath()),
+      lensDbPath_(DevelopWorker::discoverLensDatabasePath()),
       workerThread_(&DevelopWorker::workerLoop, this) {}
 
 DevelopWorker::~DevelopWorker() {

@@ -19,6 +19,7 @@ struct StoreStamp {
     uint64_t presetsNotifySeq = 0u;
     qint64 presetsNotifyMtimeNs = 0;
     qint64 presetsNotifySize = 0;
+    QByteArray presetsJsonSha256;
 
     bool editsDifferFrom(const StoreStamp& other) const noexcept;
     bool presetsDifferFrom(const StoreStamp& other) const noexcept;
@@ -39,6 +40,11 @@ public:
 
     StoreStamp captureCurrentStamp() const;
     void recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256);
+    void recordSelfPresetWriteStamp(
+        uint64_t selfPresetsSeq,
+        const QByteArray& selfPresetsJsonSha256,
+        uint64_t expectedMaxStep = 1u
+    );
     void checkNow();
 
 signals:

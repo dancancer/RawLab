@@ -43,6 +43,9 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     initWorkspaceAndWatcher();
     reloadCaptureSharpeningDefaults();
     localTools_ = std::make_unique<LocalToolsController>(this);
+    workflow_ = std::make_unique<WorkflowController>(this);
+    workflow_->setDataDir(editStore_.dataDir());
+    workflow_->onFolderChanged();
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -106,6 +109,9 @@ DevelopController::~DevelopController() {
     prefetchTimer_.stop();
     if (storeWatcher_) {
         storeWatcher_->setEnabled(false);
+    }
+    if (workflow_) {
+        workflow_->shutdown();
     }
     worker_.reset();
     (void)flushPendingSaveInternal(false);
@@ -260,6 +266,7 @@ void DevelopController::openFile(const QString& path) {
     syncViewportTransform();
 
     if (localTools_) localTools_->onPhotoReset();
+    if (workflow_) workflow_->onPhotoChanged();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();
@@ -382,6 +389,7 @@ void DevelopController::clearPhoto() {
     }
 
     if (localTools_) localTools_->onPhotoReset();
+    if (workflow_) workflow_->onPhotoChanged();
     emit photoStateChanged();
     emit geometryUiChanged();
     emit persistenceChanged();

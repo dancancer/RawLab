@@ -9,13 +9,21 @@ Rectangle {
 
     required property var controller
     property string activeGroup: "light"
+    property bool editingModeActive: true
     readonly property bool processingPopupOpen: processingPopup.opened
     readonly property bool lensPickerOpen: geometryPanel.lensPickerOpen
 
     signal popupClosed()
+    signal savePresetRequested()
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
+        if (!editingModeActive) {
+            if (controller.localTools.activeTool !== 0) {
+                controller.localTools.deactivateTools()
+            }
+            return
+        }
         if (activeGroup === "masks" && controller.hasPhoto) {
             controller.localTools.setActiveTool(1)
         } else if (activeGroup === "heal" && controller.hasPhoto) {
@@ -24,6 +32,8 @@ Rectangle {
             controller.localTools.deactivateTools()
         }
     }
+
+    onEditingModeActiveChanged: syncLocalToolForActiveGroup()
 
     onActiveGroupChanged: {
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
@@ -35,7 +45,7 @@ Rectangle {
     Connections {
         target: root.controller
         function onPhotoStateChanged() {
-            if (root.controller && root.controller.hasPhoto &&
+            if (root.editingModeActive && root.controller && root.controller.hasPhoto &&
                 (root.activeGroup === "masks" || root.activeGroup === "heal")) {
                 root.syncLocalToolForActiveGroup()
             }
@@ -248,6 +258,8 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "looks"
                     controller: root.controller
+                    onSavePresetRequested: root.savePresetRequested()
+                    onFocusFinished: root.popupClosed()
                 }
 
                 LightPanel {

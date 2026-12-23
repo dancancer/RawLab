@@ -62,10 +62,12 @@ void DevelopController::openDirectory(const QString& dirPath) {
     (void)workspaceModel_.addRootFolder(info.absoluteFilePath());
     (void)workspaceModel_.selectFolder(info.absoluteFilePath());
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 
-    if (!folderPhotoPaths_.isEmpty()) {
-        openFolderPhoto(0);
+    const QVariantList visiblePhotos = workspaceModel_.folderPhotos();
+    if (!visiblePhotos.isEmpty()) {
+        openFolderPhoto(visiblePhotos.at(0).toMap().value(QStringLiteral("index")).toInt());
     } else {
         clearPhoto();
         currentFolderIndex_ = -1;
@@ -104,9 +106,11 @@ void DevelopController::addWorkspaceFolder(const QString& dirPath) {
         (void)workspaceModel_.selectFolder(trimmed);
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
-    if (wasEmpty && !hasPhoto_ && !folderPhotoPaths_.isEmpty()) {
-        openFolderPhoto(0);
+    const QVariantList visiblePhotos = workspaceModel_.folderPhotos();
+    if (wasEmpty && !hasPhoto_ && !visiblePhotos.isEmpty()) {
+        openFolderPhoto(visiblePhotos.at(0).toMap().value(QStringLiteral("index")).toInt());
     }
 }
 
@@ -123,6 +127,7 @@ void DevelopController::removeWorkspaceFolder(const QString& dirPath) {
         return;
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 }
 
@@ -131,9 +136,15 @@ void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
         return;
     }
     syncFolderViewFieldsFromWorkspace();
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
-    if (!folderPhotoPaths_.isEmpty() && currentFolderIndex_ < 0) {
-        openFolderPhoto(0);
+    const QVariantList visiblePhotos = workspaceModel_.folderPhotos();
+    if (!visiblePhotos.isEmpty() && currentFolderIndex_ < 0) {
+        openFolderPhoto(visiblePhotos.at(0).toMap().value(QStringLiteral("index")).toInt());
+    } else if (visiblePhotos.isEmpty() && hasPhoto_) {
+        clearPhoto();
+        currentFolderIndex_ = -1;
+        emit folderChanged();
     }
 }
 
@@ -165,6 +176,7 @@ void DevelopController::syncParentFolderForFile(const QString& filePath) {
         workspaceModel_.rescanActiveFolder();
         syncFolderViewFieldsFromWorkspace();
     }
+    if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 }
 
@@ -203,12 +215,14 @@ void DevelopController::handleExternalEditsSignal() {
 
 void DevelopController::handleExternalPresetsSignal() {
     catalog_.reload();
+    if (workflow_) workflow_->reloadPresets();
     emit catalogChanged();
 }
 
 void DevelopController::evaluateExternalEditsChange() {
     deferredExternalEditsCheck_ = false;
     if (workspaceModel_.refreshEditedState()) {
+        if (workflow_) workflow_->onFolderChanged();
         emit folderChanged();
     }
 

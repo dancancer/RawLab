@@ -5,6 +5,7 @@
 #include "EditHistoryLedger.h"
 #include "EditStoreBridge.h"
 #include "LocalTools/LocalToolsController.h"
+#include "Workflow/WorkflowController.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
 #include "../Workspace/ExternalStoreWatcher.h"
@@ -219,7 +220,7 @@ class DevelopController : public QObject {
 
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportStateChanged)
     Q_PROPERTY(QString exportStatusMessage READ exportStatusMessage NOTIFY exportStateChanged)
-
+    Q_PROPERTY(rawlab::WorkflowController* workflow READ workflow CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -295,6 +296,7 @@ public:
     bool localMasksModified() const noexcept { return !state_.params.localMasks.isDefault(); }
     bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
     LocalToolsController* localTools() const noexcept { return localTools_.get(); }
+    WorkflowController* workflow() const noexcept { return workflow_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -646,7 +648,7 @@ signals:
 
 private:
     friend class LocalToolsController;
-
+    friend class WorkflowController;
     static QString backendToString(int backend);
 
     void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
@@ -692,6 +694,7 @@ private:
 
     std::unique_ptr<DevelopWorker> worker_;
     std::unique_ptr<LocalToolsController> localTools_;
+    std::unique_ptr<WorkflowController> workflow_;
     QPointer<RawViewportItem> viewport_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;
