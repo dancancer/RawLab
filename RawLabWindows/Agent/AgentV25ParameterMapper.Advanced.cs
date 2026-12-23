@@ -521,6 +521,10 @@ public static partial class AgentV25ParameterMapper
                 return new LocalMaskComponent(LocalMaskComponentKind.LowSatProtect, id, op, enabled, inverted, opacity,
                     lowSatProtect: new LocalMaskLowSatProtectParams(threshold, feather, strength));
             }
+            // 缺少数据的栅格组件必须整体拒绝；落入下面的默认分支会把它悄悄换成径向渐变。
+            case "raster":
+                return new LocalMaskComponent(LocalMaskComponentKind.Raster, id, op, enabled, inverted, opacity,
+                    raster: LocalMaskRasterParams.ReadJson(LocalMaskValidation.ReadRequiredObject(el, "raster")));
             default:
             {
                 var rEl = el.TryGetProperty("radial", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
@@ -570,6 +574,7 @@ public static partial class AgentV25ParameterMapper
         if (el.TryGetProperty("color_range", out _)) return "color_range";
         if (el.TryGetProperty("low_sat_protect", out _)) return "low_sat_protect";
         if (el.TryGetProperty("linear", out _)) return "linear_gradient";
+        if (el.TryGetProperty("raster", out _)) return "raster";
         return "radial_gradient";
     }
 

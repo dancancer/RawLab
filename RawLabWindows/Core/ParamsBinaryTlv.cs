@@ -586,6 +586,12 @@ internal static partial class ParamsBinaryTlv
                             WriteF32(buf, p.Strength);
                             break;
                         }
+                        case LocalMaskComponentKind.Raster:
+                            WriteU32(buf, (uint)comp.Raster!.Width);
+                            WriteU32(buf, (uint)comp.Raster.Height);
+                            WriteLabel(buf, comp.Raster.Source ?? "");
+                            WriteLabel(buf, comp.Raster.Data);
+                            break;
                     }
                 }
                 var a = layer.Adjustments;
@@ -912,7 +918,7 @@ internal static partial class ParamsBinaryTlv
             var hasV24OutputOptions = effectiveOutputFormat == ExportFormat.Tiff ||
                 effectiveTiffCompression != RawLab.Windows.TiffCompression.Deflate ||
                 effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
-            uint schemaVersion = csEff.RequiresSchemaV27 ? 27u : hasInputProfile ? 25u : hasV24OutputOptions ? 24u : csEff.IsLegacyV4SimpleOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            uint schemaVersion = localMasks.HasRaster ? 28u : csEff.RequiresSchemaV27 ? 27u : hasInputProfile ? 25u : hasV24OutputOptions ? 24u : csEff.IsLegacyV4SimpleOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u

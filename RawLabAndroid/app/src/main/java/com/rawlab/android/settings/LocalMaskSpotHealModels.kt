@@ -51,7 +51,8 @@ enum class MaskComponentKind(val wireValue: String, val tlvCode: Int) {
     BRUSH("brush", 2),
     LUMINANCE_RANGE("luminance_range", 3),
     COLOR_RANGE("color_range", 4),
-    LOW_SAT_PROTECT("low_sat_protect", 5);
+    LOW_SAT_PROTECT("low_sat_protect", 5),
+    RASTER("raster", 6);
 
     companion object {
         fun fromWire(value: String): MaskComponentKind = entries.firstOrNull { it.wireValue == value }
@@ -249,10 +250,12 @@ data class LocalMaskComponent(
     val luminanceRange: LuminanceRangeMask = LuminanceRangeMask(),
     val colorRange: ColorRangeMask = ColorRangeMask(),
     val lowSatProtect: LowSatProtectMask = LowSatProtectMask(),
+    val raster: RasterMask? = null,
 ) {
     init {
         requireUtf8Bytes(id, 1, LocalMaskConstants.MAX_ID_BYTES, "component.id")
         requireRange(opacity, 0f, 100f, "component.opacity")
+        require((kind == MaskComponentKind.RASTER) == (raster != null)) { "Only raster components carry raster data" }
     }
 
     fun canonicalZeros(): LocalMaskComponent = copy(
@@ -417,6 +420,7 @@ data class LocalMaskStackSettings(
         require(totalBrushPoints <= LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS) {
             "Total brush points $totalBrushPoints exceeds ${LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS}"
         }
+        requireRasterBudget(layers)
     }
 
     val isDefault: Boolean get() = layers.isEmpty()
@@ -545,7 +549,7 @@ internal object LocalMaskSpotHealJson {
     private val LAYER_KEYS = setOf("id", "name", "enabled", "inverted", "amount", "components", "adjustments")
     private val COMP_KEYS = setOf(
         "id", "kind", "op", "enabled", "inverted", "opacity",
-        "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect",
+        "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect", "raster",
     )
     private val ADJ_KEYS = setOf(
         "exposure_ev", "contrast", "highlights", "shadows", "black_point", "white_point",
@@ -682,6 +686,7 @@ internal object LocalMaskSpotHealJson {
                             .put("feather", c.lowSatProtect.feather.toDouble())
                             .put("strength", c.lowSatProtect.strength.toDouble()),
                     )
+                    MaskComponentKind.RASTER -> cObj.put("raster", requireNotNull(c.raster).toJson())
                 }
                 compsArr.put(cObj)
             }
@@ -747,6 +752,7 @@ internal object LocalMaskSpotHealJson {
                 var lumRange = LuminanceRangeMask()
                 var colorRange = ColorRangeMask()
                 var lowSat = LowSatProtectMask()
+                var raster: RasterMask? = null
                 when (kind) {
                     MaskComponentKind.LINEAR_GRADIENT -> {
                         val sub = cObj.getJSONObject("linear")
@@ -759,11 +765,7 @@ internal object LocalMaskSpotHealJson {
                     }
                     MaskComponentKind.RADIAL_GRADIENT -> {
                         val sub = cObj.getJSONObject("radial")
-                        requireKnownKeys(
-                            sub,
-                            setOf("center", "radius_x", "radius_y", "rotation_deg", "feather", "midpoint"),
-                            "radial",
-                        )
+                        requireKnownKeys(sub, setOf("center", "radius_x", "radius_y", "rotation_deg", "feather", "midpoint"), "radial")
                         radial = RadialGradientMask(
                             center = decodePt(sub.get("center")),
                             radiusX = num(sub.get("radius_x")),
@@ -829,6 +831,7 @@ internal object LocalMaskSpotHealJson {
                             strength = if (sub.has("strength")) num(sub.get("strength")) else 100f,
                         )
                     }
+                    MaskComponentKind.RASTER -> raster = RasterMask.fromJson(cObj.getJSONObject("raster"))
                 }
                 LocalMaskComponent(
                     id = optId(cObj, "id", ::newMaskComponentId),
@@ -843,6 +846,7 @@ internal object LocalMaskSpotHealJson {
                     luminanceRange = lumRange,
                     colorRange = colorRange,
                     lowSatProtect = lowSat,
+                    raster = raster,
                 )
             }
             val adjObj = lObj.optJSONObject("adjustments") ?: JSONObject()

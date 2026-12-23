@@ -43,6 +43,40 @@ class EditorDraftStoreTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun rasterMasksSurviveALongUndoHistoryWithinTheDraftSizeLimit() {
+        val directory = Files.createTempDirectory("raster-draft").toFile()
+        try {
+            val store = EditorDraftStore(directory)
+            val identity = PhotoIdentity("content://photos/raster")
+            fun masks(vararg data: String) = com.rawlab.android.settings.LocalMaskStackSettings(
+                listOf(
+                    com.rawlab.android.settings.LocalMaskLayer(
+                        id = "l1",
+                        components = data.mapIndexed { index, value ->
+                            com.rawlab.android.settings.LocalMaskComponent(
+                                id = "c$index",
+                                kind = com.rawlab.android.settings.MaskComponentKind.RASTER,
+                                raster = com.rawlab.android.settings.RasterMask(64, 64, value, "apple-vision/subject/1"),
+                            )
+                        },
+                    ),
+                ),
+            )
+            val first = "A+/9".repeat(50_000)
+            val second = "Bw==".padStart(200_000, 'C')
+            val base = EditSettings(localMasks = masks(first, second))
+            var draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base)
+            repeat(60) { step ->
+                val layer = base.localMasks.layers.single().copy(amount = step.toFloat())
+                draft = draft.update(base.copy(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(listOf(layer))))
+            }
+            draft = draft.update(base.copy(localMasks = masks(second)))
+            assertTrue(draft.undoSteps.size > 50)
+            store.save(identity, "fp", draft)
+            assertEquals(draft, store.load(identity, "fp", base))
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun preservesLocalMasksAndSpotHealWorkspaceStateAcrossReload() {
         val directory = Files.createTempDirectory("v22-draft").toFile()
         try {

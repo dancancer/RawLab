@@ -95,6 +95,71 @@ class LocalMaskSpotHealTlvTest {
         assertEquals(0, clearedSpot.payload.size)
     }
 
+    @Test fun rasterComponentMatchesTheHandWrittenContractBytesAndPromotesOnlyItsOwnFrameTo28() {
+        fun hex(text: String) = text.filterNot { it.isWhitespace() }.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val raster = LocalMaskComponent(
+            id = "c1",
+            kind = MaskComponentKind.RASTER,
+            op = MaskBoolOp.INTERSECT,
+            enabled = true,
+            inverted = true,
+            opacity = 50f,
+            raster = RasterMask(width = 1536, height = 1024, data = "AQ+/Zg==", source = "s/1"),
+        )
+        fun settings(component: LocalMaskComponent) = EditSettings(
+            localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "m", name = "S", components = listOf(component)))),
+        )
+        val expected = hex(
+            """
+            01000000  01000000
+            01000000 6D  01000000 53  01  0000C842  01000000
+            02000000 6331  06000000  02000000  03  00004842
+            00060000  00040000
+            03000000 732F31
+            08000000 41512B2F5A673D3D
+            """ + "00000000".repeat(15) + "00000000 00000000",
+        )
+        val state = ParamsCanonicalState.fromSdr(settings(raster), isRaster = false)
+        val records = parseRecords(ParamsBinaryTlv.encodeFullSnapshot(state))
+        assertArrayEquals(expected, records.single { it.tag == TlvTag.LOCAL_MASKS }.payload)
+        assertArrayEquals(hex("1C000000"), records.single { it.tag == TlvTag.SCHEMA_VERSION }.payload)
+
+        val anonymous = settings(raster.copy(raster = raster.raster?.copy(source = null)))
+        val withoutSource = ParamsBinaryTlv.encodeLocalMasksBlob(anonymous.localMasks)
+        assertEquals(expected.size - 3, withoutSource.size)
+
+        val changed = settings(raster.copy(raster = raster.raster?.copy(data = "AQ+/Zw==")))
+        val patch = requireNotNull(
+            ParamsBinaryTlv.encodeIncrementalPatch(state, ParamsCanonicalState.fromSdr(changed, isRaster = false)),
+        )
+        assertEquals(listOf(TlvTag.LOCAL_MASKS), parseRecords(patch).map { it.tag })
+
+        val brush = ParamsCanonicalState.fromSdr(
+            settings(LocalMaskComponent(id = "c1", kind = MaskComponentKind.BRUSH)), isRaster = false,
+        )
+        assertArrayEquals(
+            hex("16000000"),
+            parseRecords(ParamsBinaryTlv.encodeFullSnapshot(brush)).single { it.tag == TlvTag.SCHEMA_VERSION }.payload,
+        )
+    }
+
+    @Test fun largestAllowedRasterStackStillFitsOneFrame() {
+        fun component(id: String, chars: Int) = LocalMaskComponent(
+            id = id, kind = MaskComponentKind.RASTER, raster = RasterMask(1024, 1024, "A".repeat(chars)),
+        )
+        val brush = LocalMaskComponent(
+            id = "b",
+            kind = MaskComponentKind.BRUSH,
+            brush = BrushMask(List(64) { BrushStroke(points = List(512) { MaskPoint(0.5f, 0.5f) }) }),
+        )
+        val layer = LocalMaskLayer(
+            id = "m",
+            components = listOf(component("r1", 262_144), component("r2", 262_144), component("r3", 131_072), brush),
+        )
+        val state = ParamsCanonicalState.fromSdr(EditSettings(localMasks = LocalMaskStackSettings(listOf(layer))), isRaster = false)
+        assertTrue(ParamsBinaryTlv.encodeFullSnapshot(state).size in 900_000..ParamsBinaryTlv.MAX_FRAME_BYTES)
+    }
+
     @Test fun rejectsLocalMasksAndSpotHealInHdrTlvFrame() {
         assertTrue(TlvTag.isSdrOnlyTag(TlvTag.LOCAL_MASKS))
         assertTrue(TlvTag.isSdrOnlyTag(TlvTag.SPOT_HEAL))

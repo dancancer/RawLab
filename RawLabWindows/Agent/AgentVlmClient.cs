@@ -305,6 +305,10 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
         }
     }
 
+    // 一块栅格蒙版有 30–250 KB 的 base64，对模型没有意义，还会超出提示长度。
+    private static Dictionary<string, object?> WithoutRasterData(IReadOnlyDictionary<string, object?> ui) =>
+        ui.ToDictionary(kv => kv.Key, kv => kv.Key == "local.masks" ? LocalMaskRasterParams.WithoutData(kv.Value) : kv.Value);
+
     private static string BuildPromptText(AgentVlmPlanRequest req)
     {
         var payload = new Dictionary<string, object?>
@@ -317,8 +321,8 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
             ["skill_profile"] = DarkroomSkillGuide.InferEffectiveProfile(req.SkillProfile, req.UserGoal, req.Anchors),
             ["scope_hints"] = DarkroomSkillGuide.ComputeScopeHints(req.Scopes),
             ["scopes"] = req.Scopes.ToDictionary(),
-            ["current_ui_params"] = req.CurrentUiParams,
-            ["net_diff_since_start"] = req.NetDiffSinceStart
+            ["current_ui_params"] = WithoutRasterData(req.CurrentUiParams),
+            ["net_diff_since_start"] = WithoutRasterData(req.NetDiffSinceStart)
         };
         if (req.Anchors is { Count: > 0 })
             payload["region_anchors"] = req.Anchors.Select(a => new { id = a.Id, x = a.NormX, y = a.NormY, kind = a.Kind }).ToArray();
