@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
+#include <exception>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -225,6 +226,30 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
 #endif
 }
 
+// An exception must not leave a chunk directly: on a worker or inside libdispatch it terminates the process, and on the
+// calling thread it would unwind the stack that the other workers still use. Keep the first one, let every thread run
+// out of chunks, and rethrow on the calling thread.
+template <typename JobFn>
+void executeChunks(size_t totalChunks, int threads, JobFn&& runChunk) {
+    std::atomic<bool> failed{false};
+    std::exception_ptr failure;
+    executeWithChunkStealing(totalChunks, threads, [&](size_t chunk) {
+        if (failed.load(std::memory_order_relaxed)) {
+            return;
+        }
+        try {
+            runChunk(chunk);
+        } catch (...) {
+            if (!failed.exchange(true, std::memory_order_relaxed)) {
+                failure = std::current_exception();
+            }
+        }
+    });
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
+}
+
 }
 
 int CpuExecutor::budget() {
@@ -294,7 +319,7 @@ void CpuExecutor::parallelForRangesWithCap(
     const size_t totalChunks = (itemCount + grain - 1) / grain;
     const int threads = effectiveThreads(callerThreadCap);
 
-    executeWithChunkStealing(totalChunks, threads, [&](size_t chunk) {
+    executeChunks(totalChunks, threads, [&](size_t chunk) {
         const size_t begin = chunk * grain;
         const size_t end = std::min<size_t>(itemCount, begin + grain);
         callback(context, begin, end);
@@ -306,7 +331,7 @@ void CpuExecutor::parallelForC(void* context, int count, CTaskCallback callback)
         return;
     }
     const int threads = effectiveThreads();
-    executeWithChunkStealing(static_cast<size_t>(count), threads, [&](size_t index) {
+    executeChunks(static_cast<size_t>(count), threads, [&](size_t index) {
         callback(context, static_cast<int>(index));
     });
 }

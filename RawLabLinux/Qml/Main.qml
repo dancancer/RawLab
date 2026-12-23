@@ -25,6 +25,7 @@ Window {
     property alias shortcutsDialog: shortcutsDialog
     property alias agentConfirmDialog: agentConfirmDialog
     property alias agentSettingsPopup: agentSettingsPopup
+    property alias aiModelDialog: aiModelDialog
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
@@ -34,7 +35,7 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool dialogOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool dialogOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool modalOpen: dialogOpen || cameraLayer.opened
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
@@ -73,18 +74,24 @@ Window {
     }
 
     function setWorkspaceMode(mode) {
-        if (mode === workspaceMode) return
+        if (mode === workspaceMode) {
+            return
+        }
         if (mode !== "editing") {
             if (developController.cropToolActive) developController.setCropToolActive(false)
             if (developController.localTools.activeTool !== 0) developController.localTools.deactivateTools()
         }
         libraryDrawerOpen = false
         if (mode === "preview") {
-            lastNonPreviewMode = workspaceMode
+            if (workspaceMode !== "preview") {
+                lastNonPreviewMode = workspaceMode
+            }
             workspaceMode = "preview"
         } else if (mode === "selection") {
             workspaceMode = "selection"
-            if (!compactLayout) libraryDocked = true
+            if (!compactLayout) {
+                libraryDocked = true
+            }
         } else {
             workspaceMode = "editing"
             inspectorVisible = true
@@ -288,13 +295,13 @@ Window {
                 onSavePresetRequested: presetSaveDialog.openForNewPreset()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()
-                onToggleInspectorRequested: if (root.workspaceMode === "editing" && developController.hasPhoto) root.inspectorVisible = !root.inspectorVisible
-                onToggleInfoRequested: root.infoVisible = !root.infoVisible
-                onFitRequested: {
-                    if (!developController.fitMode) {
-                        developController.toggleFitActual()
+                onToggleInspectorRequested: {
+                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
+                        root.inspectorVisible = !root.inspectorVisible
                     }
                 }
+                onToggleInfoRequested: root.infoVisible = !root.infoVisible
+                onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
@@ -304,6 +311,7 @@ Window {
                 onToggleSpotHealRequested: root.toggleSpotHealMode()
                 onOpenColorProfileRequested: displayColorPopup.opened ? displayColorPopup.close() : displayColorPopup.open()
                 onOpenShortcutsRequested: shortcutsDialog.open()
+                onOpenAiModelRequested: aiModelDialog.open()
                 onOpenAgentSettingsRequested: agentSettingsPopup.opened ? agentSettingsPopup.close() : agentSettingsPopup.open()
                 onAboutRequested: aboutPopup.open()
             }
@@ -321,13 +329,13 @@ Window {
                 onOpenFolderRequested: openFolderDialog.open()
                 onToggleLibraryRequested: root.toggleLibrary()
                 onModeSelected: function(mode) { root.setWorkspaceMode(mode) }
-                onToggleInspectorRequested: if (root.workspaceMode === "editing" && developController.hasPhoto) root.inspectorVisible = !root.inspectorVisible
-                onToggleInfoRequested: root.infoVisible = !root.infoVisible
-                onFitRequested: {
-                    if (!developController.fitMode) {
-                        developController.toggleFitActual()
+                onToggleInspectorRequested: {
+                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
+                        root.inspectorVisible = !root.inspectorVisible
                     }
                 }
+                onToggleInfoRequested: root.infoVisible = !root.infoVisible
+                onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
@@ -359,35 +367,14 @@ Window {
                         onAddFolderRequested: addFolderDialog.open()
                     }
 
-                    // 5 px draggable left splitter
-                    Item {
+                    DockSplitter {
+                        objectName: "librarySplitter"
                         visible: root.showDockedLibrary
-                        Layout.preferredWidth: 5
                         Layout.fillHeight: true
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 1
-                            height: parent.height
-                            color: "#444449"
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.SizeHorCursor
-                            property real startX: 0
-                            property real startWidth: 232
-                            onPressed: function(mouse) {
-                                startX = mapToItem(root.contentItem, mouse.x, 0).x
-                                startWidth = root.libraryWidth
-                            }
-                            onPositionChanged: function(mouse) {
-                                if (pressed) {
-                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
-                                    root.libraryWidth = Math.max(200, Math.min(288, startWidth + (curX - startX)))
-                                }
-                            }
-                        }
+                        panelWidth: root.libraryWidth
+                        minimumWidth: 200
+                        maximumWidth: 288
+                        onResized: function(width) { root.libraryWidth = width }
                     }
 
                     // Center Canvas / Selection / Welcome Area
@@ -523,6 +510,15 @@ Window {
                             controller: developController
                         }
 
+                        AiCanvasStatus {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: developController.frameEpoch > 0 ? 56 : (parent.height - height) / 2
+                            z: 7
+                            visible: developController.ai.previewBlocked && root.workspaceMode !== "selection"
+                            controller: developController
+                            onManageModelRequested: aiModelDialog.open()
+                        }
+
                         // Select mode contact sheet & empty notice
                         SelectionContactSheet {
                             anchors.fill: parent
@@ -647,35 +643,15 @@ Window {
                         }
                     }
 
-                    // 5 px draggable right splitter
-                    Item {
+                    DockSplitter {
+                        objectName: "inspectorSplitter"
                         visible: root.showInspectorDock && !root.compactLayout
-                        Layout.preferredWidth: 5
                         Layout.fillHeight: true
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 1
-                            height: parent.height
-                            color: "#444449"
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.SizeHorCursor
-                            property real startX: 0
-                            property real startWidth: 304
-                            onPressed: function(mouse) {
-                                startX = mapToItem(root.contentItem, mouse.x, 0).x
-                                startWidth = root.inspectorWidth
-                            }
-                            onPositionChanged: function(mouse) {
-                                if (pressed) {
-                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
-                                    root.inspectorWidth = Math.max(280, Math.min(360, startWidth - (curX - startX)))
-                                }
-                            }
-                        }
+                        panelOnLeft: false
+                        panelWidth: root.inspectorWidth
+                        minimumWidth: 280
+                        maximumWidth: 360
+                        onResized: function(width) { root.inspectorWidth = width }
                     }
 
                     // Right Inspector Panel (304 px default; locked 280 px < 1180 px)
@@ -688,6 +664,7 @@ Window {
                         editingModeActive: root.workspaceMode === "editing"
                         onPopupClosed: keyScope.forceActiveFocus()
                         onSavePresetRequested: presetSaveDialog.openForNewPreset()
+                        onManageAiModelRequested: aiModelDialog.open()
 
                         Rectangle {
                             visible: root.compactLayout
@@ -735,6 +712,13 @@ Window {
         onClosed: keyScope.forceActiveFocus()
     }
 
+    AiModelDialog {
+        id: aiModelDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: if (!root.modalOpen) keyScope.forceActiveFocus()
+    }
+
     ShortcutsDialog {
         id: shortcutsDialog
         anchors.centerIn: Overlay.overlay
@@ -767,6 +751,7 @@ Window {
         id: batchExportDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
+        onManageAiModelRequested: aiModelDialog.open()
         onClosed: keyScope.forceActiveFocus()
     }
 
@@ -774,7 +759,7 @@ Window {
         id: cameraLayer
         strings: developController
         canOpenPhotos: !root.takeoverLocked
-        editorBusy: root.dialogOpen || developController.cropToolActive
+        editorBusy: root.dialogOpen || developController.cropToolActive || developController.ai.phase === AiDenoiseController.Preparing
         onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }

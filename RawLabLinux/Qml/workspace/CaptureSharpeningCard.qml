@@ -104,6 +104,28 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
+        Rectangle {
+            objectName: "csAiNotice"
+            visible: root.controller.ai.active
+            Layout.fillWidth: true
+            implicitHeight: csAiNoticeText.implicitHeight + 12
+            radius: 4
+            color: "#2c2820"
+            border.width: 1
+            border.color: "#66f2ce48"
+            Text {
+                id: csAiNoticeText
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: 8
+                text: root.controller.trKey("AI 降噪开启时已自动停用捕获锐化")
+                color: "#d8c98a"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+        }
+
         // Non-v4 upgrade banner
         Rectangle {
             objectName: "csNonV4Banner"

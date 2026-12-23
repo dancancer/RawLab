@@ -37,6 +37,9 @@ void DevelopController::setDataDir(const QString& dirPath) {
     if (agent_) {
         agent_->setDataDir(editStore_.dataDir());
     }
+    if (ai_) {
+        ai_->setDataDir(editStore_.dataDir());
+    }
     emit persistenceChanged();
     emit folderChanged();
 }
@@ -286,6 +289,13 @@ void DevelopController::startExport(
         emit exportFinished(false, cleanOut, QStringLiteral("Output path is empty"));
         return;
     }
+    const QString aiPendingText = trKey(QStringLiteral("请先完成此照片的 AI 降噪，再预览或导出。"));
+    if (ai_->blocksOutput()) {
+        exportStatusMessage_ = aiPendingText;
+        emit exportStateChanged();
+        emit exportFinished(false, cleanOut, aiPendingText);
+        return;
+    }
 
     exitCropToolInternal(true);
     (void)flushPendingSave();
@@ -310,13 +320,16 @@ void DevelopController::startExport(
     ExportJob job{};
     job.exportId = ++nextExportId_;
     job.photoPath = currentPath_.toStdString();
-    job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, &opts);
+    job.editStateJson = buildSessionEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, &opts);
     job.outputPath = cleanOut.toStdString();
     job.outputFormat = (opts.format == ExportOptions::Format::Tiff16) ? SONY2FUJI_OUTPUT_TIFF : SONY2FUJI_OUTPUT_JPEG;
     job.jpegQuality = opts.jpegQuality;
     job.longEdge = opts.longEdge;
     job.metadataPrivacyFlags = opts.metadataPrivacyFlags;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
+    job.ai.enabled = ai_->active();
+    job.aiPendingText = aiPendingText;
 
     ++pendingExports_;
     exporting_ = true;
@@ -511,8 +524,14 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     prefetchTimer_.stop();
     clearDetailRoiOverlay();
     ++paramEpoch_;
-    setBusy(true);
     setErrorMessage({});
+    if (!ai_->syncForRender()) {
+        settleTimer_.stop();
+        neutralComparePending_ = false;
+        setBusy(false);
+        return;
+    }
+    setBusy(true);
 
     const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
     const bool effectiveInteractive = interactive && (previewLongEdge_ > 0);
@@ -531,14 +550,15 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.params = renderState.params;
     job.isUncroppedFramingPreview = cropToolActive_;
     if (renderState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.colorPipeline = colorCfg;
     job.computeClippingMask = loupe_ && loupe_->clippingWarningsEnabled();
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = effectiveInteractive;
-    job.allowProgressiveStage1 = allowProgressiveStage1 && !effectiveInteractive;
+    job.allowProgressiveStage1 = allowProgressiveStage1 && !effectiveInteractive && !ai_->active();
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
     worker_->enqueueRender(std::move(job));
 
     if (effectiveInteractive) {
@@ -570,7 +590,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
         neutralFrame_ = frame;
         neutralComparePending_ = false;
-        if (settledEpoch_ == paramEpoch_) setBusy(false);
+        // AI 没就绪时不会再有编辑后的画面来结束忙碌状态。
+        if (settledEpoch_ == paramEpoch_ || ai_->previewBlocked()) setBusy(false);
         if (comparingBefore_) {
             if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);
@@ -692,6 +713,18 @@ void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpo
         setErrorMessage(message);
         emit loadFailed(message);
     }
+}
+
+void DevelopController::handleWorkerAiFailure(
+    uint64_t photoEpoch,
+    uint64_t paramEpoch,
+    bool notReady,
+    const QString& message
+) {
+    if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) return;
+    neutralComparePending_ = false;
+    setBusy(false);
+    ai_->onRenderFailure(notReady, message);
 }
 
 void DevelopController::setBusy(bool value) {

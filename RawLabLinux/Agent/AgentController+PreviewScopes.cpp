@@ -216,6 +216,8 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
                 resultObj.insert(QStringLiteral("mime_type"), format == QStringLiteral("png") ? QStringLiteral("image/png") : QStringLiteral("image/jpeg"));
                 resultObj.insert(QStringLiteral("image_base64"), QString::fromLatin1(encoded.toBase64()));
                 resultObj.insert(QStringLiteral("scopes"), scopes);
+                // 零写入预览不等 AI 处理；照片启用了 AI 时要告诉 Agent 画面里没有它。
+                if (candidate.params.aiDenoiseActive()) resultObj.insert(QStringLiteral("ai_denoise_applied"), false);
             } catch (const AgentRpcException& ex) {
                 errorObj = ex.toErrorObject(winId);
                 hasError = true;
@@ -279,6 +281,7 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
                 hasBins = true;
             }
         }
+        const bool withoutAi = img.isNull() && st.params.aiDenoiseActive();
         if (img.isNull() &&
             !renderZeroWritePreviewOnThread(photoPath, st, editJson, isRaster, 1024u, gpuMode, lensDb, img, bins, hasBins, err)) {
             errorObj = AgentRpcException(AgentRpcErrorCode::InternalError, err).toErrorObject(winId);
@@ -286,6 +289,8 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
         } else {
             try {
                 resultObj = AgentScopesHelper::analyzeImageScopes(img, hasBins ? &bins : nullptr, params, winId);
+                // 临时渲染的画面没有 AI 降噪，要告诉 Agent 这份统计与编辑器里看到的不同。
+                if (withoutAi) resultObj.insert(QStringLiteral("ai_denoise_applied"), false);
             } catch (const AgentRpcException& ex) {
                 errorObj = ex.toErrorObject(winId);
                 hasError = true;

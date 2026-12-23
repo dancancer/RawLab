@@ -389,10 +389,11 @@ void DevelopController::requestDetailRoiNow() {
     roiState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
     job.params = roiState.params;
     if (roiState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(roiState, catalog_, isRasterPhoto_, currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(roiState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.colorPipeline = colorCfg;
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
     job.roiNormX0 = normRect.left();
     job.roiNormY0 = normRect.top();
     job.roiNormX1 = normRect.right();
@@ -453,9 +454,10 @@ void DevelopController::scheduleActiveMaskPreview() {
     job.params = state_.params;
     job.params.x3fInput = isX3fPhoto_;
     if (state_.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
+    job.ai = ai_->sessionConfig();
     job.roiMaxLongEdge = static_cast<uint32_t>(std::clamp(previewLongEdge_ > 0 ? previewLongEdge_ : 2048, 256, 2048));
     job.sharpenMaskRadius = state_.params.sharpenV2.radius;
     job.sharpenMasking = state_.params.sharpenV2.masking;
@@ -517,7 +519,11 @@ void DevelopController::triggerAdjacentPrefetchNow() {
         }
     } else {
         candState.params.x3fInput = isX3f;
+        candState.params.dropAiForNormalX3f();
     }
+
+    // 预取不为没打开的照片启动 AI 处理。
+    if (candState.params.aiDenoiseActive()) return;
 
     const DisplayColorPipelineConfig colorCfg = loupe_ ? loupe_->colorPipelineConfig() : DisplayColorPipelineConfig{};
     candState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
@@ -525,7 +531,7 @@ void DevelopController::triggerAdjacentPrefetchNow() {
     job.photoPath = candidate.toStdString();
     job.params = candState.params;
     if (candState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(candState, catalog_, false, candidate, nullptr);
+        job.editStateJson = buildSessionEditStateJson(candState, catalog_, false, candidate, nullptr);
     }
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);

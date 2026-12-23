@@ -341,7 +341,7 @@ void DevelopWorker::processDetailRoiJob(const DevelopJob& job) {
     }
 
     if (commitJobParams(
-            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
+            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         return;
     }
@@ -448,7 +448,7 @@ void DevelopWorker::processCaptureSharpeningMaskJob(const DevelopJob& job) {
         return;
     }
     if (commitJobParams(
-            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
+            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         return;
     }
@@ -516,7 +516,7 @@ void DevelopWorker::processSharpenMaskJob(const DevelopJob& job) {
         return;
     }
     if (commitJobParams(
-            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
+            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         return;
     }
@@ -640,7 +640,7 @@ void DevelopWorker::processPrefetchJob(const PrefetchJob& job) {
     }
 
     if (commitJobParams(
-            slot.session, slot.commitTracker, slot.kind, slot.isX3f, slot.x3fMode, job.params, job.editStateJson, false
+            slot.session, slot.commitTracker, slot.kind, slot.isX3f, slot.x3fMode, job.params, job.editStateJson, {}, false
         ) != SONY2FUJI_STATUS_OK) {
         destroyWarmSlot(slot);
         return;

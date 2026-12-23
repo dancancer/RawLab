@@ -466,6 +466,8 @@ bool AdjustmentTransferBridge::prepareAndApplyTransfer(
     targetDoc.insert(QStringLiteral("processing_version"),
                      static_cast<int>(std::clamp<uint32_t>(targetState.params.processingVersion, 1u, 4u)));
     targetDoc.insert(QStringLiteral("supports_raw_denoise"), !targetIsRaster && !targetIsX3f);
+    // AI 接管降噪时，核心会跳过复制来的普通降噪参数，不覆盖目标照片已保留的值。
+    targetDoc.insert(QStringLiteral("ai_denoise_enabled"), !targetIsRaster && targetState.params.aiDenoiseEnabled);
     targetDoc.insert(QStringLiteral("available_looks"), buildAvailableLooksArray(catalog));
     targetDoc.insert(QStringLiteral("seed_payload"), seedPayload);
     targetDoc.insert(QStringLiteral("lens_valid"), !targetIsRaster);
