@@ -30,10 +30,17 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/DetailEffectsTypes.cpp
     Bridge/GeometryOpticsTypes.h
     Bridge/GeometryOpticsTypes.cpp
+    Bridge/LocalTools/LocalMaskTypes.h
+    Bridge/LocalTools/LocalMaskTypes.cpp
+    Bridge/LocalTools/LocalMaskJson.cpp
+    Bridge/LocalTools/LocalMaskProjection.cpp
+    Bridge/LocalTools/SpotHealTypes.h
+    Bridge/LocalTools/SpotHealTypes.cpp
     Bridge/Rfb1Encoder.h
     Bridge/Rfb1Encoder.cpp
     Bridge/Rfb1Encoder+CurveColor.cpp
     Bridge/Rfb1Encoder+GeometryOptics.cpp
+    Bridge/LocalTools/Rfb1Encoder+LocalTools.cpp
     Bridge/CatalogModels.h
     Bridge/CatalogModels.cpp
     Bridge/CanonicalRecipeBuilder.cpp
@@ -44,10 +51,16 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/EditStoreBridge+CurveColor.cpp
     Bridge/EditStoreBridge+DetailEffects.cpp
     Bridge/EditStoreBridge+GeometryOptics.cpp
+    Bridge/LocalTools/EditStoreBridge+LocalTools.cpp
     Bridge/EditStoreBridge+Async.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+PoolAndOverlay.cpp
+    Bridge/LocalTools/DevelopWorker+LocalTools.cpp
+    Bridge/LocalTools/LocalToolsController.h
+    Bridge/LocalTools/LocalToolsController.cpp
+    Bridge/LocalTools/LocalToolsController+Adjustments.cpp
+    Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/DevelopController.h
     Bridge/DevelopController.cpp
     Bridge/DevelopController+History.cpp
@@ -61,6 +74,8 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
     Viewport/CropOverlayItem.cpp
+    Viewport/LocalToolsOverlayItem.h
+    Viewport/LocalToolsOverlayItem.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
@@ -101,6 +116,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/EffectsPanel.qml
         Qml/workspace/GeometryPanel.qml
         Qml/workspace/OpticsCard.qml
+        Qml/local/LocalMasksPanel.qml
+        Qml/local/MaskComponentEditor.qml
+        Qml/local/MaskAdjustmentsEditor.qml
+        Qml/local/SpotHealPanel.qml
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
@@ -184,3 +203,12 @@ target_compile_definitions(geometry_optics_tests PRIVATE
 )
 target_link_libraries(geometry_optics_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME geometry_optics_tests COMMAND geometry_optics_tests)
+
+qt_add_executable(local_masks_spot_heal_tests tests/local_masks_spot_heal_tests.cpp)
+target_compile_options(local_masks_spot_heal_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(local_masks_spot_heal_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(local_masks_spot_heal_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME local_masks_spot_heal_tests COMMAND local_masks_spot_heal_tests)

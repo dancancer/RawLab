@@ -131,6 +131,8 @@ SdrDevelopParams normalizeParams(const SdrDevelopParams& raw) noexcept {
     out.effects = raw.effects.normalized();
     out.geometry = raw.geometry.normalized();
     out.lensCorrection = raw.lensCorrection.normalized(out.rasterInput);
+    out.localMasks = raw.localMasks.normalized();
+    out.spotHeal = raw.spotHeal.normalized();
     if (out.rasterInput) {
         const float t = clampWireTemp(raw.wbTempKelvin);
         const float ti = clampWireTint(raw.wbTint);
@@ -165,6 +167,9 @@ uint32_t effectiveSchemaVersion(const SdrDevelopParams& p) noexcept {
     }
     if (effectiveRawDetailOff(p)) {
         ver = std::max<uint32_t>(ver, 23u);
+    }
+    if (!p.localMasks.isDefault() || !p.spotHeal.isDefault()) {
+        ver = std::max<uint32_t>(ver, 22u);
     }
     if (!p.sharpenV2.isDefault() || p.effects.hasV14Extensions() || p.lensCorrection.hasDefringeSettings()) {
         ver = std::max<uint32_t>(ver, 20u);
@@ -269,7 +274,9 @@ bool SdrDevelopParams::hasNeutralAdjustments(const CaptureSharpeningSettings& ba
            n.waveletDenoise.isDefault() &&
            n.effects.isDefault() &&
            n.geometry.isDefault() &&
-           n.lensCorrection.isDefault();
+           n.lensCorrection.isDefault() &&
+           n.localMasks.isDefault() &&
+           n.spotHeal.isDefault();
 }
 
 bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept {
@@ -311,7 +318,9 @@ bool SdrDevelopParams::operator==(const SdrDevelopParams& other) const noexcept 
            a.waveletDenoise == b.waveletDenoise &&
            a.effects == b.effects &&
            a.geometry == b.geometry &&
-           a.lensCorrection == b.lensCorrection;
+           a.lensCorrection == b.lensCorrection &&
+           a.localMasks == b.localMasks &&
+           a.spotHeal == b.spotHeal;
 }
 
 Rfb1FrameBuilder::Rfb1FrameBuilder(Rfb1FrameOp op) noexcept : op_(op) {}
@@ -497,6 +506,7 @@ std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params) {
     fb.addI32(Rfb1Tag::ChromaDenoise, p.chromaDenoise);
     fb.addWavelet(p.waveletDenoise);
     appendFullGeometryAndOptics(fb, p);
+    appendFullLocalTools(fb, p);
 
     return fb.build();
 }
@@ -577,6 +587,7 @@ std::vector<uint8_t> encodeIncrementalPatch(
     if (a.chromaDenoise != b.chromaDenoise) fb.addI32(Rfb1Tag::ChromaDenoise, b.chromaDenoise);
     if (a.waveletDenoise != b.waveletDenoise) fb.addWavelet(b.waveletDenoise);
     appendGeometryAndOpticsPatch(fb, a, b);
+    appendLocalToolsPatch(fb, a, b);
 
     if (outRecordCount != nullptr) {
         *outRecordCount = fb.recordCount();

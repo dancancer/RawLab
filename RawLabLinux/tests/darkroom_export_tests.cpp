@@ -253,7 +253,7 @@ private slots:
         settings.insert(QStringLiteral("processing"), QJsonObject{{QStringLiteral("family"), QStringLiteral("rawlab")}, {QStringLiteral("quality"), QStringLiteral("standard")}, {QStringLiteral("version"), 4}});
         settings.insert(QStringLiteral("exposure"), 0.35);
         settings.insert(QStringLiteral("futureSplineV99"), QJsonArray{0.1, 0.5, 0.9});
-        settings.insert(QStringLiteral("localMasks"), QJsonObject{{QStringLiteral("version"), 1}, {QStringLiteral("masks"), QJsonArray{}}});
+        settings.insert(QStringLiteral("cameraCalibration"), QJsonObject{{QStringLiteral("version"), 1}, {QStringLiteral("enabled"), true}});
 
         QJsonObject stateObj;
         stateObj.insert(QStringLiteral("filmID"), QString());
@@ -345,7 +345,7 @@ private slots:
         QCOMPARE(afterState.value(QStringLiteral("futureStateTag")).toInt(), 42);
         const QJsonObject afterSettings = afterState.value(QStringLiteral("settings")).toObject();
         QCOMPARE(afterSettings.value(QStringLiteral("futureSplineV99")).toArray().size(), 3);
-        QVERIFY(afterSettings.value(QStringLiteral("localMasks")).isObject());
+        QVERIFY(afterSettings.value(QStringLiteral("cameraCalibration")).isObject());
         QVERIFY(std::abs(afterSettings.value(QStringLiteral("exposure")).toDouble() - 0.85) < 1e-4);
 
         // Resetting P1-F adjustments must NOT delete the record when orthogonal/unknown fields exist.

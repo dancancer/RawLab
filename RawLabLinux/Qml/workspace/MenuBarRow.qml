@@ -25,6 +25,8 @@ Rectangle {
     signal zoomOutRequested()
     signal toggleMarginRequested()
     signal toggleCropRequested()
+    signal toggleMasksRequested()
+    signal toggleSpotHealRequested()
     signal aboutRequested()
 
     implicitHeight: 28
@@ -210,6 +212,22 @@ Rectangle {
             checkedState: root.controller.cropToolActive
             enabled: root.controller.hasPhoto
             onTriggered: root.toggleCropRequested()
+        }
+        DarkMenuItem {
+            objectName: "masksMenuItem"
+            text: root.controller.trKey("局部蒙版")
+            shortcutHint: "M"
+            checkedState: root.controller.localTools && root.controller.localTools.localMasksToolActive
+            enabled: root.controller.hasPhoto
+            onTriggered: root.toggleMasksRequested()
+        }
+        DarkMenuItem {
+            objectName: "spotHealMenuItem"
+            text: root.controller.trKey("污点修复")
+            shortcutHint: "Q"
+            checkedState: root.controller.localTools && root.controller.localTools.spotHealToolActive
+            enabled: root.controller.hasPhoto
+            onTriggered: root.toggleSpotHealRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("查看调整前")

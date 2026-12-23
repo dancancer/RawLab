@@ -25,6 +25,8 @@ Rectangle {
     signal zoomOutRequested()
     signal toggleMarginRequested()
     signal toggleCropRequested()
+    signal toggleMasksRequested()
+    signal toggleSpotHealRequested()
     signal exportRequested()
 
     implicitHeight: 48
@@ -134,6 +136,26 @@ Rectangle {
                     active: root.controller.cropToolActive
                     tooltipText: root.controller.trKey("裁切与几何") + " (C)"
                     onClicked: root.toggleCropRequested()
+                }
+
+                ToolbarIconButton {
+                    objectName: "masksToolbarButton"
+                    iconKind: "LocalMask"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.localTools && root.controller.localTools.localMasksToolActive
+                    tooltipText: root.controller.trKey("局部蒙版") + " (M)"
+                    onClicked: root.toggleMasksRequested()
+                }
+
+                ToolbarIconButton {
+                    objectName: "spotHealToolbarButton"
+                    iconKind: "SpotHeal"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.localTools && root.controller.localTools.spotHealToolActive
+                    tooltipText: root.controller.trKey("污点修复") + " (Q)"
+                    onClicked: root.toggleSpotHealRequested()
                 }
 
                 ToolbarIconButton {

@@ -4,6 +4,7 @@
 #include "DevelopWorker.h"
 #include "EditHistoryLedger.h"
 #include "EditStoreBridge.h"
+#include "LocalTools/LocalToolsController.h"
 #include "../Viewport/HistogramItem.h"
 #include "../Viewport/RawViewportItem.h"
 #include "../Workspace/ExternalStoreWatcher.h"
@@ -149,6 +150,9 @@ class DevelopController : public QObject {
     Q_PROPERTY(bool detailGroupModified READ detailGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool effectsGroupModified READ effectsGroupModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool geometryGroupModified READ geometryGroupModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool localMasksModified READ localMasksModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool spotHealModified READ spotHealModified NOTIFY adjustmentsChanged)
+    Q_PROPERTY(rawlab::LocalToolsController* localTools READ localTools CONSTANT)
     Q_PROPERTY(bool geometryModified READ geometryModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool cropModified READ cropModified NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool perspectiveModified READ perspectiveModified NOTIFY adjustmentsChanged)
@@ -284,20 +288,16 @@ public:
     int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
     QString processingSummaryText() const;
-
     bool hasModifiedAdjustments() const noexcept { return !state_.isNeutral(openBaselineCaptureSharpening_); }
-    bool looksGroupModified() const noexcept;
-    bool lightGroupModified() const noexcept;
-    bool colorGroupModified() const noexcept;
-    bool detailGroupModified() const noexcept;
-    bool effectsGroupModified() const noexcept;
-    bool geometryGroupModified() const noexcept;
-    bool geometryModified() const noexcept;
-    bool cropModified() const noexcept;
-    bool perspectiveModified() const noexcept;
-    bool lensCorrectionModified() const noexcept;
-    bool defringeModified() const noexcept;
-    bool supportsLensProfileCorrection() const noexcept;
+    bool looksGroupModified() const noexcept; bool lightGroupModified() const noexcept;
+    bool colorGroupModified() const noexcept; bool detailGroupModified() const noexcept;
+    bool effectsGroupModified() const noexcept; bool geometryGroupModified() const noexcept;
+    bool localMasksModified() const noexcept { return !state_.params.localMasks.isDefault(); }
+    bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
+    LocalToolsController* localTools() const noexcept { return localTools_.get(); }
+    bool geometryModified() const noexcept; bool cropModified() const noexcept;
+    bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
+    bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
     bool cropToolActive() const noexcept { return cropToolActive_; }
     int cropGridMode() const noexcept { return cropGridMode_; }
     int cropAspectPreset() const noexcept { return cropAspectPreset_; }
@@ -306,19 +306,14 @@ public:
     bool straightenInteracting() const noexcept { return straightenInteracting_; }
     QVariantMap geometryState() const { return state_.params.geometry.toVariantMap(); }
     QVariantMap lensCorrectionState() const { return state_.params.lensCorrection.toVariantMap(); }
-    QVariantMap lensReport() const;
-    QString croppedDimensionsText() const;
+    QVariantMap lensReport() const; QString croppedDimensionsText() const;
     std::optional<double> activeCropAspectRatio() const noexcept;
     bool uncroppedCanvasSize(uint32_t& outWidth, uint32_t& outHeight) const noexcept;
     bool postGeometryNativeSize(uint32_t& outWidth, uint32_t& outHeight) const noexcept;
-    bool sharpeningModified() const noexcept;
-    bool denoiseModified() const noexcept;
-    bool atmosphereModified() const noexcept;
-    bool vignetteModified() const noexcept;
-    bool grainModified() const noexcept;
-    bool halationModified() const noexcept;
-    bool bloomModified() const noexcept;
-    double actualZoomRatio() const noexcept;
+    bool sharpeningModified() const noexcept; bool denoiseModified() const noexcept;
+    bool atmosphereModified() const noexcept; bool vignetteModified() const noexcept;
+    bool grainModified() const noexcept; bool halationModified() const noexcept;
+    bool bloomModified() const noexcept; double actualZoomRatio() const noexcept;
 
     bool supportsRawNoiseReduction() const noexcept;
     bool supportsCaptureSharpening() const noexcept;
@@ -650,6 +645,8 @@ signals:
     void loadFailed(const QString& message);
 
 private:
+    friend class LocalToolsController;
+
     static QString backendToString(int backend);
 
     void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
@@ -694,6 +691,7 @@ private:
     void exitCropToolInternal(bool renderCroppedIfNeeded);
 
     std::unique_ptr<DevelopWorker> worker_;
+    std::unique_ptr<LocalToolsController> localTools_;
     QPointer<RawViewportItem> viewport_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_;

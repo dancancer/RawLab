@@ -3,6 +3,8 @@
 #include "CurveColorTypes.h"
 #include "DetailEffectsTypes.h"
 #include "GeometryOpticsTypes.h"
+#include "LocalTools/LocalMaskTypes.h"
+#include "LocalTools/SpotHealTypes.h"
 #include "sony2fuji_c.h"
 
 #include <cstddef>
@@ -133,7 +135,10 @@ enum class Rfb1Tag : uint16_t {
     DefringePurpleAmount = 0x0615u,
     DefringePurpleHue = 0x0616u,
     DefringeGreenAmount = 0x0617u,
-    DefringeGreenHue = 0x0618u
+    DefringeGreenHue = 0x0618u,
+
+    LocalMasks = 0x0A00u,
+    SpotHeal = 0x0A01u
 };
 
 struct SdrDevelopParams {
@@ -178,6 +183,8 @@ struct SdrDevelopParams {
     EffectsState effects{};
     GeometryState geometry{};
     LensCorrectionState lensCorrection{};
+    LocalMaskStackState localMasks{};
+    SpotHealStackState spotHeal{};
 
     CaptureSharpeningSettings effectiveCaptureSharpening() const noexcept;
     bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
@@ -201,6 +208,8 @@ public:
     void addGradingWheel(Rfb1Tag tag, const ColorGradingWheelState& wheel);
     void addHslAll(const HslState& hsl);
     void addWavelet(const WaveletDenoiseState& wavelet);
+    void addLocalMasks(const LocalMaskStackState& localMasks);
+    void addSpotHeal(const SpotHealStackState& spotHeal);
     void addNull(Rfb1Tag tag, Rfb1ValueType valueType);
     void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len);
 
@@ -217,6 +226,8 @@ void appendFullCurveAndColor(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
 void appendCurveAndColorPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
 void appendFullGeometryAndOptics(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
 void appendGeometryAndOpticsPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
+void appendFullLocalTools(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
+void appendLocalToolsPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
 
 std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params);
 

@@ -36,9 +36,12 @@ Window {
     }
 
     onActiveChanged: {
-        if (!active && keyScope.backslashHeld) {
-            keyScope.backslashHeld = false
-            developController.setComparingBefore(false)
+        if (!active) {
+            if (keyScope.backslashHeld) {
+                keyScope.backslashHeld = false
+                developController.setComparingBefore(false)
+            }
+            keyScope.spaceHeld = false
         }
     }
 
@@ -63,8 +66,9 @@ Window {
         if (mode === workspaceMode) {
             return
         }
-        if (mode !== "editing" && developController.cropToolActive) {
-            developController.setCropToolActive(false)
+        if (mode !== "editing") {
+            if (developController.cropToolActive) developController.setCropToolActive(false)
+            if (developController.localTools.activeTool !== 0) developController.localTools.deactivateTools()
         }
         libraryDrawerOpen = false
         if (mode === "preview") {
@@ -84,17 +88,30 @@ Window {
     }
 
     function toggleCropMode() {
-        if (!developController.hasPhoto) {
-            return
-        }
-        if (developController.cropToolActive) {
-            developController.setCropToolActive(false)
-            return
-        }
+        if (!developController.hasPhoto) return
+        if (developController.cropToolActive) { developController.setCropToolActive(false); return }
         setWorkspaceMode("editing")
         inspectorVisible = true
         inspectorDock.activeGroup = "geometry"
         developController.setCropToolActive(true)
+    }
+
+    function toggleLocalMasksMode() {
+        if (!developController.hasPhoto) return
+        if (developController.localTools.localMasksToolActive) { developController.localTools.deactivateTools(); return }
+        setWorkspaceMode("editing")
+        inspectorVisible = true
+        inspectorDock.activeGroup = "masks"
+        developController.localTools.setActiveTool(1)
+    }
+
+    function toggleSpotHealMode() {
+        if (!developController.hasPhoto) return
+        if (developController.localTools.spotHealToolActive) { developController.localTools.deactivateTools(); return }
+        setWorkspaceMode("editing")
+        inspectorVisible = true
+        inspectorDock.activeGroup = "heal"
+        developController.localTools.setActiveTool(2)
     }
 
     function zoomByStep(multiplier) {
@@ -133,131 +150,62 @@ Window {
         onAccepted: developController.openUrl(selectedFile)
     }
 
-    Shortcut {
-        sequence: "Ctrl+O"
-        enabled: !root.modalOpen
-        onActivated: openFolderDialog.open()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+O"
-        enabled: !root.modalOpen
-        onActivated: openFileDialog.open()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+E"
-        enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting
-        onActivated: exportDialog.open()
-    }
-    Shortcut {
-        sequence: "Ctrl+Z"
-        enabled: !root.modalOpen && developController.hasPhoto && developController.canUndo
-        onActivated: developController.undo()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+Z"
-        enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo
-        onActivated: developController.redo()
-    }
-    Shortcut {
-        sequence: "Ctrl+Y"
-        enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo
-        onActivated: developController.redo()
-    }
-    Shortcut {
-        sequence: "Ctrl+Alt+L"
-        enabled: !root.modalOpen && root.workspaceMode !== "preview"
-        onActivated: root.toggleLibrary()
-    }
-    Shortcut {
-        sequence: "Ctrl+Alt+A"
-        enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto
-        onActivated: root.inspectorVisible = !root.inspectorVisible
-    }
-    Shortcut {
-        sequence: "Ctrl+0"
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: {
-            if (!developController.fitMode) {
-                developController.toggleFitActual()
-            }
-        }
-    }
-    Shortcut {
-        sequence: "Ctrl+1"
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: {
-            if (developController.hasPhoto) {
-                developController.setActualSize()
-            }
-        }
-    }
-    Shortcut {
-        sequence: "Z"
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: {
-            if (developController.hasPhoto) {
-                developController.toggleFitActual()
-            }
-        }
-    }
-    Shortcut {
-        sequence: "Ctrl++"
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: root.zoomByStep(1.25)
-    }
-    Shortcut {
-        sequence: "Ctrl+="
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: root.zoomByStep(1.25)
-    }
-    Shortcut {
-        sequence: "Ctrl+-"
-        enabled: !root.modalOpen && !developController.cropToolActive
-        onActivated: root.zoomByStep(0.8)
-    }
-    Shortcut {
-        sequence: "C"
-        enabled: !root.modalOpen && developController.hasPhoto
-        onActivated: root.toggleCropMode()
-    }
-    Shortcut {
-        sequence: "I"
-        enabled: !root.modalOpen
-        onActivated: {
-            if (developController.hasPhoto) {
-                root.infoVisible = !root.infoVisible
-            }
-        }
-    }
-    Shortcut {
-        sequence: "Ctrl+Q"
-        onActivated: Qt.quit()
-    }
+    Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen; onActivated: openFolderDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "Ctrl+Alt+L"; enabled: !root.modalOpen && root.workspaceMode !== "preview"; onActivated: root.toggleLibrary() }
+    Shortcut { sequence: "Ctrl+Alt+A"; enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto; onActivated: root.inspectorVisible = !root.inspectorVisible }
+    Shortcut { sequence: "Ctrl+0"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (!developController.fitMode) developController.toggleFitActual() } }
+    Shortcut { sequence: "Ctrl+1"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.setActualSize() } }
+    Shortcut { sequence: "Z"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.toggleFitActual() } }
+    Shortcut { sequence: "Ctrl++"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
+    Shortcut { sequence: "Ctrl+="; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
+    Shortcut { sequence: "Ctrl+-"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(0.8) }
+    Shortcut { sequence: "C"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleCropMode() }
+    Shortcut { sequence: "M"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
+    Shortcut { sequence: "Q"; enabled: !root.modalOpen && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
+    Shortcut { sequence: "O"; enabled: !root.modalOpen && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
+    Shortcut { sequence: "["; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
+    Shortcut { sequence: "]"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
+    Shortcut { sequence: "{"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
+    Shortcut { sequence: "}"; enabled: !root.modalOpen && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
+    Shortcut { sequence: "I"; enabled: !root.modalOpen; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
     Item {
         id: keyScope
         anchors.fill: parent
         focus: true
         property bool backslashHeld: false
+        property bool spaceHeld: false
 
         onActiveFocusChanged: {
-            if (!activeFocus && backslashHeld) {
-                backslashHeld = false
-                developController.setComparingBefore(false)
+            if (!activeFocus) {
+                if (backslashHeld) {
+                    backslashHeld = false
+                    developController.setComparingBefore(false)
+                }
+                spaceHeld = false
             }
         }
 
         Keys.onPressed: function(event) {
-            if (root.modalOpen) {
-                return
-            }
-            if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
+            if (root.modalOpen) return
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat && developController.localTools.activeTool !== 0) {
+                spaceHeld = true
+                event.accepted = true
+            } else if (event.key === Qt.Key_Backslash && !event.isAutoRepeat) {
                 backslashHeld = true
                 developController.setComparingBefore(true)
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
                 if (developController.cropToolActive) {
                     developController.setCropToolActive(false)
+                    event.accepted = true
+                } else if (developController.localTools.handleEscape()) {
                     event.accepted = true
                 } else if (root.showOverlayLibrary) {
                     root.libraryDrawerOpen = false
@@ -272,7 +220,10 @@ Window {
             }
         }
         Keys.onReleased: function(event) {
-            if (event.key === Qt.Key_Backslash && !event.isAutoRepeat && backslashHeld) {
+            if (event.key === Qt.Key_Space && !event.isAutoRepeat && spaceHeld) {
+                spaceHeld = false
+                event.accepted = true
+            } else if (event.key === Qt.Key_Backslash && !event.isAutoRepeat && backslashHeld) {
                 backslashHeld = false
                 developController.setComparingBefore(false)
                 event.accepted = true
@@ -312,6 +263,8 @@ Window {
                 onZoomOutRequested: root.zoomByStep(0.8)
                 onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
                 onToggleCropRequested: root.toggleCropMode()
+                onToggleMasksRequested: root.toggleLocalMasksMode()
+                onToggleSpotHealRequested: root.toggleSpotHealMode()
                 onAboutRequested: aboutPopup.open()
             }
 
@@ -344,6 +297,8 @@ Window {
                 onZoomOutRequested: root.zoomByStep(0.8)
                 onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
                 onToggleCropRequested: root.toggleCropMode()
+                onToggleMasksRequested: root.toggleLocalMasksMode()
+                onToggleSpotHealRequested: root.toggleSpotHealMode()
                 onExportRequested: exportDialog.open()
             }
 
@@ -461,6 +416,19 @@ Window {
                                     canvasArea.height
                                 )
                             }
+                        }
+
+                        // Interactive Local Masks & Spot Heal Overlay
+                        LocalToolsOverlayItem {
+                            id: localToolsOverlayItem
+                            objectName: "localToolsOverlayItem"
+                            anchors.fill: rawViewport
+                            z: 4
+                            visible: developController.hasPhoto && root.workspaceMode === "editing" &&
+                                     !developController.cropToolActive && developController.localTools.activeTool !== 0
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                            spacePanActive: keyScope.spaceHeld
                         }
 
                         // Interactive Geometry Crop & Straighten Overlay

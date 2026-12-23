@@ -411,7 +411,7 @@ void HistoryCurveColorTests::testEditsDbRoundTripAndCliInterop() {
     st.params.colorGrading.blending = 64.0f;
     st.params.colorGrading.balance = -20.0f;
     // Orthogonal unknown field that must survive Read-Modify-Merge untouched
-    st.preservedSettings.insert(QStringLiteral("spotHeal"), QJsonObject{{QStringLiteral("enabled"), true}});
+    st.preservedSettings.insert(QStringLiteral("cameraCalibration"), QJsonObject{{QStringLiteral("enabled"), true}});
 
     QString err;
     QVERIFY2(bridge.savePhotoEdit(photoPath, st, true, &err), qPrintable(err));
@@ -422,7 +422,7 @@ void HistoryCurveColorTests::testEditsDbRoundTripAndCliInterop() {
     QCOMPARE(loaded.params.hsl, st.params.hsl.normalized());
     QCOMPARE(loaded.params.colorGrading, st.params.colorGrading.normalized());
     QCOMPARE(loaded.params.sCurve, 0.0f);
-    QVERIFY(loaded.preservedSettings.value(QStringLiteral("spotHeal")).toObject().value(QStringLiteral("enabled")).toBool());
+    QVERIFY(loaded.preservedSettings.value(QStringLiteral("cameraCalibration")).toObject().value(QStringLiteral("enabled")).toBool());
 
     // Unconditional validation: canonical recipe JSON + native SQLite store readback
     rawlab::ExportOptions expOpts{};

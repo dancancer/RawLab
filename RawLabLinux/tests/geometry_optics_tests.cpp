@@ -405,24 +405,24 @@ void GeometryOpticsTests::testCanonicalRecipeValidationAndStoreInterop() {
     QJsonObject mutatedRec = macRec;
     QJsonObject mutatedState = macState;
     QJsonObject mutatedSettings = macSettings;
-    mutatedSettings.insert(QStringLiteral("spotHeal"), QJsonObject{{QStringLiteral("enabled"), true}});
+    mutatedSettings.insert(QStringLiteral("cameraCalibration"), QJsonObject{{QStringLiteral("enabled"), true}});
     mutatedState.insert(QStringLiteral("settings"), mutatedSettings);
     mutatedRec.insert(QStringLiteral("state"), mutatedState);
     const QByteArray mutatedBytes = QJsonDocument(mutatedRec).toJson(QJsonDocument::Compact);
     QCOMPARE(sony2fuji_edits_upsert(nativeStore, photoPath.toUtf8().constData(), mutatedBytes.constData()), SONY2FUJI_STATUS_OK);
     sony2fuji_store_close(nativeStore);
 
-    // Reload so preservedSettings picks up spotHeal, then reset geometry/lens -> spotHeal survives
+    // Reload so preservedSettings picks up cameraCalibration, then reset geometry/lens -> cameraCalibration survives
     rawlab::DarkroomState reloadedForReset{};
     QVERIFY(store.loadPhotoEdit(photoPath, catalog, reloadedForReset, &err, true));
-    QVERIFY(reloadedForReset.preservedSettings.value(QStringLiteral("spotHeal")).toObject().value(QStringLiteral("enabled")).toBool());
+    QVERIFY(reloadedForReset.preservedSettings.value(QStringLiteral("cameraCalibration")).toObject().value(QStringLiteral("enabled")).toBool());
     reloadedForReset.params.geometry = rawlab::GeometryState{};
     reloadedForReset.params.lensCorrection = rawlab::LensCorrectionState{};
     QVERIFY2(store.savePhotoEdit(photoPath, reloadedForReset, false, &err), qPrintable(err));
     QVERIFY(store.loadPhotoEdit(photoPath, catalog, loaded, &err, true));
     QVERIFY(loaded.params.geometry.isDefault());
     QVERIFY(loaded.params.lensCorrection.isDefault());
-    QVERIFY(loaded.preservedSettings.value(QStringLiteral("spotHeal")).toObject().value(QStringLiteral("enabled")).toBool());
+    QVERIFY(loaded.preservedSettings.value(QStringLiteral("cameraCalibration")).toObject().value(QStringLiteral("enabled")).toBool());
 
     // Pure photo with no orthogonal keys deletes record when neutral
     rawlab::DarkroomState neutralState{};

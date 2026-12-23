@@ -66,13 +66,36 @@ struct DetailRoiFrame {
     uint32_t fullNativeHeight = 0u;
 };
 
+struct LocalMaskOverlayFrame {
+    QImage image;
+    uint64_t photoEpoch = 0u;
+    uint64_t paramEpoch = 0u;
+    uint64_t overlayEpoch = 0u;
+    std::string layerId;
+};
+
+struct RangeSampleResult {
+    uint64_t photoEpoch = 0u;
+    uint64_t requestId = 0u;
+    bool valid = false;
+    double hueDeg = 0.0;
+    double saturationPct = 0.0;
+    double brightnessPct = 0.0;
+    double luminance = 0.0;
+    uint8_t r = 0u;
+    uint8_t g = 0u;
+    uint8_t b = 0u;
+};
+
 struct DevelopJob {
     enum class Type {
         Render,
         Clear,
         DetailRoi,
         CaptureSharpeningMask,
-        SharpenMask
+        SharpenMask,
+        LocalMaskOverlay,
+        RangeEyedropperSample
     };
 
     Type type = Type::Render;
@@ -97,6 +120,11 @@ struct DevelopJob {
     uint32_t roiMaxLongEdge = 1536u;
     float sharpenMaskRadius = 1.0f;
     float sharpenMasking = 0.0f;
+    int32_t maskOverlayLayerIndex = -1;
+    std::string maskOverlayLayerId;
+    double sampleNormX = 0.5;
+    double sampleNormY = 0.5;
+    uint64_t sampleRequestId = 0u;
 };
 
 struct PrefetchJob {
@@ -132,6 +160,8 @@ public:
         quint64 bytesWritten
     )>;
     using DetailRoiCallback = std::function<void(std::shared_ptr<const DetailRoiFrame>)>;
+    using LocalMaskOverlayCallback = std::function<void(std::shared_ptr<const LocalMaskOverlayFrame>)>;
+    using RangeSampleCallback = std::function<void(const RangeSampleResult&)>;
 
     DevelopWorker(
         FrameCallback onFrame,
@@ -150,6 +180,11 @@ public:
     void enqueueDetailRoi(DevelopJob job);
     void enqueueMaskPreview(DevelopJob job);
     void cancelOverlays(uint64_t newOverlayEpoch);
+    void setLocalMaskOverlayCallback(LocalMaskOverlayCallback cb);
+    void setRangeSampleCallback(RangeSampleCallback cb);
+    void enqueueLocalMaskOverlay(DevelopJob job);
+    void cancelLocalMaskOverlay(uint64_t newLocalOverlayEpoch);
+    void enqueueRangeSample(DevelopJob job);
     void enqueuePrefetch(PrefetchJob job);
     void cancelPrefetch();
     void enqueueExport(ExportJob job);
@@ -246,16 +281,21 @@ private:
     void processDetailRoiJob(const DevelopJob& job);
     void processCaptureSharpeningMaskJob(const DevelopJob& job);
     void processSharpenMaskJob(const DevelopJob& job);
+    void processLocalMaskOverlayJob(const DevelopJob& job);
+    void processRangeEyedropperSampleJob(const DevelopJob& job);
     void processPrefetchJob(const PrefetchJob& job);
     void processExportJob(const ExportJob& job);
     bool isSuperseded(uint64_t photoEpoch, uint64_t paramEpoch) const noexcept;
     bool isOverlaySuperseded(uint64_t photoEpoch, uint64_t paramEpoch, uint64_t overlayEpoch) const noexcept;
+    bool isLocalOverlaySuperseded(uint64_t photoEpoch, uint64_t localOverlayEpoch) const noexcept;
 
     FrameCallback onFrame_;
     ErrorCallback onError_;
     ClearCallback onCleared_;
     ExportCallback onExportFinished_;
     DetailRoiCallback onDetailRoi_;
+    LocalMaskOverlayCallback onLocalMaskOverlay_;
+    RangeSampleCallback onRangeSample_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
@@ -286,6 +326,8 @@ private:
     std::condition_variable idleCv_;
     std::optional<DevelopJob> pendingJob_;
     std::optional<DevelopJob> pendingOverlayJob_;
+    std::optional<DevelopJob> pendingLocalOverlayJob_;
+    std::optional<DevelopJob> pendingRangeSampleJob_;
     std::optional<PrefetchJob> pendingPrefetch_;
     std::queue<ExportJob> exportQueue_;
     bool busy_ = false;
@@ -294,13 +336,17 @@ private:
     std::atomic<bool> exportingActive_{false};
     std::atomic<bool> prefetchActive_{false};
     std::atomic<bool> overlayActive_{false};
+    std::atomic<bool> localOverlayActive_{false};
     std::atomic<uint32_t> urgentPending_{0u};
     std::atomic<uint64_t> latestPhotoEpoch_{0u};
     std::atomic<uint64_t> latestParamEpoch_{0u};
     std::atomic<uint64_t> latestOverlayEpoch_{0u};
+    std::atomic<uint64_t> latestLocalOverlayEpoch_{0u};
+    std::atomic<uint64_t> latestRangeSampleId_{0u};
     std::atomic<uint64_t> activePhotoEpoch_{0u};
     std::atomic<uint64_t> activeJobEpoch_{0u};
     std::atomic<uint64_t> activeOverlayEpoch_{0u};
+    std::atomic<uint64_t> activeLocalOverlayEpoch_{0u};
 
     std::atomic<size_t> cachedRasterBytes_{0u};
     std::atomic<size_t> warmStandbyCount_{0u};

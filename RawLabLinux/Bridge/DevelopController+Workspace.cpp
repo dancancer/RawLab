@@ -305,6 +305,7 @@ void DevelopController::applyExternalStateToEditor(const DarkroomState& diskStat
     }
 
     emit adjustmentsChanged();
+    if (localTools_) localTools_->onExternalStateReplaced();
     scheduleRender(false);
 }
 
