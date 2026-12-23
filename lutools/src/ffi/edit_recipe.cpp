@@ -1,6 +1,7 @@
 #include "sony2fuji/edit_recipe.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/local_masks_recipe.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
@@ -320,20 +321,9 @@ const char* maskOpName(EditMaskBooleanOp op) {
     throw std::invalid_argument("Invalid local mask boolean op");
 }
 
-const char* maskKindName(EditMaskComponentKind kind) {
-    switch (kind) {
-        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
-        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
-        case EditMaskComponentKind::Brush: return "brush";
-        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
-        case EditMaskComponentKind::ColorRange: return "color_range";
-        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
-    }
-    throw std::invalid_argument("Invalid local mask component kind");
-}
-
 LocalMaskStackOptions toCoreLocalMasks(const EditLocalMaskStackConfig& src) {
     LocalMaskStackOptions out{};
+    RasterMaskBudget rasterBudget;
     out.layers.reserve(src.layers.size());
     for (const auto& l : src.layers) {
         LocalMaskLayer layer{};
@@ -374,6 +364,7 @@ LocalMaskStackOptions toCoreLocalMasks(const EditLocalMaskStackConfig& src) {
             comp.colorRange = {c.colorRange.srcHue, c.colorRange.srcSaturation, c.colorRange.srcLuminance,
                                c.colorRange.range, c.colorRange.hueRange, c.colorRange.satRange, c.colorRange.lumRange};
             comp.lowSatProtect = {c.lowSatProtect.threshold, c.lowSatProtect.feather, c.lowSatProtect.strength};
+            if (comp.kind == MaskComponentKind::Raster) comp.raster = rasterMaskFromEdit(c.raster, "raster", rasterBudget);
             layer.components.push_back(std::move(comp));
         }
         const auto& a = l.adjustments;
@@ -432,6 +423,7 @@ EditLocalMaskStackConfig fromCoreLocalMasks(const LocalMaskStackOptions& src) {
             comp.colorRange = {c.colorRange.srcHue, c.colorRange.srcSaturation, c.colorRange.srcLuminance,
                                c.colorRange.range, c.colorRange.hueRange, c.colorRange.satRange, c.colorRange.lumRange};
             comp.lowSatProtect = {c.lowSatProtect.threshold, c.lowSatProtect.feather, c.lowSatProtect.strength};
+            if (c.kind == MaskComponentKind::Raster) comp.raster = rasterMaskToEdit(c.raster);
             layer.components.push_back(std::move(comp));
         }
         const auto& a = l.adjustments;
@@ -504,7 +496,7 @@ Json writeLocalMasks(const EditLocalMaskStackConfig& stack) {
         for (const auto& c : l.components) {
             Json cj = Json::object();
             if (!c.id.empty()) cj["id"] = c.id;
-            cj["kind"] = maskKindName(c.kind);
+            cj["kind"] = localMaskKindSpec(c.kind).name;
             if (c.op != EditMaskBooleanOp::Add) cj["op"] = maskOpName(c.op);
             cj["enabled"] = c.enabled;
             if (c.inverted) cj["inverted"] = true;
@@ -572,6 +564,7 @@ Json writeLocalMasks(const EditLocalMaskStackConfig& stack) {
                         {"strength", c.lowSatProtect.strength}
                     };
                     break;
+                case EditMaskComponentKind::Raster: cj["raster"] = rasterMaskToJson(c.raster); break;
             }
             comps.push_back(std::move(cj));
         }
@@ -1102,7 +1095,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && recipe.schemaVersion != 28 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1169,13 +1162,16 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
          recipe.analog.filmJson.find("\"negative_scan\"") != std::string::npos);
     if (requiresV26 && recipe.schemaVersion < 26)
         throw std::invalid_argument("edits.film_emulsion negative_scan requires schema_version 26");
-    const uint32_t emittedSchema = csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
+    const bool requiresV28 = hasRasterMask(recipe.localMasks);
+    if (requiresV28 && recipe.schemaVersion < kRasterMaskSchemaVersion)
+        throw std::invalid_argument("edits.local_masks raster components require schema_version 28");
+    const uint32_t emittedSchema = requiresV28 ? kRasterMaskSchemaVersion : csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
-                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 27)
+                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 28)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
                     : recipe.schemaVersion)))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)

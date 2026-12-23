@@ -523,6 +523,8 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
 | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | Layer 4 (`domain`) | EditRecipe <-> RenderParams conversion |
 | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | Layer 4 (`domain`) | EditRecipe schema & range validator |
+| `lutools/src/domain/recipe/local_masks_recipe.cpp` | `lutools/src/domain/recipe/local_masks_recipe.cpp` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
+| `lutools/src/domain/recipe/local_masks_recipe.h` | `lutools/src/domain/recipe/local_masks_recipe.h` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
 | `lutools/src/domain/recipe/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
 | `lutools/src/domain/recipe/params_binary_tlv.h` | `lutools/src/domain/recipe/params_binary_tlv.h` | Layer 4 (`domain`) | RFB1 unified binary TLV tag table (single source of truth) |
 | `lutools/src/domain/recipe/processing_migration.cpp` | `lutools/src/domain/recipe/processing_migration.cpp` | Layer 4 (`domain`) | Processing version migration rules |

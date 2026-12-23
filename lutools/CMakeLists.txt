@@ -165,6 +165,7 @@ set(CORE_SOURCES
     src/base/atomic_output_transaction.cpp
     src/domain/recipe/render_params.cpp
     src/domain/recipe/capture_sharpening_recipe.cpp
+    src/domain/recipe/local_masks_recipe.cpp
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp

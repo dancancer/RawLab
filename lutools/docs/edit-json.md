@@ -1,4 +1,4 @@
-# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..27`)
+# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..28`)
 
 Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/edit-json-v<N>.schema.json`), session state JSON (`CanonicalEditState`), binary TLV params (`RFB1`), and `sony2fuji` CLI agent interfaces.
 
@@ -23,7 +23,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 
 ---
 
-## 2. Schema Version Matrix (`1..27`)
+## 2. Schema Version Matrix (`1..28`)
 
 ### 2.1 SDR Schemas
 
@@ -45,6 +45,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `25` | `1..4` | + `edits.input_profile` | Scene-linear DCP / DNG embedded camera profile calibration (`raw` v4, non-`normal-v1`) |
 | `26` | `1..4` | + `film_emulsion.output_mode`, `negative_scan` | Film negative scan inversion controls (`output_mode: "print"\|"negative_scan"`) |
 | `27` | `1..4` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4 only) |
+| `28` | `1..4` | + `raster` component in `edits.local_masks` | Frozen 8-bit masks stored with the edit ([Raster Masks](#raster-masks)); written only when a raster component is present |
 
 ### 2.2 HDR Schemas (`rawlab_hdr`)
 
@@ -62,7 +63,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `16` | `9` | `FreeY` | Adds `tone.curve.parametric`, `color_grading` v2 (`global`, `blending`, `balance`), `output.output_sharpening` |
 | `19` | `10` | `Free` | Relaxes HDR tone & channel curve endpoints (`x` and `y` free) |
 
-Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v27.schema.json`.
+Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v28.schema.json`.
 
 ---
 
@@ -89,7 +90,7 @@ For SDR `schema_version >= 5`:
 
 ---
 
-## 4. Field Group Summary (SDR `v17..v27`)
+## 4. Field Group Summary (SDR `v17..v28`)
 
 | Object Path | Key Fields & Domains |
 | :--- | :--- |
@@ -106,11 +107,27 @@ For SDR `schema_version >= 5`:
 | `edits.effects` | `vignette`, `grain` (+ `grain_tone_curve`, `grain_format_preset`), `clarity`, `dehaze`, `texture`, `halation`, `bloom` |
 | `edits.optical_diffusion` | (`v21+`) `enabled`, `family`, `preset`, `intensity` `[0, 3]`, `focal_mm` `[12, 300]`, `edge_mode` (`mirrored\|repeated\|vignette`), `edge_gain`, `highlight_boost_ev`, `highlight_recovery` |
 | `edits.film_emulsion` | (`v21+`) `enabled`, `stock`, `print_profile`, `format` (`8mm..4x5`), `strength`, `exposure_ev`, `halation`, `grain`, `lab`, `acutance`; (`v26+`) `output_mode` (`print\|negative_scan`), `negative_scan` |
-| `edits.local_masks` | (`v22+`) `layers[]` (radial/linear/brush/luminance/color masks + local adjustments + free `tone_curve`) |
+| `edits.local_masks` | (`v22+`) `layers[]` (radial/linear/brush/luminance/color masks + local adjustments + free `tone_curve`); (`v28+`) `raster` masks, see [Raster Masks](#raster-masks) |
 | `edits.spot_heal` | (`v22+`) `items[]` (circle/brush spot heal/clone patches within point budgets) |
 | `edits.input_profile` | (`v25+`, v4 RAW only) `source` (`dcp_file\|dng_embedded`), `path`, `sha256`, `dng_profile_index`, toggles (`hue_sat_map`, `look_table`, `tone_curve`); see [`camera-input-profile.md`](camera-input-profile.md) |
 | `edits.capture_sharpening` | (`v27+`, v4 RAW only) `enabled`, `radius_mode` (`v4_legacy\|auto\|manual`), `radius` `[0.4, 1.5]`, `threshold_mode` (`auto\|manual`), `threshold` `[0, 100]`, `iterations` `1..10`, `anti_ringing`, `corner_boost` `[0.0, 0.5]` |
 | `output` | `path`, `format` (`jpeg\|png\|dng\|tiff\|tif`), `jpeg_quality` (`1..100`), `size` (`native`\|`limit_long_edge`+`long_edge`), `output_sharpening` (`off\|low\|standard\|high`), `tiff_compression` (`v24+`: `deflate\|zip\|lzw`), `color_space` (`v24+`: `srgb\|display_p3\|adobe_rgb\|prophoto_rgb`; DNG requires `srgb`) |
+
+### Raster Masks
+
+A `raster` component (`v28+`, SDR only) stores the finished mask instead of a request to generate one, so every device renders the same result.
+
+```json
+{"kind": "raster", "op": "add", "raster": {
+  "width": 1536, "height": 1024, "encoding": "zlib-r8", "data": "<base64>", "source": "apple-vision/subject/1"}}
+```
+
+- `width`, `height`: `1..2048`. `encoding`: only `"zlib-r8"`.
+- `data`: canonical padded base64 of a zlib stream that inflates to exactly `width * height` bytes, row-major from the top-left. Wrong length, trailing bytes, or non-canonical base64 rejects the document.
+- `source` (optional): printable ASCII, at most `64` bytes. Records where the mask came from; it never affects pixels or cache keys. An empty string is read as absent and is not written back.
+- Limits: `262144` characters per `data`; `655360` characters and `8388608` pixels for all raster components of a recipe.
+- Sampling: the mask covers the uncropped, oriented source frame `[0, 1]^2` with pixel-centred bilinear interpolation clamped at the edges; the weight outside the frame is `0`. `op`, `inverted`, and `opacity` work as for other components.
+- Encode and decode only through [`sony2fuji_raster_mask.h`](../include/sony2fuji/ffi/sony2fuji_raster_mask.h); clients keep `data` opaque.
 
 ---
 
@@ -128,7 +145,7 @@ For SDR `schema_version >= 5`:
   - `0x0700..0x070E`: HDR settings (`HdrProcessingVersion`..`HdrBaseColor`, with `0x070D = HdrOutputEnabled`).
   - `0x0800..0x0814`: HDR `camera_development` (`HdrCamDev*`, including `HdrCamDevCaptureSharpening*` `0x0810..0x0814`).
   - `0x0900..0x091F`: Reserved for Analog extension.
-  - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only).
+  - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only). A raster component (kind `6`, `v28+`) continues with `width:u32, height:u32, source` (length-prefixed), `data` (length-prefixed ASCII); a frame that declares a lower `SchemaVersion` is rejected.
 
 ---
 

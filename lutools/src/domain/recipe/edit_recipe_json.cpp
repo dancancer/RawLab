@@ -1,5 +1,6 @@
 #include "domain/recipe/edit_recipe_internal.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/local_masks_recipe.h"
 
 #include "nlohmann/json.hpp"
 
@@ -538,7 +539,7 @@ std::string readOptionalLabel(const Json& obj, const char* key, size_t maxBytes,
     return value;
 }
 
-void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
+void readLocalMasks(const Json& root, bool allowRaster, LocalMaskStackOptions& out) {
     fields(root, "edits.local_masks", {"layers"});
     const auto& layers = required(root, "layers", "edits.local_masks");
     if (!layers.is_array()) {
@@ -550,6 +551,7 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
     LocalMaskStackOptions parsed{};
     parsed.layers.reserve(layers.size());
     size_t totalBrushPoints = 0;
+    RasterMaskBudget rasterBudget;
 
     for (size_t li = 0; li < layers.size(); ++li) {
         const auto& lj = layers[li];
@@ -577,29 +579,14 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
                 const std::string cpath = lpath + ".components[" + std::to_string(ci) + "]";
                 const auto kindStr = text(required(cj, "kind", cpath), cpath + ".kind");
 
-                MaskComponent comp{};
-                const char* variantKey = nullptr;
-                if (kindStr == "linear_gradient") {
-                    comp.kind = MaskComponentKind::LinearGradient;
-                    variantKey = "linear";
-                } else if (kindStr == "radial_gradient") {
-                    comp.kind = MaskComponentKind::RadialGradient;
-                    variantKey = "radial";
-                } else if (kindStr == "brush") {
-                    comp.kind = MaskComponentKind::Brush;
-                    variantKey = "brush";
-                } else if (kindStr == "luminance_range") {
-                    comp.kind = MaskComponentKind::LuminanceRange;
-                    variantKey = "luminance_range";
-                } else if (kindStr == "color_range") {
-                    comp.kind = MaskComponentKind::ColorRange;
-                    variantKey = "color_range";
-                } else if (kindStr == "low_sat_protect") {
-                    comp.kind = MaskComponentKind::LowSatProtect;
-                    variantKey = "low_sat_protect";
-                } else {
-                    throw std::invalid_argument(cpath + ".kind is unsupported");
+                const LocalMaskKindSpec* spec = findLocalMaskKind(kindStr);
+                if (!spec) throw std::invalid_argument(cpath + ".kind is unsupported");
+                if (spec->kind == MaskComponentKind::Raster && !allowRaster) {
+                    throw std::invalid_argument(cpath + ".kind raster requires schema_version 28");
                 }
+                MaskComponent comp{};
+                comp.kind = spec->kind;
+                const char* variantKey = spec->variantKey;
                 fields(cj, cpath, {"id", "kind", "op", "enabled", "inverted", "opacity", variantKey});
 
                 comp.id = readOptionalLabel(cj, "id", kLocalMaskMaxIdBytes, cpath);
@@ -724,6 +711,9 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
                         comp.lowSatProtect.strength = number(vj, "strength", 100.0f, 0.0, 100.0, vpath);
                         break;
                     }
+                    case MaskComponentKind::Raster:
+                        comp.raster = parseRasterMaskJson(vj, vpath, rasterBudget);
+                        break;
                 }
                 layer.components.push_back(std::move(comp));
             }
@@ -1620,7 +1610,8 @@ CanonicalEditState parseSdrState(
         }
 
         if (allowV16 && edits.contains("local_masks")) {
-            readLocalMasks(edits.at("local_masks"), parsed.localMasks);
+            // 声明了版本号就必须到 28；没写版本号的会话 JSON 不受限。
+            readLocalMasks(edits.at("local_masks"), version >= kRasterMaskSchemaVersion || !root.contains("schema_version"), parsed.localMasks);
         }
         if (allowV16 && edits.contains("spot_heal")) {
             readSpotHeal(edits.at("spot_heal"), parsed.spotHeal);
@@ -1799,7 +1790,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }
