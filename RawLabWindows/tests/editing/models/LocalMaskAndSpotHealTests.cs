@@ -560,6 +560,35 @@ public sealed class LocalMaskAndSpotHealTests
         });
     }
 
+    [Fact]
+    [Trait("Category", "WpfModel")]
+    public void MaskPanelShowsAndEditsRasterComponentsWithoutOfferingToCreateThem() => RunSta(() =>
+    {
+        var raster = new LocalMaskRasterParams(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1");
+        var panel = new MaskPanel();
+        LocalMaskStackSettings? latest = null;
+        panel.StackChanged += (next, commit) => { if (commit) latest = next; };
+        panel.Refresh(new LocalMaskStackSettings([
+            new LocalMaskLayer(id: "m", name: "Subject", components: [
+                new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1", raster: raster)
+            ])
+        ]), "photo.arw", hdrEditing: false);
+        Assert.Equal(LocalMaskComponentKind.Raster, panel.SelectedComponentKind);
+
+        var ids = WpfTestHost.Descendants<Button>(panel).Select(AutomationProperties.GetAutomationId).ToArray();
+        Assert.Contains("mask.create.brush", ids);
+        Assert.DoesNotContain("mask.create.raster", ids);
+        Assert.DoesNotContain("mask.addComponent.raster", ids);
+
+        var opacity = WpfTestHost.Descendants<ParameterRow>(panel)
+            .Single(r => AutomationProperties.GetAutomationId(r) == "mask.component.opacity");
+        opacity.Number.Text = "65";
+        Assert.True(opacity.Commit());
+        var edited = Assert.Single(latest!.Layers[0].Components);
+        Assert.Equal(65.0, edited.Opacity);
+        Assert.Equal(raster, edited.Raster);
+    });
+
     private static ushort[] ReadTagIds(byte[] frame) =>
         ReadRecords(frame).Select(r => r.Tag).ToArray();
 
