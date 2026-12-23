@@ -64,27 +64,40 @@ bool isProtocolUnits(const QString& units) {
     throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unsupported apply_edits units: %1").arg(units));
 }
 
-double toUiPercent(double raw, bool protocolUnits, bool isMult, bool invertProtoSign) {
+double toUiPercent(double raw, bool protocolUnits, bool isMult, bool invertProtoSign, bool diffMode) {
     if (!protocolUnits) return raw;
-    if (isMult) return (raw - 1.0) * 100.0;
+    if (isMult && !diffMode) return (raw - 1.0) * 100.0;
     return (invertProtoSign ? -raw : raw) * 100.0;
 }
 
-void applyGradingWheelObj(ColorGradingWheelState& wheel, const QJsonObject& obj, bool diff) {
+void applyGradingWheelObj(
+    ColorGradingWheelState& wheel,
+    const QJsonObject& obj,
+    bool diff,
+    const QString& key,
+    QStringList& clamped
+) {
     if (obj.contains(QStringLiteral("hue")) && obj.value(QStringLiteral("hue")).isDouble()) {
         const double h = obj.value(QStringLiteral("hue")).toDouble();
-        double next = diff ? (wheel.hue + h) : h;
-        next = std::fmod(next, 360.0);
-        if (next < 0.0) next += 360.0;
-        wheel.hue = static_cast<float>(next);
+        if (!std::isfinite(h)) {
+            clamped.append(key);
+        } else {
+            double next = diff ? (wheel.hue + h) : h;
+            if (next < 0.0 || next >= 360.0) clamped.append(key);
+            next = std::fmod(next, 360.0);
+            if (next < 0.0) next += 360.0;
+            wheel.hue = static_cast<float>(next);
+        }
     }
     if (obj.contains(QStringLiteral("saturation")) && obj.value(QStringLiteral("saturation")).isDouble()) {
         const double s = obj.value(QStringLiteral("saturation")).toDouble();
-        wheel.saturation = static_cast<float>(std::clamp(diff ? (wheel.saturation + s) : s, 0.0, 100.0));
+        const double target = std::isfinite(s) ? (diff ? (wheel.saturation + s) : s) : 0.0;
+        wheel.saturation = static_cast<float>(clampTrack(target, 0.0, 100.0, key, clamped));
     }
     if (obj.contains(QStringLiteral("luminance")) && obj.value(QStringLiteral("luminance")).isDouble()) {
         const double l = obj.value(QStringLiteral("luminance")).toDouble();
-        wheel.luminance = static_cast<float>(std::clamp(diff ? (wheel.luminance + l) : l, -100.0, 100.0));
+        const double target = std::isfinite(l) ? (diff ? (wheel.luminance + l) : l) : 0.0;
+        wheel.luminance = static_cast<float>(clampTrack(target, -100.0, 100.0, key, clamped));
     }
     wheel = wheel.normalized();
 }
@@ -216,9 +229,9 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("effects.clarity"), static_cast<double>(p.effects.clarity));
     ui.insert(QStringLiteral("effects.dehaze"), static_cast<double>(p.effects.dehaze));
     ui.insert(QStringLiteral("effects.texture"), static_cast<double>(p.effects.texture));
-    proto.insert(QStringLiteral("effects.clarity"), static_cast<double>(p.effects.clarity) / 100.0);
-    proto.insert(QStringLiteral("effects.dehaze"), static_cast<double>(p.effects.dehaze) / 100.0);
-    proto.insert(QStringLiteral("effects.texture"), static_cast<double>(p.effects.texture) / 100.0);
+    proto.insert(QStringLiteral("effects.clarity"), static_cast<double>(p.effects.clarity));
+    proto.insert(QStringLiteral("effects.dehaze"), static_cast<double>(p.effects.dehaze));
+    proto.insert(QStringLiteral("effects.texture"), static_cast<double>(p.effects.texture));
     ui.insert(QStringLiteral("effects.vignette.amount"), static_cast<double>(p.effects.vignetteAmount));
     ui.insert(QStringLiteral("effects.grain.amount"), static_cast<double>(p.effects.grainAmount));
     ui.insert(QStringLiteral("effects.halation.amount"), static_cast<double>(p.effects.halationAmount));
@@ -252,7 +265,7 @@ void applySingleAgentField(
     const QString& windowId,
     QStringList& clamped
 ) {
-    if (key.startsWith(QStringLiteral("hdr."))) {
+    if (key.startsWith(QStringLiteral("hdr.")) || key == QStringLiteral("local.hdr_camera_ai_enabled")) {
         QJsonObject data;
         data.insert(QStringLiteral("reason"), QStringLiteral("unsupported"));
         data.insert(QStringLiteral("window_id"), windowId);
@@ -265,9 +278,16 @@ void applySingleAgentField(
 
     auto applyUnit100 = [&](float& field, bool isMult = false, bool invertProto = false) {
         const double num = requireFiniteNumber(val, key, clamped);
-        const double uiVal = toUiPercent(num, proto, isMult, invertProto);
+        const double uiVal = toUiPercent(num, proto, isMult, invertProto, diff);
         const double curUi = static_cast<double>(field) * 100.0;
         const double nextUi = clampTrack(diff ? (curUi + uiVal) : uiVal, -100.0, 100.0, key, clamped);
+        field = static_cast<float>(nextUi / 100.0);
+    };
+
+    auto applyPercent100Both = [&](float& field) {
+        const double num = requireFiniteNumber(val, key, clamped);
+        const double curUi = static_cast<double>(field) * 100.0;
+        const double nextUi = clampTrack(diff ? (curUi + num) : num, -100.0, 100.0, key, clamped);
         field = static_cast<float>(nextUi / 100.0);
     };
 
@@ -289,10 +309,10 @@ void applySingleAgentField(
     else if (key == QStringLiteral("light.highlights")) applyUnit100(candidate.params.highlights, false, true);
     else if (key == QStringLiteral("light.shadows")) applyUnit100(candidate.params.shadows, false, false);
     else if (key == QStringLiteral("light.s_curve")) applyUnit100(candidate.params.sCurve, false, false);
-    else if (key == QStringLiteral("tone.black_point")) applyUnit100(candidate.params.blackPoint, false, false);
-    else if (key == QStringLiteral("tone.white_point")) applyUnit100(candidate.params.whitePoint, false, false);
+    else if (key == QStringLiteral("tone.black_point")) applyPercent100Both(candidate.params.blackPoint);
+    else if (key == QStringLiteral("tone.white_point")) applyPercent100Both(candidate.params.whitePoint);
     else if (key == QStringLiteral("color.saturation")) applyUnit100(candidate.params.saturation, true, false);
-    else if (key == QStringLiteral("color.vibrance")) applyUnit100(candidate.params.vibrance, false, false);
+    else if (key == QStringLiteral("color.vibrance")) applyPercent100Both(candidate.params.vibrance);
     else if (key == QStringLiteral("color.white_balance.mode")) {
         const QString m = val.toString().toLower();
         candidate.params.wbMode = (m == QStringLiteral("temperature") || m == QStringLiteral("relative"))
@@ -309,9 +329,9 @@ void applySingleAgentField(
         const double uiVal = proto ? (num * 100.0) : num;
         const double nextUi = clampTrack(diff ? (static_cast<double>(candidate.params.lookStrength) * 100.0 + uiVal) : uiVal, 0.0, 200.0, key, clamped);
         candidate.params.lookStrength = static_cast<float>(nextUi / 100.0);
-    } else if (key == QStringLiteral("effects.clarity")) applyDirectRange(candidate.params.effects.clarity, -100.0, 100.0, 100.0);
-    else if (key == QStringLiteral("effects.dehaze")) applyDirectRange(candidate.params.effects.dehaze, -100.0, 100.0, 100.0);
-    else if (key == QStringLiteral("effects.texture")) applyDirectRange(candidate.params.effects.texture, -100.0, 100.0, 100.0);
+    } else if (key == QStringLiteral("effects.clarity")) applyDirectRange(candidate.params.effects.clarity, -100.0, 100.0, 1.0);
+    else if (key == QStringLiteral("effects.dehaze")) applyDirectRange(candidate.params.effects.dehaze, -100.0, 100.0, 1.0);
+    else if (key == QStringLiteral("effects.texture")) applyDirectRange(candidate.params.effects.texture, -100.0, 100.0, 1.0);
     else if (key == QStringLiteral("effects.vignette.amount")) applyDirectRange(candidate.params.effects.vignetteAmount, -100.0, 100.0);
     else if (key == QStringLiteral("effects.grain.amount")) applyDirectRange(candidate.params.effects.grainAmount, 0.0, 100.0);
     else if (key == QStringLiteral("effects.halation.amount")) applyDirectRange(candidate.params.effects.halationAmount, 0.0, 100.0);
@@ -325,10 +345,10 @@ void applySingleAgentField(
     else if (key == QStringLiteral("detail.sharpening.detail")) applyDirectRange(candidate.params.sharpenV2.detail, 0.0, 100.0);
     else if (key == QStringLiteral("detail.sharpening.masking")) applyDirectRange(candidate.params.sharpenV2.masking, 0.0, 100.0);
     else if (key == QStringLiteral("detail.sharpening.luminance_v2")) candidate.params.sharpenV2.luminanceV2 = val.toBool(false);
-    else if (key == QStringLiteral("color.grading.shadows") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.shadows, val.toObject(), diff);
-    else if (key == QStringLiteral("color.grading.midtones") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.midtones, val.toObject(), diff);
-    else if (key == QStringLiteral("color.grading.highlights") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.highlights, val.toObject(), diff);
-    else if (key == QStringLiteral("color.grading.global") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.global, val.toObject(), diff);
+    else if (key == QStringLiteral("color.grading.shadows") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.shadows, val.toObject(), diff, key, clamped);
+    else if (key == QStringLiteral("color.grading.midtones") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.midtones, val.toObject(), diff, key, clamped);
+    else if (key == QStringLiteral("color.grading.highlights") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.highlights, val.toObject(), diff, key, clamped);
+    else if (key == QStringLiteral("color.grading.global") && val.isObject()) applyGradingWheelObj(candidate.params.colorGrading.global, val.toObject(), diff, key, clamped);
     else if (key == QStringLiteral("color.grading.blending")) applyDirectRange(candidate.params.colorGrading.blending, 0.0, 100.0);
     else if (key == QStringLiteral("color.grading.balance")) applyDirectRange(candidate.params.colorGrading.balance, -100.0, 100.0);
     else if (key.startsWith(QStringLiteral("color.hsl."))) {

@@ -65,6 +65,7 @@ qt_add_library(rawlab_linux_core STATIC
     Agent/AgentSessionController.cpp
     Agent/AgentController.h
     Agent/AgentController.cpp
+    Agent/AgentController+PreviewScopes.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+PoolAndOverlay.cpp

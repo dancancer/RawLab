@@ -19,7 +19,7 @@ Rectangle {
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
-        if (!editingModeActive) {
+        if (!editingModeActive || takeoverLocked) {
             if (controller.localTools.activeTool !== 0) {
                 controller.localTools.deactivateTools()
             }
@@ -35,6 +35,10 @@ Rectangle {
     }
 
     onEditingModeActiveChanged: syncLocalToolForActiveGroup()
+    onTakeoverLockedChanged: {
+        if (takeoverLocked && processingPopup.opened) processingPopup.close()
+        syncLocalToolForActiveGroup()
+    }
 
     onActiveGroupChanged: {
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {

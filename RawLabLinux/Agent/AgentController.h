@@ -9,8 +9,8 @@
 #include <QString>
 #include <QVariantList>
 
-#include <atomic>
 #include <memory>
+#include <mutex>
 
 namespace rawlab {
 
@@ -103,6 +103,7 @@ private:
     void handleGetScopes(const QJsonObject& params, AgentIpcServer::RpcReplyFn reply);
     QJsonObject executeApprovedApplyEdits(
         const QString& sessionId,
+        const QString& expectedPhotoCanonical,
         const QJsonObject& changes,
         const QString& mode,
         const QString& units,
@@ -115,12 +116,18 @@ private:
     void verifyTargetPhotoMatches(const QJsonObject& params) const;
     static void validateProvenance(const QJsonObject& provObj, QString& outKind, QString& outNote, qint64& outTsMs);
 
+    struct AsyncLifetime {
+        std::mutex mutex;
+        bool alive = true;
+        AgentController* ptr = nullptr;
+    };
+
     DevelopController* owner_ = nullptr;
     AgentSessionController session_;
     AgentIpcServer server_;
     QString ipcDirOverride_;
     QString errorMessage_;
-    std::atomic<bool> shuttingDown_{false};
+    std::shared_ptr<AsyncLifetime> lifetime_;
 };
 
 }  // namespace rawlab

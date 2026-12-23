@@ -66,8 +66,10 @@ public:
 
     void allowPendingTakeover();
     void denyPendingTakeover();
+    void cancelPendingTakeover(AgentRpcErrorCode errCode, const QString& reasonMsg);
     void stopActiveTakeover();
     void releaseTakeover(const QString& sessionId, bool revoke);
+    void shutdownSilently();
 
     bool hasBaselineSnapshot(const QString& sessionId, const QString& photoKey) const;
     EditSnapshotSummary baselineSnapshot(const QString& sessionId, const QString& photoKey) const;

@@ -123,11 +123,11 @@ DevelopController::~DevelopController() {
     if (storeWatcher_) {
         storeWatcher_->setEnabled(false);
     }
+    if (agent_) {
+        agent_.reset();
+    }
     if (workflow_) {
         workflow_->shutdown();
-    }
-    if (agent_) {
-        agent_->stopIpcServer();
     }
     worker_.reset();
     (void)flushPendingSaveInternal(false);

@@ -483,6 +483,7 @@ void DevelopController::updateAnalogFilmEmulsion(const QVariantMap& patch, bool 
 }
 
 void DevelopController::setProcessingVersion(int version) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, 4));
     if (clamped == state_.params.processingVersion) return;
     recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
@@ -509,6 +510,7 @@ void DevelopController::setRawDetail(bool enabled) {
 }
 
 void DevelopController::setExposureMode(int mode) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 2));
     if (clamped == state_.params.exposureMode) return;
     recordHistoryBefore(QStringLiteral("曝光基准"), {}, false);
@@ -523,6 +525,7 @@ void DevelopController::setExposureMode(int mode) {
 }
 
 void DevelopController::setX3fMode(int mode) {
+    if (agent_ && agent_->takeoverLocked()) return;
     const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 1));
     if (clamped == state_.params.x3fMode) return;
     recordHistoryBefore(QStringLiteral("X3F 模式"), {}, false);

@@ -287,7 +287,6 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"窗口标识", {"窗口标识", "Window ID", "Fenster-ID", "ID de fenêtre", "ウィンドウ ID", "ID de ventana"}},
     {"协议版本", {"协议版本", "Protocol", "Protokoll", "Protocole", "プロトコル", "Protocolo"}},
     {"操作步骤记录", {"操作步骤记录", "Session Step Log", "Sitzungsprotokoll", "Journal des étapes", "操作ステップ履歴", "Registro de pasos"}},
-    {"清空", {"清空", "Clear", "Leeren", "Effacer", "クリア", "Limpiar"}},
     {"暂无 Agent 调色步骤记录", {"暂无 Agent 调色步骤记录", "No Agent grading steps recorded yet", "Noch keine Agent-Schritte protokolliert", "Aucune étape Agent enregistrée", "エージェントの調整履歴はまだありません", "Aún no hay pasos de Agent registrados"}},
     {"Agent 接管期间调色参数已锁定（直方图与看图对比仍可用）", {"Agent 接管期间调色参数已锁定（直方图与看图对比仍可用）", "Adjustment controls are locked during Agent takeover (histogram and compare tools remain active)", "Regler sind während der Agent-Übernahme gesperrt (Histogramm und Vergleich bleiben aktiv)", "Les réglages sont verrouillés pendant la prise en main (histogramme et comparaison restent actifs)", "エージェント制御中は調整パネルをロックしています（ヒストグラムと比較ツールは利用可能）", "Controles bloqueados durante el control del Agent (histograma y comparación siguen activos)"}},
     {"Agent 接管中", {"Agent 接管中", "Agent Active", "Agent aktiv", "Agent actif", "Agent 制御中", "Agent activo"}},

@@ -251,7 +251,7 @@ Rectangle {
             text: root.controller.trKey("裁切与几何")
             shortcutHint: "C"
             checkedState: root.controller.cropToolActive
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.toggleCropRequested()
         }
         DarkMenuItem {
@@ -259,7 +259,7 @@ Rectangle {
             text: root.controller.trKey("局部蒙版")
             shortcutHint: "M"
             checkedState: root.controller.localTools && root.controller.localTools.localMasksToolActive
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.toggleMasksRequested()
         }
         DarkMenuItem {
@@ -267,7 +267,7 @@ Rectangle {
             text: root.controller.trKey("污点修复")
             shortcutHint: "Q"
             checkedState: root.controller.localTools && root.controller.localTools.spotHealToolActive
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.toggleSpotHealRequested()
         }
         DarkMenuItem {

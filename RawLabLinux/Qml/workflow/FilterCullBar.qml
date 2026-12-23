@@ -231,7 +231,7 @@ Rectangle {
             // Quick Pick / Reject buttons for selection
             Button {
                 implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
-                enabled: root.controller.hasPhoto || (root.wf && root.wf.selectedPhotoCount > 0)
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && (root.controller.hasPhoto || (root.wf && root.wf.selectedPhotoCount > 0))
                 onClicked: if (root.wf) root.wf.togglePickFlag(true)
                 contentItem: Text { text: root.controller.trKey("留用") + " (P)"; color: parent.enabled ? "#7ee08f" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.hovered ? "#2a382d" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
@@ -239,7 +239,7 @@ Rectangle {
 
             Button {
                 implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
-                enabled: root.controller.hasPhoto || (root.wf && root.wf.selectedPhotoCount > 0)
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && (root.controller.hasPhoto || (root.wf && root.wf.selectedPhotoCount > 0))
                 onClicked: if (root.wf) root.wf.toggleRejectFlag(true)
                 contentItem: Text { text: root.controller.trKey("淘汰") + " (X)"; color: parent.enabled ? "#ff8c8c" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.hovered ? "#3b2626" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
@@ -259,7 +259,7 @@ Rectangle {
             Button {
                 objectName: "copyAdjustmentsBarButton"
                 implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
-                enabled: root.controller.hasPhoto
+                enabled: root.controller.hasPhoto && !(root.controller.agent && root.controller.agent.takeoverLocked)
                 onClicked: root.copyScopeRequested()
                 contentItem: Text { text: root.controller.trKey("复制调整"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
@@ -268,7 +268,7 @@ Rectangle {
             Button {
                 objectName: "pasteAdjustmentsBarButton"
                 implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
-                enabled: root.wf && root.wf.hasClipboard && (root.wf.selectedPhotoCount > 0 || root.controller.hasPhoto)
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.wf && root.wf.hasClipboard && (root.wf.selectedPhotoCount > 0 || root.controller.hasPhoto)
                 onClicked: if (root.wf) root.wf.pasteToSelectedPhotos()
                 contentItem: Text { text: root.controller.trKey("粘贴调整"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
@@ -277,7 +277,7 @@ Rectangle {
             Button {
                 objectName: "syncAdjustmentsBarButton"
                 implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
-                enabled: root.controller.hasPhoto && root.wf && root.wf.selectedPhotoCount >= 2
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.controller.hasPhoto && root.wf && root.wf.selectedPhotoCount >= 2
                 onClicked: root.syncScopeRequested()
                 contentItem: Text { text: root.controller.trKey("同步至所选"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
@@ -286,7 +286,7 @@ Rectangle {
             Button {
                 objectName: "batchExportBarButton"
                 implicitHeight: 24; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.NoFocus
-                enabled: root.wf && root.wf.batchTargetCount > 0
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.wf && root.wf.batchTargetCount > 0
                 onClicked: root.batchExportRequested()
                 contentItem: Text {
                     readonly property int cnt: root.wf ? root.wf.batchTargetCount : 0

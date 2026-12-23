@@ -22,6 +22,7 @@ class AgentIpcServer : public QObject {
 
 public:
     static constexpr size_t kMaxFrameBytes = 16u * 1024u * 1024u;
+    static constexpr size_t kMaxWriteBufferBytes = 32u * 1024u * 1024u;
     static constexpr int kMinTokenLength = 32;
 
     using RpcReplyFn = std::function<void(const QJsonObject& result, const QJsonObject* errorObj)>;
@@ -67,8 +68,12 @@ private:
         int fd = -1;
         uint64_t connId = 0u;
         std::unique_ptr<QSocketNotifier> readNotifier;
+        std::unique_ptr<QSocketNotifier> writeNotifier;
         QByteArray readBuffer;
+        QByteArray writeBuffer;
         bool inFlight = false;
+        bool dispatching = false;
+        bool peerClosed = false;
     };
 
     bool ensureSecureDirectory(const QString& dirPath, QString* errorOut);
@@ -76,13 +81,16 @@ private:
     bool writeDiscoveryFiles(bool markActive, QString* errorOut);
     bool writeAtomicSecureFile(const QByteArray& data, const QString& destPath, QString* errorOut);
     static bool isProcessAlive(qint64 pid) noexcept;
+    static bool readRegularJsonFile(const QString& path, QJsonObject& outObj);
 
     void onIncomingConnection();
     void onClientReadable(uint64_t connId);
-    void processNextLine(uint64_t connId);
+    void onClientWritable(uint64_t connId);
+    void processNextLines(uint64_t connId);
     void dispatchFrameLine(uint64_t connId, const QByteArray& line);
     void sendJsonResponse(uint64_t connId, const QJsonValue& reqId, const QJsonObject* resultObj, const QJsonObject* errorObj);
-    bool writeAllToFd(int fd, const QByteArray& framedLine);
+    void enqueueWrite(uint64_t connId, const QByteArray& framedLine);
+    void maybeCloseDrainedClient(uint64_t connId);
     void closeClient(uint64_t connId);
 
     RpcDispatchFn dispatcher_;

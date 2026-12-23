@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace rawlab {
 
@@ -45,10 +46,16 @@ std::vector<AgentScopeAnchorRequest> AgentScopesHelper::parseAnchorRequests(cons
     const QJsonArray arr = params.value(QStringLiteral("anchors")).toArray();
     for (int i = 0; i < arr.size() && i < 16; ++i) {
         const QJsonObject obj = arr.at(i).toObject();
-        const double x = obj.value(QStringLiteral("x")).toDouble(std::numeric_limits<double>::quiet_NaN());
-        const double y = obj.value(QStringLiteral("y")).toDouble(std::numeric_limits<double>::quiet_NaN());
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double x = obj.contains(QStringLiteral("norm_x"))
+            ? obj.value(QStringLiteral("norm_x")).toDouble(nan)
+            : obj.value(QStringLiteral("x")).toDouble(nan);
+        const double y = obj.contains(QStringLiteral("norm_y"))
+            ? obj.value(QStringLiteral("norm_y")).toDouble(nan)
+            : obj.value(QStringLiteral("y")).toDouble(nan);
         if (!std::isfinite(x) || !std::isfinite(y)) continue;
         AgentScopeAnchorRequest req;
+        req.callerIndex = i;
         req.id = obj.value(QStringLiteral("id")).toString(QStringLiteral("anchor_%1").arg(i + 1));
         req.x = std::clamp(x, 0.0, 1.0);
         req.y = std::clamp(y, 0.0, 1.0);
@@ -63,16 +70,26 @@ QJsonObject AgentScopesHelper::serializeDerivedScopes(
     const sony2fuji_agent_scopes& scopes,
     bool includeHistogram,
     bool includeSkinAnchor,
-    const QJsonArray* sampledAnchorsJson
+    const QJsonArray* sampledAnchorsJson,
+    const std::vector<int>* sampledCallerIndices
 ) {
     QJsonObject skinObj;
     const bool detected = includeSkinAnchor && (scopes.skin_detected != 0);
+    int mappedIdx = -1;
+    if (detected && scopes.skin_anchor_index >= 0) {
+        if (sampledCallerIndices != nullptr &&
+            static_cast<size_t>(scopes.skin_anchor_index) < sampledCallerIndices->size()) {
+            mappedIdx = (*sampledCallerIndices)[static_cast<size_t>(scopes.skin_anchor_index)];
+        } else {
+            mappedIdx = static_cast<int>(scopes.skin_anchor_index);
+        }
+    }
     skinObj.insert(QStringLiteral("detected"), detected);
     skinObj.insert(
         QStringLiteral("source"),
         includeSkinAnchor ? skinSourceName(scopes.skin_source) : QStringLiteral("none")
     );
-    skinObj.insert(QStringLiteral("anchor_index"), detected ? static_cast<int>(scopes.skin_anchor_index) : -1);
+    skinObj.insert(QStringLiteral("anchor_index"), detected ? mappedIdx : -1);
     if (detected) {
         skinObj.insert(QStringLiteral("hue_deg"), scopes.skin_hue_deg);
         skinObj.insert(QStringLiteral("saturation_pct"), scopes.skin_saturation_pct);
@@ -156,7 +173,9 @@ QJsonObject AgentScopesHelper::analyzeImageScopes(
 
     const std::vector<AgentScopeAnchorRequest> reqAnchors = parseAnchorRequests(params);
     std::vector<sony2fuji_agent_anchor_sample> samples;
+    std::vector<int> sampledCallerIndices;
     samples.reserve(reqAnchors.size());
+    sampledCallerIndices.reserve(reqAnchors.size());
     QJsonArray sampledAnchorsJson;
     for (const auto& req : reqAnchors) {
         sony2fuji_agent_probe_result probe{};
@@ -170,10 +189,13 @@ QJsonObject AgentScopesHelper::analyzeImageScopes(
                 &probe
             ) == SONY2FUJI_STATUS_OK) {
             samples.push_back(probe.anchor);
+            sampledCallerIndices.push_back(req.callerIndex);
             QJsonObject aObj;
             aObj.insert(QStringLiteral("id"), req.id);
             aObj.insert(QStringLiteral("x"), req.x);
             aObj.insert(QStringLiteral("y"), req.y);
+            aObj.insert(QStringLiteral("norm_x"), req.x);
+            aObj.insert(QStringLiteral("norm_y"), req.y);
             aObj.insert(QStringLiteral("kind"), req.kind);
             aObj.insert(QStringLiteral("hue_deg"), probe.anchor.hue_deg);
             aObj.insert(QStringLiteral("saturation_pct"), probe.anchor.saturation_pct);
@@ -216,7 +238,9 @@ QJsonObject AgentScopesHelper::analyzeImageScopes(
         throw AgentRpcException(AgentRpcErrorCode::InternalError, QStringLiteral("Native agent scopes derivation failed"));
     }
 
-    QJsonObject out = serializeDerivedScopes(derived, includeHistogram, includeSkinAnchor, &sampledAnchorsJson);
+    QJsonObject out = serializeDerivedScopes(
+        derived, includeHistogram, includeSkinAnchor, &sampledAnchorsJson, &sampledCallerIndices
+    );
     out.insert(QStringLiteral("window_id"), windowId);
     return out;
 }

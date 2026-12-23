@@ -30,6 +30,10 @@ Window {
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
     readonly property bool takeoverLocked: developController.agent && developController.agent.takeoverLocked
+    onTakeoverLockedChanged: if (takeoverLocked) {
+        if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
+        if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
+    }
     readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
@@ -40,9 +44,7 @@ Window {
     property real libraryWidth: 232
     property real inspectorWidth: 304
 
-    onCompactLayoutChanged: {
-        libraryDrawerOpen = false
-    }
+    onCompactLayoutChanged: libraryDrawerOpen = false
 
     onActiveChanged: {
         if (active && developController.agent) {
@@ -63,14 +65,9 @@ Window {
     readonly property real effectiveInspectorWidth: compactLayout ? 280 : inspectorWidth
 
     function toggleLibrary() {
-        if (workspaceMode === "preview") {
-            return
-        }
-        if (compactLayout) {
-            libraryDrawerOpen = !libraryDrawerOpen
-        } else {
-            libraryDocked = !libraryDocked
-        }
+        if (workspaceMode === "preview") return
+        if (compactLayout) libraryDrawerOpen = !libraryDrawerOpen
+        else libraryDocked = !libraryDocked
     }
 
     function setWorkspaceMode(mode) {
@@ -127,9 +124,7 @@ Window {
     }
 
     function zoomByStep(multiplier) {
-        if (!developController.hasPhoto) {
-            return
-        }
+        if (!developController.hasPhoto) return
         const base = developController.fitMode
                      ? (rawViewport.effectiveFitScale > 0 ? rawViewport.effectiveFitScale : 1.0)
                      : developController.zoomScale
@@ -183,11 +178,11 @@ Window {
     Shortcut { sequence: "C"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleCropMode() }
     Shortcut { sequence: "M"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
     Shortcut { sequence: "Q"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
-    Shortcut { sequence: "O"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
-    Shortcut { sequence: "["; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
-    Shortcut { sequence: "]"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
-    Shortcut { sequence: "{"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
-    Shortcut { sequence: "}"; enabled: !root.modalOpen && !root.textInputFocused && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
+    Shortcut { sequence: "O"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
+    Shortcut { sequence: "["; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
+    Shortcut { sequence: "]"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
+    Shortcut { sequence: "{"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
+    Shortcut { sequence: "}"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
     Shortcut { sequence: "I"; enabled: !root.modalOpen && !root.textInputFocused; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
     Shortcut { sequence: "Y"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleSplitCompare() }
     Shortcut { sequence: "J"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleClippingWarnings() }
@@ -486,7 +481,8 @@ Window {
                             anchors.fill: rawViewport
                             z: 4
                             visible: developController.hasPhoto && root.workspaceMode === "editing" &&
-                                     !developController.cropToolActive && developController.localTools.activeTool !== 0
+                                     !root.takeoverLocked && !developController.cropToolActive &&
+                                     developController.localTools.activeTool !== 0
                             controller: developController
                             imageBounds: rawViewport.targetImageRect
                             spacePanActive: keyScope.spaceHeld
@@ -609,6 +605,7 @@ Window {
                         DropArea {
                             id: fileDropArea
                             anchors.fill: parent
+                            enabled: !root.takeoverLocked
                             keys: ["text/uri-list"]
                             onDropped: function(drop) {
                                 if (drop.hasUrls && drop.urls.length > 0) {

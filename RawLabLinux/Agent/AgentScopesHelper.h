@@ -4,6 +4,7 @@
 #include "sony2fuji_c.h"
 
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
@@ -14,6 +15,7 @@
 namespace rawlab {
 
 struct AgentScopeAnchorRequest {
+    int callerIndex = 0;
     QString id;
     double x = 0.5;
     double y = 0.5;
@@ -28,7 +30,8 @@ public:
         const sony2fuji_agent_scopes& scopes,
         bool includeHistogram = true,
         bool includeSkinAnchor = true,
-        const QJsonArray* sampledAnchorsJson = nullptr
+        const QJsonArray* sampledAnchorsJson = nullptr,
+        const std::vector<int>* sampledCallerIndices = nullptr
     );
 
     static QJsonObject analyzeImageScopes(

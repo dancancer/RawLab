@@ -53,6 +53,7 @@ Rectangle {
                 implicitHeight: 26
                 iconKind: "Add"
                 iconSize: 15
+                enabled: !(root.controller.agent && root.controller.agent.takeoverLocked)
                 tooltipText: root.controller.trKey("添加目录")
                 onClicked: root.addFolderRequested()
             }
@@ -149,7 +150,7 @@ Rectangle {
                         }
 
                         Item {
-                            visible: isRoot && (rowHover.hovered || isSelected)
+                            visible: isRoot && !(root.controller.agent && root.controller.agent.takeoverLocked) && (rowHover.hovered || isSelected)
                             Layout.preferredWidth: 18
                             Layout.preferredHeight: 18
 

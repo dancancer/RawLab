@@ -39,7 +39,11 @@ public:
     bool isEnabled() const noexcept { return enabled_; }
 
     StoreStamp captureCurrentStamp() const;
-    void recordSelfWriteStamp(uint64_t selfEditsSeq, const QByteArray& selfJsonSha256);
+    void recordSelfWriteStamp(
+        uint64_t selfEditsSeq,
+        const QByteArray& selfJsonSha256,
+        uint64_t expectedMaxStep = 1u
+    );
     void recordSelfPresetWriteStamp(
         uint64_t selfPresetsSeq,
         const QByteArray& selfPresetsJsonSha256,

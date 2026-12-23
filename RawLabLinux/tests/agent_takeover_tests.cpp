@@ -3,6 +3,8 @@
 #include "Agent/AgentScopesHelper.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
+#include "Bridge/LocalTools/LocalToolsController.h"
+#include "Bridge/Workflow/WorkflowController.h"
 #include "sony2fuji_c.h"
 
 #include <QCoreApplication>
@@ -29,6 +31,7 @@
 #include <future>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <thread>
 #include <unistd.h>
@@ -145,6 +148,7 @@ private slots:
     void testGuardrailsSnapshotsProvenanceAndAtomicUndo();
     void testZeroWritePreviewAndSingleSourceScopesFixtures();
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
+    void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
 };
 
 void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
@@ -155,12 +159,18 @@ void AgentTakeoverTests::testUdsDiscoveryPermissionsStaleSweeperAndAuth() {
     QVERIFY(QDir().mkpath(ipcDir));
     ::chmod(ipcDir.toUtf8().constData(), 0700);
 
-    // Plant stale discovery + orphan socket for dead PID
+    // Plant stale discovery + real orphan AF_UNIX socket for dead PID
     const QString staleSock = QDir(ipcDir).filePath(QStringLiteral("rawlab-agent-v1-99999999-stale.sock"));
     {
-        QFile f(staleSock);
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write("stale");
+        const int sfd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        QVERIFY(sfd >= 0);
+        struct sockaddr_un saddr {};
+        saddr.sun_family = AF_UNIX;
+        const QByteArray sb = staleSock.toUtf8();
+        std::memcpy(saddr.sun_path, sb.constData(), static_cast<size_t>(sb.size()));
+        QCOMPARE(::bind(sfd, reinterpret_cast<struct sockaddr*>(&saddr),
+                        static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + sb.size() + 1u)), 0);
+        ::close(sfd);
     }
     const QString staleJson = QDir(ipcDir).filePath(QStringLiteral("window-stale.json"));
     {
@@ -342,6 +352,7 @@ void AgentTakeoverTests::testFirstTakeoverConfirmationDenyTimeoutAllowAndStop() 
 
         ctrl.agent()->stopActiveTakeover();
         QVERIFY(!ctrl.agent()->takeoverLocked());
+        QVERIFY(ctrl.agent()->recentBannerVisible());
         const QJsonObject afterStop = callRpcPumpingEvents(
             sock, tok, QStringLiteral("apply_edits"),
             makeApplyParams(QStringLiteral("sess-ok"), 0.1, QStringLiteral("After stop")), 15
@@ -516,6 +527,7 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
         const QJsonObject actual = rawlab::AgentScopesHelper::serializeDerivedScopes(outScopes, true, true, nullptr);
         const QJsonObject exp = c.value(QStringLiteral("expected")).toObject();
         QVERIFY(std::abs(actual.value(QStringLiteral("highlight_clip_pct")).toDouble() - exp.value(QStringLiteral("highlight_clip_pct")).toDouble()) < 1e-4);
+        QVERIFY(std::abs(actual.value(QStringLiteral("channel_clip_high_any_pct")).toDouble() - exp.value(QStringLiteral("channel_clip_high_any_pct")).toDouble()) < 1e-4);
         QVERIFY(std::abs(actual.value(QStringLiteral("shadow_clip_pct")).toDouble() - exp.value(QStringLiteral("shadow_clip_pct")).toDouble()) < 1e-4);
         QVERIFY(std::abs(actual.value(QStringLiteral("oversat_pct")).toDouble() - exp.value(QStringLiteral("oversat_pct")).toDouble()) < 1e-4);
         QVERIFY(std::abs(actual.value(QStringLiteral("luma_mean")).toDouble() - exp.value(QStringLiteral("luma_mean")).toDouble()) < 1e-4);
@@ -525,13 +537,30 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
         QCOMPARE(actSkin.value(QStringLiteral("source")).toString(), expSkin.value(QStringLiteral("source")).toString());
         QCOMPARE(actSkin.value(QStringLiteral("anchor_index")).toInt(), expSkin.value(QStringLiteral("anchor_index")).toInt());
         QCOMPARE(actSkin.value(QStringLiteral("in_target_window")).toBool(), expSkin.value(QStringLiteral("in_target_window")).toBool());
+        for (const char* k : {"hue_deg", "saturation_pct", "lightness_pct", "luma"}) {
+            const QString ks = QLatin1String(k);
+            if (expSkin.value(ks).isNull()) QVERIFY(actSkin.value(ks).isNull());
+            else QVERIFY(std::abs(actSkin.value(ks).toDouble() - expSkin.value(ks).toDouble()) < 1e-3);
+        }
         const QJsonObject expHist = exp.value(QStringLiteral("histogram")).toObject();
         const QJsonArray actHist = actual.value(QStringLiteral("histogram")).toArray();
         QCOMPARE(actHist.size(), expHist.value(QStringLiteral("bin_count")).toInt());
         const QJsonObject nz = expHist.value(QStringLiteral("nonzero")).toObject();
-        for (auto it = nz.constBegin(); it != nz.constEnd(); ++it) {
-            QCOMPARE(actHist.at(it.key().toInt()).toInt(), it.value().toInt());
+        for (int b = 0; b < actHist.size(); ++b) {
+            const QString bk = QString::number(b);
+            QCOMPARE(actHist.at(b).toInt(), nz.contains(bk) ? nz.value(bk).toInt() : 0);
         }
+    }
+
+    // Verify norm_x/norm_y anchor parsing & caller anchor_index remapping after skipping invalid index 0
+    {
+        QImage skinImg(32, 32, QImage::Format_RGBA8888);
+        skinImg.fill(QColor(215, 165, 130));
+        QJsonObject badAnchor{{QStringLiteral("id"), QStringLiteral("missing")}, {QStringLiteral("kind"), QStringLiteral("skin")}};
+        QJsonObject goodAnchor{{QStringLiteral("norm_x"), 0.5}, {QStringLiteral("norm_y"), 0.5}, {QStringLiteral("kind"), QStringLiteral("skin")}};
+        QJsonObject p{{QStringLiteral("anchors"), QJsonArray{badAnchor, goodAnchor}}};
+        const QJsonObject remapped = rawlab::AgentScopesHelper::analyzeImageScopes(skinImg, nullptr, p, QStringLiteral("win-remap"));
+        QCOMPARE(remapped.value(QStringLiteral("skin_anchor")).toObject().value(QStringLiteral("anchor_index")).toInt(), 1);
     }
 
     // Part 2: Zero-write render_preview + live get_scopes
@@ -660,12 +689,9 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
     auto* splitBtn = win->findChild<QQuickItem*>(QStringLiteral("splitCompareButton"));
     auto* clipBtn = win->findChild<QQuickItem*>(QStringLiteral("clippingButton"));
     auto* zoomBtn = win->findChild<QQuickItem*>(QStringLiteral("zoomButton"));
-    QVERIFY(scrollObj != nullptr && !scrollObj->isEnabled());
-    QVERIFY(lockOverlay != nullptr && lockOverlay->isVisible());
-    QVERIFY(stopBtn != nullptr && stopBtn->isVisible() && stopBtn->isEnabled());
-    QVERIFY(splitBtn != nullptr && splitBtn->isEnabled());
-    QVERIFY(clipBtn != nullptr && clipBtn->isEnabled());
-    QVERIFY(zoomBtn != nullptr && zoomBtn->isEnabled());
+    QVERIFY(scrollObj && !scrollObj->isEnabled() && lockOverlay && lockOverlay->isVisible());
+    QVERIFY(stopBtn && stopBtn->isVisible() && stopBtn->isEnabled());
+    QVERIFY(splitBtn && splitBtn->isEnabled() && clipBtn && clipBtn->isEnabled() && zoomBtn && zoomBtn->isEnabled());
 
     // Release via CLI
     const QJsonObject cliRel = runCliPumping({
@@ -673,27 +699,19 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
         QStringLiteral("--ipc-dir"), ipcDir, QStringLiteral("--json")
     }, &cliRc);
     QCOMPARE(cliRc, 0);
-    QVERIFY(cliRel.value(QStringLiteral("ok")).toBool());
-    QVERIFY(!ctrl->agent()->takeoverLocked());
-    QVERIFY(scrollObj->isEnabled());
+    QVERIFY(cliRel.value(QStringLiteral("ok")).toBool() && !ctrl->agent()->takeoverLocked() && scrollObj->isEnabled());
 
     // Live rawlab_mcp.ipc_client.IpcTakeoverClient roundtrip via Python3
     {
-        const QString mcpSrc = QDir(repoRootPath()).filePath(QStringLiteral("tools/mcp/src"));
         const QString pyCode = QStringLiteral(
-            "import json, sys; sys.path.insert(0, sys.argv[1]); "
-            "from rawlab_mcp.ipc_client import IpcTakeoverClient; "
-            "c = IpcTakeoverClient(ipc_dir=sys.argv[2]); "
-            "caps = c.capabilities(); st = c.get_state(); sc = c.get_scopes(); "
+            "import json, sys; sys.path.insert(0, sys.argv[1]); from rawlab_mcp.ipc_client import IpcTakeoverClient; "
+            "c = IpcTakeoverClient(ipc_dir=sys.argv[2]); caps, st, sc = c.capabilities(), c.get_state(), c.get_scopes(); "
             "print(json.dumps({'win': caps['window_id'], 'has_photo': st['has_photo'], 'bins': len(sc['histogram'])}))"
         );
         QProcess pyProc;
-        pyProc.start(QStringLiteral("python3"), {QStringLiteral("-c"), pyCode, mcpSrc, ipcDir});
+        pyProc.start(QStringLiteral("python3"), {QStringLiteral("-c"), pyCode, QDir(repoRootPath()).filePath(QStringLiteral("tools/mcp/src")), ipcDir});
         QVERIFY(pyProc.waitForStarted(5000));
-        while (pyProc.state() != QProcess::NotRunning) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-            pyProc.waitForFinished(15);
-        }
+        while (pyProc.state() != QProcess::NotRunning) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); pyProc.waitForFinished(15); }
         QCOMPARE(pyProc.exitCode(), 0);
         const QJsonObject mcpOut = QJsonDocument::fromJson(pyProc.readAllStandardOutput()).object();
         QCOMPARE(mcpOut.value(QStringLiteral("win")).toString(), QStringLiteral("win-cli"));
@@ -703,29 +721,125 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
 
     // 6-locale L10n check: 0 CJK in en / de / fr / es
     const QStringList keys = {
-        QStringLiteral("Agent 窗口接管"),
-        QStringLiteral("允许外部 Agent 接管当前窗口？"),
-        QStringLiteral("目标照片"),
-        QStringLiteral("调色意图"),
-        QStringLiteral("拒绝"),
-        QStringLiteral("允许本次会话接管"),
-        QStringLiteral("Agent 正在接管窗口"),
-        QStringLiteral("Agent 已完成调色"),
-        QStringLiteral("停止接管"),
-        QStringLiteral("恢复接管前基准"),
-        QStringLiteral("允许外部 Agent 窗口接管"),
-        QStringLiteral("操作步骤记录"),
+        QStringLiteral("Agent 窗口接管"), QStringLiteral("允许外部 Agent 接管当前窗口？"),
+        QStringLiteral("目标照片"), QStringLiteral("调色意图"), QStringLiteral("拒绝"),
+        QStringLiteral("允许本次会话接管"), QStringLiteral("Agent 正在接管窗口"),
+        QStringLiteral("Agent 已完成调色"), QStringLiteral("停止接管"), QStringLiteral("恢复接管前基准"),
+        QStringLiteral("允许外部 Agent 窗口接管"), QStringLiteral("操作步骤记录"),
         QStringLiteral("Agent 接管期间调色参数已锁定（直方图与看图对比仍可用）"),
     };
     const QLocale origLocale;
     for (const QLocale::Language lang : {QLocale::English, QLocale::German, QLocale::French, QLocale::Spanish}) {
         QLocale::setDefault(QLocale(lang));
         for (const QString& k : keys) {
-            const QString translated = ctrl->trKey(k);
-            QVERIFY2(!hasCjkChars(translated), qPrintable(QStringLiteral("CJK leaked for key ") + k + QStringLiteral(" -> ") + translated));
+            QVERIFY2(!hasCjkChars(ctrl->trKey(k)), qPrintable(k));
         }
     }
     QLocale::setDefault(origLocale);
+}
+
+void AgentTakeoverTests::testRound1ProtocolUnitsPipeliningSelfWriteAndLocks() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-r1-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    const QString dataDir = QDir(tmp.path()).filePath(QStringLiteral("data"));
+    const QString ipcDir = QDir(tmp.path()).filePath(QStringLiteral("ipc"));
+
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(dataDir);
+    ctrl.openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > 0u, 8000);
+    QVERIFY(ctrl.agent()->startIpcServer(ipcDir, QStringLiteral("win-r1")));
+    const QString sock = ctrl.agent()->endpointPath();
+    const QString tok = ctrl.agent()->bearerToken();
+    QObject::connect(ctrl.agent(), &rawlab::AgentController::stateChanged, &ctrl, [&] {
+        if (ctrl.agent()->confirmationPending()) ctrl.agent()->allowPendingTakeover();
+    });
+
+    // 0. Missing provenance must synchronously return -32602 without hanging socket
+    QJsonObject diffCh{{QStringLiteral("light.contrast"), 0.2}, {QStringLiteral("tone.black_point"), -15.0}, {QStringLiteral("effects.clarity"), 20.0}};
+    QJsonObject noProvReq{{QStringLiteral("session_id"), QStringLiteral("s-r1")}, {QStringLiteral("mode"), QStringLiteral("diff")},
+                          {QStringLiteral("units"), QStringLiteral("protocol")}, {QStringLiteral("changes"), diffCh}};
+    QCOMPARE(callRpcPumpingEvents(sock, tok, QStringLiteral("apply_edits"), noProvReq, 39)
+                 .value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(), -32602);
+
+    // 1. Protocol units diff (no -1.0 bug on contrast) + self-reload suppression across 2-step snapshot+save
+    const QJsonObject prov{{QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("R1 test")}};
+    QJsonObject diffReq = noProvReq;
+    diffReq.insert(QStringLiteral("provenance"), prov);
+    const QJsonObject r1 = callRpcPumpingEvents(sock, tok, QStringLiteral("apply_edits"), diffReq, 40);
+    QVERIFY(r1.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool());
+    QVERIFY(std::abs(ctrl.contrast() - 0.20) < 1e-4);
+    QVERIFY(std::abs(ctrl.blackPoint() - (-0.15)) < 1e-4);
+    QVERIFY(std::abs(ctrl.clarity() - 20.0) < 1e-4);
+    QTest::qWait(350);
+    QVERIFY(!ctrl.externalReloadBannerVisible());
+
+    // 2. Protocol units absolute + unsupported local.hdr_camera_ai_enabled (-32012)
+    QJsonObject absCh{{QStringLiteral("light.contrast"), 1.25}, {QStringLiteral("color.saturation"), 1.15}, {QStringLiteral("tone.white_point"), 12.0}};
+    QJsonObject absReq{{QStringLiteral("session_id"), QStringLiteral("s-r1")}, {QStringLiteral("mode"), QStringLiteral("absolute")},
+                       {QStringLiteral("units"), QStringLiteral("protocol")}, {QStringLiteral("changes"), absCh}, {QStringLiteral("provenance"), prov}};
+    const QJsonObject r2 = callRpcPumpingEvents(sock, tok, QStringLiteral("apply_edits"), absReq, 41);
+    QVERIFY(r2.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool());
+    QVERIFY(std::abs(ctrl.contrast() - 0.25) < 1e-4);
+    QVERIFY(std::abs(ctrl.saturation() - 0.15) < 1e-4);
+    QVERIFY(std::abs(ctrl.whitePoint() - 0.12) < 1e-4);
+
+    QJsonObject unsupReq{{QStringLiteral("session_id"), QStringLiteral("s-r1")}, {QStringLiteral("mode"), QStringLiteral("absolute")},
+                         {QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.hdr_camera_ai_enabled"), true}}}, {QStringLiteral("provenance"), prov}};
+    QCOMPARE(callRpcPumpingEvents(sock, tok, QStringLiteral("apply_edits"), unsupReq, 42)
+                 .value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(), -32012);
+
+    // 3. Section 3.2 C++ mutation locks while takeoverLocked == true
+    QVERIFY(ctrl.agent()->takeoverLocked());
+    ctrl.localTools()->setActiveTool(1);
+    QCOMPARE(ctrl.localTools()->activeTool(), 0);
+    QVERIFY(!ctrl.workflow()->togglePickFlag(false));
+    QVERIFY(!ctrl.workflow()->toggleColorLabel(QStringLiteral("red"), false));
+    QVERIFY(!ctrl.workflow()->saveCurrentAsPreset(QStringLiteral("BlockedPreset"), {}));
+
+    // 4. Pipelined NDJSON burst (220 requests on 1 socket) without recursion stack overflow
+    auto pipeFut = std::async(std::launch::async, [=] {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return 0;
+        struct sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray s = sock.toUtf8();
+        std::memcpy(addr.sun_path, s.constData(), static_cast<size_t>(s.size()));
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr),
+                      static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + s.size() + 1u)) != 0) {
+            ::close(fd);
+            return 0;
+        }
+        QByteArray burst;
+        for (int i = 0; i < 220; ++i) {
+            QJsonObject req{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")}, {QStringLiteral("id"), 1000 + i},
+                            {QStringLiteral("method"), QStringLiteral("capabilities")},
+                            {QStringLiteral("params"), QJsonObject{{QStringLiteral("_auth"), QJsonObject{{QStringLiteral("token"), tok}}}}}};
+            burst.append(QJsonDocument(req).toJson(QJsonDocument::Compact)).append('\n');
+        }
+        qsizetype off = 0;
+        while (off < burst.size()) {
+            const ssize_t n = ::send(fd, burst.constData() + off, static_cast<size_t>(burst.size() - off), MSG_NOSIGNAL);
+            if (n <= 0) break;
+            off += static_cast<qsizetype>(n);
+        }
+        struct timeval tv{5, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::shutdown(fd, SHUT_WR);
+        QByteArray resp;
+        char buf[8192];
+        while (true) {
+            const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            resp.append(buf, static_cast<qsizetype>(n));
+        }
+        ::close(fd);
+        return static_cast<int>(resp.count('\n'));
+    });
+    while (pipeFut.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    QCOMPARE(pipeFut.get(), 220);
 }
 
 QTEST_MAIN(AgentTakeoverTests)

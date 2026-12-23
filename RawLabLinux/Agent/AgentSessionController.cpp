@@ -194,6 +194,22 @@ void AgentSessionController::denyPendingTakeover() {
     finishPendingApproval(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover was denied by the user"));
 }
 
+void AgentSessionController::cancelPendingTakeover(AgentRpcErrorCode errCode, const QString& reasonMsg) {
+    if (!confirmationPending_) return;
+    finishPendingApproval(false, errCode, reasonMsg);
+}
+
+void AgentSessionController::shutdownSilently() {
+    confirmDeadlineTimer_.stop();
+    confirmTickTimer_.stop();
+    pendingCallback_ = {};
+    confirmationPending_ = false;
+    takeoverActive_ = false;
+    takeoverLocked_ = false;
+    pendingSessionId_.clear();
+    activeSessionId_.clear();
+}
+
 void AgentSessionController::onConfirmCountdownTick() {
     if (!confirmationPending_) {
         confirmTickTimer_.stop();
@@ -258,6 +274,10 @@ void AgentSessionController::releaseTakeover(const QString& sessionId, bool revo
         approvedSessions_.remove(target);
     }
     if (confirmationPending_ && (sessionId.isEmpty() || pendingSessionId_ == sessionId)) {
+        if (revoke && !pendingSessionId_.isEmpty()) {
+            revokedSessions_.insert(pendingSessionId_);
+            approvedSessions_.remove(pendingSessionId_);
+        }
         finishPendingApproval(false, AgentRpcErrorCode::UserRevoked, QStringLiteral("Agent takeover stopped"));
     }
     if (sessionId.isEmpty() || activeSessionId_ == sessionId) {
