@@ -85,6 +85,8 @@ struct CameraImportSummary {
 //   - 按过快门、照片还没到（phase 为 Capturing）：最多等 Timing::lastShotGrace，期间 phase 不变；
 //     等到就照常入库，等不到则以 shutterFinished(ShotMayBeLost) 报告。
 //   - 刚收到一张照片：等 Timing::partnerWait，以免丢掉 RAW+JPEG 的另一张。
+//   - 相机一直在连拍：以上合计最多 lastShotGrace + partnerWait，到时不再等；照片只在相机内存里的话，
+//     同样以 shutterFinished(ShotMayBeLost) 报告，因为后面可能还有没取走的。
 //   - 相机已断线：不再等待，以 shutterFinished(ConnectionLost) 报告。
 //   - 还没连上时取消连接，其余情况立即结束。正在传输的一张会先传完，卡内批量导入则直接中断，下次可以重来。
 // 析构同样要等以上过程和当前这次相机调用结束；不想让界面卡住就先调 shutdown()，看到 Closed 再析构。

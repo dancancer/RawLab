@@ -264,25 +264,33 @@ void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target
 }
 
 // 断开前收完在途的照片：按过快门还没到的那张，以及 RAW+JPEG 里还没到的另一张。
-// 相机内存里的照片断开就没了，有多少收多少；卡里的断开后还在，只收在途的这一次，免得连拍时迟迟退不出去。
+// 相机内存里的照片断开就没了，有多少收多少；卡里的断开后还在，只收在途的这一次。
+// 相机一直连拍时每张都会推迟 settled，所以总时间另有上限。
 void CameraTetherSession::drainCaptures() {
     const auto start = Clock::now();
-    const auto limit = start + timing_.lastShotGrace;
-    auto deadline = status_.phase == CameraPhase::Capturing ? std::min(limit, shutterDeadline_)
-                                                            : lastCaptureAt_ + timing_.partnerWait;
-    const bool shotInFlight = deadline > start;
+    const auto limit = start + timing_.lastShotGrace + timing_.partnerWait;
+    auto settled = status_.phase == CameraPhase::Capturing ? std::min(start + timing_.lastShotGrace, shutterDeadline_)
+                                                           : lastCaptureAt_ + timing_.partnerWait;
+    const bool shotInFlight = settled > start;
+    bool fromMemory = false;
     while (isConnected(status_.phase) && status_.phase != CameraPhase::HoldingCapture) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        const auto now = Clock::now();
+        if (now >= limit) {
+            if (fromMemory) finishShutter({CameraErrorCode::ShotMayBeLost, {}, {}});
+            return;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(std::min(settled, limit) - now);
         const auto wait = std::clamp(remaining, std::chrono::milliseconds(0), timing_.eventPoll);
         std::optional<CapturedPhoto> photo;
         const CameraError error = transport_->nextCapture(static_cast<int>(wait.count()), &photo);
         if (photo) {
-            if (std::holds_alternative<CardPhoto>(*photo) && !(shotInFlight && Clock::now() < limit)) continue;
+            if (std::holds_alternative<CardPhoto>(*photo) && !shotInFlight) continue;
+            fromMemory = std::holds_alternative<MemoryCapture>(*photo);
             ingest(*photo);
-            deadline = lastCaptureAt_ + timing_.partnerWait;
+            settled = lastCaptureAt_ + timing_.partnerWait;
             continue;
         }
-        if (lostWhilePolling(error) || Clock::now() >= deadline) return;
+        if (lostWhilePolling(error) || Clock::now() >= settled) return;
     }
 }
 

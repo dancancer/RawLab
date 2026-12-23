@@ -21,9 +21,10 @@
 
 using namespace rawlab;
 
-// 替换进程内的 flock，重现网络盘的行为。NFS 要求独占锁的文件以可写方式打开（flock(2)）。
+// 替换进程内的 flock，重现网络盘的行为。NFS 要求独占锁的文件以可写方式打开，
+// SMB 上锁被别人占着时返回 EACCES 而不是 EWOULDBLOCK（flock(2)）。
 namespace {
-enum class LockRule { Local, Nfs, Unsupported } lockRule = LockRule::Local;
+enum class LockRule { Local, Nfs, Smb, Unsupported } lockRule = LockRule::Local;
 }
 extern "C" int flock(int fd, int operation) noexcept {
     const bool exclusive = (operation & LOCK_EX) != 0;
@@ -35,7 +36,9 @@ extern "C" int flock(int fd, int operation) noexcept {
         errno = ENOLCK;
         return -1;
     }
-    return static_cast<int>(::syscall(SYS_flock, fd, operation));
+    const int result = static_cast<int>(::syscall(SYS_flock, fd, operation));
+    if (result != 0 && errno == EWOULDBLOCK && lockRule == LockRule::Smb) errno = EACCES;
+    return result;
 }
 
 namespace {
@@ -387,7 +390,13 @@ private slots:
         QVERIFY(fromMemory || damaged == 0);
     }
 
+    void recoveryLeavesATransferInProgressAlone_data() {
+        QTest::addColumn<int>("rule");
+        QTest::newRow("local disk") << int(LockRule::Local);
+        QTest::newRow("smb") << int(LockRule::Smb);
+    }
     void recoveryLeavesATransferInProgressAlone() {
+        QFETCH(int, rule);
         Sandbox box;
         CameraImportStore writer(box.locations());
         const QByteArray bytes = payload('a');
@@ -399,7 +408,10 @@ private slots:
 
         CameraImportStore other(box.locations());
         CameraRecoveryReport report;
-        QVERIFY(!other.recover(&report));
+        lockRule = static_cast<LockRule>(rule);
+        const CameraError inUse = other.recover(&report);
+        lockRule = LockRule::Local;
+        QVERIFY2(!inUse, qPrintable(inUse.detail));
         QVERIFY(report.isEmpty());
         QVERIFY(!transfer->commit(&original));
         QCOMPARE(readFile(original.path), bytes);

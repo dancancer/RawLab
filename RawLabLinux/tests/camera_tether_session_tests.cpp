@@ -465,6 +465,40 @@ private slots:
         QTRY_COMPARE(rig.shutters, QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
     }
 
+    // 相机一直连拍时每张都会推迟“收齐了”的判断，总时间仍然有上限。
+    void leavingACameraThatKeepsShootingStillEnds_data() {
+        QTest::addColumn<bool>("toCard");
+        QTest::newRow("to memory") << false;
+        QTest::newRow("to card") << true;
+    }
+    void leavingACameraThatKeepsShootingStillEnds() {
+        QFETCH(bool, toCard);
+        CameraTetherSession::Timing timing = quick();
+        timing.lastShotGrace = 300ms;
+        timing.partnerWait = 100ms;
+        Rig rig(timing);
+        rig.connectCamera(toCard ? CaptureTarget::MemoryCard : CaptureTarget::CameraMemory);
+        const auto shooting = std::make_shared<std::atomic<bool>>(true);
+        const auto next = std::make_shared<std::function<void(FakeCamera&)>>();
+        *next = [toCard, shooting, next = std::weak_ptr(next), count = std::make_shared<int>(0)](FakeCamera& c) {
+            if (!*shooting) return;
+            const QString name = QStringLiteral("capt%1.arw").arg((*count)++, 4, 10, QLatin1Char('0'));
+            if (toCard) c.addCardShot(name, payload('s'));
+            else c.addMemoryShot(name, payload('s'));
+            c.addLater(20ms, [next](FakeCamera& later) { if (const auto shoot = next.lock()) (*shoot)(later); });
+        };
+        rig.camera->set([next](FakeCamera& c) { c.addLater(0ms, [next](FakeCamera& later) { (*next)(later); }); });
+        QTRY_VERIFY(!rig.imported.isEmpty());
+
+        rig.session->disconnectCamera();
+        const bool left = QTest::qWaitFor([&] { return rig.phase() == CameraPhase::Idle; }, 3000);
+        *shooting = false;
+        QVERIFY(left);
+        QVERIFY(rig.imported.size() > 1);
+        // 存到卡里的断开后还在卡上，只有相机内存里的才需要提醒。
+        QTRY_COMPARE(rig.shutters, toCard ? QVector<CameraErrorCode>{} : QVector<CameraErrorCode>{CameraErrorCode::ShotMayBeLost});
+    }
+
     void leavingADeadCameraDoesNotWaitForTheShot() {
         CameraTetherSession::Timing timing = quick();
         timing.shutterTimeout = timing.lastShotGrace = 60s;
