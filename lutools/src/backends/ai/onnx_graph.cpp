@@ -1,6 +1,7 @@
 #include "backends/ai/onnx_graph.h"
 #include "base/cpu_executor.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include "base/simulated_vram.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -24,8 +25,7 @@
 #endif
 
 namespace sony2fuji::ai {
-namespace {
-Ort::Env& environment() {
+Ort::Env& sharedOrtEnvironment() {
     static Ort::Env value = []() {
         Ort::ThreadingOptions threadingOptions;
         const int threads = CpuExecutor::aiIntraOpThreads();
@@ -35,6 +35,8 @@ Ort::Env& environment() {
     }();
     return value;
 }
+
+namespace {
 
 size_t elements(const std::vector<int64_t>& shape) {
     return std::accumulate(shape.begin(), shape.end(), size_t(1), std::multiplies<size_t>());
@@ -217,8 +219,8 @@ struct OnnxGraph::Impl {
           diagnostics(execution.diagnostics), kind(graphKind) {
         if (requested == Backend::Cpu && kind != GraphKind::ISP)
             throw std::invalid_argument("CPU neural inference is not supported");
-        if (requested != Backend::Cpu && requested != Backend::DirectML)
-            throw std::invalid_argument("ONNX graph requires CPU or DirectML");
+        if (requested != Backend::Cpu && requested != Backend::DirectML && requested != Backend::LinuxGpu)
+            throw std::invalid_argument("ONNX graph requires CPU, DirectML, or Linux hardware GPU");
         const auto signature = graphSignature(kind, size);
         inputNames = signature.inputNames; outputName = signature.outputName;
         inputShapes = signature.inputShapes; outputShape = signature.outputShape;
@@ -233,9 +235,25 @@ struct OnnxGraph::Impl {
         options.DisablePerSessionThreads();
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        backend = requested == Backend::DirectML ? "DirectML" : "CPU";
+        backend = requested == Backend::DirectML ? "DirectML" :
+                  requested == Backend::LinuxGpu ? "LinuxGPU" : "CPU";
         try {
-            if (requested == Backend::DirectML) {
+            if (requested == Backend::LinuxGpu) {
+                auto adapter = execution.device ? *execution.device : findLinuxAiAdapter();
+                if (execution.device) {
+                    const auto current = enumerateLinuxAiAdapters();
+                    const auto found = std::find_if(current.begin(), current.end(), [&](const auto& value) {
+                        return value.id == adapter.id && value.luid == adapter.luid &&
+                               value.provider == adapter.provider && value.available;
+                    });
+                    if (found == current.end())
+                        throw std::runtime_error("The selected AI GPU changed or became unavailable");
+                    adapter = *found;
+                }
+                if (diagnostics) diagnostics->device(adapter);
+                backend = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
+                appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics);
+            } else if (requested == Backend::DirectML) {
                 auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
                 if (execution.device) {
                     const auto current = enumerateDirectMLAdapters();
@@ -269,7 +287,7 @@ struct OnnxGraph::Impl {
                 options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
 #endif
             }
-            session = Ort::Session(environment(), std::filesystem::u8path(path).c_str(), options);
+            session = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
         } catch (const Ort::Exception& error) {
             auto detail = nativeErrorText(error.what());
             if (diagnostics) diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
@@ -284,6 +302,9 @@ struct OnnxGraph::Impl {
                     detail, kind == GraphKind::Raw || kind == GraphKind::RGB, vramBudget, vramUsage);
             }
 #endif
+            if (requested == Backend::LinuxGpu) {
+                detail = enrichLinuxAiMemoryError(detail, kind == GraphKind::Raw || kind == GraphKind::RGB, 0, 0);
+            }
             throw std::runtime_error(std::string("Cannot initialize ") + backend + " graph: " + detail);
         }
         if (session.GetInputCount() != inputNames.size() || session.GetOutputCount() != 1)
@@ -386,6 +407,10 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, vramBudget, vramUsage);
         }
 #endif
+        if (isLinuxGpuProducerName(impl_->backend)) {
+            detail = enrichLinuxAiMemoryError(
+                detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, 0, 0);
+        }
         throw std::runtime_error(std::string("DualDn inference failed: ") + detail);
     }
     if (!allFiniteFloats(slot.outputBuffer.data(), impl_->outputCount))

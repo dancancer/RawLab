@@ -1,6 +1,7 @@
 #include "backends/ai/ai_session.h"
 #include "backends/ai/coreml_graph.h"
 #include "backends/ai/directml_device.h"
+#include "backends/ai/linux/linux_ai_device.h"
 #include "backends/ai/dualdn_cache.h"
 #include "backends/ai/model_package.h"
 #include "pipeline/sdr/pipeline.h"
@@ -613,8 +614,13 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
             constexpr auto aiPref = AiBackendPreference::DirectML;
             constexpr auto backend = Backend::DirectML;
-            bool hasDirectMLHardware = true;
-            try { findDirectMLAdapter(); } catch (const std::runtime_error&) { hasDirectMLHardware = false; }
+            bool hasGpuHardware = true;
+            try { findDirectMLAdapter(); } catch (const std::runtime_error&) { hasGpuHardware = false; }
+#elif defined(__linux__) && !defined(__ANDROID__)
+            constexpr auto aiPref = AiBackendPreference::Auto;
+            constexpr auto backend = Backend::LinuxGpu;
+            bool hasGpuHardware = true;
+            try { findLinuxAiAdapter(); } catch (const std::runtime_error&) { hasGpuHardware = false; }
 #else
             constexpr auto aiPref = AiBackendPreference::CoreML;
             constexpr auto backend = Backend::CoreML;
@@ -657,16 +663,16 @@ int main(int argc, char** argv) {
             exportParams.intent = RenderIntent::Final;
             OwnedPixelBuffer exportOut;
 
-#ifdef _WIN32
-            if (!hasDirectMLHardware) {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+            if (!hasGpuHardware) {
                 require(pipeline.process(previewParams, &previewOut) == RenderStatus::ProcessingError,
-                        "Pipeline::process preview without DirectML hardware did not fail with ProcessingError");
+                        "Pipeline::process preview without GPU hardware did not fail with ProcessingError");
                 require(AISession::totalResidentBytes() == 0,
-                        "Pipeline::process preview retained AI result resident without DirectML hardware");
+                        "Pipeline::process preview retained AI result resident without GPU hardware");
                 require(pipeline.process(exportParams, &exportOut) == RenderStatus::ProcessingError,
-                        "Pipeline::process export without DirectML hardware did not fail with ProcessingError");
+                        "Pipeline::process export without GPU hardware did not fail with ProcessingError");
                 require(AISession::totalResidentBytes() == 0,
-                        "Pipeline::process export retained AI result resident without DirectML hardware");
+                        "Pipeline::process export retained AI result resident without GPU hardware");
             } else
 #endif
             {
@@ -686,6 +692,8 @@ int main(int argc, char** argv) {
             using namespace sony2fuji::ai;
 #ifdef _WIN32
             constexpr auto backend = Backend::DirectML;
+#elif defined(__linux__) && !defined(__ANDROID__)
+            constexpr auto backend = Backend::LinuxGpu;
 #else
             constexpr auto backend = Backend::CoreML;
 #endif
@@ -730,6 +738,9 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
             constexpr auto backend = Backend::DirectML;
             constexpr const char* producer = "DirectML";
+#elif defined(__linux__) && !defined(__ANDROID__)
+            constexpr auto backend = Backend::LinuxGpu;
+            constexpr const char* producer = "WebGPU";
 #else
             constexpr auto backend = Backend::CoreML;
             constexpr const char* producer = "CoreML";
@@ -819,6 +830,10 @@ int main(int argc, char** argv) {
             constexpr auto backend = Backend::DirectML;
             bool gpuAvailable = true;
             try { findDirectMLAdapter(); } catch (const std::runtime_error&) { gpuAvailable = false; }
+#elif defined(__linux__) && !defined(__ANDROID__)
+            constexpr auto backend = Backend::LinuxGpu;
+            bool gpuAvailable = true;
+            try { findLinuxAiAdapter(); } catch (const std::runtime_error&) { gpuAvailable = false; }
 #else
             constexpr auto backend = Backend::CoreML;
             const bool gpuAvailable = CoreMLGraph::available();

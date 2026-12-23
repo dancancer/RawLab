@@ -6,7 +6,7 @@
 namespace sony2fuji::ai {
 struct DirectMLAdapter {
     int index = -1, preference = -1;
-    std::string id, name, driverVersion, luid, identity, error;
+    std::string id, name, driverVersion, luid, identity, error, provider;
     uint32_t vendor = 0, device = 0;
     uint64_t dedicatedMemory = 0, sharedMemory = 0, memoryBudget = 0, memoryUsage = 0;
     bool available = false, integrated = false;

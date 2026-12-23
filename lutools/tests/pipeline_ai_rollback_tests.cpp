@@ -3,6 +3,7 @@
 #include "pipeline/sdr/pipeline_runtime.h"
 #include "pipeline/sdr/pipeline_state.h"
 #include "backends/ai/ai_session.h"
+#include "backends/ai/linux/linux_ai_device.h"
 
 namespace sony2fuji {
 
@@ -63,6 +64,8 @@ void admitMemory(uint64_t) {}
 namespace ai {
 bool CoreMLGraph::available() { return false; }
 bool CoreMLGraph::gpuPlanAvailable() { return false; }
+bool linuxAiHardwareAvailable(bool) { return false; }
+std::string linuxAiDevicesJSON(bool) { return {}; }
 }
 
 }

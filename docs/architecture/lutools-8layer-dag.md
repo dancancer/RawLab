@@ -178,6 +178,10 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/ai/raw_noise_estimate.cpp` | `lutools/src/backends/ai/raw_noise_estimate.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/scene_rgb_adapter.cpp` | `lutools/src/backends/ai/scene_rgb_adapter.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/scene_rgb_adapter.h` | `lutools/src/backends/ai/scene_rgb_adapter.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/linux/linux_ai_device.cpp` | `lutools/src/backends/ai/linux/linux_ai_device.cpp` | Layer 5 (`backends`) | Linux hardware GPU AI device enumeration & ONNX Runtime GPU EP binding |
+| `lutools/src/backends/ai/linux/linux_ai_device.h` | `lutools/src/backends/ai/linux/linux_ai_device.h` | Layer 5 (`backends`) | Linux hardware GPU AI device enumeration & policy contract |
+| `lutools/src/backends/ai/linux/linux_ai_device_policy.cpp` | `lutools/src/backends/ai/linux/linux_ai_device_policy.cpp` | Layer 5 (`backends`) | Pure cross-platform Linux GPU AI hardware filter, selection & OOM policy |
+| `lutools/src/backends/ai/linux/linux_ai_probe_model.h` | `lutools/src/backends/ai/linux/linux_ai_probe_model.h` | Layer 5 (`backends`) | One-node ONNX model used to prove a GPU execution provider can run |
 | `lutools/src/backends/ai/windows_file_changes.h` | `lutools/src/backends/ai/windows_file_changes.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
 | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
@@ -315,6 +319,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/geometry_types.h` | `lutools/src/base/geometry_types.h` | Layer 1 (`base`) | Sink 2: RoiSubRect POD & EXIF 8-orientation buffer helper (shared by codecs & domain/geometry) |
 | `lutools/src/base/gpu_memory_budget.cpp` | `lutools/src/base/gpu_memory_budget.cpp` | Layer 1 (`base`) | Sink 1: pure budget math (DXGI query split to backends/gpu/common/dxgi_adapter_policy.cpp) |
 | `lutools/src/base/gpu_memory_budget.h` | `lutools/src/base/gpu_memory_budget.h` | Layer 1 (`base`) | Sink 1: GPU memory budget POD & formulas (forward IDXGIAdapter only) |
+| `lutools/src/base/gpu_software_filter.h` | `lutools/src/base/gpu_software_filter.h` | Layer 1 (`base`) | Shared software/virtual GPU renderer & Linux PCI/DRM filter |
 | `lutools/src/base/hdr_half.h` | `lutools/src/base/hdr_half.h` | Layer 1 (`base`) | Sink from core/: IEEE binary16 POD helpers |
 | `lutools/src/base/hdr_progress.h` | `lutools/src/base/hdr_progress.h` | Layer 1 (`base`) | Sink from core/: progress callback primitive |
 | `lutools/src/base/hdr_resample.h` | `lutools/src/base/hdr_resample.h` | Layer 1 (`base`) | HDR box-filter resampling math |

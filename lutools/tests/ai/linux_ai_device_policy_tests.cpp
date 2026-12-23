@@ -1,0 +1,356 @@
+#include "backends/ai/linux/linux_ai_device.h"
+#include "base/gpu_software_filter.h"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace sony2fuji::ai;
+
+namespace {
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+void writeFile(const std::filesystem::path& path, const std::string& content) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out << content;
+    out.close();
+    require(bool(out), "Failed to write synthetic sysfs fixture file");
+}
+
+void createPciFixture(
+    const std::filesystem::path& pciRoot,
+    const std::filesystem::path& modRoot,
+    const std::string& slot,
+    const std::string& pciClass,
+    const std::string& vendor,
+    const std::string& device,
+    const std::string& subVendor,
+    const std::string& subDevice,
+    const std::string& driverName,
+    const std::string& driverVersion,
+    const std::string& vramBytes = {}) {
+    const auto devDir = pciRoot / slot;
+    writeFile(devDir / "class", pciClass + "\n");
+    writeFile(devDir / "vendor", vendor + "\n");
+    writeFile(devDir / "device", device + "\n");
+    writeFile(devDir / "subsystem_vendor", subVendor + "\n");
+    writeFile(devDir / "subsystem_device", subDevice + "\n");
+    if (!vramBytes.empty()) {
+        writeFile(devDir / "mem_info_vram_total", vramBytes + "\n");
+    }
+    if (!driverName.empty()) {
+        const auto driverTarget = modRoot / driverName;
+        std::filesystem::create_directories(driverTarget);
+        if (!driverVersion.empty()) {
+            writeFile(driverTarget / "version", driverVersion + "\n");
+        }
+        std::error_code ec;
+        std::filesystem::create_directory_symlink(driverTarget, devDir / "driver", ec);
+        // Symlink creation on unprivileged Windows hosts may fail; tests still cover direct policy below.
+    }
+}
+
+void testSoftwareAndVirtualFilters() {
+    require(!isHardwareLinuxGpu(0x10deu, 0x2684u, "nvidia", "llvmpipe (LLVM 18.1.3, 256 bits)"),
+            "llvmpipe renderer must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "amdgpu", "llvmpipe"),
+            "llvmpipe short name must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "amdgpu", "Lavapipe (LLVM 18)"),
+            "Lavapipe Vulkan software ICD must be rejected");
+    require(!isHardwareLinuxGpu(0x8086u, 0x56a0u, "xe", "SwiftShader Device (Subzero)"),
+            "SwiftShader renderer must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "amdgpu", "softpipe"),
+            "softpipe renderer must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "amdgpu", "Mesa OffScreen"),
+            "Mesa OffScreen must be rejected");
+    require(!isHardwareLinuxGpu(0x1414u, 0x008cu, "", "Microsoft Basic Render Driver"),
+            "Hyper-V / Microsoft virtual PCI vendor 0x1414 must be rejected");
+    require(!isHardwareLinuxGpu(0x1af4u, 0x1050u, "virtio-pci", "VirtIO GPU"),
+            "VirtIO PCI vendor 0x1af4 must be rejected");
+    require(!isHardwareLinuxGpu(0x1234u, 0x1111u, "bochs-drm", "QEMU Standard VGA"),
+            "QEMU/Bochs PCI vendor 0x1234 must be rejected");
+    require(!isHardwareLinuxGpu(0x15adu, 0x0405u, "vmwgfx", "SVGA3D"),
+            "VMware PCI vendor 0x15ad must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "simpledrm", "Radeon"),
+            "simpledrm driver must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "vkms", "VKMS"),
+            "vkms driver must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "evdi", "DisplayLink"),
+            "evdi driver must be rejected");
+    require(!isHardwareLinuxGpu(0x1002u, 0x744cu, "udl", "DisplayLink"),
+            "udl driver must be rejected");
+
+    require(isHardwareLinuxGpu(0x1002u, 0x744cu, "amdgpu", "AMD Radeon RX 7900 XTX (RADV NAVI31)"),
+            "Real AMD RADV GPU must be accepted");
+    require(isHardwareLinuxGpu(0x8086u, 0x56a0u, "xe", "Intel Arc A770 (ANV DG2)"),
+            "Real Intel Arc GPU must be accepted");
+    require(isHardwareLinuxGpu(0x10deu, 0x2684u, "nvidia", "NVIDIA GeForce RTX 4090"),
+            "Real NVIDIA GPU must be accepted");
+}
+
+void testSysfsScanAndStableIdentity() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() / ("rawlab-linux-ai-sysfs-" + std::to_string(stamp));
+    const fs::path pciRoot = root / "pci";
+    const fs::path modRoot = root / "module";
+    fs::remove_all(root);
+
+    try {
+        // 1. Intel integrated GPU on root bus 0000:00:02.0 (VGA 0x030000)
+        createPciFixture(pciRoot, modRoot, "0000:00:02.0", "0x030000", "0x8086", "0x46a6",
+                         "0x17aa", "0x22e8", "i915", "6.8.0-i915");
+        // 2. AMD discrete GPU on secondary bus 0000:01:00.0 (VGA 0x030000) with VRAM
+        createPciFixture(pciRoot, modRoot, "0000:01:00.0", "0x030000", "0x1002", "0x744c",
+                         "0x1002", "0x0e3a", "amdgpu", "6.8.0-amdgpu", "25769803776");
+        // 3. NVIDIA headless compute GPU on 0000:02:00.0 (3D controller 0x030200)
+        createPciFixture(pciRoot, modRoot, "0000:02:00.0", "0x030200", "0x10de", "0x2684",
+                         "0x10de", "0x16a0", "nvidia", "560.35.03");
+        // 4. VirtIO virtual GPU — must be filtered out
+        createPciFixture(pciRoot, modRoot, "0000:00:05.0", "0x030000", "0x1af4", "0x1050",
+                         "0x1af4", "0x1100", "virtio-pci", "6.8");
+        // 5. Non-display NIC (0x020000) — must be filtered out
+        createPciFixture(pciRoot, modRoot, "0000:00:1f.6", "0x020000", "0x8086", "0x15fb",
+                         "0x17aa", "0x22e8", "e1000e", "6.8");
+
+        const auto gpus = scanLinuxPciGpus(pciRoot, modRoot);
+        require(gpus.size() == 3, "Expected exactly 3 hardware GPUs (VGA + 3D controller), skipping VirtIO and NIC");
+        require(gpus[0].pciSlot == "0000:00:02.0" && gpus[0].vendor == 0x8086u && gpus[0].integrated,
+                "Intel root-bus VGA GPU must be classified as integrated");
+        require(gpus[1].pciSlot == "0000:01:00.0" && gpus[1].vendor == 0x1002u && !gpus[1].integrated &&
+                    gpus[1].vramBytes == 25769803776ull,
+                "AMD discrete GPU must report VRAM and discrete classification");
+        require(gpus[2].pciSlot == "0000:02:00.0" && gpus[2].pciClass == 0x030200u && gpus[2].vendor == 0x10deu &&
+                    !gpus[2].integrated,
+                "NVIDIA 0x030200 3D controller must be accepted as discrete GPU");
+
+        require(normalizeLinuxPciSlot("01:00.0") == "0000:01:00.0", "Short PCI slot must canonicalize");
+        const std::string amdIdA = linuxAiDeviceId(gpus[1]);
+        LinuxPciGpuInfo amdCopy = gpus[1];
+        amdCopy.pciSlot = "01:00.0";
+        require(amdIdA == linuxAiDeviceId(amdCopy) && amdIdA.rfind("pci:", 0) == 0,
+                "pci:<sha256> ID must be canonical and deterministic");
+        require(amdIdA != linuxAiDeviceId(gpus[0]) && amdIdA != linuxAiDeviceId(gpus[2]),
+                "Distinct PCI GPUs must produce distinct device IDs");
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+        throw;
+    }
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+void testBindingRankingAndSelection() {
+    LinuxPciGpuInfo intel{};
+    intel.pciSlot = "0000:00:02.0";
+    intel.vendor = 0x8086u;
+    intel.device = 0x46a6u;
+    intel.driverName = "i915";
+    intel.driverVersion = "6.8.1";
+    intel.integrated = true;
+
+    LinuxPciGpuInfo nvidia{};
+    nvidia.pciSlot = "0000:02:00.0";
+    nvidia.vendor = 0x10deu;
+    nvidia.device = 0x2684u;
+    nvidia.driverName = "nvidia";
+    nvidia.driverVersion = "560.35.03";
+    nvidia.vramBytes = 24ull * 1024 * 1024 * 1024;
+    nvidia.integrated = false;
+
+    LinuxEpDeviceInfo cpuEp{};
+    cpuEp.epName = "CPUExecutionProvider";
+    cpuEp.hardwareType = 0;  // CPU
+    cpuEp.sessionProbePassed = true;
+
+    LinuxEpDeviceInfo softwareWebGpu{};
+    softwareWebGpu.epName = "WebGpuExecutionProvider";
+    softwareWebGpu.hardwareType = 1;
+    softwareWebGpu.deviceName = "llvmpipe (LLVM 18)";
+    softwareWebGpu.sessionProbePassed = true;
+
+    LinuxEpDeviceInfo failedIntel{};
+    failedIntel.epName = "WebGpuExecutionProvider";
+    failedIntel.hardwareType = 1;
+    failedIntel.vendorId = 0x8086u;
+    failedIntel.deviceId = 0x46a6u;
+    failedIntel.pciBusId = "0000:00:02.0";
+    failedIntel.deviceName = "Intel Iris Xe";
+    failedIntel.sessionProbePassed = false;
+    failedIntel.probeError = "Dawn failed to compile probe shader";
+
+    LinuxEpDeviceInfo intelOk = failedIntel;
+    intelOk.sessionProbePassed = true;
+    intelOk.probeError.clear();
+
+    LinuxEpDeviceInfo nvidiaCuda{};
+    nvidiaCuda.epName = "CUDAExecutionProvider";
+    nvidiaCuda.hardwareType = 1;
+    nvidiaCuda.vendorId = 0x10deu;
+    nvidiaCuda.deviceId = 0x2684u;
+    nvidiaCuda.pciBusId = "02:00.0";
+    nvidiaCuda.deviceName = "NVIDIA RTX 4090";
+    nvidiaCuda.isDiscrete = true;
+    nvidiaCuda.isPluginEp = true;
+    nvidiaCuda.sessionProbePassed = true;
+
+    LinuxEpDeviceInfo nvidiaWebGpu = nvidiaCuda;
+    nvidiaWebGpu.epName = "WebGpuExecutionProvider";
+    nvidiaWebGpu.isPluginEp = false;
+
+    // 1. CPU & software-only EPs must never yield an available adapter.
+    {
+        const auto adapters = buildLinuxAiAdapters({intel}, {cpuEp, softwareWebGpu});
+        require(adapters.size() == 1 && !adapters[0].available,
+                "PCI GPU without valid hardware EP must remain unavailable");
+        bool threw = false;
+        try { (void)selectLinuxAiAdapter(adapters, ""); }
+        catch (const std::runtime_error&) { threw = true; }
+        require(threw, "Auto selection must fail when no hardware GPU EP is available");
+    }
+
+    // 2. Failed session probe must not be selected; available integrated GPU IS selected if discrete failed.
+    {
+        LinuxEpDeviceInfo failedNvidia = nvidiaWebGpu;
+        failedNvidia.sessionProbePassed = false;
+        const auto adapters = buildLinuxAiAdapters({intel, nvidia}, {intelOk, failedNvidia});
+        const auto chosen = selectLinuxAiAdapter(adapters, "");
+        require(chosen.id == linuxAiDeviceId(intel) && chosen.provider == "WebGPU",
+                "Auto must skip discrete GPU whose session probe failed and pick healthy hardware iGPU");
+    }
+
+    // 3. Same GPU with both CUDA and WebGPU prefers WebGPU (rank 0 < CUDA rank 2), and discrete > integrated.
+    {
+        const auto adapters = buildLinuxAiAdapters({intel, nvidia}, {intelOk, nvidiaCuda, nvidiaWebGpu});
+        require(adapters.size() == 2, "Multiple EPs on same PCI slot must deduplicate cleanly");
+        const auto chosen = selectLinuxAiAdapter(adapters, "");
+        require(chosen.id == linuxAiDeviceId(nvidia) && chosen.provider == "WebGPU",
+                "Auto must prefer discrete GPU with WebGPU over CUDA and over iGPU");
+
+        // Explicit selection of integrated GPU is respected regardless of enumeration order.
+        const auto reordered = buildLinuxAiAdapters({nvidia, intel}, {nvidiaWebGpu, intelOk});
+        const auto manual = selectLinuxAiAdapter(reordered, linuxAiDeviceId(intel));
+        require(manual.id == linuxAiDeviceId(intel), "Explicit integrated GPU selection must be respected across reorderings");
+
+        // Driver update or provider switch must invalidate cache identity.
+        auto updatedDriver = chosen;
+        updatedDriver.driverVersion = "570.00.00";
+        require(linuxAiAdapterIdentity(chosen) != linuxAiAdapterIdentity(updatedDriver),
+                "Driver update must invalidate Linux AI runtime identity");
+        auto switchedProvider = chosen;
+        switchedProvider.provider = "CUDA";
+        require(linuxAiAdapterIdentity(chosen) != linuxAiAdapterIdentity(switchedProvider),
+                "Provider change must invalidate Linux AI runtime identity");
+
+        // Missing or ambiguous explicit ID must throw without silent reroute.
+        bool missingRejected = false;
+        try { (void)selectLinuxAiAdapter(adapters, "pci:does-not-exist"); }
+        catch (const std::runtime_error&) { missingRejected = true; }
+        require(missingRejected, "Missing explicit GPU ID must throw");
+
+        bool ambiguousRejected = false;
+        try { (void)selectLinuxAiAdapter({chosen, chosen}, chosen.id); }
+        catch (const std::runtime_error&) { ambiguousRejected = true; }
+        require(ambiguousRejected, "Ambiguous explicit GPU ID must throw");
+
+        // JSON schema check
+        const auto parsed = nlohmann::json::parse(formatLinuxAiDevicesJSON(adapters));
+        require(parsed.at("version") == 1 && parsed.at("devices").is_array() && parsed.at("devices").size() == 2,
+                "Device JSON must be version 1 with 2 adapters");
+        require(parsed.at("recommended_id") == linuxAiDeviceId(nvidia),
+                "recommended_id must match selected discrete adapter");
+        require(parsed.at("devices")[0].contains("provider") && parsed.at("devices")[0].contains("driver_version"),
+                "Device JSON entries must expose provider and driver_version");
+    }
+}
+
+void testSingleTargetBinding() {
+    const LinuxVulkanDeviceInfo amd{0x1002u, 0x744cu, 1u, "AMD Radeon RX 7900 XTX (RADV NAVI31)", true, true};
+    const LinuxVulkanDeviceInfo intel{0x8086u, 0x46a6u, 1u, "Intel Iris Xe", true, false};
+    const LinuxVulkanDeviceInfo lavapipe{0x10005u, 0u, 1u, "llvmpipe (LLVM 18.1.3, 256 bits)", false, false};
+
+    require(linuxWebGpuBindingError({amd}, 0x1002u, 0x744cu).empty(), "The only Vulkan GPU must be accepted");
+    const auto rejected = [&](const std::vector<LinuxVulkanDeviceInfo>& devices) {
+        return !linuxWebGpuBindingError(devices, 0x1002u, 0x744cu).empty();
+    };
+    require(rejected({}), "WebGPU without a Vulkan driver must be rejected");
+    require(rejected({lavapipe}), "Software-only Vulkan must be rejected");
+    require(rejected({amd, lavapipe}), "Dawn could still pick lavapipe, so a visible software driver must be rejected");
+    require(rejected({amd, intel}) && rejected({intel, amd}), "Two Vulkan GPUs leave the choice to Dawn");
+    require(rejected({amd, amd}), "Two identical Vulkan GPUs leave the choice to Dawn");
+    require(rejected({intel}), "A GPU without its own Vulkan driver must not borrow another GPU");
+
+    LinuxPciGpuInfo nvidia{};
+    nvidia.vendor = 0x10deu;
+    LinuxPciGpuInfo other{};
+    other.vendor = 0x8086u;
+    require(linuxCudaBindingError({nvidia, other}).empty(), "A single NVIDIA GPU must be accepted for CUDA");
+    require(!linuxCudaBindingError({nvidia, nvidia}).empty(), "CUDA device order is unproven with two NVIDIA GPUs");
+    require(!linuxCudaBindingError({other}).empty(), "CUDA without an NVIDIA GPU must be rejected");
+}
+
+void testProducerAndOomHelpers() {
+    require(isLinuxGpuProducerName("WebGPU"), "WebGPU must be valid GPU producer");
+    require(isLinuxGpuProducerName("CUDA"), "CUDA must be valid GPU producer");
+    require(isLinuxGpuProducerName("MIGraphX"), "MIGraphX must be valid GPU producer");
+    require(isLinuxGpuProducerName("OpenVINO-GPU"), "OpenVINO-GPU must be valid GPU producer");
+    require(isLinuxGpuProducerName("TensorRT"), "TensorRT must be valid GPU producer");
+    require(isLinuxGpuProducerName("LinuxGPU:CustomEp"), "LinuxGPU:* must be valid GPU producer");
+    require(!isLinuxGpuProducerName(""), "Empty producer must be rejected");
+    require(!isLinuxGpuProducerName("CPU"), "CPU producer must be rejected");
+    require(!isLinuxGpuProducerName("CPUExecutionProvider"), "CPUExecutionProvider must be rejected");
+    require(!isLinuxGpuProducerName("llvmpipe"), "llvmpipe must be rejected");
+
+    require(classifyLinuxAiProvider("CPUExecutionProvider", true) == LinuxAiProviderKind::Unknown,
+            "CPUExecutionProvider must be rejected even if flagged as plugin");
+    require(canonicalLinuxAiProviderName("CPUExecutionProvider", true).empty(),
+            "CPUExecutionProvider canonical name must be empty");
+
+    require(isLinuxAiOutOfMemoryMessage("CUDA failure: cudaErrorMemoryAllocation"), "CUDA OOM not detected");
+    require(isLinuxAiOutOfMemoryMessage("Dawn Vulkan error: VK_ERROR_OUT_OF_DEVICE_MEMORY"), "Vulkan OOM not detected");
+    require(isLinuxAiOutOfMemoryMessage("hipErrorOutOfMemory while allocating tensor"), "HIP OOM not detected");
+    require(isLinuxAiOutOfMemoryMessage("std::bad_alloc"), "bad_alloc not detected");
+    require(!isLinuxAiOutOfMemoryMessage("Invalid zoom factor in graph"), "Non-OOM 'zoom' falsely flagged as OOM");
+    require(!isLinuxAiOutOfMemoryMessage("Invalid protobuf header"), "Non-OOM error falsely flagged as OOM");
+
+    const std::string enrichedQuality = enrichLinuxAiMemoryError(
+        "VK_ERROR_OUT_OF_DEVICE_MEMORY", true, 8192ull * 1024 * 1024, 6144ull * 1024 * 1024);
+    require(enrichedQuality.find("6144 MB used / 8192 MB budget, 2048 MB available") != std::string::npos,
+            "Enriched OOM error missing VRAM stats");
+    require(enrichedQuality.find("Fast") != std::string::npos,
+            "Quality OOM error missing Fast-mode suggestion");
+    const std::string enrichedFast = enrichLinuxAiMemoryError(
+        "VK_ERROR_OUT_OF_DEVICE_MEMORY", false, 8192ull * 1024 * 1024, 6144ull * 1024 * 1024);
+    require(enrichedFast.find("Fast") == std::string::npos,
+            "Non-Quality OOM error should not suggest switching to Fast");
+    require(enrichLinuxAiMemoryError("Invalid protobuf", true, 8192ull * 1024 * 1024, 0) == "Invalid protobuf",
+            "Non-OOM error must remain unaltered");
+}
+
+}  // namespace
+
+int main() {
+    try {
+        testSoftwareAndVirtualFilters();
+        testSysfsScanAndStableIdentity();
+        testBindingRankingAndSelection();
+        testSingleTargetBinding();
+        testProducerAndOomHelpers();
+        std::cout << "PASS Linux AI GPU hardware policy, sysfs scan, EP binding, ranking, and OOM diagnostics\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        return 1;
+    }
+}
