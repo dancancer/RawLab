@@ -180,10 +180,12 @@ void DevelopWorker::resetPhotoState(bool clearWarmPoolFlag) {
     loadedHasRawCapabilities_ = false;
     loadedInitialLensReport_ = {};
     loadedLensInspected_ = false;
+    surfaceSizeCache_.clear();
     commitTracker_.invalidate();
 
     destroySession();
     if (clearWarmPoolFlag) {
+        dmabufPool_.clear();
         clearWarmPool();
     } else {
         updateCachedRasterMetric();

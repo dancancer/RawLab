@@ -4348,7 +4348,8 @@
         {"name": "SONY2FUJI_GPU_SURFACE_NONE", "value": 0},
         {"name": "SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE", "value": 1},
         {"name": "SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE", "value": 2},
-        {"name": "SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER", "value": 3}
+        {"name": "SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER", "value": 3},
+        {"name": "SONY2FUJI_GPU_SURFACE_LINUX_DMABUF", "value": 4}
       ]
     },
     {

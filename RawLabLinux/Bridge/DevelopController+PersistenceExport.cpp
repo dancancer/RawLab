@@ -230,8 +230,10 @@ QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int
     sony2fuji_buffer previewBuf{};
     const sony2fuji_buffer* previewPtr = nullptr;
     QImage rgba;
-    if (latestEditedFrame_ && !latestEditedFrame_->image.isNull()) {
-        rgba = latestEditedFrame_->image;
+    if (latestEditedFrame_) {
+        rgba = latestEditedFrame_->resolveCpuImage();
+    }
+    if (!rgba.isNull()) {
         if (rgba.format() != QImage::Format_RGBA8888) {
             rgba = rgba.convertToFormat(QImage::Format_RGBA8888);
         }
@@ -465,7 +467,31 @@ void DevelopController::setPreviewLongEdge(int edge) {
     }
 }
 
+void DevelopController::recoverFromDmabufFallback() {
+    if (!hasPhoto_) return;
+    if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_ &&
+        latestEditedFrame_->paramEpoch == paramEpoch_ &&
+        latestEditedFrame_->image.isNull() && latestEditedFrame_->dmabuf) {
+        scheduleRender(false);
+    }
+    if (comparingBefore_ && !neutralComparePending_ && neutralFrame_ &&
+        neutralFrame_->photoEpoch == photoEpoch_ &&
+        neutralFrame_->image.isNull() && neutralFrame_->dmabuf) {
+        scheduleNeutralCompareRender();
+    }
+    if (loupe_ && loupe_->splitCompareActive()) {
+        const auto& before = loupe_->splitBeforeFrame();
+        if (before && before->photoEpoch == photoEpoch_ &&
+            before->compareToken == loupe_->currentSplitCompareToken() &&
+            before->image.isNull() && before->dmabuf) {
+            scheduleSplitBeforeRender();
+        }
+    }
+}
+
 void DevelopController::attachViewport(RawViewportItem* viewport) {
+    disconnect(vpDmabufCapConn_);
+    disconnect(vpDmabufFailConn_);
     if (viewport_ && viewport_ != viewport) {
         disconnect(viewport_, &RawViewportItem::effectiveFitScaleChanged, this, &DevelopController::viewChanged);
     }
@@ -473,6 +499,17 @@ void DevelopController::attachViewport(RawViewportItem* viewport) {
     if (viewport_) {
         connect(viewport_, &RawViewportItem::effectiveFitScaleChanged,
                 this, &DevelopController::viewChanged, Qt::UniqueConnection);
+        vpDmabufCapConn_ = connect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, [this](bool supported) {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            if (!supported) recoverFromDmabufFallback();
+        });
+        vpDmabufFailConn_ = connect(viewport_, &RawViewportItem::dmabufImportFailed, this, [this]() {
+            if (worker_ && viewport_) worker_->setViewportDmabufCaps(viewport_->dmabufContextCaps());
+            recoverFromDmabufFallback();
+        });
+    }
+    if (worker_) {
+        worker_->setViewportDmabufCaps(viewport_ ? viewport_->dmabufContextCaps() : DmabufContextCaps{});
     }
     syncViewportTransform();
     if (viewport_ && hasPhoto_) {
@@ -607,8 +644,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
 
     const uint32_t prevNativeW = nativeWidth_;
     const uint32_t prevNativeH = nativeHeight_;
-    imageWidth_ = frame->image.width();
-    imageHeight_ = frame->image.height();
+    imageWidth_ = frame->frameWidth();
+    imageHeight_ = frame->frameHeight();
     if (frame->nativeWidth > 0u && frame->nativeHeight > 0u) {
         nativeWidth_ = frame->nativeWidth;
         nativeHeight_ = frame->nativeHeight;

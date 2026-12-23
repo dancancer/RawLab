@@ -2965,7 +2965,8 @@ typedef enum sony2fuji_gpu_surface_kind {
     SONY2FUJI_GPU_SURFACE_NONE = 0,
     SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE = 1,
     SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE = 2,
-    SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER = 3
+    SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER = 3,
+    SONY2FUJI_GPU_SURFACE_LINUX_DMABUF = 4
 } sony2fuji_gpu_surface_kind;
 
 typedef enum sony2fuji_stats_flag {
@@ -2984,6 +2985,13 @@ typedef enum sony2fuji_executor_stage_kind {
 #define SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION 1u
 #define SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION 1u
 
+/* For SONY2FUJI_GPU_SURFACE_LINUX_DMABUF (4):
+ * - Import mode ((flags & 2u) == 0u): native_handle points to const int32_t open DMA-BUF fd (>= 0, borrowed);
+ *   pixel_format is RGBA8 (DRM_FORMAT_ABGR8888) or BGRA8 (DRM_FORMAT_ARGB8888); stride_bytes >= width*4;
+ *   resource_offset = plane-0 byte offset; (flags & 1u) supplies 64-bit DRM modifier in (adapter_luid_high, adapter_luid_low).
+ * - Export mode ((flags & 2u) != 0u): native_handle points to 32-byte POD { int32_t fd; uint32_t drm_fourcc;
+ *   uint32_t stride_bytes; uint32_t offset_bytes; uint64_t drm_modifier; uint32_t plane_count; uint32_t reserved; };
+ *   engine exports single-plane DMA-BUF fd >= 0 via EGL_MESA_image_dma_buf_export (caller owns & closes fd). */
 typedef struct sony2fuji_gpu_surface_desc_v1 {
     uint32_t version;
     uint32_t struct_size;

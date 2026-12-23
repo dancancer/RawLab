@@ -289,7 +289,7 @@ GlesPhotoContext::~GlesPhotoContext() {
                 deleteProgramIfSet(outputPostProgram);
                 deleteProgramIfSet(lmMasksProgram);
                 deleteProgramIfSet(lmBlurProgram);
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
                 deleteProgramIfSet(surfaceStoreProgram);
                 deleteProgramIfSet(surfaceStatsProgram);
                 deleteProgramIfSet(surfaceBlitProgram);
@@ -352,14 +352,14 @@ void GlesPhotoContext::initialize() {
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &block);
     glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &textureLimit);
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture2D);
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     tex2DLimit = maxTexture2D;
 #endif
     glGetIntegerv(GL_MAX_COMPUTE_SHARED_MEMORY_SIZE, &maxSharedMem);
     glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &maxSsboBlocks);
     if (invocations < int(kWorkgroup) || groupSize < int(kWorkgroup) || groups < 1 || block <= 0 || maxSsboBlocks < 4)
         throw GpuUnavailableError("Insufficient compute limits");
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     hwExt = probeGlesHwBufferExt(display);
 #endif
     blockLimit = static_cast<size_t>(block);
@@ -534,7 +534,7 @@ void GlesPhotoContext::releaseWorkspace() {
                    anyBufferLive(chromaBuffers, chromaCapacities, 0, 8) ||
                    anyBufferLive(chromaCoarseBufs, chromaCoarseCapacities, 0, 4) ||
                    anyBufferLive(spotHealBuffers, spotHealCapacities, 0, 2);
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     if (surfaceStagingTex != 0 || (statsClipBuf != 0 && statsClipCapacity > 0)) {
         anyLive = true;
     }
@@ -552,7 +552,7 @@ void GlesPhotoContext::releaseWorkspace() {
         shrinkBufferGroup(chromaBuffers, chromaCapacities, 0, 8);
         shrinkBufferGroup(chromaCoarseBufs, chromaCoarseCapacities, 0, 4);
         shrinkBufferGroup(spotHealBuffers, spotHealCapacities, 0, 2);
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
         if (surfaceStagingTex) {
             glDeleteTextures(1, &surfaceStagingTex);
             surfaceStagingTex = 0;
