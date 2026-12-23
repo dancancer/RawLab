@@ -247,10 +247,11 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         autoSnap.createdAtMs = prov.sourceTimestampMs > 0 ? prov.sourceTimestampMs : nowMs;
 
         Json adjustments = req.at("adjustments");
-        // 代理送回的图像蒙版不带 data：等锁内读到照片当前的蒙版，补齐后再校验。
-        const bool fillMasks = store::needsStoredRasterMask(adjustments.value("local_masks", Json()));
-        ParsedAdjustments parsedAdj;
-        if (!fillMasks) parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+        // 代理送回的图像蒙版不带 data，要等锁内读到照片当前的蒙版才能补齐校验；其他字段先校验，不合格就不碰存储。
+        const bool lacksMaskData = store::lacksRasterData(adjustments.value("local_masks", Json()));
+        Json checkable = adjustments;
+        if (lacksMaskData) checkable.erase("local_masks");
+        ParsedAdjustments parsedAdj = parseAndValidateAdjustments(checkable, isRaster, filmId, masterRecipeId);
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
@@ -276,13 +277,19 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
         const std::filesystem::path editsFile = platform::resolveControlledSubpath(dataDir, "Edits", "edits.json");
         const bool isWindows = (*target == GuiStorePlatform::Windows);
+        std::error_code ignored;
+        if (lacksMaskData && !std::filesystem::exists(editsFile, ignored) &&
+            !std::filesystem::exists(platform::resolveControlledSubpath(dataDir, "Edits", "edits.db"), ignored)) {
+            // 还没有任何编辑记录，补不齐；先拒绝，免得留下一个空的编辑库。
+            (void)store::fillRasterMaskData(adjustments.at("local_masks"), "");
+        }
         auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
 
         bool hadExisting = false;
         Json resultMeta;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
-            if (fillMasks) {
-                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""));
+            if (adjustments.contains("local_masks") &&
+                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
                 parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
             }
             if (!isWindows) {
@@ -322,6 +329,34 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         return GuiStoreResult{false, GuiStoreStatus::OutOfMemory, "out_of_memory", "Out of memory", ""};
     } catch (const std::exception& err) {
         return GuiStoreResult{false, GuiStoreStatus::InvalidArgument, "invalid_argument", err.what(), ""};
+    }
+}
+
+GuiStoreResult completeSnapshotImageMasks(const std::string& requestJson, const std::string& currentEditJson) {
+    try {
+        Json request = Json::parse(requestJson, nullptr, false);
+        const bool isText = request.is_object() && request.contains("payload_json");
+        Json payload = request.is_object() ? request.value(isText ? "payload_json" : "payload", Json()) : Json();
+        // 格式不对的请求原样交回，由创建快照的一步报错。
+        if (isText) payload = payload.is_string() ? Json::parse(payload.get<std::string>(), nullptr, false) : Json();
+        bool changed = false;
+        const std::function<void(Json&)> complete = [&](Json& node) {
+            for (auto& field : node.items()) {
+                if (field.key() != "localMasks" && field.key() != "LocalMasks") {
+                    if (field.value().is_object()) complete(field.value());
+                } else if (store::fillRasterMaskData(field.value(), currentEditJson)) {
+                    (void)parseAndValidateAdjustments(Json{{"local_masks", field.value()}}, false, "", std::nullopt);
+                    changed = true;
+                }
+            }
+        };
+        if (payload.is_object()) complete(payload);
+        if (!changed) return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", requestJson};
+        if (isText) (void)store::parseStrictJsonObject(request.at("payload_json").get<std::string>(), 2, "invalid_argument");
+        request[isText ? "payload_json" : "payload"] = isText ? Json(dumpCompactJson(payload)) : payload;
+        return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(request)};
+    } catch (const StoreError& err) {
+        return makeError(err);
     }
 }
 

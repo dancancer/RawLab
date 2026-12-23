@@ -1344,10 +1344,11 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     return reply.structured_content["result"]
 
                 await call("sync_photo_edit", photo_path=str(source), adjustments={"local_masks": masks}, auto_snapshot=False)
+                # Created and listed by the same path: sync keys photos under /private/var as /var, which list does not.
                 for session in range(45):
-                    synced = await call("sync_photo_edit", photo_path=str(source), adjustments={"exposure": session / 100},
-                                        auto_snapshot=True, snapshot_session_id=f"s{session}", snapshot_name=f"Session {session}")
-                listing = await call("list_edit_snapshots", photo_key=synced["photo_path"])
+                    await call("create_edit_snapshot", photo_key=str(source), rendition="sdr", name=f"Session {session}",
+                               payload={"settings": {"exposure": session / 100, "localMasks": masks}})
+                listing = await call("list_edit_snapshots", photo_key=str(source))
                 self.assertEqual(len(listing["snapshots"]), 45)
                 self.assertLess(len(json.dumps(listing)), len(data) * 2)
 

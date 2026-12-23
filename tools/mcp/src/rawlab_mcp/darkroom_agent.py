@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
-from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, strip_thinking_blocks, without_raster_data
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, settle_image_masks, strip_thinking_blocks, without_raster_data
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -643,9 +643,6 @@ class DarkroomSessionResult:
     error_code: str | None = None
     error_message: str | None = None
 
-    def add_clamped(self, fields: list[str]) -> None:
-        self.clamped_or_scrubbed_fields += [fid for fid in fields if fid not in self.clamped_or_scrubbed_fields]
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
@@ -789,9 +786,12 @@ class DarkroomAgentOrchestrator:
                         rendition=rendition,
                     )
                     override_payload = {"units": override_in.get("units", "ui"), "changes": sanitized_ov}
-                    if override_in.get("mask_stack") is not None:
+                    if "mask_stack" in override_in and override_in["mask_stack"] is not None:
                         override_payload["mask_stack"] = override_in["mask_stack"]
-                    prev_resp = self.backend.render_preview(target_photo_path=photo_path or None, adjustments_override=override_payload)
+                    prev_resp = self.backend.render_preview(
+                        target_photo_path=photo_path or None,
+                        adjustments_override=override_payload,
+                    )
                     if isinstance(prev_resp.get("image_base64"), str):
                         last_preview_b64 = prev_resp["image_base64"]
                         last_preview_mime = "image/png" if prev_resp.get("format") == "png" else "image/jpeg"
@@ -824,7 +824,9 @@ class DarkroomAgentOrchestrator:
                     spec_v25=self.spec_v25,
                     rendition=rendition,
                 )
-                result.add_clamped(clamped)
+                for fid in clamped:
+                    if fid not in result.clamped_or_scrubbed_fields:
+                        result.clamped_or_scrubbed_fields.append(fid)
 
                 turn_confirm = bool(confirm_large_jump or turn.get("confirm_large_jump", False))
                 check_large_jump(
@@ -852,15 +854,13 @@ class DarkroomAgentOrchestrator:
                     provenance=prov,
                     undo_group_label=f"Agent: {prov['source_note'][:64] or 'Darkroom Edit'}",
                 )
-                refused = [str(fid) for fid in apply_resp.get("clamped_fields") or [] if fid not in clamped]
-                result.add_clamped(refused)
-                # The next turn must start from the masks the window now holds, not from the ones listed at the start.
-                if isinstance(apply_resp.get("state_ui"), dict):
-                    next_ui["local.masks"] = apply_resp["state_ui"].get("local.masks")
+                next_ui, mask_stack, refused = settle_image_masks(apply_resp, current_ui=current_ui, next_ui=next_ui, mask_stack=mask_stack)
+                clamped += [fid for fid in refused if fid not in clamped]
+                result.clamped_or_scrubbed_fields += [fid for fid in refused if fid not in result.clamped_or_scrubbed_fields]
                 current_ui = next_ui
                 result.final_ui_state = dict(current_ui)
                 result.final_source_kind = prov["source_kind"]
-                if mask_stack is not None and "local.masks" not in refused:
+                if mask_stack is not None:
                     result.final_mask_stack = mask_stack
                     result.undo_reverts_mask_stack_v1 = True
                 if result.baseline_snapshot_id is None:
@@ -878,7 +878,7 @@ class DarkroomAgentOrchestrator:
                     "step": step_idx,
                     "action": "apply_edits",
                     "is_convergence_step": is_conv,
-                    "clamped_fields": clamped + refused,
+                    "clamped_fields": clamped,
                     "baseline_snapshot_id": result.baseline_snapshot_id,
                     "provenance": prov,
                 })
