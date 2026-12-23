@@ -57,13 +57,19 @@ enum SubjectMaskChecks {
                   "a small mask is not enlarged and keeps soft edges")
 
         var state: UInt64 = 1
-        let noise = try floatMask(width: 2048, height: 2048) { _, _ in
+        func random() -> Float {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Float(state >> 40) / Float(1 << 24)
         }
+        let noise = try floatMask(width: 2048, height: 2048) { _, _ in random() }
+        // 一条噪点带：1536 时编码超限，缩到 1024 后放得下。
+        let busy = try floatMask(width: 2048, height: 2048) { _, y in y < 340 ? random() : 0 }
+        let reduced = try SubjectMaskDetector.raster(from: busy)
+        try check(reduced.width == 1024 && reduced.height == 1024 && reduced.data.utf8.count <= 262_144,
+                  "a mask over the size limit is retried at a smaller size (\(reduced.data.utf8.count) characters)")
         let blank = try floatMask(width: 64, height: 64) { _, _ in 0 }
         for (label, buffer, expected) in [("an empty mask", blank, SubjectMaskFailure.noSubject),
-                                          ("a mask over the size limit", noise, .maskTooLarge)] {
+                                          ("a mask over the size limit at every size", noise, .maskTooLarge)] {
             do {
                 _ = try SubjectMaskDetector.raster(from: buffer)
                 throw NSError(domain: "\(label) was accepted", code: 1)
@@ -237,7 +243,7 @@ enum SubjectMaskChecks {
         model.selectSubject(); try wait("failure") { !model.isSelectingSubject }
         try check(model.subjectMaskFailure == .failed, "an unexpected error is reported as a failure")
 
-        let empty = try SubjectMaskDetector.encode([UInt8](repeating: 0, count: 2048 * 2048), width: 2048, height: 2048)
+        let empty = try SubjectMaskDetector.encode([UInt8](repeating: 0, count: 2048 * 2048), width: 2048, height: 2048)!
         let full = LocalMaskRaster(width: 2048, height: 2048, data: empty)!
         model.detectSubjectOperation = { _, _ in full }
         for _ in 0..<2 { model.selectSubject(); try wait("full mask") { !model.isSelectingSubject } }
@@ -275,7 +281,7 @@ enum SubjectMaskChecks {
 
     private static func threshold(_ image: CGImage) throws -> LocalMaskRaster {
         let gray = try grayPixels(image)
-        let data = try SubjectMaskDetector.encode(gray.pixels.map { $0 > 110 ? 255 : 0 }, width: gray.width, height: gray.height)
+        let data = try SubjectMaskDetector.encode(gray.pixels.map { $0 > 110 ? 255 : 0 }, width: gray.width, height: gray.height)!
         return LocalMaskRaster(width: gray.width, height: gray.height, data: data, source: "test")!
     }
 
