@@ -46,6 +46,7 @@ struct CameraDeviceHolder {
 
 // Sony 相机打开“访问验证”后，连接前要由用户核对的内容。密码不在这里，也不落盘。
 struct CameraAccessPrompt {
+    QString user;         // 上次用过的用户名，可能为空
     QString fingerprint;  // 相机出示的公钥指纹，形如 SHA256:…，与相机屏幕上的一致才可信
     QString keyType;
     bool changed = false;   // 这个地址以前确认过别的指纹
@@ -55,7 +56,7 @@ struct CameraAccessPrompt {
 struct CameraError {
     CameraErrorCode code = CameraErrorCode::None;
     QString detail;  // 诊断信息，不直接展示给用户
-    std::optional<CameraDeviceHolder> holder;
+    std::optional<CameraDeviceHolder> holder = std::nullopt;
     std::optional<CameraAccessPrompt> access = std::nullopt;
 
     explicit operator bool() const noexcept { return code != CameraErrorCode::None; }

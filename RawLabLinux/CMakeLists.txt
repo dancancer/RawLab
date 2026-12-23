@@ -128,6 +128,14 @@ qt_add_library(rawlab_linux_core STATIC
     Tether/UsbDeviceHolder.h
     Tether/UsbDeviceHolder.cpp
     Tether/GphotoUsbTransport.h
+    Tether/Sony/SonyAccessStore.h
+    Tether/Sony/SonyAccessStore.cpp
+    Tether/Sony/SonyPtpipConnection.h
+    Tether/Sony/SonyPtpipConnection.cpp
+    Tether/Sony/SonySshTunnel.h
+    Tether/Sony/SonySshTunnel.cpp
+    Tether/Sony/SonyWifiImportTransport.h
+    Tether/Sony/SonyWifiImportTransport.cpp
     ${RAWLAB_GPHOTO2_SOURCES}
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
@@ -365,4 +373,25 @@ if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
         RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
     target_link_libraries(virtual_camera_tests PRIVATE rawlab_linux_core Qt6::Test)
     add_test(NAME virtual_camera_tests COMMAND virtual_camera_tests)
+endif()
+
+add_executable(fake_ssh tests/fake_ssh.cpp)
+target_compile_options(fake_ssh PRIVATE -Wall -Wextra)
+qt_add_executable(sony_wifi_transport_tests tests/sony_wifi_transport_tests.cpp)
+target_compile_options(sony_wifi_transport_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(sony_wifi_transport_tests PRIVATE RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>")
+target_link_libraries(sony_wifi_transport_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_dependencies(sony_wifi_transport_tests fake_ssh)
+add_test(NAME sony_wifi_transport_tests COMMAND sony_wifi_transport_tests)
+
+# 另有一组用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
+find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)
+if(RAWLAB_SSHD)
+    qt_add_executable(sony_ssh_client_tests tests/sony_ssh_client_tests.cpp)
+    target_compile_options(sony_ssh_client_tests PRIVATE -Wall -Wextra)
+    target_compile_definitions(sony_ssh_client_tests PRIVATE RAWLAB_SSHD="${RAWLAB_SSHD}")
+    target_link_libraries(sony_ssh_client_tests PRIVATE rawlab_linux_core Qt6::Network Qt6::Test)
+    add_test(NAME sony_ssh_client_tests COMMAND sony_ssh_client_tests)
+else()
+    message(STATUS "sony_ssh_client_tests: sshd not found, not built")
 endif()
