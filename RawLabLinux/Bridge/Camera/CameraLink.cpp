@@ -219,7 +219,10 @@ void CameraLink::fail(const CameraError& error) {
     if (problem.title.isEmpty()) return;
     if (error.code == CameraErrorCode::UnsupportedBuild) supported_ = false;
     // 列表读不出来又没有旧的可看，说明就写在空白处，不会被关掉后只剩一片空白。
-    if (connected() && !listed_ && photos_.count() == 0) {
+    // 被拒绝的操作与列表无关，要在用户当前那一页提示，也不能顶掉列表读不出来的原因。
+    const bool refused = error.code == CameraErrorCode::CameraBusy || error.code == CameraErrorCode::CapturePending ||
+        error.code == CameraErrorCode::WrongState;
+    if (!refused && connected() && !listed_ && photos_.count() == 0) {
         listProblem_ = (QStringList{problem.title} + problem.steps).join(QLatin1Char('\n'));
         emit listedChanged();
     } else {

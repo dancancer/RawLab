@@ -531,6 +531,23 @@ private slots:
         QCOMPARE(rig.cards(), QStringList());
     }
 
+    void aRefusedShutterPressIsShownWhenTheCardCouldNotBeListed() {
+        Rig rig;
+        rig.usbCamera->set([](FakeCamera& c) { c.listError = {CameraErrorCode::TooManyPhotos, {}}; });
+        rig.start();
+        rig.usb()->findCameras();
+        QTRY_COMPARE(rig.usb()->cameras().size(), 1);
+        rig.usb()->connectToCamera(0);
+        QTRY_VERIFY(rig.usb()->listProblem().contains(QStringLiteral("10000")));
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("ready"));
+        const QString reason = rig.usb()->listProblem();
+        // 第二次按下时第一次还在拍，相机会拒绝它。
+        rig.usb()->pressShutter();
+        rig.usb()->pressShutter();
+        QTRY_COMPARE(rig.usb()->problem(), QStringLiteral("相机正忙，请稍后再试。"));
+        QCOMPARE(rig.usb()->listProblem(), reason);
+    }
+
     void aHeldPhotoCanBeDiscarded() {
         Rig rig;
         rig.start();
