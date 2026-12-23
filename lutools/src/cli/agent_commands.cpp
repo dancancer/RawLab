@@ -509,6 +509,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (const int rc = parseAgentArgs(argc, argv, opts); rc != 0) return rc;
         if (opts.agentScopes && (!opts.analyze || opts.preview || opts.autoAdjust))
             return failCommand(opts, "invalid_argument", "--agent-scopes requires --analyze without --preview");
+        const bool otherCommand = opts.capabilities || opts.info || opts.isProbeInputProfile || opts.isListDngProfiles ||
+            opts.isImportXmp || opts.takeover || opts.savePreset || opts.syncPhotoEdit || opts.isSnapshotCommand;
+        if (otherCommand && (opts.autoAdjust || !opts.autoAdjustScene.empty()))
+            return failCommand(opts, "invalid_argument", "--auto-adjust and --scene cannot be combined with another command");
         if (opts.capabilities) return handleCapabilitiesCommand(opts);
         if (opts.isProbeInputProfile) return handleProbeInputProfileCommand(opts);
         if (opts.isListDngProfiles) return handleListDngProfilesCommand(opts);

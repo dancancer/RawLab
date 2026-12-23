@@ -23,7 +23,41 @@ def write_png(path, width, height, pixel):
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def read_png_mean(path):
+def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128):
+    """灰阶画面的合成 RAW：light 是灰在传感器上的真实比例，as_shot 是相机记录的（可以故意记错）。"""
+    def sample(x, y):
+        channel = (0, 1, 1, 2)[(y & 1) * 2 + (x & 1)]
+        return int(64 + 16000 * light[channel] * 2 ** (-6 + 5.2 * x / width + .3 * math.sin(y / 5)))
+
+    pixels = struct.pack(f"<{width * height}H", *(sample(x, y) for y in range(height) for x in range(width)))
+    ratio = lambda values: [part for value in values for part in (round(value * 10000), 10000)]
+    matrix = (3.2406, -1.5372, -.4986, -.9689, 1.8758, .0415, .0557, -.2040, 1.0570)
+    tags = [
+        (254, "I", [0]), (256, "I", [width]), (257, "I", [height]), (258, "H", [16]), (259, "H", [1]), (262, "H", [32803]),
+        (271, "s", b"RawLab\0"), (272, "s", b"Auto adjust fixture\0"), (273, "I", None), (274, "H", [1]), (277, "H", [1]),
+        (278, "I", [height]), (279, "I", [len(pixels)]), (284, "H", [1]), (33421, "H", [2, 2]), (33422, "B", [0, 1, 1, 2]),
+        (50706, "B", [1, 4, 0, 0]), (50707, "B", [1, 3, 0, 0]), (50708, "s", b"RawLab synthetic Bayer\0"), (50714, "I", [64]),
+        (50717, "I", [16383]), (50721, "i/", ratio(matrix)), (50728, "I/", ratio(as_shot)), (50778, "H", [21]),
+    ]
+    kinds = {"B": 1, "s": 2, "H": 3, "I": 4, "I/": 5, "i/": 10}
+    extra_at = 8 + 2 + 12 * len(tags) + 4
+    entries, extra = b"", b""
+    sizes = [len(v) if isinstance(v, bytes) else struct.calcsize(f"<{len(v)}{k[0]}") if v else 4 for _, k, v in tags]
+    pixels_at = extra_at + sum(size + (size & 1) for size in sizes if size > 4)
+    for (tag, kind, values), size in zip(tags, sizes):
+        values = [pixels_at] if values is None else values
+        data = values if isinstance(values, bytes) else struct.pack(f"<{len(values)}{kind[0]}", *values)
+        count = len(values) // (2 if kind.endswith("/") else 1)
+        if size > 4:
+            value = struct.pack("<I", extra_at + len(extra))
+            extra += data + b"\0" * (size & 1)
+        else:
+            value = data.ljust(4, b"\0")
+        entries += struct.pack("<HHI", tag, kinds[kind], count) + value
+    path.write_bytes(b"II*\0" + struct.pack("<IH", 8, len(tags)) + entries + b"\0" * 4 + extra + pixels)
+
+
+def read_png_mean(path, channel=1):
     data = path.read_bytes()
     position, packed = 8, b""
     while position < len(data):
@@ -54,7 +88,7 @@ def read_png_mean(path):
                 guess = left + up - corner
                 a, b, c = abs(guess - left), abs(guess - up), abs(guess - corner)
                 row[i] = (row[i] + (left if a <= b and a <= c else up if b <= c else corner)) & 255
-        total += sum(row[depth // 8::step])  # 绿色通道的高位字节
+        total += sum(row[channel * depth // 8::step])  # 所选通道的高位字节
         previous = row
     return total / (width * height)
 
@@ -110,6 +144,30 @@ class AutoAdjust(unittest.TestCase):
         plain = dict(result["recipe"], edits={"exposure": {"mode": "sensor"}})
         self.assertLess(read_png_mean(self.render(only, "pulled")), read_png_mean(self.render(plain, "plain")))
 
+    def green_excess(self, path):
+        red, green, blue = (read_png_mean(path, channel) for channel in range(3))
+        return green - (red + blue) / 2
+
+    def test_white_balance_correction_moves_grey_towards_neutral(self):
+        # 相机把红蓝记高了 8%，灰看起来偏绿；栅格图直接带绿。两条换算路径都要往洋红方向校。
+        raw, raster = self.root / "green.dng", self.root / "green.png"
+        write_dng(raw, (.54, 1.0, .675))
+        write_png(raster, 96, 64, lambda x, y: [int(v * (20 + 200 * x)) for v in (.95, 1.0, .95)])
+        for photo, mode in ((raw, "temperature"), (raster, "relative")):
+            with self.subTest(mode=mode):
+                result = self.result(photo)
+                balance = result["edits"]["white_balance"]
+                self.assertEqual(balance["mode"], mode)
+                exposure = {"exposure": {"mode": result["edits"]["exposure"]["mode"]}}
+                before = self.green_excess(self.render(dict(result["recipe"], edits=exposure), "before"))
+                after = self.green_excess(self.render(dict(result["recipe"], edits={**exposure, "white_balance": balance}), "after"))
+                self.assertGreater(before, 1)
+                self.assertLess(after, before * .8)
+                self.assertGreater(after, -before * .2)
+
+    def test_unknown_scene_luminance_is_null(self):
+        self.assertIsNone(self.result(self.dark)["metering"]["scene_luminance_log2"])
+
     def test_repeats_exactly_and_explains_every_item(self):
         first, second = self.result(self.dark), self.result(self.dark)
         for item in (first, second):
@@ -149,6 +207,8 @@ class AutoAdjust(unittest.TestCase):
         self.assertAlmostEqual(sum(scopes["histogram"]), 96 * 64, delta=128)
 
     def test_invalid_requests_fail_cleanly(self):
+        black = self.root / "black.png"
+        write_png(black, 32, 32, lambda x, y: [0, 0, 0])
         cases = (
             (("--auto-adjust", self.dark, "--scene", "sepia"), "invalid_argument"),
             (("--auto-adjust", self.dark, "--long-edge", "64"), "invalid_argument"),
@@ -156,6 +216,9 @@ class AutoAdjust(unittest.TestCase):
             (("--input", self.dark, "--analyze", "--scene", "night"), "invalid_argument"),
             (("--auto-adjust", self.dark, "--agent-scopes"), "invalid_argument"),
             (("--auto-adjust", self.root / "missing.png"), "io_error"),
+            (("--info", self.dark, "--auto-adjust", self.dark), "invalid_argument"),
+            (("--capabilities", "--scene", "night"), "invalid_argument"),
+            (("--auto-adjust", black), "unsupported"),
         )
         for arguments, code in cases:
             with self.subTest(arguments=arguments):

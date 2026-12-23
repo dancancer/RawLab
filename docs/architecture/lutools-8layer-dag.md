@@ -1,10 +1,10 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
-> **Scope**: `lutools/src/` (508 files across 8 unidirectional layers + independent `analog/` plugin).
-> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`508/508` bijection, `1300/1300` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
+> **Scope**: `lutools/src/` (533 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1408/1408` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
-This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 508-file bijection table enforced by `verify_arch_dag_map.py --strict`.
+This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
 
 ---
 
@@ -14,13 +14,13 @@ This document specifies the 8-layer unidirectional `#include` DAG for `lutools/s
 
 | Layer / Module | Directory | File Count | Primary Responsibility |
 | --- | --- | ---: | --- |
-| **Layer 1** | `lutools/src/base/` | 34 | Allocators, thread-pool executor, cancellation, pixel buffers, SHA-256, GPU VRAM budget POD, CPU `ImageStats` |
+| **Layer 1** | `lutools/src/base/` | 35 | Allocators, thread-pool executor, cancellation, pixel buffers, SHA-256, GPU VRAM budget POD, CPU `ImageStats` |
 | **Layer 2** | `lutools/src/platform/` | 7 | OS file locks, host page size, host memory admission, UTF-8 NFC normalization |
-| **Layer 3** | `lutools/src/codecs/` | 62 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
-| **Layer 4** | `lutools/src/domain/` | 137 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
-| **Layer 5** | `lutools/src/backends/` | 163 | Execution backends: `cpu_hwy` (10), `gpu/common` (39), `gpu/metal` (32), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (37) |
+| **Layer 3** | `lutools/src/codecs/` | 69 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
+| **Layer 4** | `lutools/src/domain/` | 141 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
+| **Layer 5** | `lutools/src/backends/` | 170 | Execution backends: `cpu_hwy` (10), `gpu/common` (40), `gpu/metal` (33), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (42) |
 | **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
-| **Layer 6** | `lutools/src/pipeline/` | 51 | SDR (`pipeline/sdr/`, 37), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
+| **Layer 6** | `lutools/src/pipeline/` | 52 | SDR (`pipeline/sdr/`, 38), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
 | **Layer 7** | `lutools/src/ffi/` | 29 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
 | **Layer 8** | `lutools/src/cli/` | 13 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
 
@@ -32,15 +32,15 @@ Every `#include` under `lutools/src/` MUST point strictly downward (same-layer o
 
 ```mermaid
 flowchart TD
-    L8["Layer 8: cli/ (12)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
-    L7["Layer 7: ffi/ (28)"] --> L6["Layer 6: pipeline/ (50)"]
-    L6 --> L5["Layer 5: backends/ (163: cpu_hwy, gpu, ai)"]
+    L8["Layer 8: cli/ (13)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
+    L7["Layer 7: ffi/ (29)"] --> L6["Layer 6: pipeline/ (52)"]
+    L6 --> L5["Layer 5: backends/ (170: cpu_hwy, gpu, ai)"]
     L6 --> AN["Plugin: analog/ (17, analog_engine_entry.h only)"]
-    L6 --> L4["Layer 4: domain/ (135)"]
-    L6 --> L3["Layer 3: codecs/ (62)"]
+    L6 --> L4["Layer 4: domain/ (141)"]
+    L6 --> L3["Layer 3: codecs/ (69)"]
     L5 --> L4
     L5 --> L2["Layer 2: platform/ (7)"]
-    L5 --> L1["Layer 1: base/ (34)"]
+    L5 --> L1["Layer 1: base/ (35)"]
     AN --> GPUC["backends/gpu/common/"]
     AN --> L1
     AN --> INC
@@ -57,13 +57,13 @@ flowchart TD
 
 | Layer / Module | Files | Allowed `#include` Targets | Explicitly Forbidden |
 | --- | ---: | --- | --- |
-| **Layer 1: `base/`** | 34 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
+| **Layer 1: `base/`** | 35 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
 | **Layer 2: `platform/`** | 7 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 3: `codecs/`** | 62 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 4: `domain/`** | 137 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 5: `backends/`** | 163 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 3: `codecs/`** | 69 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 4: `domain/`** | 141 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 5: `backends/`** | 170 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 6: `pipeline/`** | 51 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
+| **Layer 6: `pipeline/`** | 52 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
 | **Layer 7: `ffi/`** | 29 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
 | **Layer 8: `cli/`** | 13 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
 
@@ -71,24 +71,24 @@ flowchart TD
 
 Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directory_topology.py`):
 
-- `codecs/` (62): `codecs/hdr/` (16), `codecs/raster/` (21), `codecs/raw/` (25).
-- `domain/` (137):
+- `codecs/` (69): `codecs/hdr/` (16), `codecs/raster/` (24), `codecs/raw/` (29).
+- `domain/` (141):
   - `domain/gpu_plan/` (7): VRAM tier planner (`gpu_execution_plan.*`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h`).
-  - `domain/recipe/` (23): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
-  - `domain/store/` (25): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
+  - `domain/recipe/` (25): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
+  - `domain/store/` (27): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
   - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
   - `domain/tone/` (10): `photo_auto_adjust.*`, `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
   - `domain/geometry/` (11): `photo_geometry.*`, `inspection_overlay.*`, `display_lens_correction.*`, `lens_correction.cpp`, `raw_focus_point.*`, `viewport_pyramid.*`.
   - `domain/effects/` (22): `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
   - `domain/hdr/` (6): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_rendering_types.h`, `hdr_pipeline_types.h`.
-- `backends/` (163):
+- `backends/` (170):
   - `backends/cpu_hwy/` (10): `simd_hwy.*`, `lut_hwy.*`, `photo_color_hwy.*`, `eaw_hwy.*`, `hdr_hwy.*`.
-  - `backends/gpu/common/` (39): shared GPU interfaces (`photo_gpu.h`, `hdr_gpu.*`, `denoise.*`, `compute_denoise.*`, `eaw_gpu.*`, `lut_gpu*`), allocators/policies (`d3d11_allocator.*`, `dxgi_adapter_policy.*`, `metal_texture_limits.h`, `metal_library_loader.h`), band planners, and shared `*shader*.h`.
-  - `backends/gpu/metal/` (32): `metal_*`, `photo_metal_shaders.h`, `metal_stats.*`.
+  - `backends/gpu/common/` (40): shared GPU interfaces (`photo_gpu.h`, `hdr_gpu.*`, `denoise.*`, `compute_denoise.*`, `eaw_gpu.*`, `lut_gpu*`), allocators/policies (`d3d11_allocator.*`, `dxgi_adapter_policy.*`, `metal_texture_limits.h`, `metal_library_loader.h`), band planners, and shared `*shader*.h`.
+  - `backends/gpu/metal/` (33): `metal_*`, `photo_metal_shaders.h`, `metal_stats.*`.
   - `backends/gpu/gles/` (23): `gles_*`.
   - `backends/gpu/d3d11/` (22): `d3d11_*` (excluding `d3d11_allocator.*` in `backends/gpu/common/`).
-  - `backends/ai/` (37): `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
-- `pipeline/` (51): `pipeline/sdr/` (37), `pipeline/hdr/` (10), `pipeline/tether/` (4).
+  - `backends/ai/` (42): `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
+- `pipeline/` (52): `pipeline/sdr/` (38), `pipeline/hdr/` (10), `pipeline/tether/` (4).
 
 ### 2.3 `analog/` Independent Plugin Contract
 
@@ -119,9 +119,9 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ---
 
-## 4. Complete File-by-File Bijection Table (508 Files)
+## 4. Complete File-by-File Bijection Table (533 Files)
 
-Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 508 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 533 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |

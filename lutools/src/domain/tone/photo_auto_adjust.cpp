@@ -209,7 +209,7 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
 
     const float whiteTop = input.displayReferred ? 1.6f : 2.7f;
     float down = .6f * std::max(0.f, c.key - .6f) * ramp(c.top, whiteTop - .5f, whiteTop + .5f);
-    down = std::min(down, std::max(0.f, c.top - whiteTop));
+    down = std::min({down, std::max(0.f, c.top - whiteTop), 2.f});
     if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) down *= .4f;
 
     // 栅格图已经过相机或他人调色，动得更少。
@@ -309,8 +309,12 @@ bool estimateIlluminant(const std::vector<RGB>& grid, bool displayReferred, Illu
 // 相机自动白平衡通常比画面统计可靠，只纠正明显偏色；暖光与霞光是气氛，不校成中性。
 bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput& input, RGB& gain, AutoAdjustNote& note) {
     note = {"white_balance", .8f, "white_balance_ok", "没有明显偏色，沿用拍摄时白平衡"};
+    const AutoAdjustNote uncertain{"white_balance", .3f, "white_balance_uncertain", "可能有偏色，但拿不准，沿用拍摄时白平衡"};
     Illuminant light;
-    if (!estimateIlluminant(grid.pixels, input.displayReferred, light)) return false;
+    if (!estimateIlluminant(grid.pixels, input.displayReferred, light)) {
+        note = uncertain;
+        return false;
+    }
     const float shift = kMiredPerLog2 * std::log2(light.color.b / light.color.r);
     const float tint = std::log2(light.color.g / std::sqrt(light.color.r * light.color.b));
     float confidence = std::clamp((light.grayShare - .08f) / .22f, 0.f, 1.f);
@@ -330,8 +334,9 @@ bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput
         mired *= std::max(ramp(std::abs(tint), .05f, .1f), ramp(shift, 150.f, 220.f) * ramp(light.grayShare, .3f, .5f));
     }
     confidence *= ramp(c.ambience, .4f, .1f) * (1 - .7f * c.dim) * (colouredLight ? 0.f : 1.f);
-    if ((c.ambience > .25f || colouredLight) && (std::abs(shift) > 55.f || std::abs(tint) > .06f)) {
-        note = {"white_balance", .8f, "ambient_colour_kept", "光线本身带颜色，保留现场氛围，不校正"};
+    if (std::abs(shift) > 55.f || std::abs(tint) > .06f) {
+        note = c.ambience > .25f || colouredLight
+            ? AutoAdjustNote{"white_balance", .8f, "ambient_colour_kept", "光线本身带颜色，保留现场氛围，不校正"} : uncertain;
     }
     mired = std::clamp(mired, -80.f, 80.f) * confidence;
     green = std::clamp(green, -.08f, .08f) * confidence;
@@ -415,7 +420,9 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
 
     r.shadows = shadows;
     r.highlights = highlights;
-    if (shadows > 0) r.notes.push_back({"shadows", ramp(m.dark, .2f, .5f) * c.certainty, "backlit_shadows", "亮部充足但大片暗部发黑，适度提亮阴影"});
+    // 用户指明是逆光时，不能再因为画面统计不像逆光就说没把握。
+    const float backlit = std::max(ramp(m.dark, .2f, .5f) * c.certainty, input.scene == AutoAdjustScene::Backlit ? .6f : 0.f);
+    if (shadows > 0) r.notes.push_back({"shadows", backlit, "backlit_shadows", "亮部充足但大片暗部发黑，适度提亮阴影"});
     if (highlights < 0) r.notes.push_back({"highlights", .8f, "bright_areas", "接近纯白的面积较大，压一点高光保住层次"});
 
     // 黑场只处理发灰的画面；白场只在没有真正亮部、又不是气氛画面时略提。
@@ -453,7 +460,8 @@ bool estimateAutoAdjust(const AutoAdjustInput& input, AutoAdjustEstimate& out) {
     r.medianEv = relativeEv(m.median);
     r.keyEv = c.key;
     r.topEv = c.top;
-    if (input.sceneLuminanceOffsetEv) r.sceneLuminanceLog2 = std::log2(std::max(m.median, 1e-6f)) + *input.sceneLuminanceOffsetEv;
+    r.sceneLuminanceKnown = input.sceneLuminanceOffsetEv.has_value();
+    if (r.sceneLuminanceKnown) r.sceneLuminanceLog2 = std::log2(std::max(m.median, 1e-6f)) + *input.sceneLuminanceOffsetEv;
     r.sceneLuminanceExact = input.sceneLuminanceExact;
     r.dimness = c.dim;
     r.ambience = c.ambience;

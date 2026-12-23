@@ -60,7 +60,7 @@ Json reportJson(const AutoAdjustReport& report) {
     return {{"notes", std::move(notes)},
         {"metering", {{"median_ev", rounded(report.medianEv, 2)},
             {"key_ev", rounded(report.keyEv, 2)}, {"top_ev", rounded(report.topEv, 2)},
-            {"scene_luminance_log2", rounded(report.sceneLuminanceLog2, 2)},
+            {"scene_luminance_log2", report.sceneLuminanceKnown ? Json(rounded(report.sceneLuminanceLog2, 2)) : Json(nullptr)},
             {"scene_luminance_exact", report.sceneLuminanceExact},
             {"dimness", rounded(report.dimness, 2)}, {"ambience", rounded(report.ambience, 2)},
             {"dark_share", rounded(report.darkShare, 3)}, {"bright_share", rounded(report.brightShare, 3)},
@@ -144,6 +144,8 @@ int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState*
     std::string sourceError;
     const auto started = std::chrono::steady_clock::now();
     auto status = estimate(opts, recipe, scene, worker, report, sourceError);
+    if (status == SONY2FUJI_STATUS_UNSUPPORTED && sourceError.empty())
+        sourceError = "Nothing to meter: the image is almost entirely black, or its format is not supported";
     if (status != SONY2FUJI_STATUS_OK) return failRender(opts, status, sourceError);
     const Json edits = editsFromReport(starting["edits"], report);
     Json result = reportJson(report);

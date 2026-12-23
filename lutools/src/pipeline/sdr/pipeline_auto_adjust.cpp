@@ -9,6 +9,10 @@
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_state.h"
 
+#ifdef SONY2FUJI_ENABLE_AI_DENOISE
+#include "backends/ai/ai_session.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -135,8 +139,16 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         return RenderStatus::Cancelled;
     } catch (const std::bad_alloc& error) {
         return recordAiError(RenderStatus::OutOfMemory, error.what());
+#ifdef SONY2FUJI_ENABLE_AI_DENOISE
+    } catch (const ai::NotReady& error) {
+        return recordAiError(RenderStatus::AiNotReady, error.what());
+    } catch (const ai::Unsupported& error) {
+        return recordAiError(RenderStatus::Unsupported, error.what());
+#endif
     } catch (const std::exception& error) {
         return recordAiError(RenderStatus::ProcessingError, error.what());
+    } catch (...) {
+        return recordAiError(RenderStatus::ProcessingError, "Unknown native failure");
     }
 }
 

@@ -169,6 +169,49 @@ class HeadlessBackendTests(unittest.TestCase):
         self.assertLessEqual(SUPPORTED_FIELDS, set(full["parameters"]))
         self.assertGreater(len(load_agent_spec_v25()["parameters"]), len(SUPPORTED_FIELDS))
 
+    def session(self, fake, *turns):
+        model = FakeModel(*turns)
+        with patch.object(HeadlessTakeoverBackend, "_run", lambda b, c, a: fake(b, c, a)):
+            return model, *run_headless_darkroom(cli="/cli", photo_path="/photos/a.ARW", vlm_client=model, intent="更暖", session_id="s")
+
+    def test_far_temperature_target_is_not_read_twice(self):
+        for raw, start, key in ((True, 5200.0, "temperature_kelvin"), (False, 6500.0, "relative_temperature")):
+            for target in (9000, 2600, start + 300):
+                with self.subTest(raw=raw, target=target):
+                    fake = FakeCli(raw=raw)
+                    _, result, recipe = self.session(
+                        fake, {"action": "render_preview", "adjustments_override": {"changes": {WB + "temperature_kelvin": target}}},
+                        {"action": "apply_edits", "changes": {WB + "temperature_kelvin": target}})
+                    self.assertTrue(result.ok, result.error_message)
+                    previewed = next(r for c, r in fake.recipes if c == "preview")
+                    self.assertEqual(previewed["edits"]["white_balance"][key], target)
+                    self.assertEqual(recipe["edits"]["white_balance"][key], target)
+                    self.assertEqual(result.final_ui_state[WB + "temperature_kelvin"], target)
+                    self.assertEqual(result.final_ui_state[WB + "mode"], "temperature" if raw else "relative")
+
+    def test_unsupported_suggestions_are_dropped_and_reported(self):
+        model, result, recipe = self.session(
+            FakeCli(), {"action": "render_preview", "adjustments_override": {"changes": {"light.shadows": 5}, "mask_stack": [{"id": "m"}]}},
+            {"action": "apply_edits", "changes": {"light.exposure": 0.3, "color.calibration.blue_hue": -10}})
+        self.assertTrue(result.ok, result.error_message)
+        self.assertAlmostEqual(recipe["edits"]["exposure"]["ev"], 0.7)
+        self.assertEqual(result.clamped_or_scrubbed_fields, ["mask_stack", "color.calibration.blue_hue"])
+        self.assertIn("execution_limits", model.telemetry[0])
+        fake = FakeCli()
+        _, result, recipe = self.session(fake, {"action": "apply_edits", "changes": {}, "mask_stack": [{"id": "m"}]})
+        self.assertTrue(result.ok, result.error_message)
+        self.assertEqual((recipe["edits"], result.clamped_or_scrubbed_fields), (fake.edits, ["mask_stack"]))
+
+    @unittest.skipUnless(os.name == "posix", "uses a shell script as the CLI")
+    def test_crash_and_timeout_keep_the_reason(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-headless-test-") as directory:
+            cli = Path(directory) / "cli"
+            for body, options, expected in (("echo boom >&2; exit 7", {}, r"exit code 7.*boom"), ("exec sleep 5", {"timeout": 0.3}, "timed out")):
+                cli.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                cli.chmod(0o755)
+                with self.subTest(body=body), self.assertRaisesRegex(AdapterError, expected):
+                    HeadlessTakeoverBackend(cli, "/photos/a.ARW", **options)
+
     def test_cli_failures_become_adapter_errors(self):
         with self.assertRaises(AdapterError) as caught:
             HeadlessTakeoverBackend("/definitely/missing/cli", "/photos/a.ARW")

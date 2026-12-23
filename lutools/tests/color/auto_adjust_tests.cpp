@@ -97,6 +97,8 @@ void overexposureComesDownUnlessItIsSnow() {
     assert(r.exposureEv < -.1f && r.exposureEv > -2.2f);
     const auto snow = run(bright, AutoAdjustScene::Snow).report;
     assert(snow.exposureEv > r.exposureEv);
+    auto blown = balanced(7);
+    assert(run(blown).report.exposureEv >= -2);
     auto dim = balanced(-3);
     assert(run(dim, AutoAdjustScene::HighKey).report.exposureEv == 0);
 }
@@ -117,6 +119,8 @@ void backlightLiftsShadowsButSilhouettesStayDark() {
     const auto silhouette = run(scene, AutoAdjustScene::Silhouette).report;
     assert(silhouette.shadows == 0 && silhouette.exposureEv < r.exposureEv);
     assert(run(scene, AutoAdjustScene::Backlit).report.shadows >= r.shadows);
+    auto plain = balanced(0);
+    assert(note(run(plain, AutoAdjustScene::Backlit).report, "shadows")->confidence >= .5f);
     // 亮部带暖色说明是日落，暗部留作剪影。
     auto sunset = backlit(1.7f);
     const auto s = run(sunset);
@@ -144,6 +148,16 @@ void whiteBalanceFixesCastsButKeepsMood() {
     auto candle = tinted(1.5f, 1, .55f, 1.0f);
     assert(!run(candle).whiteBalanceChanged);
     assert(!run(fluorescent, AutoAdjustScene::Stage).whiteBalanceChanged);
+    // 同样的偏色，但中性区域太少：不校正，也不能说成“没有明显偏色”。
+    auto vivid = makeScene([](float x, float y) {
+        const float ev = balancedEv(x), angle = 6.2832f * std::fmod(y * 37 + x * 3, 1.f);
+        return y < .1f ? gray(ev, .94f, 1.08f, .94f)
+                       : gray(ev, std::exp2(1.3f * std::cos(angle) - .05f), 1.08f, std::exp2(1.3f * std::sin(angle) - .05f));
+    }, 7.0f);
+    const auto unsure = run(vivid);
+    assert(!unsure.whiteBalanceChanged);
+    assert(!std::strcmp(note(unsure.report, "white_balance")->reasonCode, "white_balance_uncertain"));
+    assert(note(unsure.report, "white_balance")->confidence < .5f);
     fluorescent.input.estimateWhiteBalance = false;
     const auto disabled = run(fluorescent);
     assert(!disabled.whiteBalanceChanged && !note(disabled.report, "white_balance"));

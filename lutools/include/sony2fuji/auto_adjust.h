@@ -57,6 +57,8 @@ struct AutoAdjustReport {
     float medianEv = 0.0f;
     float keyEv = 0.0f;  // 中央加权中位亮度，相对中灰
     float topEv = 0.0f;  // 最亮 0.5% 的亮度，相对中灰
+    // 现场亮度由拍摄参数推算；没有参数时 known 为 false，光圈是猜的时 exact 为 false。
+    bool sceneLuminanceKnown = false;
     float sceneLuminanceLog2 = 0.0f;
     bool sceneLuminanceExact = false;
     float dimness = 0.0f;

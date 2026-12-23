@@ -223,8 +223,14 @@ class HeadlessTakeoverBackend:
         unsupported = sorted(set(changes) - SUPPORTED_FIELDS)
         if unsupported:
             raise AdapterError("Not available without an editor window: " + ", ".join(unsupported), "unsupported")
-        _, state, clamped = sanitize_and_clamp_changes(
-            changes=changes, mode=mode, current_ui_state=self._ui_state(self._recipe["edits"]))
+        current = self._ui_state(self._recipe["edits"])
+        targets = changes
+        if mode == "diff":
+            # 编排器已把“目标色温”换成增量；这里再按 diff 解析会把 +3800K 又当成目标 3800K，所以直接相加。
+            targets = {field: current[field] + value if isinstance(value, (int, float)) and not isinstance(value, bool) else value
+                       for field, value in changes.items()}
+            mode = "absolute"
+        _, state, clamped = sanitize_and_clamp_changes(changes=targets, mode=mode, current_ui_state=current)
         edits = copy.deepcopy(self._recipe["edits"])
         for field in changes:
             if field in _SCALARS:
@@ -267,10 +273,47 @@ class HeadlessTakeoverBackend:
             raise AdapterError("CLI task timed out", "processing_error") from exc
         except OSError as exc:
             raise AdapterError(f"Could not execute CLI: {exc}", "processing_error") from exc
-        envelope = CliAdapter._parse_envelope(process.stdout, command, returncode=process.returncode)
+        try:
+            envelope = CliAdapter._parse_envelope(process.stdout, command, returncode=process.returncode)
+        except AdapterError as exc:
+            detail = process.stderr.decode("utf-8", errors="replace").strip()[-500:]
+            raise AdapterError(f"{exc} (exit code {process.returncode}) {detail}".rstrip(), exc.code) from exc
         if not envelope.ok:
             raise AdapterError(envelope.error.message, envelope.error.code, envelope.error.status)
         return envelope.result
+
+
+class _SupportedChangesOnly:
+    """系统提示词面向完整编辑器，模型可能提出这里做不到的参数；去掉这些、保留其余，并记下去掉了什么。"""
+
+    def __init__(self, client: VlmClient):
+        self._client = client
+        self.dropped: list[str] = []
+
+    def next_turn(self, telemetry: dict[str, Any], step_index: int, *, convergence_requested: bool) -> dict[str, Any]:
+        limits = "Only the fields listed in ui_parameters can be changed in this session; masks and all other fields are ignored."
+        turn = self._client.next_turn(
+            {**telemetry, "execution_limits": limits}, step_index, convergence_requested=convergence_requested)
+        if not isinstance(turn, dict):
+            return turn
+        turn = dict(turn)
+        if turn.get("action") == "apply_edits":
+            asked = bool(turn.get("changes") or turn.get("mask_stack"))
+            self._strip(turn)
+            if asked and not turn.get("changes"):
+                return {"action": "done"}
+        elif isinstance(turn.get("adjustments_override"), dict):
+            turn["adjustments_override"] = dict(turn["adjustments_override"])
+            self._strip(turn["adjustments_override"])
+        return turn
+
+    def _strip(self, request: dict[str, Any]) -> None:
+        dropped = ["mask_stack"] if request.pop("mask_stack", None) else []
+        changes = request.get("changes")
+        if isinstance(changes, dict):
+            dropped += [field for field in changes if field not in SUPPORTED_FIELDS]
+            request["changes"] = {field: value for field, value in changes.items() if field in SUPPORTED_FIELDS}
+        self.dropped += [field for field in dropped if field not in self.dropped]
 
 
 def run_headless_darkroom(
@@ -283,9 +326,17 @@ def run_headless_darkroom(
     scene: str = "auto",
     **orchestrator_options: Any,
 ) -> tuple[DarkroomSessionResult, dict[str, Any]]:
-    """不开窗口跑一次暗房助手，返回会话结果和最终配方。"""
+    """不开窗口跑一次暗房助手，返回会话结果和最终配方。
+
+    照片打不开（文件不存在、HDR 图像、命令行不可用）时抛 AdapterError；会话开始后的失败写在结果里。
+    被忽略的参数列在 result.clamped_or_scrubbed_fields。
+    """
     backend = HeadlessTakeoverBackend(cli, photo_path, scene=scene)
+    client = _SupportedChangesOnly(vlm_client)
     orchestrator = DarkroomAgentOrchestrator(
-        vlm_client=vlm_client, backend=backend, spec_v25=headless_spec(), **orchestrator_options)
+        vlm_client=client, backend=backend, spec_v25=headless_spec(), **orchestrator_options)
     result = orchestrator.run(intent=intent, session_id=session_id)
+    result.clamped_or_scrubbed_fields += [f for f in client.dropped if f not in result.clamped_or_scrubbed_fields]
+    # 白平衡模式会随色温一起变，以实际渲染所用的状态为准
+    result.final_ui_state = backend.get_state()["state_ui"]
     return result, backend.recipe()
