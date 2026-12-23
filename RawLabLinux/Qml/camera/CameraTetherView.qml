@@ -16,6 +16,7 @@ Item {
     signal openPhotoRequested(string path)
 
     readonly property bool capturing: link && link.capturing
+    readonly property bool importing: link && link.phase === "importing"
     readonly property bool idle: link && link.phase === "ready"
 
     function takeFocus() { shutter.forceActiveFocus() }
@@ -187,8 +188,11 @@ Item {
                 Text {
                     objectName: "cameraShutterStatus"
                     Layout.fillWidth: true
-                    text: root.capturing ? root.strings.trKey("等待相机保存") : root.strings.trKey("也可以按机身快门，照片会自动保存到这里。")
-                    color: root.capturing ? "#f2ce48" : "#9a9ca8"
+                    // 快门按钮不可用时说明在等什么。
+                    text: root.capturing ? root.strings.trKey("等待相机保存")
+                        : root.importing ? root.strings.trKey("正在导入照片…") + " " + root.link.importDone + " / " + root.link.importTotal
+                        : root.strings.trKey("也可以按机身快门，照片会自动保存到这里。")
+                    color: root.capturing || root.importing ? "#f2ce48" : "#9a9ca8"
                     font.pixelSize: 12
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap

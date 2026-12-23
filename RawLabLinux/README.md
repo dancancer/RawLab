@@ -65,9 +65,9 @@ ctest --test-dir .cache/tmp/rawlab-linux-app -R 'camera|gphoto' --output-on-fail
 | 测试 | 内容 |
 | --- | --- |
 | `sony_wifi_transport_tests` | 本机上说真实协议的假相机，加一个假 `ssh` |
-| `sony_ssh_client_tests` | 真实 `ssh` 连真实 `sshd`；系统没有 `sshd` 时不构建 |
+| `sony_ssh_client_tests` | 真实 `ssh` 登录真实 `sshd` 并经隧道导入，不需要 root；系统没有 `sshd` 时不构建，配置时会警告 |
 | `camera_workspace_tests` | 控制器在每个状态和每种失败下的行为 |
-| `camera_ui_tests` | 真实主窗口，六种语言；设置 `RAWLAB_CAMERA_SCREENSHOT_DIR` 可保存每个状态的截图 |
+| `camera_ui_tests`、`camera_ui_states_tests` | 真实主窗口，后者专门覆盖少见的状态和最窄的窗口；设置 `RAWLAB_CAMERA_SCREENSHOT_DIR` 可保存每个状态的截图 |
 
 ## 约定
 

@@ -108,6 +108,8 @@ private slots:
         QVERIFY(item("cameraLeavingText")->property("text").toString() == localizedText(QStringLiteral("正在保存最后一张照片并断开相机…")));
         QVERIFY(!item("cameraDisconnectButton")->isEnabled());
         QVERIFY(!item("cameraShutterButton")->isEnabled());
+        // 窗口够宽时，会让位的几段文字都要完整。
+        for (const char* name : {"cameraImportFolderText", "cameraNameText", "cameraLeavingText"}) QVERIFY2(!item(name)->property("truncated").toBool(), name);
         check("usb-waiting-for-last-photo");
         QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("idle"));
         QTRY_VERIFY(!cameras_->usb()->unsavedShots().title.isEmpty());

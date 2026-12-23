@@ -100,7 +100,10 @@ Popup {
                     Text { text: root.strings.trKey("保存到"); color: "#b1b1bc"; font.pixelSize: 12 }
                     Text {
                         objectName: "cameraImportFolderText"
-                        Layout.maximumWidth: 340
+                        // 路径最长，窗口窄时由它让位，右边的按钮必须完整。布局按整像素取宽，不进一就会平白省略。
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 60
+                        Layout.maximumWidth: Math.min(340, Math.ceil(implicitWidth))
                         text: root.controller ? root.controller.importFolderText : ""
                         textFormat: Text.PlainText
                         color: "#eeeef2"
@@ -145,10 +148,10 @@ Popup {
                     Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: "#7ee08f" }
                     Text {
                         objectName: "cameraNameText"
-                        // 窗口窄时先让机型名变短，右边的按钮必须完整。
+                        // 同上，窗口窄时由机型名让位。
                         Layout.fillWidth: true
                         Layout.minimumWidth: 60
-                        Layout.maximumWidth: Math.min(360, implicitWidth)
+                        Layout.maximumWidth: Math.min(360, Math.ceil(implicitWidth))
                         text: root.link ? root.link.cameraName : ""
                         textFormat: Text.PlainText
                         color: "#eeeef2"
@@ -207,6 +210,10 @@ Popup {
                     }
                     Text {
                         objectName: "cameraLeavingText"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 60
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        elide: Text.ElideRight
                         visible: root.leaving && leavingDelay.elapsed
                         text: root.link && root.link.capturing ? root.strings.trKey("正在保存最后一张照片并断开相机…") : root.strings.trKey("正在断开相机…")
                         color: "#f2ce48"

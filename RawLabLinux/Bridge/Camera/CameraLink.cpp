@@ -260,6 +260,10 @@ void CameraLink::setAddress(const QString& address) {
 void CameraLink::findCameras() {
     rejoining_ = false;
     setProblem({});
+    // 查找失败时没有新名单，旧的也不能再当真。
+    ports_.clear();
+    cameras_.clear();
+    emit camerasChanged();
     session_->scanCameras();
 }
 
@@ -297,7 +301,11 @@ void CameraLink::disconnectCamera() {
     session_->disconnectCamera();
 }
 
-void CameraLink::refreshPhotos() { session_->listCard(); }
+void CameraLink::refreshPhotos() {
+    listed_ = false;
+    emit listedChanged();
+    session_->listCard();
+}
 
 void CameraLink::importSelected() {
     const QVector<CardPhoto> photos = photos_.selectedPhotos();

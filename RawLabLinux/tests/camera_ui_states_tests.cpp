@@ -62,6 +62,7 @@ private slots:
             const QString before = cameras_->usb()->problem();
             click("cameraFindButton");
             QTRY_VERIFY(cameras_->usb()->problem() != before && !cameras_->usb()->problem().isEmpty());
+            QVERIFY(!visible("cameraConnectButton"));  // 上一次找到的相机不再当真
             expectProblem(state);
         }
         verifyNoWarnings();
@@ -125,6 +126,7 @@ private slots:
         usb_->set([](FakeCamera& c) { c.listError = {Code::TooManyPhotos, {}}; });
         click("cameraRefreshButton");
         QTRY_VERIFY(!cameras_->usb()->problem().isEmpty());
+        QVERIFY(!cameras_->usb()->listed());  // 没读成，不能说卡上没有照片
         check("usb-card-too-many");
 
         // 一张读不出来，其余照常导入。
@@ -201,6 +203,7 @@ private slots:
         click("cameraImportButton");
         QTRY_VERIFY(cameras_->usb()->importProgress() > 0.05);
         click("cameraTetherTab");
+        QVERIFY(item("cameraShutterStatus")->property("text").toString().endsWith(QStringLiteral("/ 3")));
         check("usb-tether-while-importing");
         usb_->set([](FakeCamera& c) { c.hold = false; });
         QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("ready"));
@@ -236,7 +239,7 @@ private slots:
     }
 
     // 最小窗口、很长的文件夹和机型名。
-    void smallWindow_data() { threeLocales(); }
+    void smallWindow_data() { locales(); }  // 最窄的窗口，六种语言都要放得下
     void smallWindow() {
         usb_->model = QStringLiteral("ILCE-7RM5 with a very long nickname that somebody typed into the camera");
         usb_->previewJpeg = scenery(77, {1024, 680});
@@ -266,6 +269,11 @@ private slots:
         click("cameraTetherTab");
         QTRY_VERIFY(!cameras_->usb()->liveFrame().isNull());
         check("small-tether");
+        click("cameraShutterButton");
+        QTRY_COMPARE(cameras_->usb()->phase(), QStringLiteral("capturing"));
+        click("cameraDisconnectButton");
+        QTRY_VERIFY(visible("cameraLeavingText"));
+        check("small-leaving");
         verifyNoWarnings();
     }
 };

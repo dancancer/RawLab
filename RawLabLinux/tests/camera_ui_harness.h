@@ -304,6 +304,16 @@ protected:
             const qreal left = textItem->mapToItem(area, QPointF(0, 0)).x();
             QVERIFY2(left >= -1.0 && left + textItem->width() <= area->width() + 1.0, where.constData());
         }
+        // 只有图标的按钮也不能被挤出去。
+        QList<QQuickItem*> items = area->childItems();
+        while (!items.isEmpty()) {
+            QQuickItem* const child = items.takeLast();
+            if (!child->isVisible()) continue;
+            items += child->childItems();
+            if (!child->inherits("QQuickAbstractButton")) continue;
+            const QRectF bounds = child->mapRectToItem(area, QRectF(0, 0, child->width(), child->height()));
+            QVERIFY2(area->boundingRect().adjusted(-1, -1, 1, 1).contains(bounds), (name + QStringLiteral(": ") + child->objectName()).toUtf8().constData());
+        }
     }
 
     void verifyNoWarnings() { QVERIFY2(warnings_.isEmpty(), warnings_.isEmpty() ? "" : qPrintable(warnings_.first().toString())); }
