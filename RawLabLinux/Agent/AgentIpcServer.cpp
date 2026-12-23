@@ -494,7 +494,20 @@ void AgentIpcServer::processNextLines(uint64_t connId) {
         ClientConnection& conn = *cur->second;
         if (conn.inFlight) break;
         const qsizetype nlIdx = conn.readBuffer.indexOf('\n');
-        if (nlIdx < 0) break;
+        if (nlIdx < 0) {
+            if (conn.peerClosed && !conn.readBuffer.isEmpty()) {
+                const QByteArray trailing = conn.readBuffer.trimmed();
+                conn.readBuffer.clear();
+                if (!trailing.isEmpty()) {
+                    const QJsonObject errObj = AgentRpcException(
+                        AgentRpcErrorCode::InvalidRequest,
+                        QStringLiteral("Unterminated JSON-RPC frame before EOF")
+                    ).toErrorObject(windowId_);
+                    sendJsonResponse(connId, QJsonValue(QJsonValue::Null), nullptr, &errObj);
+                }
+            }
+            break;
+        }
         const QByteArray line = conn.readBuffer.left(nlIdx).trimmed();
         conn.readBuffer.remove(0, nlIdx + 1);
         if (line.isEmpty()) continue;

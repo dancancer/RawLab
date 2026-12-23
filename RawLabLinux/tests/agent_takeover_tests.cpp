@@ -793,9 +793,46 @@ void AgentTakeoverTests::testRound1ProtocolUnitsPipeliningSelfWriteAndLocks() {
     QVERIFY(ctrl.agent()->takeoverLocked());
     ctrl.localTools()->setActiveTool(1);
     QCOMPARE(ctrl.localTools()->activeTool(), 0);
+    ctrl.setCropToolActive(true);
+    QVERIFY(!ctrl.cropToolActive());
+    ctrl.selectLensProfile(QStringLiteral("blocked-lens-id"));
+    QVERIFY(!ctrl.lensCorrectionState().value(QStringLiteral("manual")).toBool());
     QVERIFY(!ctrl.workflow()->togglePickFlag(false));
     QVERIFY(!ctrl.workflow()->toggleColorLabel(QStringLiteral("red"), false));
     QVERIFY(!ctrl.workflow()->saveCurrentAsPreset(QStringLiteral("BlockedPreset"), {}));
+
+    // 3b. Truncated non-newline frame + EOF must reply -32600 and close FD cleanly (no FD leak/hang)
+    auto truncFut = std::async(std::launch::async, [=] {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return QByteArray();
+        struct sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray s = sock.toUtf8();
+        std::memcpy(addr.sun_path, s.constData(), static_cast<size_t>(s.size()));
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr),
+                      static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + s.size() + 1u)) != 0) {
+            ::close(fd);
+            return QByteArray();
+        }
+        struct timeval tv{3, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        (void)::send(fd, "{", 1, MSG_NOSIGNAL);
+        ::shutdown(fd, SHUT_WR);
+        QByteArray out;
+        char b[4096];
+        while (true) {
+            const ssize_t n = ::recv(fd, b, sizeof(b), 0);
+            if (n <= 0) break;
+            out.append(b, static_cast<qsizetype>(n));
+        }
+        ::close(fd);
+        return out;
+    });
+    while (truncFut.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    const QJsonObject truncObj = QJsonDocument::fromJson(truncFut.get().trimmed()).object();
+    QCOMPARE(truncObj.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(), -32600);
 
     // 4. Pipelined NDJSON burst (220 requests on 1 socket) without recursion stack overflow
     auto pipeFut = std::async(std::launch::async, [=] {

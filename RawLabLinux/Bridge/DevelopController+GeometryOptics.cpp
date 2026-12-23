@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "Agent/AgentController.h"
 
 #include <algorithm>
 #include <cmath>
@@ -248,7 +249,7 @@ void DevelopController::exitCropToolInternal(bool renderCroppedIfNeeded) {
 }
 
 void DevelopController::setCropToolActive(bool active) {
-    if (active && !hasPhoto_) return;
+    if (active && (!hasPhoto_ || (agent_ && agent_->takeoverLocked()))) return;
     if (active == cropToolActive_) return;
     if (active) {
         viewportNeedsCroppedRender_ = false;
@@ -586,6 +587,7 @@ void DevelopController::setLensProfileMode(bool manual) {
 }
 
 void DevelopController::selectLensProfile(const QString& profileId) {
+    if (agent_ && agent_->takeoverLocked()) return;
     if (hasPhoto_ && isRasterPhoto_) return;
     LensCorrectionState next = state_.params.lensCorrection;
     next.manual = true;
