@@ -1,10 +1,13 @@
 #pragma once
 
 #include "../Bridge/DevelopWorker.h"
+#include "LinuxDmabufSurface.h"
 
+#include <QMetaObject>
 #include <QQuickItem>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -36,6 +39,7 @@ class RawViewportItem : public QQuickItem {
     Q_PROPERTY(quint64 detailRoiParamEpoch READ detailRoiParamEpoch NOTIFY detailRoiChanged)
     Q_PROPERTY(quint64 displayedPhotoEpoch READ displayedPhotoEpoch NOTIFY frameMetadataChanged)
     Q_PROPERTY(quint64 displayedParamEpoch READ displayedParamEpoch NOTIFY frameMetadataChanged)
+    Q_PROPERTY(bool dmabufImportCapable READ isDmabufImportCapable NOTIFY dmabufCapabilityChanged)
 
 public:
     explicit RawViewportItem(QQuickItem* parent = nullptr);
@@ -84,6 +88,9 @@ public:
     quint64 detailRoiParamEpoch() const noexcept { return detailRoiParamEpoch_; }
     quint64 displayedPhotoEpoch() const noexcept { return displayedPhotoEpoch_; }
     quint64 displayedParamEpoch() const noexcept { return displayedParamEpoch_; }
+    bool isDmabufImportCapable() const noexcept { return dmabufImportCapable_.load(std::memory_order_acquire); }
+    uint64_t zeroCopyUploadCount() const noexcept { return zeroCopyUploadCount_.load(std::memory_order_acquire); }
+    uint64_t hostImageUploadCount() const noexcept { return hostImageUploadCount_.load(std::memory_order_acquire); }
 
     uint64_t highestSubmittedPhotoEpoch() const noexcept;
     uint64_t highestSubmittedParamEpoch() const noexcept;
@@ -101,12 +108,15 @@ signals:
     void detailRoiChanged();
     void frameUploaded(quint64 photoEpoch, quint64 paramEpoch, bool interactive);
     void detailRoiUploaded(quint64 photoEpoch, quint64 paramEpoch);
+    void dmabufCapabilityChanged(bool supported);
 
 protected:
+    void itemChange(ItemChange change, const ItemChangeData& value) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
 private:
+    void probeAndNotifyDmabufCapability(QQuickWindow* win);
     double computeFitScale(int imgW, int imgH) const noexcept;
     QRectF computeTargetRect(int imgW, int imgH) const noexcept;
     void notifyUploadedOnGuiThread(quint64 photoEpoch, quint64 paramEpoch, bool interactive, int imgW, int imgH, int logW, int logH);
@@ -160,6 +170,13 @@ private:
     quint64 detailRoiParamEpoch_ = 0u;
     quint64 displayedPhotoEpoch_ = 0u;
     quint64 displayedParamEpoch_ = 0u;
+
+    QMetaObject::Connection sgInitConn_;
+    QMetaObject::Connection sgInvalidConn_;
+    std::atomic<bool> dmabufProbedOnRenderThread_{false};
+    std::atomic<bool> dmabufImportCapable_{false};
+    std::atomic<uint64_t> zeroCopyUploadCount_{0u};
+    std::atomic<uint64_t> hostImageUploadCount_{0u};
 };
 
 }  // namespace rawlab

@@ -3,6 +3,7 @@
 #include "DetailEffectsTypes.h"
 #include "Rfb1Encoder.h"
 #include "../Viewport/LinuxColorMonitor.h"
+#include "../Viewport/LinuxDmabufSurface.h"
 #include "sony2fuji_c.h"
 
 #include <QImage>
@@ -21,11 +22,14 @@
 #include <queue>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 
 namespace rawlab {
 
 struct RenderedFrame {
     QImage image;
+    std::shared_ptr<const LinuxDmabufFrameBuffer> dmabuf;
     uint64_t photoEpoch = 0u;
     uint64_t paramEpoch = 0u;
     uint64_t overlayEpoch = 0u;
@@ -58,6 +62,11 @@ struct RenderedFrame {
     bool hasRawCapabilities = false;
     CaptureSharpeningReportInfo captureSharpeningReport{};
     LensReportInfo lensReport{};
+
+    bool hasPixelPayload() const noexcept { return (dmabuf && dmabuf->isValid()) || !image.isNull(); }
+    int frameWidth() const noexcept { return (dmabuf && dmabuf->isValid()) ? static_cast<int>(dmabuf->width) : image.width(); }
+    int frameHeight() const noexcept { return (dmabuf && dmabuf->isValid()) ? static_cast<int>(dmabuf->height) : image.height(); }
+    QImage resolveCpuImage() const;
 };
 
 struct DetailRoiFrame {
@@ -207,6 +216,12 @@ public:
     void enqueueExport(ExportJob job);
     bool waitForIdle(int timeoutMs = 5000);
 
+    void setViewportAcceptsDmabuf(bool accepts) noexcept { viewportAcceptsDmabuf_.store(accepts, std::memory_order_release); }
+    void setForceDmabufForTest(bool force) noexcept { forceDmabufForTest_.store(force, std::memory_order_release); }
+    bool dmabufSurfaceSupported(sony2fuji_gpu_mode mode = SONY2FUJI_GPU_AUTO) const noexcept;
+    uint64_t zeroCopyFrameCount() const noexcept { return zeroCopyFrameCount_.load(std::memory_order_acquire); }
+    uint64_t hostBufferFrameCount() const noexcept { return hostBufferFrameCount_.load(std::memory_order_acquire); }
+
     size_t cachedRasterBytes() const noexcept { return cachedRasterBytes_.load(std::memory_order_acquire); }
     uint64_t cancelledCount() const noexcept { return cancelledCount_.load(std::memory_order_acquire); }
     uint64_t coalescedCount() const noexcept { return coalescedCount_.load(std::memory_order_acquire); }
@@ -293,6 +308,38 @@ private:
         const std::string& editStateJson,
         bool recordTrackerMetrics
     );
+    enum class DmabufPassOutcome {
+        Rendered,
+        Cancelled,
+        HardError,
+        FallbackToBuffer
+    };
+
+    uint64_t computeSurfaceSizeKey(const DevelopJob& job, bool forceInteractiveStage) const noexcept;
+    void recordSurfaceSize(uint64_t key, uint32_t width, uint32_t height);
+    bool predictTargetSurfaceSize(
+        const DevelopJob& job,
+        bool forceInteractiveStage,
+        uint64_t key,
+        uint32_t& outW,
+        uint32_t& outH
+    ) const;
+    DmabufPassOutcome tryRenderDmabufSurfacePass(
+        const DevelopJob& job,
+        const sony2fuji_render_options_v1& baseOpts,
+        bool forceInteractiveStage,
+        bool wantClip,
+        std::shared_ptr<RenderedFrame>& outFrame,
+        QString& outError
+    );
+    std::shared_ptr<RenderedFrame> buildHostRenderedFrame(
+        const DevelopJob& job,
+        sony2fuji_buffer& outBuf,
+        bool isStage1Pass,
+        bool previewIntent,
+        bool wantClip
+    );
+
     void processRenderJob(const DevelopJob& job);
     void processCompareRenderJob(const DevelopJob& job);
     void processClippingAnalyzeJob(const DevelopJob& job);
@@ -341,6 +388,13 @@ private:
     bool loadedLensInspected_ = false;
 
     std::deque<WarmSessionSlot> warmStandby_;
+    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> surfaceSizeCache_;
+    LinuxDmabufPool dmabufPool_;
+    std::atomic<bool> viewportAcceptsDmabuf_{false};
+    std::atomic<bool> forceDmabufForTest_{false};
+    std::atomic<bool> gpuExportUnsupported_{false};
+    std::atomic<uint64_t> zeroCopyFrameCount_{0u};
+    std::atomic<uint64_t> hostBufferFrameCount_{0u};
 
     std::mutex queueMutex_;
     std::condition_variable queueCv_;

@@ -17,6 +17,10 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
 #endif
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -526,6 +530,204 @@ void testMetalSurfacesRespectTextureSizeLimit() {
 }
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+struct LinuxMemfdHolder {
+    int32_t fd = -1;
+    size_t sizeBytes = 0u;
+    ~LinuxMemfdHolder() { if (fd >= 0) ::close(fd); }
+    LinuxMemfdHolder() = default;
+    LinuxMemfdHolder(const LinuxMemfdHolder&) = delete;
+    LinuxMemfdHolder& operator=(const LinuxMemfdHolder&) = delete;
+};
+
+bool allocateLinuxMemfd(uint32_t strideBytes, uint32_t height, LinuxMemfdHolder& out) {
+    const int fd = ::memfd_create("rawlab-m5-dmabuf", MFD_CLOEXEC);
+    if (fd < 0) return false;
+    const size_t alignedH = (static_cast<size_t>(height) + 63u) & ~size_t(63u);
+    const size_t total = static_cast<size_t>(strideBytes) * alignedH;
+    if (::ftruncate(fd, static_cast<off_t>(total)) != 0) {
+        ::close(fd);
+        return false;
+    }
+    out.fd = static_cast<int32_t>(fd);
+    out.sizeBytes = total;
+    return true;
+}
+
+void testLinuxDmabufRenderAndStats() {
+    sony2fuji_gpu_surface_caps_v1 autoCaps{};
+    autoCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
+    autoCaps.struct_size = sizeof(autoCaps);
+    checkPass(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_AUTO, &autoCaps) == SONY2FUJI_STATUS_OK,
+              "Linux GLES query_surface_caps succeeds in GPU_AUTO");
+    checkPass((autoCaps.supported_surface_kinds & (1u << SONY2FUJI_GPU_SURFACE_LINUX_DMABUF)) != 0u,
+              "Linux GLES GPU_AUTO reports SONY2FUJI_GPU_SURFACE_LINUX_DMABUF");
+
+    const uint32_t w = 64u;
+    const uint32_t h = 48u;
+    std::vector<uint8_t> srcRgb(static_cast<size_t>(w) * h * 3u);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 3u;
+            if (x == 0 && y == 0) { srcRgb[i] = 255; srcRgb[i + 1] = 255; srcRgb[i + 2] = 255; }
+            else if (x == 1 && y == 0) { srcRgb[i] = 0; srcRgb[i + 1] = 0; srcRgb[i + 2] = 0; }
+            else {
+                srcRgb[i + 0] = static_cast<uint8_t>(20 + (x * 3) % 210);
+                srcRgb[i + 1] = static_cast<uint8_t>(30 + (y * 4) % 200);
+                srcRgb[i + 2] = static_cast<uint8_t>(40 + ((x + y) * 2) % 190);
+            }
+        }
+    }
+
+    sony2fuji_render_options_v1 bufOpts{};
+    bufOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    bufOpts.struct_size = sizeof(bufOpts);
+    bufOpts.input_type = SONY2FUJI_INPUT_BUFFER;
+    bufOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    bufOpts.input_pixels = srcRgb.data();
+    bufOpts.input_width = w;
+    bufOpts.input_height = h;
+    bufOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    bufOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+    bufOpts.size_mode = SONY2FUJI_SIZE_EXACT;
+    bufOpts.target_width = w;
+    bufOpts.target_height = h;
+    bufOpts.output_target = SONY2FUJI_TARGET_BUFFER;
+    bufOpts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+
+    const char* editJson = R"({"schema_version":20,"edits":{"exposure":{"ev":0.25},"tone":{"contrast":1.1,"saturation":1.05}}})";
+    sony2fuji_session* forceSess = createSessionWithGpu(SONY2FUJI_GPU_FORCE);
+    checkPass(forceSess != nullptr, "create FORCE session for Linux DMA-BUF test");
+    if (!forceSess) return;
+    sony2fuji_buffer refBuf{};
+    checkPass(sony2fuji_session_render(forceSess, &bufOpts, editJson, &refBuf, nullptr) == SONY2FUJI_STATUS_OK,
+              "Linux GLES reference buffer render succeeds");
+    if (!refBuf.data) { sony2fuji_session_destroy(forceSess); return; }
+
+    std::array<uint32_t, 768> cpuBins{};
+    uint32_t cpuShadows = 0u, cpuHighlights = 0u;
+    sony2fuji_buffer cpuClip{};
+    checkPass(sony2fuji_analyze_image(&refBuf, SONY2FUJI_GPU_OFF, cpuBins.data(), &cpuShadows, &cpuHighlights, &cpuClip) == SONY2FUJI_STATUS_OK,
+              "CPU reference analyze_image succeeds on Linux");
+
+    // 1. RGBA8 with padded stride + histogram-only stats
+    const uint32_t paddedStride = w * 4u + 64u;
+    LinuxMemfdHolder rgbaMem;
+    checkPass(allocateLinuxMemfd(paddedStride, h, rgbaMem), "allocate RGBA8 Linux DMA-BUF memfd");
+    sony2fuji_render_options_v1 surfOpts = bufOpts;
+    surfOpts.output_target = SONY2FUJI_TARGET_GPU_SURFACE;
+    sony2fuji_gpu_surface_desc_v1 rgbaDesc{};
+    rgbaDesc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
+    rgbaDesc.struct_size = sizeof(rgbaDesc);
+    rgbaDesc.surface_kind = SONY2FUJI_GPU_SURFACE_LINUX_DMABUF;
+    rgbaDesc.pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    rgbaDesc.width = w;
+    rgbaDesc.height = h;
+    rgbaDesc.stride_bytes = paddedStride;
+    rgbaDesc.native_handle = &rgbaMem.fd;
+
+    sony2fuji_image_stats_result_v1 histOnly{};
+    histOnly.version = SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION;
+    histOnly.struct_size = sizeof(histOnly);
+    histOnly.flags = SONY2FUJI_STATS_HISTOGRAM;
+    checkPass(sony2fuji_session_render_surface(forceSess, &surfOpts, editJson, &rgbaDesc, &histOnly, nullptr) == SONY2FUJI_STATUS_OK,
+              "Linux DMA-BUF RGBA8 render_surface with histogram-only succeeds");
+    checkPass(histOnly.clipping_computed == 0u && histOnly.clipping_mask.data == nullptr,
+              "Linux DMA-BUF histogram-only omits clipping mask allocation");
+    checkPass(std::equal(cpuBins.begin(), cpuBins.end(), histOnly.bins) &&
+                  histOnly.shadows == cpuShadows && histOnly.highlights == cpuHighlights,
+              "Linux DMA-BUF GPU histogram matches CPU reference");
+
+    auto* rgbaMap = static_cast<const uint8_t*>(::mmap(nullptr, rgbaMem.sizeBytes, PROT_READ, MAP_SHARED, rgbaMem.fd, 0));
+    checkPass(rgbaMap != MAP_FAILED, "mmap RGBA8 DMA-BUF for 0-DN pixel verification");
+    if (rgbaMap != MAP_FAILED) {
+        const auto* refBytes = static_cast<const uint8_t*>(refBuf.data);
+        bool match = true;
+        for (uint32_t y = 0; y < h && match; ++y) {
+            if (std::memcmp(rgbaMap + static_cast<size_t>(y) * paddedStride,
+                            refBytes + static_cast<size_t>(y) * refBuf.stride_bytes, w * 4u) != 0) {
+                match = false;
+            }
+        }
+        ::munmap(const_cast<uint8_t*>(rgbaMap), rgbaMem.sizeBytes);
+        checkPass(match, "Linux DMA-BUF RGBA8 padded-stride pixels match GLES buffer 0-DN byte-for-byte");
+    }
+
+    // 2. BGRA8 committed render + clipping mask verification
+    LinuxMemfdHolder bgraMem;
+    checkPass(allocateLinuxMemfd(w * 4u, h, bgraMem), "allocate BGRA8 Linux DMA-BUF memfd");
+    sony2fuji_gpu_surface_desc_v1 bgraDesc = rgbaDesc;
+    bgraDesc.pixel_format = SONY2FUJI_PIXEL_BGRA8;
+    bgraDesc.stride_bytes = w * 4u;
+    bgraDesc.native_handle = &bgraMem.fd;
+    checkPass(sony2fuji_apply_params_json(forceSess, editJson) == SONY2FUJI_STATUS_OK,
+              "commit edit state for Linux DMA-BUF committed render");
+    sony2fuji_image_stats_result_v1 withClip{};
+    withClip.version = SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION;
+    withClip.struct_size = sizeof(withClip);
+    withClip.flags = SONY2FUJI_STATS_HISTOGRAM | SONY2FUJI_STATS_CLIPPING;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &bgraDesc, &withClip, nullptr) == SONY2FUJI_STATUS_OK,
+              "Linux DMA-BUF BGRA8 render_surface_committed with clipping succeeds");
+    checkPass(withClip.clipping_computed == 1u && withClip.clipping_mask.data != nullptr &&
+                  withClip.clipping_mask.size_bytes == cpuClip.size_bytes &&
+                  std::memcmp(withClip.clipping_mask.data, cpuClip.data, cpuClip.size_bytes) == 0,
+              "Linux DMA-BUF GPU clipping_mask matches CPU reference byte-for-byte");
+    auto* bgraMap = static_cast<const uint8_t*>(::mmap(nullptr, bgraMem.sizeBytes, PROT_READ, MAP_SHARED, bgraMem.fd, 0));
+    if (bgraMap != MAP_FAILED) {
+        const auto* refBytes = static_cast<const uint8_t*>(refBuf.data);
+        bool match = true;
+        for (uint32_t y = 0; y < h && match; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t o = static_cast<size_t>(y) * w * 4u + static_cast<size_t>(x) * 4u;
+                const size_t r = static_cast<size_t>(y) * refBuf.stride_bytes + static_cast<size_t>(x) * 4u;
+                if (bgraMap[o + 2] != refBytes[r + 0] || bgraMap[o + 1] != refBytes[r + 1] ||
+                    bgraMap[o + 0] != refBytes[r + 2] || bgraMap[o + 3] != refBytes[r + 3]) {
+                    match = false; break;
+                }
+            }
+        }
+        ::munmap(const_cast<uint8_t*>(bgraMap), bgraMem.sizeBytes);
+        checkPass(match, "Linux DMA-BUF BGRA8 pixels match GLES RGBA8 reference 0-DN");
+    }
+
+    // 3. Negative contract rejections (bad fd, undersized stride, wrong kind, export fallback)
+    int32_t badFd = -1;
+    sony2fuji_gpu_surface_desc_v1 badFdDesc = rgbaDesc;
+    badFdDesc.native_handle = &badFd;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &badFdDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "Linux DMA-BUF rejects negative fd cleanly");
+    sony2fuji_gpu_surface_desc_v1 badStrideDesc = rgbaDesc;
+    badStrideDesc.stride_bytes = w * 2u;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &badStrideDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "Linux DMA-BUF rejects undersized stride cleanly");
+    sony2fuji_gpu_surface_desc_v1 d3dDesc = rgbaDesc;
+    d3dDesc.surface_kind = SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE;
+    checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &d3dDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "Linux GLES rejects D3D11_SHARED_HANDLE cleanly");
+
+    struct ExportSlot {
+        int32_t fd = -1; uint32_t fourcc = 0; uint32_t stride = 0; uint32_t offset = 0;
+        uint64_t mod = 0; uint32_t planes = 0; uint32_t reserved = 0;
+    } slot{};
+    sony2fuji_gpu_surface_desc_v1 expDesc = rgbaDesc;
+    expDesc.flags = 2u;
+    expDesc.native_handle = &slot;
+    const sony2fuji_status expSt = sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &expDesc, nullptr, nullptr);
+    if (expSt == SONY2FUJI_STATUS_OK) {
+        checkPass(slot.fd >= 0 && slot.stride >= w * 4u && slot.planes == 1u, "Hardware DMA-BUF export returned valid fd");
+        if (slot.fd >= 0) ::close(slot.fd);
+    } else {
+        checkPass(expSt == SONY2FUJI_STATUS_UNSUPPORTED && slot.fd == -1,
+                  "Software EGL DMA-BUF export fails cleanly without leaking fd");
+    }
+
+    sony2fuji_release_buffer(&withClip.clipping_mask);
+    sony2fuji_release_buffer(&cpuClip);
+    sony2fuji_release_buffer(&refBuf);
+    sony2fuji_session_destroy(forceSess);
+}
+#endif
+
 }
 
 int main() {
@@ -536,6 +738,9 @@ int main() {
     testMetalIOSurfaceRenderAndStats();
     testMetalHdrDisplaySurface();
     testMetalSurfacesRespectTextureSizeLimit();
+#endif
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+    testLinuxDmabufRenderAndStats();
 #endif
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }

@@ -122,6 +122,32 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
         opts.input_path = loadedPath_.c_str();
     }
 
+    std::shared_ptr<RenderedFrame> dmabufFrame;
+    QString dmabufErr;
+    const DmabufPassOutcome zcOutcome = tryRenderDmabufSurfacePass(
+        job, opts, false, job.computeClippingMask, dmabufFrame, dmabufErr
+    );
+    if (zcOutcome == DmabufPassOutcome::Cancelled || zcOutcome == DmabufPassOutcome::HardError) {
+        notifyNeutralFailure();
+        return;
+    }
+    if (zcOutcome == DmabufPassOutcome::Rendered && dmabufFrame) {
+        if (shuttingDown_.load(std::memory_order_acquire) ||
+            job.photoEpoch < latestPhotoEpoch_.load(std::memory_order_acquire)) {
+            notifyNeutralFailure();
+            return;
+        }
+        dmabufFrame->photoEpoch = job.photoEpoch;
+        dmabufFrame->paramEpoch = job.paramEpoch;
+        dmabufFrame->interactive = false;
+        dmabufFrame->isNeutralCompare = job.isNeutralCompare;
+        dmabufFrame->isSplitBeforeCompare = job.isSplitBeforeCompare;
+        dmabufFrame->compareToken = job.compareToken;
+        populateSessionMetadataOnFrame(*dmabufFrame, job.params, false);
+        if (onFrame_) onFrame_(std::move(dmabufFrame));
+        return;
+    }
+
     sony2fuji_buffer outBuf{};
     const sony2fuji_status renderSt = sony2fuji_session_render_committed(session_, &opts, &outBuf, nullptr);
     if (renderSt != SONY2FUJI_STATUS_OK || outBuf.data == nullptr ||
@@ -132,49 +158,9 @@ void DevelopWorker::processCompareRenderJob(const DevelopJob& job) {
         return;
     }
 
-    auto frame = std::make_shared<RenderedFrame>();
-    sony2fuji_buffer clipBuf{};
-    if (sony2fuji_analyze_image(
-            &outBuf,
-            SONY2FUJI_GPU_AUTO,
-            frame->rgbBins.data(),
-            &frame->shadowClipPixels,
-            &frame->highlightClipPixels,
-            job.computeClippingMask ? &clipBuf : nullptr
-        ) == SONY2FUJI_STATUS_OK) {
-        frame->totalPixels = outBuf.width * outBuf.height;
-        frame->hasHistogram = frame->totalPixels > 0u;
-        if (job.computeClippingMask && clipBuf.data != nullptr && clipBuf.width > 0u && clipBuf.height > 0u) {
-            frame->clippingMaskImage = QImage(
-                static_cast<const uchar*>(clipBuf.data),
-                static_cast<int>(clipBuf.width),
-                static_cast<int>(clipBuf.height),
-                static_cast<qsizetype>(clipBuf.stride_bytes),
-                QImage::Format_RGBA8888
-            ).copy();
-            frame->hasClippingMask = !frame->clippingMaskImage.isNull();
-        }
-    }
-    sony2fuji_release_buffer(&clipBuf);
+    auto frame = buildHostRenderedFrame(job, outBuf, false, false, job.computeClippingMask);
+    if (!frame) return;
 
-    QImage copied = QImage(
-        static_cast<const uchar*>(outBuf.data),
-        static_cast<int>(outBuf.width),
-        static_cast<int>(outBuf.height),
-        static_cast<qsizetype>(outBuf.stride_bytes),
-        QImage::Format_RGBA8888
-    ).copy();
-    sony2fuji_release_buffer(&outBuf);
-    if (copied.isNull()) {
-        return;
-    }
-
-    if (job.colorPipeline.requiresGamutBackup()) {
-        frame->gamutImage = copied;
-        copied = job.colorPipeline.transformToDisplay(std::move(copied));
-    }
-
-    frame->image = std::move(copied);
     frame->photoEpoch = job.photoEpoch;
     frame->paramEpoch = job.paramEpoch;
     frame->interactive = false;

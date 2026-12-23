@@ -1,6 +1,8 @@
 #include "RawViewportItem.h"
 
 #include <QMetaObject>
+#include <QPointer>
+#include <QQuickWindow>
 #include <QThread>
 
 #include <algorithm>
@@ -13,10 +15,64 @@ RawViewportItem::RawViewportItem(QQuickItem* parent) : QQuickItem(parent) {
     setClip(true);
 }
 
-RawViewportItem::~RawViewportItem() = default;
+RawViewportItem::~RawViewportItem() {
+    QObject::disconnect(sgInitConn_);
+    QObject::disconnect(sgInvalidConn_);
+}
+
+void RawViewportItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickItem::itemChange(change, value);
+    if (change != ItemSceneChange) return;
+    QObject::disconnect(sgInitConn_);
+    QObject::disconnect(sgInvalidConn_);
+    dmabufProbedOnRenderThread_.store(false, std::memory_order_release);
+    if (QQuickWindow* win = value.window) {
+        QPointer<RawViewportItem> self(this);
+        sgInitConn_ = connect(
+            win, &QQuickWindow::sceneGraphInitialized, this,
+            [self, win] {
+                if (self) self->probeAndNotifyDmabufCapability(win);
+            },
+            Qt::DirectConnection
+        );
+        sgInvalidConn_ = connect(
+            win, &QQuickWindow::sceneGraphInvalidated, this,
+            [self] {
+                if (!self) return;
+                self->dmabufProbedOnRenderThread_.store(false, std::memory_order_release);
+                const bool prev = self->dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
+                if (prev) {
+                    QMetaObject::invokeMethod(
+                        self,
+                        [self] { if (self) emit self->dmabufCapabilityChanged(false); },
+                        Qt::QueuedConnection
+                    );
+                }
+            },
+            Qt::DirectConnection
+        );
+    } else {
+        const bool prev = dmabufImportCapable_.exchange(false, std::memory_order_acq_rel);
+        if (prev) emit dmabufCapabilityChanged(false);
+    }
+}
+
+void RawViewportItem::probeAndNotifyDmabufCapability(QQuickWindow* win) {
+    const bool capable = LinuxDmabufSurface::canImportOnCurrentContext(win);
+    dmabufProbedOnRenderThread_.store(true, std::memory_order_release);
+    const bool prev = dmabufImportCapable_.exchange(capable, std::memory_order_acq_rel);
+    if (prev != capable) {
+        QPointer<RawViewportItem> self(this);
+        QMetaObject::invokeMethod(
+            this,
+            [self, capable] { if (self) emit self->dmabufCapabilityChanged(capable); },
+            Qt::QueuedConnection
+        );
+    }
+}
 
 bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bool allowEpochOverride) {
-    if (!frame || frame->image.isNull()) return false;
+    if (!frame || !frame->hasPixelPayload()) return false;
 
     int newImgW = 0;
     int newImgH = 0;
@@ -33,8 +89,8 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
             highestPhotoEpoch_ = frame->photoEpoch;
             highestParamEpoch_ = frame->paramEpoch;
         }
-        newImgW = frame->image.width();
-        newImgH = frame->image.height();
+        newImgW = frame->frameWidth();
+        newImgH = frame->frameHeight();
         newLogW = frame->nativeWidth > 0u ? static_cast<int>(frame->nativeWidth) : newImgW;
         newLogH = frame->nativeHeight > 0u ? static_cast<int>(frame->nativeHeight) : newImgH;
         pendingFrame_ = std::move(frame);
@@ -104,7 +160,7 @@ bool RawViewportItem::submitFrame(std::shared_ptr<const RenderedFrame> frame, bo
 }
 
 bool RawViewportItem::submitCompareFrame(std::shared_ptr<const RenderedFrame> frame) {
-    if (!frame || frame->image.isNull()) return false;
+    if (!frame || !frame->hasPixelPayload()) return false;
     {
         std::lock_guard<std::mutex> lock(frameMutex_);
         if (frame->photoEpoch < minAcceptedPhotoEpoch_) return false;

@@ -37,7 +37,7 @@ bool validateRenderInputs(const GpuSourceSpan& input, const RenderParams& params
 bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderParams& params,
                                uint32_t width, uint32_t height, GpuRenderOutcome& outcome) {
     if (!params.gpuSurface) return true;
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
     const auto* gs = params.gpuSurface;
     if (gs->kind != GpuSurfaceKind::AndroidHardwareBuffer || !gs->nativeHandle ||
         gs->width != width || gs->height != height || gs->pixelFormat != 1u) {
@@ -50,6 +50,51 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
             "GLES AHardwareBuffer EGLImage extensions unavailable"};
         return false;
     }
+#elif defined(__linux__)
+    const auto* gs = params.gpuSurface;
+    const bool validFmt = (gs->pixelFormat == 1u || gs->pixelFormat == 3u);
+    if (gs->kind != GpuSurfaceKind::LinuxDmabuf || !gs->nativeHandle ||
+        gs->width != width || gs->height != height || !validFmt) {
+        outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "Target GPU surface descriptor is unsupported by Linux GLES"};
+        return false;
+    }
+    const bool exportMode = (gs->flags & kLinuxDmabufFlagExport) != 0u;
+    if (exportMode) {
+        if (!context.hwExt.hasDmaBufExport) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "EGL_MESA_image_dma_buf_export unavailable"};
+            return false;
+        }
+    } else {
+        if (!context.hwExt.hasDmaBufImport) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "EGL_EXT_image_dma_buf_import unavailable"};
+            return false;
+        }
+        const int32_t fd = *static_cast<const int32_t*>(gs->nativeHandle);
+        if (fd < 0 || gs->strideBytes < width * 4u ||
+            gs->strideBytes > static_cast<uint32_t>(std::numeric_limits<EGLint>::max()) ||
+            gs->resourceOffset > static_cast<uint64_t>(std::numeric_limits<EGLint>::max())) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Invalid Linux DMA-BUF surface fd, stride, or offset"};
+            return false;
+        }
+        if ((gs->flags & kLinuxDmabufFlagModifier) != 0u && !context.hwExt.hasDmaBufImportModifiers) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "EGL_EXT_image_dma_buf_import_modifiers unavailable"};
+            return false;
+        }
+    }
+#else
+    (void)context;
+    (void)width;
+    (void)height;
+    outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+        "GLES surface output is unsupported on this platform"};
+    return false;
+#endif
+#if defined(__ANDROID__) || defined(__linux__)
     if (context.tex2DLimit <= 0 || static_cast<GLint>(width) > context.tex2DLimit ||
         static_cast<GLint>(height) > context.tex2DLimit) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
@@ -57,14 +102,33 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
         return false;
     }
     return true;
-#else
-    (void)context;
-    (void)width;
-    (void)height;
-    outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-        "GLES AHardwareBuffer surface output is only supported on Android"};
-    return false;
 #endif
+}
+
+GpuExecutionPlan planGlesStagesForTarget(
+    GpuStageSet stages,
+    const GpuPlanSize& planSize,
+    const GpuMemoryBudget& glesBudget,
+    bool canBandSurface
+) noexcept {
+    GpuExecutionPlan plan = planGpuExecution(stages, planSize, glesBudget);
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (plan.tier == GpuExecutionTier::Unsupported && canBandSurface) {
+        GpuStageSet bandedStages = stages;
+        bandedStages.bits &= ~(uint64_t(1) << static_cast<unsigned>(GpuStage::SurfaceOutput));
+        bandedStages.add(GpuStage::DirectUint8Output);
+        const GpuExecutionPlan fb = planGpuExecution(bandedStages, planSize, glesBudget, GpuExecutionTier::Banded);
+        const uint64_t outBytes = static_cast<uint64_t>(planSize.outputWidth) *
+            static_cast<uint64_t>(planSize.outputHeight) * (sizeof(RGB) + sizeof(uint32_t));
+        if (fb.tier == GpuExecutionTier::Banded &&
+            fb.bandedDeviceBytes + outBytes <= glesBudget.residentBudgetBytes) {
+            return fb;
+        }
+    }
+#else
+    (void)canBandSurface;
+#endif
+    return plan;
 }
 
 bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
@@ -115,6 +179,9 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
     const size_t geomBytes = geomPixels * sizeof(RGB);
     const size_t directBytes = (setup.doDirect || setup.doSurface) ? dstPixels * setup.directChannels : 0u;
     const size_t directWords = (directBytes + 3u) >> 2u;
+    const bool surfaceDstFits =
+        dstBytes <= maxResBytes && dstPixels <= context.dispatchLimit &&
+        directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit;
 
     bool plannedResidentAllowed = true;
     uint32_t plannedBandRows = 0;
@@ -127,7 +194,8 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
             static_cast<uint32_t>(params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : 0),
             static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0)
         };
-        const GpuExecutionPlan glesPlan = planGpuExecution(stages, planSize, glesBudget);
+        const GpuExecutionPlan glesPlan = planGlesStagesForTarget(
+            stages, planSize, glesBudget, setup.doSurface && !setup.doGeom && surfaceDstFits);
         lastReport.planned = true;
         lastReport.plannedTier = glesPlan.tier;
         lastReport.retries = 0;
@@ -168,7 +236,12 @@ bool planGlesExecution(GlesPhotoContext& context, PhotoRenderSetup& setup,
     if (!fullResident && hasMobileBudget && context.cachedMode != GlesPhotoContext::CacheMode::None) {
         context.releaseSourceCache();
     }
-    if (setup.doSurface && !fullResident) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    const bool allowBandedSurface = true;
+#else
+    const bool allowBandedSurface = !hasMobileBudget;
+#endif
+    if (setup.doSurface && !(surfaceDstFits && (fullResident || (allowBandedSurface && !setup.doGeom)))) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "GLES GPU surface output exceeds resident SSBO capacity"};
         return false;
@@ -432,8 +505,15 @@ GpuRenderOutcome GlesPhotoRenderer::renderToSurface(const GpuSourceSpan& input, 
     const RenderParams& params, const GpuSurfaceDesc& surface, GpuRenderStatsRequest* stats,
     uint64_t decodeRevision) {
     lastReport_ = {};
-    if (surface.kind != GpuSurfaceKind::AndroidHardwareBuffer || !surface.nativeHandle ||
-        surface.width == 0u || surface.height == 0u || surface.pixelFormat != 1u) {
+#if defined(__ANDROID__)
+    const bool validKind = (surface.kind == GpuSurfaceKind::AndroidHardwareBuffer && surface.pixelFormat == 1u);
+#elif defined(__linux__)
+    const bool validKind = (surface.kind == GpuSurfaceKind::LinuxDmabuf &&
+                            (surface.pixelFormat == 1u || surface.pixelFormat == 3u));
+#else
+    const bool validKind = false;
+#endif
+    if (!validKind || !surface.nativeHandle || surface.width == 0u || surface.height == 0u) {
         return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                 "Target GPU surface is unsupported by GLES"};
     }

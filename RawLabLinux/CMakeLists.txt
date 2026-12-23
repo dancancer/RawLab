@@ -68,6 +68,7 @@ qt_add_library(rawlab_linux_core STATIC
     Agent/AgentController+PreviewScopes.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
+    Bridge/DevelopWorker+DmabufSurface.cpp
     Bridge/DevelopWorker+PoolAndOverlay.cpp
     Bridge/LocalTools/DevelopWorker+LocalTools.cpp
     Bridge/LocalTools/LocalToolsController.h
@@ -105,6 +106,8 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/CropOverlayItem.cpp
     Viewport/LinuxColorMonitor.h
     Viewport/LinuxColorMonitor.cpp
+    Viewport/LinuxDmabufSurface.h
+    Viewport/LinuxDmabufSurface.cpp
     Viewport/LocalToolsOverlayItem.h
     Viewport/LocalToolsOverlayItem.cpp
     Viewport/HistogramItem.h
@@ -289,3 +292,12 @@ target_compile_definitions(agent_takeover_tests PRIVATE
 )
 target_link_libraries(agent_takeover_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME agent_takeover_tests COMMAND agent_takeover_tests)
+
+qt_add_executable(dmabuf_zero_copy_tests tests/dmabuf_zero_copy_tests.cpp)
+target_compile_options(dmabuf_zero_copy_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(dmabuf_zero_copy_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(dmabuf_zero_copy_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME dmabuf_zero_copy_tests COMMAND dmabuf_zero_copy_tests)

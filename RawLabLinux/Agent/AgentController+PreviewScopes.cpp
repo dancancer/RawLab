@@ -247,13 +247,14 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
     const QString winId = session_.windowId();
     const std::shared_ptr<AsyncLifetime> life = lifetime_;
     const auto frame = owner_->latestEditedFrame_;
-    const bool cachedFresh = frame && !frame->image.isNull() &&
+    const QImage cachedSrc = frame ? (!frame->gamutImage.isNull() ? frame->gamutImage : frame->resolveCpuImage()) : QImage();
+    const bool cachedFresh = frame && !cachedSrc.isNull() &&
                              frame->photoEpoch == owner_->photoEpoch_ &&
                              frame->paramEpoch == owner_->paramEpoch_ &&
                              !frame->interactive &&
                              !frame->isUncroppedFramingPreview;
     if (cachedFresh) {
-        const QImage src = !frame->gamutImage.isNull() ? frame->gamutImage : frame->image;
+        const QImage src = cachedSrc;
         const bool hasBins = frame->hasHistogram;
         const std::array<uint32_t, 768> bins = frame->rgbBins;
         std::thread([life, src, hasBins, bins, params, winId, reply = std::move(reply)]() mutable {

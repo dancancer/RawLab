@@ -230,8 +230,10 @@ QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int
     sony2fuji_buffer previewBuf{};
     const sony2fuji_buffer* previewPtr = nullptr;
     QImage rgba;
-    if (latestEditedFrame_ && !latestEditedFrame_->image.isNull()) {
-        rgba = latestEditedFrame_->image;
+    if (latestEditedFrame_) {
+        rgba = latestEditedFrame_->resolveCpuImage();
+    }
+    if (!rgba.isNull()) {
         if (rgba.format() != QImage::Format_RGBA8888) {
             rgba = rgba.convertToFormat(QImage::Format_RGBA8888);
         }
@@ -468,11 +470,18 @@ void DevelopController::setPreviewLongEdge(int edge) {
 void DevelopController::attachViewport(RawViewportItem* viewport) {
     if (viewport_ && viewport_ != viewport) {
         disconnect(viewport_, &RawViewportItem::effectiveFitScaleChanged, this, &DevelopController::viewChanged);
+        disconnect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, nullptr);
     }
     viewport_ = viewport;
     if (viewport_) {
         connect(viewport_, &RawViewportItem::effectiveFitScaleChanged,
                 this, &DevelopController::viewChanged, Qt::UniqueConnection);
+        connect(viewport_, &RawViewportItem::dmabufCapabilityChanged, this, [this](bool supported) {
+            if (worker_) worker_->setViewportAcceptsDmabuf(supported);
+        });
+    }
+    if (worker_) {
+        worker_->setViewportAcceptsDmabuf(viewport_ != nullptr && viewport_->isDmabufImportCapable());
     }
     syncViewportTransform();
     if (viewport_ && hasPhoto_) {
@@ -607,8 +616,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
 
     const uint32_t prevNativeW = nativeWidth_;
     const uint32_t prevNativeH = nativeHeight_;
-    imageWidth_ = frame->image.width();
-    imageHeight_ = frame->image.height();
+    imageWidth_ = frame->frameWidth();
+    imageHeight_ = frame->frameHeight();
     if (frame->nativeWidth > 0u && frame->nativeHeight > 0u) {
         nativeWidth_ = frame->nativeWidth;
         nativeHeight_ = frame->nativeHeight;

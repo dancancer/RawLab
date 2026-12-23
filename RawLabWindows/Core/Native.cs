@@ -455,6 +455,7 @@ internal static partial class Native
         MetalIosurface = 1,
         D3d11SharedHandle = 2,
         AndroidHardwareBuffer = 3,
+        LinuxDmabuf = 4,
     }
 
     internal enum ExecutorStageKind

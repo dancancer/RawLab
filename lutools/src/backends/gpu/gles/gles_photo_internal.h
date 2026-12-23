@@ -167,16 +167,41 @@ struct EglContextBinding {
     EglContextBinding& operator=(const EglContextBinding&) = delete;
 };
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__linux__)
+#define SONY2FUJI_GLES_HAS_SURFACE 1
 using GlesEglImage = void*;
 using GlesEglSync = void*;
 using GlesEglTime = uint64_t;
 using GlesGlEglImage = void*;
 constexpr EGLenum kEglNativeBufferAndroid = 0x3140;
+constexpr EGLenum kEglGlTexture2DKhr = 0x30B1;
+constexpr EGLenum kEglLinuxDmaBufExt = 0x3270;
+constexpr EGLint kEglLinuxDrmFourccExt = 0x3271;
+constexpr EGLint kEglDmaBufPlane0FdExt = 0x3272;
+constexpr EGLint kEglDmaBufPlane0OffsetExt = 0x3273;
+constexpr EGLint kEglDmaBufPlane0PitchExt = 0x3274;
+constexpr EGLint kEglDmaBufPlane0ModLoExt = 0x3443;
+constexpr EGLint kEglDmaBufPlane0ModHiExt = 0x3444;
 constexpr EGLint kEglImagePreservedKhr = 0x30D2;
 constexpr EGLenum kEglSyncFenceKhr = 0x30F9;
 constexpr EGLint kEglSyncFlushCommandsBitKhr = 0x0001;
 constexpr GlesEglTime kEglForeverKhr = 0xFFFFFFFFFFFFFFFFULL;
+constexpr uint32_t kDrmFormatAbgr8888 = 0x34324241u;
+constexpr uint32_t kDrmFormatArgb8888 = 0x34325241u;
+constexpr uint32_t kLinuxDmabufFlagModifier = 1u;
+constexpr uint32_t kLinuxDmabufFlagExport = 2u;
+
+struct LinuxDmabufExportSlot {
+    int32_t fd = -1;
+    uint32_t drmFourcc = 0u;
+    uint32_t strideBytes = 0u;
+    uint32_t offsetBytes = 0u;
+    uint64_t drmModifier = 0x00ffffffffffffffULL;
+    uint32_t planeCount = 0u;
+    uint32_t reserved = 0u;
+};
+static_assert(sizeof(LinuxDmabufExportSlot) == 32u, "LinuxDmabufExportSlot ABI size");
+
 using FnEglGetNativeClientBufferAndroid = EGLClientBuffer (*)(const struct AHardwareBuffer*);
 using FnEglCreateImageKhr = GlesEglImage (*)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer, const EGLint*);
 using FnEglDestroyImageKhr = EGLBoolean (*)(EGLDisplay, GlesEglImage);
@@ -185,10 +210,15 @@ using FnGlEglImageTargetTexStorageExt = void (*)(GLenum, GlesGlEglImage, const G
 using FnEglCreateSyncKhr = GlesEglSync (*)(EGLDisplay, EGLenum, const EGLint*);
 using FnEglClientWaitSyncKhr = EGLint (*)(EGLDisplay, GlesEglSync, EGLint, GlesEglTime);
 using FnEglDestroySyncKhr = EGLBoolean (*)(EGLDisplay, GlesEglSync);
+using FnEglExportDmaBufImageQueryMesa = EGLBoolean (*)(EGLDisplay, GlesEglImage, int*, int*, uint64_t*);
+using FnEglExportDmaBufImageMesa = EGLBoolean (*)(EGLDisplay, GlesEglImage, int*, EGLint*, EGLint*);
 
 struct GlesHwBufferExt {
     bool probed = false;
     bool supported = false;
+    bool hasDmaBufImport = false;
+    bool hasDmaBufImportModifiers = false;
+    bool hasDmaBufExport = false;
     bool hasImageStorage = false;
     bool hasFenceSync = false;
     FnEglGetNativeClientBufferAndroid getNativeClientBuffer = nullptr;
@@ -199,6 +229,8 @@ struct GlesHwBufferExt {
     FnEglCreateSyncKhr createSync = nullptr;
     FnEglClientWaitSyncKhr clientWaitSync = nullptr;
     FnEglDestroySyncKhr destroySync = nullptr;
+    FnEglExportDmaBufImageQueryMesa exportDmaBufQuery = nullptr;
+    FnEglExportDmaBufImageMesa exportDmaBuf = nullptr;
 };
 
 GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept;
@@ -224,7 +256,7 @@ struct GlesPhotoContext {
     GLuint basicFieldProgram = 0, atmoProgram = 0, geometryProgram = 0, outputPostProgram = 0;
     GLuint chromaPrograms[kPhotoChromaStageCount]{};
     GLuint lmMasksProgram = 0, lmBlurProgram = 0;
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     GLuint surfaceStoreProgram = 0, surfaceStatsProgram = 0, surfaceBlitProgram = 0;
 #endif
     GLuint buffers[7]{};
@@ -236,7 +268,7 @@ struct GlesPhotoContext {
     GLuint spotHealBuffers[2]{};
     GLuint curveUbo = 0, dcpUbo = 0, colorScienceUbo = 0, spatialUbo = 0, filterUbo = 0, texture = 0;
     GLuint basicFieldUbo = 0, atmoUbo = 0, chromaUbo = 0, geometryUbo = 0, outputPostUbo = 0, lmUbo = 0;
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     GLuint surfaceFbo = 0, surfaceVao = 0, surfaceStagingTex = 0;
     uint32_t surfaceStagingW = 0, surfaceStagingH = 0;
     GLuint statsHistBuf = 0, statsClipBuf = 0;
@@ -252,7 +284,7 @@ struct GlesPhotoContext {
     size_t activeMaxBufferLimit = gles_photo_detail::kCacheBytes;
     uint32_t filterDispatchLimit = 0;
     GLint textureLimit = 0, maxTexture2D = 0, maxSharedMem = 0, maxSsboBlocks = 0;
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     GLint tex2DLimit = 0;
     gles_photo_detail::GlesHwBufferExt hwExt{};
 #endif
@@ -361,16 +393,16 @@ struct GlesPhotoContext {
     void runQuantizeTpdfToWork9(int srcIdx, uint32_t w, uint32_t h, uint32_t channels, uint32_t targetGamut = 0u);
     void runQuantizeTpdfResident(int srcIdx, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuffer,
                                  uint32_t targetGamut = 0u);
-#ifdef __ANDROID__
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
     void ensureSurfaceStoreProgram();
     void ensureSurfaceBlitPipeline();
     void ensureSurfaceStatsProgram();
     void computeSurfaceStatsFromWork9(uint32_t w, uint32_t h, GpuRenderStatsRequest* stats);
     void writeSurfaceRgba8FromSsbo(int srcIdx, uint32_t w, uint32_t h, const GpuSurfaceDesc& desc,
-                                   GpuRenderStatsRequest* stats);
+                                   GpuRenderStatsRequest* stats, uint32_t targetGamut = 0u);
 #else
     void writeSurfaceRgba8FromSsbo(int srcIdx, uint32_t w, uint32_t h, const GpuSurfaceDesc& desc,
-                                   GpuRenderStatsRequest* stats);
+                                   GpuRenderStatsRequest* stats, uint32_t targetGamut = 0u);
 #endif
     void clearStickyErrors();
     void setLut(const std::shared_ptr<LUT3D>& lut);
@@ -397,9 +429,10 @@ private:
                            gles_photo_detail::ChromaUbo& ubo);
     void runChromaCoarsePass(uint32_t w, uint32_t h, uint32_t w4, uint32_t h4, GLuint fullGroups,
                              gles_photo_detail::ChromaUbo& ubo);
-#ifdef __ANDROID__
-    bool tryWriteSurfaceDirect(uint32_t w, uint32_t h, gles_photo_detail::GlesEglImage eglImg, GLuint& eglTex);
-    void writeSurfaceBlitFallback(uint32_t w, uint32_t h, gles_photo_detail::GlesEglImage eglImg, GLuint& eglTex);
+#ifdef SONY2FUJI_GLES_HAS_SURFACE
+    bool tryWriteSurfaceDirect(uint32_t w, uint32_t h, bool swapRb, gles_photo_detail::GlesEglImage eglImg, GLuint& eglTex);
+    void writeSurfaceBlitFallback(uint32_t w, uint32_t h, bool swapRb, gles_photo_detail::GlesEglImage eglImg, GLuint& eglTex);
+    void exportLinuxDmabufFromWork9(uint32_t w, uint32_t h, bool swapRb, const GpuSurfaceDesc& desc);
     void waitSurfaceFence();
 #endif
 };

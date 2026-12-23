@@ -490,6 +490,9 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     if (caps.glesSupported) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER);
     }
+    if (caps.linuxDmabufSupported) {
+        out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_LINUX_DMABUF);
+    }
     return SONY2FUJI_STATUS_OK;
 }
 

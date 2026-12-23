@@ -246,9 +246,7 @@ void DevelopWorker::enqueueDetailRoi(DevelopJob job) {
     job.type = DevelopJob::Type::DetailRoi;
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (shuttingDown_.load(std::memory_order_relaxed)) {
-            return;
-        }
+        if (shuttingDown_.load(std::memory_order_relaxed)) return;
         if (job.overlayEpoch > latestOverlayEpoch_.load(std::memory_order_relaxed)) {
             latestOverlayEpoch_.store(job.overlayEpoch, std::memory_order_release);
         }
@@ -261,9 +259,7 @@ void DevelopWorker::enqueueDetailRoi(DevelopJob job) {
 void DevelopWorker::enqueueMaskPreview(DevelopJob job) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (shuttingDown_.load(std::memory_order_relaxed)) {
-            return;
-        }
+        if (shuttingDown_.load(std::memory_order_relaxed)) return;
         if (job.overlayEpoch > latestOverlayEpoch_.load(std::memory_order_relaxed)) {
             latestOverlayEpoch_.store(job.overlayEpoch, std::memory_order_release);
         }
@@ -284,9 +280,7 @@ void DevelopWorker::cancelOverlays(uint64_t newOverlayEpoch) {
 void DevelopWorker::enqueuePrefetch(PrefetchJob job) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (shuttingDown_.load(std::memory_order_relaxed)) {
-            return;
-        }
+        if (shuttingDown_.load(std::memory_order_relaxed)) return;
         pendingPrefetch_ = std::move(job);
     }
     queueCv_.notify_one();
@@ -301,9 +295,7 @@ void DevelopWorker::cancelPrefetch() {
 void DevelopWorker::enqueueExport(ExportJob job) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        if (shuttingDown_.load(std::memory_order_relaxed)) {
-            return;
-        }
+        if (shuttingDown_.load(std::memory_order_relaxed)) return;
         urgentPending_.store(1u, std::memory_order_release);
         exportQueue_.push(std::move(job));
     }
@@ -354,23 +346,14 @@ void DevelopWorker::destroySession() {
 }
 
 bool DevelopWorker::isSuperseded(uint64_t photoEpoch, uint64_t paramEpoch) const noexcept {
-    if (shuttingDown_.load(std::memory_order_acquire)) {
-        return true;
-    }
-    if (photoEpoch < latestPhotoEpoch_.load(std::memory_order_acquire)) {
-        return true;
-    }
-    if (paramEpoch < latestParamEpoch_.load(std::memory_order_acquire)) {
-        return true;
-    }
-    return false;
+    return shuttingDown_.load(std::memory_order_acquire) ||
+           photoEpoch < latestPhotoEpoch_.load(std::memory_order_acquire) ||
+           paramEpoch < latestParamEpoch_.load(std::memory_order_acquire);
 }
 
 bool DevelopWorker::isOverlaySuperseded(uint64_t photoEpoch, uint64_t paramEpoch, uint64_t overlayEpoch) const noexcept {
-    if (isSuperseded(photoEpoch, paramEpoch)) {
-        return true;
-    }
-    return overlayEpoch < latestOverlayEpoch_.load(std::memory_order_acquire);
+    return isSuperseded(photoEpoch, paramEpoch) ||
+           overlayEpoch < latestOverlayEpoch_.load(std::memory_order_acquire);
 }
 
 bool DevelopWorker::applyGpuMode(sony2fuji_gpu_mode gpuMode, QString& errorOut) {
@@ -500,8 +483,8 @@ void DevelopWorker::populateSessionMetadataOnFrame(
         frame.nativeWidth = geomW;
         frame.nativeHeight = geomH;
     } else {
-        frame.nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame.image.width());
-        frame.nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame.image.height());
+        frame.nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame.frameWidth());
+        frame.nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame.frameHeight());
     }
 
     frame.hasAsShotWb = loadedHasAsShotWb_;
@@ -564,6 +547,35 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         const sony2fuji_render_options_v1 opts = buildPreviewRenderOptions(
             job, isStage1Pass, loadedKind_, cachedRaster_, loadedPath_
         );
+        const bool wantClip = job.computeClippingMask && !isStage1Pass;
+        std::shared_ptr<RenderedFrame> dmabufFrame;
+        QString dmabufErr;
+        const DmabufPassOutcome zcOutcome = tryRenderDmabufSurfacePass(
+            job, opts, isStage1Pass, wantClip, dmabufFrame, dmabufErr
+        );
+        if (zcOutcome == DmabufPassOutcome::Cancelled) {
+            cancelledCount_.fetch_add(1u, std::memory_order_relaxed);
+            return;
+        }
+        if (zcOutcome == DmabufPassOutcome::HardError) {
+            if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) onError_(job.photoEpoch, job.paramEpoch, dmabufErr);
+            return;
+        }
+        if (zcOutcome == DmabufPassOutcome::Rendered && dmabufFrame) {
+            if (isSuperseded(job.photoEpoch, job.paramEpoch)) { cancelledCount_.fetch_add(1u, std::memory_order_relaxed); return; }
+            dmabufFrame->photoEpoch = job.photoEpoch;
+            dmabufFrame->paramEpoch = job.paramEpoch;
+            dmabufFrame->interactive = isStage1Pass || job.interactive;
+            dmabufFrame->isProgressiveStage1 = isStage1Pass;
+            dmabufFrame->isNeutralCompare = job.isNeutralCompare;
+            dmabufFrame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+            populateSessionMetadataOnFrame(*dmabufFrame, job.params, isStage1Pass);
+            if (isStage1Pass) progressiveStage1Count_.fetch_add(1u, std::memory_order_release);
+            else completedCount_.fetch_add(1u, std::memory_order_release);
+            if (onFrame_) onFrame_(std::move(dmabufFrame));
+            continue;
+        }
+
         sony2fuji_buffer outBuf{};
         const sony2fuji_status renderStatus = sony2fuji_session_render_committed(session_, &opts, &outBuf, nullptr);
         if (renderStatus == SONY2FUJI_STATUS_CANCELLED) {
@@ -590,60 +602,16 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
             return;
         }
 
-        auto frame = std::make_shared<RenderedFrame>();
-        sony2fuji_buffer clipBuf{};
-        const bool wantClip = job.computeClippingMask && !isStage1Pass;
-        if (sony2fuji_analyze_image(
-                &outBuf,
-                SONY2FUJI_GPU_AUTO,
-                frame->rgbBins.data(),
-                &frame->shadowClipPixels,
-                &frame->highlightClipPixels,
-                wantClip ? &clipBuf : nullptr
-            ) == SONY2FUJI_STATUS_OK) {
-            frame->totalPixels = outBuf.width * outBuf.height;
-            frame->hasHistogram = frame->totalPixels > 0u;
-            if (wantClip && clipBuf.data != nullptr && clipBuf.width > 0u && clipBuf.height > 0u) {
-                frame->clippingMaskImage = QImage(
-                    static_cast<const uchar*>(clipBuf.data),
-                    static_cast<int>(clipBuf.width),
-                    static_cast<int>(clipBuf.height),
-                    static_cast<qsizetype>(clipBuf.stride_bytes),
-                    QImage::Format_RGBA8888
-                ).copy();
-                frame->hasClippingMask = !frame->clippingMaskImage.isNull();
-            }
-        }
-        sony2fuji_release_buffer(&clipBuf);
-
-        QImage copied = QImage(
-            static_cast<const uchar*>(outBuf.data),
-            static_cast<int>(outBuf.width),
-            static_cast<int>(outBuf.height),
-            static_cast<qsizetype>(outBuf.stride_bytes),
-            QImage::Format_RGBA8888
-        ).copy();
-        sony2fuji_release_buffer(&outBuf);
-
-        if (copied.isNull()) {
+        auto frame = buildHostRenderedFrame(
+            job, outBuf, isStage1Pass, opts.intent == SONY2FUJI_INTENT_PREVIEW, wantClip
+        );
+        if (!frame) {
             if (!isSuperseded(job.photoEpoch, job.paramEpoch) && onError_) {
                 onError_(job.photoEpoch, job.paramEpoch, QStringLiteral("Failed to copy rendered frame buffer"));
             }
             return;
         }
 
-        const bool previewIntent = (opts.intent == SONY2FUJI_INTENT_PREVIEW);
-        if (previewIntent) {
-            if (job.colorPipeline.requiresPreviewSrgbTransform()) {
-                frame->gamutImage = copied;
-                copied = job.colorPipeline.transformPreviewSrgbToDisplay(std::move(copied));
-            }
-        } else if (job.colorPipeline.requiresGamutBackup()) {
-            frame->gamutImage = copied;
-            copied = job.colorPipeline.transformToDisplay(std::move(copied));
-        }
-
-        frame->image = std::move(copied);
         frame->photoEpoch = job.photoEpoch;
         frame->paramEpoch = job.paramEpoch;
         frame->interactive = isStage1Pass || job.interactive;

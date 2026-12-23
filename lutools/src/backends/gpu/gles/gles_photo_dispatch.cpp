@@ -400,10 +400,11 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderS
         context.bands(native, setup.width, setup.height, 4, &resized, 0);
         native = std::move(resized);
     }
-    if ((setup.doOutSharpen || setup.doDirect) && setup.dstBytes <= setup.maxResBytes &&
+    if ((setup.doOutSharpen || setup.doDirect || setup.doSurface) && setup.dstBytes <= setup.maxResBytes &&
         setup.dstPixels <= context.dispatchLimit &&
-        (!setup.doDirect || (setup.directWords * sizeof(uint32_t) <= setup.maxResBytes &&
-                             setup.directWords <= context.dispatchLimit))) {
+        (!(setup.doDirect || setup.doSurface) ||
+         (setup.directWords * sizeof(uint32_t) <= setup.maxResBytes &&
+          setup.directWords <= context.dispatchLimit))) {
         int cur = 0;
         context.allocate(0, setup.dstBytes);
         glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(setup.dstBytes), native.pixels.data());
@@ -417,7 +418,7 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderS
             outcome.appliedOutputSharpening = true;
         }
         if (setup.doSurface) {
-            context.writeSurfaceRgba8FromSsbo(cur, setup.width, setup.height, *params.gpuSurface, params.gpuStats);
+            context.writeSurfaceRgba8FromSsbo(cur, setup.width, setup.height, *params.gpuSurface, params.gpuStats, setup.targetGamut);
             outcome.wroteDirectBuffer = true;
         } else if (setup.doDirect) {
             context.runQuantizeTpdfResident(cur, setup.width, setup.height, setup.directChannels,
@@ -428,6 +429,11 @@ bool runBandedPostFiltersAndOutput(GlesPhotoContext& context, const PhotoRenderS
             output = std::move(native);
         }
     } else {
+        if (setup.doSurface) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "GLES GPU surface output exceeds resident SSBO capacity"};
+            return false;
+        }
         output = std::move(native);
     }
     return true;

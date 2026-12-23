@@ -487,8 +487,14 @@ void LoupeController::requestOnDemandClippingForFrame(
     bool isCompare
 ) {
     if (!frame || !owner_->worker_) return;
-    const QImage src = !frame->gamutImage.isNull() ? frame->gamutImage : frame->image;
-    if (src.isNull()) return;
+    const QImage src = !frame->gamutImage.isNull() ? frame->gamutImage : frame->resolveCpuImage();
+    if (src.isNull()) {
+        if (owner_->hasPhoto_) {
+            if (isCompare) owner_->scheduleSplitBeforeRender();
+            else owner_->scheduleRender(false);
+        }
+        return;
+    }
     DevelopJob job{};
     job.type = DevelopJob::Type::ClippingAnalyze;
     job.photoEpoch = frame->photoEpoch;

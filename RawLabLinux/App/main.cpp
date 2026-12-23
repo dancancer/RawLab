@@ -395,6 +395,10 @@ bool applyStartupOptions(QQuickWindow* window, const StartupOptions& opts) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION") &&
+        !qEnvironmentVariableIsSet("RAWLAB_DISABLE_XCB_EGL")) {
+        qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
+    }
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
     QGuiApplication::setApplicationVersion(
