@@ -21,6 +21,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 using rawlab::test::check;
@@ -37,7 +39,7 @@ bool rendererReady(Renderer&) { return queryMetalPhotoCapabilities(64u, 64u).rea
 #elif defined(SONY2FUJI_ENABLE_D3D11)
 using Renderer = D3D11PhotoRenderer;
 bool rendererReady(Renderer& renderer) { return renderer.isReadyForQuery(); }
-#else
+#elif defined(SONY2FUJI_ENABLE_GLES)
 using Renderer = GlesPhotoRenderer;
 bool rendererReady(Renderer& renderer) { return renderer.isReadyForQuery(); }
 #endif
