@@ -714,12 +714,27 @@ bool EditStoreBridge::savePhotoEdit(
         (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
         (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+    const bool hasPreservedRasterLens = isRaster && [&]() {
+        const QJsonObject origLens = state.preservedSettings.value(QStringLiteral("lensCorrection")).isObject()
+            ? state.preservedSettings.value(QStringLiteral("lensCorrection")).toObject()
+            : state.preservedSettings.value(QStringLiteral("lens_correction")).toObject();
+        if (origLens.isEmpty()) return false;
+        return origLens.value(QStringLiteral("distortion")).toBool(false) ||
+               origLens.value(QStringLiteral("tca")).toBool(false) ||
+               origLens.value(QStringLiteral("vignetting")).toBool(false) ||
+               origLens.contains(QStringLiteral("focalLength")) ||
+               origLens.contains(QStringLiteral("cropFactor")) ||
+               origLens.value(QStringLiteral("mode")).toString() == QStringLiteral("manual");
+    }();
+    DarkroomState neutralEvalState = state;
+    neutralEvalState.params.rasterInput = isRaster;
     const bool keepForOrthogonal =
         !state.preservedWrapper.isEmpty() ||
         !state.preservedState.isEmpty() ||
         hasUnpackedUnknownSlice ||
+        hasPreservedRasterLens ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = state.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
+    const bool shouldDelete = neutralEvalState.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {

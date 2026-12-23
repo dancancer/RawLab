@@ -416,6 +416,11 @@ void DevelopController::clearMaskPreviews(bool restoreViewport) {
     }
     if (restoreViewport && viewport_ && hasPhoto_ && !comparingBefore_ &&
         latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+        if (viewportNeedsCroppedRender_ || (!cropToolActive_ && latestEditedFrame_->isUncroppedFramingPreview)) {
+            viewportNeedsCroppedRender_ = false;
+            scheduleRender(false);
+            return;
+        }
         viewport_->submitFrame(latestEditedFrame_, true);
         if (!fitMode_) {
             scheduleDetailRoiDebounced();

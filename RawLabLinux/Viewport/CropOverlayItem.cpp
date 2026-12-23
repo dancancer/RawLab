@@ -50,7 +50,12 @@ void CropOverlayItem::setController(DevelopController* controller) {
 void CropOverlayItem::setImageBounds(const QRectF& bounds) {
     if (bounds == imageBounds_) return;
     imageBounds_ = bounds;
-    if (activeHandle_ != CropHandle::None && (imageBounds_.width() <= 1.0 || imageBounds_.height() <= 1.0)) {
+    if (activeHandle_ != CropHandle::None) {
+        if (controller_) {
+            const GeometryState cur = controller_->darkroomState().params.geometry.normalized();
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            controller_->setCropRect(cur.cropX, cur.cropY, cur.cropWidth, cur.cropHeight, false);
+        }
         cancelActiveDrag();
     }
     emit imageBoundsChanged();
@@ -311,6 +316,18 @@ void CropOverlayItem::mouseReleaseEvent(QMouseEvent* event) {
     updateCursorForHandle(hoveredHandle_, false);
     update();
     event->accept();
+}
+
+void CropOverlayItem::mouseUngrabEvent() {
+    if (activeHandle_ != CropHandle::None) {
+        if (controller_) {
+            const GeometryState cur = controller_->darkroomState().params.geometry.normalized();
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            controller_->setCropRect(cur.cropX, cur.cropY, cur.cropWidth, cur.cropHeight, false);
+        }
+        cancelActiveDrag();
+    }
+    QQuickPaintedItem::mouseUngrabEvent();
 }
 
 void CropOverlayItem::hoverMoveEvent(QHoverEvent* event) {

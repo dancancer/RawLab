@@ -226,13 +226,23 @@ void DevelopController::exitCropToolInternal(bool renderCroppedIfNeeded) {
     if (!cropToolActive_ && !straightenInteracting_) return;
     const bool wasCrop = cropToolActive_;
     cropToolActive_ = false;
+    framingBaseUncropped_ = false;
     straightenInteracting_ = false;
+    finishHistoryGesture(QStringLiteral("geometry.crop"));
+    if (dirtySave_ && autoSaveTimerEnabled_ && !saveTimer_.isActive()) {
+        scheduleSave(false);
+    }
     emit geometryUiChanged();
-    if (wasCrop && renderCroppedIfNeeded && hasPhoto_) {
+    if (wasCrop && hasPhoto_) {
         const bool needsCropRender = !state_.params.geometry.isCropDefault() ||
                                      (latestEditedFrame_ && latestEditedFrame_->isUncroppedFramingPreview);
         if (needsCropRender) {
-            scheduleRender(false);
+            if (renderCroppedIfNeeded) {
+                viewportNeedsCroppedRender_ = false;
+                scheduleRender(false);
+            } else {
+                viewportNeedsCroppedRender_ = true;
+            }
         }
     }
 }
@@ -241,6 +251,7 @@ void DevelopController::setCropToolActive(bool active) {
     if (active && !hasPhoto_) return;
     if (active == cropToolActive_) return;
     if (active) {
+        viewportNeedsCroppedRender_ = false;
         if (comparingBefore_) {
             comparingBefore_ = false;
             emit comparingBeforeChanged();
@@ -256,6 +267,10 @@ void DevelopController::setCropToolActive(bool active) {
             emit viewChanged();
         }
         cropToolActive_ = true;
+        framingBaseUncropped_ = state_.params.geometry.isCropDefault() &&
+                                latestEditedFrame_ &&
+                                latestEditedFrame_->photoEpoch == photoEpoch_ &&
+                                !settleTimer_.isActive();
         emit geometryUiChanged();
         const bool needUncroppedRender = !state_.params.geometry.isCropDefault() ||
                                          !latestEditedFrame_ ||
@@ -279,11 +294,14 @@ void DevelopController::commitGeometryChange(bool interactive, bool cropBoxOnly)
     finalizeHistoryAfter();
     emit adjustmentsChanged();
     if (!hasPhoto_) return;
-    const bool skipRenderForFraming =
-        cropBoxOnly && cropToolActive_ &&
+    if (!cropBoxOnly) {
+        framingBaseUncropped_ = false;
+    }
+    const bool hasUncroppedCanvas =
         latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_ &&
-        (latestEditedFrame_->isUncroppedFramingPreview || state_.params.geometry.isCropDefault()) &&
-        !settleTimer_.isActive();
+        (latestEditedFrame_->isUncroppedFramingPreview || framingBaseUncropped_);
+    const bool skipRenderForFraming =
+        cropBoxOnly && cropToolActive_ && hasUncroppedCanvas && !settleTimer_.isActive();
     if (!skipRenderForFraming) {
         scheduleRender(interactive);
     }
@@ -396,6 +414,11 @@ void DevelopController::rotateLeft90() {
     if (cropAspectLockedRatio_.has_value() && *cropAspectLockedRatio_ > 1e-6) {
         cropAspectLockedRatio_ = 1.0 / *cropAspectLockedRatio_;
         emit geometryUiChanged();
+    } else if (cropAspectPreset_ == static_cast<int>(CropAspectPreset::ThreeTwo) ||
+               cropAspectPreset_ == static_cast<int>(CropAspectPreset::FourThree) ||
+               cropAspectPreset_ == static_cast<int>(CropAspectPreset::SixteenNine)) {
+        cropAspectSwapped_ = !cropAspectSwapped_;
+        emit geometryUiChanged();
     }
     commitGeometryChange(false, false);
 }
@@ -405,6 +428,11 @@ void DevelopController::rotateRight90() {
     state_.params.geometry = state_.params.geometry.rotatedByQuarterTurns(1);
     if (cropAspectLockedRatio_.has_value() && *cropAspectLockedRatio_ > 1e-6) {
         cropAspectLockedRatio_ = 1.0 / *cropAspectLockedRatio_;
+        emit geometryUiChanged();
+    } else if (cropAspectPreset_ == static_cast<int>(CropAspectPreset::ThreeTwo) ||
+               cropAspectPreset_ == static_cast<int>(CropAspectPreset::FourThree) ||
+               cropAspectPreset_ == static_cast<int>(CropAspectPreset::SixteenNine)) {
+        cropAspectSwapped_ = !cropAspectSwapped_;
         emit geometryUiChanged();
     }
     commitGeometryChange(false, false);

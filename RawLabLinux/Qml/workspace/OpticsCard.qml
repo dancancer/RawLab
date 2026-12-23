@@ -395,6 +395,7 @@ ColumnLayout {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 12
+        onOpened: lensSearchField.forceActiveFocus()
         onClosed: root.popupClosed()
 
         background: Rectangle {

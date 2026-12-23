@@ -120,6 +120,8 @@ void DevelopController::openFile(const QString& path) {
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
     exitCropToolInternal(false);
+    framingBaseUncropped_ = false;
+    viewportNeedsCroppedRender_ = false;
     cropAspectPreset_ = 0;
     cropAspectLockedRatio_.reset();
     cropAspectSwapped_ = false;
@@ -290,6 +292,8 @@ void DevelopController::clearPhoto() {
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
     exitCropToolInternal(false);
+    framingBaseUncropped_ = false;
+    viewportNeedsCroppedRender_ = false;
     cropAspectPreset_ = 0;
     cropAspectLockedRatio_.reset();
     cropAspectSwapped_ = false;

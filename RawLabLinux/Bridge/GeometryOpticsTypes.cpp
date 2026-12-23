@@ -92,10 +92,33 @@ std::string sanitizeProfileId(const std::string& raw) {
     if (raw.empty()) return {};
     std::string out;
     out.reserve(std::min<size_t>(raw.size(), 511u));
-    for (unsigned char ch : raw) {
-        if (out.size() >= 511u) break;
-        if (ch == 0 || (ch < 32 && ch != '\n') || ch == 127) continue;
-        out.push_back(static_cast<char>(ch));
+    size_t i = 0u;
+    while (i < raw.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(raw[i]);
+        if (b0 < 0x80u) {
+            ++i;
+            if (b0 == 0 || (b0 < 32 && b0 != '\n') || b0 == 127) continue;
+            if (out.size() + 1u > 511u) break;
+            out.push_back(static_cast<char>(b0));
+            continue;
+        }
+        size_t seqLen = 0u;
+        if ((b0 & 0xE0u) == 0xC0u) seqLen = 2u;
+        else if ((b0 & 0xF0u) == 0xE0u) seqLen = 3u;
+        else if ((b0 & 0xF8u) == 0xF0u) seqLen = 4u;
+        else { ++i; continue; }
+        if (i + seqLen > raw.size()) break;
+        bool validCont = true;
+        for (size_t k = 1u; k < seqLen; ++k) {
+            if ((static_cast<unsigned char>(raw[i + k]) & 0xC0u) != 0x80u) {
+                validCont = false;
+                break;
+            }
+        }
+        if (!validCont) { ++i; continue; }
+        if (out.size() + seqLen > 511u) break;
+        out.append(raw, i, seqLen);
+        i += seqLen;
     }
     return out;
 }
@@ -257,7 +280,7 @@ GeometryState GeometryState::fromStoreJson(const QJsonObject& obj) {
     g.cropWidth = readNum(obj, QStringLiteral("cropWidth"), QStringLiteral("crop_width"), 1.0);
     g.cropHeight = readNum(obj, QStringLiteral("cropHeight"), QStringLiteral("crop_height"), 1.0);
     const double qt = readNum(obj, QStringLiteral("quarterTurns"), QStringLiteral("quarter_turns"), 0.0);
-    g.quarterTurns = static_cast<int32_t>(std::lround(std::isfinite(qt) ? qt : 0.0));
+    g.quarterTurns = static_cast<int32_t>(std::lround(std::isfinite(qt) ? std::clamp(qt, 0.0, 3.0) : 0.0));
     g.flipHorizontal = readBool(obj, QStringLiteral("flipHorizontal"), QStringLiteral("flip_horizontal"), false);
     g.flipVertical = readBool(obj, QStringLiteral("flipVertical"), QStringLiteral("flip_vertical"), false);
     g.straightenDegrees = readNum(obj, QStringLiteral("straightenDegrees"), QStringLiteral("straighten_degrees"), 0.0);
@@ -310,16 +333,16 @@ QVariantMap GeometryState::toVariantMap() const {
 bool GeometryState::operator==(const GeometryState& other) const noexcept {
     const GeometryState a = normalized();
     const GeometryState b = other.normalized();
-    return std::abs(a.cropX - b.cropX) <= 1e-6 &&
-           std::abs(a.cropY - b.cropY) <= 1e-6 &&
-           std::abs(a.cropWidth - b.cropWidth) <= 1e-6 &&
-           std::abs(a.cropHeight - b.cropHeight) <= 1e-6 &&
+    return std::abs(a.cropX - b.cropX) < 5e-7 &&
+           std::abs(a.cropY - b.cropY) < 5e-7 &&
+           std::abs(a.cropWidth - b.cropWidth) < 5e-7 &&
+           std::abs(a.cropHeight - b.cropHeight) < 5e-7 &&
            a.quarterTurns == b.quarterTurns &&
            a.flipHorizontal == b.flipHorizontal &&
            a.flipVertical == b.flipVertical &&
-           std::abs(a.straightenDegrees - b.straightenDegrees) <= 1e-5 &&
-           std::abs(a.perspectiveHorizontal - b.perspectiveHorizontal) <= 1e-6 &&
-           std::abs(a.perspectiveVertical - b.perspectiveVertical) <= 1e-6;
+           std::abs(a.straightenDegrees - b.straightenDegrees) < 5e-5 &&
+           std::abs(a.perspectiveHorizontal - b.perspectiveHorizontal) < 5e-7 &&
+           std::abs(a.perspectiveVertical - b.perspectiveVertical) < 5e-7;
 }
 
 std::optional<double> resolveCropAspectRatio(
@@ -462,9 +485,21 @@ GeometryState setCropComponentPercent(
     const double n = hasAspect ? ((*aspectRatio) * canvasHeight / canvasWidth) : 0.0;
 
     if (component == 0) {
-        cur.cropX = std::clamp(frac, 0.0, 1.0 - cur.cropWidth);
+        cur.cropX = std::clamp(frac, 0.0, 1.0 - GeometryState::kMinCropSpan);
+        cur.cropWidth = std::max(GeometryState::kMinCropSpan, std::min(cur.cropWidth, 1.0 - cur.cropX));
+        if (hasAspect && n > 1e-6) {
+            const double maxW = std::min(1.0 - cur.cropX, (1.0 - cur.cropY) * n);
+            cur.cropWidth = std::min(cur.cropWidth, maxW);
+            cur.cropHeight = cur.cropWidth / n;
+        }
     } else if (component == 1) {
-        cur.cropY = std::clamp(frac, 0.0, 1.0 - cur.cropHeight);
+        cur.cropY = std::clamp(frac, 0.0, 1.0 - GeometryState::kMinCropSpan);
+        cur.cropHeight = std::max(GeometryState::kMinCropSpan, std::min(cur.cropHeight, 1.0 - cur.cropY));
+        if (hasAspect && n > 1e-6) {
+            const double maxH = std::min(1.0 - cur.cropY, (1.0 - cur.cropX) / n);
+            cur.cropHeight = std::min(cur.cropHeight, maxH);
+            cur.cropWidth = cur.cropHeight * n;
+        }
     } else if (component == 2) {
         const double maxW = hasAspect ? std::min(1.0 - cur.cropX, (1.0 - cur.cropY) * n) : (1.0 - cur.cropX);
         const double minW = hasAspect ? std::min(maxW, std::max(GeometryState::kMinCropSpan, GeometryState::kMinCropSpan * n))

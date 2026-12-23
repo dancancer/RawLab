@@ -15,6 +15,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QQmlApplicationEngine>
+#include <QQmlError>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -213,6 +214,16 @@ void GeometryOpticsTests::testGeometryBoundsAndOutputSizing() {
     QVERIFY(fh.flipHorizontal);
     QVERIFY(std::abs(fh.cropX - 0.5) < 1e-5);
     QCOMPARE(fh.toggledFlipHorizontal(), box);
+
+    // GeometryState::operator== distinguishes 1e-6 quantization steps & setCropComponentPercent shrinks span when full-width
+    rawlab::GeometryState a{};
+    rawlab::GeometryState b{};
+    b.cropX = 1e-6;
+    b.cropWidth = 1.0 - 1e-6;
+    QVERIFY(a != b);
+    const rawlab::GeometryState shrunk = rawlab::setCropComponentPercent(a, 0, 15.0, 1000.0, 1000.0, std::nullopt);
+    QVERIFY(std::abs(shrunk.cropX - 0.15) < 1e-5);
+    QVERIFY(std::abs(shrunk.cropWidth - 0.85) < 1e-5);
 }
 
 void GeometryOpticsTests::testRfb1GeometryOpticsEncoding() {
@@ -341,8 +352,9 @@ void GeometryOpticsTests::testCanonicalRecipeValidationAndStoreInterop() {
     QVERIFY(!rasterLens.contains(QStringLiteral("profile_id")));
     QVERIFY(rasterLens.value(QStringLiteral("defringe_purple_amount")).toDouble() > 7.0);
 
-    // 3. With Master Recipe active at strength 0.7 (SessionState mode via sony2fuji_session_set_edit_state_json)
-    if (!catalog.masterRecipes().empty()) {
+    // 3. With Master Recipe active at strength 0.7 (SessionState mode via sony2fuji_apply_params_json)
+    QVERIFY2(!catalog.masterRecipes().empty(), "Bundled Master Recipes must load for validation");
+    {
         rawlab::DarkroomState recipeState = rawState;
         recipeState.lookKind = QStringLiteral("recipe");
         recipeState.lookId = catalog.masterRecipes().front().id;
@@ -422,7 +434,8 @@ void GeometryOpticsTests::testCanonicalRecipeValidationAndStoreInterop() {
     QVERIFY(!store.loadPhotoEdit(photo2, catalog, loaded2, &err, true));
 
     // Master Recipe record without geometry/lensCorrection does NOT backfill them on load
-    if (!catalog.masterRecipes().empty()) {
+    QVERIFY(!catalog.masterRecipes().empty());
+    {
         rawlab::DarkroomState recOnly{};
         recOnly.lookKind = QStringLiteral("recipe");
         recOnly.lookId = catalog.masterRecipes().front().id;
@@ -432,6 +445,22 @@ void GeometryOpticsTests::testCanonicalRecipeValidationAndStoreInterop() {
         QVERIFY(recLoaded.params.geometry.isDefault());
         QVERIFY(recLoaded.params.lensCorrection.isDefault());
     }
+
+    // Cross-platform Raster lensCorrection (macOS DisplayLensCorrection) survives unrelated Linux save
+    const QString rasterPhoto = tempDir.filePath(QStringLiteral("mac_raster.png"));
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), rasterPhoto));
+    rawlab::DarkroomState macRasterState{};
+    macRasterState.preservedSettings.insert(
+        QStringLiteral("lensCorrection"),
+        QJsonObject{{QStringLiteral("distortion"), true}, {QStringLiteral("focalLength"), 35.0}, {QStringLiteral("cropFactor"), 1.0}}
+    );
+    macRasterState.params.exposureEv = 0.5f;
+    QVERIFY2(store.savePhotoEdit(rasterPhoto, macRasterState, true, &err), qPrintable(err));
+    rawlab::DarkroomState macRasterReloaded{};
+    QVERIFY(store.loadPhotoEdit(rasterPhoto, catalog, macRasterReloaded, &err, true));
+    const QJsonObject preservedLens = macRasterReloaded.preservedSettings.value(QStringLiteral("lensCorrection")).toObject();
+    QCOMPARE(preservedLens.value(QStringLiteral("distortion")).toBool(false), true);
+    QCOMPARE(preservedLens.value(QStringLiteral("focalLength")).toDouble(0.0), 35.0);
 }
 
 void GeometryOpticsTests::testWorkerGeometryFramingLensfunAndUndo() {
@@ -465,24 +494,36 @@ void GeometryOpticsTests::testWorkerGeometryFramingLensfunAndUndo() {
     QCOMPARE(ctrl.nativeWidth(), origNativeW);
     QCOMPARE(ctrl.nativeHeight(), origNativeH);
 
-    // 2. Crop framing preview vs cropped output lifecycle
+    // 2. Crop framing preview vs cropped output lifecycle (including Compare-Before exit recovery!)
     ctrl.setCropToolActive(true);
     QVERIFY(ctrl.cropToolActive());
     ctrl.setCropRect(0.25, 0.25, 0.5, 0.5, false);
-    QVERIFY(waitSettled(ctrl));
+    QCoreApplication::processEvents();
     // Framing preview stays full uncropped canvas while croppedDimensionsText reflects halved size
-    QVERIFY(ctrl.latestFrame()->isUncroppedFramingPreview);
     QCOMPARE(ctrl.latestFrame()->image.size(), baseImg.size());
     QVERIFY(ctrl.croppedDimensionsText().contains(QString::number(origNativeW / 2)));
 
-    // Exit crop tool -> cropped pixels rendered!
+    // Pressing Compare (\) while in crop mode exits crop mode; releasing Compare MUST render cropped output!
+    ctrl.setComparingBefore(true);
+    QVERIFY(!ctrl.cropToolActive());
+    ctrl.setComparingBefore(false);
+    QVERIFY(waitSettled(ctrl));
+    QVERIFY(!ctrl.latestFrame()->isUncroppedFramingPreview);
+    QCOMPARE(ctrl.nativeWidth(), origNativeW / 2);
+    QCOMPARE(ctrl.nativeHeight(), origNativeH / 2);
+    QVERIFY(ctrl.latestFrame()->image.width() < baseImg.width());
+
+    // Re-enter crop mode on already-cropped photo -> uncropped framing preview -> exit renders cropped output
+    ctrl.setCropToolActive(true);
+    QVERIFY(waitSettled(ctrl));
+    QVERIFY(ctrl.latestFrame()->isUncroppedFramingPreview);
+    QCOMPARE(ctrl.latestFrame()->image.size(), baseImg.size());
     ctrl.setCropToolActive(false);
     QVERIFY(!ctrl.cropToolActive());
     QVERIFY(waitSettled(ctrl));
     QVERIFY(!ctrl.latestFrame()->isUncroppedFramingPreview);
     QCOMPARE(ctrl.nativeWidth(), origNativeW / 2);
     QCOMPARE(ctrl.nativeHeight(), origNativeH / 2);
-    QVERIFY(ctrl.latestFrame()->image.width() < baseImg.width());
 
     // Reset crop, test multi-tick straighten coalescing + perspective pixel delta
     ctrl.resetCropAndTransform();
@@ -545,7 +586,29 @@ void GeometryOpticsTests::testWorkerGeometryFramingLensfunAndUndo() {
              qPrintable(QStringLiteral("Expected auto-crop readout on pincushion profile, status=%1")
                         .arg(ctrl.lensReport().value(QStringLiteral("statusMessage")).toString())));
 
-    // 4. Raster photo disables lens profile switches while permitting Defringe & Straighten
+    // 4. Large Lensfun DB (> 512 lenses) must NOT fail inspection or drop candidates
+    {
+        QFile bigXml(tempDir.filePath(QStringLiteral("big_lenses.xml")));
+        QVERIFY(bigXml.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        bigXml.write("<lensdatabase version=\"1\">\n<mount><name>RawLab Test</name></mount>\n"
+                     "<camera><maker>RawLab</maker><model>Test Camera</model><mount>RawLab Test</mount><cropfactor>1</cropfactor></camera>\n");
+        for (int i = 0; i < 600; ++i) {
+            bigXml.write(QStringLiteral("<lens><maker>RawLab</maker><model>Catalog Lens %1mm</model><mount>RawLab Test</mount><cropfactor>1</cropfactor>"
+                                        "<calibration><distortion model=\"poly3\" focal=\"24\" k1=\"-0.02\"/></calibration></lens>\n").arg(i).toUtf8());
+        }
+        bigXml.write("</lensdatabase>\n");
+        bigXml.close();
+        qputenv("RAWLAB_LENSFUN_DB_DIR", bigXml.fileName().toUtf8());
+        rawlab::DevelopController bigCtrl;
+        bigCtrl.setAutoSaveTimerEnabled(false);
+        bigCtrl.setDataDir(tempDir.path());
+        bigCtrl.openFile(fixturePath(QStringLiteral("linear-lens.dng")));
+        QVERIFY(waitSettled(bigCtrl));
+        QCOMPARE(bigCtrl.lensReport().value(QStringLiteral("candidateCount")).toInt(), 600);
+        qputenv("RAWLAB_LENSFUN_DB_DIR", fixturePath(QStringLiteral("lenses.xml")).toUtf8());
+    }
+
+    // 5. Raster photo disables lens profile switches while permitting Defringe & Straighten
     ctrl.openFile(fixturePath(QStringLiteral("golden-raster.png")));
     QVERIFY(waitSettled(ctrl));
     QVERIFY(!ctrl.supportsLensProfileCorrection());
@@ -561,8 +624,13 @@ void GeometryOpticsTests::testWorkerGeometryFramingLensfunAndUndo() {
 void GeometryOpticsTests::testQmlCropOverlayDragMidDragUndoAndLocales() {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QQmlApplicationEngine engine;
+    QList<QQmlError> qmlWarnings;
+    QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine, [&](const QList<QQmlError>& errs) {
+        qmlWarnings.append(errs);
+    });
     engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
     QVERIFY2(!engine.rootObjects().isEmpty(), "Failed to instantiate Main.qml");
+    QVERIFY2(qmlWarnings.isEmpty(), "Unexpected QML runtime warnings on Main.qml");
 
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     QVERIFY(window != nullptr);
@@ -653,9 +721,20 @@ void GeometryOpticsTests::testQmlCropOverlayDragMidDragUndoAndLocales() {
     QCOMPARE(ctrl->geometryState().value(QStringLiteral("cropWidth")).toDouble(),
              afterUndo.value(QStringLiteral("cropWidth")).toDouble());
 
+    // Real window mouse grab + ungrab mid-drag cleanly cancels & finalizes gesture via mouseUngrabEvent()
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, overlay->mapToScene(br1Local).toPoint());
+    sendOverlayMouse(QEvent::MouseMove, p2Mid, Qt::NoButton, Qt::LeftButton);
+    overlay->ungrabMouse();
+    QCoreApplication::processEvents();
+    const QVariantMap afterUngrab = ctrl->geometryState();
+    sendOverlayMouse(QEvent::MouseMove, p2End, Qt::NoButton, Qt::LeftButton);
+    QCOMPARE(ctrl->geometryState().value(QStringLiteral("cropWidth")).toDouble(),
+             afterUngrab.value(QStringLiteral("cropWidth")).toDouble());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, overlay->mapToScene(p2End).toPoint());
+
     // 6-locale audit: every new P2-C trKey has non-empty translation & 0 Chinese leak in non-Chinese locales
     const QStringList p2cKeys = {
-        QStringLiteral("几何"), QStringLiteral("裁切与拉直"), QStringLiteral("编辑裁切框"),
+        QStringLiteral("几何"), QStringLiteral("裁切"), QStringLiteral("裁切与拉直"), QStringLiteral("编辑裁切框"),
         QStringLiteral("完成裁切"), QStringLiteral("自由"), QStringLiteral("原始比例"),
         QStringLiteral("三分网格"), QStringLiteral("黄金比例"), QStringLiteral("无网格"),
         QStringLiteral("画面比例"), QStringLiteral("锁定画面比例"), QStringLiteral("解锁画面比例"),
@@ -672,6 +751,11 @@ void GeometryOpticsTests::testQmlCropOverlayDragMidDragUndoAndLocales() {
         QStringLiteral("去边"), QStringLiteral("紫边数量"), QStringLiteral("紫边色相"),
         QStringLiteral("绿边数量"), QStringLiteral("绿边色相"), QStringLiteral("裁切与几何"),
         QStringLiteral("关闭镜头选择"), QStringLiteral("已匹配镜头"), QStringLiteral("已校正"),
+        QStringLiteral("未匹配镜头"), QStringLiteral("镜头校正已关闭"), QStringLiteral("镜头信息尚未就绪"),
+        QStringLiteral("镜头数据库不可用"), QStringLiteral("未找到机身或传感器尺寸信息"),
+        QStringLiteral("有多个匹配镜头，请手动选择"), QStringLiteral("此镜头没有所选校正的标定数据"),
+        QStringLiteral("照片缺少有效焦距，未应用校正"), QStringLiteral("DNG 已执行内嵌 Stage3 处理，未叠加校正"),
+        QStringLiteral("此输入不支持镜头校正"), QStringLiteral("未匹配镜头，请手动选择"),
         QStringLiteral("仅 RAW 照片支持镜头校正。")
     };
     const QList<QLocale> locales = {
@@ -693,6 +777,7 @@ void GeometryOpticsTests::testQmlCropOverlayDragMidDragUndoAndLocales() {
         }
     }
     QLocale::setDefault(prevLocale);
+    QVERIFY2(qmlWarnings.isEmpty(), "Unexpected QML runtime warnings during Geometry interaction");
     window->close();
 }
 

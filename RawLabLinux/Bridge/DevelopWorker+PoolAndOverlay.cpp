@@ -301,14 +301,13 @@ void DevelopWorker::ensureRawLensInspected() {
         return;
     }
     std::vector<LensCandidateInfo> candidates;
-    if (count > 0u) {
-        const uint32_t cap = std::min<uint32_t>(count, 512u);
-        std::vector<sony2fuji_lens_profile_v2> rawProfiles(cap);
+    if (count > 0u && count <= 65536u) {
+        std::vector<sony2fuji_lens_profile_v2> rawProfiles(count);
         uint32_t fetched = 0u;
         if (sony2fuji_session_inspect_lens_v2(
-                session_, loadedPath_.c_str(), &rep, rawProfiles.data(), cap, &fetched
+                session_, loadedPath_.c_str(), &rep, rawProfiles.data(), count, &fetched
             ) == SONY2FUJI_STATUS_OK) {
-            const uint32_t limit = std::min(cap, fetched);
+            const uint32_t limit = std::min(count, fetched);
             candidates.reserve(limit);
             for (uint32_t i = 0u; i < limit; ++i) {
                 candidates.push_back(LensCandidateInfo::fromNative(rawProfiles[i]));

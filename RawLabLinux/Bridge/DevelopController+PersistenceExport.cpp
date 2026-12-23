@@ -291,7 +291,7 @@ void DevelopController::startExport(
         return;
     }
 
-    exitCropToolInternal(false);
+    exitCropToolInternal(true);
     (void)flushPendingSave();
     QDir().mkpath(QFileInfo(cleanOut).absolutePath());
 
@@ -353,6 +353,7 @@ void DevelopController::handleExportFinished(
 }
 
 void DevelopController::toggleFitActual() {
+    if (cropToolActive_) return;
     fitMode_ = !fitMode_;
     zoomScale_ = 1.0;
     panX_ = 0.0;
@@ -367,6 +368,7 @@ void DevelopController::toggleFitActual() {
 }
 
 void DevelopController::setActualSize() {
+    if (cropToolActive_) return;
     fitMode_ = false;
     zoomScale_ = 1.0;
     panX_ = 0.0;
@@ -377,6 +379,7 @@ void DevelopController::setActualSize() {
 }
 
 void DevelopController::setZoomScale(double scale) {
+    if (cropToolActive_) return;
     const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     fitMode_ = false;
     zoomScale_ = clamped;
@@ -392,6 +395,7 @@ void DevelopController::zoomAt(
     double viewportWidth,
     double viewportHeight
 ) {
+    if (cropToolActive_) return;
     const double newScale = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     const double fitScale = (viewport_ && viewport_->effectiveFitScale() > 0.0)
         ? viewport_->effectiveFitScale()
@@ -455,6 +459,11 @@ void DevelopController::setComparingBefore(bool comparing) {
         }
         emit frameInfoChanged();
     } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+        if (viewportNeedsCroppedRender_ || (!cropToolActive_ && latestEditedFrame_->isUncroppedFramingPreview)) {
+            viewportNeedsCroppedRender_ = false;
+            scheduleRender(false);
+            return;
+        }
         if (viewport_) viewport_->submitFrame(latestEditedFrame_, true);
         syncHistogramFromFrame(latestEditedFrame_);
         emit frameInfoChanged();
@@ -508,6 +517,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     if (!hasPhoto_ || !worker_) {
         return;
     }
+    viewportNeedsCroppedRender_ = false;
     prefetchTimer_.stop();
     clearDetailRoiOverlay();
     ++paramEpoch_;

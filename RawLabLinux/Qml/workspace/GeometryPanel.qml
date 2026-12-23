@@ -283,12 +283,14 @@ ColumnLayout {
                             else if (modelData.id === "flipH") root.controller.toggleFlipHorizontal()
                             else if (modelData.id === "flipV") root.controller.toggleFlipVertical()
                         }
-                        contentItem: EditorIcon {
-                            anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            kind: xformBtn.modelData.icon
-                            color: xformBtn.isToggled ? "#f2ce48" : (xformBtn.enabled ? "#eeeef2" : "#787882")
+                        contentItem: Item {
+                            EditorIcon {
+                                anchors.centerIn: parent
+                                width: 15
+                                height: 15
+                                kind: xformBtn.modelData.icon
+                                color: xformBtn.isToggled ? "#f2ce48" : (xformBtn.enabled ? "#eeeef2" : "#787882")
+                            }
                         }
                         background: Rectangle {
                             radius: 4

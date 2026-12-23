@@ -725,6 +725,8 @@ private:
     uint32_t orientedSourceHeight_ = 0u;
     LensReportInfo lensReport_{};
     bool cropToolActive_ = false;
+    bool framingBaseUncropped_ = false;
+    bool viewportNeedsCroppedRender_ = false;
     bool straightenInteracting_ = false;
     int cropGridMode_ = static_cast<int>(CropGridMode::Thirds);
     int cropAspectPreset_ = static_cast<int>(CropAspectPreset::Free);

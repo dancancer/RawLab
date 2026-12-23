@@ -175,7 +175,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+0"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (!developController.fitMode) {
                 developController.toggleFitActual()
@@ -184,7 +184,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+1"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (developController.hasPhoto) {
                 developController.setActualSize()
@@ -193,7 +193,7 @@ Window {
     }
     Shortcut {
         sequence: "Z"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (developController.hasPhoto) {
                 developController.toggleFitActual()
@@ -202,17 +202,17 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl++"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+="
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+-"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(0.8)
     }
     Shortcut {
