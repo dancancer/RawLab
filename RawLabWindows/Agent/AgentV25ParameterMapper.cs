@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace RawLab.Windows.Agent;
 
@@ -74,6 +75,7 @@ public static partial class AgentV25ParameterMapper
         bool takeoverLocked = false)
     {
         var uiState = SnapshotUIState(settings, filmId, isRaw);
+        uiState["local.masks"] = LocalMaskRasterParams.WithoutData(uiState["local.masks"]);
         var modelState = SnapshotModelParameters(settings, filmId);
         var rendition = settings.IsHDREditing ? "hdr" : "sdr";
         Dictionary<string, object?>? provObj = provenance == null
@@ -412,6 +414,7 @@ public static partial class AgentV25ParameterMapper
         string units = "ui",
         bool preserveLocalMasksOnReplace = true, bool disambiguateDiffTargets = true)
     {
+        rawChanges = FillRasterData(rawChanges, settings.LocalMasks);
         var currentUi = SnapshotUIState(settings, filmId);
         var report = SanitizeAndClampChangesWithReport(
             rawChanges,
@@ -502,6 +505,92 @@ public static partial class AgentV25ParameterMapper
         ApplyGeometryBatch(report.SanitizedChanges, isDiff, isProtocol, settings, applied);
         return applied;
     }
+
+    /// <summary>
+    /// 代理看到的蒙版没有栅格数据，送回时从照片当前的蒙版 stored 补齐：图层 id、组件 id 和给出的其他栅格字段都要一致。
+    /// 找不到唯一对应的蒙版就抛出异常，调用方不得应用这次修改。
+    /// </summary>
+    internal static IReadOnlyDictionary<string, object?> FillRasterData(
+        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored)
+    {
+        var filled = changes.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        foreach (var (key, value) in changes)
+        {
+            if (value == null || ResolveCanonicalKey(key) != "local.masks") continue;
+            try
+            {
+                var root = JsonSerializer.SerializeToNode(value);
+                var layers = root as JsonArray ?? (root as JsonObject)?["layers"] as JsonArray ?? (root as JsonObject)?["masks"] as JsonArray;
+                if (layers == null) continue;
+                foreach (var layer in layers.OfType<JsonObject>()) FillRasterData(layer, stored);
+                filled[key] = JsonSerializer.SerializeToElement(root);
+            }
+            // 同一对象里有重复字段时 JsonObject 读不出来。
+            catch (ArgumentException error) { throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, error.Message, inner: error); }
+        }
+        return filled;
+    }
+
+    private static void FillRasterData(JsonObject layer, LocalMaskStackSettings stored)
+    {
+        var layerId = Text(layer["id"]) ?? "";
+        var rasters = stored.Layers.Where(l => l.Id == layerId).SelectMany(l => l.Components).Where(c => c.Raster != null).ToList();
+        AgentRpcException NotFound(string id) => new(AgentIpcErrorCode.InvalidParams,
+            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source");
+
+        if (layer["components"] is not JsonArray components)
+        {
+            // 没有组件列表的图层会被当成一个新形状，不能让它顶替已有的图像蒙版。
+            if (IsRaster(layer))
+            {
+                if (layer["raster"] is not JsonObject flat || !flat.ContainsKey("data")) throw NotFound(layerId);
+            }
+            else if (rasters.Count > 0 && !NamesShape(layer)) throw NotFound(rasters[0].Id);
+            return;
+        }
+        foreach (var component in components.OfType<JsonObject>())
+        {
+            var id = Text(component["id"]) ?? "";
+            var given = component["raster"];
+            if (!IsRaster(component))
+            {
+                if (!NamesShape(component) && rasters.Any(c => c.Id == id)) throw NotFound(id);
+                continue;
+            }
+            if (given != null && (given is not JsonObject fields || fields.ContainsKey("data"))) continue;
+            var matches = rasters.Where(c => c.Id == id && MatchesRaster(given as JsonObject, c.Raster!)).Select(c => c.Raster!).Distinct().ToList();
+            if (matches.Count != 1) throw NotFound(id);
+            component["kind"] = "raster";
+            component["raster"] = new JsonObject
+            {
+                ["width"] = matches[0].Width, ["height"] = matches[0].Height,
+                ["encoding"] = LocalMaskRasterParams.Encoding, ["data"] = matches[0].Data
+            };
+            if (matches[0].Source != null) component["raster"]!["source"] = matches[0].Source;
+        }
+    }
+
+    private static bool MatchesRaster(JsonObject? given, LocalMaskRasterParams raster) =>
+        given == null || given.All(field => field.Key switch
+        {
+            "width" => Number(field.Value) == raster.Width,
+            "height" => Number(field.Value) == raster.Height,
+            "encoding" => Text(field.Value) == LocalMaskRasterParams.Encoding,
+            "source" => raster.Source != null && Text(field.Value) == raster.Source,
+            _ => false
+        });
+
+    private static bool IsRaster(JsonObject node) =>
+        Text(node["kind"]) == "raster" || (node["kind"] == null && node["raster"] != null);
+
+    /// <summary>是否明确写了一种参数形状；认不出的 kind 不算，否则会被简写格式当成径向渐变。</summary>
+    private static bool NamesShape(JsonObject node) => node["kind"] is { } kind
+        ? Text(kind) is "linear" or "linear_gradient" or "radial" or "radial_gradient" or "brush" or "luminance_range" or "color_range" or "low_sat_protect"
+        : new[] { "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect" }.Any(key => node[key] != null);
+
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static double? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
 
     public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack) =>
         TryParseFlexibleLocalMaskStack(raw, out stack) && RasterDataDecodes(stack);
