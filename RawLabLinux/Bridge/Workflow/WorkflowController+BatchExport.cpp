@@ -171,6 +171,8 @@ bool WorkflowController::startBatchExport(
             isRaster = owner_->isRasterPhoto_;
             isX3f = owner_->isX3fPhoto_;
             st = owner_->state_;
+            // 第一次处理还没完成时，照片里还没写入 AI 开关，但用户已经要求使用它。
+            st.params.aiDenoiseEnabled = st.params.aiDenoiseEnabled || owner_->ai_->requested();
         } else {
             detectBatchPhotoKind(path, isRaster, isX3f);
             const bool loaded = owner_->editStore_.loadPhotoEdit(path, owner_->catalog_, st, nullptr, true);
@@ -202,8 +204,9 @@ bool WorkflowController::startBatchExport(
         spec.photoPath = path;
         spec.fileName = fi.fileName();
         spec.outputPath = outPath;
-        spec.editStateJson = buildCanonicalEditStateJson(st, owner_->catalog_, isRaster, path, &opts);
+        spec.editStateJson = buildSessionEditStateJson(st, owner_->catalog_, isRaster, path, &opts);
         spec.isRaster = isRaster;
+        spec.usesAi = st.params.aiDenoiseEnabled && !isRaster;
         spec.outputFormat = (fmt == ExportOptions::Format::Tiff16) ? SONY2FUJI_OUTPUT_TIFF : SONY2FUJI_OUTPUT_JPEG;
         spec.jpegQuality = opts.jpegQuality;
         spec.longEdge = opts.longEdge;
@@ -247,7 +250,8 @@ bool WorkflowController::startBatchExport(
             QMetaObject::invokeMethod(self, [self, cancelled, succeeded, failed, skipped] {
                 if (self) self->handleBatchFinished(cancelled, succeeded, failed, skipped);
             }, Qt::QueuedConnection);
-        }
+        },
+        owner_->ai_->makeExportPreparer()
     );
     if (!started) {
         batchExportRunning_ = false;
@@ -273,7 +277,7 @@ void WorkflowController::handleBatchItemUpdate(const BatchExportItemUpdate& upd)
     const QString prevStatus = row.value(QStringLiteral("status")).toString();
     row.insert(QStringLiteral("status"), upd.status);
     row.insert(QStringLiteral("outputPath"), upd.outputPath);
-    row.insert(QStringLiteral("message"), upd.message);
+    row.insert(QStringLiteral("message"), upd.ai ? owner_->ai_->exportItemText(*upd.ai) : upd.message);
     row.insert(QStringLiteral("bytesWritten"), static_cast<qulonglong>(upd.bytesWritten));
     batchExportItems_[upd.index] = row;
 

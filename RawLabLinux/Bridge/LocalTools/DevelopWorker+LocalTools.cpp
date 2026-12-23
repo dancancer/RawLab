@@ -87,7 +87,7 @@ void DevelopWorker::processLocalMaskOverlayJob(const DevelopJob& job) {
     }
 
     if (commitJobParams(
-            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, false
+            session_, commitTracker_, loadedKind_, loadedIsX3f_, loadedX3fMode_, job.params, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         return;
     }
@@ -189,7 +189,7 @@ void DevelopWorker::processRangeEyedropperSampleJob(const DevelopJob& job) {
     SessionCommitTracker tempTracker{};
     commitTracker_.invalidate();
     if (commitJobParams(
-            session_, tempTracker, loadedKind_, loadedIsX3f_, loadedX3fMode_, cleanParams, job.editStateJson, false
+            session_, tempTracker, loadedKind_, loadedIsX3f_, loadedX3fMode_, cleanParams, job.editStateJson, job.ai, false
         ) != SONY2FUJI_STATUS_OK) {
         return;
     }

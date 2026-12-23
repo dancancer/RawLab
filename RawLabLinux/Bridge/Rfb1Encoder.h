@@ -115,6 +115,8 @@ enum class Rfb1Tag : uint16_t {
     RawNoiseReduction = 0x0505u,
     ChromaDenoise = 0x0506u,
     WaveletDenoise = 0x0507u,
+    AiDenoiseBlend = 0x0508u,
+    AiDenoiseMode = 0x0509u,
 
     CropX = 0x0600u,
     CropY = 0x0601u,
@@ -180,6 +182,10 @@ struct SdrDevelopParams {
     int32_t rawNoiseReduction = 0;     // 0 | 1 | 2 (FBDD)
     int32_t chromaDenoise = 0;         // 0 | 1 | 2
     WaveletDenoiseState waveletDenoise{};
+    // 开关不进显影参数帧：核心把它当会话配置，由 AiSessionConfig 随任务下发；强度和模式才是配方字段。
+    bool aiDenoiseEnabled = false;
+    float aiDenoiseStrength = 100.0f;  // [0, 100]，与 Mac 持久化刻度一致
+    bool aiDenoiseQuality = false;     // false = 极速，true = 极致细节
     EffectsState effects{};
     GeometryState geometry{};
     LensCorrectionState lensCorrection{};
@@ -187,6 +193,9 @@ struct SdrDevelopParams {
     SpotHealStackState spotHeal{};
 
     CaptureSharpeningSettings effectiveCaptureSharpening() const noexcept;
+    // 普通图片没有 RAW 阶段，保存过的 AI 开关对它不生效。
+    bool aiDenoiseActive() const noexcept { return aiDenoiseEnabled && !rasterInput; }
+    float aiDenoiseBlend() const noexcept { return aiDenoiseActive() ? aiDenoiseStrength / 100.0f : 1.0f; }
     bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
     bool operator==(const SdrDevelopParams& other) const noexcept;
     bool operator!=(const SdrDevelopParams& other) const noexcept { return !(*this == other); }

@@ -86,7 +86,7 @@ void DevelopController::scheduleNeutralCompareRender() {
     }
     job.params = neutralState.params;
     if (neutralState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(neutralState, catalog_, isRasterPhoto_, currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(neutralState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.colorPipeline = colorCfg;
     job.computeClippingMask = loupe_ && loupe_->clippingWarningsEnabled();
@@ -126,7 +126,7 @@ void DevelopController::scheduleSplitBeforeRender() {
     }
     job.params = baseState.params;
     if (baseState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(baseState, catalog_, isRasterPhoto_, currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(baseState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.colorPipeline = colorCfg;
     job.computeClippingMask = loupe_ && loupe_->clippingWarningsEnabled();

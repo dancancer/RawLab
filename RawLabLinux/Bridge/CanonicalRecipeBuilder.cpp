@@ -351,6 +351,7 @@ void appendDetailDenoiseAndEffects(
     bool isRaster,
     bool hasCsV27,
     const CaptureSharpeningSettings& effCs,
+    bool forSession,
     QJsonObject& edits
 ) {
     const SharpenV2State sv2 = p.sharpenV2.normalized();
@@ -374,6 +375,12 @@ void appendDetailDenoiseAndEffects(
     denoise.insert(QStringLiteral("raw_level"), isRaster ? 0 : std::clamp(p.rawNoiseReduction, 0, 2));
     denoise.insert(QStringLiteral("chroma_mode"), std::clamp(p.chromaDenoise, 0, 2));
     denoise.insert(QStringLiteral("wavelet"), wavObj);
+    if (forSession) {
+        // 核心对缺省的强度沿用会话里的旧值，所以没启用 AI 时也要写出 1.0。
+        denoise.insert(QStringLiteral("ai_denoise_blend"), isRaster ? 1.0 : static_cast<double>(p.aiDenoiseBlend()));
+        denoise.insert(QStringLiteral("ai_denoise_mode"),
+                       p.aiDenoiseQuality ? QStringLiteral("quality") : QStringLiteral("fast"));
+    }
     edits.insert(QStringLiteral("denoise"), denoise);
 
     if (!p.effects.isDefault()) {
@@ -434,14 +441,13 @@ void appendToneColorAndGeometry(
     }
 }
 
-}  // namespace
-
-std::string buildCanonicalEditStateJson(
+std::string buildEditStateJson(
     const DarkroomState& state,
     const CatalogRepository& catalog,
     bool isRaster,
     const QString& inputPath,
-    const ExportOptions* exportOpts
+    const ExportOptions* exportOpts,
+    bool forSession
 ) {
     const SdrDevelopParams& p = state.params;
     const uint32_t procVer = std::clamp(
@@ -557,7 +563,7 @@ std::string buildCanonicalEditStateJson(
     appendToneColorAndGeometry(
         p, recipe, isRaster, hasCustomCurve, hasV5Recipe, scale, refScale, hslScale, curveObj, effLens, edits
     );
-    appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, edits);
+    appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, forSession, edits);
     if (!masterRecipeObj.isEmpty()) edits.insert(QStringLiteral("master_recipe"), masterRecipeObj);
     if (hasAnalogDiffusion) edits.insert(QStringLiteral("optical_diffusion"), state.opticalDiffusion.toJson(false));
     if (hasAnalogFilm) edits.insert(QStringLiteral("film_emulsion"), state.filmEmulsion.toJson(false));
@@ -576,6 +582,28 @@ std::string buildCanonicalEditStateJson(
         }
     }
     return QJsonDocument(root).toJson(QJsonDocument::Compact).toStdString();
+}
+
+}  // namespace
+
+std::string buildCanonicalEditStateJson(
+    const DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    const QString& inputPath,
+    const ExportOptions* exportOpts
+) {
+    return buildEditStateJson(state, catalog, isRaster, inputPath, exportOpts, false);
+}
+
+std::string buildSessionEditStateJson(
+    const DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    const QString& inputPath,
+    const ExportOptions* exportOpts
+) {
+    return buildEditStateJson(state, catalog, isRaster, inputPath, exportOpts, true);
 }
 
 }  // namespace rawlab

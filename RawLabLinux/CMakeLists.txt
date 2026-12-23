@@ -76,8 +76,17 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/AiDenoise/AiModelDownload.cpp
     Bridge/AiDenoise/AiModelStore.h
     Bridge/AiDenoise/AiModelStore.cpp
+    Bridge/AiDenoise/AiTaskQueue.h
+    Bridge/AiDenoise/AiTaskQueue.cpp
+    Bridge/AiDenoise/AiDenoiseState.h
+    Bridge/AiDenoise/AiDenoiseState.cpp
     Bridge/AiDenoise/AiDenoiseCore.h
     Bridge/AiDenoise/AiDenoiseCore.cpp
+    Bridge/AiDenoise/AiExportPreparer.h
+    Bridge/AiDenoise/AiExportPreparer.cpp
+    Bridge/AiDenoise/AiDenoiseController.h
+    Bridge/AiDenoise/AiDenoiseController.cpp
+    Bridge/AiDenoise/AiDenoiseController+Photo.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+DmabufSurface.cpp
@@ -330,3 +339,12 @@ target_compile_definitions(ai_model_store_tests PRIVATE
 )
 target_link_libraries(ai_model_store_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_model_store_tests COMMAND ai_model_store_tests)
+
+qt_add_executable(ai_denoise_tests tests/ai_denoise_tests.cpp)
+target_compile_options(ai_denoise_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(ai_denoise_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(ai_denoise_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME ai_denoise_tests COMMAND ai_denoise_tests)

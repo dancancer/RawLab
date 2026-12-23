@@ -292,6 +292,17 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"Agent 接管中", {"Agent 接管中", "Agent Active", "Agent aktiv", "Agent actif", "Agent 制御中", "Agent activo"}},
     {"Agent 已停用", {"Agent 已停用", "Agent Off", "Agent aus", "Agent inactif", "Agent 無効", "Agent inactivo"}},
     {"Agent 编辑", {"Agent 编辑", "Agent Edit", "Agent-Bearbeitung", "Édition Agent", "エージェント編集", "Edición de Agent"}},
+    {"此版本未包含 AI 降噪功能。", {"此版本未包含 AI 降噪功能。", "This build does not include AI denoise.", "Diese Version enthält kein KI-Entrauschen.", "Cette version n’inclut pas le débruitage IA.", "このビルドには AI ノイズ除去が含まれていません。", "Esta versión no incluye la reducción de ruido con IA."}},
+    {"AI 降噪需要支持 Vulkan 的硬件显卡。", {"AI 降噪需要支持 Vulkan 的硬件显卡。", "AI denoise requires a hardware GPU with Vulkan support.", "KI-Entrauschen benötigt eine Hardware-GPU mit Vulkan-Unterstützung.", "Le débruitage IA nécessite un GPU matériel compatible Vulkan.", "AI ノイズ除去には、Vulkan 対応のハードウェア GPU が必要です。", "La reducción de ruido con IA requiere una GPU de hardware compatible con Vulkan."}},
+    {"正在检测 AI 降噪…", {"正在检测 AI 降噪…", "Checking AI denoise…", "KI-Entrauschen wird geprüft…", "Vérification du débruitage IA…", "AI ノイズ除去を確認中…", "Comprobando la reducción de ruido con IA…"}},
+    {"正在使用 RAWLAB_AI_MODEL_OVERRIDE 指定的模型目录。", {"正在使用 RAWLAB_AI_MODEL_OVERRIDE 指定的模型目录。", "Using the model folder set by RAWLAB_AI_MODEL_OVERRIDE.", "Der mit RAWLAB_AI_MODEL_OVERRIDE festgelegte Modellordner wird verwendet.", "Utilisation du dossier de modèles défini par RAWLAB_AI_MODEL_OVERRIDE.", "RAWLAB_AI_MODEL_OVERRIDE で指定されたモデルフォルダを使用しています。", "Se usa la carpeta de modelos indicada en RAWLAB_AI_MODEL_OVERRIDE."}},
+    {"所选文件不是此版本需要的模型包，请选择 {0}。", {"所选文件不是此版本需要的模型包，请选择 {0}。", "The selected file is not the model package this version needs. Choose {0}.", "Die ausgewählte Datei ist nicht das für diese Version benötigte Modellpaket. Wählen Sie {0}.", "Le fichier choisi n’est pas le paquet de modèles requis par cette version. Choisissez {0}.", "選択したファイルは、このバージョンに必要なモデルパッケージではありません。{0} を選択してください。", "El archivo seleccionado no es el paquete de modelos que necesita esta versión. Elige {0}."}},
+    {"不能联网时，可在其他电脑下载 {0}，再到这里导入。", {"不能联网时，可在其他电脑下载 {0}，再到这里导入。", "Offline? Download {0} on another computer, then import it here.", "Offline? Laden Sie {0} auf einem anderen Computer herunter und importieren Sie die Datei hier.", "Hors ligne ? Téléchargez {0} sur un autre ordinateur, puis importez-le ici.", "オフラインの場合は、別のコンピュータで {0} をダウンロードし、ここで読み込んでください。", "¿Sin conexión? Descarga {0} en otro equipo y luego impórtalo aquí."}},
+    {"导入模型包", {"导入模型包", "Import Model Package", "Modellpaket importieren", "Importer un paquet de modèles", "モデルパッケージを読み込む", "Importar paquete de modelos"}},
+    {"AI 降噪显卡", {"AI 降噪显卡", "AI denoise GPU", "GPU für KI-Entrauschen", "GPU pour le débruitage IA", "AI ノイズ除去の GPU", "GPU para reducción de ruido con IA"}},
+    {"自动选择显卡", {"自动选择显卡", "Choose GPU automatically", "GPU automatisch wählen", "Choisir le GPU automatiquement", "GPU を自動選択", "Elegir GPU automáticamente"}},
+    {"重新检测", {"重新检测", "Check Again", "Erneut prüfen", "Vérifier à nouveau", "再検出", "Volver a comprobar"}},
+    {"所选 AI 显卡不可用，请重新选择。", {"所选 AI 显卡不可用，请重新选择。", "The selected AI GPU is unavailable. Choose another GPU.", "Die ausgewählte KI-GPU ist nicht verfügbar. Wählen Sie eine andere GPU.", "Le GPU IA choisi n’est pas disponible. Choisissez-en un autre.", "選択した AI 用 GPU は使用できません。別の GPU を選択してください。", "La GPU de IA seleccionada no está disponible. Elige otra."}},
 };
 
 }  // namespace rawlab

@@ -403,6 +403,11 @@ int main(int argc, char* argv[]) {
     if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION") && !xcbEglDisabled) {
         qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
     }
+    // ONNX Runtime 无法指定 WebGPU 用哪块显卡，核心在看到软件 Vulkan 驱动时会拒绝启用 AI 降噪。
+    // 这里让 Vulkan 加载器忽略 lavapipe；必须早于任何线程和 Qt 对象，用户自己设过就不改。
+    if (!qEnvironmentVariableIsSet("VK_LOADER_DRIVERS_DISABLE")) {
+        qputenv("VK_LOADER_DRIVERS_DISABLE", QByteArrayLiteral("*lvp*"));
+    }
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
     QGuiApplication::setApplicationVersion(

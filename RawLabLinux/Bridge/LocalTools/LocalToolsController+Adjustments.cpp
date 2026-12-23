@@ -96,9 +96,10 @@ void LocalToolsController::sampleRangeAtOutputNorm(double outX, double outY) {
     sampleState.params.x3fInput = owner_->isX3fPhoto_;
     job.params = sampleState.params;
     if (sampleState.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(sampleState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr);
+        job.editStateJson = buildSessionEditStateJson(sampleState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr);
     }
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(owner_->gpuMode_);
+    job.ai = owner_->ai_->sessionConfig();
     job.sampleNormX = std::clamp(std::isfinite(outX) ? outX : 0.5, 0.0, 1.0);
     job.sampleNormY = std::clamp(std::isfinite(outY) ? outY : 0.5, 0.0, 1.0);
     owner_->worker_->enqueueRangeSample(std::move(job));

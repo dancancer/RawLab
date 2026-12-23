@@ -530,6 +530,7 @@ void DevelopController::setX3fMode(int mode) {
     if (clamped == state_.params.x3fMode) return;
     recordHistoryBefore(QStringLiteral("X3F 模式"), {}, false);
     state_.params.x3fMode = clamped;
+    if (clamped == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL)) state_.params.aiDenoiseEnabled = false;
     finalizeHistoryAfter();
     emit adjustmentsChanged();
     if (loupe_) loupe_->onProcessingSettingsChanged();
