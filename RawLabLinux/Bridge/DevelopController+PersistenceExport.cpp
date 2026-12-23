@@ -195,9 +195,9 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
 
 QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int longEdge) const {
     QVariantMap out;
-    const uint32_t nw = nativeWidth_ > 0u ? nativeWidth_ : static_cast<uint32_t>(std::max(0, imageWidth_));
-    const uint32_t nh = nativeHeight_ > 0u ? nativeHeight_ : static_cast<uint32_t>(std::max(0, imageHeight_));
-    if (nw == 0u || nh == 0u) {
+    uint32_t nw = 0u;
+    uint32_t nh = 0u;
+    if (!postGeometryNativeSize(nw, nh)) {
         out.insert(QStringLiteral("valid"), false);
         out.insert(QStringLiteral("formattedText"), QStringLiteral("—"));
         return out;
@@ -291,6 +291,7 @@ void DevelopController::startExport(
         return;
     }
 
+    exitCropToolInternal(true);
     (void)flushPendingSave();
     QDir().mkpath(QFileInfo(cleanOut).absolutePath());
 
@@ -352,6 +353,7 @@ void DevelopController::handleExportFinished(
 }
 
 void DevelopController::toggleFitActual() {
+    if (cropToolActive_) return;
     fitMode_ = !fitMode_;
     zoomScale_ = 1.0;
     panX_ = 0.0;
@@ -366,6 +368,7 @@ void DevelopController::toggleFitActual() {
 }
 
 void DevelopController::setActualSize() {
+    if (cropToolActive_) return;
     fitMode_ = false;
     zoomScale_ = 1.0;
     panX_ = 0.0;
@@ -376,6 +379,7 @@ void DevelopController::setActualSize() {
 }
 
 void DevelopController::setZoomScale(double scale) {
+    if (cropToolActive_) return;
     const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     fitMode_ = false;
     zoomScale_ = clamped;
@@ -391,6 +395,7 @@ void DevelopController::zoomAt(
     double viewportWidth,
     double viewportHeight
 ) {
+    if (cropToolActive_) return;
     const double newScale = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.1, 16.0);
     const double fitScale = (viewport_ && viewport_->effectiveFitScale() > 0.0)
         ? viewport_->effectiveFitScale()
@@ -431,6 +436,9 @@ void DevelopController::setComparingBefore(bool comparing) {
     if (comparing == comparingBefore_) {
         return;
     }
+    if (comparing) {
+        exitCropToolInternal(false);
+    }
     comparingBefore_ = comparing;
     clearDetailRoiOverlay();
     emit comparingBeforeChanged();
@@ -451,6 +459,11 @@ void DevelopController::setComparingBefore(bool comparing) {
         }
         emit frameInfoChanged();
     } else if (latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+        if (viewportNeedsCroppedRender_ || (!cropToolActive_ && latestEditedFrame_->isUncroppedFramingPreview)) {
+            viewportNeedsCroppedRender_ = false;
+            scheduleRender(false);
+            return;
+        }
         if (viewport_) viewport_->submitFrame(latestEditedFrame_, true);
         syncHistogramFromFrame(latestEditedFrame_);
         emit frameInfoChanged();
@@ -504,6 +517,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     if (!hasPhoto_ || !worker_) {
         return;
     }
+    viewportNeedsCroppedRender_ = false;
     prefetchTimer_.stop();
     clearDetailRoiOverlay();
     ++paramEpoch_;
@@ -516,10 +530,16 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.photoEpoch = photoEpoch_;
     job.paramEpoch = paramEpoch_;
     job.photoPath = currentPath_.toStdString();
-    job.params = state_.params;
-    job.params.x3fInput = isX3fPhoto_;
-    if (state_.requiresJsonCommit()) {
-        job.editStateJson = buildCanonicalEditStateJson(state_, catalog_, isRasterPhoto_, currentPath_, nullptr);
+    DarkroomState renderState = state_;
+    renderState.params.x3fInput = isX3fPhoto_;
+    renderState.params.rasterInput = isRasterPhoto_;
+    if (cropToolActive_) {
+        renderState.params.geometry = state_.params.geometry.uncroppedForFraming();
+    }
+    job.params = renderState.params;
+    job.isUncroppedFramingPreview = cropToolActive_;
+    if (renderState.requiresJsonCommit()) {
+        job.editStateJson = buildCanonicalEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
     job.previewLongEdge = static_cast<uint32_t>(previewLongEdge_);
     job.interactive = effectiveInteractive;
@@ -619,6 +639,13 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     if (!frame->isProgressiveStage1 && frame->captureSharpeningReport.valid) {
         captureSharpeningReport_ = frame->captureSharpeningReport;
     }
+    if (!frame->isProgressiveStage1 && frame->lensReport.valid) {
+        lensReport_ = frame->lensReport;
+    }
+    if (frame->orientedSourceWidth > 0u && frame->orientedSourceHeight > 0u) {
+        orientedSourceWidth_ = frame->orientedSourceWidth;
+        orientedSourceHeight_ = frame->orientedSourceHeight;
+    }
     if (frame->hasAsShotWb && !hasAsShotWb_) {
         hasAsShotWb_ = true;
         asShotTempKelvin_ = frame->asShotTempKelvin;
@@ -636,7 +663,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         neutralRequestEpoch_ = 0u;
     } else {
         latestEditedFrame_ = frame;
-        if (!frame->interactive && state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
+        if (!frame->interactive && !frame->isUncroppedFramingPreview &&
+            state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
             neutralFrame_ = frame;
         }
     }
@@ -678,6 +706,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     }
     if (prevNativeW != nativeWidth_ || prevNativeH != nativeHeight_) {
         emit viewChanged();
+        emit adjustmentsChanged();
     }
     emit frameInfoChanged();
     emit frameReady(frame->photoEpoch, frame->paramEpoch, frame->interactive);

@@ -524,6 +524,10 @@ void DevelopController::resetAdjustments() {
     }
     recordHistoryBefore(QStringLiteral("重置全部调整"), {}, false);
     clearMaskPreviews(false);
+    cropAspectPreset_ = 0;
+    cropAspectLockedRatio_.reset();
+    cropAspectSwapped_ = false;
+    emit geometryUiChanged();
     state_.params = reset;
     if (!isRasterPhoto_ && hasAsShotWb_) {
         state_.params.wbTempKelvin = asShotTempKelvin_;

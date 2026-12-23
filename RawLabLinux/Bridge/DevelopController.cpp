@@ -119,6 +119,15 @@ void DevelopController::openFile(const QString& path) {
     }
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
+    exitCropToolInternal(false);
+    framingBaseUncropped_ = false;
+    viewportNeedsCroppedRender_ = false;
+    cropAspectPreset_ = 0;
+    cropAspectLockedRatio_.reset();
+    cropAspectSwapped_ = false;
+    lensReport_ = {};
+    orientedSourceWidth_ = 0u;
+    orientedSourceHeight_ = 0u;
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
@@ -232,6 +241,7 @@ void DevelopController::openFile(const QString& path) {
     syncViewportTransform();
 
     emit photoStateChanged();
+    emit geometryUiChanged();
     emit persistenceChanged();
     emit frameInfoChanged();
     emit viewChanged();
@@ -281,6 +291,15 @@ void DevelopController::clearPhoto() {
     prefetchTimer_.stop();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
+    exitCropToolInternal(false);
+    framingBaseUncropped_ = false;
+    viewportNeedsCroppedRender_ = false;
+    cropAspectPreset_ = 0;
+    cropAspectLockedRatio_.reset();
+    cropAspectSwapped_ = false;
+    lensReport_ = {};
+    orientedSourceWidth_ = 0u;
+    orientedSourceHeight_ = 0u;
     dirtySave_ = false;
     ++editGeneration_;
     lastCommittedGeneration_ = editGeneration_;
@@ -343,6 +362,7 @@ void DevelopController::clearPhoto() {
     }
 
     emit photoStateChanged();
+    emit geometryUiChanged();
     emit persistenceChanged();
     emit frameInfoChanged();
 }

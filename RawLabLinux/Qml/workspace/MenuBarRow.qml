@@ -24,6 +24,7 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal toggleCropRequested()
     signal aboutRequested()
 
     implicitHeight: 28
@@ -203,6 +204,14 @@ Rectangle {
             onTriggered: root.toggleInfoRequested()
         }
         DarkMenuItem {
+            objectName: "cropMenuItem"
+            text: root.controller.trKey("裁切与几何")
+            shortcutHint: "C"
+            checkedState: root.controller.cropToolActive
+            enabled: root.controller.hasPhoto
+            onTriggered: root.toggleCropRequested()
+        }
+        DarkMenuItem {
             text: root.controller.trKey("查看调整前")
             shortcutHint: "\\"
             checkedState: root.controller.comparingBefore
@@ -213,25 +222,25 @@ Rectangle {
         DarkMenuItem {
             text: root.controller.trKey("适合窗口")
             shortcutHint: "Ctrl+0"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.controller.cropToolActive
             onTriggered: root.fitRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("实际像素 · 100%")
             shortcutHint: "Ctrl+1"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.controller.cropToolActive
             onTriggered: root.actualSizeRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("放大")
             shortcutHint: "Ctrl++"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.controller.cropToolActive
             onTriggered: root.zoomInRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("缩小")
             shortcutHint: "Ctrl+-"
-            enabled: root.controller.hasPhoto
+            enabled: root.controller.hasPhoto && !root.controller.cropToolActive
             onTriggered: root.zoomOutRequested()
         }
         DarkSeparator {}

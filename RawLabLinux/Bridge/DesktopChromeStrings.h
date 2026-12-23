@@ -11,7 +11,7 @@ struct DesktopChromeStringEntry {
 };
 
 // Order matches rawlab::generated::Locale: ZhHans, En, De, Fr, Ja, Es.
-inline constexpr std::array<DesktopChromeStringEntry, 83> kDesktopChromeFallback = {{
+inline constexpr std::array<DesktopChromeStringEntry, 95> kDesktopChromeFallback = {{
     {"文件", {"文件", "File", "Datei", "Fichier", "ファイル", "Archivo"}},
     {"查看", {"查看", "View", "Ansicht", "Affichage", "表示", "Ver"}},
     {"工具", {"工具", "Tools", "Werkzeuge", "Outils", "ツール", "Herramientas"}},
@@ -95,6 +95,18 @@ inline constexpr std::array<DesktopChromeStringEntry, 83> kDesktopChromeFallback
     {"色彩分级", {"色彩分级", "Color Grading", "Farbgrading", "Étalonnage", "カラーグレーディング", "Gradación de color"}},
     {"重置当前通道", {"重置当前通道", "Reset Channel", "Kanal zurücksetzen", "Réinit. canal", "チャンネルをリセット", "Restablecer canal"}},
     {"重置色彩分级", {"重置色彩分级", "Reset Color Grading", "Farbgrading zurücksetzen", "Réinitialiser l'étalonnage", "カラーグレーディングをリセット", "Restablecer gradación"}},
+    {"裁切与拉直", {"裁切与拉直", "Crop & Straighten", "Zuschneiden & Begradigen", "Recadrer et redresser", "切り抜きと傾き補正", "Recortar y enderezar"}},
+    {"编辑裁切框", {"编辑裁切框", "Edit Crop", "Zuschnitt bearbeiten", "Modifier le recadrage", "切り抜き枠を編集", "Editar recorte"}},
+    {"完成裁切", {"完成裁切", "Done Cropping", "Zuschnitt fertig", "Terminer le recadrage", "切り抜きを完了", "Finalizar recorte"}},
+    {"黄金比例", {"黄金比例", "Golden Ratio", "Goldener Schnitt", "Nombre d'or", "黄金比", "Proporción áurea"}},
+    {"无网格", {"无网格", "No Grid", "Kein Raster", "Sans grille", "グリッドなし", "Sin cuadrícula"}},
+    {"锁定画面比例", {"锁定画面比例", "Lock Aspect Ratio", "Seitenverhältnis sperren", "Verrouiller les proportions", "縦横比をロック", "Bloquear proporción"}},
+    {"解锁画面比例", {"解锁画面比例", "Unlock Aspect Ratio", "Seitenverhältnis entsperren", "Déverrouiller les proportions", "縦横比のロック解除", "Desbloquear proporción"}},
+    {"重置透视", {"重置透视", "Reset Perspective", "Perspektive zurücksetzen", "Réinitialiser la perspective", "パースをリセット", "Restablecer perspectiva"}},
+    {"重置去边", {"重置去边", "Reset Defringe", "Farbsaum zurücksetzen", "Réinitialiser la suppression des franges", "フリンジ軽減をリセット", "Restablecer eliminación de halos"}},
+    {"裁边", {"裁边", "Crop", "Beschnitt", "Recadrage", "クロップ", "Recorte"}},
+    {"已校正", {"已校正", "Corrected", "Korrigiert", "Corrigé", "補正済み", "Corregido"}},
+    {"裁切与几何", {"裁切与几何", "Crop & Geometry", "Zuschnitt & Geometrie", "Recadrage et géométrie", "切り抜きとジオメトリ", "Recorte y geometría"}},
 }};
 
 }  // namespace rawlab

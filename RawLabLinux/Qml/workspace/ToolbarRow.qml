@@ -24,6 +24,7 @@ Rectangle {
     signal zoomInRequested()
     signal zoomOutRequested()
     signal toggleMarginRequested()
+    signal toggleCropRequested()
     signal exportRequested()
 
     implicitHeight: 48
@@ -126,6 +127,16 @@ Rectangle {
                 }
 
                 ToolbarIconButton {
+                    objectName: "cropToolbarButton"
+                    iconKind: "Geometry"
+                    iconSize: 20
+                    enabled: root.controller.hasPhoto
+                    active: root.controller.cropToolActive
+                    tooltipText: root.controller.trKey("裁切与几何") + " (C)"
+                    onClicked: root.toggleCropRequested()
+                }
+
+                ToolbarIconButton {
                     objectName: "compareButton"
                     iconKind: "Compare"
                     iconSize: 21
@@ -140,7 +151,7 @@ Rectangle {
                     objectName: "zoomButton"
                     iconKind: "Zoom"
                     iconSize: 20
-                    enabled: root.controller.hasPhoto
+                    enabled: root.controller.hasPhoto && !root.controller.cropToolActive
                     active: !root.controller.fitMode
                     tooltipText: root.controller.trKey("缩放与显示")
                     onClicked: zoomMenu.popup(zoomButton, zoomButton.width - zoomMenu.width, zoomButton.height + 4)

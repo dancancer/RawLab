@@ -292,6 +292,7 @@ void DevelopController::setCaptureSharpeningMaskPreview(bool active) {
             return;
         }
         const bool changed = !captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_;
+        exitCropToolInternal(false);
         sharpenMaskPreviewActive_ = false;
         captureSharpeningMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -309,6 +310,7 @@ void DevelopController::setSharpenMaskPreview(bool active) {
             return;
         }
         const bool changed = !sharpenMaskPreviewActive_ || captureSharpeningMaskPreviewActive_;
+        exitCropToolInternal(false);
         captureSharpeningMaskPreviewActive_ = false;
         sharpenMaskPreviewActive_ = true;
         clearDetailRoiOverlay();
@@ -331,7 +333,7 @@ void DevelopController::clearDetailRoiOverlay() {
 }
 
 void DevelopController::scheduleDetailRoiDebounced() {
-    if (!hasPhoto_ || fitMode_ || comparingBefore_ ||
+    if (!hasPhoto_ || fitMode_ || comparingBefore_ || cropToolActive_ ||
         captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) {
         clearDetailRoiOverlay();
         return;
@@ -341,7 +343,7 @@ void DevelopController::scheduleDetailRoiDebounced() {
 
 void DevelopController::requestDetailRoiNow() {
     detailRoiTimer_.stop();
-    if (!hasPhoto_ || !worker_ || !viewport_ || fitMode_ || comparingBefore_ ||
+    if (!hasPhoto_ || !worker_ || !viewport_ || fitMode_ || comparingBefore_ || cropToolActive_ ||
         captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_ ||
         settledEpoch_ != paramEpoch_ || !latestEditedFrame_) {
         return;
@@ -390,7 +392,7 @@ void DevelopController::requestDetailRoiNow() {
 }
 
 void DevelopController::handleWorkerDetailRoi(const std::shared_ptr<const DetailRoiFrame>& roi) {
-    if (!roi || !viewport_ || !hasPhoto_ || fitMode_ || comparingBefore_ ||
+    if (!roi || !viewport_ || !hasPhoto_ || fitMode_ || comparingBefore_ || cropToolActive_ ||
         captureSharpeningMaskPreviewActive_ || sharpenMaskPreviewActive_) {
         return;
     }
@@ -414,6 +416,11 @@ void DevelopController::clearMaskPreviews(bool restoreViewport) {
     }
     if (restoreViewport && viewport_ && hasPhoto_ && !comparingBefore_ &&
         latestEditedFrame_ && latestEditedFrame_->photoEpoch == photoEpoch_) {
+        if (viewportNeedsCroppedRender_ || (!cropToolActive_ && latestEditedFrame_->isUncroppedFramingPreview)) {
+            viewportNeedsCroppedRender_ = false;
+            scheduleRender(false);
+            return;
+        }
         viewport_->submitFrame(latestEditedFrame_, true);
         if (!fitMode_) {
             scheduleDetailRoiDebounced();

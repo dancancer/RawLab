@@ -22,7 +22,7 @@ Window {
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
     readonly property bool compactLayout: width < 1180
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || inspectorDock.processingPopupOpen
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
 
     property bool libraryDocked: true
     property bool libraryDrawerOpen: false
@@ -63,6 +63,9 @@ Window {
         if (mode === workspaceMode) {
             return
         }
+        if (mode !== "editing" && developController.cropToolActive) {
+            developController.setCropToolActive(false)
+        }
         libraryDrawerOpen = false
         if (mode === "preview") {
             if (workspaceMode !== "preview") {
@@ -78,6 +81,20 @@ Window {
             workspaceMode = "editing"
             inspectorVisible = true
         }
+    }
+
+    function toggleCropMode() {
+        if (!developController.hasPhoto) {
+            return
+        }
+        if (developController.cropToolActive) {
+            developController.setCropToolActive(false)
+            return
+        }
+        setWorkspaceMode("editing")
+        inspectorVisible = true
+        inspectorDock.activeGroup = "geometry"
+        developController.setCropToolActive(true)
     }
 
     function zoomByStep(multiplier) {
@@ -158,7 +175,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+0"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (!developController.fitMode) {
                 developController.toggleFitActual()
@@ -167,7 +184,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+1"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (developController.hasPhoto) {
                 developController.setActualSize()
@@ -176,7 +193,7 @@ Window {
     }
     Shortcut {
         sequence: "Z"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: {
             if (developController.hasPhoto) {
                 developController.toggleFitActual()
@@ -185,18 +202,23 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl++"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+="
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(1.25)
     }
     Shortcut {
         sequence: "Ctrl+-"
-        enabled: !root.modalOpen
+        enabled: !root.modalOpen && !developController.cropToolActive
         onActivated: root.zoomByStep(0.8)
+    }
+    Shortcut {
+        sequence: "C"
+        enabled: !root.modalOpen && developController.hasPhoto
+        onActivated: root.toggleCropMode()
     }
     Shortcut {
         sequence: "I"
@@ -234,13 +256,19 @@ Window {
                 developController.setComparingBefore(true)
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
-                if (root.showOverlayLibrary) {
+                if (developController.cropToolActive) {
+                    developController.setCropToolActive(false)
+                    event.accepted = true
+                } else if (root.showOverlayLibrary) {
                     root.libraryDrawerOpen = false
                     event.accepted = true
                 } else if (root.workspaceMode === "preview") {
                     root.setWorkspaceMode(root.lastNonPreviewMode)
                     event.accepted = true
                 }
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
+                developController.setCropToolActive(false)
+                event.accepted = true
             }
         }
         Keys.onReleased: function(event) {
@@ -283,6 +311,7 @@ Window {
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
                 onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
+                onToggleCropRequested: root.toggleCropMode()
                 onAboutRequested: aboutPopup.open()
             }
 
@@ -314,6 +343,7 @@ Window {
                 onZoomInRequested: root.zoomByStep(1.25)
                 onZoomOutRequested: root.zoomByStep(0.8)
                 onToggleMarginRequested: developController.setCanvasMargin(developController.canvasMargin > 0 ? 0 : 16)
+                onToggleCropRequested: root.toggleCropMode()
                 onExportRequested: exportDialog.open()
             }
 
@@ -388,7 +418,7 @@ Window {
                         MouseArea {
                             id: panArea
                             anchors.fill: parent
-                            visible: developController.hasPhoto && root.workspaceMode !== "selection"
+                            visible: developController.hasPhoto && root.workspaceMode !== "selection" && !developController.cropToolActive
                             acceptedButtons: Qt.LeftButton
                             property real lastX: 0
                             property real lastY: 0
@@ -413,7 +443,7 @@ Window {
                         }
 
                         WheelHandler {
-                            enabled: developController.hasPhoto && root.workspaceMode !== "selection"
+                            enabled: developController.hasPhoto && root.workspaceMode !== "selection" && !developController.cropToolActive
                             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                             onWheel: function(event) {
                                 if (!developController.hasPhoto || event.angleDelta.y === 0) {
@@ -431,6 +461,17 @@ Window {
                                     canvasArea.height
                                 )
                             }
+                        }
+
+                        // Interactive Geometry Crop & Straighten Overlay
+                        CropOverlayItem {
+                            id: cropOverlayItem
+                            objectName: "cropOverlayItem"
+                            anchors.fill: rawViewport
+                            z: 5
+                            visible: developController.hasPhoto && root.workspaceMode === "editing" && developController.cropToolActive
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
                         }
 
                         // Select mode contact sheet & empty notice

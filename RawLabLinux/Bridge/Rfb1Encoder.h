@@ -2,6 +2,7 @@
 
 #include "CurveColorTypes.h"
 #include "DetailEffectsTypes.h"
+#include "GeometryOpticsTypes.h"
 #include "sony2fuji_c.h"
 
 #include <cstddef>
@@ -111,7 +112,28 @@ enum class Rfb1Tag : uint16_t {
     SharpenV2Masking = 0x0504u,
     RawNoiseReduction = 0x0505u,
     ChromaDenoise = 0x0506u,
-    WaveletDenoise = 0x0507u
+    WaveletDenoise = 0x0507u,
+
+    CropX = 0x0600u,
+    CropY = 0x0601u,
+    CropWidth = 0x0602u,
+    CropHeight = 0x0603u,
+    QuarterTurns = 0x0604u,
+    FlipHorizontal = 0x0605u,
+    FlipVertical = 0x0606u,
+    StraightenDegrees = 0x0607u,
+    PerspectiveHorizontal = 0x0608u,
+    PerspectiveVertical = 0x0609u,
+
+    LensDistortion = 0x0610u,
+    LensTca = 0x0611u,
+    LensVignetting = 0x0612u,
+    LensAutoCrop = 0x0613u,
+    LensProfileId = 0x0614u,
+    DefringePurpleAmount = 0x0615u,
+    DefringePurpleHue = 0x0616u,
+    DefringeGreenAmount = 0x0617u,
+    DefringeGreenHue = 0x0618u
 };
 
 struct SdrDevelopParams {
@@ -154,6 +176,8 @@ struct SdrDevelopParams {
     int32_t chromaDenoise = 0;         // 0 | 1 | 2
     WaveletDenoiseState waveletDenoise{};
     EffectsState effects{};
+    GeometryState geometry{};
+    LensCorrectionState lensCorrection{};
 
     CaptureSharpeningSettings effectiveCaptureSharpening() const noexcept;
     bool hasNeutralAdjustments(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const noexcept;
@@ -191,6 +215,8 @@ private:
 
 void appendFullCurveAndColor(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
 void appendCurveAndColorPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
+void appendFullGeometryAndOptics(Rfb1FrameBuilder& fb, const SdrDevelopParams& p);
+void appendGeometryAndOpticsPatch(Rfb1FrameBuilder& fb, const SdrDevelopParams& a, const SdrDevelopParams& b);
 
 std::vector<uint8_t> encodeFullSnapshot(const SdrDevelopParams& params);
 

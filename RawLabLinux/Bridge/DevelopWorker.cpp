@@ -384,7 +384,11 @@ sony2fuji_status DevelopWorker::commitJobParams(
     return st;
 }
 
-void DevelopWorker::populateSessionMetadataOnFrame(RenderedFrame& frame, bool isStage1Pass) {
+void DevelopWorker::populateSessionMetadataOnFrame(
+    RenderedFrame& frame,
+    const SdrDevelopParams& jobParams,
+    bool isStage1Pass
+) {
     frame.backend = static_cast<int>(sony2fuji_session_get_last_backend(session_));
     frame.isRaster = (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER);
     frame.isX3f = loadedIsX3f_;
@@ -409,6 +413,21 @@ void DevelopWorker::populateSessionMetadataOnFrame(RenderedFrame& frame, bool is
                 loadedHasRawCapabilities_ = true;
             }
         }
+        if (!isStage1Pass) {
+            ensureRawLensInspected();
+            sony2fuji_lens_report_v2 liveLens{};
+            if (sony2fuji_session_get_lens_report_v2(session_, &liveLens) == SONY2FUJI_STATUS_OK) {
+                frame.lensReport = LensReportInfo::fromNative(liveLens, loadedInitialLensReport_.candidates);
+                if (loadedInitialLensReport_.valid) {
+                    if (frame.lensReport.cameraMake.isEmpty()) frame.lensReport.cameraMake = loadedInitialLensReport_.cameraMake;
+                    if (frame.lensReport.cameraModel.isEmpty()) frame.lensReport.cameraModel = loadedInitialLensReport_.cameraModel;
+                    if (frame.lensReport.lensModel.isEmpty()) frame.lensReport.lensModel = loadedInitialLensReport_.lensModel;
+                    if (frame.lensReport.focalLength <= 0.0f) frame.lensReport.focalLength = loadedInitialLensReport_.focalLength;
+                }
+            } else if (loadedInitialLensReport_.valid) {
+                frame.lensReport = loadedInitialLensReport_;
+            }
+        }
         // PR #1057: suppress half-res Capture Sharpening report on Stage-1 and interactive drags.
         if (!isStage1Pass && !frame.interactive && !loadedIsX3f_) {
             sony2fuji_capture_sharpening_report_v1 csRep{};
@@ -420,13 +439,42 @@ void DevelopWorker::populateSessionMetadataOnFrame(RenderedFrame& frame, bool is
         }
     }
 
+    uint32_t geomW = 0u;
+    uint32_t geomH = 0u;
+    if (sony2fuji_session_get_geometry_size(session_, &geomW, &geomH) == SONY2FUJI_STATUS_OK &&
+        geomW > 0u && geomH > 0u) {
+        frame.nativeWidth = geomW;
+        frame.nativeHeight = geomH;
+        if (loadedNativeWidth_ == 0u || loadedNativeHeight_ == 0u) {
+            const sony2fuji_geometry_config gc = jobParams.geometry.toFfiGeometryConfig();
+            const sony2fuji_perspective_config pc = jobParams.geometry.toFfiPerspectiveConfig();
+            uint32_t srcW = 0u;
+            uint32_t srcH = 0u;
+            if (sony2fuji_geometry_infer_source_size(geomW, geomH, &gc, &pc, &srcW, &srcH) == SONY2FUJI_STATUS_OK &&
+                srcW > 0u && srcH > 0u) {
+                loadedNativeWidth_ = srcW;
+                loadedNativeHeight_ = srcH;
+            } else if (jobParams.geometry.isDefault()) {
+                loadedNativeWidth_ = geomW;
+                loadedNativeHeight_ = geomH;
+            }
+        }
+    } else if (loadedNativeWidth_ > 0u && loadedNativeHeight_ > 0u &&
+               jobParams.geometry.computeOutputSize(loadedNativeWidth_, loadedNativeHeight_, geomW, geomH)) {
+        frame.nativeWidth = geomW;
+        frame.nativeHeight = geomH;
+    } else {
+        frame.nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame.image.width());
+        frame.nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame.image.height());
+    }
+
     frame.hasAsShotWb = loadedHasAsShotWb_;
     frame.asShotTempKelvin = loadedAsShotTemp_;
     frame.asShotTint = loadedAsShotTint_;
     frame.rawCapabilities = loadedRawCapabilities_;
     frame.hasRawCapabilities = loadedHasRawCapabilities_;
-    frame.nativeWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : static_cast<uint32_t>(frame.image.width());
-    frame.nativeHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : static_cast<uint32_t>(frame.image.height());
+    frame.orientedSourceWidth = loadedNativeWidth_ > 0u ? loadedNativeWidth_ : frame.nativeWidth;
+    frame.orientedSourceHeight = loadedNativeHeight_ > 0u ? loadedNativeHeight_ : frame.nativeHeight;
 }
 
 void DevelopWorker::processRenderJob(const DevelopJob& job) {
@@ -541,7 +589,8 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         frame->interactive = isStage1Pass || job.interactive;
         frame->isProgressiveStage1 = isStage1Pass;
         frame->isNeutralCompare = job.isNeutralCompare;
-        populateSessionMetadataOnFrame(*frame, isStage1Pass);
+        frame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+        populateSessionMetadataOnFrame(*frame, job.params, isStage1Pass);
 
         if (isStage1Pass) {
             progressiveStage1Count_.fetch_add(1u, std::memory_order_release);

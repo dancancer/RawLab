@@ -31,6 +31,11 @@ void parseCurveColorFromSettings(const QJsonObject& settings, SdrDevelopParams& 
 void writeCurveColorToSettings(const DarkroomState& state, QJsonObject& settings);
 }  // namespace curve_color_store
 
+namespace geometry_optics_store {
+void parseGeometryOpticsFromSettings(const QJsonObject& settings, SdrDevelopParams& outParams);
+void writeGeometryOpticsToSettings(const DarkroomState& state, bool isRaster, QJsonObject& settings);
+}  // namespace geometry_optics_store
+
 namespace {
 
 inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
@@ -147,7 +152,8 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("chromaNoiseReduction"), QStringLiteral("displayChromaDenoise"),
         QStringLiteral("waveletNoiseReduction"), QStringLiteral("denoise"),
         QStringLiteral("atmosphere"), QStringLiteral("photoEffects"), QStringLiteral("filmOptics"),
-        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl")
+        QStringLiteral("toneCurveConfig"), QStringLiteral("colorGrading"), QStringLiteral("hsl"),
+        QStringLiteral("geometry"), QStringLiteral("lensCorrection"), QStringLiteral("lens_correction")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
         if (!kManagedKeys.contains(it.key())) {
@@ -313,6 +319,7 @@ void parseRecordIntoDarkroomState(
     }
     detail_store::parseDetailEffectsFromSettings(settings, isCanonicalV2, outState.params);
     curve_color_store::parseCurveColorFromSettings(settings, outState.params);
+    geometry_optics_store::parseGeometryOpticsFromSettings(settings, outState.params);
 }
 
 QJsonObject buildMergedMacRecord(
@@ -347,6 +354,7 @@ QJsonObject buildMergedMacRecord(
     settings.insert(QStringLiteral("toneCurve"), static_cast<double>(state.params.sCurve) * 100.0);
     settings.insert(QStringLiteral("saturation"), static_cast<double>(state.params.saturation) * 100.0);
     curve_color_store::writeCurveColorToSettings(state, settings);
+    geometry_optics_store::writeGeometryOpticsToSettings(state, isRaster, settings);
     settings.insert(QStringLiteral("supportsRawNoiseReduction"), !isRaster);
     settings.insert(QStringLiteral("masterRecipeSettingsVersion"), state.masterRecipeSettingsVersion);
     settings.remove(QStringLiteral("settingsVersion"));
@@ -706,12 +714,27 @@ bool EditStoreBridge::savePhotoEdit(
         (effCs != expectedBaseline) ||
         (!isRaster && state.params.x3fMode != static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY)) ||
         (!isRaster && state.params.exposureMode != static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW));
+    const bool hasPreservedRasterLens = isRaster && [&]() {
+        const QJsonObject origLens = state.preservedSettings.value(QStringLiteral("lensCorrection")).isObject()
+            ? state.preservedSettings.value(QStringLiteral("lensCorrection")).toObject()
+            : state.preservedSettings.value(QStringLiteral("lens_correction")).toObject();
+        if (origLens.isEmpty()) return false;
+        return origLens.value(QStringLiteral("distortion")).toBool(false) ||
+               origLens.value(QStringLiteral("tca")).toBool(false) ||
+               origLens.value(QStringLiteral("vignetting")).toBool(false) ||
+               origLens.contains(QStringLiteral("focalLength")) ||
+               origLens.contains(QStringLiteral("cropFactor")) ||
+               origLens.value(QStringLiteral("mode")).toString() == QStringLiteral("manual");
+    }();
+    DarkroomState neutralEvalState = state;
+    neutralEvalState.params.rasterInput = isRaster;
     const bool keepForOrthogonal =
         !state.preservedWrapper.isEmpty() ||
         !state.preservedState.isEmpty() ||
         hasUnpackedUnknownSlice ||
+        hasPreservedRasterLens ||
         hasOrthogonalSettings(state.preservedSettings);
-    const bool shouldDelete = state.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
+    const bool shouldDelete = neutralEvalState.isNeutral(expectedBaseline) && !hasCustomProcessing && !keepForOrthogonal;
 
     QJsonObject mergedRecord;
     if (!shouldDelete) {
