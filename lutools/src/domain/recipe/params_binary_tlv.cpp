@@ -1,5 +1,6 @@
 #include "domain/recipe/params_binary_tlv.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/local_masks_recipe.h"
 
 #include <algorithm>
 #include <array>
@@ -137,7 +138,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
-           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u;
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -211,6 +212,7 @@ bool decodeLocalMasksBlob(const uint8_t* payload, size_t len, LocalMaskStackOpti
     LocalMaskStackOptions parsed{};
     parsed.layers.reserve(layerCount);
     size_t totalBrushPoints = 0;
+    RasterMaskBudget rasterBudget;
 
     for (uint32_t li = 0; li < layerCount; ++li) {
         LocalMaskLayer layer{};
@@ -233,7 +235,7 @@ bool decodeLocalMasksBlob(const uint8_t* payload, size_t len, LocalMaskStackOpti
             uint32_t opRaw = 0;
             uint8_t cflags = 0;
             if (!cur.readLabel(comp.id, kLocalMaskMaxIdBytes) ||
-                !cur.readU32(kindRaw) || kindRaw > static_cast<uint32_t>(MaskComponentKind::LowSatProtect) ||
+                !cur.readU32(kindRaw) || kindRaw > static_cast<uint32_t>(MaskComponentKind::Raster) ||
                 !cur.readU32(opRaw) || opRaw > static_cast<uint32_t>(MaskBooleanOp::Intersect) ||
                 !cur.readU8(cflags) || (cflags & ~0x03u) != 0u ||
                 !cur.readF32(comp.opacity)) {
@@ -262,9 +264,7 @@ bool decodeLocalMasksBlob(const uint8_t* payload, size_t len, LocalMaskStackOpti
                     break;
                 case MaskComponentKind::Brush: {
                     uint32_t strokeCount = 0;
-                    if (!cur.readU32(strokeCount) || strokeCount > kLocalMaskMaxStrokesPerBrush) {
-                        return false;
-                    }
+                    if (!cur.readU32(strokeCount) || strokeCount > kLocalMaskMaxStrokesPerBrush) return false;
                     comp.brush.strokes.reserve(strokeCount);
                     for (uint32_t si = 0; si < strokeCount; ++si) {
                         BrushStroke bs{};
@@ -308,11 +308,11 @@ bool decodeLocalMasksBlob(const uint8_t* payload, size_t len, LocalMaskStackOpti
                     }
                     break;
                 case MaskComponentKind::LowSatProtect:
-                    if (!cur.readF32(comp.lowSatProtect.threshold) ||
-                        !cur.readF32(comp.lowSatProtect.feather) ||
-                        !cur.readF32(comp.lowSatProtect.strength)) {
-                        return false;
-                    }
+                    if (!cur.readF32(comp.lowSatProtect.threshold) || !cur.readF32(comp.lowSatProtect.feather) ||
+                        !cur.readF32(comp.lowSatProtect.strength)) return false;
+                    break;
+                case MaskComponentKind::Raster:
+                    if (!decodeRasterMaskBlob(cur.data, cur.size, cur.pos, rasterBudget, comp.raster)) return false;
                     break;
             }
             layer.components.push_back(std::move(comp));
@@ -639,6 +639,7 @@ void FrameBuilder::addLocalMasks(const LocalMaskStackOptions& localMasks) {
                     writeF32LE(buf, comp.lowSatProtect.feather);
                     writeF32LE(buf, comp.lowSatProtect.strength);
                     break;
+                case MaskComponentKind::Raster: appendRasterMaskBlob(buf, comp.raster); break;
             }
         }
         const auto& adj = layer.adjustments;
@@ -721,7 +722,7 @@ std::vector<uint8_t> FrameBuilder::build() const {
 std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     FrameBuilder fb(FrameOp::FullSnapshot, state.isHdr ? FrameMode::Hdr : FrameMode::Sdr);
 
-    fb.addU32(Tag::SchemaVersion, state.schemaVersion);
+    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? kRasterMaskSchemaVersion : state.schemaVersion);
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
@@ -2148,6 +2149,8 @@ bool decodeEditStateBinaryFrame(
             (op == FrameOp::FullSnapshot || !hasCommittedState)) {
             candidate.exposureMode = RawExposureMode::Sensor;
         }
+        if (sawSchemaVersion && candidate.schemaVersion < kRasterMaskSchemaVersion && hasRasterMask(candidate.localMasks))
+            return fail("Raster local masks require schema_version 28");
         if (candidate.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {
             candidate.temperatureKelvin = 6500.0f;
             candidate.tint = 0.0f;

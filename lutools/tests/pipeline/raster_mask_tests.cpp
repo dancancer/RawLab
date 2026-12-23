@@ -2,6 +2,11 @@
 
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/raster_mask_codec.h"
+#include "domain/recipe/adjustment_transfer.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/local_masks_recipe.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_raster_mask.h"
 
@@ -250,6 +255,180 @@ void testIdentity() {
           "copying an edit must share the decoded pixels");
 }
 
+std::string componentJson(uint32_t width, uint32_t height, const std::string& data, const std::string& extra = {}) {
+    return R"({"kind":"raster","op":"add","raster":{"width":)" + std::to_string(width) + R"(,"height":)" +
+        std::to_string(height) + R"(,"encoding":"zlib-r8","data":")" + data + "\"" + extra + "}}";
+}
+
+std::string recipeJson(uint32_t schema, const std::string& components) {
+    return R"({"schema_version":)" + std::to_string(schema) +
+        R"(,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":"a.ARW","type":"raw"},)"
+        R"("edits":{"exposure":{"mode":"preview"},"white_balance":{"mode":"camera"},"local_masks":{"layers":[{"id":"subject","components":[)" +
+        components + R"(],"adjustments":{"exposure_ev":0.5}}]}},"output":{"path":"a.png","format":"png"}})";
+}
+
+bool parses(const std::string& document, CanonicalEditState* out = nullptr) {
+    CanonicalEditState state;
+    std::string error;
+    const bool ok = parseCanonicalEditState(document, state, error, {RecipeParseMode::FileRecipe, false});
+    if (out) *out = state;
+    if (!ok) std::cout << "  rejected: " << error << '\n';
+    return ok;
+}
+
+void testJson() {
+    const std::string source = R"(,"source":"apple-vision/subject/1")";
+    CanonicalEditState state;
+    REQUIRE(parses(recipeJson(28, componentJson(2, 2, k2x2, source)), &state), "v28 raster recipe must parse");
+    const auto& raster = state.localMasks.layers[0].components[0].raster;
+    CHECK(raster.image->width == 2u && raster.image->data == k2x2 && raster.source == "apple-vision/subject/1",
+          "raster fields must survive parsing");
+    for (uint32_t version : {22u, 25u, 27u}) {
+        CHECK(!parses(recipeJson(version, componentJson(2, 2, k2x2))), "raster in a lower schema must be rejected");
+    }
+    CHECK(!parses(recipeJson(28, componentJson(2, 1, k2x2))), "size mismatch must reject the document");
+    CHECK(!parses(recipeJson(28, componentJson(0, 1, k2x2))), "zero width must be rejected");
+    CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, R"(,"extra":1)"))), "unknown raster keys must be rejected");
+    CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, ",\"source\":\"" + std::string(65, 'a') + "\""))), "source over 64 bytes");
+    CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, ",\"source\":\"\xE4\xB8\xBB\""))), "non-ASCII source");
+    CHECK(!parses(recipeJson(28, R"({"kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"png","data":"eNpj+N/gAAAEQQHA"}})")),
+          "only zlib-r8 is accepted");
+    CHECK(!parses(recipeJson(28, R"({"kind":"raster","op":"add","brush":{"strokes":[]}})")), "variant key must match the kind");
+    CHECK(!parses(R"({"schema_version":19,"processing":{"family":"rawlab_hdr","version":10,"quality":"standard"},"input":{"path":"a.ARW","type":"raw"},"edits":{"exposure":{"ev":0},"white_balance":{"mode":"relative"},"local_masks":{"layers":[]}},"output":{"path":"a.jpg","format":"hdr_jpeg","base_color":"srgb"}})"),
+          "HDR recipes do not take local masks");
+
+    EditRecipe recipe;
+    std::string error;
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, source)), recipe, error), "public parser: " + error);
+    const std::string first = serializeEditRecipe(recipe);
+    CHECK(first.find("\"schema_version\":28") != std::string::npos || first.find("\"schema_version\": 28") != std::string::npos,
+          "a raster recipe must be written as v28");
+    CHECK(first.find(k2x2) != std::string::npos && first.find("apple-vision/subject/1") != std::string::npos, "data must be written verbatim");
+    EditRecipe again;
+    REQUIRE(parseEditRecipe(first, again, error), "serialized raster recipe must parse: " + error);
+    CHECK(serializeEditRecipe(again) == first, "serialization must be stable");
+
+    EditRecipe unlabelled, emptyLabel;
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2)), unlabelled, error), error);
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"source":"")")), emptyLabel, error),
+            "an empty source must be accepted: " + error);
+    const std::string canonical = serializeEditRecipe(emptyLabel);
+    CHECK(canonical == serializeEditRecipe(unlabelled) && canonical.find("\"source\"") == std::string::npos,
+          "an empty source means no source and is left out of the output");
+
+    recipe.schemaVersion = 27;
+    bool threw = false;
+    try { (void)serializeEditRecipe(recipe); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw, "a raster recipe must not be written under a lower schema");
+
+    const std::string radial = R"({"kind":"radial_gradient","op":"add","radial":{"center":{"x":0.5,"y":0.5},"radius_x":0.3,"radius_y":0.2}})";
+    EditRecipe v22, v28;
+    REQUIRE(parseEditRecipe(recipeJson(22, radial), v22, error) && parseEditRecipe(recipeJson(28, radial), v28, error), error);
+    CHECK(serializeEditRecipe(v28) == serializeEditRecipe(v22), "a recipe without raster must keep its old version and bytes");
+}
+
+void testTransfer() {
+    using namespace sony2fuji::transfer;
+    const auto component = nlohmann::json::parse(componentJson(2, 2, k2x2, R"(,"source":"apple-vision/subject/1")"));
+    const nlohmann::json masks = {{"layers", {{{"id", "subject"}, {"components", {component}}, {"adjustments", {{"exposure_ev", 0.5}}}}}}};
+    const nlohmann::json request = {
+        {"identifier", "a.arw"}, {"is_raw", true}, {"processing_version", 4}, {"scope", "custom"},
+        {"fields", nlohmann::json::array()}, {"values", nlohmann::json::object()},
+        {"include_masks", true}, {"local_masks", masks},
+    };
+    const auto payload = captureTransferJson(request);
+    const auto rasterOf = [](const nlohmann::json& document) {
+        return document.at("local_masks").at("layers").at(0).at("components").at(0).at("raster");
+    };
+    CHECK(rasterOf(payload) == component.at("raster"), "copying settings must keep the raster component");
+    const auto applied = prepareTransferJson(payload, {{"kind", "sdr_raw"}, {"processing_version", 4}});
+    CHECK(applied.at("status") == "applied" && rasterOf(applied) == component.at("raster"), "pasting must keep the raster component");
+
+    nlohmann::json broken = payload;
+    broken["local_masks"]["layers"][0]["components"][0]["raster"]["height"] = 3;
+    bool threw = false;
+    try { (void)TransferPayload::parseAndValidate(broken); } catch (const TransferError&) { threw = true; }
+    CHECK(threw, "a damaged raster component must not be transferred");
+}
+
+void testStackLimits() {
+    // 430x430 噪声约 24.7 万字符：两份在总额内，三份超出 655360。
+    std::vector<MaskComponent> parts;
+    std::string joined;
+    for (uint32_t i = 0; i < 3u; ++i) {
+        const std::string data = encode(noisePixels(430u * 430u, 11u + i), 430, 430);
+        parts.push_back(rasterComponent(makeRaster(430, 430, data)));
+        joined += (i ? "," : "") + componentJson(430, 430, data);
+        const bool within = i < 2u;
+        CHECK(stackOf(parts).valid() == within, "stack data total at " + std::to_string(i + 1u) + " masks");
+        CHECK(parses(recipeJson(28, joined)) == within, "document data total at " + std::to_string(i + 1u) + " masks");
+        CanonicalEditState state;
+        state.localMasks = stackOf(parts);
+        const auto frame = tlv::encodeFullSnapshot(state);
+        CanonicalEditState decoded;
+        tlv::FrameOp op{};
+        CHECK(tlv::decodeEditStateBinaryFrame(frame.data(), frame.size(), false, {}, decoded, op) == within,
+              "frame data total at " + std::to_string(i + 1u) + " masks");
+    }
+
+    const std::string blank = encode(std::vector<uint8_t>(2048u * 2048u), 2048, 2048);
+    const std::string dot = encode({255}, 1, 1);
+    const std::string twoBlank = componentJson(2048, 2048, blank) + "," + componentJson(2048, 2048, blank);
+    CHECK(parses(recipeJson(28, twoBlank)), "8388608 pixels are allowed");
+    CHECK(!parses(recipeJson(28, twoBlank + "," + componentJson(1, 1, dot))), "one pixel more must be rejected");
+}
+
+void testBinaryFrame() {
+    CanonicalEditState state;
+    state.schemaVersion = 28u;
+    state.localMasks = stackOf({rasterComponent(makeRaster(4, 3, k4x3, "apple-vision/subject/1"))});
+    const auto decode = [](const std::vector<uint8_t>& frame, CanonicalEditState& out) {
+        tlv::FrameOp op{};
+        return tlv::decodeEditStateBinaryFrame(frame.data(), frame.size(), false, {}, out, op);
+    };
+    CanonicalEditState decoded;
+    REQUIRE(decode(tlv::encodeFullSnapshot(state), decoded), "raster snapshot must decode");
+    CHECK(decoded.localMasks == state.localMasks && decoded.schemaVersion == 28u, "RFB1 must round-trip the raster component");
+
+    CanonicalEditState older = state;
+    older.schemaVersion = 22u;
+    REQUIRE(decode(tlv::encodeFullSnapshot(older), decoded), "the encoder must raise the version for raster content");
+    CHECK(decoded.schemaVersion == 28u, "raster snapshots carry schema 28");
+
+    const auto declared = [&](uint32_t version) {
+        tlv::FrameBuilder builder(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
+        builder.addU32(tlv::Tag::SchemaVersion, version);
+        builder.addLocalMasks(state.localMasks);
+        return builder.build();
+    };
+    CHECK(decode(declared(28u), decoded) && !decode(declared(27u), decoded), "a frame declaring schema 27 must not carry raster");
+
+    CanonicalEditState unlabelled = state;
+    unlabelled.localMasks.layers[0].components[0].raster.source.clear();
+    REQUIRE(decode(tlv::encodeFullSnapshot(unlabelled), decoded), "a zero-length source label must decode");
+    CHECK(decoded.localMasks == unlabelled.localMasks &&
+          !rasterMaskToJson(rasterMaskToEdit(decoded.localMasks.layers[0].components[0].raster)).contains("source"),
+          "a zero-length source label means no source");
+
+    // 手工拼 kind=6 之后的字节，锁定字段顺序与小端布局。
+    std::vector<uint8_t> tail;
+    appendRasterMaskBlob(tail, state.localMasks.layers[0].components[0].raster);
+    std::vector<uint8_t> expected = {4, 0, 0, 0, 3, 0, 0, 0, 22, 0, 0, 0};
+    const std::string source = "apple-vision/subject/1", data = k4x3;
+    expected.insert(expected.end(), source.begin(), source.end());
+    expected.insert(expected.end(), {static_cast<uint8_t>(data.size()), 0, 0, 0});
+    expected.insert(expected.end(), data.begin(), data.end());
+    CHECK(tail == expected, "raster payload layout: width, height, source label, data length, data");
+    for (size_t size = 0; size < tail.size(); ++size) {
+        size_t pos = 0;
+        RasterMaskBudget budget;
+        RasterMask out;
+        if (decodeRasterMaskBlob(tail.data(), size, pos, budget, out)) {
+            CHECK(false, "payload truncated to " + std::to_string(size) + " bytes must be rejected");
+        }
+    }
+}
+
 }
 
 int main() {
@@ -259,6 +438,10 @@ int main() {
         testSampling();
         testSparseMaskAndRegions();
         testIdentity();
+        testJson();
+        testTransfer();
+        testStackLimits();
+        testBinaryFrame();
     } catch (const std::exception& error) {
         std::cerr << "raster_mask_tests aborted: " << error.what() << '\n';
         return 1;

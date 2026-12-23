@@ -218,7 +218,7 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=27, description="Edit/Transfer schema version (1..27)")
+    schema_version: int = Field(default=23, ge=1, le=28, description="Edit/Transfer schema version (1..28)")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
@@ -259,7 +259,7 @@ class ImportXmpPresetArguments(Arguments):
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v27, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v28, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),

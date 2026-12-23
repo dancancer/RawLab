@@ -1,4 +1,5 @@
 import argparse
+import base64
 import errno
 import hashlib
 import itertools
@@ -147,7 +148,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
@@ -1175,6 +1176,93 @@ class AgentCommands(unittest.TestCase):
                 self.assertNotIn("LocalMasks", st2)
                 self.assertNotIn("SpotHeal", st2)
                 self.assertNotIn("SchemaVersion", st2)
+
+    def test_v28_raster_mask_transfer_sync_and_render(self):
+        photo = self.root / "v28_input.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        width, height = 64, 48
+        mask = bytes(255 if x >= width // 2 else 0 for _ in range(height) for x in range(width))
+        raster = {
+            "width": width, "height": height, "encoding": "zlib-r8",
+            "data": base64.b64encode(zlib.compress(mask, 9)).decode("ascii"),
+            "source": "apple-vision/subject/1",
+        }
+        local_masks = {"layers": [{
+            "id": "subject",
+            "components": [{"kind": "raster", "op": "add", "raster": raster}],
+            "adjustments": {"exposure_ev": -2.0},
+        }]}
+        doc = {
+            "schema_version": 28,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": photo.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+            },
+            "output": {"path": str(self.root / "v28_export.png"), "format": "png"},
+        }
+        recipe = self.root / "recipe_v28.json"
+
+        def preview(name, masks):
+            doc["edits"].pop("local_masks", None)
+            if masks is not None:
+                doc["edits"]["local_masks"] = masks
+            recipe.write_text(json.dumps(doc), encoding="utf-8")
+            out = self.root / name
+            self.envelope(self.run_cli("--recipe", recipe, "--preview", out, "--long-edge", "128", "--json"), "preview")
+            return out.read_bytes()
+
+        plain = preview("v28_plain.png", None)
+        masked = preview("v28_masked.png", local_masks)
+        self.assertTrue(plain != masked, "the raster mask must change the preview")
+        self.assertTrue(masked == preview("v28_masked_again.png", local_masks), "rendering must be repeatable")
+
+        transfer = self.envelope(self.run_cli("--recipe", recipe, "--print-transfer", "--json"), "print_transfer")["result"]
+        self.assertEqual(transfer["local_masks"]["layers"][0]["components"][0]["raster"], raster)
+
+        if not _IS_DESKTOP_GUI_SYNC:
+            return
+        data_dir = self.root / "gui-v28"
+
+        def sync(adjustments, error=None):
+            request = self.root / "v28_sync.json"
+            request.write_text(json.dumps({
+                "data_dir": str(data_dir), "photo_path": str(photo), "is_raster": False, "adjustments": adjustments,
+            }), encoding="utf-8")
+            result = self.run_cli("--sync-photo-edit", "--request", request, "--json")
+            if error is not None:
+                self.envelope(result, "sync_photo_edit", error)
+                return None
+            photo_key = self.envelope(result, "sync_photo_edit")["result"]["photo_path"]
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            if _IS_POSIX_GUI_SYNC:
+                settings = saved["records"][photo_key]["state"]["settings"]
+                return settings.get("schemaVersion"), settings.get("localMasks")
+            settings = saved["Records"][photo_key]["Settings"]
+            return settings.get("SchemaVersion"), settings.get("LocalMasks")
+
+        spot_heal = {"items": [{
+            "id": "s1", "mode": "heal", "shape": "circle", "source_mode": "auto", "radius": 0.03, "target": {"x": 0.7, "y": 0.5},
+        }]}
+        brush_free = {"layers": [{
+            "id": "lum",
+            "components": [{"kind": "luminance_range", "op": "add",
+                            "luminance_range": {"low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}],
+            "adjustments": {"exposure_ev": 0.5},
+        }]}
+        version, saved_masks = sync({"local_masks": local_masks})
+        self.assertEqual(version, 28)
+        self.assertEqual(saved_masks["layers"][0]["components"][0]["raster"], raster)
+        version, saved_masks = sync({"spot_heal": spot_heal})
+        self.assertEqual(version, 28)
+        self.assertEqual(saved_masks["layers"][0]["components"][0]["raster"], raster)
+        self.assertLess(sync({"local_masks": brush_free})[0], 28)
+        self.assertEqual(sync({"local_masks": local_masks})[0], 28)
+
+        broken = json.loads(json.dumps(local_masks))
+        broken["layers"][0]["components"][0]["raster"]["width"] = width - 1
+        sync({"local_masks": broken}, "invalid_argument")
 
     def test_gpu_flag_and_worker_session_reuse(self):
         caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
