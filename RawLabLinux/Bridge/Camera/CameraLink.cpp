@@ -6,10 +6,19 @@
 #include <QFileInfo>
 #include <QThreadPool>
 
+#include <algorithm>
+#include <utility>
+
 namespace rawlab {
 namespace {
 
 QString text(const char* key) { return localizedText(QString::fromUtf8(key)); }
+QString counted(const char* key, qsizetype count) { return localizedCount(QString::fromUtf8(key), static_cast<int>(count)); }
+
+QVariantMap card(const char* kind, const char* tone, const QString& title, const QStringList& steps = {}) {
+    return {{QStringLiteral("kind"), QLatin1String(kind)}, {QStringLiteral("tone"), QLatin1String(tone)},
+            {QStringLiteral("title"), title}, {QStringLiteral("steps"), steps}};
+}
 
 const char* phaseName(CameraPhase phase) {
     switch (phase) {
@@ -41,7 +50,16 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
     connect(s, &CameraTetherSession::statusChanged, this, &CameraLink::followStatus);
     connect(s, &CameraTetherSession::operationFailed, this, &CameraLink::fail);
     connect(s, &CameraTetherSession::shutterFinished, this, [this](const CameraError& error) {
-        if (error) failShot(error);
+        if (error) failShot({}, error);
+    });
+    connect(s, &CameraTetherSession::connectFinished, this, [this] {
+        connecting_ = false;
+        emit statusChanged();
+    });
+    connect(s, &CameraTetherSession::liveViewStopped, this, [this](const CameraError& error) {
+        liveViewProblem_ = text(error.code == CameraErrorCode::NotSupported ? "相机未提供实时取景，其他可用功能仍可使用。"
+                                                                            : "相机没有送来取景画面。请先退出相机上的菜单或回放，再重新打开实时取景。");
+        emit statusChanged();
     });
     connect(s, &CameraTetherSession::camerasFound, this, [this](const QVector<CameraPort>& found) {
         ports_ = found;
@@ -53,8 +71,10 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
         if (wifi()) {
             if (!found.isEmpty() && address_.isEmpty()) setAddress(found.first().path);
         } else {
-            if (found.isEmpty()) setProblem(describeNoCamera(false));
-            else setProblem({});
+            const bool rejoin = std::exchange(rejoining_, false);
+            setProblem(found.isEmpty() ? describeNoCamera(false) : CameraProblem{});
+            const auto same = std::find_if(found.begin(), found.end(), [this](const CameraPort& port) { return port.model == lastPort_.model; });
+            if (rejoin && same != found.end()) connectTo(*same);
         }
     });
     connect(s, &CameraTetherSession::cardListed, this, [this](const QVector<CardPhoto>& photos) {
@@ -70,19 +90,18 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
     connect(s, &CameraTetherSession::photoImported, this, &CameraLink::savedOriginal);
     connect(s, &CameraTetherSession::photoFailed, this, [this](const QString& name, const CameraError& error) {
         // 卡内导入的失败由结束时的小结和列表上的标记说明，这里只管联机拍到的。
-        if (std::exchange(fromCard_, false)) return;
-        failedPhoto_ = name;
-        failShot(error);
+        if (!std::exchange(fromCard_, false)) failShot(name, error);
     });
+    connect(s, &CameraTetherSession::captureHeld, this, [this](const QString& name) { unstoredPhoto_ = name; });
     connect(s, &CameraTetherSession::importFinished, this, &CameraLink::summarize);
     connect(s, &CameraTetherSession::recoveryFinished, this, [this](const CameraRecoveryReport& report) {
-        const auto part = [](const char* key, qsizetype count) { return text(key).replace(QStringLiteral("{0}"), QString::number(count)); };
         QStringList parts;
-        if (!report.recovered.isEmpty()) parts << part("已补存上次中断的 {0} 张照片。", report.recovered.size());
-        if (!report.damaged.isEmpty()) parts << part("上次中断时有 {0} 张只收到一半，残片保留在保存位置。", report.damaged.size());
+        if (!report.recovered.isEmpty()) parts << counted("已补存上次中断的 {0} 张照片。", report.recovered.size());
+        if (!report.damaged.isEmpty()) parts << counted("上次中断时有 {0} 张只收到一半，残片保留在保存位置。", report.damaged.size());
         if (parts.isEmpty()) return;
         recovery_ = parts.join(QLatin1Char(' '));
-        emit problemChanged();
+        recoveryDamaged_ = !report.damaged.isEmpty();
+        emit noticesChanged();
     });
     connect(s, &CameraTetherSession::liveViewFrameReady, this, [this] {
         if (auto frame = session_->takeLiveViewFrame()) {
@@ -94,14 +113,19 @@ CameraLink::CameraLink(std::unique_ptr<CameraTetherSession> session, std::shared
     connect(s, &CameraTetherSession::previewReady, this, [this](const CardPhoto& photo, const QImage& image) {
         if (!previewPhoto_ || previewPhoto_->folder != photo.folder || previewPhoto_->name != photo.name) return;
         previewLoading_ = false;
-        if (!image.isNull()) previewImage_ = image;
+        previewFailed_ = image.isNull();
+        if (!previewFailed_) previewImage_ = image;
         emit previewChanged();
     });
 }
 
 CameraLink::~CameraLink() = default;
 
-QString CameraLink::phase() const { return leaving_ ? QStringLiteral("leaving") : QString::fromLatin1(phaseName(status_.phase)); }
+QString CameraLink::phase() const {
+    if (leaving_) return QStringLiteral("leaving");
+    if (connecting_ && !connected()) return QStringLiteral("connecting");
+    return QString::fromLatin1(phaseName(status_.phase));
+}
 
 bool CameraLink::connected() const {
     switch (status_.phase) {
@@ -132,12 +156,13 @@ void CameraLink::followStatus() {
     status_ = session_->status();
     const bool holding = status_.phase == CameraPhase::HoldingCapture;
     if (holding || !connected()) leaving_ = false;
+    if (status_.liveView || !connected()) liveViewProblem_.clear();
     if (!status_.liveView && !liveFrame_.isNull()) {
         liveFrame_ = {};
         emit liveFrameChanged();
     }
     emit statusChanged();
-    if (const QString held = holding ? failedPhoto_ : QString(); held != heldPhoto_) {
+    if (const QString held = holding ? unstoredPhoto_ : QString(); held != heldPhoto_) {
         heldPhoto_ = held;
         emit heldPhotoChanged();
     }
@@ -154,19 +179,31 @@ void CameraLink::followStatus() {
         refreshPhotos();
     }
     if (status_.phase == CameraPhase::Lost && before != CameraPhase::Lost) {
-        // 断线时还有照片没收到的话，failShot 已经说得更详细。
-        const CameraProblem lost = describeCameraProblem(status_.error, wifi());
-        if (problem_.title != lost.title) setProblem(lost);
+        setProblem(describeCameraProblem({CameraErrorCode::ConnectionLost, {}}, wifi()));
     }
 }
 
-void CameraLink::failShot(const CameraError& error) {
-    CameraProblem problem = describeCameraProblem(error, wifi());
-    if (problem.title.isEmpty()) return;
-    const CameraProblem missing = describeCameraProblem({CameraErrorCode::ShotMayBeLost, {}, {}, {}}, wifi());
-    if (error.code == CameraErrorCode::ConnectionLost) problem.steps += missing.steps;
-    setProblem(problem);
-    unsavedShot_ = missing.title + QLatin1Char('\n') + (error.code == CameraErrorCode::ShotMayBeLost ? missing.steps.join(QLatin1Char('\n')) : problem.title);
+// 一次快门的照片没存下来会先后从两个信号得知，只有前一个带文件名。
+void CameraLink::failShot(const QString& name, const CameraError& error) {
+    // 照片还在内存里，由专门的对话框处理。
+    if (error.code == CameraErrorCode::CapturePending || error.code == CameraErrorCode::Cancelled) return;
+    const CameraErrorCode reason = error.code == CameraErrorCode::NoCamera ? CameraErrorCode::ConnectionLost : error.code;
+    if (!name.isEmpty() && !unsavedNames_.contains(name)) unsavedNames_ << name;
+    if (!unsavedReasons_.contains(reason)) unsavedReasons_ << reason;
+    emit noticesChanged();
+}
+
+CameraProblem CameraLink::unsavedShots(bool quitting) const {
+    return unsavedReasons_.isEmpty() ? CameraProblem{} : describeUnsavedShots(unsavedNames_, unsavedReasons_, quitting);
+}
+
+QVariantList CameraLink::notices() const {
+    QVariantList cards;
+    if (const CameraProblem unsaved = unsavedShots(); !unsaved.title.isEmpty()) cards << card("shots", "problem", unsaved.title, unsaved.steps);
+    if (!problem_.title.isEmpty()) cards << card("problem", "problem", problem_.title, problem_.steps);
+    if (!result_.isEmpty()) cards << card("result", resultIncomplete_ ? "neutral" : "done", result_);
+    if (!recovery_.isEmpty()) cards << card("recovery", recoveryDamaged_ ? "neutral" : "done", recovery_);
+    return cards;
 }
 
 void CameraLink::fail(const CameraError& error) {
@@ -180,27 +217,33 @@ void CameraLink::fail(const CameraError& error) {
     if (const CameraProblem problem = describeCameraProblem(error, wifi()); !problem.title.isEmpty()) setProblem(problem);
 }
 
+// 新的操作开始或失败时，上一次的失败和结果都过时了。
 void CameraLink::setProblem(const CameraProblem& problem) {
-    if (problem.title.isEmpty()) unsavedShot_.clear();
-    if (problem.title.isEmpty() && problem_.title.isEmpty() && notice_.isEmpty()) return;
+    if (problem.title.isEmpty() && problem_.title.isEmpty() && result_.isEmpty()) return;
     problem_ = problem;
-    notice_.clear();
-    emit problemChanged();
+    result_.clear();
+    emit noticesChanged();
 }
 
-void CameraLink::setNotice(const QString& notice) {
-    problem_ = {};
-    notice_ = notice;
-    emit problemChanged();
+void CameraLink::dismissNotice(const QString& kind) {
+    if (kind == QLatin1String("shots")) {
+        unsavedNames_.clear();
+        unsavedReasons_.clear();
+    } else if (kind == QLatin1String("problem")) {
+        problem_ = {};
+    } else if (kind == QLatin1String("result")) {
+        result_.clear();
+    } else if (kind == QLatin1String("recovery")) {
+        recovery_.clear();
+    }
+    emit noticesChanged();
 }
 
-void CameraLink::dismissProblem() {
-    if (problem_.title.isEmpty() && notice_.isEmpty()) recovery_.clear();
-    unsavedShot_.clear();
-    problem_ = {};
-    notice_.clear();
-    emit problemChanged();
+void CameraLink::clearResult() {
+    if (!result_.isEmpty()) dismissNotice(QStringLiteral("result"));
 }
+
+QString CameraLink::countText(const QString& key, int count) const { return localizedCount(key, count); }
 
 void CameraLink::setAccessPrompt(const QVariantMap& prompt) {
     if (prompt == accessPrompt_) return;
@@ -215,27 +258,36 @@ void CameraLink::setAddress(const QString& address) {
 }
 
 void CameraLink::findCameras() {
+    rejoining_ = false;
     setProblem({});
     session_->scanCameras();
 }
 
-void CameraLink::connectToCamera(int index) {
-    if (index < 0 || index >= ports_.size()) return;
+// 上一次要求的连接还没有结果时不再排第二个。
+void CameraLink::connectTo(const CameraPort& port) {
+    if (connecting_ || connected()) return;
+    connecting_ = true;
     setProblem({});
-    lastPort_ = ports_[index];
-    session_->connectCamera(lastPort_);
+    lastPort_ = port;
+    session_->connectCamera(port);
+    emit statusChanged();
+}
+
+void CameraLink::connectToCamera(int index) {
+    if (index >= 0 && index < ports_.size()) connectTo(ports_[index]);
 }
 
 void CameraLink::connectToAddress(const QString& address) {
-    setProblem({});
+    if (connecting_ || connected()) return;
     setAddress(address.trimmed());
-    lastPort_ = {{}, address_};
-    session_->connectCamera(lastPort_);
+    connectTo({{}, address_});
 }
 
+// USB 相机重新插上后端口会变，要先重新查找。
 void CameraLink::reconnect() {
-    setProblem({});
-    session_->connectCamera(lastPort_);
+    if (wifi()) return connectTo(lastPort_);
+    findCameras();
+    rejoining_ = true;
 }
 
 void CameraLink::disconnectCamera() {
@@ -265,37 +317,34 @@ void CameraLink::pressShutter() {
 void CameraLink::setLiveView(bool enabled) { session_->setLiveView(enabled); }
 
 void CameraLink::retryHeldPhoto() { session_->retryHeldCapture(); }
-void CameraLink::discardHeldPhoto() {
-    setProblem({});
-    session_->discardHeldCapture();
-}
+void CameraLink::discardHeldPhoto() { session_->discardHeldCapture(); }
 
 void CameraLink::savedOriginal(const ImportedOriginal& original) {
     if (std::exchange(fromCard_, false)) return;
     // RAW+JPEG 会先后送来两张，打开和展示的总是 RAW。
     const bool sameShot = QFileInfo(latestShot_).completeBaseName() == QFileInfo(original.path).completeBaseName();
     if (sameShot && isRaw(latestShot_) && !isRaw(original.path)) return;
-    setProblem({});
     latestShot_ = original.path;
     emit latestShotChanged();
     emit shotSaved(original.path);
 }
 
 void CameraLink::summarize(const CameraImportSummary& summary) {
-    const auto part = [](const char* key, int count) { return text(key).replace(QStringLiteral("{0}"), QString::number(count)); };
     QStringList parts;
-    if (summary.imported > 0) parts << part("已保存 {0} 张", summary.imported);
-    if (summary.reused > 0) parts << part("{0} 张以前导入过", summary.reused);
-    if (summary.failed > 0) parts << part("{0} 张失败", summary.failed);
-    if (summary.notStarted > 0) parts << part("{0} 张未导入", summary.notStarted);
-    const CameraProblem problem = describeCameraProblem(summary.stoppedBy, wifi());
+    if (summary.imported > 0) parts << counted("已保存 {0} 张", summary.imported);
+    if (summary.reused > 0) parts << counted("{0} 张以前导入过", summary.reused);
+    if (summary.failed > 0) parts << counted("{0} 张失败", summary.failed);
+    if (summary.notStarted > 0) parts << counted("{0} 张未导入", summary.notStarted);
+    CameraProblem problem = describeCameraProblem(summary.stoppedBy, wifi());
     const QString result = parts.join(QStringLiteral(" · "));
     if (!problem.title.isEmpty()) {
-        CameraProblem withResult = problem;
-        if (!result.isEmpty()) withResult.steps.push_front(result);
-        setProblem(withResult);
-    } else if (!result.isEmpty()) {
-        setNotice(result);
+        if (!result.isEmpty()) problem.steps.push_front(result);
+        setProblem(problem);
+    } else {
+        setProblem({});
+        result_ = result;
+        resultIncomplete_ = summary.failed > 0 || summary.notStarted > 0;
+        emit noticesChanged();
     }
     requestThumbnails();
 }
@@ -317,6 +366,7 @@ void CameraLink::openPreview(int row) {
     // 大图到达之前先放大显示缩略图。
     previewImage_ = photos_.data(photos_.index(row), CameraPhotoModel::ImageRole).value<QImage>();
     previewLoading_ = true;
+    previewFailed_ = false;
     session_->requestPreview(*photo);
     emit previewChanged();
 }
@@ -326,7 +376,7 @@ void CameraLink::closePreview() {
     previewPhoto_.reset();
     previewName_.clear();
     previewImage_ = {};
-    previewLoading_ = false;
+    previewLoading_ = previewFailed_ = false;
     emit previewChanged();
 }
 

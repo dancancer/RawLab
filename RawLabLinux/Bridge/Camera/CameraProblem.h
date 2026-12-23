@@ -17,5 +17,8 @@ struct CameraProblem {
 CameraProblem describeCameraProblem(const CameraError& error, bool wifi);
 // 查找过但一台相机都没有。
 CameraProblem describeNoCamera(bool wifi);
+// 联机拍到却没能存下的照片。相机没报文件名时 names 为空。
+// quitting 时给出的步骤要等下次打开 RawLab 才能做。
+CameraProblem describeUnsavedShots(const QStringList& names, const QVector<CameraErrorCode>& reasons, bool quitting);
 
 }  // namespace rawlab

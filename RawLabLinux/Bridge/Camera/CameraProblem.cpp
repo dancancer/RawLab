@@ -2,6 +2,8 @@
 
 #include "../LocalizedText.h"
 
+#include <algorithm>
+
 namespace rawlab {
 namespace {
 
@@ -49,7 +51,7 @@ CameraProblem describeCameraProblem(const CameraError& error, bool wifi) {
             return {tr("系统里的 libgphoto2 版本不兼容。"), {tr("用系统的软件管理器更新 libgphoto2，然后重新查找相机。")}};
         case CameraErrorCode::NoCamera:
             if (!wifi) return describeNoCamera(false);
-            return {tr("连接未完成。请保持相机唤醒，重新查找并连接。"),
+            return {tr("没有连上相机。请保持相机唤醒，再试一次。"),
                     {tr("在系统 Wi-Fi 设置中加入相机显示的网络。没有互联网是正常的。"), tr("核对相机地址。相机自己开热点时，地址通常就是网关。"),
                      tr("关闭手机上正在连接相机的应用。相机同一时间只接受一个连接。")}};
         case CameraErrorCode::DeviceClaimed: return claimedBy(error.holder);
@@ -63,24 +65,36 @@ CameraProblem describeCameraProblem(const CameraError& error, bool wifi) {
             if (!wifi) return {tr("相机未提供这项功能，其他可用功能仍可使用。"), {}};
             return {tr("相机在当前连接方式下不能浏览卡内原件。"), {tr("在相机上改用“智能手机连接”，然后重新连接。")}};
         case CameraErrorCode::ShutterTimeout:
-            return {tr("快门已按下，但相机没有送来照片。"),
-                    {tr("检查相机是否完成对焦，存储卡是否还有空间。"), tr("照片可能已经在存储卡上，刷新照片列表即可看到。")}};
-        case CameraErrorCode::ShotMayBeLost:
-            return {tr("最后一张照片没有保存。"),
-                    {tr("如果相机把它存进了存储卡，它还在卡上，重新连接后刷新列表即可导入。"), tr("如果只存在相机内存里，它可能已经丢失。")}};
+        case CameraErrorCode::ShotMayBeLost: return describeUnsavedShots({}, {error.code}, false);
         case CameraErrorCode::TransferIncomplete: return {tr("照片没有收完整，未保存。请重试。"), {}};
         case CameraErrorCode::StorageFull:
         case CameraErrorCode::StorageUnavailable:
             return {tr("无法保存导入记录或原件。请检查可用空间后重试。"), {tr("也可以换一个保存位置。")}};
         case CameraErrorCode::CapturePending: return {tr("还有一张照片没有保存，请先处理它。"), {}};
         case CameraErrorCode::SshClientMissing:
-            return {tr("连接未完成。请保持相机唤醒，重新查找并连接。"),
+            return {tr("没有连上相机。请保持相机唤醒，再试一次。"),
                     {tr("如果相机打开了“访问验证”，还需要系统的 ssh 命令。请安装 OpenSSH 客户端后重试。"), tr("核对相机地址。相机自己开热点时，地址通常就是网关。")}};
         case CameraErrorCode::AddressNotAllowed: return {tr("请输入局域网内的相机 IP 地址，例如 192.168.122.1。"), {}};
         case CameraErrorCode::TooManyPhotos: return {tr("存储卡上的照片超过一次能列出的数量（10000 张）。"), {tr("请用读卡器导入，或换一张照片较少的存储卡。")}};
         case CameraErrorCode::CameraFault: break;
     }
     return {tr("相机返回了无法识别的数据。请重新连接后再试。"), {}};
+}
+
+CameraProblem describeUnsavedShots(const QStringList& names, const QVector<CameraErrorCode>& reasons, bool quitting) {
+    const QString onCard = quitting ? tr("如果相机把它存进了存储卡，它还在卡上。下次打开 RawLab 后重新连接相机，就能从照片列表里导入。")
+                                    : tr("如果相机把它存进了存储卡，它还在卡上。连接着相机时刷新照片列表，就能导入。");
+    const bool onlyTimeouts = std::all_of(reasons.begin(), reasons.end(), [](CameraErrorCode code) { return code == CameraErrorCode::ShutterTimeout; });
+    // 等不到照片多半是没合焦、根本没拍，不能说成照片丢了。
+    if (onlyTimeouts) return {tr("快门已按下，但相机没有送来照片。"), {tr("检查相机是否完成对焦，存储卡是否还有空间。"), onCard}};
+    CameraProblem problem{tr("有照片没有保存。"), {}};
+    if (!names.isEmpty()) problem.steps << names.join(QStringLiteral(" · "));
+    for (const CameraErrorCode code : reasons) {
+        // 断线和等不到照片没有更多可说的，另有一张卡片说明连接断了。
+        if (code != CameraErrorCode::ShotMayBeLost && code != CameraErrorCode::ConnectionLost) problem.steps << describeCameraProblem({code, {}}, false).title;
+    }
+    problem.steps << onCard << tr("如果只存在相机内存里，它可能已经丢失。");
+    return problem;
 }
 
 }  // namespace rawlab

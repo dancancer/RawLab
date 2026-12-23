@@ -27,7 +27,7 @@ Rectangle {
         CameraButton {
             objectName: "cameraSelectNewButton"
             enabled: root.photos && root.photos.newCount > 0
-            text: root.strings.trKey("选择未导入的 {0} 张").replace("{0}", root.photos ? root.photos.newCount : 0)
+            text: root.photos ? root.link.countText("选择未导入的 {0} 张", root.photos.newCount) : ""
             onClicked: root.photos.selectAllNew()
         }
         CameraButton {
@@ -39,7 +39,7 @@ Rectangle {
             objectName: "cameraSelectionText"
             Layout.fillWidth: true
             text: root.photos && root.photos.selectedCount > 0
-                ? root.strings.trKey("已选 {0} 张").replace("{0}", root.photos.selectedCount) + " · " + root.photos.selectedSize
+                ? root.link.countText("已选 {0} 张", root.photos.selectedCount) + " · " + root.photos.selectedSize
                 : root.strings.trKey("相机中的原照片会保留。")
             color: "#b1b1bc"
             font.pixelSize: 12
@@ -51,7 +51,7 @@ Rectangle {
             primary: true
             iconKind: "Export"
             enabled: root.link && root.link.phase === "ready" && root.photos.selectedCount > 0
-            text: root.strings.trKey("导入 {0} 个文件").replace("{0}", root.photos ? root.photos.selectedCount : 0)
+            text: root.photos ? root.link.countText("导入 {0} 个文件", root.photos.selectedCount) : ""
             onClicked: root.link.importSelected()
         }
     }

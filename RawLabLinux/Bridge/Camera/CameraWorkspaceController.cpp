@@ -90,7 +90,9 @@ void CameraWorkspaceController::adopt(CameraLink* link) {
 }
 
 void CameraWorkspaceController::finishQuit() {
-    quitProblem_ = usb_->unsavedShot();
+    // 工作区可能一直关着，用户还没看到的也要在这里说。
+    const CameraProblem unsaved = usb_->unsavedShots(true);
+    quitProblem_ = (QStringList{unsaved.title} + unsaved.steps).join(QLatin1Char('\n'));
     if (quitProblem_.isEmpty()) emit quitReady();
     else emit quittingChanged();
 }
@@ -134,7 +136,6 @@ bool CameraWorkspaceController::requestQuit() {
     if (!ready() || (usb_->closed() && wifi_->closed())) return true;
     if (!usb_->heldPhoto().isEmpty()) return false;
     if (!std::exchange(quitting_, true)) {
-        usb_->dismissProblem();  // 之后出现的问题才与退出有关
         usb_->shutdown();
         wifi_->shutdown();
         emit quittingChanged();

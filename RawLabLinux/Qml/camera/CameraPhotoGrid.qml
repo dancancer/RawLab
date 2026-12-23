@@ -72,7 +72,7 @@ Item {
             width: grid.cellWidth
             height: grid.cellHeight
             Accessible.role: Accessible.ListItem
-            Accessible.name: name + (imported ? ", " + root.strings.trKey("已导入") : "")
+            Accessible.name: name + (failed ? ", " + root.strings.trKey("导入失败") : imported ? ", " + root.strings.trKey("已导入") : "")
             Accessible.selected: selected
 
             Rectangle {
@@ -136,7 +136,7 @@ Item {
                                 id: stateText
                                 anchors.centerIn: parent
                                 width: parent.width - 10
-                                text: cell.failed ? root.strings.trKey("未导入") : root.strings.trKey("已导入")
+                                text: cell.failed ? root.strings.trKey("导入失败") : root.strings.trKey("已导入")
                                 color: cell.failed ? "#ffb09b" : "#7ee08f"
                                 font.pixelSize: 10
                                 elide: Text.ElideRight

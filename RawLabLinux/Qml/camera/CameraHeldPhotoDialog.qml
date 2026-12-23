@@ -11,10 +11,11 @@ Popup {
     required property var link
     required property var strings
     property string folderText: ""
+    property bool quitting: false
     property bool confirmingDiscard: false
     signal chooseFolderRequested()
 
-    width: 480
+    width: 560
     modal: true
     focus: true
     padding: 18
@@ -55,6 +56,7 @@ Popup {
             Layout.fillWidth: true
             text: root.confirmingDiscard
                 ? root.strings.trKey("相机里已经没有它的备份，放弃后无法找回。")
+                : root.quitting ? root.strings.trKey("这张照片已经离开相机，现在只在 RawLab 的内存里。保存或放弃之后，RawLab 就会退出。")
                 : root.strings.trKey("这张照片已经离开相机，现在只在 RawLab 的内存里。处理好之前请不要退出，也不能继续拍摄。")
             color: "#d8d8e0"
             font.pixelSize: 13
@@ -63,7 +65,7 @@ Popup {
         Text {
             visible: !root.confirmingDiscard && text.length > 0
             Layout.fillWidth: true
-            text: root.link ? root.link.problem : ""
+            text: root.link ? root.link.heldReason : ""
             textFormat: Text.PlainText
             color: "#ffb09b"
             font.pixelSize: 12
@@ -77,12 +79,25 @@ Popup {
             Text { Layout.fillWidth: true; text: root.folderText; textFormat: Text.PlainText; color: "#eeeef2"; font.pixelSize: 12; font.family: "monospace"; elide: Text.ElideMiddle }
         }
 
-        Flow {
+        RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 4
-            layoutDirection: Qt.RightToLeft
             spacing: 8
 
+            CameraButton {
+                objectName: "cameraHeldDiscard"
+                visible: !root.confirmingDiscard
+                danger: true
+                text: root.strings.trKey("放弃照片") + "…"
+                onClicked: { root.confirmingDiscard = true; keepButton.forceActiveFocus() }
+            }
+            Item { Layout.fillWidth: true }
+            CameraButton {
+                objectName: "cameraHeldChooseFolder"
+                visible: !root.confirmingDiscard
+                text: root.strings.trKey("更换保存位置") + "…"
+                onClicked: root.chooseFolderRequested()
+            }
             CameraButton {
                 id: retryButton
                 objectName: "cameraHeldRetry"
@@ -92,17 +107,11 @@ Popup {
                 onClicked: root.link.retryHeldPhoto()
             }
             CameraButton {
-                objectName: "cameraHeldChooseFolder"
-                visible: !root.confirmingDiscard
-                text: root.strings.trKey("更换保存位置") + "…"
-                onClicked: root.chooseFolderRequested()
-            }
-            CameraButton {
-                objectName: "cameraHeldDiscard"
-                visible: !root.confirmingDiscard
+                objectName: "cameraHeldDiscardConfirm"
+                visible: root.confirmingDiscard
                 danger: true
-                text: root.strings.trKey("放弃照片") + "…"
-                onClicked: { root.confirmingDiscard = true; keepButton.forceActiveFocus() }
+                text: root.strings.trKey("放弃照片")
+                onClicked: root.link.discardHeldPhoto()
             }
             CameraButton {
                 id: keepButton
@@ -111,13 +120,6 @@ Popup {
                 primary: true
                 text: root.strings.trKey("保留照片")
                 onClicked: { root.confirmingDiscard = false; retryButton.forceActiveFocus() }
-            }
-            CameraButton {
-                objectName: "cameraHeldDiscardConfirm"
-                visible: root.confirmingDiscard
-                danger: true
-                text: root.strings.trKey("放弃照片")
-                onClicked: root.link.discardHeldPhoto()
             }
         }
     }

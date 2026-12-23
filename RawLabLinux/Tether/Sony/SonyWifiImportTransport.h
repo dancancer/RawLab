@@ -29,7 +29,8 @@ public:
 
     // 不扫描网络，只给出当前网络里相机最可能的地址：相机作热点时就是网关。
     CameraError enumerate(std::vector<CameraPort>* ports) override;
-    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) override;
+    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info,
+                     std::shared_ptr<const std::atomic<bool>> abort) override;
     void close() override;
     CameraError listCard(std::vector<CardPhoto>* photos, const std::atomic<bool>& cancel) override;
     CameraError readCard(const CardPhoto& photo, quint64 offset, char* buffer, size_t size) override;
@@ -57,7 +58,7 @@ private:
     std::unique_ptr<SonyPtpipConnection> connection_;
     QString host_;
     std::optional<SonyLogin> login_;  // 本次连接使用的登录；为空表示直连
-    const std::atomic<bool>* abort_ = nullptr;
+    std::shared_ptr<const std::atomic<bool>> abort_;
     QString serial_;
     std::vector<SonyAsset> listing_;  // 当前连接列出的照片
     bool listed_ = false;

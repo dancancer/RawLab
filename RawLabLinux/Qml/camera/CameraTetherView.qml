@@ -15,7 +15,7 @@ Item {
     property bool canOpenPhotos: true
     signal openPhotoRequested(string path)
 
-    readonly property bool capturing: link && (link.phase === "capturing" || link.phase === "leaving")
+    readonly property bool capturing: link && link.capturing
     readonly property bool idle: link && link.phase === "ready"
 
     function takeFocus() { shutter.forceActiveFocus() }
@@ -43,8 +43,10 @@ Item {
                 visible: !frame.hasImage
                 EditorIcon { anchors.horizontalCenter: parent.horizontalCenter; width: 40; height: 40; kind: "CameraCalibration"; color: "#848490" }
                 Text {
+                    objectName: "cameraLiveViewText"
                     width: parent.width
                     text: !root.link ? ""
+                        : root.link.liveViewProblem.length > 0 ? root.link.liveViewProblem
                         : !root.link.canPreview ? root.strings.trKey("相机未提供实时取景，其他可用功能仍可使用。")
                         : root.link.liveView ? root.strings.trKey("正在准备取景") : root.strings.trKey("取景已暂停")
                     color: "#b1b1bc"

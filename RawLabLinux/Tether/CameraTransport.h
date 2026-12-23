@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -23,8 +24,10 @@ public:
     virtual ~CameraTransport() = default;
 
     virtual CameraError enumerate(std::vector<CameraPort>* ports) = 0;
-    // abort 置位后尽快返回 Cancelled；不能中断的实现可以忽略它。
-    virtual CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) = 0;
+    // abort 置位后尽快返回 Cancelled；不能中断的实现可以忽略它。它在整个连接期间都有效，
+    // 自动重连也要看它，所以由实现共同持有。
+    virtual CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info,
+                             std::shared_ptr<const std::atomic<bool>> abort) = 0;
     virtual void close() = 0;
 
     // 只列 RawLab 能打开的照片。cancel 置位后尽快返回 Cancelled。

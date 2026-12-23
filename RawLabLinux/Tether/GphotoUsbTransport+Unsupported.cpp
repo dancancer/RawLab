@@ -14,7 +14,7 @@ struct GphotoUsbTransport::Private {};
 GphotoUsbTransport::GphotoUsbTransport(QByteArray) {}
 GphotoUsbTransport::~GphotoUsbTransport() = default;
 CameraError GphotoUsbTransport::enumerate(std::vector<CameraPort>*) { return unsupportedBuild(); }
-CameraError GphotoUsbTransport::open(const CameraPort&, CaptureTarget, CameraInfo*, const std::atomic<bool>&) { return unsupportedBuild(); }
+CameraError GphotoUsbTransport::open(const CameraPort&, CaptureTarget, CameraInfo*, std::shared_ptr<const std::atomic<bool>>) { return unsupportedBuild(); }
 void GphotoUsbTransport::close() {}
 CameraError GphotoUsbTransport::listCard(std::vector<CardPhoto>*, const std::atomic<bool>&) { return unsupportedBuild(); }
 CameraError GphotoUsbTransport::readCard(const CardPhoto&, quint64, char*, size_t) { return unsupportedBuild(); }

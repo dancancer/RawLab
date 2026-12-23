@@ -64,7 +64,7 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
-            CameraNoticeCard {
+            CameraNotices {
                 Layout.fillWidth: true
                 link: root.link
                 strings: root.strings
@@ -73,7 +73,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: stepColumn.implicitHeight + 28
-                visible: root.link && root.link.problem.length === 0
+                visible: root.link && !root.link.notices.some(card => card.tone === "problem")
                 radius: 6
                 color: "#232326"
                 border.width: 1
@@ -178,7 +178,7 @@ Item {
 
             // USB：找到的相机
             Repeater {
-                model: !root.wifi && root.link && !root.busy ? root.link.cameras : []
+                model: !root.wifi && root.link && !root.busy && root.phase !== "lost" ? root.link.cameras : []
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
@@ -239,7 +239,7 @@ Item {
                 }
                 CameraButton {
                     objectName: "cameraReconnectButton"
-                    visible: root.phase === "lost"
+                    visible: !root.wifi && root.phase === "lost"  // Wi-Fi 用上面的地址重新连接
                     primary: true
                     text: root.strings.trKey("重新连接")
                     onClicked: root.link.reconnect()

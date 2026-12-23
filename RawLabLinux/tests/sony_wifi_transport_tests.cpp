@@ -11,6 +11,10 @@
 #include <QTemporaryDir>
 #include <QTimeZone>
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
 using namespace rawlab;
 using namespace std::chrono_literals;
 using Fault = LoopbackSonyCamera::Fault;
@@ -18,6 +22,7 @@ using Fault = LoopbackSonyCamera::Fault;
 namespace {
 
 const std::atomic<bool> kNever{false};
+const auto kStay = std::make_shared<const std::atomic<bool>>(false);  // 从不取消的连接
 const CameraPort kHere{{}, QStringLiteral("127.0.0.1")};
 
 QByteArray raw(char seed, int size = 700000) {
@@ -112,7 +117,7 @@ private slots:
         });
         const auto transport = rig.transport();
         CameraInfo info;
-        const CameraError opened = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        const CameraError opened = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY2(!opened, qPrintable(opened.detail));
         QCOMPARE(info.model, QStringLiteral("ILCE-7M4"));
         QCOMPARE(info.serial, QStringLiteral("3282933"));
@@ -144,7 +149,7 @@ private slots:
         rig.camera.set([](LoopbackSonyCamera& c) { c.legacy = true; });
         const auto transport = rig.transport();
         CameraInfo info;
-        const CameraError opened = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        const CameraError opened = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY2(!opened, qPrintable(opened.detail));
         std::vector<CardPhoto> photos;
         QVERIFY(!transport->listCard(&photos, kNever));
@@ -177,7 +182,7 @@ private slots:
         rig.addPhotos(3);
         const auto transport = rig.transport();
         CameraInfo info;
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         std::vector<CardPhoto> photos;
         QVERIFY(!transport->listCard(&photos, kNever));
         rig.camera.set([fault](LoopbackSonyCamera& c) {
@@ -200,7 +205,7 @@ private slots:
         const auto transport = rig.transport();
         CameraInfo info;
         std::vector<CardPhoto> photos;
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(!transport->listCard(&photos, kNever));
         const Download result = fetch(*transport, photos[0]);
         QCOMPARE(result.error.code, CameraErrorCode::TransferIncomplete);
@@ -213,7 +218,7 @@ private slots:
         const auto transport = rig.transport();
         CameraInfo info;
         std::vector<CardPhoto> photos;
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(!transport->listCard(&photos, kNever));
         rig.camera.set([](LoopbackSonyCamera& c) {
             std::swap(c.photos[0].content, c.photos[2].content);
@@ -239,7 +244,7 @@ private slots:
         const auto transport = rig.transport();
         CameraInfo info;
         std::vector<CardPhoto> photos;
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(!transport->listCard(&photos, kNever));
         QByteArray bytes;
         for (const CardPhoto& photo : photos) QVERIFY(transport->cardPreview(photo, false, &bytes, kNever));
@@ -253,7 +258,7 @@ private slots:
         const auto transport = rig.transport();
         CameraInfo info;
         for (const char* host : {"127.0.0.1", "8.8.8.8", "camera.local", "", "192.168.1.1:80", "-oProxyCommand=x"}) {
-            QCOMPARE(transport->open({{}, QString::fromLatin1(host)}, CaptureTarget::MemoryCard, &info, kNever).code, CameraErrorCode::AddressNotAllowed);
+            QCOMPARE(transport->open({{}, QString::fromLatin1(host)}, CaptureTarget::MemoryCard, &info, kStay).code, CameraErrorCode::AddressNotAllowed);
         }
         QCOMPARE(rig.camera.connections, 0);
         QVERIFY(rig.sshLog().isEmpty());
@@ -263,7 +268,7 @@ private slots:
         Rig rig;
         rig.camera.set([](LoopbackSonyCamera& c) { c.photoOperations = false; });
         CameraInfo info;
-        QCOMPARE(rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kNever).code, CameraErrorCode::NotSupported);
+        QCOMPARE(rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kStay).code, CameraErrorCode::NotSupported);
         QVERIFY(rig.sshLog().isEmpty());
     }
 
@@ -285,7 +290,7 @@ private slots:
         rig.requireAccessAuth();
         const auto transport = rig.transport();
         CameraInfo info;
-        CameraError error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        CameraError error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::AccessAuthRequired);
         QCOMPARE(error.access->fingerprint, Rig::kFingerprint);
         QCOMPARE(error.access->keyType, QStringLiteral("ssh-ed25519"));
@@ -293,14 +298,14 @@ private slots:
         QVERIFY(!rig.sshLog().contains("\npassword "));
 
         rig.access->submit(kHere.path, {Rig::kFingerprint, QStringLiteral("sony"), QStringLiteral("wrong")});
-        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::AccessAuthRequired);
         QVERIFY(error.access->rejected);
         QCOMPARE(error.access->user, QStringLiteral("sony"));
         QVERIFY(!QFile::exists(rig.dir.filePath(QStringLiteral("sony-access.json"))));
 
         rig.access->submit(kHere.path, {Rig::kFingerprint, QStringLiteral("sony"), QStringLiteral("p4ss;$word")});
-        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY2(!error, qPrintable(error.detail));
         std::vector<CardPhoto> photos;
         QVERIFY(!transport->listCard(&photos, kNever));
@@ -308,7 +313,7 @@ private slots:
         transport->close();
 
         // 本次运行内再次连接不必重新输入。
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         transport->close();
 
         // 密码只出现在终端输入里，不在参数、环境和磁盘上。
@@ -324,7 +329,7 @@ private slots:
         // 重启后只剩指纹和用户名：密钥不必再当作新的，但要重新输入密码。
         rig.access = std::make_shared<SonyAccessStore>(saved);
         const auto restarted = rig.transport();
-        error = restarted->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        error = restarted->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::AccessAuthRequired);
         QCOMPARE(error.access->user, QStringLiteral("sony"));
         QVERIFY(!error.access->changed);
@@ -339,25 +344,25 @@ private slots:
         CameraInfo info;
         const SonyLogin login{Rig::kFingerprint, QStringLiteral("sony"), QStringLiteral("p4ss;$word")};
         rig.access->submit(kHere.path, login);
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         transport->close();
         QVERIFY(QFile::remove(rig.options.ssh.program + QStringLiteral(".log")));
 
         // 已经记住的相机换了密钥。
         rig.configure("key=" + Rig::kOtherKey + "\n");
-        CameraError error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        CameraError error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::AccessAuthRequired);
         QVERIFY(error.access->changed);
         QVERIFY(error.access->fingerprint != Rig::kFingerprint);
 
         // 用户核对的是旧指纹，提交时相机已经换了密钥。
         rig.access->submit(kHere.path, login);
-        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY(error.access && error.access->changed);
 
         // 核对之后、登录之前换掉。
         rig.configure("loginKey=" + Rig::kOtherKey + "\n");
-        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        error = transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::AccessAuthRequired);
         QVERIFY(error.access->changed);
         QVERIFY(!rig.sshLog().contains("\npassword "));
@@ -369,7 +374,7 @@ private slots:
         rig.configure("prompts=2\n");
         rig.access->submit(kHere.path, {Rig::kFingerprint, QStringLiteral("sony"), QStringLiteral("wrong")});
         CameraInfo info;
-        const CameraError error = rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kNever);
+        const CameraError error = rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY(error.access && error.access->rejected);
         QCOMPARE(rig.sshLog().count("\npassword "), 1);
     }
@@ -379,7 +384,7 @@ private slots:
         rig.options.port = 1;
         rig.options.ssh.program = QStringLiteral("no-such-ssh");
         CameraInfo info;
-        QCOMPARE(rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kNever).code, CameraErrorCode::SshClientMissing);
+        QCOMPARE(rig.transport()->open(kHere, CaptureTarget::MemoryCard, &info, kStay).code, CameraErrorCode::SshClientMissing);
     }
 
     void aSessionImportsOverWifiThroughTheSameStore() {
@@ -439,6 +444,48 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(session.status().phase, CameraPhase::Lost, 10000);
     }
 
+    // 上次中断的导入正由另一个 RawLab 收尾时，第二次点“连接”会排在第一次后面，然后被拒绝。
+    // 用 -DCMAKE_CXX_FLAGS=-fsanitize=address 构建时，这里还能发现连接用了已经释放的取消标志。
+    void aRepeatedConnectLeavesTheConnectionUsable() {
+        Rig rig;
+        rig.addPhotos(1);
+        const QString data = rig.dir.filePath(QStringLiteral("data"));
+        QVERIFY(QDir().mkpath(data));
+        const int lock = ::open(QFile::encodeName(data + QStringLiteral("/.lock")).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(lock >= 0 && ::flock(lock, LOCK_EX) == 0);
+        CameraTetherSession session(rig.transport(), {rig.dir.filePath(QStringLiteral("originals")), data});
+        QSignalSpy finished(&session, &CameraTetherSession::connectFinished);
+        QSignalSpy listed(&session, &CameraTetherSession::cardListed);
+        session.connectCamera(kHere);
+        session.connectCamera(kHere);
+        QTest::qWait(50);
+        QCOMPARE(finished.size(), 0);
+        ::close(lock);
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(session.status().phase, CameraPhase::Ready);
+        session.listCard();
+        QTRY_COMPARE(listed.size(), 1);
+        // 断开时仍能打断正在进行的请求。
+        rig.camera.set([](LoopbackSonyCamera& c) { c.fault = Fault::Stall; });
+        session.listCard();
+        QTRY_COMPARE(session.status().phase, CameraPhase::Listing);
+        session.disconnectCamera();
+        QTRY_COMPARE_WITH_TIMEOUT(session.status().phase, CameraPhase::Idle, 1500);
+    }
+
+    // 相机接受连接后马上挂断，也没有打开 SSH：要说没连上，不能说“连接已断开”。
+    void aCameraThatHangsUpRightAwayWasNeverConnected() {
+        Rig rig;
+        rig.options.ssh.program = QStringLiteral("/bin/false");
+        rig.camera.set([](LoopbackSonyCamera& c) { c.accepting = false; });
+        CameraTetherSession session(rig.transport(), {rig.dir.filePath(QStringLiteral("originals")), rig.dir.filePath(QStringLiteral("data"))});
+        QSignalSpy failed(&session, &CameraTetherSession::operationFailed);
+        session.connectCamera(kHere);
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed[0][0].value<CameraError>().code, CameraErrorCode::NoCamera);
+        QCOMPARE(session.status().phase, CameraPhase::Idle);
+    }
+
     void disconnectingDoesNotWaitForASilentCamera() {
         Rig rig;
         rig.options.timing.stall = 30000ms;
@@ -459,7 +506,7 @@ private slots:
         rig.addPhotos(1);
         const auto transport = rig.transport();
         CameraInfo info;
-        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport->open(kHere, CaptureTarget::MemoryCard, &info, kStay));
         rig.camera.sendEvent(0xc201);
         std::optional<CapturedPhoto> none;
         for (int i = 0; i < 5; ++i) QVERIFY(!transport->nextCapture(20, &none) && !none);

@@ -67,6 +67,10 @@ CameraTetherSession::CameraTetherSession(
 }
 
 CameraTetherSession::~CameraTetherSession() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        abandonHeld_ = true;
+    }
     shutdown();
     worker_.join();
 }
@@ -92,15 +96,16 @@ void CameraTetherSession::enqueue(Command command) {
 void CameraTetherSession::recoverInterruptedImports() { enqueue([this] { recover(); }); }
 void CameraTetherSession::scanCameras() { enqueue([this] { scan(); }); }
 void CameraTetherSession::connectCamera(const CameraPort& port, CaptureTarget target) {
-    const auto abort = std::make_shared<std::atomic<bool>>(false);
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        connectAbort_ = abort;
-    }
-    enqueue([this, port, target, abort] {
-        abandon_ = abort;
-        connectTo(port, target);
+    enqueue([this, port, target, abort = currentAbort()] {
+        connectTo(port, target, abort);
+        emit connectFinished();
     });
+}
+// 同一个标志一直用到它被置位，所以被拒绝的重复连接不会换掉正在使用的那个。
+std::shared_ptr<std::atomic<bool>> CameraTetherSession::currentAbort() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!connectAbort_ || connectAbort_->load(std::memory_order_acquire)) connectAbort_ = std::make_shared<std::atomic<bool>>(false);
+    return connectAbort_;
 }
 void CameraTetherSession::disconnectCamera() {
     {
@@ -162,10 +167,14 @@ void CameraTetherSession::run() {
         }
     }
 
+    // 存不下的照片只在内存里，退出前再试一次，空间可能已经腾出来了；还不行就由用户决定。
+    // 每次有了结果都接着收，同一次快门的另一张可能还在排队。
+    if (held_ && storeHeld()) enter(CameraPhase::Ready);
     drainCaptures();
-    // 退出前最后试一次，空间可能已经腾出来了；存下后同一次快门的另一张可能还在排队。
-    while (held_ && storeHeld()) {
-        enter(CameraPhase::Ready);
+    while (held_) {
+        const Command decide = heldDecision();
+        if (!decide) break;
+        decide();
         drainCaptures();
     }
     closeCamera();
@@ -180,6 +189,15 @@ CameraTetherSession::Command CameraTetherSession::nextCommand() {
         wake_.wait(lock, [this] { return stopping_.load(std::memory_order_acquire) || !commands_.empty(); });
     }
     if (stopping_.load(std::memory_order_acquire) || commands_.empty()) return {};
+    Command command = std::move(commands_.front());
+    commands_.pop_front();
+    return command;
+}
+
+CameraTetherSession::Command CameraTetherSession::heldDecision() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    wake_.wait(lock, [this] { return abandonHeld_ || !commands_.empty(); });
+    if (abandonHeld_) return {};
     Command command = std::move(commands_.front());
     commands_.pop_front();
     return command;
@@ -247,17 +265,20 @@ void CameraTetherSession::scan() {
     else emit camerasFound(QVector<CameraPort>(ports.begin(), ports.end()));
 }
 
-void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target) {
+void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target, std::shared_ptr<const std::atomic<bool>> abort) {
     if (!canEnter(status_.phase, CameraPhase::Connecting)) return reject(CameraErrorCode::WrongState, "connect");
     recover();
     status_.port = port;
     enter(CameraPhase::Connecting);
     CameraInfo info;
-    if (const CameraError error = transport_->open(port, target, &info, *abandon_)) {
+    if (CameraError error = transport_->open(port, target, &info, abort)) {
+        // 刚接通就被挂断，对用户来说是没连上，不是用到一半断线。
+        if (error.code == CameraErrorCode::ConnectionLost) error.code = CameraErrorCode::NoCamera;
         enter(CameraPhase::Idle, error);
         emit operationFailed(error);
         return;
     }
+    abandon_ = std::move(abort);
     status_.camera = info;
     eventFailures_ = 0;
     enter(CameraPhase::Ready);
@@ -296,7 +317,10 @@ void CameraTetherSession::drainCaptures() {
 
 void CameraTetherSession::disconnectNow() {
     drainCaptures();
-    if (status_.phase == CameraPhase::HoldingCapture) return reject(CameraErrorCode::CapturePending, "disconnect");
+    if (status_.phase == CameraPhase::HoldingCapture) {
+        abandon_ = currentAbort();  // 连接还要继续用，不能留着已经置位的标志
+        return reject(CameraErrorCode::CapturePending, "disconnect");
+    }
     closeCamera();
     enter(CameraPhase::Idle);
 }
@@ -446,9 +470,9 @@ bool CameraTetherSession::storeHeld() {
         emit photoImported(original);
         return true;
     }
-    emit photoFailed(held_->photo.name, error);
+    emit captureHeld(held_->photo.name, error);
     if (status_.phase == CameraPhase::Importing) finishImport(error);
-    if (status_.phase == CameraPhase::Capturing) finishShutter(error);
+    if (status_.phase == CameraPhase::Capturing) finishShutter({CameraErrorCode::CapturePending, {}, {}});
     if (status_.phase == CameraPhase::HoldingCapture) {
         status_.error = error;
         publish();
@@ -541,7 +565,7 @@ void CameraTetherSession::previewIfDue() {
         status_.liveView = false;
         status_.error = error;
         publish();
-        emit operationFailed(error);
+        emit liveViewStopped(error);
         return;
     }
     previewFailures_ = 0;

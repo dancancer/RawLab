@@ -73,8 +73,9 @@ void SonyPtpipConnection::Socket::reset() {
     fd = -1;
 }
 
-SonyPtpipConnection::SonyPtpipConnection(Endpoint endpoint, const ClientId& client, Timing timing, const std::atomic<bool>& abort)
-    : endpoint_(std::move(endpoint)), timing_(timing), abort_(&abort) {
+SonyPtpipConnection::SonyPtpipConnection(Endpoint endpoint, const ClientId& client, Timing timing,
+                                         std::shared_ptr<const std::atomic<bool>> abort)
+    : endpoint_(std::move(endpoint)), timing_(timing), abort_(std::move(abort)) {
     (void)sony2fuji_sony_session_create(SONY2FUJI_SONY_SESSION_IMPORTING, client.data(), "RawLab", &session_);
 }
 
@@ -89,7 +90,7 @@ CameraError SonyPtpipConnection::fail(CameraErrorCode code, const QString& detai
 
 CameraError SonyPtpipConnection::waitFor(int fd, short events, Clock::time_point deadline, const std::atomic<bool>* cancel) {
     for (;;) {
-        if (set(abort_) || set(cancel)) return fail(CameraErrorCode::Cancelled, {});
+        if (set(abort_.get()) || set(cancel)) return fail(CameraErrorCode::Cancelled, {});
         const auto left = std::chrono::duration_cast<milliseconds>(deadline - Clock::now());
         if (left.count() <= 0) return fail(CameraErrorCode::ConnectionLost, QStringLiteral("the camera stopped responding"));
         pollfd ready{fd, events, 0};
@@ -226,7 +227,7 @@ CameraError SonyPtpipConnection::drive(const std::atomic<bool>* cancel, const Pr
             case SONY2FUJI_SONY_SESSION_ACTION_SLEEP_MS: {
                 const auto until = Clock::now() + milliseconds(sleepMs);
                 while (Clock::now() < until && !error) {
-                    if (set(abort_) || set(cancel)) error = fail(CameraErrorCode::Cancelled, {});
+                    if (set(abort_.get()) || set(cancel)) error = fail(CameraErrorCode::Cancelled, {});
                     else (void)::poll(nullptr, 0, static_cast<int>(std::min<int64_t>(sleepMs, kCancelPoll.count())));
                 }
                 break;
@@ -266,8 +267,7 @@ CameraError SonyPtpipConnection::open(CameraInfo* info) {
 
 void SonyPtpipConnection::finish(milliseconds timeout) {
     if (!alive_) return;
-    static const std::atomic<bool> kNever{false};
-    abort_ = &kNever;  // 断开时取消标志已经置位
+    abort_.reset();  // 断开时取消标志已经置位，不能让它拦下这次告别
     timing_.stall = timeout;
     (void)begin(sony2fuji_sony_session_begin_finish(session_), nullptr);
     alive_ = false;

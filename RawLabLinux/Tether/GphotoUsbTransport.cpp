@@ -284,10 +284,11 @@ CameraError GphotoUsbTransport::enumerate(std::vector<CameraPort>* ports) {
     return {};
 }
 
-CameraError GphotoUsbTransport::open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) {
+CameraError GphotoUsbTransport::open(const CameraPort& port, CaptureTarget target, CameraInfo* info,
+                                     std::shared_ptr<const std::atomic<bool>> abort) {
     close();
     // 驱动的初始化不能中断，只能在开始前看一眼。
-    if (abort.load(std::memory_order_acquire)) return {CameraErrorCode::Cancelled, {}, {}};
+    if (abort->load(std::memory_order_acquire)) return {CameraErrorCode::Cancelled, {}, {}};
     if (CameraError error = d->prepare()) return error;
     const GphotoLibrary& gp = d->gp;
     Handle<GPPortInfoList, decltype(gp.gp_port_info_list_free)> ports(gp.gp_port_info_list_free);

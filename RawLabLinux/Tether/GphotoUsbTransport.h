@@ -16,7 +16,8 @@ public:
     ~GphotoUsbTransport() override;
 
     CameraError enumerate(std::vector<CameraPort>* ports) override;
-    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info, const std::atomic<bool>& abort) override;
+    CameraError open(const CameraPort& port, CaptureTarget target, CameraInfo* info,
+                     std::shared_ptr<const std::atomic<bool>> abort) override;
     void close() override;
     CameraError listCard(std::vector<CardPhoto>* photos, const std::atomic<bool>& cancel) override;
     CameraError readCard(const CardPhoto& photo, quint64 offset, char* buffer, size_t size) override;

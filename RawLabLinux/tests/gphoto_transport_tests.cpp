@@ -21,6 +21,7 @@ using namespace rawlab;
 namespace {
 
 const std::atomic<bool> kNever{false};
+const auto kStay = std::make_shared<const std::atomic<bool>>(false);  // 从不取消的连接
 const CameraPort kFakePort{QStringLiteral("Fake Camera"), QStringLiteral("usb:250,251")};
 
 void writeFile(const QString& path, const QByteArray& bytes) {
@@ -99,7 +100,7 @@ private slots:
 
         GphotoUsbTransport transport;
         CameraInfo info;
-        QVERIFY(!transport.open({QStringLiteral("Directory Browse"), QStringLiteral("disk:") + card.path()}, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open({QStringLiteral("Directory Browse"), QStringLiteral("disk:") + card.path()}, CaptureTarget::MemoryCard, &info, kStay));
         QCOMPARE(target(), QByteArray("card"));
         QCOMPARE(readFile(settings), before);
         cacheAShotLikePtp2(library);
@@ -119,7 +120,7 @@ private slots:
 
         CameraInfo info;
         const CameraError missing = transport.open(
-            {QStringLiteral("USB PTP Class Camera"), QStringLiteral("usb:250,251")}, CaptureTarget::MemoryCard, &info, kNever);
+            {QStringLiteral("USB PTP Class Camera"), QStringLiteral("usb:250,251")}, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(missing.code, CameraErrorCode::NoCamera);
         std::vector<CardPhoto> photos;
         QCOMPARE(transport.listCard(&photos, kNever).code, CameraErrorCode::WrongState);
@@ -135,7 +136,7 @@ private slots:
         GphotoUsbTransport transport;
         CameraInfo info;
         const CameraError error = transport.open(
-            {QStringLiteral("Directory Browse"), QStringLiteral("disk:") + card.path()}, CaptureTarget::MemoryCard, &info, kNever);
+            {QStringLiteral("Directory Browse"), QStringLiteral("disk:") + card.path()}, CaptureTarget::MemoryCard, &info, kStay);
         QVERIFY2(!error, qPrintable(error.detail));
         QVERIFY(!info.canPressShutter && !info.canPreview);
         std::vector<CardPhoto> photos;
@@ -161,7 +162,7 @@ private slots:
         std::vector<CameraPort> ports;
         GphotoUsbTransport absent(QByteArrayLiteral("libgphoto2-not-installed.so.6"));
         QCOMPARE(absent.enumerate(&ports).code, CameraErrorCode::LibraryMissing);
-        QCOMPARE(absent.open({}, CaptureTarget::MemoryCard, &info, kNever).code, CameraErrorCode::LibraryMissing);
+        QCOMPARE(absent.open({}, CaptureTarget::MemoryCard, &info, kStay).code, CameraErrorCode::LibraryMissing);
         QCOMPARE(GphotoUsbTransport(QByteArrayLiteral("libm.so.6")).enumerate(&ports).code, CameraErrorCode::LibraryIncompatible);
         for (const char* version : {"2.4.14", "2.6.0", "garbage"}) {
             fake().version = version;
@@ -177,11 +178,11 @@ private slots:
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
         CameraInfo info;
         fake().initResult = GP_ERROR_IO_USB_CLAIM;
-        const CameraError error = transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever);
+        const CameraError error = transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay);
         QCOMPARE(error.code, CameraErrorCode::DeviceClaimed);
         QVERIFY(error.holder);
         fake().initResult = GP_OK;
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         QCOMPARE(info.model, QStringLiteral("Fake 1"));
         QCOMPARE(info.serial, QStringLiteral("SN42"));
         QCOMPARE(fake().openCameras, 1);
@@ -228,7 +229,7 @@ private slots:
         CameraInfo info;
         fake().operations = GP_OPERATION_TRIGGER_CAPTURE;
         fake().files = {{"/capt0000.arw", std::string(5000, 'm')}, {"/store_00010001/DCIM/100/DSC1.ARW", std::string(7000, 'c')}};
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(info.canPressShutter);
         QVERIFY(!transport.pressShutter());
         QCOMPARE(fake().triggers, 1);
@@ -261,7 +262,7 @@ private slots:
         fake().events = {{GP_EVENT_FILE_ADDED, "/store_80000001/capt0000.jpg"},
                          {GP_EVENT_FILE_ADDED, "/store_00010001/DCIM/100CANON/CAPT0001.JPG"},
                          {GP_EVENT_FILE_ADDED, "/store_00010001/DCIM/100CANON/capt0002.jpg"}};
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         std::optional<CapturedPhoto> photo;
         QVERIFY(!transport.nextCapture(0, &photo) && photo);
         QVERIFY(std::holds_alternative<MemoryCapture>(*photo));
@@ -286,14 +287,14 @@ private slots:
         std::vector<CardPhoto> photos;
         fake().files = {{"/capt0000.arw", "memory"}, {"/store_00010001/DCIM/100/DSC1.ARW", "card"}};
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         QVERIFY(!transport.listCard(&photos, kNever));
         QCOMPARE(photos.size(), 1u);
         QCOMPARE(photos[0].name, QStringLiteral("DSC1.ARW"));
 
         // 不走 PTP 的老相机，根目录里是真正的文件。
         fake().driver = "sierra";
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         QVERIFY(!transport.listCard(&photos, kNever));
         QCOMPARE(photos.size(), 2u);
     }
@@ -302,7 +303,7 @@ private slots:
     void otherEventsDoNotHideThePhotoBehindThem() {
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
         CameraInfo info;
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         fake().events = {{GP_EVENT_FILE_ADDED, "/capt0000.arw"}, {GP_EVENT_UNKNOWN, ""},
                          {GP_EVENT_CAPTURE_COMPLETE, ""}, {GP_EVENT_FILE_ADDED, "/capt0000.jpg"}};
         std::optional<CapturedPhoto> photo;
@@ -323,7 +324,7 @@ private slots:
         fake().operations = GP_OPERATION_CAPTURE_IMAGE;
         fake().capturePath = "/store_00010001/DCIM/100/IMG_1.JPG";
         fake().files = {{fake().capturePath, "jpeg"}};
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(!transport.pressShutter());
         std::optional<CapturedPhoto> photo;
         QVERIFY(!transport.nextCapture(0, &photo));
@@ -336,19 +337,19 @@ private slots:
     void theCaptureTargetIsAppliedAndTheUsersSettingRestored() {
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
         CameraInfo info;
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         QCOMPARE(fake().settings["ptp2/capturetarget"], std::string("card"));
         transport.close();
         QCOMPARE(fake().settings["ptp2/capturetarget"], std::string("sdram"));
 
         fake().settings["ptp2/capturetarget"] = "card";
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         QCOMPARE(fake().settings["ptp2/capturetarget"], std::string("sdram"));
         transport.close();
         QCOMPARE(fake().settings["ptp2/capturetarget"], std::string("card"));
 
         fake().initResult = GP_ERROR_IO_USB_CLAIM;
-        QVERIFY(transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kNever));
+        QVERIFY(transport.open(kFakePort, CaptureTarget::CameraMemory, &info, kStay));
         QCOMPARE(fake().settings["ptp2/capturetarget"], std::string("card"));
     }
 
@@ -356,7 +357,7 @@ private slots:
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
         CameraInfo info;
         fake().files = {{"/store_1/DSC1.ARW", std::string(50000, 'x')}};
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         const CardPhoto photo{QStringLiteral("/store_1"), QStringLiteral("DSC1.ARW"), 50000, 0};
         QByteArray bytes;
         fake().failDownloadAfter = 20000;
@@ -381,7 +382,7 @@ private slots:
         GphotoUsbTransport transport(RAWLAB_FAKE_GPHOTO2);
         CameraInfo info;
         fake().files = {{"/store_1/DSC1.ARW", "raw"}, {"/store_1/DSC1.JPG", "jpeg"}};
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         const auto preview = [&transport](const QString& name, bool large) {
             QByteArray bytes;
             const CameraError error = transport.cardPreview({QStringLiteral("/store_1"), name, 4, 0}, large, &bytes, kNever);
@@ -399,7 +400,7 @@ private slots:
         CameraInfo info;
         fake().operations = GP_OPERATION_CAPTURE_PREVIEW;
         fake().preview = "frame";
-        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kNever));
+        QVERIFY(!transport.open(kFakePort, CaptureTarget::MemoryCard, &info, kStay));
         QVERIFY(info.canPreview);
         QByteArray frame;
         QVERIFY(!transport.previewFrame(&frame));

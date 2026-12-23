@@ -185,7 +185,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/camera/CameraLayer.qml
         Qml/camera/CameraWorkspace.qml
         Qml/camera/CameraConnectPanel.qml
-        Qml/camera/CameraNoticeCard.qml
+        Qml/camera/CameraNotices.qml
         Qml/camera/CameraPhotoGrid.qml
         Qml/camera/CameraImportBar.qml
         Qml/camera/CameraTetherView.qml
@@ -372,10 +372,12 @@ target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_import_store_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME camera_import_store_tests COMMAND camera_import_store_tests)
 
-qt_add_executable(camera_tether_session_tests tests/camera_tether_session_tests.cpp tests/fake_camera_transport.h)
-target_compile_options(camera_tether_session_tests PRIVATE -Wall -Wextra)
-target_link_libraries(camera_tether_session_tests PRIVATE rawlab_linux_core Qt6::Test)
-add_test(NAME camera_tether_session_tests COMMAND camera_tether_session_tests)
+foreach(test camera_tether_session_tests camera_memory_capture_tests)
+    qt_add_executable(${test} tests/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_link_libraries(${test} PRIVATE rawlab_linux_core Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
     add_library(fake_gphoto2 MODULE tests/fake_libgphoto2.cpp)
@@ -420,19 +422,21 @@ target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_workspace_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME camera_workspace_tests COMMAND camera_workspace_tests)
 
-qt_add_executable(camera_ui_tests tests/camera_ui_tests.cpp)
-target_compile_options(camera_ui_tests PRIVATE -Wall -Wextra)
-target_compile_definitions(camera_ui_tests PRIVATE
-    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
-    RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>"
-)
-target_link_libraries(camera_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
-add_dependencies(camera_ui_tests fake_ssh)
+foreach(test camera_ui_tests camera_ui_states_tests)
+    qt_add_executable(${test} tests/${test}.cpp tests/camera_ui_harness.h)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE
+        RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>"
+    )
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_dependencies(${test} fake_ssh)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
     target_compile_definitions(camera_ui_tests PRIVATE
         RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
 endif()
-add_test(NAME camera_ui_tests COMMAND camera_ui_tests)
 
 # 另有一组用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
 find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)

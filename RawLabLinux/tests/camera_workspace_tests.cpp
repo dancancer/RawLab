@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include "Bridge/Camera/CameraWorkspaceController.h"
+#include "Bridge/LocalizedText.h"
 #include "Tether/Sony/SonyAccessStore.h"
 #include "fake_camera_transport.h"
 
@@ -9,6 +10,10 @@
 #include <QImage>
 #include <QLocale>
 #include <QTemporaryDir>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 using namespace rawlab;
 using namespace std::chrono_literals;
@@ -48,7 +53,7 @@ struct Rig {
                 CameraTetherSession::Timing timing;
                 timing.eventPoll = 10ms;
                 timing.shutterTimeout = shutterTimeout;
-                timing.lastShotGrace = 400ms;
+                timing.lastShotGrace = 1000ms;  // 写盘偶尔会卡几百毫秒，太短就等不到同一次快门的结果
                 timing.partnerWait = 40ms;
                 return CameraWorkspaceController::Sessions{
                     std::make_unique<CameraTetherSession>(std::make_unique<FakeCameraTransport>(usbCamera), locations, timing),
@@ -68,6 +73,17 @@ struct Rig {
         usb()->connectToCamera(0);
         QTRY_VERIFY(usb()->listed());
         QTRY_COMPARE(usb()->phase(), QStringLiteral("ready"));
+    }
+    QStringList cards() {
+        QStringList titles;
+        for (const QVariant& card : usb()->notices()) titles << card.toMap().value(QStringLiteral("title")).toString();
+        return titles;
+    }
+    QString toneOf(const char* kind) {
+        for (const QVariant& card : usb()->notices()) {
+            if (card.toMap().value(QStringLiteral("kind")) == QLatin1String(kind)) return card.toMap().value(QStringLiteral("tone")).toString();
+        }
+        return {};
     }
     // 保存位置指到一个普通文件里面，写盘一定失败。
     QUrl unusableFolder() {
@@ -141,17 +157,19 @@ private slots:
 
         rig.create();
         rig.start();
-        QTRY_VERIFY2(!rig.usb()->notice().isEmpty(), lines.join('\n').constData());
-        QCOMPARE(rig.usb()->notice(), QStringLiteral("已补存上次中断的 1 张照片。"));
+        QTRY_VERIFY2(!rig.usb()->recovery().isEmpty(), lines.join('\n').constData());
+        QCOMPARE(rig.usb()->recovery(), QStringLiteral("已补存上次中断的 1 张照片。"));
         // 之后的失败和操作都不会把这句话冲掉，直到用户自己关掉。
         rig.usbCamera->set([](FakeCamera& c) { c.plugged = false; });
         rig.usb()->findCameras();
         QTRY_VERIFY(!rig.usb()->problem().isEmpty());
         rig.usbCamera->set([](FakeCamera& c) { c.plugged = true; });
         rig.connectUsb();
-        QVERIFY(rig.usb()->notice().contains(QStringLiteral("已补存")));
-        rig.usb()->dismissProblem();
-        QVERIFY(rig.usb()->notice().isEmpty());
+        QVERIFY(rig.usb()->recovery().contains(QStringLiteral("已补存")));
+        rig.usb()->dismissNotice(QStringLiteral("problem"));
+        QVERIFY(!rig.usb()->recovery().isEmpty());
+        rig.usb()->dismissNotice(QStringLiteral("recovery"));
+        QCOMPARE(rig.cards(), QStringList());
     }
 
     void findingAndConnectingListsTheCard() {
@@ -202,7 +220,7 @@ private slots:
         QCOMPARE(selected(), QList<int>({4, 5}));
         photos->select(0);
         rig.usb()->importSelected();
-        QTRY_COMPARE(rig.usb()->notice(), QStringLiteral("已保存 1 张"));
+        QTRY_COMPARE(rig.usb()->result(), QStringLiteral("已保存 1 张"));
         photos->selectAllNew();
         QCOMPARE(selected(), QList<int>({1, 2, 3, 4, 5}));
         // 刷新列表不丢掉选择。
@@ -233,12 +251,17 @@ private slots:
         rig.usb()->stopImport();
         rig.usbCamera->set([](FakeCamera& c) { c.hold = false; });
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("ready"));
-        QTRY_COMPARE(rig.usb()->notice(), QStringLiteral("已保存 1 张 · 2 张未导入"));
+        QTRY_COMPARE(rig.usb()->result(), QStringLiteral("已保存 1 张 · 2 张未导入"));
+        // 没导完不能打勾。
+        QCOMPARE(rig.toneOf("result"), QStringLiteral("neutral"));
         QCOMPARE(photos->newCount(), 2);
         QCOMPARE(photos->selectedCount(), 2);
 
         rig.usb()->importSelected();
-        QTRY_COMPARE(rig.usb()->notice(), QStringLiteral("已保存 2 张"));
+        QTRY_COMPARE(rig.usb()->result(), QStringLiteral("已保存 2 张"));
+        QCOMPARE(rig.toneOf("result"), QStringLiteral("done"));
+        rig.usb()->clearResult();
+        QCOMPARE(rig.cards(), QStringList());
         QCOMPARE(photos->newCount(), 0);
         QVERIFY(rig.usb()->latestShot().isEmpty());
 
@@ -344,7 +367,7 @@ private slots:
         // 按了快门但照片一直没来。
         rig.usbCamera->set([](FakeCamera& c) { c.onShutter = nullptr; });
         rig.usb()->pressShutter();
-        QTRY_VERIFY(rig.usb()->problem().contains(QStringLiteral("没有送来照片")));
+        QTRY_VERIFY(rig.usb()->unsavedShots().title.contains(QStringLiteral("没有送来照片")));
         QCOMPARE(rig.usb()->phase(), QStringLiteral("ready"));
     }
 
@@ -359,10 +382,108 @@ private slots:
         QVERIFY(!rig.usb()->connected());
         QCOMPARE(rig.usb()->photos()->count(), 0);
         QCOMPARE(rig.usb()->cameraName(), QStringLiteral("Sony ILCE-7M4"));
-        rig.usbCamera->set([](FakeCamera& c) { c.plugged = true; });
+        // 重新插上后端口变了，“重新连接”要自己找到它。
+        rig.usbCamera->set([](FakeCamera& c) {
+            c.plugged = true;
+            c.usbPort = QStringLiteral("usb:001,008");
+        });
         rig.usb()->reconnect();
         QTRY_VERIFY(rig.usb()->listed());
         QCOMPARE(rig.usb()->photos()->count(), 1);
+        QCOMPARE(rig.cards(), QStringList());
+
+        // 没插上时说明怎么接；之后自己点“查找相机”只列出来，不会抢着连接。
+        rig.usbCamera->set([](FakeCamera& c) { c.plugged = false; });
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("lost"));
+        rig.usb()->reconnect();
+        QTRY_COMPARE(rig.usb()->problem(), QStringLiteral("没有找到 USB 相机。"));
+        rig.usbCamera->set([](FakeCamera& c) { c.plugged = true; });
+        rig.usb()->findCameras();
+        QTRY_COMPARE(rig.usb()->cameras().size(), 1);
+        QTest::qWait(50);
+        QCOMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+    }
+
+    void aSecondConnectIsIgnoredWhileTheFirstIsPending() {
+        Rig rig;
+        rig.start();
+        rig.usb()->findCameras();
+        QTRY_COMPARE(rig.usb()->cameras().size(), 1);
+        const int before = rig.usbCamera->get(&FakeCamera::opens);
+        // 会话还在等清单的锁，没有进入 Connecting，界面也要立刻有反应。
+        const int lock = ::open(QFile::encodeName(rig.dir.filePath(QStringLiteral("data/.lock"))).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        QVERIFY(lock >= 0 && ::flock(lock, LOCK_EX) == 0);
+        rig.usb()->connectToCamera(0);
+        QCOMPARE(rig.usb()->phase(), QStringLiteral("connecting"));
+        rig.usb()->connectToCamera(0);
+        QTest::qWait(60);
+        QCOMPARE(rig.usb()->phase(), QStringLiteral("connecting"));
+        ::close(lock);
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("ready"));
+        QTest::qWait(60);
+        QCOMPARE(rig.usbCamera->get(&FakeCamera::opens), before + 1);
+        QCOMPARE(rig.cards(), QStringList());
+
+        // 失败之后可以再连。
+        rig.usb()->disconnectCamera();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        rig.usbCamera->set([](FakeCamera& c) { c.openError = {CameraErrorCode::CameraFault, {}}; });
+        rig.usb()->connectToCamera(0);
+        QTRY_VERIFY(!rig.usb()->problem().isEmpty());
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        rig.usbCamera->set([](FakeCamera& c) { c.openError = {}; });
+        rig.usb()->connectToCamera(0);
+        QTRY_VERIFY(rig.usb()->connected());
+    }
+
+    // RAW 没存下来而同一次快门的 JPEG 存成功了：不能因为后面这张就当作没事。
+    void aLostRawStaysReportedAfterItsJpegIsSaved() {
+        Rig rig;
+        rig.start();
+        rig.connectUsb();
+        QSignalSpy ready(rig.controller.get(), &CameraWorkspaceController::quitReady);
+        rig.usbCamera->set([](FakeCamera& c) {
+            c.addCardShot(QStringLiteral("DSC00010.ARW"), bytesOf('r'));
+            c.card.erase(QStringLiteral("DSC00010.ARW"));
+            c.addCardShot(QStringLiteral("DSC00010.JPG"), bytesOf('j'));
+        });
+        QTRY_VERIFY(rig.usb()->latestShot().endsWith(QStringLiteral("DSC00010.JPG")));
+        const auto stillReported = [&rig] {
+            const CameraProblem unsaved = rig.usb()->unsavedShots();
+            return unsaved.title == QStringLiteral("有照片没有保存。") && unsaved.steps.first() == QStringLiteral("DSC00010.ARW");
+        };
+        QVERIFY(stillReported());
+        QCOMPARE(rig.toneOf("shots"), QStringLiteral("problem"));
+
+        // 之后的拍摄、导入和断开也都不会清掉它。
+        rig.usbCamera->set([](FakeCamera& c) { c.onShutter = [](FakeCamera& f) { f.addCardShot(QStringLiteral("DSC00011.JPG"), bytesOf('k')); }; });
+        rig.usb()->pressShutter();
+        QTRY_VERIFY(rig.usb()->latestShot().endsWith(QStringLiteral("DSC00011.JPG")));
+        rig.usb()->disconnectCamera();
+        QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
+        rig.connectUsb();
+        QVERIFY(stillReported());
+
+        // 工作区可能一直关着，退出前要说。那时已经不能马上重新连接，步骤要写成下次打开之后。
+        QVERIFY(!rig.controller->requestQuit());
+        QTRY_VERIFY(rig.controller->quitProblem().contains(QStringLiteral("DSC00010.ARW")));
+        QVERIFY(rig.controller->quitProblem().contains(QStringLiteral("下次打开 RawLab")));
+        QVERIFY(!rig.controller->quitProblem().contains(QStringLiteral("刷新照片列表")));
+        QCOMPARE(ready.size(), 0);
+    }
+
+    void aDismissedShotFailureDoesNotHoldUpQuitting() {
+        Rig rig;
+        rig.start();
+        rig.connectUsb();
+        QSignalSpy ready(rig.controller.get(), &CameraWorkspaceController::quitReady);
+        rig.usb()->pressShutter();
+        QTRY_VERIFY(!rig.usb()->unsavedShots().title.isEmpty());
+        rig.usb()->dismissNotice(QStringLiteral("shots"));
+        QCOMPARE(rig.cards(), QStringList());
+        QVERIFY(!rig.controller->requestQuit());
+        QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(rig.controller->quitProblem().isEmpty());
     }
 
     void aPhotoThatCannotBeStoredBlocksQuittingUntilItIsSaved() {
@@ -373,7 +494,7 @@ private slots:
         rig.breakImportFolder();
         rig.usbCamera->shootToMemory(QStringLiteral("capt0000.arw"), bytesOf('h'));
         QTRY_COMPARE(rig.usb()->heldPhoto(), QStringLiteral("capt0000.arw"));
-        QTRY_VERIFY(!rig.usb()->problem().isEmpty());
+        QTRY_VERIFY(!rig.usb()->heldReason().isEmpty());
         QVERIFY(!rig.controller->requestQuit());
         QVERIFY(!rig.controller->quitting());
 
@@ -385,7 +506,7 @@ private slots:
         rig.usb()->retryHeldPhoto();
         QTRY_VERIFY(rig.usb()->heldPhoto().isEmpty());
         QCOMPARE(readFile(rig.usb()->latestShot()), bytesOf('h'));
-        QVERIFY(rig.usb()->problem().isEmpty());
+        QCOMPARE(rig.cards(), QStringList());
     }
 
     void aHeldPhotoCanBeDiscarded() {
@@ -420,10 +541,18 @@ private slots:
         QVERIFY(rig.controller->requestQuit());
     }
 
-    void aPhotoLostWhileQuittingIsShownBeforeTheWindowCloses() {
+    // 退出途中才发现存不下：不能替用户放弃，也不能让用户退不出去。
+    void aPhotoThatCannotBeStoredWhileQuittingWaitsForADecision_data() {
+        QTest::addColumn<bool>("discard");
+        QTest::newRow("another folder") << false;
+        QTest::newRow("discard") << true;
+    }
+    void aPhotoThatCannotBeStoredWhileQuittingWaitsForADecision() {
+        QFETCH(bool, discard);
         Rig rig;
         rig.start();
         rig.connectUsb();
+        const QString goodFolder = rig.controller->importFolder();
         rig.breakImportFolder();
         QSignalSpy ready(rig.controller.get(), &CameraWorkspaceController::quitReady);
         rig.usbCamera->set([](FakeCamera& c) { c.hold = true; });
@@ -431,11 +560,20 @@ private slots:
         QTRY_VERIFY(rig.usbCamera->get(&FakeCamera::halfway));
         QVERIFY(!rig.controller->requestQuit());
         rig.usbCamera->set([](FakeCamera& c) { c.hold = false; });
-        QTRY_VERIFY(!rig.controller->quitProblem().isEmpty());
-        QVERIFY(rig.controller->quitProblem().startsWith(QStringLiteral("最后一张照片没有保存。")));
+        QTRY_COMPARE(rig.usb()->heldPhoto(), QStringLiteral("capt0000.arw"));
+        QVERIFY(rig.usb()->heldReason().contains(QStringLiteral("可用空间")));
+        QVERIFY(!rig.controller->requestQuit());
+        QTest::qWait(80);
         QCOMPARE(ready.size(), 0);
-        rig.controller->confirmQuit();
-        QCOMPARE(ready.size(), 1);
+        if (discard) {
+            rig.usb()->discardHeldPhoto();
+        } else {
+            rig.controller->chooseImportFolder(QUrl::fromLocalFile(goodFolder));
+            rig.usb()->retryHeldPhoto();
+        }
+        QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(rig.controller->quitProblem().isEmpty());
+        if (!discard) QCOMPARE(readFile(rig.usb()->latestShot()), bytesOf('q'));
         QVERIFY(rig.controller->requestQuit());
     }
 
@@ -453,7 +591,7 @@ private slots:
         QCOMPARE(rig.usb()->phase(), QStringLiteral("leaving"));
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
         QCOMPARE(readFile(rig.usb()->latestShot()), bytesOf('w'));
-        QVERIFY(rig.usb()->problem().isEmpty());
+        QCOMPARE(rig.cards(), QStringList());
 
         // 一直没来的，要说清楚照片可能在哪里。
         rig.usbCamera->set([](FakeCamera& c) { c.onShutter = nullptr; });
@@ -462,10 +600,10 @@ private slots:
         rig.usb()->pressShutter();
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
         rig.usb()->disconnectCamera();
-        QTRY_COMPARE(rig.usb()->problem(), QStringLiteral("最后一张照片没有保存。"));
+        QTRY_COMPARE(rig.usb()->unsavedShots().title, QStringLiteral("有照片没有保存。"));
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("idle"));
-        QVERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("还在卡上")));
-        QVERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("可能已经丢失")));
+        QVERIFY(rig.usb()->unsavedShots().steps.join(QString()).contains(QStringLiteral("还在卡上")));
+        QVERIFY(rig.usb()->unsavedShots().steps.join(QString()).contains(QStringLiteral("可能已经丢失")));
     }
 
     void quittingReportsAShotThatNeverArrived() {
@@ -490,7 +628,7 @@ private slots:
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("capturing"));
         rig.usbCamera->set([](FakeCamera& c) { c.plugged = false; });
         QTRY_COMPARE(rig.usb()->phase(), QStringLiteral("lost"));
-        QTRY_VERIFY(rig.usb()->problemSteps().join(QString()).contains(QStringLiteral("可能已经丢失")));
+        QTRY_VERIFY(rig.usb()->unsavedShots().steps.join(QString()).contains(QStringLiteral("可能已经丢失")));
         QVERIFY(rig.usb()->problem().contains(QStringLiteral("已断开")));
     }
 
@@ -513,7 +651,7 @@ private slots:
         QTRY_VERIFY(rig.wifi()->listed());
         rig.wifi()->photos()->selectAllNew();
         rig.wifi()->importSelected();
-        QTRY_VERIFY(!rig.wifi()->notice().isEmpty());
+        QTRY_VERIFY(!rig.wifi()->result().isEmpty());
         QCOMPARE(QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
     }
 
@@ -551,6 +689,37 @@ private slots:
         rig.wifiCamera->set([](FakeCamera& c) { c.openError = {}; });
         rig.wifi()->reconnect();
         QTRY_VERIFY(rig.wifi()->connected());
+    }
+
+    void liveViewSaysWhyItStoppedUntilItRunsAgain() {
+        Rig rig;
+        rig.start();
+        rig.usbCamera->previewJpeg = jpeg(640, 480);
+        rig.usbCamera->onShutter = [](FakeCamera& c) { c.addCardShot(QStringLiteral("DSC00012.JPG"), bytesOf('j')); };
+        rig.connectUsb();
+        rig.usbCamera->set([](FakeCamera& c) { c.previewJpeg = "broken"; });
+        rig.usb()->setLiveView(true);
+        QTRY_VERIFY_WITH_TIMEOUT(rig.usb()->liveViewProblem().contains(QStringLiteral("没有送来取景画面")), 10s);
+        QVERIFY(!rig.usb()->liveView());
+        rig.usb()->pressShutter();
+        QTRY_VERIFY(!rig.usb()->latestShot().isEmpty());
+        QVERIFY(!rig.usb()->liveViewProblem().isEmpty());
+        rig.usbCamera->set([](FakeCamera& c) { c.previewJpeg = jpeg(640, 480); });
+        rig.usb()->setLiveView(true);
+        QTRY_VERIFY(rig.usb()->liveView());
+        QVERIFY(rig.usb()->liveViewProblem().isEmpty());
+    }
+
+    void oneIsWrittenInTheSingular() {
+        for (const auto& [locale, one, two] : {std::tuple("en_US", "Import 1 File", "Import 2 Files"), std::tuple("de_DE", "1 Datei importieren", "2 Dateien importieren"),
+                                               std::tuple("fr_FR", "Importer 1 fichier", "Importer 2 fichiers"), std::tuple("es_ES", "Importar 1 archivo", "Importar 2 archivos")}) {
+            QLocale::setDefault(QLocale(QString::fromLatin1(locale)));
+            const QString key = QStringLiteral("导入 {0} 个文件");
+            QCOMPARE(localizedCount(key, 1), QString::fromUtf8(one));
+            QCOMPARE(localizedCount(key, 2), QString::fromUtf8(two));
+        }
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        QCOMPARE(localizedCount(QStringLiteral("{0} 张失败"), 1), QStringLiteral("1 failed"));
     }
 
     void onlyVisibleThumbnailsAreRequested() {

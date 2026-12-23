@@ -8,15 +8,47 @@ import RawLabLinux
 Item {
     id: root
     objectName: "cameraLayer"
+    anchors.fill: parent
 
-    required property var strings          // DevelopController，提供翻译和数据目录
+    required property var strings          // DevelopController，提供翻译、数据目录和当前照片
     property var controller: CameraWorkspaceController {}
-    property bool canOpenPhotos: true
+    property bool canOpenPhotos: true      // 能不能换照片；为假时连按钮也不可用
+    property bool editorBusy: false        // 主窗口开着对话框或正在裁切，现在换照片会把操作落到新照片上
     readonly property bool opened: workspace.opened || heldDialog.opened || root.controller.quitting
     signal openPhotoRequested(string path)
     signal closed()
 
     function open() { workspace.open() }
+
+    // “拍摄后自动打开编辑”：编辑器正忙时先记着最新的一张，忙完再打开。
+    readonly property bool canFollow: canOpenPhotos && !editorBusy && !pointer.active && !otherPopupFocused
+                                      && !heldDialog.opened && !accessDialog.opened && !controller.quitting
+    // 菜单和下拉列表不算对话框，但选中的那一项同样会作用在当前照片上。它们打开时会拿走焦点。
+    readonly property bool otherPopupFocused: {
+        let item = root.Window.activeFocusItem
+        while (item && item !== workspace.contentItem && item !== Overlay.overlay) item = item.parent
+        return item !== null && item === Overlay.overlay
+    }
+    property string waitingShot: ""
+    property string photoWhenWaiting: ""
+
+    function followShot(path) {
+        if (!root.controller.followShots) return
+        waitingShot = path
+        photoWhenWaiting = root.strings.currentPath
+        openWaitingShot()
+    }
+    function openWaitingShot() {
+        if (waitingShot.length === 0 || !canFollow) return
+        const path = waitingShot
+        waitingShot = ""
+        // 等待期间用户自己换了照片或关掉了这个选项，就不再抢着打开。
+        if (root.controller.followShots && root.strings.currentPath === photoWhenWaiting) root.openPhotoRequested(path)
+    }
+    onCanFollowChanged: Qt.callLater(openWaitingShot)
+
+    // 只旁观整个主窗口有没有按着的键，不影响下面的控件。
+    PointHandler { id: pointer; acceptedButtons: Qt.AllButtons }
 
     // 主窗口关闭前调用，返回 true 才真正关闭。
     function allowClose() { return root.controller.requestQuit() }
@@ -33,7 +65,7 @@ Item {
     Connections {
         target: root.controller.usb
         ignoreUnknownSignals: true
-        function onShotSaved(path) { if (root.controller.followShots && root.canOpenPhotos) root.openPhotoRequested(path) }
+        function onShotSaved(path) { root.followShot(path) }
     }
 
     FolderDialog {
@@ -54,6 +86,7 @@ Item {
         canOpenPhotos: root.canOpenPhotos
         onChooseFolderRequested: folderDialog.open()
         onOpenPhotoRequested: function(path) {
+            root.waitingShot = ""
             workspace.close()
             root.openPhotoRequested(path)
         }
@@ -61,6 +94,7 @@ Item {
     }
 
     CameraAccessDialog {
+        id: accessDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
         link: root.controller.wifi
@@ -75,6 +109,7 @@ Item {
         link: root.controller.usb
         strings: root.strings
         folderText: root.controller.importFolderText
+        quitting: root.controller.quitting
         onChooseFolderRequested: folderDialog.open()
         onClosed: if (workspace.opened) workspace.takeFocus(); else root.closed()
     }
@@ -89,7 +124,7 @@ Item {
         padding: 20
         modal: true
         closePolicy: Popup.NoAutoClose
-        visible: root.controller.quitting && (quitDelay.elapsed || root.controller.quitProblem.length > 0)
+        visible: root.controller.quitting && !heldDialog.visible && (quitDelay.elapsed || root.controller.quitProblem.length > 0)
         background: Rectangle { color: "#292c32"; border.width: 1; border.color: "#444449"; radius: 6 }
 
         Timer {
@@ -110,13 +145,15 @@ Item {
                     running: visible
                     implicitWidth: 28
                     implicitHeight: 28
+                    padding: 0
                     palette.dark: "#f2ce48"
                 }
                 Text {
                     objectName: "cameraQuitText"
                     Layout.fillWidth: true
                     text: root.controller.quitProblem.length > 0 ? root.controller.quitProblem
-                        : root.strings.trKey("正在保存最后一张照片并断开相机…")
+                        : root.controller.usb && root.controller.usb.capturing ? root.strings.trKey("正在保存最后一张照片并断开相机…")
+                        : root.strings.trKey("正在断开相机…")
                     color: root.controller.quitProblem.length > 0 ? "#ffb09b" : "#eeeef2"
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap

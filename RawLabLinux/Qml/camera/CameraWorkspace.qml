@@ -22,9 +22,13 @@ Popup {
     readonly property bool leaving: link && link.phase === "leaving"
     onLeavingChanged: { leavingDelay.elapsed = false; leavingDelay.running = leaving }
     readonly property bool showTether: connected && tetherSelected && (link.canPressShutter || link.canPreview)
-    // 取景会让相机发热、占住反光镜，只在看得见的时候开着。
-    readonly property bool wantsLiveView: opened && showTether && link.canPreview
-    onWantsLiveViewChanged: if (link && link.connected) link.setLiveView(wantsLiveView)
+    // 取景会让相机发热、占住反光镜，只在看得见的时候开着。只有 USB 相机有取景，
+    // 切到 Wi-Fi 时 link 已经指向另一台，所以这里始终直接操作 USB 那一个。
+    readonly property var usb: controller ? controller.usb : null
+    readonly property bool wantsLiveView: opened && !wifiSelected && tetherSelected && usb !== null && usb.connected && usb.canPreview
+    onWantsLiveViewChanged: if (usb && usb.connected) usb.setLiveView(wantsLiveView)
+    // 导入结果说的是那份照片列表，换到别的页面就不再有意义。
+    onTetherSelectedChanged: if (link) link.clearResult()
     onLinkChanged: if (opened && !connected) enterSource()
 
     function enterSource() {
@@ -141,7 +145,10 @@ Popup {
                     Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: "#7ee08f" }
                     Text {
                         objectName: "cameraNameText"
-                        Layout.maximumWidth: 360
+                        // 窗口窄时先让机型名变短，右边的按钮必须完整。
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 60
+                        Layout.maximumWidth: Math.min(360, implicitWidth)
                         text: root.link ? root.link.cameraName : ""
                         textFormat: Text.PlainText
                         color: "#eeeef2"
@@ -173,7 +180,7 @@ Popup {
                     Item { Layout.fillWidth: true }
                     Text {
                         visible: !root.showTether && root.link && root.link.photos.count > 0
-                        text: root.link ? root.strings.trKey("共 {0} 张").replace("{0}", root.link.photos.count) : ""
+                        text: root.link ? root.link.countText("共 {0} 张", root.link.photos.count) : ""
                         color: "#9a9ca8"
                         font.pixelSize: 12
                     }
@@ -195,12 +202,13 @@ Popup {
                         running: visible
                         implicitWidth: 20
                         implicitHeight: 20
+                        padding: 0
                         palette.dark: "#f2ce48"
                     }
                     Text {
                         objectName: "cameraLeavingText"
                         visible: root.leaving && leavingDelay.elapsed
-                        text: root.strings.trKey("正在保存最后一张照片并断开相机…")
+                        text: root.link && root.link.capturing ? root.strings.trKey("正在保存最后一张照片并断开相机…") : root.strings.trKey("正在断开相机…")
                         color: "#f2ce48"
                         font.pixelSize: 12
                     }
@@ -216,12 +224,13 @@ Popup {
                 }
             }
 
-            CameraNoticeCard {
+            CameraNotices {
                 Layout.fillWidth: true
                 Layout.leftMargin: 14
                 Layout.rightMargin: 14
-                Layout.topMargin: visible ? 10 : 0
-                visible: root.connected && (root.link.problem.length > 0 || root.link.notice.length > 0)
+                Layout.topMargin: 10
+                Layout.bottomMargin: 10
+                visible: root.connected && hasNotices
                 link: root.link
                 strings: root.strings
             }

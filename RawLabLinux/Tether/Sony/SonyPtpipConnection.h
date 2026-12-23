@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <vector>
 
 struct sony2fuji_sony_session;
@@ -42,7 +43,7 @@ public:
     using BytesHandler = std::function<void(const char* data, size_t size)>;
     using Progress = std::function<void(quint64 received)>;
 
-    SonyPtpipConnection(Endpoint endpoint, const ClientId& client, Timing timing, const std::atomic<bool>& abort);
+    SonyPtpipConnection(Endpoint endpoint, const ClientId& client, Timing timing, std::shared_ptr<const std::atomic<bool>> abort);
     ~SonyPtpipConnection();
     SonyPtpipConnection(const SonyPtpipConnection&) = delete;
     SonyPtpipConnection& operator=(const SonyPtpipConnection&) = delete;
@@ -79,7 +80,7 @@ private:
 
     const Endpoint endpoint_;
     Timing timing_;
-    const std::atomic<bool>* abort_;
+    std::shared_ptr<const std::atomic<bool>> abort_;
     sony2fuji_sony_session* session_ = nullptr;
     Socket command_;
     Socket event_;

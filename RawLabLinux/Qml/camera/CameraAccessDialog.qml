@@ -41,11 +41,11 @@ Popup {
 
     background: Rectangle { color: "#292c32"; border.width: 1; border.color: "#444449"; radius: 6 }
 
+    component FieldLabel: Text { Layout.fillWidth: true; Layout.bottomMargin: -7; color: "#b1b1bc"; font.pixelSize: 12; wrapMode: Text.WordWrap }
     component Field: TextField {
         id: field
         Layout.fillWidth: true
         Layout.preferredHeight: 32
-        placeholderTextColor: "#787882"
         color: "#eeeef2"
         font.pixelSize: 13
         selectByMouse: true
@@ -98,6 +98,14 @@ Popup {
                 selectionColor: "#4b5b78"
             }
         }
+        Text {
+            objectName: "cameraAccessMismatch"
+            Layout.fillWidth: true
+            text: root.strings.trKey("如果不一致，请点“取消”，不要输入密码。连上的可能不是你的相机。")
+            color: "#d8d8e0"
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+        }
         CheckBox {
             id: confirmed
             objectName: "cameraAccessConfirm"
@@ -134,13 +142,14 @@ Popup {
             font.pixelSize: 12
             wrapMode: Text.WordWrap
         }
+        FieldLabel { text: root.strings.trKey("用户名") }
         Field {
             id: userField
             objectName: "cameraAccessUser"
-            placeholderText: root.strings.trKey("用户名")
-            Accessible.name: placeholderText
+            Accessible.name: root.strings.trKey("用户名")
             inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
         }
+        FieldLabel { text: root.strings.trKey("密码") }
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
@@ -148,8 +157,7 @@ Popup {
                 id: passwordField
                 objectName: "cameraAccessPassword"
                 property bool shown: false
-                placeholderText: root.strings.trKey("密码")
-                Accessible.name: placeholderText
+                Accessible.name: root.strings.trKey("密码")
                 Accessible.passwordEdit: true
                 echoMode: shown ? TextInput.Normal : TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
@@ -165,17 +173,25 @@ Popup {
         }
         Text {
             Layout.fillWidth: true
-            text: root.strings.trKey("密码只在本次运行期间保留，不写入磁盘。")
+            text: root.strings.trKey("连接成功后会记住用户名和指纹。密码只保留到退出 RawLab，不写入磁盘。")
             color: "#9a9ca8"
             font.pixelSize: 11
             wrapMode: Text.WordWrap
         }
 
-        Flow {
+        CameraButton {
+            objectName: "cameraAccessForget"
+            visible: Boolean(root.prompt.user)
+            text: root.strings.trKey("忘记已保存凭据")
+            onClicked: root.link.forgetAccess()
+        }
+
+        RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 4
-            layoutDirection: Qt.RightToLeft
             spacing: 8
+            Item { Layout.fillWidth: true }
+            CameraButton { objectName: "cameraAccessCancel"; text: root.strings.trKey("取消"); onClicked: root.link.cancelAccess() }
             CameraButton {
                 id: submitButton
                 objectName: "cameraAccessSubmit"
@@ -183,13 +199,6 @@ Popup {
                 enabled: confirmed.checked && userField.text.trim().length > 0 && passwordField.text.length > 0
                 text: root.strings.trKey("连接相机")
                 onClicked: root.submit()
-            }
-            CameraButton { objectName: "cameraAccessCancel"; text: root.strings.trKey("取消"); onClicked: root.link.cancelAccess() }
-            CameraButton {
-                objectName: "cameraAccessForget"
-                visible: Boolean(root.prompt.user)
-                text: root.strings.trKey("忘记已保存凭据")
-                onClicked: root.link.forgetAccess()
             }
         }
     }

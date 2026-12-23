@@ -93,7 +93,7 @@ SonyPtpipConnection::ClientId SonyWifiImportTransport::clientId() {
 CameraError SonyWifiImportTransport::dial(const QString& socketPath, CameraInfo* info) {
     listed_ = false;
     connection_ = std::make_unique<SonyPtpipConnection>(
-        SonyPtpipConnection::Endpoint{host_, options_.port, socketPath}, clientId(), options_.timing, *abort_);
+        SonyPtpipConnection::Endpoint{host_, options_.port, socketPath}, clientId(), options_.timing, abort_);
     return connection_->open(info);
 }
 
@@ -115,12 +115,14 @@ CameraError SonyWifiImportTransport::askToConfirm(const SonyHostKey& key, const 
 
 // 顺序与 iOS、Android 一致：记住过的相机先核对密钥再登录；没记住的先直连，
 // 连不上而对方开着 SSH 时，请用户核对指纹并输入凭据。密钥与确认过的不同就停下来，绝不发送密码。
-CameraError SonyWifiImportTransport::open(const CameraPort& port, CaptureTarget, CameraInfo* info, const std::atomic<bool>& abort) {
+CameraError SonyWifiImportTransport::open(const CameraPort& port, CaptureTarget, CameraInfo* info,
+                                          std::shared_ptr<const std::atomic<bool>> cancelled) {
     close();
     const QString host = port.path.trimmed();
     if (!isPermitted(host, options_.allowLoopback)) return {CameraErrorCode::AddressNotAllowed, host};
     host_ = host;
-    abort_ = &abort;
+    abort_ = std::move(cancelled);
+    const std::atomic<bool>& abort = *abort_;
     previewFailures_ = 0;
 
     const auto fresh = access_->submitted(host);
