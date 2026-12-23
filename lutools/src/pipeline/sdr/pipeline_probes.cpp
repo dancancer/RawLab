@@ -415,36 +415,13 @@ RenderStatus Pipeline::sampleWbProbe(
             const RGB mean(static_cast<float>(sumR / count), static_cast<float>(sumG / count), static_cast<float>(sumB / count));
             outResult.sampledRgb = {mean.r, mean.g, mean.b};
 
-            ColorConverter::Matrix3x3 invRgbCam{};
-            try {
-                invRgbCam = ColorConverter::invertMatrix(rawCache_->cachedRgbCam);
-            } catch (...) {
+            double temperature = 0.0, tint = 0.0;
+            if (!solveRawNeutral(mean, temperature, tint, &outResult.wbMul)) {
                 outResult.availability = WbProbeAvailability::Unavailable;
                 return RenderStatus::Ok;
             }
-            const RGB camWb = ColorConverter::applyMatrix(mean, invRgbCam);
-            const double camRaw[3] = {
-                std::max(1e-6, static_cast<double>(camWb.r) / rawCache_->cachedWbUsed[0]),
-                std::max(1e-6, static_cast<double>(camWb.g) / rawCache_->cachedWbUsed[1]),
-                std::max(1e-6, static_cast<double>(camWb.b) / rawCache_->cachedWbUsed[2])
-            };
-            const std::array<double, 3> neutral = {
-                camRaw[0] / camRaw[1],
-                1.0,
-                camRaw[2] / camRaw[1]
-            };
-            TemperatureTint solved{};
-            if (!rawCache_->cachedRawWb.solveTemperatureTint(neutral, solved)) {
-                outResult.availability = WbProbeAvailability::Unavailable;
-                return RenderStatus::Ok;
-            }
-            outResult.temperature = static_cast<float>(std::clamp(solved.temperature, 2000.0, 50000.0));
-            outResult.tint = static_cast<float>(std::clamp(solved.tint, -150.0, 150.0));
-            outResult.wbMul = {
-                static_cast<float>(camRaw[1] / camRaw[0]),
-                1.0f,
-                static_cast<float>(camRaw[1] / camRaw[2])
-            };
+            outResult.temperature = static_cast<float>(temperature);
+            outResult.tint = static_cast<float>(tint);
             outResult.availability = WbProbeAvailability::Available;
             return RenderStatus::Ok;
         }
@@ -499,13 +476,8 @@ RenderStatus Pipeline::sampleWbProbe(
         const RGB mean(static_cast<float>(sumR / count), static_cast<float>(sumG / count), static_cast<float>(sumB / count));
         outResult.sampledRgb = {mean.r, mean.g, mean.b};
 
-        constexpr double eps = 1e-5;
-        const double r = std::max<double>(mean.r, eps);
-        const double g = std::max<double>(mean.g, eps);
-        const double b = std::max<double>(mean.b, eps);
-        const double m = std::clamp(std::log2(b / r), -2.25, 0.87);
-        const double temp = std::clamp(6500.0 / (1.0 - m), 2000.0, 50000.0);
-        const double tint = std::clamp(600.0 * std::log2(g / std::sqrt(r * b)), -150.0, 150.0);
+        double temp = 6500.0, tint = 0.0;
+        relativeTemperatureTint(mean, temp, tint);
         const RGB gain = hdrRelativeWhiteBalance(static_cast<float>(temp), static_cast<float>(tint));
         outResult.temperature = static_cast<float>(temp);
         outResult.tint = static_cast<float>(tint);

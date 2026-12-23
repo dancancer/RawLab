@@ -473,8 +473,6 @@ int handleStoreCommand(const AgentCommandOptions& opts) {
     return 0;
 }
 
-namespace {
-
 sony2fuji_status executeSdrRender(
     const AgentCommandOptions& opts,
     const EditRecipe& recipe,
@@ -535,6 +533,22 @@ sony2fuji_status executeSdrRender(
     return status;
 }
 
+bool readPngSize(const std::string& path, uint32_t& width, uint32_t& height) {
+    std::ifstream png(std::filesystem::u8path(path), std::ios::binary);
+    unsigned char header[24]{};
+    png.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (png.gcount() != sizeof(header)) return false;
+    const auto dimension = [&](int offset) {
+        return (uint32_t(header[offset]) << 24) | (uint32_t(header[offset + 1]) << 16) |
+            (uint32_t(header[offset + 2]) << 8) | uint32_t(header[offset + 3]);
+    };
+    width = dimension(16);
+    height = dimension(20);
+    return true;
+}
+
+namespace {
+
 int emitRenderResult(
     const AgentCommandOptions& opts,
     const EditRecipe& recipe,
@@ -546,6 +560,7 @@ int emitRenderResult(
     if (opts.analyze && !opts.preview) {
         const sony2fuji_buffer& diagBuf = recipe.hdr ? hdrResult.sdrRgba16.value : sdrDiagRgba16.value;
         Json diagResult = runBshDiagnosticsOnRgba16(diagBuf, sampleQueries);
+        if (opts.agentScopes) diagResult["agent_scopes"] = runAgentScopesOnRgba16(diagBuf, sampleQueries);
         if (opts.jsonOutput) std::cout << machineJson(envelope(opts.command, diagResult)) << '\n';
         else std::cout << diagResult.dump(2) + "\n";
         return 0;
@@ -559,18 +574,12 @@ int emitRenderResult(
     }
     if (!lensResult.is_null()) result["lens_correction"] = lensResult;
     if (opts.preview) {
-        std::ifstream png(std::filesystem::u8path(recipe.outputPath), std::ios::binary);
-        unsigned char header[24]{};
-        png.read(reinterpret_cast<char*>(header), sizeof(header));
-        if (png.gcount() != sizeof(header)) {
+        uint32_t width = 0, height = 0;
+        if (!readPngSize(recipe.outputPath, width, height)) {
             return failCommand(opts, "output_io_error", "Cannot inspect written preview", SONY2FUJI_STATUS_OUTPUT_IO_ERROR);
         }
-        auto dimension = [&](int offset) {
-            return (uint32_t(header[offset]) << 24) | (uint32_t(header[offset + 1]) << 16) |
-                (uint32_t(header[offset + 2]) << 8) | uint32_t(header[offset + 3]);
-        };
-        result["width"] = dimension(16);
-        result["height"] = dimension(20);
+        result["width"] = width;
+        result["height"] = height;
         result["long_edge"] = opts.previewEdge;
         result["quality"] = "exact";
     }

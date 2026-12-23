@@ -354,6 +354,7 @@ void prescanAgentCommandOptions(int argc, char* argv[], AgentCommandOptions& opt
         opts.info |= arg == "--info";
         opts.preview |= arg == "--preview";
         opts.analyze |= arg == "--analyze";
+        opts.autoAdjust |= arg == "--auto-adjust";
         opts.savePreset |= arg == "--save-preset";
         opts.syncPhotoEdit |= arg == "--sync-photo-edit";
         opts.takeover |= arg == "--takeover";
@@ -394,6 +395,7 @@ void prescanAgentCommandOptions(int argc, char* argv[], AgentCommandOptions& opt
         : opts.snapshotsGet ? "snapshots_get"
         : opts.snapshotsRename ? "snapshots_rename"
         : opts.snapshotsDelete ? "snapshots_delete"
+        : opts.autoAdjust ? "auto_adjust"
         : opts.preview ? "preview"
         : opts.analyze ? "analyze"
         : "export";
@@ -414,7 +416,7 @@ bool tryConsumeBoolFlag(const std::string& arg, AgentCommandOptions& opts, SeenB
     };
     if (take("--json", seen.json) || take("--capabilities", seen.capabilities) ||
         take("--print-recipe", seen.print) || take("--print-transfer", seen.printTransfer) ||
-        take("--analyze", seen.analyze) || take("--save-preset", seen.savePreset) ||
+        take("--analyze", seen.analyze) || take("--agent-scopes", opts.agentScopes) || take("--save-preset", seen.savePreset) ||
         take("--sync-photo-edit", seen.syncPhotoEdit) || take("--takeover", seen.takeover) ||
         take("--snapshots-list", seen.snapshotsList) || take("--snapshots-create", seen.snapshotsCreate) ||
         take("--snapshots-get", seen.snapshotsGet) || take("--snapshots-rename", seen.snapshotsRename) ||
@@ -442,6 +444,7 @@ bool tryConsumeStringOption(int argc, char* argv[], int& i, const std::string& a
         takeStr("--name", opts.xmpName) || takeStr("--data-dir", opts.xmpDataDir) ||
         takeStr("--request", opts.requestFile) || takeStr("--recipe", opts.recipeFile) ||
         takeStr("--input", opts.inputFile) || takeStr("--info", opts.infoFile) ||
+        takeStr("--auto-adjust", opts.autoAdjustFile) || takeStr("--scene", opts.autoAdjustScene) ||
         takeStr("--preview", opts.previewFile) || takeStr("--lens-database", opts.lensDatabase)) {
         return true;
     }
@@ -504,6 +507,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     prescanAgentCommandOptions(argc, argv, opts);
     try {
         if (const int rc = parseAgentArgs(argc, argv, opts); rc != 0) return rc;
+        if (opts.agentScopes && (!opts.analyze || opts.preview || opts.autoAdjust))
+            return failCommand(opts, "invalid_argument", "--agent-scopes requires --analyze without --preview");
         if (opts.capabilities) return handleCapabilitiesCommand(opts);
         if (opts.isProbeInputProfile) return handleProbeInputProfileCommand(opts);
         if (opts.isListDngProfiles) return handleListDngProfilesCommand(opts);
@@ -513,6 +518,9 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (!opts.requestFile.empty())
             return failCommand(opts, "invalid_argument", "--request requires --save-preset, --sync-photo-edit, or a --snapshots-* command");
         if (opts.info) return handleInfoCommand(opts);
+        if (opts.autoAdjust) return handleAutoAdjustCommand(opts, workerSession);
+        if (!opts.autoAdjustScene.empty())
+            return failCommand(opts, "invalid_argument", "--scene requires --auto-adjust <image>");
         return handleRenderOrRecipeCommand(opts, workerSession);
     } catch (const std::bad_alloc&) {
         return failCommand(opts, "out_of_memory", "Not enough memory; try a smaller output size", SONY2FUJI_STATUS_OUT_OF_MEMORY);

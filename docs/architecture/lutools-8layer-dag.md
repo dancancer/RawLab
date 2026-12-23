@@ -17,12 +17,12 @@ This document specifies the 8-layer unidirectional `#include` DAG for `lutools/s
 | **Layer 1** | `lutools/src/base/` | 34 | Allocators, thread-pool executor, cancellation, pixel buffers, SHA-256, GPU VRAM budget POD, CPU `ImageStats` |
 | **Layer 2** | `lutools/src/platform/` | 7 | OS file locks, host page size, host memory admission, UTF-8 NFC normalization |
 | **Layer 3** | `lutools/src/codecs/` | 62 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
-| **Layer 4** | `lutools/src/domain/` | 135 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
+| **Layer 4** | `lutools/src/domain/` | 137 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
 | **Layer 5** | `lutools/src/backends/` | 163 | Execution backends: `cpu_hwy` (10), `gpu/common` (39), `gpu/metal` (32), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (37) |
 | **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
-| **Layer 6** | `lutools/src/pipeline/` | 50 | SDR (`pipeline/sdr/`, 36), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
-| **Layer 7** | `lutools/src/ffi/` | 28 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
-| **Layer 8** | `lutools/src/cli/` | 12 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
+| **Layer 6** | `lutools/src/pipeline/` | 51 | SDR (`pipeline/sdr/`, 37), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
+| **Layer 7** | `lutools/src/ffi/` | 29 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
+| **Layer 8** | `lutools/src/cli/` | 13 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
 
 ---
 
@@ -60,24 +60,24 @@ flowchart TD
 | **Layer 1: `base/`** | 34 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
 | **Layer 2: `platform/`** | 7 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 3: `codecs/`** | 62 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 4: `domain/`** | 135 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 4: `domain/`** | 137 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 5: `backends/`** | 163 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 6: `pipeline/`** | 50 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
-| **Layer 7: `ffi/`** | 28 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
-| **Layer 8: `cli/`** | 12 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
+| **Layer 6: `pipeline/`** | 51 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
+| **Layer 7: `ffi/`** | 29 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
+| **Layer 8: `cli/`** | 13 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
 
 ### 2.2 Subdirectory Topology (`codecs/`, `domain/`, `backends/`, `pipeline/`)
 
 Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directory_topology.py`):
 
 - `codecs/` (62): `codecs/hdr/` (16), `codecs/raster/` (21), `codecs/raw/` (25).
-- `domain/` (135):
+- `domain/` (137):
   - `domain/gpu_plan/` (7): VRAM tier planner (`gpu_execution_plan.*`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h`).
   - `domain/recipe/` (23): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
   - `domain/store/` (25): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
   - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
-  - `domain/tone/` (8): `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
+  - `domain/tone/` (10): `photo_auto_adjust.*`, `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
   - `domain/geometry/` (11): `photo_geometry.*`, `inspection_overlay.*`, `display_lens_correction.*`, `lens_correction.cpp`, `raw_focus_point.*`, `viewport_pyramid.*`.
   - `domain/effects/` (22): `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
   - `domain/hdr/` (6): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_rendering_types.h`, `hdr_pipeline_types.h`.
@@ -88,7 +88,7 @@ Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directo
   - `backends/gpu/gles/` (23): `gles_*`.
   - `backends/gpu/d3d11/` (22): `d3d11_*` (excluding `d3d11_allocator.*` in `backends/gpu/common/`).
   - `backends/ai/` (37): `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
-- `pipeline/` (50): `pipeline/sdr/` (36), `pipeline/hdr/` (10), `pipeline/tether/` (4).
+- `pipeline/` (51): `pipeline/sdr/` (37), `pipeline/hdr/` (10), `pipeline/tether/` (4).
 
 ### 2.3 `analog/` Independent Plugin Contract
 
@@ -349,6 +349,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
 | `lutools/src/cli/agent_commands.cpp` | `lutools/src/cli/agent_commands.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands.h` | `lutools/src/cli/agent_commands.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
+| `lutools/src/cli/agent_commands_auto.cpp` | `lutools/src/cli/agent_commands_auto.cpp` | Layer 8 (`cli`) | `--auto-adjust` command: starting recipe, suggested edits, optional preview |
 | `lutools/src/cli/agent_commands_hdr.cpp` | `lutools/src/cli/agent_commands_hdr.cpp` | Layer 8 (`cli`) | M2e split: agent HDR command dispatch |
 | `lutools/src/cli/agent_commands_inspect.cpp` | `lutools/src/cli/agent_commands_inspect.cpp` | Layer 8 (`cli`) | M2e split: agent inspect/diagnose command dispatch |
 | `lutools/src/cli/agent_commands_internal.h` | `lutools/src/cli/agent_commands_internal.h` | Layer 8 (`cli`) | M2e split: agent CLI internal dispatch helpers |
@@ -559,6 +560,8 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
+| `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, tone endpoints, vibrance) |
+| `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
 | `lutools/src/domain/tone/photo_basic_controls_v3.h` | `lutools/src/domain/tone/photo_basic_controls_v3.h` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
 | `lutools/src/domain/tone/photo_tone_controls.cpp` | `lutools/src/domain/tone/photo_tone_controls.cpp` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
@@ -567,6 +570,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/tone/photo_tone_curve.h` | `lutools/src/domain/tone/photo_tone_curve.h` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
 | `lutools/src/domain/tone/photo_tone_curve_math.h` | `lutools/src/domain/tone/photo_tone_curve_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_curve_shader.h) |
 | `lutools/src/domain/tone/photo_tone_math.h` | `lutools/src/domain/tone/photo_tone_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_shader.h) |
+| `lutools/src/ffi/auto_adjust_session.cpp` | `lutools/src/ffi/auto_adjust_session.cpp` | Layer 7 (`ffi`) | Session entry for `sony2fuji/auto_adjust.h` (C++ only, no C ABI symbol) |
 | `lutools/src/ffi/camera_input_profile_c.cpp` | `lutools/src/ffi/camera_input_profile_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/capabilities_ffi.cpp` | `lutools/src/ffi/capabilities_ffi.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/capture_metadata_c.cpp` | `lutools/src/ffi/capture_metadata_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
@@ -624,6 +628,7 @@ Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/pipeline.h` | `lutools/src/pipeline/sdr/pipeline.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_ai.cpp` | `lutools/src/pipeline/sdr/pipeline_ai.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_field_caches.h` | `lutools/src/pipeline/sdr/pipeline_field_caches.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_auto_adjust.cpp` | `lutools/src/pipeline/sdr/pipeline_auto_adjust.cpp` | Layer 6 (`pipeline`) | Auto-adjust source decoding, capture luminance and shared WB probe conversion |
 | `lutools/src/pipeline/sdr/pipeline_geometry.cpp` | `lutools/src/pipeline/sdr/pipeline_geometry.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp` | `lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_helpers.cpp` | `lutools/src/pipeline/sdr/pipeline_helpers.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |

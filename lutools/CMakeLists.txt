@@ -139,6 +139,7 @@ set(CORE_SOURCES
     src/domain/color/photo_color.cpp
     src/domain/tone/photo_tone_controls.cpp
     src/domain/tone/photo_basic_controls_v3.cpp
+    src/domain/tone/photo_auto_adjust.cpp
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
     src/domain/color/photo_color_grading.cpp
@@ -207,6 +208,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
     src/pipeline/sdr/pipeline_probes.cpp
+    src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp
     src/pipeline/sdr/pipeline_ai.cpp
     src/pipeline/sdr/pipeline_x3f.cpp
@@ -226,6 +228,7 @@ set(CORE_SOURCES
     src/ffi/capabilities_ffi.cpp
     src/ffi/file_detect_c.cpp
     src/ffi/session_render_ffi.cpp
+    src/ffi/auto_adjust_session.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
     src/ffi/sony_ptpip_session_c.cpp
@@ -550,7 +553,7 @@ if(BUILD_CLI)
     add_executable(rawlab_lut_probe tools/lut_contract_probe.cpp)
     target_include_directories(rawlab_lut_probe PRIVATE third_party)
     target_link_libraries(rawlab_lut_probe sony2fuji_core)
-    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
+    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_auto.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
     if(SONY2FUJI_ENABLE_DNGSDK)
         target_compile_definitions(sony2fuji_cli PRIVATE SONY2FUJI_ENABLE_DNGSDK)
     endif()

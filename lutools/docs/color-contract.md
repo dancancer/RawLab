@@ -69,6 +69,13 @@ Enabled by default for RAW under `ProcessingVersion::FrontEndV4` (`raw_detail: "
 - Point/radius HSL sampling (`sony2fuji_hsl_probe*`) and waveforms/vectorscopes (`sony2fuji_scopes_*`) operate on processed pipeline buffers inside `lutools/src/domain/color/hsl_probe.cpp` and `scopes.cpp` (never duplicated in Swift/Kotlin/C#/Python).
 - Read-only coordinate queries use `SessionReadSnapshot` ([`ffi/raw_focus_point_c.cpp`](../src/ffi/raw_focus_point_c.cpp)).
 
+### Auto Adjust (`photo_auto_adjust.cpp`)
+
+- `estimateAutoAdjust` suggests exposure, white balance, highlights/shadows, black/white points and a little vibrance from a 256 px metering grid of the decoded image. It always starts from the editor defaults for a new photo (`preview` exposure baseline, camera white balance), so the result depends only on the file and the scene hint.
+- Highlights and shadows are evaluated with the rendering operator itself (`BasicToneV3Prepared`), and the white-balance suggestion is converted by the same solver as the picker (`Pipeline::solveRawNeutral`); neither formula is duplicated.
+- The estimator deliberately under-corrects: absolute scene luminance (capture EV100) caps the lift of night and stage scenes, coloured bright areas mark sunset or candlelight and suppress white-balance and shadow changes, and blue daylight scenes are treated as sky rather than as a colour cast.
+- It is separate from the editor's `estimateAutoExposure`, whose behavior is unchanged.
+
 ---
 
 ## Rendered DNG

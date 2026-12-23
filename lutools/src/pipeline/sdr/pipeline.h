@@ -25,6 +25,8 @@
 
 namespace sony2fuji {
 
+enum class AutoAdjustScene : int32_t;
+struct AutoAdjustReport;
 struct CanonicalEditState;
 struct CanonicalSdrRecipe;
 struct PipelineEditState;
@@ -388,6 +390,7 @@ public:
     RenderStatus createHslProbe(const RenderParams& params, uint64_t sourceRevision, uint64_t requestRevision, HslProbeData& outProbe);
     RenderStatus sampleWbProbe(const RenderParams& params, const WbProbeQuery& query, WbProbeResult& outResult);
     RenderStatus estimateAutoExposure(const RenderParams& params, float& outExposureEv);
+    RenderStatus estimateAutoAdjust(const RenderParams& params, AutoAdjustScene scene, AutoAdjustReport& outReport);
     RenderStatus migrateProcessing(const RenderParams& params, ProcessingMigrationResult& outResult) const;
 
     RenderStatus renderWithOptions(
@@ -508,6 +511,8 @@ private:
         bool allowColdInteractiveHalf = false
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
+    static void relativeTemperatureTint(const RGB& neutral, double& temperature, double& tint);
+    bool solveRawNeutral(const RGB& neutralSrgb, double& temperature, double& tint, std::array<float, 3>* wbMul) const;
 
     RenderStatus finishGeometry(const RenderParams& params, ImageData& image, uint32_t nativeWidth, uint32_t nativeHeight);
 

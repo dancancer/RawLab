@@ -27,7 +27,7 @@ ERROR_CODES = {
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
-    "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+    "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
     "save_preset", "sync_photo_edit", "takeover",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
@@ -150,7 +150,7 @@ class AgentCommands(unittest.TestCase):
             "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
-                "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
+                "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
                 "save_preset", "sync_photo_edit", "takeover",
                 "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
             ],

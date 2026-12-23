@@ -1,0 +1,143 @@
+#include "pipeline/sdr/pipeline.h"
+
+#include "base/hdr_sdr_bridge.h"
+#include "base/processing_cancellation.h"
+#include "domain/color/photo_rendering.h"
+#include "domain/tone/photo_auto_adjust.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_raw_cache.h"
+#include "pipeline/sdr/pipeline_state.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+
+namespace sony2fuji {
+namespace {
+
+// 手动镜头不写光圈，按常见的 f/4 估；快门或感光度缺失时无法判断场景亮度。
+std::optional<float> captureEv100(const std::string& path, bool& exact) {
+    exact = false;
+    RawIdentificationMetadata metadata;
+    if (RAWProcessor::inspectIdentificationMetadata(path, metadata) != ErrorCode::Success) return std::nullopt;
+    const auto usable = [](float value) { return std::isfinite(value) && value > 0; };
+    if (!usable(metadata.iso) || !usable(metadata.shutterSeconds)) return std::nullopt;
+    exact = usable(metadata.aperture);
+    const float aperture = exact ? metadata.aperture : 4.0f;
+    return std::log2(aperture * aperture / metadata.shutterSeconds) - std::log2(metadata.iso / 100.0f);
+}
+
+}
+
+// 栅格白平衡吸管与自动调整共用：让该颜色变中性的、相对 6500 K 的色温与色调。
+void Pipeline::relativeTemperatureTint(const RGB& neutral, double& temperature, double& tint) {
+    constexpr double eps = 1e-5;
+    const double r = std::max<double>(neutral.r, eps);
+    const double g = std::max<double>(neutral.g, eps);
+    const double b = std::max<double>(neutral.b, eps);
+    const double m = std::clamp(std::log2(b / r), -2.25, 0.87);
+    temperature = std::clamp(6500.0 / (1.0 - m), 2000.0, 50000.0);
+    tint = std::clamp(600.0 * std::log2(g / std::sqrt(r * b)), -150.0, 150.0);
+}
+
+// RAW 白平衡吸管与自动调整共用：线性 sRGB 颜色换回相机原始值，再按标定求绝对色温色调。
+bool Pipeline::solveRawNeutral(const RGB& neutralSrgb, double& temperature, double& tint, std::array<float, 3>* wbMul) const {
+    ColorConverter::Matrix3x3 invRgbCam{};
+    try {
+        invRgbCam = ColorConverter::invertMatrix(rawCache_->cachedRgbCam);
+    } catch (...) {
+        return false;
+    }
+    const RGB camWb = ColorConverter::applyMatrix(neutralSrgb, invRgbCam);
+    const double camRaw[3] = {
+        std::max(1e-6, static_cast<double>(camWb.r) / rawCache_->cachedWbUsed[0]),
+        std::max(1e-6, static_cast<double>(camWb.g) / rawCache_->cachedWbUsed[1]),
+        std::max(1e-6, static_cast<double>(camWb.b) / rawCache_->cachedWbUsed[2])
+    };
+    TemperatureTint solved{};
+    if (!rawCache_->cachedRawWb.solveTemperatureTint({camRaw[0] / camRaw[1], 1.0, camRaw[2] / camRaw[1]}, solved)) return false;
+    temperature = std::clamp(solved.temperature, 2000.0, 50000.0);
+    tint = std::clamp(solved.tint, -150.0, 150.0);
+    if (wbMul) {
+        *wbMul = {
+            static_cast<float>(camRaw[1] / camRaw[0]),
+            1.0f,
+            static_cast<float>(camRaw[1] / camRaw[2])
+        };
+    }
+    return true;
+}
+
+RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjustScene scene, AutoAdjustReport& outReport) {
+    outReport = {};
+    fieldCaches_->x3fError.clear();
+    fieldCaches_->unsupportedReason = UnsupportedReason::None;
+    const bool raw = params.inputType == RenderInputType::Raw;
+    // 自动调整总是从拍摄时白平衡出发，结果才不随调用顺序变化。
+    if ((!raw && params.inputType != RenderInputType::DisplayBuffer) ||
+        params.wbMode != RenderWhiteBalanceMode::Camera || !usesBasicV3Controls(state_->processingVersion)) {
+        return RenderStatus::Unsupported;
+    }
+    auto local = params;
+    local.outputTarget = RenderOutputTarget::Buffer;
+    local.outputPath.clear();
+    local.intent = RenderIntent::Final;
+    const auto valid = validateRenderParams(local, true);
+    if (valid != RenderStatus::Ok) return valid;
+    try {
+        beginAiOperation("auto_adjust");
+        ProcessingCancellationScope scope(fieldCaches_->cancellation);
+        ImageData image;
+        AutoAdjustInput input;
+        bool linear = false;
+        auto status = raw ? loadRawImage(local, image, &input.space, &linear, false)
+                          : loadBufferImage(local, image, &input.space, &linear);
+        if (status == RenderStatus::Ok) status = ensureLinear(image, input.space, &linear);
+        if (status != RenderStatus::Ok) return status;
+        input.scene = scene;
+        input.displayReferred = !raw || rawCache_->rawDisplayReferred;
+        input.sceneGamutCompression = !input.displayReferred && usesSceneGamutCompression(state_->processingVersion);
+        input.pixels = raw ? rawCache_->rawCache.data() : image.pixels.data();
+        input.width = raw ? rawCache_->rawCache.width : image.width;
+        input.height = raw ? rawCache_->rawCache.height : image.height;
+        input.estimateWhiteBalance = !raw ||
+            (!rawCache_->rawDisplayReferred && rawCache_->hasCachedRawWb && rawCache_->cachedRawWb.available());
+        if (raw) {
+            if (const auto ev100 = captureEv100(local.inputPath, input.sceneLuminanceExact)) {
+                // 换回场景基准，判断不随曝光基准模式（场景、预览、传感器）变化。
+                input.sceneLuminanceOffsetEv = *ev100 + sceneExposureEV(rawCache_->metadataEv) - rawCache_->baselineEv;
+            }
+        }
+        AutoAdjustEstimate estimate;
+        if (!sony2fuji::estimateAutoAdjust(input, estimate)) return RenderStatus::Unsupported;
+        outReport = std::move(estimate.report);
+        if (!input.estimateWhiteBalance) return RenderStatus::Ok;
+        double temperature = 6500.0, tint = 0.0;
+        if (!raw) {
+            outReport.whiteBalance = AutoAdjustWhiteBalance::Relative;
+            if (estimate.whiteBalanceChanged) relativeTemperatureTint(estimate.neutral, temperature, tint);
+        } else {
+            outReport.whiteBalance = AutoAdjustWhiteBalance::AsShot;
+            temperature = rawCache_->asShotTemperature;
+            tint = rawCache_->asShotTint;
+            outReport.asShotTemperature = static_cast<float>(temperature);
+            outReport.asShotTint = static_cast<float>(tint);
+            if (estimate.whiteBalanceChanged && solveRawNeutral(estimate.neutral, temperature, tint, nullptr)) {
+                outReport.whiteBalance = AutoAdjustWhiteBalance::Temperature;
+            }
+        }
+        outReport.temperature = static_cast<float>(temperature);
+        outReport.tint = static_cast<float>(tint);
+        return RenderStatus::Ok;
+    } catch (const ProcessingCancelled&) {
+        return RenderStatus::Cancelled;
+    } catch (const std::bad_alloc& error) {
+        return recordAiError(RenderStatus::OutOfMemory, error.what());
+    } catch (const std::exception& error) {
+        return recordAiError(RenderStatus::ProcessingError, error.what());
+    }
+}
+
+}

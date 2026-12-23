@@ -90,6 +90,8 @@ sony2fuji --recipe edit.json --json
 sony2fuji --recipe edit.json --preview preview.png --long-edge 1600 --json
 sony2fuji --recipe edit.json --analyze --sample 0.5,0.5,center --json
 sony2fuji --input photo.ARW --analyze --json
+sony2fuji --input photo.ARW --analyze --agent-scopes --json
+sony2fuji --auto-adjust photo.ARW [--scene night] [--preview auto.png --long-edge 1600] --json
 sony2fuji --recipe edit.json --print-transfer --json
 sony2fuji --capabilities --json
 sony2fuji --info photo.ARW --json
@@ -97,6 +99,13 @@ sony2fuji --import-xmp preset.xmp [--output-look out.cube] [--save-preset] --jso
 sony2fuji --probe-input-profile camera.dcp [--input photo.ARW] --json
 sony2fuji --list-dng-profiles photo.dng --json
 ```
+
+`--auto-adjust` 只建议参数，不改照片和编辑记录：
+
+- `result.edits` 可直接作为配方的 `edits`；`result.recipe` 是完整起点配方，补上 `output` 即可渲染或导出（配方里 `highlights` 正值为压暗）。
+- `result.notes` 逐项给出 `field`、`confidence`、`reason_code` 和中文理由；`result.changed` 为 `false` 表示照片保持原样。
+- `--scene` 可选 `auto`、`night`、`sunset`、`silhouette`、`snow`、`stage`、`high_key`、`low_key`、`backlit`；不给提示时自行判断。
+- 普通 X3F 不估白平衡；HDR 图像返回 `unsupported`。
 
 ---
 

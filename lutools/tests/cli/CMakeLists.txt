@@ -54,6 +54,14 @@ if(NOT IOS AND NOT ANDROID)
             LABELS cli ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
+            NAME auto_adjust_cli
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/test_auto_adjust_cli.py"
+                --cli $<TARGET_FILE:sony2fuji_cli>
+                ${CLI_RAW_ARGS}
+            LABELS cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
             NAME bsh_cli
             COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bsh_cli.py"
