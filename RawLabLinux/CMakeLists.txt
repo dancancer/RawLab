@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 6.8 LTS 后经 CMAKE_PREFIX_PATH 传入。
-find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Qml Quick QuickControls2 Test)
+find_package(ZLIB REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # 宿主只能走冻结 C ABI：头文件目录只暴露 ffi/，库取自已构建好的 lutools Linux 目录，不在这里重编核心。
@@ -66,6 +67,17 @@ qt_add_library(rawlab_linux_core STATIC
     Agent/AgentController.h
     Agent/AgentController.cpp
     Agent/AgentController+PreviewScopes.cpp
+    Bridge/AiDenoise/AiModelTypes.h
+    Bridge/AiDenoise/AiModelCatalog.h
+    Bridge/AiDenoise/AiModelCatalog.cpp
+    Bridge/AiDenoise/AiModelArchive.h
+    Bridge/AiDenoise/AiModelArchive.cpp
+    Bridge/AiDenoise/AiModelDownload.h
+    Bridge/AiDenoise/AiModelDownload.cpp
+    Bridge/AiDenoise/AiModelStore.h
+    Bridge/AiDenoise/AiModelStore.cpp
+    Bridge/AiDenoise/AiDenoiseCore.h
+    Bridge/AiDenoise/AiDenoiseCore.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+DmabufSurface.cpp
@@ -179,6 +191,13 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/StatusBarRow.qml
         Qml/workspace/WelcomeView.qml
 )
+# 模型目录编译进程序，安装包里不会缺这份清单，也不会读到别的版本。
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../Shared/ai-models/catalog.json"
+    PROPERTIES QT_RESOURCE_ALIAS catalog.json)
+qt_add_resources(rawlab_linux_core rawlab_ai_models
+    PREFIX "/rawlab/ai-models"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Shared/ai-models/catalog.json"
+)
 target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
@@ -187,7 +206,8 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
 target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
-target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji ${CMAKE_DL_LIBS})
+target_link_libraries(rawlab_linux_core PUBLIC
+    Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick ZLIB::ZLIB rawlab_sony2fuji ${CMAKE_DL_LIBS})
 
 qt_add_executable(rawlab App/main.cpp)
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
@@ -301,3 +321,12 @@ target_compile_definitions(dmabuf_zero_copy_tests PRIVATE
 )
 target_link_libraries(dmabuf_zero_copy_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME dmabuf_zero_copy_tests COMMAND dmabuf_zero_copy_tests)
+
+qt_add_executable(ai_model_store_tests tests/ai_model_store_tests.cpp)
+target_compile_options(ai_model_store_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(ai_model_store_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(ai_model_store_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME ai_model_store_tests COMMAND ai_model_store_tests)

@@ -17,6 +17,8 @@ complete inventory.
   Modules offered only under GPL or a commercial license, such as QtCharts and
   QtDataVisualization, are not used.
 
+- zlib (https://zlib.net/): loaded as a system library to unpack the AI model archive,
+  used under the zlib License.
 - `libsony2fuji.so` is RawLab's own core (`GPL-3.0-only` with the exceptions listed in
   `docs/reference/licensing.md`). The components built into it and the system
   libraries it loads on Linux (Lensfun, zlib, libgomp, EGL and GLES) keep the notices
