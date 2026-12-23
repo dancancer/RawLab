@@ -84,8 +84,12 @@ void RawViewportItem::handleDmabufImportFailureOnRenderThread() {
                 std::lock_guard<std::mutex> lk(bridge->mutex);
                 target = bridge->item;
             }
+            if (target && prevCapable) {
+                emit target->dmabufCapabilityChanged(false);
+                std::lock_guard<std::mutex> lk(bridge->mutex);
+                target = bridge->item;
+            }
             if (target) {
-                if (prevCapable) emit target->dmabufCapabilityChanged(false);
                 emit target->dmabufImportFailed();
             }
         },

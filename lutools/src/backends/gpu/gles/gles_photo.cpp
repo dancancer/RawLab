@@ -53,7 +53,7 @@ bool validateSurfaceDescriptor(const GlesPhotoContext& context, const RenderPara
 #elif defined(__linux__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
     const auto* gs = params.gpuSurface;
     const bool exportMode = (gs->flags & kLinuxDmabufFlagExport) != 0u;
-    if (exportMode && gs->nativeHandle != nullptr) {
+    if (gs->kind == GpuSurfaceKind::LinuxDmabuf && exportMode && gs->nativeHandle != nullptr) {
         *static_cast<LinuxDmabufExportSlot*>(gs->nativeHandle) = LinuxDmabufExportSlot{};
     }
     const bool validFmt = (gs->pixelFormat == 1u || gs->pixelFormat == 3u);
@@ -514,7 +514,8 @@ GpuRenderOutcome GlesPhotoRenderer::renderToSurface(const GpuSourceSpan& input, 
 #if defined(__ANDROID__)
     const bool validKind = (surface.kind == GpuSurfaceKind::AndroidHardwareBuffer && surface.pixelFormat == 1u);
 #elif defined(__linux__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
-    if ((surface.flags & kLinuxDmabufFlagExport) != 0u && surface.nativeHandle != nullptr) {
+    if (surface.kind == GpuSurfaceKind::LinuxDmabuf &&
+        (surface.flags & kLinuxDmabufFlagExport) != 0u && surface.nativeHandle != nullptr) {
         *static_cast<LinuxDmabufExportSlot*>(surface.nativeHandle) = LinuxDmabufExportSlot{};
     }
     const bool validKind = (surface.kind == GpuSurfaceKind::LinuxDmabuf &&

@@ -478,10 +478,9 @@ void GlesPhotoContext::waitSurfaceFence() {
         GlesEglSync sync = hwExt.createSync(display, kEglSyncFenceKhr, nullptr);
         if (sync) {
             constexpr EGLint kEglConditionSatisfiedKhr = 0x30F6;
-            constexpr EGLint kEglAlreadySignaledKhr = 0x30F8;
             const EGLint waitRes = hwExt.clientWaitSync(display, sync, kEglSyncFlushCommandsBitKhr, kEglForeverKhr);
             hwExt.destroySync(display, sync);
-            if (waitRes != kEglConditionSatisfiedKhr && waitRes != kEglAlreadySignaledKhr) {
+            if (waitRes != kEglConditionSatisfiedKhr) {
                 glFinish();
             }
         } else {

@@ -27,10 +27,24 @@ bool isExportUnsupportedError(const char* gpuErr) noexcept {
            std::strstr(gpuErr, "DMA-BUF export") != nullptr;
 }
 
-bool isSurfaceSizeMismatchError(const char* gpuErr) noexcept {
+bool isDmabufImportFailureError(const char* gpuErr) noexcept {
     if (gpuErr == nullptr || *gpuErr == '\0') return false;
-    return std::strstr(gpuErr, "descriptor unsupported") != nullptr ||
-           std::strstr(gpuErr, "exceed GLES max texture size") != nullptr;
+    return std::strstr(gpuErr, "EGL_LINUX_DMA_BUF_EXT") != nullptr ||
+           std::strstr(gpuErr, "Invalid Linux DMA-BUF") != nullptr ||
+           std::strstr(gpuErr, "FBO attachment incomplete") != nullptr ||
+           std::strstr(gpuErr, "EGL_EXT_image_dma_buf_import") != nullptr ||
+           std::strstr(gpuErr, "glEGLImageTargetTexture2DOES") != nullptr ||
+           std::strstr(gpuErr, "eglCreateImageKHR") != nullptr;
+}
+
+bool isNonExportSurfaceSkipError(const char* gpuErr) noexcept {
+    if (gpuErr == nullptr || *gpuErr == '\0') return false;
+    return std::strstr(gpuErr, "dimensions do not match") != nullptr ||
+           std::strstr(gpuErr, "exceeds resident SSBO") != nullptr ||
+           std::strstr(gpuErr, "memory budget") != nullptr ||
+           std::strstr(gpuErr, "exceed GLES max texture size") != nullptr ||
+           std::strstr(gpuErr, "exceeds GLES viewport") != nullptr ||
+           std::strstr(gpuErr, "LUT requires CPU") != nullptr;
 }
 
 void resetImageStatsRequest(sony2fuji_image_stats_result_v1& stats, bool wantClip) noexcept {
@@ -221,12 +235,16 @@ uint64_t DevelopWorker::computeSurfaceSizeKey(
     if (interactive != 0u) {
         const uint8_t csEn = job.params.captureSharpening.enabled ? 1u : 0u;
         const uint8_t fxDef = job.params.effects.isDefault() ? 1u : 0u;
+        const uint8_t wavEn = job.params.waveletDenoise.enabled ? 1u : 0u;
+        const uint8_t shpPos = (job.params.sharpening > 0.0f) ? 1u : 0u;
         mix(&job.params.rawNoiseReduction, sizeof(job.params.rawNoiseReduction));
         mix(&job.params.chromaDenoise, sizeof(job.params.chromaDenoise));
         mix(&job.params.exposureMode, sizeof(job.params.exposureMode));
         mix(&job.params.wbMode, sizeof(job.params.wbMode));
         mix(&csEn, sizeof(csEn));
         mix(&fxDef, sizeof(fxDef));
+        mix(&wavEn, sizeof(wavEn));
+        mix(&shpPos, sizeof(shpPos));
     }
     return h;
 }
@@ -339,6 +357,7 @@ DevelopWorker::DmabufPassOutcome DevelopWorker::tryRenderDmabufSurfacePass(
     std::shared_ptr<LinuxDmabufFrameBuffer> dmabuf;
     sony2fuji_status st = SONY2FUJI_STATUS_UNSUPPORTED;
     bool exportAttemptedAndFailed = false;
+    bool skipPooledImport = false;
     const bool vpHasMods = viewportHasModifiers_.load(std::memory_order_acquire) ||
                            forceDmabufForTest_.load(std::memory_order_acquire);
 
@@ -347,20 +366,23 @@ DevelopWorker::DmabufPassOutcome DevelopWorker::tryRenderDmabufSurfacePass(
         if (st == SONY2FUJI_STATUS_CANCELLED) return DmabufPassOutcome::Cancelled;
         if (st != SONY2FUJI_STATUS_OK) {
             exportAttemptedAndFailed = true;
-            if (isExportUnsupportedError(sony2fuji_session_get_gpu_error(session_))) {
+            const char* expErr = sony2fuji_session_get_gpu_error(session_);
+            if (isExportUnsupportedError(expErr)) {
                 gpuExportUnsupported_.store(true, std::memory_order_release);
+            } else if (isNonExportSurfaceSkipError(expErr)) {
+                skipPooledImport = true;
             }
             resetImageStatsRequest(stats, wantClip);
         }
     }
 
-    if (!dmabuf) {
+    if (!dmabuf && !skipPooledImport) {
         auto pooled = dmabufPool_.acquire(targetW, targetH, SONY2FUJI_PIXEL_RGBA8);
         if (!pooled || !pooled->isValid()) return DmabufPassOutcome::FallbackToBuffer;
         const bool isGbmBacked = !pooled->exportedFromGpu && pooled->backingOwner != nullptr;
         st = renderIntoPooledDmabuf(session_, surfOpts, pooled, stats);
         if (st != SONY2FUJI_STATUS_OK && st != SONY2FUJI_STATUS_CANCELLED && isGbmBacked &&
-            !isSurfaceSizeMismatchError(sony2fuji_session_get_gpu_error(session_))) {
+            isDmabufImportFailureError(sony2fuji_session_get_gpu_error(session_))) {
             dmabufPool_.disableGbm();
             resetImageStatsRequest(stats, wantClip);
             auto memfdBuf = dmabufPool_.acquire(targetW, targetH, SONY2FUJI_PIXEL_RGBA8);

@@ -195,6 +195,8 @@ private:
     quint32 totalAnalyzedPixels_ = 0u;
     ClippingFallbackKey lastAfterClipFallback_{};
     ClippingFallbackKey lastBeforeClipFallback_{};
+    ClippingFallbackKey scheduledAfterClipFallback_{};
+    ClippingFallbackKey scheduledBeforeClipFallback_{};
 
     bool splitCompareActive_ = false;
     double splitPosition_ = 0.5;

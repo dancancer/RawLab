@@ -705,6 +705,14 @@ void testLinuxDmabufRenderAndStats() {
     d3dDesc.surface_kind = SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE;
     checkPass(sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &d3dDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
               "Linux GLES rejects D3D11_SHARED_HANDLE cleanly");
+    uint8_t foreignBytes[33];
+    std::memset(foreignBytes, 0xA5, sizeof(foreignBytes));
+    d3dDesc.flags = 2u;
+    d3dDesc.native_handle = foreignBytes;
+    const bool foreignOk =
+        sony2fuji_session_render_surface_committed(forceSess, &surfOpts, &d3dDesc, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED &&
+        std::all_of(foreignBytes, foreignBytes + sizeof(foreignBytes), [](uint8_t b) { return b == 0xA5; });
+    checkPass(foreignOk, "Foreign surface_kind with export flag never writes through native_handle");
 
     // Undersized backing fd must be rejected via fstat without SIGBUS/SIGSEGV.
     LinuxMemfdHolder tinyMem;

@@ -162,6 +162,25 @@ void DmabufZeroCopyTests::testCapsAndPoolFdReuse() {
     QVERIFY(pool.pooledCount() <= rawlab::LinuxDmabufPool::kMaxPooledBuffers);
     const int fdsDuring = countOpenFds();
     QVERIFY2(fdsDuring - fdsBefore <= 6, qPrintable(QStringLiteral("FD growth=%1").arg(fdsDuring - fdsBefore)));
+
+    // Verify PoolStorage generation fencing: in-flight buffers acquired before disableGbm()
+    // or configureTargetDevice() must be destroyed on release rather than recycled into freeList.
+    {
+        auto heldBeforeDisable = pool.acquire(256u, 192u, SONY2FUJI_PIXEL_RGBA8);
+        QVERIFY(heldBeforeDisable && heldBeforeDisable->isValid());
+        pool.disableGbm();
+        QCOMPARE(pool.pooledCount(), static_cast<size_t>(0u));
+        heldBeforeDisable.reset();
+        QCOMPARE(pool.pooledCount(), static_cast<size_t>(0u));
+
+        auto heldBeforeSwitch = pool.acquire(256u, 192u, SONY2FUJI_PIXEL_RGBA8);
+        QVERIFY(heldBeforeSwitch && heldBeforeSwitch->isValid());
+        pool.configureTargetDevice("/dev/dri/renderD129", false);
+        QCOMPARE(pool.pooledCount(), static_cast<size_t>(0u));
+        heldBeforeSwitch.reset();
+        QCOMPARE(pool.pooledCount(), static_cast<size_t>(0u));
+    }
+
     pool.clear();
     const int fdsAfter = countOpenFds();
     QVERIFY2(fdsAfter - fdsBefore <= 1, qPrintable(QStringLiteral("FD leak=%1").arg(fdsAfter - fdsBefore)));

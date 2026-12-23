@@ -6,6 +6,7 @@
 #include <QtQuick/qsgtexture_platform.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
@@ -144,6 +145,7 @@ bool hasExtToken(const char* extList, const char* token) noexcept {
 
 bool hasGlExt(const EglGlProcs& p, const char* token) noexcept {
     if (p.glGetIntegerv && p.glGetStringi) {
+        while (p.glGetError() != kGlNoError) {}
         int32_t count = 0;
         p.glGetIntegerv(kGlNumExtensions, &count);
         if (p.glGetError() == kGlNoError && count > 0) {
@@ -165,6 +167,7 @@ bool hasGlExt(const EglGlProcs& p, const char* token) noexcept {
 
 struct LinuxDmabufPool::PoolStorage {
     mutable std::mutex mutex;
+    uint64_t generation = 0u;
     std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> freeList;
 };
 
@@ -212,19 +215,33 @@ QImage LinuxDmabufFrameBuffer::readbackToQImage() const {
     struct DmaBufReadSync {
         int syncFd = -1;
         bool active = false;
-        explicit DmaBufReadSync(int f) noexcept : syncFd(f) {
+        bool ok = true;
+        static int ioctlRetry(int f, uint64_t flags) noexcept {
             dma_buf_sync s{};
-            s.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ;
-            active = (::ioctl(syncFd, DMA_BUF_IOCTL_SYNC, &s) == 0);
+            s.flags = flags;
+            int rc = 0;
+            do {
+                rc = ::ioctl(f, DMA_BUF_IOCTL_SYNC, &s);
+            } while (rc < 0 && (errno == EINTR || errno == EAGAIN));
+            return rc;
+        }
+        explicit DmaBufReadSync(int f) noexcept : syncFd(f) {
+            if (ioctlRetry(syncFd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ) == 0) {
+                active = true;
+            } else if (errno != ENOTTY && errno != EINVAL) {
+                ok = false;
+            }
         }
         ~DmaBufReadSync() {
             if (active) {
-                dma_buf_sync s{};
-                s.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
-                (void)::ioctl(syncFd, DMA_BUF_IOCTL_SYNC, &s);
+                (void)ioctlRetry(syncFd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
             }
         }
     } syncGuard(fd);
+    if (!syncGuard.ok) {
+        ::munmap(mapped, static_cast<size_t>(needed));
+        return {};
+    }
     QImage out(static_cast<int>(width), static_cast<int>(height), QImage::Format_RGBA8888);
     if (!out.isNull()) {
         const auto* base = static_cast<const uint8_t*>(mapped) + offsetBytes;
@@ -248,8 +265,12 @@ LinuxDmabufPool::LinuxDmabufPool() : storage_(std::make_shared<PoolStorage>()) {
 LinuxDmabufPool::~LinuxDmabufPool() { clear(); }
 
 void LinuxDmabufPool::clear() {
-    std::lock_guard<std::mutex> lock(storage_->mutex);
-    storage_->freeList.clear();
+    std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> discarded;
+    {
+        std::lock_guard<std::mutex> lock(storage_->mutex);
+        ++storage_->generation;
+        discarded.swap(storage_->freeList);
+    }
 }
 
 size_t LinuxDmabufPool::pooledCount() const noexcept {
@@ -258,21 +279,31 @@ size_t LinuxDmabufPool::pooledCount() const noexcept {
 }
 
 void LinuxDmabufPool::configureTargetDevice(std::string drmRenderNode, bool isSoftwareGl) {
-    std::lock_guard<std::mutex> lock(storage_->mutex);
-    if (drmRenderNode_ == drmRenderNode && isSoftwareGl_ == isSoftwareGl) return;
-    drmRenderNode_ = std::move(drmRenderNode);
-    isSoftwareGl_ = isSoftwareGl;
-    gbmProbed_ = false;
-    gbmDisabled_ = false;
-    gbm_.reset();
-    storage_->freeList.clear();
+    std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> discarded;
+    std::shared_ptr<GbmState> oldGbm;
+    {
+        std::lock_guard<std::mutex> lock(storage_->mutex);
+        if (drmRenderNode_ == drmRenderNode && isSoftwareGl_ == isSoftwareGl) return;
+        drmRenderNode_ = std::move(drmRenderNode);
+        isSoftwareGl_ = isSoftwareGl;
+        gbmProbed_ = false;
+        gbmDisabled_ = false;
+        ++storage_->generation;
+        oldGbm = std::move(gbm_);
+        discarded.swap(storage_->freeList);
+    }
 }
 
 void LinuxDmabufPool::disableGbm() noexcept {
-    std::lock_guard<std::mutex> lock(storage_->mutex);
-    gbmDisabled_ = true;
-    gbm_.reset();
-    storage_->freeList.clear();
+    std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> discarded;
+    std::shared_ptr<GbmState> oldGbm;
+    {
+        std::lock_guard<std::mutex> lock(storage_->mutex);
+        gbmDisabled_ = true;
+        ++storage_->generation;
+        oldGbm = std::move(gbm_);
+        discarded.swap(storage_->freeList);
+    }
 }
 
 void LinuxDmabufPool::ensureGbmProbedLocked() {
@@ -324,35 +355,36 @@ std::unique_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::allocateGbmBufferLocked
     }
     if (!bo) return nullptr;
 
-    std::shared_ptr<void> boOwner(bo, [gbmRef](void* ptr) {
-        if (ptr && gbmRef && gbmRef->boDestroy) {
-            std::lock_guard<std::mutex> destroyLock(gbmRef->mutex);
-            gbmRef->boDestroy(ptr);
-        }
-    });
     if (gbmRef->boGetPlaneCount && gbmRef->boGetPlaneCount(bo) != 1) {
+        gbmRef->boDestroy(bo);
         return nullptr;
     }
     const int fd = gbmRef->boGetFd(bo);
     const uint32_t stride = gbmRef->boGetStride(bo);
     if (fd < 0 || static_cast<uint64_t>(stride) < static_cast<uint64_t>(width) * 4ull) {
         if (fd >= 0) ::close(fd);
+        gbmRef->boDestroy(bo);
         return nullptr;
     }
+    const uint32_t offset = gbmRef->boGetOffset ? gbmRef->boGetOffset(bo, 0) : 0u;
+    const uint64_t mod = gbmRef->boGetModifier ? gbmRef->boGetModifier(bo) : kDrmFormatModInvalid;
+    std::shared_ptr<void> boOwner(bo, [gbmRef](void* ptr) {
+        if (ptr && gbmRef && gbmRef->boDestroy) {
+            std::lock_guard<std::mutex> destroyLock(gbmRef->mutex);
+            gbmRef->boDestroy(ptr);
+        }
+    });
     auto buf = std::make_unique<LinuxDmabufFrameBuffer>();
     buf->fd = static_cast<int32_t>(fd);
     buf->width = width;
     buf->height = height;
     buf->strideBytes = stride;
-    buf->offsetBytes = gbmRef->boGetOffset ? gbmRef->boGetOffset(bo, 0) : 0u;
+    buf->offsetBytes = offset;
     buf->pixelFormat = pixelFormat;
     buf->drmFourcc = fourcc;
-    if (gbmRef->boGetModifier) {
-        const uint64_t mod = gbmRef->boGetModifier(bo);
-        if (mod != kDrmFormatModInvalid) {
-            buf->drmModifier = mod;
-            buf->hasExplicitModifier = true;
-        }
+    if (mod != kDrmFormatModInvalid) {
+        buf->drmModifier = mod;
+        buf->hasExplicitModifier = true;
     }
     buf->isLinearMappable = buf->hasExplicitModifier
         ? (buf->drmModifier == kDrmFormatModLinear)
@@ -403,8 +435,11 @@ std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::acquire(
 ) {
     if (width == 0u || height == 0u || (pixelFormat != 1u && pixelFormat != 3u)) return nullptr;
     std::unique_ptr<LinuxDmabufFrameBuffer> taken;
+    std::vector<std::unique_ptr<LinuxDmabufFrameBuffer>> discarded;
+    uint64_t acquiredGen = 0u;
     {
         std::lock_guard<std::mutex> lock(storage_->mutex);
+        acquiredGen = storage_->generation;
         for (auto it = storage_->freeList.begin(); it != storage_->freeList.end(); ++it) {
             if (*it && (*it)->width == width && (*it)->height == height && (*it)->pixelFormat == pixelFormat) {
                 taken = std::move(*it);
@@ -413,14 +448,15 @@ std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::acquire(
             }
         }
         if (!taken) {
-            // Drop mismatched idle entries before creating a fresh buffer.
-            storage_->freeList.erase(
-                std::remove_if(storage_->freeList.begin(), storage_->freeList.end(),
-                               [width, height](const std::unique_ptr<LinuxDmabufFrameBuffer>& e) {
-                                   return !e || e->width != width || e->height != height;
-                               }),
-                storage_->freeList.end()
-            );
+            // Drop mismatched idle entries outside lock before creating a fresh buffer.
+            for (auto it = storage_->freeList.begin(); it != storage_->freeList.end(); ) {
+                if (!(*it) || (*it)->width != width || (*it)->height != height) {
+                    discarded.push_back(std::move(*it));
+                    it = storage_->freeList.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             ensureGbmProbedLocked();
             taken = allocateGbmBufferLocked(width, height, pixelFormat);
             if (!taken) {
@@ -428,15 +464,16 @@ std::shared_ptr<LinuxDmabufFrameBuffer> LinuxDmabufPool::acquire(
             }
         }
     }
+    discarded.clear();
     if (!taken) return nullptr;
     std::weak_ptr<PoolStorage> weakStorage = storage_;
     return std::shared_ptr<LinuxDmabufFrameBuffer>(
         taken.release(),
-        [weakStorage](LinuxDmabufFrameBuffer* raw) {
+        [weakStorage, acquiredGen](LinuxDmabufFrameBuffer* raw) {
             if (!raw) return;
             if (auto st = weakStorage.lock()) {
                 std::lock_guard<std::mutex> lock(st->mutex);
-                if (st->freeList.size() < kMaxPooledBuffers) {
+                if (st->generation == acquiredGen && st->freeList.size() < kMaxPooledBuffers) {
                     st->freeList.emplace_back(raw);
                     return;
                 }

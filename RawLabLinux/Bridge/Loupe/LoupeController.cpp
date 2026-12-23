@@ -59,6 +59,8 @@ void LoupeController::onPhotoOpened(const QString& photoPath, bool isRaster) {
     totalAnalyzedPixels_ = 0u;
     lastAfterClipFallback_ = {};
     lastBeforeClipFallback_ = {};
+    scheduledAfterClipFallback_ = {};
+    scheduledBeforeClipFallback_ = {};
 
     exif_ = ExifMetadataFormatter::inspectPhoto(photoPath, isRaster);
     emit metadataChanged();
@@ -103,6 +105,8 @@ void LoupeController::onPhotoCleared() {
     totalAnalyzedPixels_ = 0u;
     lastAfterClipFallback_ = {};
     lastBeforeClipFallback_ = {};
+    scheduledAfterClipFallback_ = {};
+    scheduledBeforeClipFallback_ = {};
 
     if (splitCompareActive_) {
         splitCompareActive_ = false;
@@ -390,6 +394,8 @@ void LoupeController::setClippingWarningsEnabled(bool enabled) {
     if (!clippingWarningsEnabled_) {
         lastAfterClipFallback_ = {};
         lastBeforeClipFallback_ = {};
+        scheduledAfterClipFallback_ = {};
+        scheduledBeforeClipFallback_ = {};
     }
     if (owner_->viewport_) {
         owner_->viewport_->setClippingOverlayVisible(clippingWarningsEnabled_);
@@ -504,11 +510,19 @@ void LoupeController::requestOnDemandClippingForFrame(
             frame->photoEpoch, frame->paramEpoch, frame->compareToken, isNeutral, isCompare, true
         };
         ClippingFallbackKey& prev = isCompare ? lastBeforeClipFallback_ : lastAfterClipFallback_;
-        if (prev == key) return;
+        ClippingFallbackKey& schedPrev = isCompare ? scheduledBeforeClipFallback_ : scheduledAfterClipFallback_;
+        if (prev == key || schedPrev == key) return;
         prev = key;
-        if (isCompare) owner_->scheduleSplitBeforeRender();
-        else if (isNeutral) owner_->scheduleNeutralCompareRender();
-        else owner_->scheduleRender(false);
+        if (isCompare) {
+            owner_->scheduleSplitBeforeRender();
+            schedPrev = {owner_->photoEpoch_, owner_->paramEpoch_, splitCompareToken_, false, true, true};
+        } else if (isNeutral) {
+            owner_->scheduleNeutralCompareRender();
+            schedPrev = {owner_->photoEpoch_, owner_->paramEpoch_, owner_->neutralCompareToken_, true, false, true};
+        } else {
+            owner_->scheduleRender(false);
+            schedPrev = {owner_->photoEpoch_, owner_->paramEpoch_, 0u, false, false, true};
+        }
         return;
     }
     DevelopJob job{};
