@@ -1,13 +1,17 @@
 #include <QtTest/QtTest>
 
+#include "Agent/AgentParameterMapper.h"
 #include "Bridge/CatalogModels.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
 #include "Bridge/LocalTools/LocalMaskTypes.h"
 #include "Bridge/LocalTools/SpotHealTypes.h"
 #include "Bridge/Rfb1Encoder.h"
+#include "Bridge/Workflow/AdjustmentTransferBridge.h"
+#include "Bridge/Workflow/WorkflowController.h"
 #include "Viewport/LocalToolsOverlayItem.h"
 #include "sony2fuji_c.h"
+#include "sony2fuji_raster_mask.h"
 
 #include <QColor>
 #include <QCoreApplication>
@@ -19,6 +23,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQuickItem>
@@ -196,6 +201,204 @@ rawlab::SpotHealStackState buildRichSpotHealStack() {
     return stack.normalized();
 }
 
+// 左半为 0、右半为 255，中间 16 列线性过渡。
+QString encodeRampMask(int width, int height) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            pixels[static_cast<size_t>(y) * width + x] =
+                static_cast<uint8_t>(std::clamp((x - width / 2 + 8) * 16, 0, 255));
+        }
+    }
+    char* data = nullptr;
+    const int32_t status = sony2fuji_raster_mask_encode(
+        pixels.data(), static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<size_t>(width), &data);
+    const QString out = status == 0 ? QString::fromLatin1(data) : QString();
+    sony2fuji_raster_mask_free(data);
+    return out;
+}
+
+QJsonObject rasterObject(int width, int height, const QString& data) {
+    return QJsonObject{
+        {QStringLiteral("width"), width}, {QStringLiteral("height"), height},
+        {QStringLiteral("encoding"), QStringLiteral("zlib-r8")}, {QStringLiteral("data"), data},
+        {QStringLiteral("source"), QStringLiteral("apple-vision/subject/1")}
+    };
+}
+
+QJsonObject rampRaster() {
+    static const QString data = encodeRampMask(96, 60);
+    return rasterObject(96, 60, data);
+}
+
+QJsonObject rasterMasks(const QJsonObject& raster) {
+    const QJsonObject component{
+        {QStringLiteral("id"), QStringLiteral("c1")}, {QStringLiteral("kind"), QStringLiteral("raster")},
+        {QStringLiteral("op"), QStringLiteral("add")}, {QStringLiteral("enabled"), true},
+        {QStringLiteral("inverted"), false}, {QStringLiteral("opacity"), 100.0},
+        {QStringLiteral("raster"), raster}
+    };
+    const QJsonObject layer{
+        {QStringLiteral("id"), QStringLiteral("subject")}, {QStringLiteral("name"), QStringLiteral("主体")},
+        {QStringLiteral("enabled"), true}, {QStringLiteral("inverted"), false}, {QStringLiteral("amount"), 100.0},
+        {QStringLiteral("components"), QJsonArray{component}},
+        {QStringLiteral("adjustments"), QJsonObject{{QStringLiteral("exposure_ev"), -2.0}}}
+    };
+    return QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}};
+}
+
+QJsonObject withRasterField(QJsonObject raster, const char* key, const QJsonValue& value) {
+    raster.insert(QString::fromLatin1(key), value);
+    return raster;
+}
+
+QJsonObject firstComponent(const QJsonObject& masks) {
+    return masks.value(QStringLiteral("layers")).toArray().at(0).toObject()
+        .value(QStringLiteral("components")).toArray().at(0).toObject();
+}
+
+QJsonObject firstRaster(const QJsonObject& masks) {
+    return firstComponent(masks).value(QStringLiteral("raster")).toObject();
+}
+
+bool runCoreCli(const QStringList& args, QString& outError) {
+    const QDir buildDir(QStringLiteral(RAWLAB_LUTOOLS_BUILD_DIR));
+    QString cli = buildDir.filePath(QStringLiteral("bin/sony2fuji"));
+    if (!QFileInfo(cli).isExecutable()) cli = buildDir.filePath(QStringLiteral("sony2fuji"));
+    QProcess proc;
+    proc.start(cli, args);
+    if (proc.waitForFinished(60000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) return true;
+    outError = proc.errorString() + QString::fromUtf8(proc.readAllStandardOutput() + proc.readAllStandardError());
+    return false;
+}
+
+bool writeJsonFile(const QString& path, const QJsonObject& obj) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(QJsonDocument(obj).toJson()) > 0;
+}
+
+// 由核心命令行写入照片编辑，与自动修图、其他代理写入的记录相同。
+bool writeEditWithCoreCli(
+    const QTemporaryDir& tmp, const QString& dataDir, const QString& photo, bool isRaster,
+    const QJsonObject& masks, QString& outError
+) {
+    const QString request = tmp.filePath(QStringLiteral("sync.json"));
+    return writeJsonFile(request, QJsonObject{
+               {QStringLiteral("data_dir"), dataDir}, {QStringLiteral("photo_path"), photo},
+               {QStringLiteral("is_raster"), isRaster},
+               {QStringLiteral("adjustments"), QJsonObject{
+                   {QStringLiteral("processing_version"), 4}, {QStringLiteral("local_masks"), masks}}}}) &&
+           runCoreCli({QStringLiteral("--sync-photo-edit"), QStringLiteral("--request"), request, QStringLiteral("--json")}, outError);
+}
+
+QImage exportWithCoreCli(const QTemporaryDir& tmp, QJsonObject recipe, QString& outError, bool jpeg = false) {
+    const QString recipePath = tmp.filePath(QStringLiteral("recipe.json"));
+    const QString outPath = tmp.filePath(jpeg ? QStringLiteral("core.jpg") : QStringLiteral("core.png"));
+    QFile::remove(outPath);
+    QJsonObject output{{QStringLiteral("path"), outPath}, {QStringLiteral("color_space"), QStringLiteral("srgb")},
+                       {QStringLiteral("format"), jpeg ? QStringLiteral("jpeg") : QStringLiteral("png")}};
+    if (jpeg) output.insert(QStringLiteral("jpeg_quality"), 100);
+    recipe.insert(QStringLiteral("output"), output);
+    if (!writeJsonFile(recipePath, recipe) ||
+        !runCoreCli({QStringLiteral("--recipe"), recipePath, QStringLiteral("--json")}, outError)) {
+        return {};
+    }
+    return QImage(outPath);
+}
+
+QJsonObject handWrittenRecipe(const QString& photo, bool isRaster, const QJsonObject& masks, double ev = 0.0) {
+    QJsonObject edits{{QStringLiteral("exposure"), QJsonObject{
+        {QStringLiteral("mode"), isRaster ? QStringLiteral("sensor") : QStringLiteral("preview")}, {QStringLiteral("ev"), ev}}}};
+    if (!masks.isEmpty()) edits.insert(QStringLiteral("local_masks"), masks);
+    return QJsonObject{
+        {QStringLiteral("schema_version"), 28},
+        {QStringLiteral("processing"), QJsonObject{{QStringLiteral("family"), QStringLiteral("rawlab")},
+            {QStringLiteral("version"), 4}, {QStringLiteral("quality"), QStringLiteral("standard")}}},
+        {QStringLiteral("input"), QJsonObject{{QStringLiteral("path"), photo},
+            {QStringLiteral("type"), isRaster ? QStringLiteral("raster") : QStringLiteral("raw")}}},
+        {QStringLiteral("edits"), edits}
+    };
+}
+
+struct ImageDiff {
+    int max = 256;
+    double mean = 256.0;
+};
+
+ImageDiff imageDiff(const QImage& aIn, const QImage& bIn) {
+    if (aIn.isNull() || aIn.size() != bIn.size()) return {};
+    const QImage a = aIn.convertToFormat(QImage::Format_RGBA8888);
+    const QImage b = bIn.convertToFormat(QImage::Format_RGBA8888);
+    ImageDiff out{0, 0.0};
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width() * 4; ++x) {
+            const int d = std::abs(int(a.constScanLine(y)[x]) - int(b.constScanLine(y)[x]));
+            out.max = std::max(out.max, d);
+            out.mean += d;
+        }
+    }
+    out.mean /= double(a.width()) * a.height() * 4.0;
+    return out;
+}
+
+class StoreHandle {
+public:
+    explicit StoreHandle(const QString& dataDir) {
+        (void)sony2fuji_store_open(dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store_);
+    }
+    ~StoreHandle() { sony2fuji_store_close(store_); }
+
+    QJsonObject record(const QString& photo) const {
+        int32_t found = 0;
+        sony2fuji_blob blob{};
+        const QByteArray key = QFileInfo(photo).canonicalFilePath().toUtf8();
+        QJsonObject out;
+        if (sony2fuji_edits_get(store_, key.constData(), 1, &found, &blob) == SONY2FUJI_STATUS_OK && found != 0) {
+            out = QJsonDocument::fromJson(QByteArray(static_cast<const char*>(blob.data), qsizetype(blob.size_bytes))).object();
+        }
+        sony2fuji_release_blob(&blob);
+        return out;
+    }
+    bool write(const QString& photo, QJsonObject record) {
+        // 命令行写入时附带的原始副本优先于记录本身，不去掉的话客户端读不到这里的改动。
+        record.remove(QStringLiteral("unknown_slices"));
+        return sony2fuji_edits_upsert(store_, QFileInfo(photo).canonicalFilePath().toUtf8().constData(),
+                                      QJsonDocument(record).toJson(QJsonDocument::Compact).constData()) == SONY2FUJI_STATUS_OK;
+    }
+
+private:
+    sony2fuji_store* store_ = nullptr;
+};
+
+QJsonObject storedSettings(const QString& dataDir, const QString& photo) {
+    return StoreHandle(dataDir).record(photo).value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+}
+
+QByteArray rfb1Record(const std::vector<uint8_t>& frame, uint16_t wanted) {
+    const auto u16 = [&](size_t at) { return uint32_t(frame[at]) | uint32_t(frame[at + 1]) << 8; };
+    for (size_t at = 16u; at + 8u <= frame.size();) {
+        const size_t length = u16(at + 4u) | size_t(u16(at + 6u)) << 16;
+        if (u16(at) == wanted) return QByteArray(reinterpret_cast<const char*>(frame.data() + at + 8u), qsizetype(length));
+        at += 8u + length;
+    }
+    return {};
+}
+
+QQuickItem* findVisualItem(QQuickItem* root, const QString& objectName) {
+    if (root == nullptr || root->objectName() == objectName) return root;
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* hit = findVisualItem(child, objectName)) return hit;
+    }
+    return nullptr;
+}
+
+bool showsText(const QQuickItem* root, const QString& text) {
+    if (root == nullptr || !root->isVisible()) return false;
+    if (root->property("text").toString() == text) return true;
+    const auto children = root->childItems();
+    return std::any_of(children.cbegin(), children.cend(), [&](const QQuickItem* c) { return showsText(c, text); });
+}
+
 }  // namespace
 
 class LocalMasksSpotHealTests : public QObject {
@@ -208,6 +411,12 @@ private slots:
     void testRealWorkerMaskOverlayEyedropperSpotHealAndUndo();
     void testQmlMainShortcutsOverlayDragsUngrabAndL10n();
     void testV2InterrogateRegressions();
+    void testRasterMaskWireFormatAndSchema();
+    void testRasterMaskFromCoreCliSurvivesStoreRoundTrips();
+    void testRasterMaskPixelsMatchCore();
+    void testRasterMaskEditsUndoCopyPasteAndBudget();
+    void testDamagedRasterMaskIsRejectedOrKeptVerbatim();
+    void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -743,6 +952,441 @@ void LocalMasksSpotHealTests::testV2InterrogateRegressions() {
     QCoreApplication::processEvents();
     QVERIFY(lt->localMasksToolActive());
     QCOMPARE(qmlWarnings.size(), 0);
+}
+
+void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
+    // zlib(00 40 80 ff 10 20)，3x2。
+    const QJsonObject raster = rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfA="));
+    const QJsonObject wire = rasterMasks(raster);
+    rawlab::SdrDevelopParams p{};
+    p.localMasks = rawlab::LocalMaskStackState::fromJson(wire);
+    QCOMPARE(p.localMasks.toJson(), wire);
+    QJsonObject anonymous = raster;
+    anonymous.remove(QStringLiteral("source"));
+    QCOMPARE(firstRaster(rawlab::LocalMaskStackState::fromJson(rasterMasks(anonymous)).toJson()), anonymous);
+    QVERIFY(p.localMasks != rawlab::LocalMaskStackState::fromJson(
+        rasterMasks(rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfB=")))));
+
+    rawlab::SdrDevelopParams plain{};
+    plain.localMasks = buildRichLocalMaskStack();
+    rawlab::CatalogRepository catalog;
+    for (bool isRaster : {false, true}) {
+        const auto schemaOf = [&](const rawlab::SdrDevelopParams& params, auto build) {
+            rawlab::DarkroomState st{};
+            st.params = params;
+            st.params.rasterInput = isRaster;
+            const std::string json = build(st, catalog, isRaster, QStringLiteral("/tmp/photo"), nullptr);
+            const QJsonObject root = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();
+            const QJsonObject masks = root.value(QStringLiteral("edits")).toObject().value(QStringLiteral("local_masks")).toObject();
+            return std::make_pair(root.value(QStringLiteral("schema_version")).toInt(), masks);
+        };
+        QCOMPARE(schemaOf(p, rawlab::buildCanonicalEditStateJson), std::make_pair(28, wire));
+        QCOMPARE(schemaOf(p, rawlab::buildSessionEditStateJson), std::make_pair(28, wire));
+        QCOMPARE(schemaOf(plain, rawlab::buildCanonicalEditStateJson).first, 22);
+    }
+
+    // 手写的 RFB1 组件字节：kind 6、宽、高、source、data。
+    QJsonObject layer = rasterMasks(withRasterField(rasterObject(1536, 1024, QStringLiteral("AQ+/Zg==")), "source", QStringLiteral("s/1")))
+                            .value(QStringLiteral("layers")).toArray().at(0).toObject();
+    QJsonObject component = layer.value(QStringLiteral("components")).toArray().at(0).toObject();
+    component.insert(QStringLiteral("op"), QStringLiteral("intersect"));
+    component.insert(QStringLiteral("inverted"), true);
+    component.insert(QStringLiteral("opacity"), 50.0);
+    layer.insert(QStringLiteral("id"), QStringLiteral("m"));
+    layer.insert(QStringLiteral("name"), QStringLiteral("S"));
+    layer.insert(QStringLiteral("components"), QJsonArray{component});
+    layer.insert(QStringLiteral("adjustments"), QJsonObject{});
+    rawlab::SdrDevelopParams exact{};
+    exact.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}});
+    const std::vector<uint8_t> frame = rawlab::encodeFullSnapshot(exact);
+    QCOMPARE(rfb1Record(frame, 0x0A00).toHex(),
+             QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
+                        "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000"
+                        "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0'));
+    QCOMPARE(rfb1Record(frame, 0x0001).toHex(), QByteArray("1c000000"));
+
+    // 拖动别的滑块时，增量帧里不带蒙版数据。
+    rawlab::SdrDevelopParams dragged = exact;
+    dragged.exposureEv = 0.5f;
+    QVERIFY(rfb1Record(rawlab::encodeIncrementalPatch(exact, dragged), 0x0A00).isEmpty());
+
+    // 同一个会话里先升到 28，再随蒙版删除退回；核心会拒绝版本低于 28 的栅格帧。
+    sony2fuji_session* session = nullptr;
+    QCOMPARE(sony2fuji_session_create(&session), SONY2FUJI_STATUS_OK);
+    rawlab::SessionCommitTracker tracker;
+    QCOMPARE(tracker.commit(session, plain), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.commit(session, p), SONY2FUJI_STATUS_OK);
+    p.localMasks.layers[0].components[0].opacity = 40.0f;
+    QCOMPARE(tracker.commit(session, p), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.commit(session, plain), SONY2FUJI_STATUS_OK);
+    QCOMPARE(tracker.incrementalPatchCount(), 3ull);
+    sony2fuji_session_destroy(session);
+    QCOMPARE(rfb1Record(rawlab::encodeFullSnapshot(plain), 0x0001).toHex(), QByteArray("16000000"));
+}
+
+void LocalMasksSpotHealTests::testRasterMaskFromCoreCliSurvivesStoreRoundTrips() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
+    const QJsonObject raster = rampRaster();
+    QString err;
+    QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, true, rasterMasks(raster), err), qPrintable(err));
+    QCOMPARE(storedSettings(dataDir, photo).value(QStringLiteral("schemaVersion")).toInt(), 28);
+
+    // 客户端不认识的字段与蒙版一起保留。
+    {
+        StoreHandle store(dataDir);
+        QJsonObject record = store.record(photo);
+        QJsonObject state = record.value(QStringLiteral("state")).toObject();
+        QJsonObject settings = state.value(QStringLiteral("settings")).toObject();
+        settings.insert(QStringLiteral("futureSetting"), QJsonObject{{QStringLiteral("a"), 1}});
+        state.insert(QStringLiteral("settings"), settings);
+        record.insert(QStringLiteral("state"), state);
+        QVERIFY(store.write(photo, record));
+    }
+
+    rawlab::CatalogRepository catalog;
+    rawlab::EditStoreBridge store;
+    store.setDataDir(dataDir);
+    rawlab::DarkroomState st{};
+    QVERIFY2(store.loadPhotoEdit(photo, catalog, st, &err, true), qPrintable(err));
+    QCOMPARE(firstRaster(st.params.localMasks.toJson()), raster);
+
+    st.params.exposureEv = 0.5f;
+    QVERIFY2(store.savePhotoEdit(photo, st, true, &err), qPrintable(err));
+    QJsonObject settings = storedSettings(dataDir, photo);
+    QCOMPARE(firstRaster(settings.value(QStringLiteral("localMasks")).toObject()), raster);
+    QCOMPARE(settings.value(QStringLiteral("schemaVersion")).toInt(), 28);
+    QCOMPARE(settings.value(QStringLiteral("futureSetting")).toObject().value(QStringLiteral("a")).toInt(), 1);
+
+    // 代理接管前的快照恢复后也带着同一张蒙版。
+    rawlab::EditSnapshotSummary snapshot;
+    QVERIFY2(store.ensurePreAgentBaselineSnapshot(photo, st, true, QStringLiteral("Before"), snapshot, &err), qPrintable(err));
+    rawlab::DarkroomState restored{};
+    QVERIFY2(store.loadSnapshotState(photo, snapshot.snapshotId, catalog, restored, &err), qPrintable(err));
+    QCOMPARE(firstRaster(restored.params.localMasks.toJson()), raster);
+
+    // 换成别的蒙版：版本退回，与核心的规则一致；换回来再升到 28。
+    const rawlab::LocalMaskStackState withRaster = st.params.localMasks;
+    QVERIFY(store.loadPhotoEdit(photo, catalog, st, &err, true));
+    st.params.localMasks = buildRichLocalMaskStack();
+    QVERIFY2(store.savePhotoEdit(photo, st, true, &err), qPrintable(err));
+    QCOMPARE(storedSettings(dataDir, photo).value(QStringLiteral("schemaVersion")).toInt(), 27);
+    QVERIFY(store.loadPhotoEdit(photo, catalog, st, &err, true));
+    st.params.localMasks = withRaster;
+    QVERIFY2(store.savePhotoEdit(photo, st, true, &err), qPrintable(err));
+    settings = storedSettings(dataDir, photo);
+    QCOMPARE(settings.value(QStringLiteral("schemaVersion")).toInt(), 28);
+    QCOMPARE(firstRaster(settings.value(QStringLiteral("localMasks")).toObject()), raster);
+
+    // 只剩图像蒙版的照片，删掉蒙版后不留下空记录；中途换过蒙版（版本 27）也一样。
+    const QString other = createSyntheticTestPng(tmp.filePath(QStringLiteral("b.png")));
+    for (const bool viaOtherMask : {false, true}) {
+        QVERIFY2(writeEditWithCoreCli(tmp, dataDir, other, true, rasterMasks(raster), err), qPrintable(err));
+        QVERIFY(store.loadPhotoEdit(other, catalog, st, &err, true));
+        if (viaOtherMask) {
+            st.params.localMasks = buildRichLocalMaskStack();
+            QVERIFY(store.savePhotoEdit(other, st, true, &err));
+            QVERIFY(store.loadPhotoEdit(other, catalog, st, &err, true));
+        }
+        st.params.localMasks.layers.clear();
+        QVERIFY2(store.savePhotoEdit(other, st, true, &err), qPrintable(err));
+        QVERIFY(!store.loadPhotoEdit(other, catalog, st, &err, true));
+    }
+}
+
+void LocalMasksSpotHealTests::testRasterMaskPixelsMatchCore() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString rawPhoto = tmp.filePath(QStringLiteral("raw.dng"));
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), rawPhoto));
+    const QString pngPhoto = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
+    const QJsonObject masks = rasterMasks(rampRaster());
+
+    for (const bool isRaster : {false, true}) {
+        const QString photo = isRaster ? pngPhoto : rawPhoto;
+        QString err;
+        QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, isRaster, masks, err), qPrintable(err));
+        const QImage plain = exportWithCoreCli(tmp, handWrittenRecipe(photo, isRaster, {}), err);
+        const QImage expected = exportWithCoreCli(tmp, handWrittenRecipe(photo, isRaster, masks), err);
+        QVERIFY2(!plain.isNull() && !expected.isNull(), qPrintable(err));
+        QVERIFY(imageDiff(plain, expected).max > 20);
+        QCOMPARE(expected.pixelColor(2, expected.height() / 2), plain.pixelColor(2, plain.height() / 2));
+
+        rawlab::DevelopController ctrl;
+        ctrl.setDataDir(dataDir);
+        ctrl.setAutoSaveTimerEnabled(false);
+        ctrl.setPreviewLongEdge(0);
+        const auto frame = [&] {
+            const bool idle = ctrl.worker().waitForIdle(60000);
+            QCoreApplication::processEvents();
+            return idle && ctrl.latestFrame() ? ctrl.latestFrame()->image : QImage();
+        };
+        ctrl.openFile(photo);
+        const ImageDiff shown = imageDiff(frame(), expected);
+        QVERIFY2(shown.max <= 2 && shown.mean <= 0.5,
+                 qPrintable(QStringLiteral("raster=%1 max=%2 mean=%3").arg(isRaster).arg(shown.max).arg(shown.mean)));
+
+        ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+        QVERIFY(ctrl.worker().waitForIdle(60000));
+        QCoreApplication::processEvents();
+        const QImage overlay = ctrl.localTools()->maskOverlayImage();
+        QVERIFY(!overlay.isNull());
+        QCOMPARE(overlay.pixelColor(overlay.width() / 8, overlay.height() / 2).alpha(), 0);
+        QVERIFY(overlay.pixelColor(overlay.width() * 7 / 8, overlay.height() / 2).alpha() > 40);
+
+        // 光学扩散这类外观整份提交 JSON，不走二进制帧。
+        ctrl.updateAnalogOpticalDiffusion({{QStringLiteral("enabled"), true}, {QStringLiteral("intensity"), 1.25}}, false);
+        ctrl.setExposureEv(0.5, false);
+        QVERIFY(ctrl.darkroomState().requiresJsonCommit());
+        const QImage viaJson = frame();
+        QJsonObject recipe = handWrittenRecipe(photo, isRaster, masks, 0.5);
+        QJsonObject edits = recipe.value(QStringLiteral("edits")).toObject();
+        edits.insert(QStringLiteral("optical_diffusion"), ctrl.darkroomState().opticalDiffusion.toJson(false));
+        recipe.insert(QStringLiteral("edits"), edits);
+        const QImage expectedJson = exportWithCoreCli(tmp, recipe, err);
+        QVERIFY2(!expectedJson.isNull(), qPrintable(err));
+        QVERIFY(imageDiff(expectedJson, expected).max > 5);
+        const ImageDiff json = imageDiff(viaJson, expectedJson);
+        QVERIFY2(json.max <= 2 && json.mean <= 0.5,
+                 qPrintable(QStringLiteral("json raster=%1 max=%2 mean=%3").arg(isRaster).arg(json.max).arg(json.mean)));
+
+        const QString exported = tmp.filePath(QStringLiteral("app%1.jpg").arg(isRaster));
+        QSignalSpy exportSpy(&ctrl, &rawlab::DevelopController::exportFinished);
+        ctrl.startExport(exported, 0, static_cast<int>(SONY2FUJI_EXPORT_COLOR_SRGB), 100,
+                         static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE), 0,
+                         static_cast<int>(SONY2FUJI_OUTPUT_SHARPENING_OFF), false, false);
+        QVERIFY(exportSpy.wait(60000));
+        QVERIFY2(exportSpy.first().at(0).toBool(), qPrintable(exportSpy.first().at(2).toString()));
+        const ImageDiff out = imageDiff(QImage(exported), exportWithCoreCli(tmp, recipe, err, true));
+        QVERIFY2(out.max <= 2 && out.mean <= 0.5,
+                 qPrintable(QStringLiteral("export raster=%1 max=%2 mean=%3").arg(isRaster).arg(out.max).arg(out.mean)));
+    }
+}
+
+void LocalMasksSpotHealTests::testRasterMaskEditsUndoCopyPasteAndBudget() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString photoA = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
+    const QString photoB = createSyntheticTestPng(tmp.filePath(QStringLiteral("b.png")));
+    // 两张 2048x2048 正好用满整叠的像素上限。
+    const QJsonObject raster = rasterObject(2048, 2048, encodeRampMask(2048, 2048));
+    QString err;
+    QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photoA, true, rasterMasks(raster), err), qPrintable(err));
+
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(dataDir);
+    ctrl.setAutoSaveTimerEnabled(false);
+    const auto open = [&](const QString& photo) {
+        ctrl.openFile(photo);
+        QVERIFY(ctrl.worker().waitForIdle(30000));
+        QCoreApplication::processEvents();
+    };
+    const auto masks = [&] { return ctrl.darkroomState().params.localMasks.toJson(); };
+    open(photoA);
+    auto* lt = ctrl.localTools();
+    QCOMPARE(lt->layerCount(), 1);
+    const QJsonObject before = masks();
+
+    lt->setComponentOp(0, 0, 1);
+    lt->setComponentInverted(0, 0, true);
+    lt->setComponentOpacity(0, 0, 40.0, false);
+    lt->setComponentEnabled(0, 0, false);
+    const QJsonObject edited = firstComponent(masks());
+    QCOMPARE(edited.value(QStringLiteral("op")).toString(), QStringLiteral("subtract"));
+    QCOMPARE(edited.value(QStringLiteral("inverted")).toBool(), true);
+    QCOMPARE(edited.value(QStringLiteral("opacity")).toDouble(), 40.0);
+    QCOMPARE(edited.value(QStringLiteral("enabled")).toBool(), false);
+    QCOMPARE(edited.value(QStringLiteral("raster")).toObject(), raster);
+    const QJsonObject afterEdits = masks();
+    for (int i = 0; i < 4; ++i) ctrl.undo();
+    QCOMPARE(masks(), before);
+    for (int i = 0; i < 4; ++i) ctrl.redo();
+    QCOMPARE(masks(), afterEdits);
+
+    // 第三张会超出上限：不能产生核心拒绝的编辑，也不留下撤销步骤。
+    QCOMPARE(lt->duplicateSelectedLayer(), 1);
+    const int undoCount = ctrl.undoCount();
+    QCOMPARE(lt->duplicateSelectedLayer(), -1);
+    QCOMPARE(lt->layerCount(), 2);
+    QCOMPARE(ctrl.undoCount(), undoCount);
+    ctrl.undo();
+    QCOMPARE(masks(), afterEdits);
+
+    QVERIFY2(ctrl.workflow()->copyCurrentAdjustments(ctrl.workflow()->allModulesScope()),
+             qPrintable(ctrl.workflow()->transferStatusMessage()));
+    open(photoB);
+    QCOMPARE(lt->layerCount(), 0);
+    QVERIFY2(ctrl.workflow()->pasteToCurrentPhoto(), qPrintable(ctrl.workflow()->transferStatusMessage()));
+    QCOMPARE(masks(), afterEdits);
+    QVERIFY(ctrl.flushPendingSave());
+    const QJsonObject pasted = storedSettings(dataDir, photoB);
+    QCOMPARE(firstRaster(pasted.value(QStringLiteral("localMasks")).toObject()), raster);
+    QCOMPARE(pasted.value(QStringLiteral("schemaVersion")).toInt(), 28);
+    ctrl.undo();
+    QCOMPARE(lt->layerCount(), 0);
+    ctrl.redo();
+    QCOMPARE(masks(), afterEdits);
+
+    lt->removeComponent(0, 0);
+    QVERIFY(!QJsonDocument(masks()).toJson().contains("raster"));
+    ctrl.undo();
+    QCOMPARE(masks(), afterEdits);
+    lt->removeLayer(0);
+    QCOMPARE(lt->layerCount(), 0);
+}
+
+void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QJsonObject good = rasterObject(2, 2, QStringLiteral("eNpj+N/gAAAEQQHA"));
+    const QJsonObject flippedByte = withRasterField(good, "data", QStringLiteral("eNpj+N/gAAAEQQHB"));
+    const std::vector<QJsonObject> badFields = {
+        withRasterField(good, "encoding", QStringLiteral("raw")), withRasterField(good, "future", 1),
+        withRasterField(good, "width", 1.5), withRasterField(good, "width", QStringLiteral("2")),
+        withRasterField(good, "width", 0), withRasterField(good, "height", 2049),
+        withRasterField(good, "data", QJsonValue::Null), withRasterField(good, "data", QStringLiteral("")),
+        withRasterField(good, "data", QStringLiteral("not base64!!")), withRasterField(good, "data", QStringLiteral("AAA")),
+        withRasterField(good, "data", QStringLiteral("A===")), withRasterField(good, "data", QString(262148, u'A')),
+        withRasterField(good, "source", QJsonValue::Null), withRasterField(good, "source", QString(65, u's')),
+        withRasterField(good, "source", QStringLiteral("主体")), QJsonObject{}
+    };
+    rawlab::CatalogRepository catalog;
+    QString err;
+
+    // 复制、预设和同步用的传输内容：核心会解码核对，失败时目标照片不变。
+    rawlab::DarkroomState source{};
+    source.params.rasterInput = true;
+    source.params.localMasks = rawlab::LocalMaskStackState::fromJson(rasterMasks(good));
+    QJsonObject payload;
+    const QString photoPath = createSyntheticTestPng(tmp.filePath(QStringLiteral("src.png")));
+    QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+                 source, catalog, true, photoPath, rawlab::TransferModuleScope::allSelected(), payload, &err), qPrintable(err));
+    QCOMPARE(firstRaster(payload.value(QStringLiteral("local_masks")).toObject()), good);
+    std::vector<QJsonObject> damaged = badFields;
+    damaged.push_back(flippedByte);
+    damaged.push_back(withRasterField(good, "width", 3));
+    for (const QJsonObject& bad : damaged) {
+        QJsonObject broken = payload;
+        broken.insert(QStringLiteral("local_masks"), rasterMasks(bad));
+        QVERIFY(!rawlab::AdjustmentTransferBridge::validateTransferPayload(broken, nullptr, &err));
+        rawlab::DarkroomState out{};
+        bool changed = true;
+        QVERIFY(!rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+            broken, source, catalog, true, false, photoPath, std::nullopt, out, changed, &err));
+        QVERIFY(!changed);
+        QVERIFY(out.params == source.params);
+    }
+
+    // 外部代理：读到的蒙版可以原样写回，残缺或超量的整次拒绝。
+    const auto apply = [&](const QJsonObject& masks, rawlab::DarkroomState& st) {
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("local.masks"), masks.value(QStringLiteral("layers"))}, {QStringLiteral("light.exposure"), 1.0}},
+            st, catalog, QStringLiteral("absolute"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    };
+    const QJsonArray exposed = rawlab::AgentParameterMapper::snapshotStatePayload(
+        source, photoPath, QStringLiteral("w"), false, false, QString())
+        .value(QStringLiteral("state_ui")).toObject().value(QStringLiteral("local.masks")).toArray();
+    rawlab::DarkroomState agentState{};
+    agentState.params.rasterInput = true;
+    apply(QJsonObject{{QStringLiteral("layers"), exposed}}, agentState);
+    QCOMPARE(firstRaster(agentState.params.localMasks.toJson()), good);
+    const rawlab::DarkroomState untouched = agentState;
+    QJsonObject tooMany = rasterMasks(rasterObject(2048, 2048, QStringLiteral("AAAA")));
+    QJsonArray layers = tooMany.value(QStringLiteral("layers")).toArray();
+    layers.append(layers.at(0));
+    layers.append(layers.at(0));
+    tooMany.insert(QStringLiteral("layers"), layers);
+    QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(tooMany, agentState));
+    for (const QJsonObject& bad : badFields) {
+        QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(rasterMasks(bad), agentState));
+    }
+    QVERIFY(agentState.params == untouched.params);
+
+    // 库里已经损坏的蒙版：核心拒绝渲染并报错，但编辑和保存都不丢掉它；用户可以从面板里删除后继续。
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    int index = 0;
+    for (const QJsonObject& bad : {flippedByte, withRasterField(good, "encoding", QStringLiteral("zlib-r16"))}) {
+        const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("bad%1.png").arg(index++)));
+        QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, true, rasterMasks(good), err), qPrintable(err));
+        {
+            StoreHandle store(dataDir);
+            QJsonObject record = store.record(photo);
+            QJsonObject state = record.value(QStringLiteral("state")).toObject();
+            QJsonObject settings = state.value(QStringLiteral("settings")).toObject();
+            settings.insert(QStringLiteral("localMasks"), rasterMasks(bad));
+            state.insert(QStringLiteral("settings"), settings);
+            record.insert(QStringLiteral("state"), state);
+            QVERIFY(store.write(photo, record));
+        }
+        rawlab::DevelopController ctrl;
+        ctrl.setDataDir(dataDir);
+        ctrl.setAutoSaveTimerEnabled(false);
+        const auto settle = [&] {
+            QVERIFY(ctrl.worker().waitForIdle(30000));
+            QCoreApplication::processEvents();
+        };
+        ctrl.openFile(photo);
+        settle();
+        QVERIFY(!ctrl.errorMessage().isEmpty());
+        QCOMPARE(ctrl.localTools()->layerCount(), 1);
+        ctrl.setExposureEv(0.5, false);
+        QVERIFY(ctrl.flushPendingSave());
+        const QJsonObject saved = storedSettings(dataDir, photo);
+        QCOMPARE(saved.value(QStringLiteral("exposure")).toDouble(), 0.5);
+        QCOMPARE(firstRaster(saved.value(QStringLiteral("localMasks")).toObject()), bad);
+        ctrl.localTools()->removeLayer(0);
+        settle();
+        QVERIFY2(ctrl.errorMessage().isEmpty(), qPrintable(ctrl.errorMessage()));
+        QVERIFY(ctrl.latestFrame() != nullptr);
+    }
+}
+
+void LocalMasksSpotHealTests::testRasterMaskPanelNamesItWithoutOfferingToCreateIt() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
+    QString err;
+    QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, true, rasterMasks(rampRaster()), err), qPrintable(err));
+
+    const QLocale previousLocale;
+    for (const auto& [locale, label] : {std::pair{"zh_CN", "图像蒙版"}, std::pair{"en_US", "Image Mask"}}) {
+        QLocale::setDefault(QLocale(QString::fromLatin1(locale)));
+        const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });
+        QQmlApplicationEngine engine;
+        engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
+        ctrl->setDataDir(dataDir);
+        ctrl->setAutoSaveTimerEnabled(false);
+        ctrl->openFile(photo);
+        QVERIFY(ctrl->worker().waitForIdle(30000));
+        window->findChild<QQuickItem*>(QStringLiteral("inspectorDock"))->setProperty("activeGroup", QStringLiteral("masks"));
+        auto* lt = ctrl->localTools();
+        lt->setSelectedLayerIndex(0);
+        QCoreApplication::processEvents();
+
+        QQuickItem* row = nullptr;
+        QTRY_VERIFY((row = findVisualItem(window->contentItem(), QStringLiteral("maskCompRow_0"))) != nullptr);
+        QVERIFY2(showsText(row, QString::fromUtf8(label)), label);
+        for (const QString& button : {QStringLiteral("addMaskLayerButton_%1"), QStringLiteral("addCompButton_%1")}) {
+            QVERIFY(findVisualItem(window->contentItem(), button.arg(5)) != nullptr);
+            QVERIFY(findVisualItem(window->contentItem(), button.arg(6)) == nullptr);
+        }
+        const QString shotDir = qEnvironmentVariable("RAWLAB_TEST_SHOT_DIR");
+        if (!shotDir.isEmpty()) QVERIFY(window->grabWindow().save(QDir(shotDir).filePath(QStringLiteral("raster-%1.png").arg(QString::fromLatin1(locale)))));
+
+        const QJsonObject before = ctrl->darkroomState().params.localMasks.toJson();
+        (void)lt->addLayerWithComponent(6);
+        (void)lt->addComponentToSelectedLayer(6, 0);
+        QCOMPARE(QJsonDocument(ctrl->darkroomState().params.localMasks.toJson()).toJson().count("\"raster\": {"),
+                 QJsonDocument(before).toJson().count("\"raster\": {"));
+    }
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)

@@ -22,6 +22,8 @@ ColumnLayout {
     ]
 
     function kindLabel(kind) {
+        // 只显示已有的图像蒙版；kindMeta 同时是新建按钮的清单，不能把它加进去。
+        if (kind === 6) return root.controller.trKey("图像蒙版")
         for (let i = 0; i < kindMeta.length; ++i) {
             if (kindMeta[i].kind === kind) return root.controller.trKey(kindMeta[i].labelKey)
         }

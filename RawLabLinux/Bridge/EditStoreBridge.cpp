@@ -148,7 +148,11 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("spotHeal"), QStringLiteral("spot_heal"), QStringLiteral("schemaVersion")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
-        if (it.key() == QStringLiteral("schemaVersion") ? (it.value().toInt(0) > 22) : !kManagedKeys.contains(it.key())) {
+        if (it.key() == QStringLiteral("schemaVersion")) {
+            // 28 和 27 只因图像蒙版写入；蒙版删掉后它们不代表还有内容要保留。
+            const int version = it.value().toInt(0);
+            if (version > 22 && version != 27 && version != 28) return true;
+        } else if (!kManagedKeys.contains(it.key())) {
             return true;
         }
     }
