@@ -39,7 +39,18 @@ else()
 endif()
 
 qt_add_library(rawlab_linux_core STATIC
+    Bridge/Camera/CameraLink.h
+    Bridge/Camera/CameraLink.cpp
+    Bridge/Camera/CameraPhotoModel.h
+    Bridge/Camera/CameraPhotoModel.cpp
+    Bridge/Camera/CameraProblem.h
+    Bridge/Camera/CameraProblem.cpp
+    Bridge/Camera/CameraStrings.h
+    Bridge/Camera/CameraWorkspaceController.h
+    Bridge/Camera/CameraWorkspaceController.cpp
     Bridge/DesktopChromeStrings.h
+    Bridge/LocalizedText.h
+    Bridge/LocalizedText.cpp
     Bridge/CurveColorTypes.h
     Bridge/CurveColorTypes.cpp
     Bridge/DetailEffectsTypes.h
@@ -137,6 +148,8 @@ qt_add_library(rawlab_linux_core STATIC
     Tether/Sony/SonyWifiImportTransport.h
     Tether/Sony/SonyWifiImportTransport.cpp
     ${RAWLAB_GPHOTO2_SOURCES}
+    Viewport/CameraImageItem.h
+    Viewport/CameraImageItem.cpp
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
@@ -169,6 +182,17 @@ qt_add_qml_module(rawlab_linux_core
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/RawLabLinux"
     QML_FILES
         Qml/Main.qml
+        Qml/camera/CameraLayer.qml
+        Qml/camera/CameraWorkspace.qml
+        Qml/camera/CameraConnectPanel.qml
+        Qml/camera/CameraNoticeCard.qml
+        Qml/camera/CameraPhotoGrid.qml
+        Qml/camera/CameraImportBar.qml
+        Qml/camera/CameraTetherView.qml
+        Qml/camera/CameraPreviewOverlay.qml
+        Qml/camera/CameraAccessDialog.qml
+        Qml/camera/CameraHeldPhotoDialog.qml
+        Qml/camera/CameraButton.qml
         Qml/controls/EditorIcon.qml
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml
@@ -220,6 +244,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
@@ -383,6 +408,21 @@ target_compile_definitions(sony_wifi_transport_tests PRIVATE RAWLAB_FAKE_SSH="$<
 target_link_libraries(sony_wifi_transport_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_dependencies(sony_wifi_transport_tests fake_ssh)
 add_test(NAME sony_wifi_transport_tests COMMAND sony_wifi_transport_tests)
+
+qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
+target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)
+target_link_libraries(camera_workspace_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME camera_workspace_tests COMMAND camera_workspace_tests)
+
+qt_add_executable(camera_ui_tests tests/camera_ui_tests.cpp)
+target_compile_options(camera_ui_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(camera_ui_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>"
+)
+target_link_libraries(camera_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_dependencies(camera_ui_tests fake_ssh)
+add_test(NAME camera_ui_tests COMMAND camera_ui_tests)
 
 # 另有一组用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
 find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)

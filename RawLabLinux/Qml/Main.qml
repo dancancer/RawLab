@@ -34,7 +34,7 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || cameraLayer.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
@@ -45,6 +45,7 @@ Window {
     property real inspectorWidth: 304
 
     onCompactLayoutChanged: libraryDrawerOpen = false
+    onClosing: function(close) { close.accepted = cameraLayer.allowClose() }
 
     onActiveChanged: {
         if (active && developController.agent) {
@@ -71,24 +72,18 @@ Window {
     }
 
     function setWorkspaceMode(mode) {
-        if (mode === workspaceMode) {
-            return
-        }
+        if (mode === workspaceMode) return
         if (mode !== "editing") {
             if (developController.cropToolActive) developController.setCropToolActive(false)
             if (developController.localTools.activeTool !== 0) developController.localTools.deactivateTools()
         }
         libraryDrawerOpen = false
         if (mode === "preview") {
-            if (workspaceMode !== "preview") {
-                lastNonPreviewMode = workspaceMode
-            }
+            lastNonPreviewMode = workspaceMode
             workspaceMode = "preview"
         } else if (mode === "selection") {
             workspaceMode = "selection"
-            if (!compactLayout) {
-                libraryDocked = true
-            }
+            if (!compactLayout) libraryDocked = true
         } else {
             workspaceMode = "editing"
             inspectorVisible = true
@@ -159,6 +154,7 @@ Window {
 
     Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFolderDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: cameraLayer.open() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
     Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
@@ -284,17 +280,14 @@ Window {
                 infoVisible: root.infoVisible
                 onOpenFolderRequested: openFolderDialog.open()
                 onOpenFileRequested: openFileDialog.open()
+                onOpenCameraRequested: cameraLayer.open()
                 onExportRequested: exportDialog.open()
                 onBatchExportRequested: batchExportDialog.open()
                 onCopyAdjustmentsRequested: copyPasteScopeDialog.openForCopy()
                 onSavePresetRequested: presetSaveDialog.openForNewPreset()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()
-                onToggleInspectorRequested: {
-                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
-                        root.inspectorVisible = !root.inspectorVisible
-                    }
-                }
+                onToggleInspectorRequested: if (root.workspaceMode === "editing" && developController.hasPhoto) root.inspectorVisible = !root.inspectorVisible
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: {
                     if (!developController.fitMode) {
@@ -327,11 +320,7 @@ Window {
                 onOpenFolderRequested: openFolderDialog.open()
                 onToggleLibraryRequested: root.toggleLibrary()
                 onModeSelected: function(mode) { root.setWorkspaceMode(mode) }
-                onToggleInspectorRequested: {
-                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
-                        root.inspectorVisible = !root.inspectorVisible
-                    }
-                }
+                onToggleInspectorRequested: if (root.workspaceMode === "editing" && developController.hasPhoto) root.inspectorVisible = !root.inspectorVisible
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: {
                     if (!developController.fitMode) {
@@ -553,6 +542,7 @@ Window {
                             controller: developController
                             onOpenFolderRequested: openFolderDialog.open()
                             onOpenFileRequested: openFileDialog.open()
+                            onOpenCameraRequested: cameraLayer.open()
                         }
 
                         // Floating EXIF Photo Info HUD Card (I)
@@ -776,6 +766,14 @@ Window {
         id: batchExportDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    CameraLayer {
+        id: cameraLayer
+        strings: developController
+        canOpenPhotos: !root.takeoverLocked
+        onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }
 

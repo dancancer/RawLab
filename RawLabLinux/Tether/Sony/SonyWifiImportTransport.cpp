@@ -138,6 +138,11 @@ CameraError SonyWifiImportTransport::open(const CameraPort& port, CaptureTarget,
             if (match == candidates.end()) return askToConfirm(key, candidates);
             error = openThroughSsh(*match, info);
             if (error.access && error.access->rejected) access_->rejectPassword(host);
+            if (error.access && error.access->changed && !tunnel_.probe(host, &key, abort)) {
+                // 核对之后密钥又变了，把现在的指纹交给用户重新核对。
+                error.access->fingerprint = key.fingerprint;
+                error.access->keyType = key.type;
+            }
             if (error) {
                 tunnel_.close();
                 return error;
