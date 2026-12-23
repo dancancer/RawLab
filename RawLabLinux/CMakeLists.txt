@@ -22,6 +22,22 @@ set_target_properties(rawlab_sony2fuji PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../lutools/include/sony2fuji/ffi"
 )
 
+# USB 联机对着系统 libgphoto2 的头文件编译，运行时才 dlopen，不链接。
+# AUTO：找不到头文件就编译成“此构建不支持”的版本；ON：找不到即报错（CI 用）；OFF：不编译。
+set(RAWLAB_GPHOTO2 AUTO CACHE STRING "Build USB tethering against the libgphoto2 headers: AUTO, ON or OFF")
+if(NOT RAWLAB_GPHOTO2 STREQUAL "OFF")
+    find_path(GPHOTO2_INCLUDE_DIR gphoto2/gphoto2-camera.h)
+endif()
+if(NOT RAWLAB_GPHOTO2 STREQUAL "OFF" AND GPHOTO2_INCLUDE_DIR)
+    set(RAWLAB_GPHOTO2_SOURCES Tether/GphotoLibrary.h Tether/GphotoLibrary.cpp Tether/GphotoUsbTransport.cpp)
+    message(STATUS "USB tethering: libgphoto2 headers in ${GPHOTO2_INCLUDE_DIR}")
+elseif(RAWLAB_GPHOTO2 STREQUAL "ON")
+    message(FATAL_ERROR "USB tethering needs the libgphoto2 headers (Debian/Ubuntu: apt install libgphoto2-dev)")
+else()
+    set(RAWLAB_GPHOTO2_SOURCES Tether/GphotoUsbTransport+Unsupported.cpp)
+    message(STATUS "USB tethering: built without support; install libgphoto2-dev to enable it")
+endif()
+
 qt_add_library(rawlab_linux_core STATIC
     Bridge/DesktopChromeStrings.h
     Bridge/CurveColorTypes.h
@@ -108,6 +124,10 @@ qt_add_library(rawlab_linux_core STATIC
     Tether/CameraImportStore.cpp
     Tether/CameraTetherSession.h
     Tether/CameraTetherSession.cpp
+    Tether/UsbDeviceHolder.h
+    Tether/UsbDeviceHolder.cpp
+    Tether/GphotoUsbTransport.h
+    ${RAWLAB_GPHOTO2_SOURCES}
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
@@ -194,6 +214,9 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
+if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
+    target_include_directories(rawlab_linux_core PRIVATE "${GPHOTO2_INCLUDE_DIR}")
+endif()
 target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
 target_link_libraries(rawlab_linux_core PUBLIC Qt6::Gui Qt6::Qml Qt6::Quick rawlab_sony2fuji ${CMAKE_DL_LIBS})
 
@@ -319,3 +342,26 @@ qt_add_executable(camera_tether_session_tests tests/camera_tether_session_tests.
 target_compile_options(camera_tether_session_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_tether_session_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME camera_tether_session_tests COMMAND camera_tether_session_tests)
+
+if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
+    add_library(fake_gphoto2 MODULE tests/fake_libgphoto2.cpp)
+    target_include_directories(fake_gphoto2 PRIVATE "${GPHOTO2_INCLUDE_DIR}")
+    target_compile_options(fake_gphoto2 PRIVATE -Wall -Wextra)
+    qt_add_executable(gphoto_transport_tests tests/gphoto_transport_tests.cpp)
+    target_include_directories(gphoto_transport_tests PRIVATE "${GPHOTO2_INCLUDE_DIR}")
+    target_compile_options(gphoto_transport_tests PRIVATE -Wall -Wextra)
+    target_compile_definitions(gphoto_transport_tests PRIVATE RAWLAB_FAKE_GPHOTO2="$<TARGET_FILE:fake_gphoto2>")
+    target_link_libraries(gphoto_transport_tests PRIVATE rawlab_linux_core Qt6::Test)
+    add_dependencies(gphoto_transport_tests fake_gphoto2)
+    add_test(NAME gphoto_transport_tests COMMAND gphoto_transport_tests)
+endif()
+
+set(RAWLAB_VIRTUAL_CAMERA_PREFIX "" CACHE PATH "libgphoto2 built by scripts/build-virtual-camera.sh; enables virtual_camera_tests")
+if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
+    qt_add_executable(virtual_camera_tests tests/virtual_camera_tests.cpp)
+    target_compile_options(virtual_camera_tests PRIVATE -Wall -Wextra)
+    target_compile_definitions(virtual_camera_tests PRIVATE
+        RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
+    target_link_libraries(virtual_camera_tests PRIVATE rawlab_linux_core Qt6::Test)
+    add_test(NAME virtual_camera_tests COMMAND virtual_camera_tests)
+endif()

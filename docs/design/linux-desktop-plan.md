@@ -96,8 +96,12 @@ RawLabLinux/
 		DarkroomOrchestrator.h
 		DarkroomOrchestrator.cpp
 	Tether/
-		GphotoUsbSession.h
-		GphotoUsbSession.cpp
+		CameraTetherSession.h
+		CameraTetherSession.cpp
+		CameraImportStore.h
+		CameraImportStore.cpp
+		GphotoUsbTransport.h
+		GphotoUsbTransport.cpp
 		SonyWifiImportBridge.h
 		SonyWifiImportBridge.cpp
 	Qml/
