@@ -8,14 +8,14 @@ namespace RawLab.Windows.Tests;
 [Trait("Category", "Model")]
 public sealed class AgentRasterMaskTests
 {
-    private static LocalMaskStackSettings Stack() => new([
+    internal static LocalMaskStackSettings Stack() => new([
         new LocalMaskLayer(id: "m", name: "Subject", components: [
             new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1",
                 raster: new LocalMaskRasterParams(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1"))
         ])
     ]);
 
-    private static Adjustments Apply(object? masks)
+    internal static Adjustments Apply(object? masks)
     {
         var settings = new Adjustments { LocalMasks = Stack() };
         string? film = null;
@@ -48,5 +48,22 @@ public sealed class AgentRasterMaskTests
         Assert.False(AgentV25ParameterMapper.TryParseLocalMaskStack(prompt, out _));
         Assert.Equal(Stack(), Apply(prompt).LocalMasks);
         Assert.Null(LocalMaskRasterParams.WithoutData(null));
+    }
+}
+
+[Trait("Category", "Native")]
+[Trait("Suite", "default")]
+public sealed class AgentRasterMaskNativeTests
+{
+    [Fact]
+    public void MaskThatLutoolsCannotDecodeLeavesTheStoredMask()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable to check mask data.");
+        var state = JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotUIState(new Adjustments { LocalMasks = AgentRasterMaskTests.Stack() }, null)["local.masks"]);
+        var damaged = state.Replace("DAfA=", "DAfE=");
+        Assert.NotEqual(state, damaged);
+        Assert.True(AgentV25ParameterMapper.TryParseLocalMaskStack(JsonDocument.Parse(state).RootElement, out _));
+        Assert.False(AgentV25ParameterMapper.TryParseLocalMaskStack(JsonDocument.Parse(damaged).RootElement, out _));
+        Assert.Equal(AgentRasterMaskTests.Stack(), AgentRasterMaskTests.Apply(JsonDocument.Parse(damaged).RootElement).LocalMasks);
     }
 }

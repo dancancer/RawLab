@@ -243,15 +243,18 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
     }
     public static func decodeTransferJSON(_ data: Data) throws -> AdjustmentTransferPayload {
         let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: data)
-        // 栅格数据只有 lutools 能解码。外部文件在这里查一次，否则坏数据会存进编辑，照片随后无法渲染。
-        if let backend = RawLabCoreBackends.transfer, let masks = payload.localMasks,
-           masks.layers.contains(where: { $0.components.contains { $0.kind == .raster } }) {
-            try validateInCore(JSONEncoder().encode(CoreValidationEnvelope(
-                payloadVersion: payload.payloadVersion, scopeVersion: payload.scopeVersion,
-                source: payload.source, values: payload.values, localMasks: masks
-            )), backend: backend)
-        }
+        if let masks = payload.localMasks { try validateRasterData(in: masks) }
         return payload
+    }
+
+    /// 栅格数据只有 lutools 能解码。外部来的蒙版（文件、代理）先查一次，否则坏数据会存进编辑，照片随后无法渲染。
+    public static func validateRasterData(in masks: LocalMaskStackSettings) throws {
+        guard let backend = RawLabCoreBackends.transfer,
+              masks.layers.contains(where: { $0.components.contains { $0.kind == .raster } }) else { return }
+        let source = AdjustmentTransferSource(identifier: "masks", isRaw: false, processingVersion: 1, recipe: nil)
+        try validateInCore(JSONEncoder().encode(CoreValidationEnvelope(
+            payloadVersion: 1, scopeVersion: 1, source: source, values: [:], localMasks: masks
+        )), backend: backend)
     }
 }
 

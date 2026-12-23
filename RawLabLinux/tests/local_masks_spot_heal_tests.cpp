@@ -1301,7 +1301,7 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
     layers.append(layers.at(0));
     tooMany.insert(QStringLiteral("layers"), layers);
     QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(tooMany, agentState));
-    for (const QJsonObject& bad : badFields) {
+    for (const QJsonObject& bad : damaged) {
         QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(rasterMasks(bad), agentState));
     }
     QVERIFY(agentState.params == untouched.params);

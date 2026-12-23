@@ -892,7 +892,8 @@ struct MacAgentTests {
     }
 
     private static func checkRasterMasks() {
-        let raster: [String: Any] = ["width": 8, "height": 4, "encoding": "zlib-r8", "data": "eJxjYGBg", "source": "test/1"]
+        let data = "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q=="
+        let raster: [String: Any] = ["width": 8, "height": 4, "encoding": "zlib-r8", "data": data, "source": "test/1"]
         let decode = { (component: [String: Any]) in
             AgentV25ParameterMapper.decodeLocalMaskStack([["id": "m", "components": [component], "adjustments": ["light.exposure": 0.5]]])
         }
@@ -904,6 +905,11 @@ struct MacAgentTests {
         stripped["data"] = nil
         check(decode(["kind": "raster", "raster": stripped]) == nil && decode(["raster": stripped]) == nil,
               "an image mask without data is refused instead of becoming a radial mask")
+        RawLabNativeBootstrap.registerAll()
+        var damaged = raster
+        damaged["data"] = data.replacingOccurrences(of: "XAB8Q==", with: "XAB8g==")
+        check(decode(["kind": "raster", "raster": raster]) != nil && decode(["kind": "raster", "raster": damaged]) == nil,
+              "an image mask that cannot be decoded is refused")
 
         var settings = Adjustments()
         settings.localMaskSettings = kept ?? .init()
@@ -911,7 +917,7 @@ struct MacAgentTests {
         let telemetry = DarkroomAgentOrchestrator.packTelemetryJSON(
             userPrompt: "", stepIndex: 1, phase: .reasoning, scopes: parseFixtureScopes([:]), anchors: [],
             currentParameters: snapshot["state_ui"]?.objectValue ?? [:])
-        check(telemetry.contains("\"raster\"") && telemetry.contains("\"width\":8") && !telemetry.contains("eJxjYGBg"),
+        check(telemetry.contains("\"raster\"") && telemetry.contains("\"width\":8") && !telemetry.contains("eJxjYGRi"),
               "the model prompt describes an image mask without its data")
     }
 

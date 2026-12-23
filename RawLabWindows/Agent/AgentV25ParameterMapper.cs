@@ -504,7 +504,19 @@ public static partial class AgentV25ParameterMapper
     }
 
     public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack) =>
-        TryParseFlexibleLocalMaskStack(raw, out stack);
+        TryParseFlexibleLocalMaskStack(raw, out stack) && RasterDataDecodes(stack);
+
+    // 栅格数据只有 lutools 能解码；坏数据写进照片后无法渲染，所以整项不改。
+    private static bool RasterDataDecodes(LocalMaskStackSettings stack)
+    {
+        if (!stack.Layers.Any(l => l.Components.Any(c => c.Raster != null))) return true;
+        try
+        {
+            _ = new AdjustmentPayload(new AdjustmentSource("masks", false, 1), new Dictionary<AdjustmentField, JsonElement>(), localMasks: stack);
+            return true;
+        }
+        catch (AdjustmentTransferException) { return false; }
+    }
 
     private static object? SerializeLocalMasksForState(LocalMaskStackSettings stack)
     {

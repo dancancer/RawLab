@@ -907,7 +907,9 @@ public enum AgentV25ParameterMapper {
     }
 
     public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal)
+        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
+              (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
+        return stack
     }
 
     public static func numericValue(_ value: Any) -> Double? {

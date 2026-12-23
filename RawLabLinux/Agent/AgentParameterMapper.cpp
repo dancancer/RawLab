@@ -1,4 +1,5 @@
 #include "AgentParameterMapper.h"
+#include "Bridge/Workflow/AdjustmentTransferBridge.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonArray>
@@ -15,6 +16,20 @@ namespace {
 constexpr const char* kHslChannelNames[8] = {
     "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"
 };
+
+// 栅格数据只有 lutools 能解码；字段合规不代表能渲染。
+bool rasterDataDecodes(const LocalMaskStackState& masks) {
+    if (!masks.hasRaster()) return true;
+    const QJsonObject source{
+        {QStringLiteral("identifier"), QStringLiteral("masks")}, {QStringLiteral("is_raw"), false},
+        {QStringLiteral("processing_version"), 1}, {QStringLiteral("recipe"), QJsonValue::Null}
+    };
+    const QJsonObject payload{
+        {QStringLiteral("payload_version"), 1}, {QStringLiteral("scope_version"), 1}, {QStringLiteral("source"), source},
+        {QStringLiteral("values"), QJsonObject{}}, {QStringLiteral("local_masks"), masks.toJson()}
+    };
+    return AdjustmentTransferBridge::validateTransferPayload(payload, nullptr, nullptr);
+}
 
 int hslChannelIndex(const QString& name) {
     for (int i = 0; i < 8; ++i) {
@@ -378,8 +393,8 @@ void applySingleAgentField(
         } else {
             throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
         }
-        // 不合规的图像蒙版（例如回传时去掉了 data）写进照片后无法渲染，整次修改都不接受。
-        if (!candidate.params.localMasks.rastersValid()) {
+        // 不合规或解不开的图像蒙版（例如回传时去掉了 data）写进照片后无法渲染，整次修改都不接受。
+        if (!candidate.params.localMasks.rastersValid() || !rasterDataDecodes(candidate.params.localMasks)) {
             throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
         }
     } else {
