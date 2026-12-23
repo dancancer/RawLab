@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,6 +32,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         addMemoryShot(name, bytes);
     }
+    // 快门按下 delay 之后照片才出现，模拟曝光、机内处理和传输。
+    void addLater(std::chrono::milliseconds delay, std::function<void(FakeCamera&)> shot) {
+        later.emplace_back(std::chrono::steady_clock::now() + delay, std::move(shot));
+    }
     void set(const std::function<void(FakeCamera&)>& change) {
         std::lock_guard<std::mutex> lock(mutex);
         change(*this);
@@ -48,7 +53,7 @@ public:
     }
     void addMemoryShot(const QString& name, const QByteArray& bytes) {
         memory.push_back({name, bytes});
-        shots.push_back(rawlab::MemoryCapture{QStringLiteral("/"), name, static_cast<quint64>(bytes.size())});
+        shots.push_back(rawlab::MemoryCapture{QStringLiteral("/"), name, static_cast<quint64>(bytes.size()), {}});
     }
 
     struct CardFile { QByteArray bytes; qint64 modified = 0; };
@@ -59,7 +64,9 @@ public:
     std::map<QString, CardFile> card;
     std::deque<std::pair<QString, QByteArray>> memory;
     std::deque<rawlab::CapturedPhoto> shots;
+    std::deque<std::pair<std::chrono::steady_clock::time_point, std::function<void(FakeCamera&)>>> later;
     std::function<void(FakeCamera&)> onShutter;
+    std::chrono::milliseconds shutterBlocks{0};  // pressShutter 自己占用这么久
     Error enumerateError, openError;
     bool plugged = true;
     bool hold = false;                 // 置位时，列卡和下载停在半路，直到清除或拔线
@@ -141,14 +148,24 @@ public:
         const Access access(*this);
         if (!camera_->plugged) return gone();
         ++camera_->shutters;
+        std::this_thread::sleep_for(camera_->shutterBlocks);
         if (camera_->onShutter) camera_->onShutter(*camera_);
         return {};
     }
     rawlab::CameraError nextCapture(int timeoutMs, std::optional<rawlab::CapturedPhoto>* photo) override {
         Access access(*this);
         photo->reset();
-        camera_->changed.wait_for(access.lock, std::chrono::milliseconds(timeoutMs),
-                                  [this] { return !camera_->shots.empty() || !camera_->plugged; });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            const auto now = std::chrono::steady_clock::now();
+            while (!camera_->later.empty() && camera_->later.front().first <= now) {
+                const auto shot = std::move(camera_->later.front().second);
+                camera_->later.pop_front();
+                shot(*camera_);
+            }
+            if (!camera_->shots.empty() || !camera_->plugged || now >= deadline) break;
+            camera_->changed.wait_until(access.lock, std::min(deadline, now + std::chrono::milliseconds(5)));
+        }
         if (!camera_->shots.empty()) {
             *photo = camera_->shots.front();
             camera_->shots.pop_front();
