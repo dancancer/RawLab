@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <QScopedValueRollback>
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +53,7 @@ void ToneCurveCanvasItem::setController(DevelopController* controller) {
         connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
         connect(controller_, &DevelopController::frameInfoChanged, this, [this] { update(); });
         connect(controller_, &DevelopController::historyChanged, this, [this] {
-            if (draggedIndex_ != -1) {
+            if (!selfMutating_ && draggedIndex_ != -1) {
                 draggedIndex_ = -1;
                 update();
             }
@@ -274,11 +275,14 @@ void ToneCurveCanvasItem::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const QPointF norm = pixelToNorm(pos, plot);
-    if (hit >= 0) {
-        draggedIndex_ = hit;
-        controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
-    } else {
-        draggedIndex_ = controller_->insertToneCurvePoint(activeChannel_, norm.x(), norm.y(), true);
+    {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        if (hit >= 0) {
+            draggedIndex_ = hit;
+            controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
+        } else {
+            draggedIndex_ = controller_->insertToneCurvePoint(activeChannel_, norm.x(), norm.y(), true);
+        }
     }
     update();
     event->accept();
@@ -290,7 +294,10 @@ void ToneCurveCanvasItem::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     const QPointF norm = pixelToNorm(event->position(), plotRect());
-    controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
+    {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
+    }
     update();
     event->accept();
 }
@@ -302,6 +309,7 @@ void ToneCurveCanvasItem::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (controller_ && interactiveEnabled_ && !parametricMode_) {
         const QPointF norm = pixelToNorm(event->position(), plotRect());
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
         controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), false);
     }
     draggedIndex_ = -1;

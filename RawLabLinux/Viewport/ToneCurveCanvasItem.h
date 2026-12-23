@@ -62,6 +62,7 @@ private:
     bool interactiveEnabled_ = true;
     int draggedIndex_ = -1;
     int hoveredIndex_ = -1;
+    bool selfMutating_ = false;
 };
 
 }  // namespace rawlab

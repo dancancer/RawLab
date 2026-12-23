@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QMouseEvent>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
@@ -657,6 +658,51 @@ void HistoryCurveColorTests::testQmlUiInstantiationAndUndoBindings() {
 
     ctrl->redo();
     QCOMPARE(lumSwitch->property("checked").toBool(), true);
+
+    // Real multi-tick mouse drag on ToneCurveCanvasItem (insert+drag, existing point drag, and mid-drag Undo)
+    auto* curveCanvas = win->findChild<rawlab::ToneCurveCanvasItem*>(QStringLiteral("toneCurveCanvas"));
+    QVERIFY(curveCanvas != nullptr);
+    QVERIFY(curveCanvas->width() > 60.0 && curveCanvas->height() > 60.0);
+    auto canvasPt = [&](double nx, double ny) {
+        const qreal pad = 10.0;
+        const qreal w = curveCanvas->width() - 2.0 * pad;
+        const qreal h = curveCanvas->height() - 2.0 * pad;
+        return QPointF(pad + nx * w, pad + (1.0 - ny) * h);
+    };
+    auto sendCanvasMouse = [&](QEvent::Type type, const QPointF& localPos, Qt::MouseButton btn, Qt::MouseButtons btns) {
+        QMouseEvent ev(type, localPos, localPos, btn, btns, Qt::NoModifier);
+        QCoreApplication::sendEvent(curveCanvas, &ev);
+    };
+
+    const int undoBeforeInsertDrag = ctrl->undoCount();
+    sendCanvasMouse(QEvent::MouseButtonPress, canvasPt(0.50, 0.50), Qt::LeftButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseMove, canvasPt(0.48, 0.60), Qt::NoButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseMove, canvasPt(0.45, 0.70), Qt::NoButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseButtonRelease, canvasPt(0.45, 0.72), Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(ctrl->undoCount(), undoBeforeInsertDrag + 1);
+    const auto& masterPts1 = ctrl->darkroomState().params.toneCurve.master.points;
+    QCOMPARE(static_cast<int>(masterPts1.size()), 3);
+    QVERIFY(std::abs(masterPts1[1].x - 0.45) < 0.03);
+    QVERIFY(std::abs(masterPts1[1].y - 0.72) < 0.03);
+
+    // Drag the EXISTING interior point across multiple ticks -> must move smoothly & coalesce into 1 undo step
+    sendCanvasMouse(QEvent::MouseButtonPress, canvasPt(masterPts1[1].x, masterPts1[1].y), Qt::LeftButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseMove, canvasPt(0.52, 0.62), Qt::NoButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseMove, canvasPt(0.56, 0.40), Qt::NoButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseButtonRelease, canvasPt(0.58, 0.36), Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(ctrl->undoCount(), undoBeforeInsertDrag + 2);
+    const auto& masterPts2 = ctrl->darkroomState().params.toneCurve.master.points;
+    QCOMPARE(static_cast<int>(masterPts2.size()), 3);
+    QVERIFY(std::abs(masterPts2[1].x - 0.58) < 0.03);
+    QVERIFY(std::abs(masterPts2[1].y - 0.36) < 0.03);
+
+    // Mid-drag Undo must cancel active drag and NOT corrupt the white endpoint (1, 1)
+    sendCanvasMouse(QEvent::MouseButtonPress, canvasPt(masterPts2[1].x, masterPts2[1].y), Qt::LeftButton, Qt::LeftButton);
+    ctrl->undo();  // reverts to masterPts1
+    ctrl->undo();  // removes inserted point -> back to Legacy (2 endpoints)
+    sendCanvasMouse(QEvent::MouseMove, canvasPt(0.30, 0.20), Qt::NoButton, Qt::LeftButton);
+    sendCanvasMouse(QEvent::MouseButtonRelease, canvasPt(0.30, 0.20), Qt::LeftButton, Qt::NoButton);
+    QVERIFY(!ctrl->toneCurveMasterCustom());
 
     // Activate Color tab and verify mini color wheel sizes to non-zero layout dimensions (>= 70x70)
     auto* dock = win->findChild<QQuickItem*>(QStringLiteral("inspectorDock"));

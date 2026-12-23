@@ -55,7 +55,14 @@ void DevelopController::clearHistory() {
 }
 
 void DevelopController::undo() {
-    if (!hasPhoto_ || !history_.undo(state_)) {
+    if (!hasPhoto_) {
+        return;
+    }
+    const int prevUndo = history_.undoCount();
+    if (!history_.undo(state_)) {
+        if (history_.undoCount() != prevUndo) {
+            emit historyChanged();
+        }
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
@@ -70,7 +77,14 @@ void DevelopController::undo() {
 }
 
 void DevelopController::redo() {
-    if (!hasPhoto_ || !history_.redo(state_)) {
+    if (!hasPhoto_) {
+        return;
+    }
+    const int prevUndo = history_.undoCount();
+    if (!history_.redo(state_)) {
+        if (history_.undoCount() != prevUndo) {
+            emit historyChanged();
+        }
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
