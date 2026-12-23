@@ -995,7 +995,7 @@ private fun componentKindLabel(kind: MaskComponentKind): Int = when (kind) {
     MaskComponentKind.LUMINANCE_RANGE -> R.string.mask_kind_luminance_range
     MaskComponentKind.COLOR_RANGE -> R.string.mask_kind_color_range
     MaskComponentKind.LOW_SAT_PROTECT -> R.string.mask_kind_low_sat_protect
-    MaskComponentKind.RASTER -> R.string.local_masks
+    MaskComponentKind.RASTER -> R.string.mask_kind_raster
 }
 
 private fun boolOpLabel(op: MaskBoolOp): Int = when (op) {

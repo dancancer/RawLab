@@ -499,6 +499,7 @@ public sealed partial class MaskPanel : StackPanel
         LocalMaskComponentKind.LuminanceRange => "亮度范围",
         LocalMaskComponentKind.ColorRange => "颜色范围",
         LocalMaskComponentKind.LowSatProtect => "低饱和保护",
+        LocalMaskComponentKind.Raster => "图像蒙版",
         _ => "蒙版"
     };
 
