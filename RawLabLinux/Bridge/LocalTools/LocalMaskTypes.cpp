@@ -252,6 +252,7 @@ MaskComponentState MaskComponentState::normalized(size_t remainingPointBudget) c
         case MaskComponentKind::LuminanceRange: out.luminanceRange = luminanceRange.normalized(); break;
         case MaskComponentKind::ColorRange: out.colorRange = colorRange.normalized(); break;
         case MaskComponentKind::LowSatProtect: out.lowSatProtect = lowSatProtect.normalized(); break;
+        case MaskComponentKind::Raster: out.raster = raster; break;
     }
     return out;
 }
@@ -270,6 +271,8 @@ bool MaskComponentState::operator==(const MaskComponentState& other) const noexc
         case MaskComponentKind::LuminanceRange: return a.luminanceRange == b.luminanceRange;
         case MaskComponentKind::ColorRange: return a.colorRange == b.colorRange;
         case MaskComponentKind::LowSatProtect: return a.lowSatProtect == b.lowSatProtect;
+        case MaskComponentKind::Raster:
+            return a.raster == b.raster || (a.raster && b.raster && a.raster->json == b.raster->json);
     }
     return true;
 }
@@ -353,6 +356,37 @@ size_t LocalMaskStackState::totalBrushPoints() const noexcept {
     size_t total = 0u;
     for (const auto& l : layers) total += l.brushPointCount();
     return total;
+}
+
+bool LocalMaskStackState::hasRaster() const noexcept {
+    for (const auto& l : layers) {
+        for (const auto& c : l.components) {
+            if (c.kind == MaskComponentKind::Raster) return true;
+        }
+    }
+    return false;
+}
+
+bool LocalMaskStackState::rastersFitBudget() const noexcept {
+    size_t chars = 0u;
+    size_t pixels = 0u;
+    for (const auto& l : layers) {
+        for (const auto& c : l.components) {
+            if (c.kind != MaskComponentKind::Raster || !c.raster) continue;
+            chars += c.raster->dataChars;
+            pixels += static_cast<size_t>(c.raster->width) * c.raster->height;
+        }
+    }
+    return chars <= kLocalMaskMaxStackRasterDataChars && pixels <= kLocalMaskMaxStackRasterPixels;
+}
+
+bool LocalMaskStackState::rastersValid() const noexcept {
+    for (const auto& l : layers) {
+        for (const auto& c : l.components) {
+            if (c.kind == MaskComponentKind::Raster && !(c.raster && c.raster->isValid())) return false;
+        }
+    }
+    return rastersFitBudget();
 }
 
 LocalMaskStackState LocalMaskStackState::normalized() const {

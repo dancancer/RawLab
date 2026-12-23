@@ -499,7 +499,8 @@ std::string buildEditStateJson(
 
     const bool hasLocalTools = !p.localMasks.isDefault() || !p.spotHeal.isDefault();
     int schemaVersion = isRaster ? 5 : 7;
-    if (hasCsV27) schemaVersion = 27;
+    if (p.localMasks.hasRaster()) schemaVersion = 28;
+    else if (hasCsV27) schemaVersion = 27;
     else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
     else if (rawDetailOff) schemaVersion = 23;

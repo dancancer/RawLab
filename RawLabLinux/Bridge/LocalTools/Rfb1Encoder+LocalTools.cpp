@@ -100,6 +100,14 @@ void writeMaskComponent(std::vector<uint8_t>& buf, const MaskComponentState& com
             writeF32LE(buf, comp.lowSatProtect.feather);
             writeF32LE(buf, comp.lowSatProtect.strength);
             break;
+        case MaskComponentKind::Raster: {
+            const QJsonObject raster = comp.raster ? comp.raster->json : QJsonObject{};
+            writeU32LE(buf, comp.raster ? comp.raster->width : 0u);
+            writeU32LE(buf, comp.raster ? comp.raster->height : 0u);
+            writeLabel(buf, raster.value(QStringLiteral("source")).toString().toStdString());
+            writeLabel(buf, raster.value(QStringLiteral("data")).toString().toStdString());
+            break;
+        }
     }
 }
 

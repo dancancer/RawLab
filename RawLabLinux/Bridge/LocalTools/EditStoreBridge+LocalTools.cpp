@@ -41,12 +41,16 @@ void writeLocalToolsToSettings(const DarkroomState& state, QJsonObject& settings
     }
     settings.remove(QStringLiteral("spot_heal"));
 
-    if (!masks.isDefault() || !heal.isDefault()) {
-        if (!settings.contains(QStringLiteral("schemaVersion")) ||
-            settings.value(QStringLiteral("schemaVersion")).toInt(0) < 22) {
-            settings.insert(QStringLiteral("schemaVersion"), 22);
+    // 升降规则与 lutools 的 syncLocalMaskSchemaVersion 相同：有图像蒙版才写 28，删掉后退回 27。
+    const int storedVersion = settings.value(QStringLiteral("schemaVersion")).toInt(0);
+    const int requiredVersion = masks.hasRaster() ? 28 : 22;
+    if (!masks.hasRaster() && storedVersion == 28) {
+        settings.insert(QStringLiteral("schemaVersion"), 27);
+    } else if (!masks.isDefault() || !heal.isDefault()) {
+        if (storedVersion < requiredVersion) {
+            settings.insert(QStringLiteral("schemaVersion"), requiredVersion);
         }
-    } else if (settings.value(QStringLiteral("schemaVersion")).toInt(0) == 22) {
+    } else if (storedVersion == 22) {
         settings.remove(QStringLiteral("schemaVersion"));
     }
 }

@@ -378,6 +378,10 @@ void applySingleAgentField(
         } else {
             throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
         }
+        // 不合规的图像蒙版（例如回传时去掉了 data）写进照片后无法渲染，整次修改都不接受。
+        if (!candidate.params.localMasks.rastersValid()) {
+            throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
+        }
     } else {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unsupported or unknown adjustment field: %1").arg(key));
     }

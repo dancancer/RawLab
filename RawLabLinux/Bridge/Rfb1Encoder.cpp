@@ -171,7 +171,7 @@ uint32_t effectiveSchemaVersion(const SdrDevelopParams& p) noexcept {
         ver = std::max<uint32_t>(ver, 23u);
     }
     if (!p.localMasks.isDefault() || !p.spotHeal.isDefault()) {
-        ver = std::max<uint32_t>(ver, 22u);
+        ver = std::max<uint32_t>(ver, p.localMasks.hasRaster() ? 28u : 22u);
     }
     if (!p.sharpenV2.isDefault() || p.effects.hasV14Extensions() || p.lensCorrection.hasDefringeSettings()) {
         ver = std::max<uint32_t>(ver, 20u);

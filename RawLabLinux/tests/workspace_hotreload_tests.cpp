@@ -6,6 +6,7 @@
 #include "sony2fuji_c.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <limits.h>
 #include <memory>
 #include <sys/stat.h>
@@ -182,6 +184,33 @@ private slots:
         (void)rawlab::ThumbnailCache::shared().waitForIdle(5000);
         qunsetenv("RAWLAB_DATA_DIR");
         testDataDir_.reset();
+    }
+
+    void storePollRereadsTheEditsFileOnlyWhenItChanged() {
+        QVERIFY(QDir(testDataDir_->path()).mkpath(QStringLiteral("Edits")));
+        const QByteArray path = testDataDir_->filePath(QStringLiteral("Edits/edits.json")).toUtf8();
+        const auto writeWithMtime = [&](const QByteArray& bytes, time_t seconds) {
+            QFile file(QString::fromUtf8(path));
+            const bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+            file.close();
+            const timespec times[2] = {{seconds, 0}, {seconds, 0}};
+            return written && ::utimensat(AT_FDCWD, path.constData(), times, 0) == 0;
+        };
+        const auto sha = [](const QByteArray& bytes) { return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256); };
+        rawlab::ExternalStoreWatcher watcher;
+        watcher.setEnabled(false);
+        watcher.setDataDir(testDataDir_->path());
+        QVERIFY(writeWithMtime("AAAA", 1000));
+        QCOMPARE(watcher.captureCurrentStamp().editsJsonSha256, sha("AAAA"));
+        // 内容换了但文件标识不变：仍得到旧哈希，说明没有重读文件。
+        QVERIFY(writeWithMtime("BBBB", 1000));
+        QCOMPARE(watcher.captureCurrentStamp().editsJsonSha256, sha("AAAA"));
+        QVERIFY(writeWithMtime("BBBB", 1001));
+        QCOMPARE(watcher.captureCurrentStamp().editsJsonSha256, sha("BBBB"));
+        QVERIFY(writeWithMtime("CCCCC", 1001));
+        QCOMPARE(watcher.captureCurrentStamp().editsJsonSha256, sha("CCCCC"));
+        QVERIFY(QFile::remove(QString::fromUtf8(path)));
+        QVERIFY(watcher.captureCurrentStamp().editsJsonSha256.isEmpty());
     }
 
     void multiRootWorkspacePersistenceSidecarAndEditedBadge() {

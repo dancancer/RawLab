@@ -266,6 +266,8 @@ MaskComponentState LocalToolsController::makeDefaultComponent(MaskComponentKind 
             c.lowSatProtect.feather = 0.25f;
             c.lowSatProtect.strength = 100.0f;
             break;
+        case MaskComponentKind::Raster:
+            break;  // 本端没有生成入口
     }
     return c.normalized();
 }
@@ -334,8 +336,12 @@ int LocalToolsController::addComponentToSelectedLayer(int kindInt, int opInt) {
 
 int LocalToolsController::duplicateSelectedLayer() {
     if (!ensureValidLayer(selectedLayerIndex_) || maskStack().layers.size() >= kLocalMaskMaxLayers) return -1;
-    owner_->recordHistoryBefore(QStringLiteral("复制蒙版"), {}, false);
     LocalMaskLayerState copy = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)];
+    LocalMaskStackState next = maskStack();
+    next.layers.push_back(copy);
+    // 超出图像蒙版总量上限的配方会被 lutools 整体拒绝，照片将无法显示。
+    if (!next.rastersFitBudget()) return -1;
+    owner_->recordHistoryBefore(QStringLiteral("复制蒙版"), {}, false);
     copy.id = generateLocalEditId("mask");
     copy.name = sanitizeLocalEditUtf8(
         copy.name + " " + owner_->trKey(QStringLiteral("副本")).toStdString(),

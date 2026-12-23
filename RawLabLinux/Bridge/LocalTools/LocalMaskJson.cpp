@@ -44,6 +44,7 @@ inline QString kindToWire(MaskComponentKind k) {
         case MaskComponentKind::LuminanceRange: return QStringLiteral("luminance_range");
         case MaskComponentKind::ColorRange: return QStringLiteral("color_range");
         case MaskComponentKind::LowSatProtect: return QStringLiteral("low_sat_protect");
+        case MaskComponentKind::Raster: return QStringLiteral("raster");
     }
     return QStringLiteral("radial_gradient");
 }
@@ -55,7 +56,25 @@ inline bool kindFromWire(const QString& s, MaskComponentKind& out) {
     if (s == QStringLiteral("luminance_range")) { out = MaskComponentKind::LuminanceRange; return true; }
     if (s == QStringLiteral("color_range")) { out = MaskComponentKind::ColorRange; return true; }
     if (s == QStringLiteral("low_sat_protect")) { out = MaskComponentKind::LowSatProtect; return true; }
+    if (s == QStringLiteral("raster")) { out = MaskComponentKind::Raster; return true; }
     return false;
+}
+
+bool isBase64Text(QStringView data) noexcept {
+    if (data.size() < 4 || data.size() > static_cast<qsizetype>(kLocalMaskMaxRasterDataChars) || data.size() % 4 != 0) {
+        return false;
+    }
+    if (data.endsWith(u'=')) data.chop(1);
+    if (data.endsWith(u'=')) data.chop(1);
+    return std::all_of(data.cbegin(), data.cend(), [](QChar ch) {
+        const char16_t c = ch.unicode();
+        return (c >= u'A' && c <= u'Z') || (c >= u'a' && c <= u'z') || (c >= u'0' && c <= u'9') || c == u'+' || c == u'/';
+    });
+}
+
+uint32_t rasterSideFromJson(const QJsonValue& value) noexcept {
+    const double side = value.toDouble(0.0);
+    return side >= 1.0 && side <= kLocalMaskMaxRasterSide && side == std::floor(side) ? static_cast<uint32_t>(side) : 0u;
 }
 
 inline QString opToWire(MaskBooleanOp op) {
@@ -320,6 +339,33 @@ LowSatProtectMaskParams LowSatProtectMaskParams::fromJson(const QJsonObject& obj
     return p.normalized();
 }
 
+std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonObject& obj) {
+    static const QStringList kKeys = {
+        QStringLiteral("width"), QStringLiteral("height"), QStringLiteral("encoding"),
+        QStringLiteral("data"), QStringLiteral("source")
+    };
+    auto out = std::make_shared<RasterMaskParams>();
+    out->json = obj;
+    const uint32_t width = rasterSideFromJson(obj.value(QStringLiteral("width")));
+    const uint32_t height = rasterSideFromJson(obj.value(QStringLiteral("height")));
+    const QString data = obj.value(QStringLiteral("data")).toString();
+    const QJsonValue sourceValue = obj.value(QStringLiteral("source"));
+    const QString source = sourceValue.toString();
+    const QStringList keys = obj.keys();
+    const bool valid = width != 0u && height != 0u &&
+        obj.value(QStringLiteral("encoding")).toString() == QStringLiteral("zlib-r8") && isBase64Text(data) &&
+        (sourceValue.isUndefined() || sourceValue.isString()) &&
+        source.size() <= static_cast<qsizetype>(kLocalMaskMaxRasterSourceBytes) &&
+        std::all_of(source.cbegin(), source.cend(), [](QChar c) { return c >= u' ' && c <= u'~'; }) &&
+        std::all_of(keys.cbegin(), keys.cend(), [](const QString& key) { return kKeys.contains(key); });
+    if (valid) {
+        out->width = width;
+        out->height = height;
+        out->dataChars = static_cast<size_t>(data.size());
+    }
+    return out;
+}
+
 QJsonObject MaskComponentState::toJson() const {
     const auto n = normalized();
     QJsonObject obj;
@@ -336,6 +382,7 @@ QJsonObject MaskComponentState::toJson() const {
         case MaskComponentKind::LuminanceRange: obj.insert(QStringLiteral("luminance_range"), n.luminanceRange.toJson()); break;
         case MaskComponentKind::ColorRange: obj.insert(QStringLiteral("color_range"), n.colorRange.toJson()); break;
         case MaskComponentKind::LowSatProtect: obj.insert(QStringLiteral("low_sat_protect"), n.lowSatProtect.toJson()); break;
+        case MaskComponentKind::Raster: obj.insert(QStringLiteral("raster"), n.raster ? n.raster->json : QJsonObject{}); break;
     }
     return obj;
 }
@@ -357,6 +404,7 @@ QVariantMap MaskComponentState::toVariantMap() const {
         case MaskComponentKind::LuminanceRange: m.insert(QStringLiteral("luminanceRange"), n.luminanceRange.toVariantMap()); break;
         case MaskComponentKind::ColorRange: m.insert(QStringLiteral("colorRange"), n.colorRange.toVariantMap()); break;
         case MaskComponentKind::LowSatProtect: m.insert(QStringLiteral("lowSatProtect"), n.lowSatProtect.toVariantMap()); break;
+        case MaskComponentKind::Raster: break;  // 面板没有可调的参数，也不把整段数据送进 QML
     }
     return m;
 }
@@ -389,6 +437,9 @@ MaskComponentState MaskComponentState::fromJson(const QJsonObject& obj, bool* ok
         case MaskComponentKind::LowSatProtect:
             c.lowSatProtect = LowSatProtectMaskParams::fromJson(
                 obj.value(QStringLiteral("low_sat_protect")).isObject() ? obj.value(QStringLiteral("low_sat_protect")).toObject() : obj.value(QStringLiteral("lowSatProtect")).toObject());
+            break;
+        case MaskComponentKind::Raster:
+            c.raster = RasterMaskParams::fromJson(obj.value(QStringLiteral("raster")).toObject());
             break;
     }
     if (ok) *ok = true;
