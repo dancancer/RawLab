@@ -256,7 +256,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 针对高感暗光场景，Apple Silicon Mac（Core ML）与 Windows x64（DirectML/D3D12）提供双模式 **AI 降噪 v2**：
 
 1. 展开 **细节 → 降噪**（或 **设置 → 性能与 AI**）。
-2. 首次使用时点击 **下载模型**（macOS 约 **124 MB**，Windows 约 **249 MB**），等待 SHA-256 校验。
+2. 首次使用时点击 **下载模型**（macOS 约 **124 MB**，Windows 约 **249 MB**），等待 SHA-256 校验。若直连 GitHub 较慢或需离线安装，参见 [AI 模型手动下载与国内镜像一键安装指南](ai-model-installation.zh-CN.md)。
 3. 选择 **`Fast`**（Ansel，高速低显存）或 **`Quality`**（DualDn RAW + NAFNet，极致细节），调节 **0–100%** 混合强度。
 
 ![RawLab for Mac 细节降噪面板：硬件 GPU AI 降噪与线性光域小波降噪](../images/manual/mac-denoise-zh.jpg)
@@ -564,7 +564,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 | --- | --- | --- |
 | macOS 首次提示“无法验证开发者” | 固定自签名证书，未做 Apple 公证 | **系统设置 → 隐私与安全性 → 仍要打开** |
 | Windows SmartScreen 警告 | 未使用商业 Authenticode 证书 | **更多信息 → 仍要运行**（自动更新校验 P-256 签名） |
-| 找不到 AI 降噪或提示不支持 | Intel Mac、移动端、未下载模型或缺少 DirectML 显卡 | 仅 Apple Silicon Mac 与 Windows x64 DirectML 独显支持；在 **设置 → 性能与 AI** 下载模型 |
+| 找不到 AI 降噪或提示不支持 | Intel Mac、移动端、未下载模型或缺少 DirectML 显卡 | 仅 Apple Silicon Mac 与 Windows x64 DirectML 独显支持；在 **设置 → 性能与 AI** 下载模型，或参考 [AI 模型手动/镜像安装指南](ai-model-installation.zh-CN.md) |
 | 导出大图或开蒙版报错渲染失败 | 手动设为 **强制 GPU** 且显存不足 | 在 **设置 → 性能与 AI** 改回 **GPU 自动**（或切至 `Fast` AI 降噪） |
 | 提示“外部外观缺失” | `.cube` / `.rlook` / `.dcp` 文件被移动或删除 | 放回原位、重新导入或切换内置外观 |
 | HDR 模式无法使用局部蒙版或污点修复 | `Mask Stack v1` 与 `Spot Heal v1` 仅支持 SDR | 切回 SDR 编辑轨道执行局部精修 |

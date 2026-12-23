@@ -256,7 +256,7 @@ RawLab `0.18.0` compiles the open-source (`GPL-3.0-only`) **RawLab Analog** spec
 For high-ISO scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs (DirectML/D3D12) support dual-mode **AI Denoise v2**:
 
 1. Open **Detail → Denoise** (or **Settings → Performance & AI**).
-2. Click **Download Model** on first use (**~124 MB** on macOS, **~249 MB** on Windows) and wait for SHA-256 verification.
+2. Click **Download Model** on first use (**~124 MB** on macOS, **~249 MB** on Windows) and wait for SHA-256 verification. For slow/offline networks or mirror installation, see the [AI Model Installation Guide](ai-model-installation.md).
 3. Pick **`Fast`** (Ansel) for speed/lower VRAM or **`Quality`** (DualDn RAW + NAFNet) for maximum detail recovery, and blend from **0–100%**.
 
 ![RawLab for Mac Detail Denoise panel with Hardware GPU AI Denoise and Linear-Light Wavelet controls](../images/manual/mac-denoise-en.jpg)
@@ -564,7 +564,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | --- | --- | --- |
 | macOS blocks first launch ("unidentified developer") | Self-signed release build without Apple notarization | **System Settings → Privacy & Security → Open Anyway** |
 | Windows SmartScreen warning | Release installer lacks commercial Authenticode | **More info → Run anyway** (auto-updates verify P-256 signatures) |
-| AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** |
+| AI Denoise missing or disabled | Intel Mac, mobile, missing model download, or non-DirectML GPU | Requires Apple Silicon Mac or Windows x64 DirectML GPU; download weights in **Settings → Performance & AI** or follow the [AI Model Installation Guide](ai-model-installation.md) |
 | Rendering error on large exports or masks | Acceleration set to **Force GPU** under low VRAM | Switch back to **GPU Auto** in **Settings → Performance & AI** (or use `Fast` AI denoise mode) |
 | "Missing external look" warning | Referenced `.cube` / `.rlook` / `.dcp` moved or deleted | Restore file, re-import, or pick another look |
 | Cannot add Local Masks or Spot Heal in HDR mode | `Mask Stack v1` and `Spot Heal v1` are SDR-only | Switch to the SDR edit track for local retouching |
