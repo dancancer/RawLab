@@ -1,5 +1,6 @@
 package com.rawlab.android.settings
 
+import com.rawlab.android.engine.CanonicalEditRecipe
 import com.rawlab.android.engine.toCanonicalRecipeJson
 import com.rawlab.android.engine.toSdrSessionStateJson
 import org.json.JSONObject
@@ -92,6 +93,15 @@ class RasterMaskTest {
         val vector = EditSettings(localMasks = stack(LocalMaskComponent(id = "c1", kind = MaskComponentKind.BRUSH)))
         assertEquals(22, schema(vector))
         assertFalse(StructuredSettingsCodec.encode(vector, "photo_edit").contains("raster"))
+    }
+
+    @Test fun schema28RecipePassesNativeValidation() {
+        for (isRaster in listOf(false, true)) {
+            val recipe = JSONObject(EditSettings(localMasks = stack(component("c1", raster()))).toCanonicalRecipeJson(isRaster = isRaster))
+            recipe.getJSONObject("input").put("path", if (isRaster) "/tmp/in.jpg" else "/tmp/in.arw")
+            recipe.put("output", JSONObject().put("path", "/tmp/out.jpg").put("format", "jpeg"))
+            CanonicalEditRecipe.validateRecipeJson(recipe.toString())
+        }
     }
 
     @Test fun acceptsTheContractLimitsAndRejectsOneStepBeyondThem() {
