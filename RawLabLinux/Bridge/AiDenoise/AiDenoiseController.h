@@ -142,13 +142,14 @@ private:
         uint32_t wbMode = 0u;
         float temperature = 0.0f;
         float tint = 0.0f;
+        std::optional<float> recipeTint;  // 相对相机色调的偏移
         bool quality = false;
         LensCorrectionState lens{};
 
         bool operator==(const PhotoIdentity& o) const {
             return path == o.path && deviceId == o.deviceId && processingVersion == o.processingVersion &&
                    x3fMode == o.x3fMode && wbMode == o.wbMode && temperature == o.temperature && tint == o.tint &&
-                   quality == o.quality && lens == o.lens;
+                   recipeTint == o.recipeTint && quality == o.quality && lens == o.lens;
         }
     };
     struct ModelSnapshot {

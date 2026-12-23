@@ -29,6 +29,7 @@ struct Editor {
     QTemporaryDir data;
     std::shared_ptr<FakeAiCore> core = std::make_shared<FakeAiCore>();
     ModelPackage package;
+    int debounceMs = 20;
     rawlab::DevelopController controller;
 
     Editor() {
@@ -51,7 +52,7 @@ struct Editor {
         services.descriptor = package.descriptor(url);
         services.overrideDirectory = overrideDirectory;
         services.download.allowLoopbackHttp = true;
-        services.debounceMs = 20;
+        services.debounceMs = debounceMs;
         ai().setServices(services);
     }
 
@@ -511,6 +512,70 @@ private slots:
         editor.ai().setEnabled(false);
         QTRY_COMPARE(held.cancelled.load(), 3);
         QCOMPARE(editor.ai().phase(), Phase::Ready);
+    }
+
+    void recipeTintAndStrengthRestartProcessingOnce() {
+        // 配方的色调随强度叠加到白平衡，“拍摄时”模式也一样；核心按叠加后的白平衡找结果。
+        Editor editor;
+        editor.debounceMs = 200;
+        editor.installModel();
+        HeldPrepare held;
+        held.install(*editor.core);
+        editor.open();
+        editor.ai().activate();
+        QTRY_VERIFY(editor.ai().canStart());
+        editor.ai().setEnabled(true);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{1});
+        const auto recipeWhiteBalance = [&editor](size_t index) {
+            const QJsonObject recipe = QJsonDocument::fromJson(QByteArray::fromStdString(editor.core->requests()[index].editStateJson))
+                .object().value(QStringLiteral("edits")).toObject().value(QStringLiteral("master_recipe")).toObject();
+            return qMakePair(recipe.value(QStringLiteral("tint")).toDouble(), recipe.value(QStringLiteral("strength")).toDouble());
+        };
+
+        editor.controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+        QCOMPARE(editor.controller.darkroomState().params.wbMode, 0u);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{2});
+        QCOMPARE(recipeWhiteBalance(1), qMakePair(4.0, 1.0));
+
+        // 拖动期间不处理，停下后只处理一次，并且用的是停下时的强度。
+        for (const double strength : {0.9, 0.8, 0.7, 0.6, 0.5}) {
+            editor.controller.setLookStrength(strength, true);
+            QTest::qWait(10);
+        }
+        editor.controller.setLookStrength(0.5, false);
+        QCOMPARE(editor.core->requests().size(), size_t{2});
+        QTRY_COMPARE(editor.core->requests().size(), size_t{3});
+        QCOMPARE(recipeWhiteBalance(2), qMakePair(4.0, 0.5));
+        editor.controller.setExposureEv(0.7);
+        QTest::qWait(300);
+        QCOMPARE(editor.core->requests().size(), size_t{3});
+
+        // 自定义白平衡加配方：配方的色调是相对相机的，数值相同的绝对色调不是同一个白平衡。
+        editor.controller.setWbTempKelvin(5000.0);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{4});
+        editor.controller.setLookStrength(1.0);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{5});
+        editor.controller.setNeutralLook();
+        QCOMPARE(editor.controller.darkroomState().params.wbTint, 4.0f);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{6});
+    }
+
+    void looksThatDoNotChangeWhiteBalanceReuseTheResult() {
+        Editor editor;
+        editor.installModel();
+        HeldPrepare held;
+        held.install(*editor.core);
+        editor.open();
+        editor.ai().activate();
+        QTRY_VERIFY(editor.ai().canStart());
+        editor.controller.applyMasterRecipe(QStringLiteral("hamada_daylight_v2"));
+        editor.controller.setLookStrength(0.0);
+        editor.ai().setEnabled(true);
+        QTRY_COMPARE(editor.core->requests().size(), size_t{1});
+        // 强度为 0 的配方不改白平衡；去掉配方时回填的相机色调也不改。
+        editor.controller.setNeutralLook();
+        QTest::qWait(150);
+        QCOMPARE(editor.core->requests().size(), size_t{1});
     }
 
     void savedAiPhotoWaitsForTheResultAndStopsAfterFailure() {

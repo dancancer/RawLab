@@ -14,9 +14,17 @@ AiDenoiseController::PhotoIdentity AiDenoiseController::currentIdentity() const 
     out.processingVersion = params.processingVersion;
     out.x3fMode = params.x3fMode;
     out.wbMode = params.wbMode;
-    if (params.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE)) {
-        // “拍摄时”模式下，读到相机数值会回填色温，但不改变白平衡本身。
-        out.temperature = params.wbTempKelvin;
+    // “拍摄时”模式下，读到相机数值会回填色温和色调，但不改变白平衡本身。
+    const bool customWb = params.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
+    if (customWb) out.temperature = params.wbTempKelvin;
+    const bool recipe = owner_->state_.lookKind == QStringLiteral("recipe") &&
+                        owner_->catalog_.findMasterRecipe(owner_->state_.lookId) != nullptr;
+    // 配方的色调叠加在相机数值上，并随配方强度变化，“拍摄时”模式也一样。相机数值要等第一帧才知道，
+    // 所以这里只记偏移；换算成绝对色调的话，读到相机数值就会多处理一次。
+    const float recipeTint = recipe ? params.wbTint * params.lookStrength : 0.0f;
+    if (recipe && (customWb || recipeTint != 0.0f)) {
+        out.recipeTint = recipeTint;
+    } else if (customWb) {
         out.tint = params.wbTint;
     }
     out.quality = params.aiDenoiseQuality;
