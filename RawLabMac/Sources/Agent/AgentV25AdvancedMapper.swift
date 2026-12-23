@@ -386,17 +386,21 @@ public enum AgentV25AdvancedMapper {
         }
         guard var components = layer["components"] as? [[String: Any]] else {
             // 没有组件列表的图层会被当成一个新形状，不能让它顶替已有的图像蒙版。
-            if let raster = rasters.first, !namesShape(layer) { throw notFound(raster.id) }
+            if isRaster(layer) {
+                if (layer["raster"] as? [String: Any])?["data"] == nil { throw notFound(layerID) }
+            } else if let raster = rasters.first, !namesShape(layer) {
+                throw notFound(raster.id)
+            }
             return
         }
         for index in components.indices {
             let id = components[index]["id"] as? String ?? ""
-            let given = components[index]["raster"] ?? [String: Any]()
             guard isRaster(components[index]) else {
                 if !namesShape(components[index]), rasters.contains(where: { $0.id == id }) { throw notFound(id) }
                 continue
             }
-            guard let given = given as? [String: Any], given["data"] == nil else { continue }
+            let raster = components[index]["raster"]
+            guard let given = isAbsent(raster) ? [:] : raster as? [String: Any], given["data"] == nil else { continue }
             let matches = rasters.filter { raster in
                 raster.id == id && given.allSatisfy { raster.fields[$0.key] == $0.value as? NSObject }
             }
@@ -407,13 +411,20 @@ public enum AgentV25AdvancedMapper {
         layer["components"] = components
     }
 
-    private static func isRaster(_ component: [String: Any]) -> Bool {
-        component["kind"] as? String == "raster" || (component["kind"] == nil && component["raster"] != nil)
+    private static func isRaster(_ dict: [String: Any]) -> Bool {
+        dict["kind"] as? String == "raster" || (isAbsent(dict["kind"]) && !isAbsent(dict["raster"]))
     }
 
+    /// 是否明确写了一种参数形状。认不出的 kind 不算，否则会被简写格式当成径向渐变。
     private static func namesShape(_ dict: [String: Any]) -> Bool {
-        ["kind", "linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect", "raster"].contains { dict[$0] != nil }
+        let shapes = ["linear", "radial", "brush", "luminance_range", "color_range", "low_sat_protect"]
+        guard isAbsent(dict["kind"]) else {
+            return (dict["kind"] as? String).map { shapes.contains($0) || $0 == "linear_gradient" || $0 == "radial_gradient" } ?? false
+        }
+        return shapes.contains { !isAbsent(dict[$0]) }
     }
+
+    private static func isAbsent(_ value: Any?) -> Bool { value == nil || value is NSNull }
 
     private static func decodeStrict<T: Decodable>(_ type: T.Type, from object: Any) -> T? {
         guard JSONSerialization.isValidJSONObject(object),
@@ -458,7 +469,7 @@ public enum AgentV25AdvancedMapper {
         var rawComps = layerDict["components"] as? [[String: Any]] ?? []
         if rawComps.isEmpty {
             // 明确写成空列表表示删掉全部组件。
-            if layerDict["components"] is [Any], !namesShape(layerDict) { return [] }
+            if layerDict["components"] is [Any], !namesShape(layerDict), !isRaster(layerDict) { return [] }
             rawComps = [layerDict]
         }
         var components: [LocalMaskComponent] = []

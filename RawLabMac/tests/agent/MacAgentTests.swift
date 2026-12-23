@@ -1306,6 +1306,8 @@ struct MacAgentTests {
             ("other source", edited(0, 0, raster { $0["source"] = "test/1" })),
             ("no component list", edited(0) { $0["components"] = nil }),
             ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
+            ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),
+            ("unknown kind", edited(0, 0) { $0["kind"] = "subject" }),
         ] {
             let reply = try await apply(layers, mode: "replace")
             check(reply.error?.contains("Image mask not found") == true, "\(name): refused with a clear error (\(reply.error ?? "no error"))")
