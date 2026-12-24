@@ -61,7 +61,8 @@ dp2 Quattro、两份有损 DNG、A1 II 的未压缩/无损/有损/缩小模式�
 
 普通图像的 ICC+EXIF 色彩元数据回归在 Windows 原生 `windows_display_image` 测试中；设置
 `RAWLAB_TEST_SDR_HEIF` 和 `RAWLAB_TEST_SDR_HEIF_SIZE=宽x高` 可用一张外部 HEIF 样片补充
-libheif 的方向、sRGB 和预览回归。带 HDR 增益图的 HEIF 必须走 HDR 入口，不会被降级为普通 SDR。
+libheif 的方向、sRGB 和预览回归。带 HDR 增益图的 HEIF 必须走 HDR 入口，不会被降级为普通 SDR；
+只有还没有 HDR 编辑的 Linux 应用例外，它按文件里的 SDR 图像打开并在状态栏说明。
 用户原始 JPEG 可通过 `RAWLAB_TEST_RASTER` 运行 Apple 图像测试；Android 使用
 `rawlabTestSonyArw6` / `rawlabTestRaster` Gradle 属性及 `ExternalPhotoImportInstrumentedTest`。
 
