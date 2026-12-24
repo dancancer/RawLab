@@ -88,6 +88,46 @@ extension SubjectMaskChecks {
         model.resetAllLocalMasks(); try check(model.saveEdits(), "brush fixture resets"); try rendered(model)
     }
 
+    /// 关掉的蒙版显示只对当前照片有效。
+    static func overlaySwitchChecks(_ model: EditorModel, photo: URL, other: URL) throws {
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        // 全程停在蒙版面板里，只换照片。
+        func open(_ url: URL) throws {
+            model.open(url)
+            try wait("photo switched") { model.file == url && !model.importing }
+            try rendered(model)
+        }
+        func hideMaskArea() { model.maskOverlayEnabled = false }
+        try open(photo)
+        model.selectLocalEditMode(.localMasks)
+        _ = try selectSubject(model); try rendered(model)
+        try wait("mask area is drawn") { model.maskOverlayImage != nil }
+        hideMaskArea()
+        model.settings.contrast = 1.1
+        try check(model.saveEdits(), "edit with a hidden mask area saves"); try rendered(model)
+        try check(!model.maskOverlayEnabled && model.maskOverlayImage == nil, "editing the same photo keeps the mask area hidden")
+
+        try open(other)
+        try check(model.maskOverlayEnabled && model.localEditMode == .localMasks, "another photo shows its mask area again")
+        hideMaskArea()
+        try open(photo)
+        try check(model.maskOverlayEnabled, "coming back to a photo shows its mask area again")
+        try wait("mask area is drawn again") { model.maskOverlayImage != nil }
+
+        // 带 HDR 信息、按 SDR 编辑的照片打开时直接用现成结果。
+        let probe = model.probeHDRSource
+        defer { model.probeHDRSource = probe }
+        model.probeHDRSource = { url, fallback in url == photo ? HDRSourceInfo(native: sony2fuji_hdr_source_info_v1()) : try probe(url, fallback) }
+        hideMaskArea()
+        try open(other)
+        try open(photo)
+        try check(model.sourceIsHDR && !model.settings.isHDREditing && model.maskOverlayEnabled, "HDR photo edited in SDR opens with the switch on")
+        try wait("mask area is drawn on an HDR photo edited in SDR") { model.maskOverlayImage != nil }
+
+        model.resetAllLocalMasks(); model.settings.contrast = 1
+        try check(model.saveEdits(), "overlay fixture resets"); try rendered(model)
+    }
+
     /// 笔画数和点数到上限时，要么照常生效，要么不开始画；绝不能留下无效的蒙版。
     private static func limitChecks(_ model: EditorModel, photoChanged: ((x: Int, y: Int), Int) throws -> Bool) throws {
         let entry = model.settings.localMaskSettings

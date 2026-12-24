@@ -41,6 +41,7 @@ enum SubjectMaskChecks {
         try geometryChecks(model)
         try undoChecks(model)
         try brushChecks(model)
+        try overlaySwitchChecks(model, photo: photo, other: other)
         try staleResultChecks(model, photo: photo, other: other)
         try failureChecks(model)
         try lensChangeChecks(model, raw: raw, other: other)
