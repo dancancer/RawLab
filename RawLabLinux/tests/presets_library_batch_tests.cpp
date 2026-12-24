@@ -7,6 +7,7 @@
 #include "Bridge/Workflow/BatchExportRunner.h"
 #include "Bridge/Workflow/PresetStoreBridge.h"
 #include "Bridge/Workflow/WorkflowController.h"
+#include "Workspace/ExternalStoreWatcher.h"
 #include "Workspace/WorkspaceFolderModel.h"
 #include "Workspace/XmpSidecarMetadata.h"
 #include "sony2fuji_c.h"
@@ -73,6 +74,48 @@ class PresetsLibraryBatchTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void testFirstPresetSaveInNewStoreIsNotExternal() {
+        QTemporaryDir sourceDir;
+        QTemporaryDir photoDir;
+        QVERIFY(sourceDir.isValid() && photoDir.isValid());
+        rawlab::DevelopController ctrl;
+        ctrl.setDataDir(sourceDir.path());
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setAutoSaveTimerEnabled(false);
+        ctrl.openFile(createTestPng(photoDir.filePath(QStringLiteral("p.png")), QColor(90, 120, 160)));
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
+        ctrl.setContrast(0.30, false);
+        QVERIFY2(ctrl.workflow()->saveCurrentAsPreset(QStringLiteral("Source"), ctrl.workflow()->defaultPresetScope(), false),
+                 qPrintable(ctrl.workflow()->presetStatusMessage()));
+        rawlab::PresetStoreBridge source;
+        source.setDataDir(sourceDir.path());
+        QVector<rawlab::UserPresetEntry> presets;
+        QVERIFY(source.listPresets(presets));
+        QCOMPARE(presets.size(), 1);
+
+        // 从这里起不进入事件循环，监视器没有机会先看到新建的数据库。
+        for (const bool externalWrite : {false, true}) {
+            QTemporaryDir newDir;
+            QVERIFY(newDir.isValid());
+            rawlab::ExternalStoreWatcher watcher;
+            watcher.setDataDir(newDir.path());
+            QSignalSpy spy(&watcher, &rawlab::ExternalStoreWatcher::externalPresetsChanged);
+            rawlab::PresetStoreBridge store;
+            store.setDataDir(newDir.path());
+            QString err;
+            if (externalWrite) {
+                QVERIFY2(store.savePreset(QStringLiteral("Other process"), presets[0].payload, false, nullptr, nullptr, &err),
+                         qPrintable(err));
+            }
+            rawlab::PresetWriteStamp stamp;
+            QVERIFY2(store.savePreset(QStringLiteral("Mine"), presets[0].payload, false, nullptr, &stamp, &err), qPrintable(err));
+            QVERIFY(stamp.valid);
+            watcher.recordSelfPresetWriteStamp(stamp.presetsNotifySeq, stamp.presetsJsonSha256);
+            watcher.checkNow();
+            QCOMPARE(spy.count(), externalWrite ? 1 : 0);
+        }
+    }
+
     void testPresetCrudCorruptAndHotReload() {
         QTemporaryDir dataDir;
         QTemporaryDir photoDir;
