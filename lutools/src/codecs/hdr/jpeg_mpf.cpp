@@ -276,7 +276,7 @@ bool declaresGainMapHeader(int marker, const uint8_t* data, size_t size) {
     return false;
 }
 
-bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range) {
+bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range, bool* gainMap) {
     if (range.end <= range.start || range.end - range.start < 4) return false;
     reader.setLimit(range.end);
     if (!reader.seek(range.start) || reader.word() != 0xffd8) return false;
@@ -293,7 +293,10 @@ bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range) {
         if (!sawScan && (marker == 0xe1 || marker == 0xe2)) {
             std::vector<uint8_t> payload(payloadSize);
             if (!reader.read(payload.data(), payload.size())) return false;
-            if (declaresGainMapHeader(marker, payload.data(), payload.size())) return false;
+            if (declaresGainMapHeader(marker, payload.data(), payload.size())) {
+                if (!gainMap) return false;
+                *gainMap = true;
+            }
         } else {
             if (!reader.skip(payloadSize)) return false;
         }
@@ -350,7 +353,7 @@ PrimaryStreamState classifyPrimaryStream(JpegReader& reader) {
     return next == 0xd8 ? PrimaryStreamState::HasSecondaryStream : PrimaryStreamState::SingleStream;
 }
 
-int inspectSdrJpegMpfImpl(JpegReader& reader) {
+int inspectSdrJpegMpfImpl(JpegReader& reader, bool* gainMap) {
     if (reader.word() != 0xffd8) return 0;
     const auto fileSize = reader.limit();
     MpfIndex index;
@@ -411,17 +414,22 @@ int inspectSdrJpegMpfImpl(JpegReader& reader) {
         }
     }
     if (!hasNonZeroTail) return 0;
-    if (primaryGainMap) return -1;
+    if (primaryGainMap) {
+        if (!gainMap) return -1;
+        *gainMap = true;
+    }
 
     index.ranges.front().end = primaryEnd;
     for (size_t image = 1; image < index.ranges.size(); ++image) {
         const auto& range = index.ranges[image];
-        if (!range.supportedType || !range.inBounds || range.start < primaryEnd) return -1;
+        const bool isGainMap = gainMap && range.type == kGainMapType;
+        if (isGainMap) *gainMap = true;
+        if ((!range.supportedType && !isGainMap) || !range.inBounds || range.start < primaryEnd) return -1;
         for (size_t prev = 1; prev < image; ++prev) {
             const auto& earlier = index.ranges[prev];
             if (range.start < earlier.end && earlier.start < range.end) return -1;
         }
-        if (!validAuxiliaryJpeg(reader, range)) return -1;
+        if (!validAuxiliaryJpeg(reader, range, gainMap)) return -1;
     }
     return static_cast<int>(index.ranges.size());
 }
@@ -443,14 +451,15 @@ bool jpegHasSecondaryStream(const void* data, size_t size) {
     return classifyPrimaryStream(reader) == PrimaryStreamState::HasSecondaryStream;
 }
 
-int inspectSdrJpegMpf(const std::filesystem::path& path) {
+int inspectSdrJpegMpf(const std::filesystem::path& path, bool* gainMap) {
+    if (gainMap) *gainMap = false;
     JpegReader reader(path);
-    return inspectSdrJpegMpfImpl(reader);
+    return inspectSdrJpegMpfImpl(reader, gainMap);
 }
 
 int inspectSdrJpegMpf(const void* data, size_t size) {
     JpegReader reader(data, size);
-    return inspectSdrJpegMpfImpl(reader);
+    return inspectSdrJpegMpfImpl(reader, nullptr);
 }
 
 }

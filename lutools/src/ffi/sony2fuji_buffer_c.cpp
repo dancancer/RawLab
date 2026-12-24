@@ -69,6 +69,35 @@ sony2fuji_status sony2fuji_load_display_preview(
     }
 }
 
+sony2fuji_status sony2fuji_load_display_sdr_base(
+    const char* path,
+    uint32_t edge,
+    sony2fuji_buffer* out_buffer,
+    uint32_t* oriented_source_width,
+    uint32_t* oriented_source_height,
+    int32_t* out_is_hdr
+) {
+    if (oriented_source_width) *oriented_source_width = 0;
+    if (oriented_source_height) *oriented_source_height = 0;
+    if (out_is_hdr) *out_is_hdr = 0;
+    if (!out_buffer) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *out_buffer = {};
+    try {
+        sony2fuji::OwnedPixelBuffer owned;
+        bool hasGainMap = false;
+        const auto status = sony2fuji::loadDisplaySdrBase(
+            path, edge, owned, oriented_source_width, oriented_source_height, hasGainMap);
+        if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
+        *out_buffer = toFfiBuffer(owned);
+        if (out_is_hdr) *out_is_hdr = hasGainMap ? 1 : 0;
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
 sony2fuji_status sony2fuji_compute_histogram(
     const sony2fuji_buffer* buffer,
     uint32_t bins,

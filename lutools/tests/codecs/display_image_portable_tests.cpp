@@ -2,6 +2,7 @@
 #include "codecs/raster/display_image.h"
 #include "codecs/raster/icc_profiles.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_hdr.h"
 
 #include <jpeglib.h>
 #include <spng.h>
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -865,6 +867,244 @@ void testExifColorimetricAndDcfR03AdobeRgb(const std::filesystem::path& dir) {
 #endif
 }
 
+
+#if defined(__APPLE__) || defined(_WIN32)
+void testSdrBaseOfHdrPhotos(const std::filesystem::path& dir) {
+    const auto path = dir / "plain.jpg";
+    writeFile(path, encodeJpegBytes(2, 1, {100, 120, 140, 80, 90, 100}, 95));
+    sony2fuji_buffer buffer{};
+    int32_t isHdr = 1;
+    checkPass(sony2fuji_load_display_sdr_base(path.u8string().c_str(), 0, &buffer, nullptr, nullptr, &isHdr) ==
+                      SONY2FUJI_STATUS_UNSUPPORTED &&
+                  buffer.data == nullptr && isHdr == 0,
+              "SDR base loading is reported as unsupported on platforms with HDR editing");
+}
+#else
+struct LoadedDisplay {
+    sony2fuji_status status = SONY2FUJI_STATUS_PROCESSING_ERROR;
+    sony2fuji_buffer buffer{};
+    uint32_t sourceWidth = 77, sourceHeight = 77;
+    int32_t isHdr = 77;
+    LoadedDisplay() = default;
+    LoadedDisplay(LoadedDisplay&& other) noexcept
+        : status(other.status), buffer(other.buffer), sourceWidth(other.sourceWidth),
+          sourceHeight(other.sourceHeight), isHdr(other.isHdr) { other.buffer = {}; }
+    ~LoadedDisplay() { sony2fuji_release_buffer(&buffer); }
+
+    bool samePixels(const LoadedDisplay& other) const {
+        return status == SONY2FUJI_STATUS_OK && other.status == SONY2FUJI_STATUS_OK &&
+               buffer.width == other.buffer.width && buffer.height == other.buffer.height &&
+               buffer.pixel_format == other.buffer.pixel_format && buffer.size_bytes == other.buffer.size_bytes &&
+               std::memcmp(buffer.data, other.buffer.data, buffer.size_bytes) == 0;
+    }
+    bool refused() const {
+        return status == SONY2FUJI_STATUS_UNSUPPORTED && buffer.data == nullptr && sourceWidth == 0 &&
+               sourceHeight == 0 && isHdr == 0;
+    }
+};
+
+LoadedDisplay loadSdrBase(const std::filesystem::path& path, uint32_t edge = 0) {
+    LoadedDisplay out;
+    out.status = sony2fuji_load_display_sdr_base(
+        path.string().c_str(), edge, &out.buffer, &out.sourceWidth, &out.sourceHeight, &out.isHdr);
+    return out;
+}
+
+LoadedDisplay loadOrdinary(const std::filesystem::path& path, uint32_t edge = 0) {
+    LoadedDisplay out;
+    out.isHdr = out.sourceWidth = out.sourceHeight = 0;
+    out.status = edge == 0
+        ? sony2fuji_load_display_image(path.string().c_str(), &out.buffer)
+        : sony2fuji_load_display_preview(path.string().c_str(), edge, &out.buffer, &out.sourceWidth, &out.sourceHeight);
+    return out;
+}
+
+sony2fuji_status probeHdr(const std::filesystem::path& path) {
+    sony2fuji_hdr_source_info_v1 info{};
+    info.version = 1;
+    info.struct_size = sizeof(info);
+    sony2fuji_hdr_diagnostic_v1 diagnostic{};
+    diagnostic.version = 1;
+    diagnostic.struct_size = sizeof(diagnostic);
+    return sony2fuji_hdr_probe(path.string().c_str(), &info, &diagnostic);
+}
+
+struct GainMapJpeg {
+    Bytes bytes;
+    size_t auxiliaryOffsetField = 0;
+};
+
+// Ultra HDR layout: hdrgm XMP and an MPF index in the primary image, then the gain map as a second JPEG.
+GainMapJpeg addGainMap(const Bytes& primary, const Bytes& gainMap, const std::string& version) {
+    Bytes head;
+    const auto put = [&head](uint32_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) head.push_back(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const std::string xmp = std::string("http://ns.adobe.com/xap/1.0/") + '\0' +
+        "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"" + version + "\"/>";
+    head = {0xff, 0xe1, static_cast<uint8_t>((xmp.size() + 2) >> 8), static_cast<uint8_t>(xmp.size() + 2)};
+    head.insert(head.end(), xmp.begin(), xmp.end());
+
+    constexpr uint32_t kSegment = 90, kTiffStart = 8, kEntries = 50;
+    const size_t segment = head.size();
+    const uint32_t primarySize = static_cast<uint32_t>(primary.size() + head.size() + kSegment);
+    const uint32_t tiffBase = static_cast<uint32_t>(2 + segment + kTiffStart);
+    head.insert(head.end(), {0xff, 0xe2, 0, kSegment - 2, 'M', 'P', 'F', 0, 'I', 'I', 42, 0});
+    put(8, 4);
+    put(3, 2);
+    put(0xb000, 2); put(7, 2); put(4, 4); head.insert(head.end(), {'0', '1', '0', '0'});
+    put(0xb001, 2); put(4, 2); put(1, 4); put(2, 4);
+    put(0xb002, 2); put(7, 2); put(32, 4); put(kEntries, 4);
+    put(0, 4);
+    put(0x00030000, 4); put(primarySize, 4); put(0, 4); put(0, 4);
+    put(0, 4); put(static_cast<uint32_t>(gainMap.size()), 4);
+    GainMapJpeg out;
+    out.auxiliaryOffsetField = 2 + head.size();
+    put(primarySize - tiffBase, 4); put(0, 4);
+    RAWLAB_REQUIRE(head.size() == segment + kSegment, "MPF segment size");
+
+    out.bytes = primary;
+    out.bytes.insert(out.bytes.begin() + 2, head.begin(), head.end());
+    out.bytes.insert(out.bytes.end(), gainMap.begin(), gainMap.end());
+    return out;
+}
+
+void testSdrBaseOfGainMapJpeg(const std::filesystem::path& dir) {
+    constexpr uint32_t kWidth = 1200, kHeight = 800;
+    std::vector<uint8_t> rgb(size_t(kWidth) * kHeight * 3);
+    for (uint32_t y = 0; y < kHeight; ++y) {
+        for (uint32_t x = 0; x < kWidth; ++x) {
+            auto* px = &rgb[(size_t(y) * kWidth + x) * 3];
+            px[0] = static_cast<uint8_t>(x * 255 / (kWidth - 1));
+            px[1] = static_cast<uint8_t>(y * 255 / (kHeight - 1));
+            px[2] = static_cast<uint8_t>((x / 16 + y / 16) % 2 * 160 + 40);
+        }
+    }
+    const Bytes p3Icc = sony2fuji::iccProfileBytes(sony2fuji::ExportColorSpace::DisplayP3);
+    const Bytes plain = encodeJpegBytes(kWidth, kHeight, rgb, 92, JCS_RGB, 3, &p3Icc, 6);
+    const Bytes gainMap = encodeJpegBytes(16, 8, std::vector<uint8_t>(16 * 8 * 3, 128), 90);
+    const auto plainPath = dir / "sdr-base-plain.jpg";
+    writeFile(plainPath, plain);
+    const auto hdr = addGainMap(plain, gainMap, "1.0");
+    const auto hdrPath = dir / "sdr-base-hdr.jpg";
+    writeFile(hdrPath, hdr.bytes);
+
+    for (const uint32_t edge : {0u, 256u}) {
+        const auto reference = loadOrdinary(plainPath, edge);
+        const auto ordinary = loadSdrBase(plainPath, edge);
+        const auto base = loadSdrBase(hdrPath, edge);
+        const std::string size = edge ? "preview" : "full size";
+        checkPass(ordinary.samePixels(reference) && ordinary.isHdr == 0,
+                  "Ordinary JPEG keeps its pixels through the SDR base loader, " + size);
+        checkPass(base.samePixels(reference) && base.isHdr == 1 && base.sourceWidth == kHeight &&
+                      base.sourceHeight == kWidth,
+                  "Gain-map JPEG yields the pixels, orientation and ICC conversion of the ordinary file, " + size);
+        checkPass(loadOrdinary(hdrPath, edge).refused(), "Gain-map JPEG stays refused by the existing loaders, " + size);
+    }
+
+    const auto newVersion = dir / "sdr-base-new-version.jpg";
+    writeFile(newVersion, addGainMap(plain, gainMap, "9.0").bytes);
+    checkPass(probeHdr(newVersion) != SONY2FUJI_STATUS_OK && loadSdrBase(newVersion).samePixels(loadOrdinary(plainPath)),
+              "SDR base does not depend on a readable gain map");
+
+    Bytes unindexed = plain;
+    const Bytes xmpOnly(hdr.bytes.begin() + 2, hdr.bytes.begin() + 4 + ((hdr.bytes[4] << 8) | hdr.bytes[5]));
+    unindexed.insert(unindexed.begin() + 2, xmpOnly.begin(), xmpOnly.end());
+    unindexed.insert(unindexed.end(), gainMap.begin(), gainMap.end());
+    const auto unindexedPath = dir / "sdr-base-unindexed.jpg";
+    writeFile(unindexedPath, unindexed);
+    {
+        const auto base = loadSdrBase(unindexedPath);
+        checkPass(base.samePixels(loadOrdinary(plainPath)) && base.isHdr == 1 && loadOrdinary(unindexedPath).refused(),
+                  "Gain-map JPEG without an MPF index yields its SDR base");
+    }
+
+    auto badRange = hdr.bytes;
+    badRange[hdr.auxiliaryOffsetField + 3] = 0x7f;
+    const auto badRangePath = dir / "sdr-base-bad-range.jpg";
+    writeFile(badRangePath, badRange);
+    checkPass(loadSdrBase(badRangePath).refused(), "Gain-map JPEG whose index points outside the file stays refused");
+    const auto truncatedPath = dir / "sdr-base-truncated.jpg";
+    writeFile(truncatedPath, Bytes(hdr.bytes.begin(), hdr.bytes.end() - 20));
+    checkPass(loadSdrBase(truncatedPath).refused(), "Gain-map JPEG with a truncated second image stays refused");
+
+    const auto applePath = std::filesystem::path(TEST_FIXTURE_DIR) / "hdr" / "apple-legacy-macos26.jpg";
+    std::ifstream appleFile(applePath, std::ios::binary);
+    const Bytes apple((std::istreambuf_iterator<char>(appleFile)), std::istreambuf_iterator<char>());
+    static constexpr uint8_t kSoi[] = {0xff, 0xd8, 0xff};
+    const auto appleMap = std::find_end(apple.begin(), apple.end(), std::begin(kSoi), std::end(kSoi));
+    const auto applePrimary = dir / "sdr-base-apple-primary.jpg";
+    writeFile(applePrimary, Bytes(apple.begin(), appleMap));
+    const auto appleBase = loadSdrBase(applePath);
+    checkPass(appleBase.samePixels(loadOrdinary(applePrimary)) && appleBase.isHdr == 1,
+              "Apple gain-map JPEG yields the pixels of its primary image");
+}
+
+// Linear patches written by fixtures/hdr/generate-charts.swift. Edges are skipped: chroma is subsampled.
+double chartError(const sony2fuji_buffer& buffer) {
+    static constexpr double kPatches[8][3] = {
+        {0.05, 0.05, 0.05}, {0.18, 0.18, 0.18}, {0.6, 0.6, 0.6}, {0.95, 0.95, 0.95},
+        {0.6, 0.05, 0.05}, {0.05, 0.5, 0.05}, {0.05, 0.08, 0.6}, {0.7, 0.5, 0.1},
+    };
+    double worst = 0;
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 128; ++x) {
+            if (x % 32 < 4 || x % 32 >= 28 || y % 32 < 4 || y % 32 >= 28) continue;
+            const auto* px = static_cast<const uint8_t*>(buffer.data) + size_t(y) * buffer.stride_bytes + x * 4;
+            for (int c = 0; c < 3; ++c) {
+                const double srgb = 1.055 * std::pow(kPatches[y / 32 * 4 + x / 32][c], 1 / 2.4) - 0.055;
+                worst = std::max(worst, std::abs(px[c] - srgb * 255));
+            }
+        }
+    }
+    return worst;
+}
+
+void testSdrBaseOfHdrHeif() {
+    const auto fixtures = std::filesystem::path(TEST_FIXTURE_DIR) / "hdr";
+    for (const char* name : {"chart-iso-gainmap.heic", "chart-apple-gainmap.heic"}) {
+        const auto path = fixtures / name;
+        const auto base = loadSdrBase(path);
+        checkPass(loadOrdinary(path).refused() && loadOrdinary(path, 64).refused(),
+                  std::string(name) + " is an HDR photo that the existing loaders refuse");
+        checkPass(base.status == SONY2FUJI_STATUS_OK && base.isHdr == 1 && base.buffer.width == 128 &&
+                      base.buffer.height == 64 && base.buffer.pixel_format == SONY2FUJI_PIXEL_RGBA8 &&
+                      chartError(base.buffer) <= 4,
+                  std::string(name) + " yields its SDR primary in sRGB");
+        const auto preview = loadSdrBase(path, 64);
+        checkPass(preview.status == SONY2FUJI_STATUS_OK && preview.isHdr == 1 && preview.buffer.width == 64 &&
+                      preview.buffer.height == 32 && preview.sourceWidth == 128 && preview.sourceHeight == 64,
+                  std::string(name) + " yields a bounded preview");
+    }
+    for (const char* name : {"chart-pq.heic", "chart-hlg.heic"}) {
+        checkPass(loadSdrBase(fixtures / name).refused() && loadOrdinary(fixtures / name).refused(),
+                  std::string(name) + " has no SDR image and stays refused");
+    }
+}
+
+void testSdrBaseOfHdrPhotos(const std::filesystem::path& dir) {
+    testSdrBaseOfGainMapJpeg(dir);
+    testSdrBaseOfHdrHeif();
+
+    const std::vector<uint16_t> rgb16 = {65535, 0, 257, 1234, 40000, 65000};
+    const auto png16 = dir / "sdr-base-16.png";
+    writeFile(png16, encodePngBytes(2, 1, 16, SPNG_COLOR_TYPE_TRUECOLOR, rgb16.data(), rgb16.size() * 2));
+    const auto deep = loadSdrBase(png16);
+    checkPass(deep.samePixels(loadOrdinary(png16)) && deep.buffer.pixel_format == SONY2FUJI_PIXEL_RGBA16 && deep.isHdr == 0,
+              "Other raster files keep their depth and pixels through the SDR base loader");
+
+    sony2fuji_buffer buffer{};
+    checkPass(sony2fuji_load_display_sdr_base(png16.string().c_str(), 0, &buffer, nullptr, nullptr, nullptr) ==
+                  SONY2FUJI_STATUS_OK,
+              "SDR base loader accepts missing optional outputs");
+    sony2fuji_release_buffer(&buffer);
+    checkPass(sony2fuji_load_display_sdr_base(png16.string().c_str(), 0, nullptr, nullptr, nullptr, nullptr) ==
+                      SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+                  loadSdrBase(dir / "missing.jpg").status == SONY2FUJI_STATUS_IO_ERROR,
+              "SDR base loader reports argument and file errors");
+}
+#endif
+
 }
 
 int main() {
@@ -875,6 +1115,7 @@ int main() {
     testRejectionsAndSpecialContainers(dir.path);
     testPreviewDownscaleAndDecodeCount(dir.path);
     testLargeDesktopTiffLimits(dir.path);
+    testSdrBaseOfHdrPhotos(dir.path);
     if (rawlab::test::failureCount() == 0) {
         std::cout << "PASS display_image_portable_tests\n";
     }

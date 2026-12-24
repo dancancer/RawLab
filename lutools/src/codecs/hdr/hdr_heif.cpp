@@ -236,7 +236,7 @@ Image decode(const heif_image_handle* handle,bool mono,uint32_t longEdge,
     return result;
 }
 
-DecodedSDRImage decodeSDR(const void* data,size_t size) {
+DecodedSDRImage decodeSDR(const void* data,size_t size,bool* gainMapBase=nullptr) {
     auto context=contextFromMemory(data,size);
     heif_image_handle* primary=nullptr;
     checked(heif_context_get_primary_image_handle(context.get(),&primary));
@@ -257,8 +257,10 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
         checked(heif_image_handle_get_auxiliary_type(auxiliary,&type));
         const bool gainMap=type && std::strcmp(type,"urn:com:apple:photo:2020:aux:hdrgainmap")==0;
         heif_image_handle_release_auxiliary_type(auxiliary,&type);
-        if (gainMap)
-            unsupported(kHdrReasonUnsupportedProtocol,"HDR HEIF requires HDR import");
+        if (gainMap) {
+            if (!gainMapBase) unsupported(kHdrReasonUnsupportedProtocol,"HDR HEIF requires HDR import");
+            *gainMapBase=true;
+        }
     }
     const int itemCount=heif_context_get_number_of_items(context.get());
     if (itemCount<0 || itemCount>65536)
@@ -266,8 +268,10 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
     std::vector<heif_item_id> itemIds(static_cast<size_t>(itemCount));
     heif_context_get_list_of_item_IDs(context.get(),itemIds.data(),itemCount);
     for (const auto item : itemIds)
-        if (heif_item_get_item_type(context.get(),item)==heif_fourcc('t','m','a','p'))
-            unsupported(kHdrReasonUnsupportedProtocol,"HDR HEIF requires HDR import");
+        if (heif_item_get_item_type(context.get(),item)==heif_fourcc('t','m','a','p')) {
+            if (!gainMapBase) unsupported(kHdrReasonUnsupportedProtocol,"HDR HEIF requires HDR import");
+            *gainMapBase=true;
+        }
     if (heif_image_handle_has_alpha_channel(primary))
         unsupported(kHdrReasonUnsupportedColor,"SDR HEIF must be opaque");
     const int lumaBits=heif_image_handle_get_luma_bits_per_pixel(primary);
@@ -389,7 +393,8 @@ DecodedSDRImage decodeSDRHEIFBytes(const void* data, size_t size) {
     admitMemory(static_cast<uint64_t>(size) * 2);
     return decodeSDR(data, size);
 }
-DecodedSDRImage decodeSDRHEIFFile(const char* path) {
+DecodedSDRImage decodeSDRHEIFFile(const char* path, bool* gainMap) {
+    if (gainMap) *gainMap=false;
     if (!path || !*path)
         throw Error(RenderStatus::InvalidArgument,kHdrReasonInputIo,
             kHdrFieldPath,"HEIF input path is empty");
@@ -408,7 +413,7 @@ DecodedSDRImage decodeSDRHEIFFile(const char* path) {
     if (!input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(size)))
         throw Error(RenderStatus::IoError,kHdrReasonInputIo,
             kHdrFieldPath,"Cannot read HEIF source");
-    return decodeSDR(bytes.data(),bytes.size());
+    return decodeSDR(bytes.data(),bytes.size(),gainMap);
 }
 DecodedImage decodeHEIF(const void* data,size_t size,uint32_t edge) {
     auto file=open(data,size);
