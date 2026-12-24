@@ -425,6 +425,25 @@ class EditorSubjectMaskStateHolderTest {
         assertEquals(SubjectMaskNotice.Added(selected = true, overlayHidden = true, BALANCED, BALANCED), subject.notice)
     }
 
+    @Test fun theMessageAboutTheNewLayerGoesOnceItIsNoLongerTrue() {
+        val changes = mapOf<String, Scene.() -> Unit>(
+            "the overlay was turned on" to { ui({ model.updateWorkspaceDraft(model.state.value.draft!!.withMaskSelection(overlayVisible = true)) }) },
+            "the layer was undone" to { ui({ model.undoDraft() }) },
+            "the layer was deleted" to { edit { emptyList() } },
+        )
+        for ((name, change) in changes) scene {
+            answer = { found(it.level) }
+            openTool()
+            awaitReady()
+            ui({ model.updateWorkspaceDraft(model.state.value.draft!!.withMaskSelection(overlayVisible = false)) })
+            select()
+            await("the layer is missing") { layers.size == 1 }
+            assertTrue(subject.notice is SubjectMaskNotice.Added)
+            change()
+            assertNull(name, subject.notice)
+        }
+    }
+
     // 框选
 
     @Test fun successClearsTheBoxAndFailureKeepsIt() = scene {
@@ -614,6 +633,8 @@ class EditorSubjectMaskStateHolderTest {
         ui({ holder.select() })
         settle()
         assertEquals("no room to start with", count, detections.size)
+        edit { it.dropLast(1) }
+        assertNull("the user did what the message asked for", subject.notice)
     }
 
     @Test fun masksMadeWithOtherLensSettingsAreReported() = scene {

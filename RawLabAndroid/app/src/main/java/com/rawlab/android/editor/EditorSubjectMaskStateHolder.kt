@@ -43,6 +43,10 @@ private const val SETTLE_MS = 300L
 private val EditorState.maskToolOpen: Boolean
     get() = draft?.group == AdjustmentGroup.LOCAL_MASKS && !edits.isHDREditing
 
+/** 有哪些图层，蒙版叠加开没开。 */
+private val EditorState.maskList: Pair<Boolean, List<String>>?
+    get() = draft?.run { maskOverlayVisible to value.localMasks.layers.map { it.id } }
+
 private fun megabytes(bytes: Long): Int = ((bytes + 500_000) / 1_000_000).toInt()
 
 /** 「选择主体」：识别、按需下载模型，把结果加成新的蒙版图层。除下载进度外，都在主线程上读写状态。 */
@@ -256,6 +260,15 @@ internal class EditorSubjectMaskStateHolder(
     private fun finish(notice: SubjectMaskNotice?) =
         mutableState.update { it.copy(phase = SubjectMaskPhase.Idle, notice = notice) }
 
+    /** [notice] 说的是现在的图层和蒙版叠加，用户改了就不再成立，要收起来。 */
+    private fun dropOnceMasksChange(notice: SubjectMaskNotice) {
+        val described = session.state.value.maskList
+        scope.launch {
+            session.state.first { it.maskList != described }
+            mutableState.update { if (it.notice === notice) it.copy(notice = null) else it }
+        }
+    }
+
     private fun askForModel(request: Request, level: SubjectLevel) {
         if (mutableState.value.download?.level == level) {
             afterDownload = Request(request.tool, request.before, level, request.box)
@@ -283,6 +296,7 @@ internal class EditorSubjectMaskStateHolder(
         val stack = try {
             LocalMaskStackSettings(draft.value.localMasks.layers + layer)
         } catch (_: IllegalArgumentException) {
+            dropOnceMasksChange(SubjectMaskNotice.StackFull)
             return finish(SubjectMaskNotice.StackFull)
         }
         // 用户已经在做别的事时不能换掉选中的图层，否则下一笔会画到新图层上。
@@ -291,6 +305,7 @@ internal class EditorSubjectMaskStateHolder(
         val next = draft.update(draft.value.copy(localMasks = stack))
         updateDraft(if (select) next.withMaskSelection(layer.id, component.id, component.kind.wireValue) else next, false)
         val added = SubjectMaskNotice.Added(select, !draft.maskOverlayVisible, request.limit, found.level)
+        dropOnceMasksChange(added)
         mutableState.update {
             it.copy(phase = SubjectMaskPhase.Idle, boxMode = false, box = null,
                 notice = added.takeUnless { select && draft.maskOverlayVisible && found.level == request.limit })
