@@ -146,6 +146,7 @@ private slots:
     void testUdsDiscoveryPermissionsStaleSweeperAndAuth();
     void testFirstTakeoverConfirmationDenyTimeoutAllowAndStop();
     void testGuardrailsSnapshotsProvenanceAndAtomicUndo();
+    void testRestoringTheBaselineKeepsAiOffForNormalX3f();
     void testZeroWritePreviewAndSingleSourceScopesFixtures();
     void testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n();
     void testRound1ProtocolUnitsPipeliningSelfWriteAndLocks();
@@ -455,6 +456,76 @@ void AgentTakeoverTests::testGuardrailsSnapshotsProvenanceAndAtomicUndo() {
     QVERIFY(ctrl.agent()->restoreBeforeAgentEdit());
     QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
     QVERIFY(std::abs(ctrl.shadows()) < 1e-4);
+}
+
+// 普通 X3F 显影不支持 AI。快照存在各客户端共用的数据库里，里面两者并存时，恢复不能把 AI 打开。
+void AgentTakeoverTests::testRestoringTheBaselineKeepsAiOffForNormalX3f() {
+    QTemporaryDir tmp(QStringLiteral("/tmp/rl-x3-XXXXXX"));
+    QVERIFY(tmp.isValid());
+    const QString photo = QDir(tmp.path()).filePath(QStringLiteral("a.x3f"));
+    QVERIFY(QFile::copy(fixtureDngPath(), photo));
+    rawlab::DarkroomState saved;
+    saved.params.x3fMode = SONY2FUJI_X3F_NORMAL;
+    saved.params.exposureEv = 0.3f;
+    rawlab::EditStoreBridge store;
+    store.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));
+    QVERIFY(store.savePhotoEdit(photo, saved, false));
+
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(store.dataDir());
+    ctrl.openFile(photo);
+    QCOMPARE(ctrl.x3fMode(), static_cast<int>(SONY2FUJI_X3F_NORMAL));
+    QVERIFY(!ctrl.ai()->active());
+    QVERIFY(ctrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc")), QStringLiteral("win-x3")));
+    QObject::connect(ctrl.agent(), &rawlab::AgentController::stateChanged, &ctrl, [&ctrl] {
+        if (ctrl.agent()->confirmationPending()) ctrl.agent()->allowPendingTakeover();
+    });
+    const QJsonObject applied = callRpcPumpingEvents(
+        ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("apply_edits"),
+        QJsonObject{
+            {QStringLiteral("session_id"), QStringLiteral("sess-x3")},
+            {QStringLiteral("mode"), QStringLiteral("diff")},
+            {QStringLiteral("units"), QStringLiteral("ui")},
+            {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.contrast"), 15.0}}},
+            {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
+                                                       {QStringLiteral("source_note"), QStringLiteral("Contrast")}}},
+        }, 40
+    );
+    const QJsonObject result = applied.value(QStringLiteral("result")).toObject();
+    QVERIFY2(result.value(QStringLiteral("applied")).toBool(), QJsonDocument(applied).toJson().constData());
+    ctrl.agent()->stopActiveTakeover();
+
+    // 用同一个编号换成 AI 开着的快照。
+    const QByteArray snapshotId = result.value(QStringLiteral("baseline_snapshot_id")).toString().toUtf8();
+    sony2fuji_store* native = nullptr;
+    QCOMPARE(sony2fuji_store_open(store.dataDir().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &native), SONY2FUJI_STATUS_OK);
+    int32_t count = 0;
+    sony2fuji_blob blob{};
+    QCOMPARE(sony2fuji_edits_snapshots_get(native, snapshotId.constData(), &count, &blob), SONY2FUJI_STATUS_OK);
+    const QJsonObject snapshot = QJsonDocument::fromJson(QByteArray(static_cast<const char*>(blob.data), qsizetype(blob.size_bytes))).object();
+    sony2fuji_release_blob(&blob);
+    QJsonObject payload = snapshot.value(QStringLiteral("payload")).toObject();
+    QJsonObject settings = payload.value(QStringLiteral("settings")).toObject();
+    QCOMPARE(settings.value(QStringLiteral("aiDenoiseEnabled")), QJsonValue(false));
+    settings.insert(QStringLiteral("aiDenoiseEnabled"), true);
+    payload.insert(QStringLiteral("settings"), settings);
+    const QByteArray rewritten = QJsonDocument(QJsonObject{
+        {QStringLiteral("photo_key"), snapshot.value(QStringLiteral("photo_key"))},
+        {QStringLiteral("rendition"), QStringLiteral("sdr")},
+        {QStringLiteral("name"), snapshot.value(QStringLiteral("name"))},
+        {QStringLiteral("snapshot_id"), QString::fromUtf8(snapshotId)},
+        {QStringLiteral("payload"), payload},
+    }).toJson();
+    QCOMPARE(sony2fuji_edits_snapshots_delete(native, snapshotId.constData(), &count), SONY2FUJI_STATUS_OK);
+    QCOMPARE(sony2fuji_edits_snapshots_create(native, rewritten.constData(), &blob), SONY2FUJI_STATUS_OK);
+    sony2fuji_release_blob(&blob);
+    sony2fuji_store_close(native);
+
+    QVERIFY(ctrl.agent()->restoreBeforeAgentEdit());
+    QVERIFY(std::abs(ctrl.contrast()) < 1e-4);
+    QVERIFY(std::abs(ctrl.exposureEv() - 0.3) < 1e-4);
+    QCOMPARE(ctrl.x3fMode(), static_cast<int>(SONY2FUJI_X3F_NORMAL));
+    QVERIFY(!ctrl.ai()->active());
 }
 
 void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {

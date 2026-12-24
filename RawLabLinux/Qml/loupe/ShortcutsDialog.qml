@@ -189,6 +189,7 @@ Popup {
                         items: [
                             { label: "打开文件夹", keys: "Ctrl+O" },
                             { label: "打开照片", keys: "Ctrl+Shift+O" },
+                            { label: "从相机导入", keys: "Ctrl+Shift+I" },
                             { label: "导出照片", keys: "Ctrl+Shift+E" },
                             { label: "批量导出", keys: "Ctrl+Alt+E" },
                             { label: "退出", keys: "Ctrl+Q" }

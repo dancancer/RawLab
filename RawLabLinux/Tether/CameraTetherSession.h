@@ -49,6 +49,9 @@ struct CameraTetherStatus {
     bool liveView = false;
     int importDone = 0;   // 仅 Importing 时有意义
     int importTotal = 0;
+    QString importName;       // 正在接收的卡内照片
+    quint64 importBytes = 0;  // 它已收到的字节数，约每 100 毫秒更新一次
+    quint64 importSize = 0;
     CameraError error;    // 最近一次失败；下一个操作开始时清空。没装 libgphoto2 也从这里读到
 };
 
@@ -81,9 +84,12 @@ struct CameraImportSummary {
 // 断开与退出会先收完在途的照片，所以可能要等一会儿：
 //   - 按过快门、照片还没到（phase 为 Capturing）：最多等 Timing::lastShotGrace，期间 phase 不变；
 //     等到就照常入库，等不到则以 shutterFinished(ShotMayBeLost) 报告。
+//   - 照片到了却存不下：停在 HoldingCapture 等用户决定，断开的要求作废，退出则在处理完之后继续。
 //   - 刚收到一张照片：等 Timing::partnerWait，以免丢掉 RAW+JPEG 的另一张。
+//   - 相机一直在连拍：以上合计最多 lastShotGrace + partnerWait，到时不再等；照片只在相机内存里的话，
+//     同样以 shutterFinished(ShotMayBeLost) 报告，因为后面可能还有没取走的。
 //   - 相机已断线：不再等待，以 shutterFinished(ConnectionLost) 报告。
-//   - 其余情况立即结束。正在传输的一张会先传完，卡内批量导入则直接中断，下次可以重来。
+//   - 还没连上时取消连接，其余情况立即结束。正在传输的一张会先传完，卡内批量导入则直接中断，下次可以重来。
 // 析构同样要等以上过程和当前这次相机调用结束；不想让界面卡住就先调 shutdown()，看到 Closed 再析构。
 class CameraTetherSession : public QObject {
     Q_OBJECT
@@ -115,12 +121,18 @@ public:
     void disconnectCamera();
     void listCard();
     void importFromCard(const QVector<CardPhoto>& photos);
-    void cancelCardOperation();  // 只对正在进行的有效：列卡立即停，导入在当前这张完成后停
+    // 只对正在进行的有效。列卡立即停；导入在当前这张完成后停，Wi-Fi 连接则立即放弃当前这张。
+    void cancelCardOperation();
+    // 声明当前想看的缩略图，按顺序取，后一次调用整体替换前一次。只在 Ready 且没有别的事时取，结果走 thumbnailReady。
+    void setWantedThumbnails(const QVector<CardPhoto>& photos);
+    void requestPreview(const CardPhoto& photo);  // 较大的预览，只保留最近一次请求，优先于缩略图
     void pressShutter();
     void setLiveView(bool enabled);
     void setImportFolder(const QString& originalsRoot);  // 只影响之后的照片
     void retryHeldCapture();
     void discardHeldCapture();
+    // 收完在途的照片后断开并进入 Closed。有存不下的照片时停在 HoldingCapture，等 retry 或 discard 之后才结束；
+    // 析构则只再试存一次，不等决定。
     void shutdown();
 
     // 取走最新一帧。信箱只留一帧，界面来不及取时旧帧被直接替换。
@@ -131,10 +143,16 @@ signals:
     void camerasFound(const QVector<rawlab::CameraPort>& cameras);
     void cardListed(const QVector<rawlab::CardPhoto>& photos);
     void photoImported(const rawlab::ImportedOriginal& original);
+    void cardPhotoFinished(const rawlab::CardPhoto& photo, const rawlab::CameraError& error);  // importFromCard 的每一张
+    void thumbnailReady(const rawlab::CardPhoto& photo, const QImage& image);  // 相机没有提供时 image 为空
+    void previewReady(const rawlab::CardPhoto& photo, const QImage& image);
     void photoFailed(const QString& cameraName, const rawlab::CameraError& error);
+    void captureHeld(const QString& cameraName, const rawlab::CameraError& error);  // 每次存不下都发，照片还在内存里
     void importFinished(const rawlab::CameraImportSummary& summary);
     void shutterFinished(const rawlab::CameraError& error);
     void operationFailed(const rawlab::CameraError& error);
+    void connectFinished();  // 每次 connectCamera 恰好发一次，不论结果，此前该发的状态和错误都已发出
+    void liveViewStopped(const rawlab::CameraError& error);  // 取不到画面，自己关掉了取景
     void liveViewFrameReady();  // 信箱从空变为有帧时发一次，取走后才会再发
     void recoveryFinished(const rawlab::CameraRecoveryReport& report);  // 上次有残留才发，见 recoverInterruptedImports
 
@@ -145,11 +163,13 @@ private:
     void enqueue(Command command);
     void run();
     Command nextCommand();  // 没有命令时为空
+    Command heldDecision();  // 退出途中等用户处理存不下的照片，正在析构时为空
     void tick();
 
     void recover();
     void scan();
-    void connectTo(const CameraPort& port, CaptureTarget target);
+    std::shared_ptr<std::atomic<bool>> currentAbort();
+    void connectTo(const CameraPort& port, CaptureTarget target, std::shared_ptr<const std::atomic<bool>> abort);
     void disconnectNow();
     void closeCamera();
     void list();
@@ -174,6 +194,9 @@ private:
     void finishImport(const CameraError& stoppedBy);
     void finishShutter(const CameraError& error);
     void previewIfDue();
+    bool previewsWanted() const;
+    void fetchWantedPreview();
+    void reportImportProgress(quint64 received);
 
     const Timing timing_;
 
@@ -183,6 +206,11 @@ private:
     std::deque<Command> commands_;
     CameraTetherStatus published_;
     std::optional<CameraLiveViewFrame> mailbox_;
+    std::deque<CardPhoto> wantedThumbnails_;
+    std::optional<CardPhoto> wantedPreview_;
+    // 断开时置位，取消在它之前要求的连接，也让已建立的连接停止重连。置位后再要求的连接用新的一个。
+    std::shared_ptr<std::atomic<bool>> connectAbort_;
+    bool abandonHeld_ = false;  // 正在析构，不再等用户处理存不下的照片
 
     std::atomic<bool> stopping_{false};
     std::atomic<bool> cancelCard_{false};
@@ -198,7 +226,9 @@ private:
     std::chrono::steady_clock::time_point shutterDeadline_{};
     std::chrono::steady_clock::time_point lastCaptureAt_{};
     std::chrono::steady_clock::time_point nextFrameAt_{};
+    std::chrono::steady_clock::time_point nextProgressAt_{};
     quint64 frameSequence_ = 0;
+    std::shared_ptr<const std::atomic<bool>> abandon_;  // 当前连接的取消标志，连上之后才有
     int eventFailures_ = 0;
     int previewFailures_ = 0;
 

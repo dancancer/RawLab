@@ -51,6 +51,18 @@ int countOpenFds() {
     return fdDir.exists() ? static_cast<int>(fdDir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries).size()) : 0;
 }
 
+// 当前打开的、位于 directory 里的文件。
+QStringList openFilesUnder(const QString& directory) {
+    const QString root = QDir(directory).canonicalPath() + QLatin1Char('/');
+    QStringList files;
+    const QDir fdDir(QStringLiteral("/proc/self/fd"));
+    for (const QString& fd : fdDir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::System)) {
+        const QString target = QFile::symLinkTarget(fdDir.filePath(fd));
+        if (target.startsWith(root)) files << target.mid(root.size());
+    }
+    return files;
+}
+
 int maxImageChannelDiff(const QImage& a, const QImage& b, double* outMeanAbs = nullptr) {
     if (a.size() != b.size() || a.isNull() || b.isNull()) return 255;
     const QImage ra = a.format() == QImage::Format_RGBA8888 ? a : a.convertToFormat(QImage::Format_RGBA8888);
@@ -496,6 +508,15 @@ void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {
         QTRY_VERIFY_WITH_TIMEOUT(viewport->displayedParamEpoch() >= targetEpoch, 8000);
     }
     QTRY_VERIFY_WITH_TIMEOUT(viewport->hasCompareFrame(), 8000);
+    // 自动保存会短暂打开 edits.db、presets.db 和它们的附属文件，完成后状态栏出现“已保存”。
+    // 数句柄和截图之前都要等它彻底结束，否则结果取决于碰上了保存的哪一步。
+    const auto waitForAutosave = [ctrl] {
+        QVERIFY(ctrl->flushPendingSave());
+        QTRY_VERIFY2_WITH_TIMEOUT(openFilesUnder(ctrl->dataDir()).isEmpty(),
+                                  qPrintable(openFilesUnder(ctrl->dataDir()).join(QLatin1Char(' '))), 5000);
+    };
+    waitForAutosave();
+    if (QTest::currentTestFailed()) return;
     QTest::qWait(250);
 
     // Measure steady-state FDs after pool ring + SQLite WAL + live split EGLImages are warmed up.
@@ -505,6 +526,8 @@ void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {
         ctrl->setExposureEv(0.02 * static_cast<double>(i), false);
         QTRY_VERIFY_WITH_TIMEOUT(viewport->displayedParamEpoch() >= targetEpoch, 8000);
     }
+    waitForAutosave();
+    if (QTest::currentTestFailed()) return;
     QTest::qWait(400);
     win->update();
     QTest::qWait(100);

@@ -67,8 +67,18 @@ public:
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::function<void(FakeCamera&)>>> later;
     std::function<void(FakeCamera&)> onShutter;
     std::chrono::milliseconds shutterBlocks{0};  // pressShutter 自己占用这么久
-    Error enumerateError, openError;
+    Error enumerateError, openError, listError;
+    QString model = QStringLiteral("ILCE-7M4");
+    bool holdEnumerate = false;
     bool plugged = true;
+    QString usbPort = QStringLiteral("usb:001,007");  // 每次重新插上都会变
+    QString twinPort;                  // 不为空时还插着另一台同型号的相机
+    int opens = 0;
+    bool holdOpen = false;             // 置位时连接一直停着，直到清除或取消
+    bool holdPreviews = false;         // 同上，用于缩略图
+    bool abandonsDownloads = false;    // 像 Wi-Fi 连接那样可以放弃当前这张
+    std::map<QString, QByteArray> thumbnails;
+    std::vector<std::pair<QString, bool>> previewed;
     bool hold = false;                 // 置位时，列卡和下载停在半路，直到清除或拔线
     qint64 unplugAfterBytes = -1;      // 下载到这么多字节时拔线
     bool halfway = false;              // 有一次列卡或下载正停在半路
@@ -89,16 +99,23 @@ public:
     }
 
     rawlab::CameraError enumerate(std::vector<rawlab::CameraPort>* ports) override {
-        const Access access(*this);
-        if (camera_->plugged) ports->push_back({QStringLiteral("Sony ILCE-7M4"), QStringLiteral("usb:001,007")});
+        Access access(*this);
+        while (camera_->holdEnumerate) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
+        if (camera_->plugged) ports->push_back({QStringLiteral("Sony ") + camera_->model, camera_->usbPort});
+        if (!camera_->twinPort.isEmpty()) ports->push_back({QStringLiteral("Sony ") + camera_->model, camera_->twinPort});
         return camera_->enumerateError;
     }
-    rawlab::CameraError open(const rawlab::CameraPort&, rawlab::CaptureTarget target, rawlab::CameraInfo* info) override {
-        const Access access(*this);
+    rawlab::CameraError open(const rawlab::CameraPort& port, rawlab::CaptureTarget target, rawlab::CameraInfo* info,
+                             std::shared_ptr<const std::atomic<bool>> abort) override {
+        Access access(*this);
+        while (camera_->holdOpen && !*abort) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
+        if (*abort) return {FakeCamera::Code::Cancelled, {}, {}};
+        ++camera_->opens;
         if (!camera_->plugged) return gone();
+        if (port.path.startsWith(QStringLiteral("usb:")) && port.path != camera_->usbPort) return {FakeCamera::Code::NoCamera, port.path, {}};
         if (camera_->openError) return camera_->openError;
         camera_->target = target;
-        *info = {QStringLiteral("Sony"), QStringLiteral("ILCE-7M4"), camera_->serial, true, !camera_->previewJpeg.isEmpty()};
+        *info = {QStringLiteral("Sony"), camera_->model, camera_->serial, true, !camera_->previewJpeg.isEmpty()};
         return {};
     }
     void close() override { const Access access(*this); }
@@ -108,6 +125,7 @@ public:
         waitHalfway(access, cancel);
         if (cancel) return {FakeCamera::Code::Cancelled, {}, {}};
         if (!camera_->plugged) return gone();
+        if (camera_->listError) return camera_->listError;
         for (const auto& [name, file] : camera_->card) {
             photos->push_back({FakeCamera::kFolder, name, static_cast<quint64>(file.bytes.size()), file.modified});
         }
@@ -120,7 +138,8 @@ public:
         std::memcpy(buffer, file->second.bytes.constData() + offset, size);
         return {};
     }
-    rawlab::CameraError download(const rawlab::CapturedPhoto& photo, const ByteSink& sink, const std::atomic<bool>& abort) override {
+    rawlab::CameraError download(const rawlab::CapturedPhoto& photo, const ByteSink& sink, const Progress&,
+                                 const std::atomic<bool>& abort) override {
         Access access(*this);
         ++camera_->downloads;
         QByteArray bytes;
@@ -141,6 +160,19 @@ public:
         if (abort) return {FakeCamera::Code::Cancelled, {}, {}};
         if (!camera_->plugged) return gone();
         sink(bytes.constData() + half, static_cast<size_t>(bytes.size() - half));
+        return {};
+    }
+
+    bool canAbandonDownload() const override { return camera_->abandonsDownloads; }
+    rawlab::CameraError cardPreview(const rawlab::CardPhoto& photo, bool large, QByteArray* jpeg, const std::atomic<bool>& abort) override {
+        Access access(*this);
+        camera_->previewed.push_back({photo.name, large});
+        while (camera_->holdPreviews && !abort) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
+        if (abort) return {FakeCamera::Code::Cancelled, {}, {}};
+        if (!camera_->plugged) return gone();
+        const auto found = camera_->thumbnails.find(photo.name);
+        if (found == camera_->thumbnails.end()) return {FakeCamera::Code::NotSupported, {}, {}};
+        *jpeg = found->second;
         return {};
     }
 

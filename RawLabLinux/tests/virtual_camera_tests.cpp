@@ -77,6 +77,15 @@ private slots:
         QVERIFY(camera.canPressShutter);
         QVERIFY(!camera.serial.isEmpty());
 
+        // 驱动声明 D750 支持取景，但虚拟相机没有实现它。取景自己停下并说明原因，不影响拍摄。
+        QVERIFY(camera.canPreview);
+        QSignalSpy stopped(&session, &CameraTetherSession::liveViewStopped);
+        session.setLiveView(true);
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 15000);
+        qInfo("live view: %s", qPrintable(stopped[0][0].value<CameraError>().detail));
+        QVERIFY(!session.status().liveView);
+        QCOMPARE(session.status().phase, CameraPhase::Ready);
+
         session.pressShutter();
         QTRY_COMPARE(shutters.size(), 1);
         QVERIFY2(!shutters[0], qPrintable(shutters[0].detail));

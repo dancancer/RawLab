@@ -331,6 +331,17 @@ std::optional<ImportedOriginal> CameraImportStore::findImported(
     return std::nullopt;
 }
 
+void CameraImportStore::markImported(const QString& sourceId, std::vector<CardPhoto>* photos) {
+    CameraImportManifest::Lock lock(manifest_);
+    if (lock.error()) return;
+    for (CardPhoto& photo : *photos) {
+        for (const QString& id : manifest_.committedFromCard(sourceId, photo)) {
+            const CameraImportManifest::Entry entry = manifest_.entries().value(id);
+            photo.imported = photo.imported || isRegularFileOfSize(entry.path, entry.size);
+        }
+    }
+}
+
 CameraError CameraImportStore::recover(CameraRecoveryReport* report) {
     CameraImportManifest::Lock lock(manifest_);
     if (lock.error()) return lock.error();
@@ -363,7 +374,9 @@ CameraError CameraImportStore::recoverEntry(
     file.fd = ::open(partial.constData(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     if (file.fd < 0 && errno != ENOENT) return cameraStorageError(errno, entry.partialPath);
     if (file.fd >= 0 && ::flock(file.fd, LOCK_EX | LOCK_NB) != 0) {
-        return errno == EWOULDBLOCK ? CameraError{} : cameraStorageError(errno, entry.partialPath);
+        // 别的进程正在写。SMB 上这种情况返回的是 EACCES（flock(2)）。
+        const bool lockedElsewhere = errno == EWOULDBLOCK || errno == EACCES;
+        return lockedElsewhere ? CameraError{} : cameraStorageError(errno, entry.partialPath);
     }
 
     if (entry.stage == Stage::Prepared && fileMatches(entry.path, entry.size, entry.sha256)) {

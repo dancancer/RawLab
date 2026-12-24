@@ -309,6 +309,25 @@ private slots:
         QVERIFY(exportDialog != nullptr);
         QVERIFY(exportDialog->findChild<QObject*>(QStringLiteral("exportLongEdgeSpin")) != nullptr);
 
+        // 拖动两侧的分隔条改变面板宽度，不会超出各自的范围。
+        const auto drag = [window](const char* splitter, int distance) {
+            auto* item = window->findChild<QQuickItem*>(QString::fromLatin1(splitter));
+            QVERIFY2(item != nullptr, splitter);
+            const QPoint from = item->mapToScene(QPointF(item->width() / 2, 300)).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, from);
+            for (int step = 1; step <= 4; ++step) QTest::mouseMove(window, from + QPoint(distance * step / 4, 0));
+            QTest::mouseRelease(window, Qt::LeftButton, {}, from + QPoint(distance, 0));
+            QTest::qWait(30);  // 布局在下一帧更新
+        };
+        drag("librarySplitter", 40);
+        QCOMPARE(qRound(libraryDock->width()), 272);
+        drag("librarySplitter", -300);
+        QCOMPARE(qRound(libraryDock->width()), 200);
+        drag("inspectorSplitter", -30);
+        QCOMPARE(qRound(inspectorDock->width()), 334);
+        drag("inspectorSplitter", -300);
+        QCOMPARE(qRound(inspectorDock->width()), 360);
+
         QVERIFY2(qmlWarnings.isEmpty(),
                  qPrintable(qmlWarnings.isEmpty() ? QString() : qmlWarnings.first().toString()));
     }

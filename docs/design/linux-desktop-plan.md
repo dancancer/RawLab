@@ -102,8 +102,8 @@ RawLabLinux/
 		CameraImportStore.cpp
 		GphotoUsbTransport.h
 		GphotoUsbTransport.cpp
-		SonyWifiImportBridge.h
-		SonyWifiImportBridge.cpp
+		Sony/SonyWifiImportTransport.h
+		Sony/SonyWifiImportTransport.cpp
 	Qml/
 		Main.qml
 		workspace/
@@ -202,7 +202,7 @@ Linux 硬件加速按双层策略推进：
 
 ### 相机联机与离线 Flatpak 构建闭包
 
-相机接入遵循桌面可靠性优先顺序。第一步通过 `libgphoto2` 的 `LGPL-2.1` 接口实现免配对 USB 有线联机拍摄与存储卡读取，覆盖多品牌相机并避开无线认证碎片化。第二步在 POSIX TCP `15740` 端口与 UDP SSDP `239.255.255.250:1900` 组播上对接 `sony_ptpip_c.cpp`，实现主机连入相机热点或同局域网后的 Sony Wi-Fi 选片导入，遵循 [Sony Wi-Fi 传图设计](camera-transfer/sony-wifi-design.md) 的原件字节校验与不误标缩略图规则。
+相机接入遵循桌面可靠性优先顺序。第一步通过 `libgphoto2` 的 `LGPL-2.1` 接口实现免配对 USB 有线联机拍摄与存储卡读取，覆盖多品牌相机并避开无线认证碎片化。第二步在 POSIX TCP `15740` 端口上对接 `sony_ptpip_c.cpp`，实现主机连入相机热点或同局域网后的 Sony Wi-Fi 选片导入。相机地址默认取当前网络的网关并由用户确认，与其他客户端一样不做 SSDP 组播发现；开启访问验证的相机经系统 OpenSSH 客户端转发。导入遵循 [Sony Wi-Fi 传图设计](camera-transfer/sony-wifi-design.md) 的原件字节校验与不误标缩略图规则。
 
 离线 Flatpak 清单 `RawLabLinux/Packaging/xyz.rawlab.RawLab.yml` 基于 `org.kde.Platform` `6.8` 构建，须满足三项打包要求：
 

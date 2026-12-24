@@ -35,7 +35,8 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool modalOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool dialogOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool modalOpen: dialogOpen || cameraLayer.opened
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
 
     property bool libraryDocked: true
@@ -46,6 +47,7 @@ Window {
     property real inspectorWidth: 304
 
     onCompactLayoutChanged: libraryDrawerOpen = false
+    onClosing: function(close) { close.accepted = cameraLayer.allowClose() }
 
     onActiveChanged: {
         if (active && developController.agent) {
@@ -160,6 +162,7 @@ Window {
 
     Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFolderDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: cameraLayer.open() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
     Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
@@ -285,6 +288,7 @@ Window {
                 infoVisible: root.infoVisible
                 onOpenFolderRequested: openFolderDialog.open()
                 onOpenFileRequested: openFileDialog.open()
+                onOpenCameraRequested: cameraLayer.open()
                 onExportRequested: exportDialog.open()
                 onBatchExportRequested: batchExportDialog.open()
                 onCopyAdjustmentsRequested: copyPasteScopeDialog.openForCopy()
@@ -363,35 +367,14 @@ Window {
                         onAddFolderRequested: addFolderDialog.open()
                     }
 
-                    // 5 px draggable left splitter
-                    Item {
+                    DockSplitter {
+                        objectName: "librarySplitter"
                         visible: root.showDockedLibrary
-                        Layout.preferredWidth: 5
                         Layout.fillHeight: true
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 1
-                            height: parent.height
-                            color: "#444449"
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.SizeHorCursor
-                            property real startX: 0
-                            property real startWidth: 232
-                            onPressed: function(mouse) {
-                                startX = mapToItem(root.contentItem, mouse.x, 0).x
-                                startWidth = root.libraryWidth
-                            }
-                            onPositionChanged: function(mouse) {
-                                if (pressed) {
-                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
-                                    root.libraryWidth = Math.max(200, Math.min(288, startWidth + (curX - startX)))
-                                }
-                            }
-                        }
+                        panelWidth: root.libraryWidth
+                        minimumWidth: 200
+                        maximumWidth: 288
+                        onResized: function(width) { root.libraryWidth = width }
                     }
 
                     // Center Canvas / Selection / Welcome Area
@@ -556,6 +539,7 @@ Window {
                             controller: developController
                             onOpenFolderRequested: openFolderDialog.open()
                             onOpenFileRequested: openFileDialog.open()
+                            onOpenCameraRequested: cameraLayer.open()
                         }
 
                         // Floating EXIF Photo Info HUD Card (I)
@@ -659,35 +643,15 @@ Window {
                         }
                     }
 
-                    // 5 px draggable right splitter
-                    Item {
+                    DockSplitter {
+                        objectName: "inspectorSplitter"
                         visible: root.showInspectorDock && !root.compactLayout
-                        Layout.preferredWidth: 5
                         Layout.fillHeight: true
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 1
-                            height: parent.height
-                            color: "#444449"
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.SizeHorCursor
-                            property real startX: 0
-                            property real startWidth: 304
-                            onPressed: function(mouse) {
-                                startX = mapToItem(root.contentItem, mouse.x, 0).x
-                                startWidth = root.inspectorWidth
-                            }
-                            onPositionChanged: function(mouse) {
-                                if (pressed) {
-                                    const curX = mapToItem(root.contentItem, mouse.x, 0).x
-                                    root.inspectorWidth = Math.max(280, Math.min(360, startWidth - (curX - startX)))
-                                }
-                            }
-                        }
+                        panelOnLeft: false
+                        panelWidth: root.inspectorWidth
+                        minimumWidth: 280
+                        maximumWidth: 360
+                        onResized: function(width) { root.inspectorWidth = width }
                     }
 
                     // Right Inspector Panel (304 px default; locked 280 px < 1180 px)
@@ -788,6 +752,15 @@ Window {
         anchors.centerIn: Overlay.overlay
         controller: developController
         onManageAiModelRequested: aiModelDialog.open()
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    CameraLayer {
+        id: cameraLayer
+        strings: developController
+        canOpenPhotos: !root.takeoverLocked
+        editorBusy: root.dialogOpen || developController.cropToolActive || developController.localTools.activeTool !== 0 || developController.ai.phase === AiDenoiseController.Preparing
+        onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }
 

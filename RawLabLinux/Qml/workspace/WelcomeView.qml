@@ -10,6 +10,7 @@ Item {
     required property var controller
     signal openFolderRequested()
     signal openFileRequested()
+    signal openCameraRequested()
 
     Column {
         anchors.centerIn: parent
@@ -70,6 +71,16 @@ Item {
                     radius: 5
                     color: primaryBtn.down ? "#d9b73c" : (primaryBtn.hovered ? "#f7da6b" : "#f2ce48")
                 }
+            }
+
+            CameraButton {
+                objectName: "welcomeCameraButton"
+                implicitHeight: 34
+                leftPadding: 16
+                rightPadding: 16
+                focusPolicy: Qt.NoFocus
+                text: root.controller.trKey("从相机导入")
+                onClicked: root.openCameraRequested()
             }
 
             Button {
