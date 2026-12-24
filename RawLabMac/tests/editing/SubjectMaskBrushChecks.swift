@@ -104,9 +104,10 @@ extension SubjectMaskChecks {
             return LocalMaskComponent(id: EditorModel.makeLocalID(), op: op, enabled: true, inverted: false, opacity: 100,
                                       payload: .brush(LocalMaskBrush(strokes: Array(repeating: line, count: strokes))))
         }
-        func start(_ brushes: [LocalMaskComponent]) {
+        func start(_ brushes: [LocalMaskComponent], enabled: Bool = true) {
             var stack = entry
             stack.layers[0].inverted = false
+            stack.layers[0].enabled = enabled
             stack.layers[0].components = [stack.layers[0].components[0]] + brushes
             model.settings.localMaskSettings = stack
         }
@@ -122,13 +123,12 @@ extension SubjectMaskChecks {
         try check(model.settings.localMaskSettings.isValid && photoChanged(kept, 8), "the stroke after the limit still paints")
 
         // 点数只剩 0...5 个时，擦除和绘制都不能超额。
+        // 只核对额度，所以停用图层，免得每次都渲染三万多个点。
         for left in 0...5 {
             for erase in [true, false] {
                 let total = LocalMaskLimits.maxTotalBrushPoints - left, full = LocalMaskLimits.maxPointsPerStroke
                 start([brush(.subtract, strokes: 63, points: full), brush(.add, strokes: 1, points: 1),
-                       brush(.subtract, strokes: 1, points: total - 63 * full - 1)])
-                // 只核对额度；停用图层，免得每次都渲染三万多个点。
-                model.settings.localMaskSettings.layers[0].enabled = false
+                       brush(.subtract, strokes: 1, points: total - 63 * full - 1)], enabled: false)
                 let before = model.settings.localMaskSettings
                 try check(before.totalBrushPoints == total && before.isValid, "fixture leaves \(left) points")
                 model.maskBrushErase = erase
