@@ -116,12 +116,9 @@ class EditorViewModel internal constructor(
     val localMaskOverlay: StateFlow<Bitmap?> = _localMaskOverlay.asStateFlow()
     private val maskColorEyedropperState = MutableStateFlow(false)
     val maskColorEyedropperEnabled: StateFlow<Boolean> = maskColorEyedropperState.asStateFlow()
-    private var maskOverlayEpoch = 0L
     private var maskOverlayJob: Job? = null
-    private var maskOverlayRendered: Pair<MaskOverlayRenderKey, Boolean>? = null
-    /** 拖动中的蒙版区域一次只画一张，画的过程中又有变化就记在后一项里，画完再补。 */
-    private var maskOverlayDragging = false
-    private var maskOverlayStale = false
+    private var maskOverlayRendering: MaskOverlayRenderKey? = null
+    private var maskOverlayShown: MaskOverlayRenderKey? = null
     @OptIn(ExperimentalCoroutinesApi::class)
     private val maskWorkerDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var maskNativeProcessor: NativeProcessor? = null
@@ -572,10 +569,8 @@ class EditorViewModel internal constructor(
     }
 
     fun clearLocalMaskOverlayCache(releaseProcessor: Boolean = false) {
-        maskOverlayEpoch += 1L; maskOverlayJob?.cancel(); maskOverlayJob = null
-        maskOverlayRendered = null; maskNativeProcessor?.cancelPreview()
-        maskOverlayDragging = false; maskOverlayStale = false
-        _localMaskOverlay.value = null
+        cancelMaskOverlayRender()
+        maskOverlayShown = null; _localMaskOverlay.value = null
         if (releaseProcessor) {
             val stale = maskNativeProcessor; maskNativeProcessor = null
             if (stale != null) {
@@ -591,51 +586,57 @@ class EditorViewModel internal constructor(
         }
     }
 
-    private fun refreshLocalMaskOverlayIfNeeded() {
+    private fun cancelMaskOverlayRender() {
+        maskOverlayJob?.cancel(); maskOverlayJob = null
+        maskOverlayRendering = null; maskNativeProcessor?.cancelPreview()
+    }
+
+    /** 照片上现在应该显示的蒙版区域；不该显示时为 null。 */
+    private fun wantedMaskOverlay(): MaskOverlayRenderKey? {
         val current = state.value; val draft = current.draft; val photo = current.photo
         if (draft == null || draft.group != AdjustmentGroup.LOCAL_MASKS || !draft.maskOverlayVisible ||
             photo == null || current.visibleEdits.isHDREditing || draft.value.localMasks.layers.isEmpty()
-        ) { clearLocalMaskOverlayCache(releaseProcessor = false); return }
-        val expectedSource = sourceRevision
-        val editsSnapshot = current.visibleEdits
-        val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.firstOrNull()?.id
-        val layerIdx = layerId?.let { id -> editsSnapshot.localMasks.layers.indexOfFirst { it.id == id } } ?: -1
-        val interactive = draft.interacting
+        ) return null
+        val edits = current.visibleEdits
+        val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.first().id
         // 拖动时画小图，跟得上手指；停下后补一张清楚的。
-        val edge = if (interactive) 512 else
+        val edge = if (draft.interacting) 512 else
             minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
-        val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
-        if (maskOverlayRendered?.let { it.first == key && (!it.second || interactive) } == true) return
+        return MaskOverlayRenderKey.from(sourceRevision, photo.file.absolutePath, photo.inputKind, edits, edge, layerId,
+            edits.localMasks.layers.indexOfFirst { it.id == layerId }, draft.interacting)
+    }
+
+    private fun refreshLocalMaskOverlayIfNeeded() {
+        val wanted = wantedMaskOverlay() ?: return clearLocalMaskOverlayCache()
         // 手指移动比画一张蒙版区域快，每次都取消重来的话，停下之前什么也看不到。
-        if (interactive && maskOverlayDragging) { maskOverlayStale = true; return }
-        val epoch = ++maskOverlayEpoch
-        maskOverlayJob?.cancel(); maskNativeProcessor?.cancelPreview()
-        maskOverlayDragging = interactive; maskOverlayStale = false
+        if (maskOverlayRendering == wanted || (wanted.interactive && maskOverlayRendering?.interactive == true)) return
+        cancelMaskOverlayRender()
+        if (maskOverlayShown == wanted) return
+        val photo = state.value.photo ?: return
+        val edits = state.value.visibleEdits
+        maskOverlayRendering = wanted
         maskOverlayJob = scope.launch {
             val overlay = withContext(maskWorkerDispatcher) {
                 runCatching {
                     val processor = acquireMaskProcessor()
                     processor.renderMaskOverlay(
-                        input = photo.file, lut = storage.lookPath(editsSnapshot), settings = editsSnapshot,
-                        edge = edge, interactive = interactive, inputKind = photo.inputKind,
-                        layerIndex = if (layerIdx >= 0) layerIdx else -1, layerId = layerId,
+                        input = photo.file, lut = storage.lookPath(edits), settings = edits,
+                        edge = wanted.edge, interactive = wanted.interactive, inputKind = photo.inputKind,
+                        layerIndex = wanted.layerIndex, layerId = wanted.layerId,
                         opacity = 0.55f, tintR = 1.0f, tintG = 0.15f, tintB = 0.75f,
                         applyGeometry = true, reusableBitmap = null,
                         cancellationGeneration = processor.cancellationGeneration(),
                     )
                 }.getOrNull()
             }
-            if (sourceRevision == expectedSource && maskOverlayEpoch == epoch &&
-                state.value.draft?.group == AdjustmentGroup.LOCAL_MASKS &&
-                state.value.draft?.maskOverlayVisible == true
-            ) {
-                if (overlay != null) maskOverlayRendered = key to interactive
+            maskOverlayRendering = null
+            val latest = wantedMaskOverlay()
+            // 画完时已经不要它了就不显示；拖动中例外，先显示稍早的位置，区域才跟得上手指。
+            if (latest == wanted || (wanted.interactive && latest?.interactive == true)) {
+                maskOverlayShown = wanted.takeIf { overlay != null }
                 _localMaskOverlay.value = overlay
             }
-            if (maskOverlayEpoch == epoch) {
-                maskOverlayDragging = false
-                if (maskOverlayStale) refreshLocalMaskOverlayIfNeeded()
-            }
+            if (latest != wanted) refreshLocalMaskOverlayIfNeeded()
         }
     }
 

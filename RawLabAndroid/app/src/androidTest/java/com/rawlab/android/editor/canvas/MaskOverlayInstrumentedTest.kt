@@ -6,6 +6,7 @@ import android.graphics.Gainmap
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.editor.AdjustmentGroup
@@ -71,6 +72,38 @@ class MaskOverlayInstrumentedTest {
         }
         assertEquals("A hidden mask area stays hidden", 0, drag(model, steps = 60))
         assertNull(model.localMaskOverlay.value)
+    }
+
+    @Test fun aStrokeTakenBackLeavesNoMaskArea() = withPhoto(photo(4000, 3000)) { model ->
+        fun areaAtTheStroke() = awaitOverlay(model).let { Color.alpha(it.getPixel(it.width * 3 / 4, it.height / 4)) }
+        val finger = Offset(600f, 150f)
+        fun touch(gesture: MaskCanvasGestureSession.() -> Unit) = instrumentation.runOnMainSync {
+            val state = MaskCanvasState(model.state.value.draft!!, onUpdateDraft = model::updateWorkspaceDraft)
+            MaskCanvasGestureSession(state, PhotoImageRect(0f, 0f, 800f, 600f), model.state.value.preview!!, 24f).run {
+                assertTrue(tryBegin(finger))
+                gesture()
+            }
+        }
+        instrumentation.runOnMainSync {
+            val layer = circle(0.25f).localMasks.layers.single()
+            val brush = LocalMaskComponent(id = "brush", kind = MaskComponentKind.BRUSH)
+            val draft = model.state.value.draft!!
+            model.updateWorkspaceDraft(
+                draft.update(draft.value.copy(localMasks = LocalMaskStackSettings(listOf(layer.copy(components = layer.components + brush)))))
+                    .withMaskSelection(layerId = "layer", componentId = "brush").withMaskBrushWorkspace(radius = 0.05f, feather = 0f),
+            )
+        }
+        assertEquals(0, areaAtTheStroke())
+        for (delay in listOf(0L, 100L)) {
+            touch { onUp(finger, false) }
+            SystemClock.sleep(delay)
+            instrumentation.runOnMainSync { model.undoDraft() }
+            assertEquals("A tap undone after $delay ms", 0, areaAtTheStroke())
+        }
+        touch { onMove(finger + Offset(20f, 0f), true); cancelOnMultiTouchOrAbort() }
+        assertEquals("A stroke cancelled by a second finger", 0, areaAtTheStroke())
+        touch { onUp(finger, false) }
+        assertTrue("A stroke that stays", areaAtTheStroke() > 120)
     }
 
     @Test fun maskAreaShowsOnAnHdrPhotoEditedInSdr() {
