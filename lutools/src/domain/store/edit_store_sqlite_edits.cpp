@@ -19,15 +19,17 @@ const Json* arrayAt(const Json& node, const char* key) {
     return it != node.end() && it->is_array() ? &*it : nullptr;
 }
 
+Json* objectAt(Json* node, const char* key, const char* otherKey) {
+    if (!node || !node->is_object()) return nullptr;
+    auto it = node->find(key);
+    if (it == node->end()) it = node->find(otherKey);
+    return it != node->end() && it->is_object() ? &*it : nullptr;
+}
+
 std::string labelAt(const Json& node, const char* key) {
     if (!node.is_object()) return {};
     const auto it = node.find(key);
     return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
-}
-
-bool mentionsRaster(const Json& node) {
-    if (node.is_object() && (node.contains("raster") || labelAt(node, "kind") == "raster")) return true;
-    return node.is_structured() && std::any_of(node.begin(), node.end(), mentionsRaster);
 }
 
 bool isRasterWithoutData(const Json& component) {
@@ -53,15 +55,19 @@ std::vector<const Json*> rastersInLayer(const Json* layers, const std::string& l
 
 }
 
-Json* localMasksInEdit(Json& edit) {
-    const auto objectAt = [](Json* node, const char* key, const char* windowsKey) -> Json* {
-        if (!node || !node->is_object()) return nullptr;
-        auto it = node->find(key);
-        if (it == node->end()) it = node->find(windowsKey);
-        return it != node->end() && it->is_object() ? &*it : nullptr;
-    };
+bool mentionsRaster(const Json& node) {
+    if (node.is_object() && (node.contains("raster") || labelAt(node, "kind") == "raster")) return true;
+    return node.is_structured() && std::any_of(node.begin(), node.end(), mentionsRaster);
+}
+
+Json* settingsInEdit(Json& edit) {
+    if (Json* windows = objectAt(&edit, "Settings", "Settings")) return windows;
     Json* state = objectAt(&edit, "state", "State");
-    return objectAt(objectAt(state ? state : &edit, "settings", "Settings"), "localMasks", "LocalMasks");
+    return objectAt(state ? state : &edit, "settings", "Settings");
+}
+
+Json* localMasksInEdit(Json& edit) {
+    return objectAt(settingsInEdit(edit), "localMasks", "LocalMasks");
 }
 
 bool lacksRasterData(const Json& localMasks) {

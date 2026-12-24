@@ -41,8 +41,11 @@ void mergeUnknownSlices(Json& dst, const Json& src);
 std::string sanitizeUtf8StringField(const std::string& s);
 std::string safeRawUnusableBlobForJson(const std::string& rawBytes);
 std::string dumpSafeJson(const Json& j);
-// 编辑记录或快照内容里的蒙版（[state.]settings.localMasks）；没有时为空指针。
-// Windows 写入的记录和快照混用两种大小写（settings.LocalMasks），两种都要认。
+// JSON 里有没有图像蒙版，或只有图像蒙版才写的字段。
+bool mentionsRaster(const Json& node);
+// 编辑记录或快照内容里的设置（Settings 或 [state.]settings，与 canonicalizeAndValidateSnapshotPayload 一致），以及其中的蒙版；
+// 没有时为空指针。Windows 写入的记录和快照混用两种大小写（settings.LocalMasks），两种都要认。
+Json* settingsInEdit(Json& edit);
 Json* localMasksInEdit(Json& edit);
 // 代理看到的蒙版不含 raster.data，送回时也就没有。true 表示有这样的图像蒙版，要先补齐才能校验。
 bool lacksRasterData(const Json& localMasks);
