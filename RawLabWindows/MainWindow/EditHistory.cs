@@ -65,15 +65,18 @@ public partial class MainWindow
         var restored = saved.Edit?.Settings.Restore() ?? documentController.PrepareOpenBaselineDefaultSettings(documentController.File);
         if (calibration != null) restored.ResolveWhiteBalance(calibration);
         var restoredLook = saved.Edit is { } edit ? ResolveLook(edit) : null;
+        var onlyMasksChanged = documentController.Lut == restoredLook &&
+            restored.Capture().SameExceptLocalMasks(documentController.Settings.Capture());
         documentController.Settings = restored;
         documentController.Lut = restoredLook;
         InvalidateMaskOverlayCache();
-        ResetAITask();
+        var covered = onlyMasksChanged && previewController.CoversMaskChange(PreviewHost);
+        if (!covered) ResetAITask();
         if (inspectorController.EnsureLookEntryForPath(documentController.Lut))
             BuildFilms();
         RecordRecentLook(previousLook, saved.Edit?.Look);
         RefreshControls();
-        Schedule();
+        if (!covered) Schedule();
     }
 
     private bool PrepareAdjustmentCommand()

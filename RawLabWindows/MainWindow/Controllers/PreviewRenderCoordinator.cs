@@ -888,7 +888,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         }
         var quiet = viewportOnly && host.GetExactReady() && !scheduler.Busy && !proxy && !host.IsTransformActive();
         CancelAdjacentPrefetch(unlessMatchingPath: initialPreview && !host.IsInteracting() ? file : null);
-        scheduler.Submit(new(
+        scheduler.Submit(latestPreview = new(
             file,
             previewSettings,
             lut,

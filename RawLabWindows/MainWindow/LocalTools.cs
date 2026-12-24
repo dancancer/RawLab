@@ -215,7 +215,8 @@ public partial class MainWindow
         InvalidateMaskOverlayCache();
         RefreshControls();
         MarkEdited();
-        Schedule();
+        if (previewController.CoversMaskChange(PreviewHost)) UpdateBusy();
+        else Schedule();
     }
 
     private void ApplySpotHealEdit(SpotHealSettings nextHeal, bool commit)
