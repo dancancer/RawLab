@@ -172,6 +172,11 @@ extension SubjectMaskChecks {
         try wait("rename saves") { failed() }
         try check(model.result!.image === old && !handsOver(old), "a frame from before a failed render is not used as the thumbnail")
         try undamaged.write(to: look)
+        model.maskBrushErase = false
+        guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.2)) else { throw NSError(domain: "stroke did not start", code: 1) }
+        try wait("photo after the repair") { !model.workerActive && model.result!.image !== old }
+        print("PASS: painting after a failed render develops the photo again")
+        model.cancelMaskBrushStroke(); try rendered(model)
         model.undoAdjustment(); try wait("rename undone") { !model.busy }
         model.undoAdjustment(); try rendered(model)
         try check(model.settings.localMaskSettings == entry && handsOver(model.result!.image), "undoing the broken look brings the thumbnail back")
