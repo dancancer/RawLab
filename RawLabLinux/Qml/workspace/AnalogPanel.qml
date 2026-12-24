@@ -22,7 +22,17 @@ ColumnLayout {
         for (let i = 0; i < list.length; ++i) {
             out.push(list[i].name || "Portra 160")
         }
-        return out
+        return withCurrent(out, root.filmState.stock)
+    }
+
+    // A photo saved by a newer version may name an entry this build lacks: show it instead of another one.
+    function withCurrent(names, current) {
+        return !current || names.indexOf(current) >= 0 ? names : [current].concat(names)
+    }
+
+    function diffusionPresets(family) {
+        const list = (root.catalog && root.catalog.diffusion) ? root.catalog.diffusion : []
+        return list.filter(item => item.family === family).map(item => item.preset)
     }
 
     function diffusionFamilies() {
@@ -36,7 +46,7 @@ ColumnLayout {
                 out.push(f)
             }
         }
-        return out.length > 0 ? out : ["Shadow-Retaining Mist"]
+        return withCurrent(out.length > 0 ? out : ["Shadow-Retaining Mist"], root.diffState.family)
     }
 
     component DarkCombo: ComboBox {
@@ -125,6 +135,7 @@ ColumnLayout {
 
         DarkCombo {
             id: diffFamilyCombo
+            objectName: "analogDiffusionFamilyCombo"
             Layout.fillWidth: true
             model: root.diffusionFamilies()
             function syncIdx() {
@@ -134,7 +145,11 @@ ColumnLayout {
             Component.onCompleted: syncIdx()
             onModelChanged: syncIdx()
             onActivated: function(index) {
-                root.controller.updateAnalogOpticalDiffusion({ "family": model[index] }, false)
+                // Presets differ between families, and an unknown pair fails to render.
+                const presets = root.diffusionPresets(model[index])
+                const patch = { "family": model[index] }
+                if (presets.length > 0) patch.preset = presets[0]
+                root.controller.updateAnalogOpticalDiffusion(patch, false)
             }
             Connections {
                 target: root.controller
@@ -143,10 +158,31 @@ ColumnLayout {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+                text: root.controller.trKey("档位")
+                color: "#b1b1bc"
+                font.pixelSize: 12
+            }
+
+            DarkCombo {
+                objectName: "analogDiffusionPresetCombo"
+                Layout.fillWidth: true
+                model: root.withCurrent(root.diffusionPresets(root.diffState.family), root.diffState.preset)
+                currentIndex: model.indexOf(root.diffState.preset)
+                onActivated: function(index) {
+                    root.controller.updateAnalogOpticalDiffusion({ "preset": model[index] }, false)
+                }
+            }
+        }
+
         ParameterRow {
             Layout.fillWidth: true
             iconKind: "Bloom"
-            label: root.controller.trKey("外观强度")
+            label: root.controller.trKey("柔光强度")
             value: Number(root.diffState.intensity !== undefined ? root.diffState.intensity : 1.0) * 100.0
             from: 0.0
             to: 300.0
@@ -185,8 +221,18 @@ ColumnLayout {
         visible: Boolean(root.filmState.enabled)
         spacing: 8
 
+        Text {
+            objectName: "analogFilmTakeoverNote"
+            Layout.fillWidth: true
+            text: root.controller.trKey("已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。")
+            color: "#b1b1bc"
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
         DarkCombo {
             id: filmStockCombo
+            objectName: "analogFilmStockCombo"
             Layout.fillWidth: true
             model: root.stockNames()
             function syncIdx() {
@@ -258,7 +304,7 @@ ColumnLayout {
         ParameterRow {
             Layout.fillWidth: true
             iconKind: "Strength"
-            label: root.controller.trKey("外观强度")
+            label: root.controller.trKey("胶片强度")
             value: Number(root.filmState.strength !== undefined ? root.filmState.strength : 1.0) * 100.0
             from: 0.0
             to: 100.0

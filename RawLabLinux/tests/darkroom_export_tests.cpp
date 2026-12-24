@@ -580,6 +580,53 @@ private slots:
         QVERIFY(without != with);
     }
 
+    // 各系列的档位名不同，“Heavy 2”只有两个系列有。面板换系列时必须连档位一起换，否则渲染失败。
+    void filmPanelSwitchesFamiliesWithoutBreakingTheRender() {
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        QTemporaryDir tempDir;
+        controller->setDataDir(tempDir.path());
+        controller->setAutoSaveTimerEnabled(false);
+        controller->setPreviewLongEdge(128);
+        controller->openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        const auto settled = [&] {
+            return !controller->busy() && controller->settledEpoch() == controller->currentParamEpoch();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+
+        auto* families = window->findChild<QQuickItem*>(QStringLiteral("analogDiffusionFamilyCombo"));
+        auto* presets = window->findChild<QQuickItem*>(QStringLiteral("analogDiffusionPresetCombo"));
+        auto* note = window->findChild<QQuickItem*>(QStringLiteral("analogFilmTakeoverNote"));
+        QVERIFY(families != nullptr && presets != nullptr && note != nullptr);
+        const int count = families->property("count").toInt();
+        QVERIFY(count > 2);
+        for (int index = 0; index < count; ++index) {
+            controller->updateAnalogOpticalDiffusion(
+                {{QStringLiteral("enabled"), true}, {QStringLiteral("family"), QStringLiteral("Shadow-Retaining Mist")},
+                 {QStringLiteral("preset"), QStringLiteral("Heavy 2")}}, false);
+            QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+            QCOMPARE(presets->property("displayText").toString(), QStringLiteral("Heavy 2"));
+            QVERIFY(QMetaObject::invokeMethod(families, "activated", Q_ARG(int, index)));
+            QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+            QVERIFY2(controller->errorMessage().isEmpty(), qPrintable(controller->errorMessage()));
+            const QVariantMap state = controller->analogDiffusion();
+            QCOMPARE(presets->property("displayText").toString(), state.value(QStringLiteral("preset")).toString());
+            QCOMPARE(families->property("displayText").toString(), state.value(QStringLiteral("family")).toString());
+        }
+
+        // 本版本不认识的胶片名要原样显示，不能显示成列表里的别的胶片。
+        controller->updateAnalogFilmEmulsion({{QStringLiteral("stock"), QStringLiteral("Unknown Stock")}}, false);
+        auto* stock = window->findChild<QQuickItem*>(QStringLiteral("analogFilmStockCombo"));
+        QVERIFY(stock != nullptr);
+        QTRY_COMPARE(stock->property("displayText").toString(), QStringLiteral("Unknown Stock"));
+    }
+
     void analogV26DynamicExtensionLifecycleAndNegativeScan() {
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
