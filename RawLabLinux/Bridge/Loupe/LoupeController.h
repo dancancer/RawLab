@@ -85,7 +85,7 @@ public:
     void onSplitBeforeFrameReady(const std::shared_ptr<const RenderedFrame>& frame);
     void onClippingMaskReady(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, const QImage& mask);
     void syncViewportState();
-    bool handleEscape();
+    Q_INVOKABLE bool handleEscape();
     uint64_t nextSplitCompareToken() noexcept { return ++splitCompareToken_; }
     uint64_t currentSplitCompareToken() const noexcept { return splitCompareToken_; }
 

@@ -542,6 +542,60 @@ private slots:
         QCOMPARE(state(), before);
     }
 
+    void escapeLeavesCompareDrawerAndPreview() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        w.reset();
+        send(w.window, QStringLiteral("Y"));
+        QVERIFY(w.photo->loupe()->splitCompareActive());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(!w.photo->loupe()->splitCompareActive());
+
+        w.window->resize(1100, 800);
+        QTRY_VERIFY(w.window->property("compactLayout").toBool());
+        send(w.window, QStringLiteral("Ctrl+Alt+L"));
+        QVERIFY(w.window->property("libraryDrawerOpen").toBool());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(!w.window->property("libraryDrawerOpen").toBool());
+
+        send(w.window, QStringLiteral("F"));
+        QCOMPARE(w.mode(), QStringLiteral("preview"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.mode(), QStringLiteral("editing"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.isEmpty() ? QString() : w.warnings.constFirst().toString()));
+    }
+
+    // 没有系统对话框时用的是 Qt 自带的，它和主窗口在同一个进程里，在里面打字不能动到后面的照片。
+    void openDialogsBlockShortcuts() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        auto* library = w.window->findChild<QObject*>(QStringLiteral("libraryDock"));
+        const std::function<void()> dialogs[] = {
+            [&] { send(w.window, QStringLiteral("Ctrl+O")); },
+            [&] { send(w.window, QStringLiteral("Ctrl+Shift+O")); },
+            [&] { QMetaObject::invokeMethod(library, "addFolderRequested"); },
+        };
+        const auto focused = [] { return qobject_cast<QQuickWindow*>(QGuiApplication::focusWindow()); };
+        for (const auto& open : dialogs) {
+            w.reset();
+            w.photo->setExposureEv(1.0, false);
+            open();
+            QTRY_VERIFY(focused() && focused() != w.window);
+            for (const char* key : {"Ctrl+Shift+R", "I", "R", "K", "G"}) send(focused(), QString::fromLatin1(key));
+            QCOMPARE(w.photo->localTools()->layerCount(), 0);
+            QVERIFY(!w.photo->cropToolActive());
+            QVERIFY(!w.window->property("infoVisible").toBool());
+            QCOMPARE(w.photo->exposureEv(), 1.0);
+            QCOMPARE(w.mode(), QStringLiteral("editing"));
+            QTest::keyClick(focused(), Qt::Key_Escape);
+            QTRY_VERIFY(!w.window->property("modalOpen").toBool());
+            w.window->requestActivate();  // offscreen 平台没有窗口管理器，不会自己把焦点交还
+            QTRY_COMPARE(focused(), w.window);
+            send(w.window, QStringLiteral("→"));
+            QCOMPARE(w.photo->currentFolderIndex(), 2);
+        }
+    }
+
     // 反复按蒙版键只在第一次新建图层；箭头按筛选后的顺序走，裁切时不换照片。
     void maskKeysReuseLayersAndArrowsFollowTheFilter() {
         KeyWindow w;
