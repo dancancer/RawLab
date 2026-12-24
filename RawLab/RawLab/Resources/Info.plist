@@ -11,9 +11,9 @@
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
     <key>CFBundleShortVersionString</key>
-	<string>0.18.3</string>
+	<string>0.18.4</string>
 	<key>CFBundleVersion</key>
-	<string>38</string>
+	<string>39</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key><false/>
 <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>RAW/JPEG/PNG/TIFF/HEIF</string>

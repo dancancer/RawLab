@@ -3,6 +3,12 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.18.4]
+
+### Fixed
+
+- **Crash When Switching Photos During RAW Decoding (`#1077`)**: Cancelling a RAW decode, for example by opening the next photo while the previous one was still loading, could terminate the app on every platform. The shared CPU executor now keeps the cancellation inside until every worker has stopped, then hands it to the caller.
+
 ## [0.18.3]
 
 ### Fixed
