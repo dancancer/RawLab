@@ -419,7 +419,13 @@ void testProducerAndOomHelpers() {
 int main() {
     try {
         testSoftwareAndVirtualFilters();
+#ifdef _WIN32
+        // PCI slot names contain ':', which Windows does not allow in directory names, so the sysfs fixture
+        // cannot exist there. Every other check below still runs.
+        std::cout << "SKIP Linux sysfs scan: PCI slot directories cannot be created on Windows\n";
+#else
         testSysfsScanAndStableIdentity();
+#endif
         testBindingRankingAndSelection();
         testSingleTargetBinding();
         testProviderBuildIdentity();
