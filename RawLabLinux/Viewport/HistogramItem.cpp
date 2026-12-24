@@ -13,7 +13,6 @@ namespace rawlab {
 HistogramItem::HistogramItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
     setAntialiasing(true);
     setOpaquePainting(false);
-    setRenderTarget(QQuickPaintedItem::FramebufferObject);
 }
 
 void HistogramItem::setBins(

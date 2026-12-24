@@ -14,13 +14,13 @@
 
 ## 架构选型与许可证边界
 
-Linux 桌面版复用 `lutools` C++17 核心与非 Apple 便携编解码链路，包括 `hdr_image_portable.cpp`、`libheif`、`libde265`、`libultrahdr`、`rawlab_lcms`、`SQLite 3.54.1`、Google Highway SIMD 与 Rust `x3f-bridge`。宿主壳选用 Qt 6.8 LTS 与纯 C++17 桥接层，避免跨语言编组损耗并保持 `<= 2 DN` 跨端像素一致性。
+Linux 桌面版复用 `lutools` C++17 核心与非 Apple 便携编解码链路，包括 `hdr_image_portable.cpp`、`libheif`、`libde265`、`libultrahdr`、`rawlab_lcms`、`SQLite 3.54.1`、Google Highway SIMD 与 Rust `x3f-bridge`。宿主壳选用 Qt 6.11 与纯 C++17 桥接层，避免跨语言编组损耗并保持 `<= 2 DN` 跨端像素一致性。
 
 下表定义七个模块层的选型与代码复用边界：
 
 | 模块层级 | 技术选型 | 架构边界与复用策略 |
 | :--- | :--- | :--- |
-| UI 表现层 | Qt 6.8 LTS `QtQuick` 与 `QtQuickControls2` 自定义暗色工作台 | 原生支持 Wayland 分数缩放与 `TabletHandler` 数位板压感。曲线、直方图与示波器采用自绘节点，不引入纯 GPLv3 附加模块。 |
+| UI 表现层 | Qt 6.11 `QtQuick` 与 `QtQuickControls2` 自定义暗色工作台 | Qt 6.10 起支持 `wp-color-management-v1`，原生支持 Wayland 分数缩放与 `TabletHandler` 数位板压感。曲线、直方图与示波器采用自绘节点，不引入纯 GPLv3 附加模块。 |
 | 宿主桥接层 | C++17 `QObject` 与 `QAbstractListModel` | 仅调用冻结 C ABI [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 与 [sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)。高频参数经 `RFB1` 二进制 TLV [params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h) 提交。 |
 | 显影与视口渲染 | 后台显影线程运行 `lutools` 离屏 EGL `OpenGL ES 3.1` Compute 管线 | Phase 1 采用双缓冲 `QSGTexture` 上屏。Phase 2 扩展 `DMA-BUF` `EGLImage` 跨上下文零拷贝导入。 |
 | 显示色彩管理 | `lutools` 输出 `Display P3` 视口缓冲，按窗口协议分流 | X11 会话通过无插件 `lcms2` 结合 `colord` 或 `_ICC_PROFILE` 烘焙 `65x65x65` `GL_RGB16F` 3D LUT。Wayland 会话对接 `wp-color-management-v1` 避免二次校色。 |

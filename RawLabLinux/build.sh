@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 用 aqtinstall 装的官方 Qt 6.8.3 构建 RawLabLinux，链接已构建好的 lutools（libsony2fuji.so）。
+# 用 aqtinstall 装的官方 Qt 构建 RawLabLinux，链接已构建好的 lutools（libsony2fuji.so）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-QT_VERSION=6.8.3
+QT_VERSION=6.11.3
 AQT_VERSION=3.3.0
 QT_ROOT="${RAWLAB_QT_ROOT:-$ROOT/.cache/shared/qt}"
 LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR:-${RAWLAB_LINUX_BUILD_DIR:-$ROOT/.cache/tmp/linux-headless-build}/core}"
