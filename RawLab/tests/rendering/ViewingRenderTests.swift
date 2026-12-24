@@ -612,6 +612,7 @@ struct ViewingRenderTests {
         try runIOSNativeFocusPointTests(out: out)
         let rawFixture = (CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty)
             ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
+        try ImageMaskRenderChecks.run(out: out, raw: rawFixture)
         try runProgressiveRawOpenTests(raw: rawFixture, out: out)
     }
 

@@ -6,6 +6,26 @@ import RawLabNativeTypes
 import UIKit
 
 extension Sony2FujiProcessor {
+    /// 识别主体用的图，停在局部蒙版所用的坐标上。
+    func maskSpaceImage(url: URL, isRaw: Bool, settings: RawSettings, longEdge: Int,
+                        cancelled: @escaping () -> Bool) throws -> CGImage {
+        var neutral = settings.subjectMaskInputSettings()
+        // 手机端没有 AI 降噪，从别的设备带来的开关在这里关掉。
+        neutral.aiDenoiseEnabled = false
+        let edge = CGFloat(longEdge)
+        let output: Buffer
+        if isRaw {
+            output = try processRaw(url: url, settings: neutral, previewLongEdge: edge, lutURL: nil,
+                                    viewportPreview: true, includeLensInfo: false, cancelled: cancelled).buffer
+        } else {
+            output = try processBuffer(buffer: loadRasterBuffer(url: url, previewLongEdge: longEdge).buffer,
+                                       settings: neutral, previewLongEdge: edge, lutURL: nil,
+                                       viewportPreview: true, cancelled: cancelled)
+        }
+        guard let image = makeCGImage(from: output) else { throw SubjectMaskFailure.failed }
+        return image
+    }
+
     func renderMaskOverlay(
         url: URL?,
         buffer: Buffer?,

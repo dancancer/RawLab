@@ -187,6 +187,12 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     @ObservationIgnored var localMaskOverlayEpoch: UInt64 = 0
     @ObservationIgnored var localMaskOverlayCache: [LocalMaskOverlayCacheKey: UIImage] = [:]
     @ObservationIgnored var localMaskOverlayWorkItem: DispatchWorkItem?
+    /// 拖动中的蒙版区域一次只画一张，画的过程中来的最新请求先存在后一项里。
+    @ObservationIgnored var localMaskOverlayDragging = false
+    @ObservationIgnored var localMaskOverlayNext: (() -> Void)?
+    @ObservationIgnored var detectSubjectOperation: (CGImage, SubjectMaskRequest) throws -> LocalMaskRaster = {
+        try SubjectMaskDetector.detect(in: $0, request: $1)
+    }
     private let sharpenMaskQueue = DispatchQueue(label: "com.rawlab.sharpen-mask", qos: .userInitiated)
     @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
     @ObservationIgnored var captureSharpeningMaskRequestEpoch: UInt64 = 0
