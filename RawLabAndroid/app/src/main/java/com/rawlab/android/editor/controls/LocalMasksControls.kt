@@ -3,7 +3,6 @@ package com.rawlab.android.editor.controls
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -26,14 +25,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.settings.*
-import com.rawlab.android.ui.AppIcons
 import kotlin.math.hypot
 
 private enum class MaskAdjustmentSection(val labelRes: Int) { LIGHT(R.string.editor_group_light), COLOR(R.string.editor_group_color), CURVE(R.string.curve_title), DETAIL(R.string.editor_group_detail) }
