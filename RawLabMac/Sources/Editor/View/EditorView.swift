@@ -726,7 +726,7 @@ struct EditorView: View {
             if model.batch?.job.interrupted == true {
                 Button(L10n.text("继续上次批量任务")) { openWindow(id: "batch-export") }
             }
-            if model.busy || model.exporting {
+            if model.showsRenderProgress || model.exporting {
                 ProgressView().controlSize(.mini)
                 Text(model.exporting ? L10n.text("正在导出…") : L10n.text("正在显影…"))
             } else {

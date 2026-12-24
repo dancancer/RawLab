@@ -216,6 +216,7 @@ extension EditorModel {
            let saved = outcomes.first(where: { $0.targetID == path && $0.saved != nil })?.saved,
            let file, committedEdit?.identity == saved.identity, adjustmentSession?.isCurrentSave(saved) == true {
             if !quickPresetState.isPreparing { cancelQuickPreset() }
+            let shown = settings, shownFilmID = selectedFilmID
             do {
                 let restored = try saved.state ?? MacPhotoEditState(settings: defaultSettingsForOpenPhoto(file), filmID: "")
                 let previous = committedEdit?.state
@@ -225,7 +226,7 @@ extension EditorModel {
             } catch { saveError = error.localizedDescription; return }
             dirty = false; saveError = nil
             saveWork?.cancel()
-            editRevision = UUID()
+            renewEditRevision(from: shown, sameLook: selectedFilmID == shownFilmID)
             schedule(forceExact: true)
         }
     }

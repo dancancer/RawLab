@@ -90,7 +90,9 @@ extension EditorModel {
         let work = renderWork(file: file, preview: preview,
                               edge: renderPreviewLongEdge,
                               pass: interactive ? .interactive : .exact)
-        exactPreviewCache.useScope(work.previewScope)
+        if interactive, !previewOutdated, let latest = scheduler.latest?.value, work.rendersSamePhoto(as: latest) { return refreshBusy() }
+        // 粗略画面不进缓存；画面真的改了时，换 photoRevision 已经把缓存清掉。
+        if !interactive { exactPreviewCache.useScope(work.previewScope) }
         _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: work.pass)
         error = nil
         if interactive || exactPreviewCache.frames(for: work) != nil {
@@ -123,7 +125,7 @@ extension EditorModel {
             source.modified != nil && source.size != nil
         let lookIdentity = eligibleForExactScope ? effectiveLUT.flatMap { try? OriginalFileIdentity($0) } : nil
         let scope: MacExactPreviewCache.Scope? = eligibleForExactScope && (effectiveLUT == nil || lookIdentity != nil)
-            ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
+            ? .init(source: source, photoRevision: photoRevision, look: lookIdentity) : nil
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
@@ -510,6 +512,7 @@ extension EditorModel {
 
     func refreshBusy() {
         busy = workerActive || scheduler.isBusy || viewportResizeWork != nil
+        updateRenderProgress()
         resumeHSLTargetKeys()
         resumeCurveTargetKeys()
     }
@@ -791,7 +794,7 @@ final class MacViewportTileEngine {
 
 extension EditorModel {
     var detailTileRenderID: UUID {
-        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : editRevision
+        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : photoRevision
     }
 
     func clearDetailTiles(evictCache: Bool = false, releaseEngine: Bool = false) {

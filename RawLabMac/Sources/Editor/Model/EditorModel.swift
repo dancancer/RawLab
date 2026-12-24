@@ -164,6 +164,7 @@ final class EditorModel {
     @Observable
     final class StatusState {
         var busy = false
+        var showsRenderProgress = false
         var autoExposing = false
         var previewThumbnailAIRunning = false
         var aiState = AIDenoiseState.idle
@@ -268,6 +269,13 @@ final class EditorModel {
         var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
         var sourceIsProRAW: Bool = false
 
+        /// 与 `shown` 相比只动了不起作用的蒙版，画质也不更高，画面可以直接沿用。
+        func rendersSamePhoto(as shown: Self) -> Bool {
+            settings.localMaskSettings != shown.settings.localMaskSettings && settings.rendersSamePixels(as: shown.settings)
+                && file == shown.file && source == shown.source && lut == shown.lut && edge == shown.edge && (pass == shown.pass || shown.pass == .exact)
+                && draftEpoch == shown.draftEpoch && editingGeometry == shown.editingGeometry && includeClipping == shown.includeClipping
+        }
+
         var effectiveNeutralSettings: Adjustments {
             var neutral = settings.neutralSettings
             if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
@@ -320,13 +328,25 @@ final class EditorModel {
     @ObservationIgnored var hslAcceptedSettings: Adjustments?
     @ObservationIgnored var hslSourceRevision: UInt64 = 1
     @ObservationIgnored var pendingOpenID = UUID()
-    @ObservationIgnored var editRevision = UUID() { didSet {
-        cancelProcessingMigration()
+    /// 照片画面的版本。只改不起作用的蒙版时不变，完整画面和清晰图块可以接着用。
+    @ObservationIgnored private(set) var photoRevision = UUID() { didSet {
         exactPreviewCache.useScope(nil)
         clearDetailTiles(evictCache: true)
+    } }
+    @ObservationIgnored private var editKeepsPhoto = false
+    @ObservationIgnored var renderProgressWork: DispatchWorkItem?
+    @ObservationIgnored var editRevision = UUID() { didSet {
+        cancelProcessingMigration()
+        if !editKeepsPhoto { photoRevision = UUID() }
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
+    /// 设置从 `old` 改成了现在的样子。
+    func renewEditRevision(from old: Adjustments, sameLook: Bool = true) {
+        editKeepsPhoto = sameLook && settings != old && settings.rendersSamePixels(as: old)
+        editRevision = UUID()
+        editKeepsPhoto = false
+    }
     let aiModelManager: AIModelPackageManager
     let aiModelAccessTracker: AIModelAccessTracker
     @ObservationIgnored private var aiModelStateCancellable: AnyCancellable?
