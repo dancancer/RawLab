@@ -43,15 +43,17 @@ bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测�
 bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
 - AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
-  1. 运行 `./RawLab-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
+  1. 运行 `./RawLab-Linux-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
   2. 把其中的 `.desktop` 放进 `~/.local/share/applications/`，把 `Exec=` 后的 `rawlab` 改成 AppImage 的完整路径，路径含空格时加英文双引号。
   3. 把 `.png` 放进 `~/.local/share/icons/hicolor/256x256/apps/`，再重新登录。
 - 提示缺少 FUSE 时，在命令后加 `--appimage-extract-and-run`。
 - 桌面的 portal 服务没有响应时，启动最多多等 3 秒，这次运行改用 Qt 自带的文件对话框，并在终端输出一行说明。自己设了 `QT_QPA_PLATFORMTHEME` 就不做这项检查。
-- 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库；缺库时脚本会列出名字，也可以把它们放进 `LD_LIBRARY_PATH` 指定的目录。
+- 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库（例如 `libwayland-cursor0`、`libwayland-egl1`）；缺库时脚本会列出名字。
+- 包内 `usr/share/doc/rawlab/licenses/` 收齐了每个程序和库的许可，`SOURCES.txt` 写明 Ubuntu 库的软件包、版本和源码地址。查不到许可的文件会让打包停下并列出名字，所以系统库要用 `apt` 安装，不能用手工解包的。
+- 升级 Qt 后运行 `Packaging/collect_qt_notices.py <Qt 版本> <Qt 自带的 ICU 版本>` 重新生成 `Packaging/licenses/qt-<版本>/` 并提交；升级 AppImage 运行头时同样要更新 `Packaging/licenses/appimage-runtime-<版本>.txt`。
 - 显卡驱动、X11、Wayland 和字体相关的库一律用系统自带的，清单在 `make_appdir.py` 的 `SYSTEM_LIBS`。
 
 ## 检查更新
