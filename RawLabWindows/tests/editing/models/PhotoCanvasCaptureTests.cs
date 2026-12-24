@@ -11,7 +11,7 @@ public sealed class PhotoCanvasCaptureTests
 {
     private readonly List<LocalMaskComponent> masks = [];
     private readonly List<SpotHealSettings> spots = [];
-    private int cancelled;
+    private int previews, cancelled;
 
     private PhotoCanvas Canvas(LocalMaskComponent? mask = null, bool erase = false, SpotHealSettings? heal = null)
     {
@@ -25,8 +25,8 @@ public sealed class PhotoCanvasCaptureTests
             0.05, 50, 100, 100, erase, false, SpotHealMode.Heal, SpotHealSourceMode.Auto, 0.02, 50, 100);
         // 没有桌面会话就拿不到真正的捕获；按 WPF 的顺序，在释放时同步触发 LostMouseCapture。
         canvas.ReleaseMouseCaptureOverride = () => LoseCapture(canvas);
-        canvas.MaskStackChangedFromCanvas += (next, commit) => { if (commit) masks.Add(next.Layers[0].Components[0]); };
-        canvas.SpotHealChangedFromCanvas += (next, _, commit) => { if (commit) spots.Add(next); };
+        canvas.MaskStackChangedFromCanvas += (next, commit) => { if (commit) masks.Add(next.Layers[0].Components[0]); else previews++; };
+        canvas.SpotHealChangedFromCanvas += (next, _, commit) => { if (commit) spots.Add(next); else previews++; };
         canvas.LocalDragCancelled += () => cancelled++;
         return canvas;
     }
@@ -44,6 +44,15 @@ public sealed class PhotoCanvasCaptureTests
         for (var i = 1; i <= 4; i++) canvas.HandleLocalMove(At(i / 4.0));
         interrupt?.Invoke(canvas);
         return canvas.HandleLocalUp(At(1));
+    }
+
+    // 在 (x, y) 按下，再依次移动到偏离按下处若干像素的位置，最后在那里松开。
+    private static void Press(PhotoCanvas canvas, double x, double y, params double[] offsets)
+    {
+        var at = new Point(canvas.ImageBounds.X + canvas.ImageBounds.Width * x, canvas.ImageBounds.Y + canvas.ImageBounds.Height * y);
+        Assert.True(canvas.HandleLocalDown(at));
+        foreach (var offset in offsets) canvas.HandleLocalMove(at + new Vector(offset, 0));
+        Assert.True(canvas.HandleLocalUp(at + new Vector(offsets[^1], 0)));
     }
 
     private static LocalMaskComponent Mask(LocalMaskComponentKind kind) => new(kind, id: "mask");
@@ -101,5 +110,28 @@ public sealed class PhotoCanvasCaptureTests
         Assert.Empty(spots);
         Assert.False(Canvas(Mask(LocalMaskComponentKind.Brush)).CancelLocalDrag());
         Assert.Equal(expected, cancelled);
+    }
+
+    [StaFact]
+    [Trait("Category", "Model")]
+    public void ClickingWithoutDraggingLeavesGradientsAndSpotsUnchanged()
+    {
+        // 空白处的单击，手抖 3 像素也还是单击；按在手柄边上不动，手柄不能跳到鼠标下面。
+        Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), 0.1, 0.1, 0);
+        Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), 0.1, 0.1, 1, 3);
+        foreach (var x in new[] { 0.26, 0.51, 0.76 }) Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), x, 0.52, 0);
+        foreach (var x in new[] { 0.51, 0.76, 0.82 }) Press(Canvas(Mask(LocalMaskComponentKind.RadialGradient)), x, 0.52, 0);
+        foreach (var x in new[] { 0.31, 0.71 }) Press(Canvas(heal: ManualSpot()), x, 0.32, 0);
+        Assert.Equal(0, previews);
+        Assert.Empty(masks);
+        Assert.Empty(spots);
+
+        // 拖够 4 像素就开始画新渐变，再拖回来得到的短渐变也算数；手柄挪 1 像素就算拖动。
+        Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), 0.1, 0.1, 2, 4, 1);
+        Assert.Equal(2, previews);
+        Assert.Equal(0.1, Assert.Single(masks).Linear!.Start.X, 3);
+        Assert.Equal(0.1 + 1.0 / 400, masks[0].Linear!.End.X, 4);
+        Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), 0.75, 0.5, 1);
+        Assert.Equal(0.75 + 1.0 / 400, masks[1].Linear!.End.X, 4);
     }
 }
