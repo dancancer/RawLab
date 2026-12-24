@@ -34,7 +34,16 @@ RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
 bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据，不含 AI 运行库。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+要带 AI 降噪，先取运行库，再让核心和打包都用它：
+
+```bash
+export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
+bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
+bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测试
+bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
+```
+
+输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
 - AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
   1. 运行 `./RawLab-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
@@ -47,11 +56,12 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 
 ## AI 降噪
 
-核心库默认不带 AI，此时面板只说明“此版本未包含 AI 降噪功能”，不提供下载。用 `-DSONY2FUJI_ENABLE_AI_DENOISE=ON` 构建的核心可以直接替换，应用不必重编。
+核心库默认不带 AI，此时面板只说明“此版本未包含 AI 降噪功能”，不提供下载。构建核心时设 `RAWLAB_ONNXRUNTIME_ROOT`（见“打包”）就会带上，应用不必重编。
 
 - 模型用 `Shared/ai-models/catalog.json` 里的 `windows-x64` ONNX 包，装在 `<数据目录>/AI/DualDn/<清单摘要>/`；处理结果缓存在 `~/.cache/RawLab/DualDn/`，所选显卡记在 `<数据目录>/ai-denoise.json`。
 - `RAWLAB_AI_MODEL_OVERRIDE` 指向本地模型目录时直接使用该目录，不校验也不下载。
 - 启动时若没有设置 `VK_LOADER_DRIVERS_DISABLE`，应用会设为 `*lvp*`，让 Vulkan 忽略软件驱动 lavapipe；用户自己的设置优先。
+- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`；这种电脑还没有实测过。这个变量只能按驱动选，两块显卡用同一个驱动时（例如都是 AMD）仍然不能用 AI。
 
 `RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
 

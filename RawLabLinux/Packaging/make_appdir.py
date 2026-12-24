@@ -53,6 +53,15 @@ LICENSES = ("LICENSE", "LICENSE-RAWLAB-ANALOG-EXCEPTION", "docs/reference/licens
             "RawLabLinux/ThirdPartyNotices.md")
 
 
+# From fetch-ai-runtime.sh. The core loads plugins from the ort-plugins folder next to itself.
+AI_PLUGIN = "ort-plugins/libonnxruntime_providers_webgpu.so"
+AI_LICENSES = {"LICENSE": "ONNX-Runtime-LICENSE", "ThirdPartyNotices.txt": "ONNX-Runtime-ThirdPartyNotices.txt",
+               "WebGPU-LICENSE": "ONNX-Runtime-WebGPU-LICENSE",
+               "WebGPU-ThirdPartyNotices.txt": "ONNX-Runtime-WebGPU-ThirdPartyNotices.txt"}
+# Newer official ONNX Runtime builds report the CPU, a device ID and the program path to this host by default.
+TELEMETRY_HOST = b"events.data.microsoft.com"
+
+
 def run(*args: str | Path, **kw) -> str:
     return subprocess.run([str(a) for a in args], check=True, text=True, stdout=subprocess.PIPE, **kw).stdout
 
@@ -131,6 +140,8 @@ def verify(appdir: Path) -> None:
                    for n in needed if n not in SYSTEM_LIBS and not (usr / "lib" / n).exists()]
         if path.name in SYSTEM_LIBS:
             errors.append(f"{rel}: system library must not be bundled")
+        if TELEMETRY_HOST in path.read_bytes():
+            errors.append(f"{rel}: uploads usage statistics to Microsoft; pin a version without it")
     # These files are not in git, so a fresh checkout silently misses them.
     looks = usr / "Shared/BundledLooks"
     bad = [look["fileName"] for look in json.loads((looks / "catalog.json").read_text())
@@ -152,6 +163,7 @@ def main() -> None:
     parser.add_argument("--core", type=Path, required=True, help="directory with libsony2fuji.so")
     parser.add_argument("--qt", type=Path, required=True, help="Qt prefix")
     parser.add_argument("--gphoto", type=Path, help="directory with libgphoto2.so.6 and its driver folders")
+    parser.add_argument("--ai-runtime", type=Path, help="folder from fetch-ai-runtime.sh, for a core with AI denoise")
     parser.add_argument("--appdir", type=Path, required=True)
     parser.add_argument("--patchelf", default="patchelf", help="patchelf command line")
     args = parser.parse_args()
@@ -184,6 +196,16 @@ def main() -> None:
         for driver in ("libgphoto2/ptp2.so", "libgphoto2_port/usb1.so"):
             if not (usr / "lib" / driver).exists():
                 sys.exit(f"{driver} is not in {args.gphoto}: USB cameras would not work")
+
+    core_has_ai = "libonnxruntime.so.1" in dynamic(args.core / "libsony2fuji.so")[0]
+    if core_has_ai != bool(args.ai_runtime):
+        sys.exit("the core has AI denoise, set RAWLAB_ONNXRUNTIME_ROOT" if core_has_ai
+                 else "RAWLAB_ONNXRUNTIME_ROOT is set, but the core was built without AI denoise")
+    if args.ai_runtime:
+        install(args.ai_runtime / AI_PLUGIN, usr / "lib" / AI_PLUGIN)
+        install(args.ai_runtime / "lib/libonnxruntime.so.1", usr / "lib/libonnxruntime.so.1")
+        for source, name in AI_LICENSES.items():
+            install(args.ai_runtime / source, usr / "share/doc/rawlab" / name)
 
     for data in DATA_DIRS:
         shutil.copytree(ROOT / data, usr / data, dirs_exist_ok=True)
