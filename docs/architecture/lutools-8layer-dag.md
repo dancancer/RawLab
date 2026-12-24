@@ -644,6 +644,8 @@ Every file under `lutools/src/` (541 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/pipeline_io.cpp` | `lutools/src/pipeline/sdr/pipeline_io.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_lens.cpp` | `lutools/src/pipeline/sdr/pipeline_lens.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_probes.cpp` | `lutools/src/pipeline/sdr/pipeline_probes.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_mask_overlay.cpp` | `lutools/src/pipeline/sdr/pipeline_mask_overlay.cpp` | Layer 6 (`pipeline`) | Photo source for mask area previews |
+| `lutools/src/pipeline/sdr/pipeline_mask_overlay.h` | `lutools/src/pipeline/sdr/pipeline_mask_overlay.h` | Layer 6 (`pipeline`) | Photo source for mask area previews |
 | `lutools/src/pipeline/sdr/pipeline_query.cpp` | `lutools/src/pipeline/sdr/pipeline_query.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
 | `lutools/src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp` | `lutools/src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp` | Layer 6 (`pipeline`) | Capture sharpening mask preview orchestration |
 | `lutools/src/pipeline/sdr/pipeline_raw.cpp` | `lutools/src/pipeline/sdr/pipeline_raw.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |

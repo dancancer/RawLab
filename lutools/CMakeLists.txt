@@ -211,6 +211,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
     src/pipeline/sdr/pipeline_probes.cpp
+    src/pipeline/sdr/pipeline_mask_overlay.cpp
     src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp
     src/pipeline/sdr/pipeline_ai.cpp
