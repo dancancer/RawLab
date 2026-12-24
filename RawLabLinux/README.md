@@ -45,19 +45,39 @@ bash RawLabLinux/scripts/ci-build-smoke.sh   # CI 入口：以 root 运行时先
 
 冒烟用 `xvfb-run` 加软件渲染（`LIBGL_ALWAYS_SOFTWARE=1`）启动 `rawlab --smoke <png>`；没装 xvfb 时改用 `QT_QPA_PLATFORM=offscreen`。通过条件：应用打印 `libsony2fuji request ABI v…` 并以 0 退出，首帧截图中至少 99% 的像素是画布底色 `#1C1C1E`（由 `tests/check_smoke_screenshot.py` 检查）。
 
-## USB 联机与原件导入
+## 相机导入与联机拍摄
+
+入口是文件菜单的“从相机导入”（`Ctrl+Shift+I`）和欢迎页的同名按钮。界面在 `Qml/camera/`，由 `Bridge/Camera/` 里的 `CameraWorkspaceController` 驱动；USB 与 Sony Wi-Fi 各有一个 `CameraTetherSession`，共用同一套保存与去重逻辑。
+
+### USB
 
 `Tether/` 对着系统 `libgphoto2` 的头文件编译，运行时才用 `dlopen` 加载 `libgphoto2.so.6`（Ubuntu 包 `libgphoto2-6t64`）；没装时应用照常启动，状态里能读到原因。界面只用 [`CameraTetherSession.h`](Tether/CameraTetherSession.h)，接口约定写在头文件里。
 
 原件默认存到图片目录下的 `RawLab Imports/<相机>/`，清单与跨进程锁在 `$XDG_DATA_HOME/RawLab/CameraImports/`。存储卡里的文件从不删除。
 
-没有实体相机时，用虚拟相机跑通真实的 `libgphoto2` 与 `ptp2` 驱动：
+没有实体相机时，用虚拟相机跑通真实的 `libgphoto2` 与 `ptp2` 驱动，包括在真实界面上走一遍：
 
 ```bash
 bash RawLabLinux/scripts/build-virtual-camera.sh .cache/shared/virtual-camera
 RAWLAB_VIRTUAL_CAMERA_PREFIX="$PWD/.cache/shared/virtual-camera" bash RawLabLinux/build.sh
 ctest --test-dir .cache/tmp/rawlab-linux-app -R 'camera|gphoto' --output-on-failure
 ```
+
+### Sony Wi-Fi
+
+`Tether/Sony/` 只浏览和导入存储卡里的原件，不能遥控拍摄。协议解析全部走 `sony2fuji_c.h` 的现有接口，这里只负责套接字、超时和取消。
+
+- 相机地址由用户确认，默认填当前网络的网关（相机作热点时就是它）；不扫描网络，只连 `sony2fuji_sony_ssh_is_permitted_host_ipv4` 允许的地址。
+- 相机打开“访问验证”时需要系统的 `ssh` 命令（Ubuntu 包 `openssh-client`）。第一次连接和指纹变化时都要用户核对指纹；密码只留在内存里，经伪终端交给 `ssh`。指纹和用户名存在 `CameraImports/sony-access.json`。
+
+不需要相机的测试：
+
+| 测试 | 内容 |
+| --- | --- |
+| `sony_wifi_transport_tests` | 本机上说真实协议的假相机，加一个假 `ssh` |
+| `sony_ssh_client_tests` | 真实 `ssh` 登录真实 `sshd` 并经隧道导入，不需要 root；系统没有 `sshd` 时不构建，配置时会警告 |
+| `camera_workspace_tests` | 控制器在每个状态和每种失败下的行为 |
+| `camera_ui_tests`、`camera_ui_states_tests` | 真实主窗口，后者专门覆盖少见的状态和最窄的窗口；设置 `RAWLAB_CAMERA_SCREENSHOT_DIR` 可保存每个状态的截图 |
 
 ## 约定
 

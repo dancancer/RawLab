@@ -15,6 +15,7 @@ Rectangle {
 
     signal openFolderRequested()
     signal openFileRequested()
+    signal openCameraRequested()
     signal exportRequested()
     signal batchExportRequested()
     signal copyAdjustmentsRequested()
@@ -155,6 +156,13 @@ Rectangle {
             shortcutHint: "Ctrl+Shift+O"
             enabled: !root.takeoverLocked
             onTriggered: root.openFileRequested()
+        }
+        DarkMenuItem {
+            objectName: "importFromCameraMenuItem"
+            text: root.controller.trKey("从相机导入") + "…"
+            shortcutHint: "Ctrl+Shift+I"
+            enabled: !root.takeoverLocked
+            onTriggered: root.openCameraRequested()
         }
         DarkSeparator {}
         DarkMenuItem {

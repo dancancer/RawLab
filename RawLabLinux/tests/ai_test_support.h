@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -256,15 +257,21 @@ private:
 
 // 处理停在第一步，直到测试放行；取消时按核心的约定返回。
 struct HeldPrepare {
-    QSemaphore proceed;
-    std::atomic<int> cancelled{0};
+    // 用例结束时后台线程可能还没退出处理，所以状态由回调一起持有。
+    struct State {
+        QSemaphore proceed;
+        std::atomic<int> cancelled{0};
+    };
+    std::shared_ptr<State> state = std::make_shared<State>();
+    QSemaphore& proceed = state->proceed;
+    std::atomic<int>& cancelled = state->cancelled;
 
     void install(FakeAiCore& core) {
-        core.onPrepare = [this](const rawlab::AiPrepareRequest&, const rawlab::AiPrepareProgress& progress) {
+        core.onPrepare = [state = state](const rawlab::AiPrepareRequest&, const rawlab::AiPrepareProgress& progress) {
             while (progress(2, 3u, 8u)) {
-                if (proceed.tryAcquire(1, 5)) return rawlab::AiPrepareResult{rawlab::AiPrepareResult::Status::Ready, {}};
+                if (state->proceed.tryAcquire(1, 5)) return rawlab::AiPrepareResult{rawlab::AiPrepareResult::Status::Ready, {}};
             }
-            ++cancelled;
+            ++state->cancelled;
             return rawlab::AiPrepareResult{rawlab::AiPrepareResult::Status::Cancelled, {}};
         };
     }

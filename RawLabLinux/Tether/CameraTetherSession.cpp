@@ -67,6 +67,10 @@ CameraTetherSession::CameraTetherSession(
 }
 
 CameraTetherSession::~CameraTetherSession() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        abandonHeld_ = true;
+    }
     shutdown();
     worker_.join();
 }
@@ -92,9 +96,24 @@ void CameraTetherSession::enqueue(Command command) {
 void CameraTetherSession::recoverInterruptedImports() { enqueue([this] { recover(); }); }
 void CameraTetherSession::scanCameras() { enqueue([this] { scan(); }); }
 void CameraTetherSession::connectCamera(const CameraPort& port, CaptureTarget target) {
-    enqueue([this, port, target] { connectTo(port, target); });
+    enqueue([this, port, target, abort = currentAbort()] {
+        connectTo(port, target, abort);
+        emit connectFinished();
+    });
 }
-void CameraTetherSession::disconnectCamera() { enqueue([this] { disconnectNow(); }); }
+// 同一个标志一直用到它被置位，所以被拒绝的重复连接不会换掉正在使用的那个。
+std::shared_ptr<std::atomic<bool>> CameraTetherSession::currentAbort() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!connectAbort_ || connectAbort_->load(std::memory_order_acquire)) connectAbort_ = std::make_shared<std::atomic<bool>>(false);
+    return connectAbort_;
+}
+void CameraTetherSession::disconnectCamera() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (connectAbort_) connectAbort_->store(true, std::memory_order_release);
+    }
+    enqueue([this] { disconnectNow(); });
+}
 void CameraTetherSession::listCard() { enqueue([this] { list(); }); }
 void CameraTetherSession::importFromCard(const QVector<CardPhoto>& photos) {
     enqueue([this, queue = std::vector<CardPhoto>(photos.begin(), photos.end())] { startImport(queue); });
@@ -134,6 +153,7 @@ void CameraTetherSession::shutdown() {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_.store(true, std::memory_order_release);
         cancelCard_.store(true, std::memory_order_release);
+        if (connectAbort_) connectAbort_->store(true, std::memory_order_release);
     }
     wake_.notify_one();
 }
@@ -147,10 +167,14 @@ void CameraTetherSession::run() {
         }
     }
 
+    // 存不下的照片只在内存里，退出前再试一次，空间可能已经腾出来了；还不行就由用户决定。
+    // 每次有了结果都接着收，同一次快门的另一张可能还在排队。
+    if (held_ && storeHeld()) enter(CameraPhase::Ready);
     drainCaptures();
-    // 退出前最后试一次，空间可能已经腾出来了；存下后同一次快门的另一张可能还在排队。
-    while (held_ && storeHeld()) {
-        enter(CameraPhase::Ready);
+    while (held_) {
+        const Command decide = heldDecision();
+        if (!decide) break;
+        decide();
         drainCaptures();
     }
     closeCamera();
@@ -170,10 +194,20 @@ CameraTetherSession::Command CameraTetherSession::nextCommand() {
     return command;
 }
 
+CameraTetherSession::Command CameraTetherSession::heldDecision() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    wake_.wait(lock, [this] { return abandonHeld_ || !commands_.empty(); });
+    if (abandonHeld_) return {};
+    Command command = std::move(commands_.front());
+    commands_.pop_front();
+    return command;
+}
+
 void CameraTetherSession::tick() {
     pollCapture();
     if (status_.phase == CameraPhase::Importing) importNextFromCard();
     if (status_.phase == CameraPhase::Ready && status_.liveView) previewIfDue();
+    if (status_.phase == CameraPhase::Ready) fetchWantedPreview();
 }
 
 void CameraTetherSession::enter(CameraPhase next, const CameraError& error) {
@@ -192,6 +226,10 @@ void CameraTetherSession::publish() {
         std::lock_guard<std::mutex> lock(mutex_);
         published_ = status_;
         if (!status_.liveView) mailbox_.reset();
+        if (!isConnected(status_.phase)) {
+            wantedThumbnails_.clear();
+            wantedPreview_.reset();
+        }
     }
     emit statusChanged();
 }
@@ -227,48 +265,62 @@ void CameraTetherSession::scan() {
     else emit camerasFound(QVector<CameraPort>(ports.begin(), ports.end()));
 }
 
-void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target) {
+void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target, std::shared_ptr<const std::atomic<bool>> abort) {
     if (!canEnter(status_.phase, CameraPhase::Connecting)) return reject(CameraErrorCode::WrongState, "connect");
     recover();
     status_.port = port;
     enter(CameraPhase::Connecting);
     CameraInfo info;
-    if (const CameraError error = transport_->open(port, target, &info)) {
+    if (CameraError error = transport_->open(port, target, &info, abort)) {
+        // 刚接通就被挂断，对用户来说是没连上，不是用到一半断线。
+        if (error.code == CameraErrorCode::ConnectionLost) error.code = CameraErrorCode::NoCamera;
         enter(CameraPhase::Idle, error);
         emit operationFailed(error);
         return;
     }
+    abandon_ = std::move(abort);
     status_.camera = info;
     eventFailures_ = 0;
     enter(CameraPhase::Ready);
 }
 
 // 断开前收完在途的照片：按过快门还没到的那张，以及 RAW+JPEG 里还没到的另一张。
-// 相机内存里的照片断开就没了，有多少收多少；卡里的断开后还在，只收在途的这一次，免得连拍时迟迟退不出去。
+// 相机内存里的照片断开就没了，有多少收多少；卡里的断开后还在，只收在途的这一次。
+// 相机一直连拍时每张都会推迟 settled，所以总时间另有上限。
 void CameraTetherSession::drainCaptures() {
     const auto start = Clock::now();
-    const auto limit = start + timing_.lastShotGrace;
-    auto deadline = status_.phase == CameraPhase::Capturing ? std::min(limit, shutterDeadline_)
-                                                            : lastCaptureAt_ + timing_.partnerWait;
-    const bool shotInFlight = deadline > start;
+    const auto limit = start + timing_.lastShotGrace + timing_.partnerWait;
+    auto settled = status_.phase == CameraPhase::Capturing ? std::min(start + timing_.lastShotGrace, shutterDeadline_)
+                                                           : lastCaptureAt_ + timing_.partnerWait;
+    const bool shotInFlight = settled > start;
+    bool fromMemory = false;
     while (isConnected(status_.phase) && status_.phase != CameraPhase::HoldingCapture) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        const auto now = Clock::now();
+        if (now >= limit) {
+            if (fromMemory) finishShutter({CameraErrorCode::ShotMayBeLost, {}, {}});
+            return;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(std::min(settled, limit) - now);
         const auto wait = std::clamp(remaining, std::chrono::milliseconds(0), timing_.eventPoll);
         std::optional<CapturedPhoto> photo;
         const CameraError error = transport_->nextCapture(static_cast<int>(wait.count()), &photo);
         if (photo) {
-            if (std::holds_alternative<CardPhoto>(*photo) && !(shotInFlight && Clock::now() < limit)) continue;
+            if (std::holds_alternative<CardPhoto>(*photo) && !shotInFlight) continue;
+            fromMemory = std::holds_alternative<MemoryCapture>(*photo);
             ingest(*photo);
-            deadline = lastCaptureAt_ + timing_.partnerWait;
+            settled = lastCaptureAt_ + timing_.partnerWait;
             continue;
         }
-        if (lostWhilePolling(error) || Clock::now() >= deadline) return;
+        if (lostWhilePolling(error) || Clock::now() >= settled) return;
     }
 }
 
 void CameraTetherSession::disconnectNow() {
     drainCaptures();
-    if (status_.phase == CameraPhase::HoldingCapture) return reject(CameraErrorCode::CapturePending, "disconnect");
+    if (status_.phase == CameraPhase::HoldingCapture) {
+        abandon_ = currentAbort();  // 连接还要继续用，不能留着已经置位的标志
+        return reject(CameraErrorCode::CapturePending, "disconnect");
+    }
     closeCamera();
     enter(CameraPhase::Idle);
 }
@@ -296,6 +348,7 @@ void CameraTetherSession::list() {
     const CameraError error = transport_->listCard(&photos, cancelCard_);
     if (error) emit operationFailed(error);
     if (leaveIfLost(error)) return;
+    if (!error) store_->markImported(status_.camera.sourceId(), &photos);
     enter(CameraPhase::Ready, error);
     if (!error) emit cardListed(QVector<CardPhoto>(photos.begin(), photos.end()));
 }
@@ -342,7 +395,7 @@ void CameraTetherSession::switchLiveView(bool enabled) {
 void CameraTetherSession::pollCapture() {
     const auto now = Clock::now();
     auto wait = timing_.eventPoll;
-    if (status_.phase == CameraPhase::Importing) {
+    if (status_.phase == CameraPhase::Importing || (status_.phase == CameraPhase::Ready && previewsWanted())) {
         wait = std::chrono::milliseconds(0);
     } else if (status_.liveView && status_.phase == CameraPhase::Ready) {
         const auto untilFrame = std::chrono::duration_cast<std::chrono::milliseconds>(nextFrameAt_ - now);
@@ -389,7 +442,7 @@ void CameraTetherSession::saveMemoryCapture(const MemoryCapture& photo) {
     HeldCapture held{photo, {}};
     const CameraError error = transport_->download(photo, [&held](const char* data, size_t size) {
         held.bytes.append(data, static_cast<qsizetype>(size));
-    }, kNeverAbort);
+    }, [](quint64) {}, kNeverAbort);
     if (error || held.bytes.isEmpty()) {
         const CameraError failure = error ? error
             : CameraError{CameraErrorCode::TransferIncomplete, QStringLiteral("camera returned no data"), {}};
@@ -417,9 +470,9 @@ bool CameraTetherSession::storeHeld() {
         emit photoImported(original);
         return true;
     }
-    emit photoFailed(held_->photo.name, error);
+    emit captureHeld(held_->photo.name, error);
     if (status_.phase == CameraPhase::Importing) finishImport(error);
-    if (status_.phase == CameraPhase::Capturing) finishShutter(error);
+    if (status_.phase == CameraPhase::Capturing) finishShutter({CameraErrorCode::CapturePending, {}, {}});
     if (status_.phase == CameraPhase::HoldingCapture) {
         status_.error = error;
         publish();
@@ -442,7 +495,12 @@ CameraError CameraTetherSession::importCardPhoto(
     CameraError error;
     const auto transfer = store_->begin(sourceId, photo, &error);
     if (!transfer) return error;
-    error = transport_->download(photo, [&transfer](const char* data, size_t size) { transfer->write(data, size); }, abort);
+    quint64 received = 0;
+    const auto write = [&](const char* data, size_t size) {
+        transfer->write(data, size);
+        reportImportProgress(received += size);
+    };
+    error = transport_->download(photo, write, [this](quint64 bytes) { reportImportProgress(bytes); }, abort);
     return error ? error : transfer->commit(original);
 }
 
@@ -450,10 +508,14 @@ void CameraTetherSession::importNextFromCard() {
     if (cancelCard_.load(std::memory_order_acquire)) return finishImport({CameraErrorCode::Cancelled, {}, {}});
     if (importNext_ == importQueue_.size()) return finishImport({});
     const CardPhoto photo = importQueue_[importNext_];
+    status_.importName = photo.name;
+    status_.importSize = photo.size;
+    status_.importBytes = 0;
     ImportedOriginal original;
-    const CameraError error = importCardPhoto(photo, &original, stopping_);
+    const CameraError error = importCardPhoto(photo, &original, transport_->canAbandonDownload() ? cancelCard_ : stopping_);
     if (error.code == CameraErrorCode::Cancelled) return finishImport(error);
     ++importNext_;
+    emit cardPhotoFinished(photo, error);
     if (error) {
         ++importSummary_.failed;
         emit photoFailed(photo.name, error);
@@ -475,6 +537,8 @@ void CameraTetherSession::finishImport(const CameraError& stoppedBy) {
     importSummary_.stoppedBy = stoppedBy;
     importQueue_.clear();
     importNext_ = 0;
+    status_.importName.clear();
+    status_.importBytes = status_.importSize = 0;
     enter(CameraPhase::Ready, stoppedBy);
     emit importFinished(importSummary_);
 }
@@ -501,7 +565,7 @@ void CameraTetherSession::previewIfDue() {
         status_.liveView = false;
         status_.error = error;
         publish();
-        emit operationFailed(error);
+        emit liveViewStopped(error);
         return;
     }
     previewFailures_ = 0;

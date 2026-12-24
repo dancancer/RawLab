@@ -29,6 +29,10 @@ enum class CameraErrorCode {
     StorageUnavailable,   // 目录不可写、磁盘已卸载或文件系统不支持所需操作
     CapturePending,       // 还有一张只存在于内存里的照片没存下来，先 retry 或 discard
     WrongState,
+    AccessAuthRequired,   // 相机要求登录，或它的密钥与确认过的不同，见 CameraError::access
+    SshClientMissing,     // 相机要求加密连接，但系统没有 ssh 命令
+    AddressNotAllowed,    // 不是局域网 IPv4 地址，拒绝连接
+    TooManyPhotos,        // 卡里的照片超过一次能列出的上限
     CameraFault           // 其余驱动错误，detail 带 libgphoto2 错误码
 };
 
@@ -41,10 +45,20 @@ struct CameraDeviceHolder {
     qint64 pid = 0;
 };
 
+// Sony 相机打开“访问验证”后，连接前要由用户核对的内容。密码不在这里，也不落盘。
+struct CameraAccessPrompt {
+    QString user;         // 上次用过的用户名，可能为空
+    QString fingerprint;  // 相机出示的公钥指纹，形如 SHA256:…，与相机屏幕上的一致才可信
+    QString keyType;
+    bool changed = false;   // 这个地址以前确认过别的指纹
+    bool rejected = false;  // 刚才的用户名或密码不对
+};
+
 struct CameraError {
     CameraErrorCode code = CameraErrorCode::None;
     QString detail;  // 诊断信息，不直接展示给用户
-    std::optional<CameraDeviceHolder> holder;
+    std::optional<CameraDeviceHolder> holder = std::nullopt;
+    std::optional<CameraAccessPrompt> access = std::nullopt;
 
     explicit operator bool() const noexcept { return code != CameraErrorCode::None; }
 };
@@ -74,6 +88,7 @@ struct CardPhoto {
     QString name;
     quint64 size = 0;            // 0 表示相机没有报告
     qint64 modifiedEpochSec = 0;  // 0 表示相机没有报告
+    bool imported = false;        // 列卡时本机已有它的原件（文件名、大小、时间都一致）
 };
 
 // 只在相机内存（SDRAM）里的拍摄结果。驱动取走它的同时相机就清掉了，没有第二次下载的机会。

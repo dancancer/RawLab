@@ -40,7 +40,18 @@ else()
 endif()
 
 qt_add_library(rawlab_linux_core STATIC
+    Bridge/Camera/CameraLink.h
+    Bridge/Camera/CameraLink.cpp
+    Bridge/Camera/CameraPhotoModel.h
+    Bridge/Camera/CameraPhotoModel.cpp
+    Bridge/Camera/CameraProblem.h
+    Bridge/Camera/CameraProblem.cpp
+    Bridge/Camera/CameraStrings.h
+    Bridge/Camera/CameraWorkspaceController.h
+    Bridge/Camera/CameraWorkspaceController.cpp
     Bridge/DesktopChromeStrings.h
+    Bridge/LocalizedText.h
+    Bridge/LocalizedText.cpp
     Bridge/CurveColorTypes.h
     Bridge/CurveColorTypes.cpp
     Bridge/DetailEffectsTypes.h
@@ -145,10 +156,21 @@ qt_add_library(rawlab_linux_core STATIC
     Tether/CameraImportStore.cpp
     Tether/CameraTetherSession.h
     Tether/CameraTetherSession.cpp
+    Tether/CameraTetherSession+Previews.cpp
     Tether/UsbDeviceHolder.h
     Tether/UsbDeviceHolder.cpp
     Tether/GphotoUsbTransport.h
+    Tether/Sony/SonyAccessStore.h
+    Tether/Sony/SonyAccessStore.cpp
+    Tether/Sony/SonyPtpipConnection.h
+    Tether/Sony/SonyPtpipConnection.cpp
+    Tether/Sony/SonySshTunnel.h
+    Tether/Sony/SonySshTunnel.cpp
+    Tether/Sony/SonyWifiImportTransport.h
+    Tether/Sony/SonyWifiImportTransport.cpp
     ${RAWLAB_GPHOTO2_SOURCES}
+    Viewport/CameraImageItem.h
+    Viewport/CameraImageItem.cpp
     Viewport/ColorWheelItem.h
     Viewport/ColorWheelItem.cpp
     Viewport/CropOverlayItem.h
@@ -181,11 +203,23 @@ qt_add_qml_module(rawlab_linux_core
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/RawLabLinux"
     QML_FILES
         Qml/Main.qml
+        Qml/camera/CameraLayer.qml
+        Qml/camera/CameraWorkspace.qml
+        Qml/camera/CameraConnectPanel.qml
+        Qml/camera/CameraNotices.qml
+        Qml/camera/CameraPhotoGrid.qml
+        Qml/camera/CameraImportBar.qml
+        Qml/camera/CameraTetherView.qml
+        Qml/camera/CameraPreviewOverlay.qml
+        Qml/camera/CameraAccessDialog.qml
+        Qml/camera/CameraHeldPhotoDialog.qml
+        Qml/camera/CameraButton.qml
         Qml/controls/EditorIcon.qml
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml
         Qml/controls/ParameterRow.qml
         Qml/controls/DarkSwitch.qml
+        Qml/controls/DockSplitter.qml
         Qml/workspace/MenuBarRow.qml
         Qml/workspace/ToolbarRow.qml
         Qml/workspace/LibraryDock.qml
@@ -244,6 +278,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
@@ -399,10 +434,12 @@ target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)
 target_link_libraries(camera_import_store_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME camera_import_store_tests COMMAND camera_import_store_tests)
 
-qt_add_executable(camera_tether_session_tests tests/camera_tether_session_tests.cpp tests/fake_camera_transport.h)
-target_compile_options(camera_tether_session_tests PRIVATE -Wall -Wextra)
-target_link_libraries(camera_tether_session_tests PRIVATE rawlab_linux_core Qt6::Test)
-add_test(NAME camera_tether_session_tests COMMAND camera_tether_session_tests)
+foreach(test camera_tether_session_tests camera_memory_capture_tests)
+    qt_add_executable(${test} tests/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_link_libraries(${test} PRIVATE rawlab_linux_core Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
     add_library(fake_gphoto2 MODULE tests/fake_libgphoto2.cpp)
@@ -417,7 +454,7 @@ if(RAWLAB_GPHOTO2_SOURCES MATCHES "GphotoLibrary")
     add_test(NAME gphoto_transport_tests COMMAND gphoto_transport_tests)
 endif()
 
-set(RAWLAB_VIRTUAL_CAMERA_PREFIX "" CACHE PATH "libgphoto2 built by scripts/build-virtual-camera.sh; enables virtual_camera_tests")
+set(RAWLAB_VIRTUAL_CAMERA_PREFIX "" CACHE PATH "libgphoto2 built by scripts/build-virtual-camera.sh; enables virtual_camera_tests and one case in camera_ui_tests")
 if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
     qt_add_executable(virtual_camera_tests tests/virtual_camera_tests.cpp)
     target_compile_options(virtual_camera_tests PRIVATE -Wall -Wextra)
@@ -425,4 +462,58 @@ if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
         RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
     target_link_libraries(virtual_camera_tests PRIVATE rawlab_linux_core Qt6::Test)
     add_test(NAME virtual_camera_tests COMMAND virtual_camera_tests)
+endif()
+
+add_executable(fake_ssh tests/fake_ssh.cpp)
+target_compile_options(fake_ssh PRIVATE -Wall -Wextra)
+qt_add_executable(sony_wifi_transport_tests tests/sony_wifi_transport_tests.cpp)
+target_compile_options(sony_wifi_transport_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(sony_wifi_transport_tests PRIVATE RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>")
+target_link_libraries(sony_wifi_transport_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_dependencies(sony_wifi_transport_tests fake_ssh)
+add_test(NAME sony_wifi_transport_tests COMMAND sony_wifi_transport_tests)
+
+qt_add_executable(photo_switch_tests tests/photo_switch_tests.cpp)
+target_compile_options(photo_switch_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(photo_switch_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(photo_switch_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME photo_switch_tests COMMAND photo_switch_tests)
+
+qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
+target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)
+target_link_libraries(camera_workspace_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME camera_workspace_tests COMMAND camera_workspace_tests)
+
+foreach(test camera_ui_tests camera_ui_states_tests)
+    qt_add_executable(${test} tests/${test}.cpp tests/camera_ui_harness.h)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE
+        RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        RAWLAB_FAKE_SSH="$<TARGET_FILE:fake_ssh>"
+    )
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_dependencies(${test} fake_ssh)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
+if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
+    target_compile_definitions(camera_ui_tests PRIVATE
+        RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
+endif()
+
+# 用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
+find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)
+if(RAWLAB_SSHD)
+    qt_add_executable(sony_ssh_client_tests tests/sony_ssh_client_tests.cpp)
+    target_compile_options(sony_ssh_client_tests PRIVATE -Wall -Wextra)
+    add_library(fake_shadow MODULE tests/fake_shadow.cpp)
+    target_compile_options(fake_shadow PRIVATE -Wall -Wextra)
+    target_compile_definitions(sony_ssh_client_tests PRIVATE
+        RAWLAB_SSHD="${RAWLAB_SSHD}"
+        RAWLAB_FAKE_SHADOW="$<TARGET_FILE:fake_shadow>"
+    )
+    add_dependencies(sony_ssh_client_tests fake_shadow)
+    target_link_libraries(sony_ssh_client_tests PRIVATE rawlab_linux_core Qt6::Network Qt6::Test crypt)
+    add_test(NAME sony_ssh_client_tests COMMAND sony_ssh_client_tests)
+else()
+    message(WARNING "sshd not found: sony_ssh_client_tests is NOT built, so nothing checks the real ssh client. Install openssh-server and configure again to run it.")
 endif()

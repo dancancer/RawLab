@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace rawlab {
 
@@ -75,6 +76,10 @@ public:
     // 所以计数器清零后的同名照片不会被误认。返回空表示需要完整下载。
     std::optional<ImportedOriginal> findImported(
         const QString& sourceId, const CardPhoto& photo, const CardReader& readCard);
+
+    // 列卡后标出早已导入的照片：清单里有同名、同大小、同时间的记录，且原件还在。
+    // 只供界面显示，不读相机也不算摘要；真正导入时仍由 findImported 核对内容。
+    void markImported(const QString& sourceId, std::vector<CardPhoto>* photos);
 
 private:
     CameraError publish(const CameraImportManifest::Entry& entry, const QString& sha256, quint64 size,

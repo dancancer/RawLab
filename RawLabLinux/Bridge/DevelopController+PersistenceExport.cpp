@@ -1,12 +1,10 @@
-#include "DesktopChromeStrings.h"
 #include "DevelopController.h"
-#include "Generated/Strings.g.h"
+#include "LocalizedText.h"
 #include "../Workspace/ThumbnailCache.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QLocale>
 #include <QMetaObject>
 #include <QPointer>
 
@@ -17,25 +15,7 @@
 
 namespace rawlab {
 
-QString DevelopController::trKey(const QString& key) const {
-    const std::string utf8Key = key.toUtf8().toStdString();
-    QString localeName = QLocale().name();
-    if (localeName.isEmpty() || localeName == QStringLiteral("C")) {
-        localeName = QLocale::system().name();
-    }
-    const auto locale = rawlab::generated::localeFromCode(localeName.toStdString());
-    const std::string_view translated = rawlab::generated::translate(utf8Key, locale);
-    if (locale != rawlab::generated::Locale::ZhHans && translated == utf8Key) {
-        const size_t idx = static_cast<size_t>(locale);
-        for (const auto& entry : kDesktopChromeFallback) {
-            if (entry.zh == utf8Key && idx < entry.text.size()) {
-                const std::string_view loc = entry.text[idx];
-                return QString::fromUtf8(loc.data(), static_cast<qsizetype>(loc.size()));
-            }
-        }
-    }
-    return QString::fromUtf8(translated.data(), static_cast<qsizetype>(translated.size()));
-}
+QString DevelopController::trKey(const QString& key) const { return localizedText(key); }
 
 void DevelopController::setDataDir(const QString& dirPath) {
     (void)editStore_.drainPendingSaves(5000);
