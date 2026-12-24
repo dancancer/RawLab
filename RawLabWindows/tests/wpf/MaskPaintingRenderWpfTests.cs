@@ -297,6 +297,11 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
         AssertShown("new gradient layer", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient), () => editor.MaskAreaAt(0.4, 0.5) != null);
         Assert.Equal(2, window.Settings.LocalMasks.Layers.Count);
         AssertShown("gradient drag", () => editor.Drag(0.1, 0.9, 0.5), () => editor.MaskAreaAt(0.05, 0.5) > editor.MaskAreaAt(0.95, 0.5));
+        AssertShown("cancelled gradient drag", () =>
+        {
+            editor.PressAndMove(new(0.9, 0.2), new(0.1, 0.2));
+            editor.PressEscape();
+        }, () => editor.MaskAreaAt(0.05, 0.5) > editor.MaskAreaAt(0.95, 0.5));
         AssertShown("undo the new layer", () => { for (var i = 0; i < 2; i++) window.RunPhotoHistoryForTests(undo: true); }, () => Painted(0.5));
         AssertShown("stroke after undo", () => editor.Paint(0.3), () => Painted(0.3, 0.5));
         while (window.Settings.LocalMasks.Layers.Count > 0) window.RunPhotoHistoryForTests(undo: true);
@@ -512,6 +517,63 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
         editor.AssertSaved(one, window.Settings.SpotHeal, "bracket, then release");
         editor.PressKey(Key.Z, ModifierKeys.Control);
         editor.AssertSaved(one, spots, "undo takes back both");
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void CancellingOrResettingMasksRendersThePhotoOnlyWhenItChanged() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.OpenWithBrushLayer();
+        foreach (var ev in new[] { 0.0, 1.0 })
+        {
+            var masks = new LocalMaskStackSettings([new LocalMaskLayer("sky",
+                components: [new(LocalMaskComponentKind.LinearGradient, id: "linear")], adjustments: new(ExposureEv: ev))]);
+            window.ApplyMaskStackEditForTests(masks, commit: true);
+            editor.Settle();
+            var escaped = editor.RendersDuring(() =>
+            {
+                editor.PressAndMove(new(0.75, 0.5), new(0.8, 0.8));
+                editor.PressEscape();
+            });
+            Assert.Equal(masks, window.Settings.LocalMasks);
+            Assert.True(window.ExportPng.IsEnabled);
+            // 有效果时，屏幕上已经是移动过的渐变，必须再渲染一张正式的。
+            if (ev == 0) Assert.Empty(escaped);
+            else Assert.True(escaped[^1] is { Interactive: false } last && last.Masks.Equals(masks));
+
+            var reset = editor.RendersDuring(() => window.RequestResetForTests(new(EditorResetKind.LocalMasks)));
+            Assert.Empty(window.Settings.LocalMasks.Layers);
+            Assert.True(window.ExportPng.IsEnabled);
+            if (ev == 0) Assert.Empty(reset);
+            else Assert.True(reset[^1] is { Interactive: false } && reset[^1].Masks.IsDefault);
+        }
+
+        // 上一次渲染失败，屏幕上那张不能用，没有效果的蒙版也要重新渲染。
+        var idle = new LocalMaskStackSettings([new LocalMaskLayer("sky", components: [new(LocalMaskComponentKind.LinearGradient, id: "linear")])]);
+        window.ApplyMaskStackEditForTests(idle, commit: true);
+        editor.Settle();
+        editor.RenderFails = true;
+        window.ScheduleForTests();
+        WpfTestHost.PumpUntil(() => !window.SchedulerBusy);
+        Assert.False(window.ExactReady);
+        editor.RenderFails = false;
+        Assert.NotEmpty(editor.RendersDuring(() =>
+        {
+            editor.PressAndMove(new(0.75, 0.5), new(0.8, 0.8));
+            editor.PressEscape();
+        }));
+        Assert.False(window.RenderFailed);
+
+        // 取消的是曝光这样的参数，照片必须退回去。
+        Assert.False(Assert.Single(editor.RendersDuring(() =>
+        {
+            window.BeginEditGestureForTests();
+            window.Settings.Set(Parameter.Exposure, 0.7);
+            window.CancelEditGestureForTests();
+        })).Interactive);
     });
 
     [StaFact]
