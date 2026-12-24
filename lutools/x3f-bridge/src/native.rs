@@ -413,12 +413,15 @@ mod tests {
         out
     }
 
-    fn build_synthetic_merrill_x3f_with_camf(header_wb: &str, camf_wbs: &[&str]) -> Vec<u8> {
+    fn build_synthetic_merrill_x3f_with_lists(
+        header_wb: &str,
+        lists: &[(&str, &[&str])],
+    ) -> Vec<u8> {
         let mut plain_camf = Vec::new();
-        let gains: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "GAIN")).collect();
-        let ccs: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "CC")).collect();
-        plain_camf.extend_from_slice(&encode_camf_property_list("WhiteBalanceGains", &gains));
-        plain_camf.extend_from_slice(&encode_camf_property_list("WhiteBalanceColorCorrections", &ccs));
+        for (list_name, camf_wbs) in lists {
+            let entries: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "VAL")).collect();
+            plain_camf.extend_from_slice(&encode_camf_property_list(list_name, &entries));
+        }
 
         let crypt_key: u32 = 0x1234_5678;
         let mut key = crypt_key;
@@ -468,18 +471,92 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let cancel = AtomicBool::new(false);
-        let cases: &[(&str, &[&str], Option<&str>)] = &[
-            ("Auto", &["Auto", "Sunlight", "Shade"], None),
-            ("Shadow", &["Auto", "Sunlight", "Shade"], Some("Shade")),
-            ("Florescent", &["Auto", "Fluorescent"], Some("Fluorescent")),
-            ("AutoLSP", &["Auto", "Sunlight"], Some("Auto")),
-            ("ColorTemp", &["Auto", "Sunlight", "Shade"], Some("Auto")),
-            ("Monochrome", &["Sunlight", "Shade"], Some("Sunlight")),
-            ("ColorTemp", &["Overcast", "Shade"], Some("Overcast")),
+        let cases: &[(&str, &[(&str, &[&str])], Option<&str>)] = &[
+            (
+                "Auto",
+                &[
+                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                ],
+                None,
+            ),
+            (
+                "Daylight",
+                &[
+                    ("WhiteBalanceGains", &["Sunlight", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                ],
+                None,
+            ),
+            (
+                "Shadow",
+                &[
+                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                ],
+                Some("Shade"),
+            ),
+            (
+                "Florescent",
+                &[
+                    ("WhiteBalanceGains", &["Auto", "Fluorescent"]),
+                    ("WhiteBalanceColorCorrections", &["Auto", "Fluorescent"]),
+                ],
+                Some("Fluorescent"),
+            ),
+            (
+                "AutoLSP",
+                &[
+                    ("WhiteBalanceGains", &["Auto", "Sunlight"]),
+                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight"]),
+                ],
+                Some("Auto"),
+            ),
+            (
+                "ColorTemp",
+                &[
+                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                ],
+                Some("Auto"),
+            ),
+            (
+                "Monochrome",
+                &[
+                    ("WhiteBalanceGains", &["Sunlight", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                ],
+                Some("Sunlight"),
+            ),
+            (
+                "ColorTemp",
+                &[
+                    ("WhiteBalanceGains", &["Overcast", "Shade"]),
+                    ("WhiteBalanceColorCorrections", &["Overcast", "Shade"]),
+                ],
+                Some("Overcast"),
+            ),
+            (
+                "ColorTemp",
+                &[
+                    ("DP1_WhiteBalanceGains", &["Sunlight", "Shade"]),
+                    ("DP1_WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                ],
+                Some("Sunlight"),
+            ),
+            (
+                "Shadow",
+                &[
+                    ("WhiteBalanceIlluminants", &["Shade", "Auto"]),
+                    ("WhiteBalanceCorrections", &["Shade", "Auto"]),
+                ],
+                Some("Shade"),
+            ),
+            ("ColorTemp", &[("OtherCameraProps", &["Model"])], None),
         ];
-        for (idx, (header_wb, camf_wbs, expected)) in cases.iter().enumerate() {
+        for (idx, (header_wb, lists, expected)) in cases.iter().enumerate() {
             let path = dir.join(format!("case-{idx}.x3f"));
-            let data = build_synthetic_merrill_x3f_with_camf(header_wb, camf_wbs);
+            let data = build_synthetic_merrill_x3f_with_lists(header_wb, lists);
             std::fs::write(&path, &data).unwrap();
             let control = Control::new(&cancel);
             let reader = open(&path, control).expect("synthetic X3F opens via x3f-sys");
@@ -495,7 +572,7 @@ mod tests {
                 };
                 assert_eq!(
                     actual, *expected,
-                    "header_wb={header_wb} camf_wbs={camf_wbs:?}"
+                    "header_wb={header_wb} lists={lists:?}"
                 );
             }
             let _ = std::fs::remove_file(&path);
