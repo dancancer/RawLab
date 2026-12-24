@@ -23,4 +23,7 @@ NoiseParameters selectNoiseProfile(const std::string& cameraModel, float iso);
 NoiseParameters selectNoiseProfile(const RAWBayerSource& source);
 std::optional<NoiseParameters> calibratedNoiseProfile(const RAWBayerSource& source);
 NoiseParameters estimateRawNoise(const RAWBayerSource& source);
+// False when the RAW is cleaner than anything DualDn saw in training. Its output is unstable there:
+// smooth areas such as sky come back with whole tiles discoloured.
+bool dualDnCoversNoise(const NoiseParameters& noise);
 }

@@ -1,6 +1,6 @@
 # RawLab Windows
 
-原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.18.3 发布说明](../docs/releases/v0.18/v0.18.3.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.18.4 发布说明](../docs/releases/v0.18/v0.18.4.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ## 1. 发行包、更新与依赖边界
 

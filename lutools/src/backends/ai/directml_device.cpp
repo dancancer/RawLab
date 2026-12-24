@@ -140,7 +140,8 @@ std::string directMLDevicesJSON() {
 }
 
 std::string directMLRuntimeVersion(const DirectMLAdapter* adapter) {
-    std::string identity = "directml-fp32-v2";
+    // v3: results cached by v2 can come from an empty input.
+    std::string identity = "directml-fp32-v3";
 #ifdef SONY2FUJI_ENABLE_DIRECTML
     wchar_t path[32768]{};
     const auto module = GetModuleHandleW(L"onnxruntime.dll");

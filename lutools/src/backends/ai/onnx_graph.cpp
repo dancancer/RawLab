@@ -322,9 +322,6 @@ struct OnnxGraph::Impl {
         slot.outputTensor = Ort::Value::CreateTensor<float>(
             cpuMemory, slot.outputBuffer.data(), slot.outputBuffer.size(),
             outputShape.data(), outputShape.size());
-        for (size_t i = 0; i < inputNames.size(); ++i) {
-            slot.ioBinding.BindInput(inputNames[i].c_str(), slot.inputTensors[i]);
-        }
         slot.ioBinding.BindOutput(outputName.c_str(), slot.outputTensor);
         slot.initialized = true;
         return slot;
@@ -372,6 +369,10 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
+        // GPU providers copy an input to the GPU when it is bound, not when the graph runs.
+        for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
+            slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
+        }
         slot.ioBinding.SynchronizeInputs();
         impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
         slot.ioBinding.SynchronizeOutputs();
