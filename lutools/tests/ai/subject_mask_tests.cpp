@@ -56,7 +56,8 @@ SubjectRun redIsSubject(int size, const std::function<void(float*)>& fillInput) 
 }
 
 struct FakeHardware {
-    std::vector<int> sizes;  // 依次跑了哪些边长
+    std::vector<int> sizes;            // 依次跑了哪些边长
+    std::vector<std::string> devices;  // 依次问了哪块显卡
     std::optional<uint64_t> available = 16000 * kMiB;
     std::function<SubjectRun(int, const std::function<void(float*)>&, const std::function<bool()>&)> run =
         [](int size, const auto& fillInput, const auto&) { return redIsSubject(size, fillInput); };
@@ -64,11 +65,19 @@ struct FakeHardware {
     Runtime runtime() {
         Runtime out;
         out.gpuAvailable = [] { return true; };
-        out.availableBytes = [this] { return available; };
+        out.deviceProblem = [this](const std::string& device) {
+            devices.push_back("check " + device);
+            return std::string();
+        };
+        out.availableBytes = [this](const std::string& device) {
+            devices.push_back("memory " + device);
+            return available;
+        };
         out.liveAvailableBytes = [this] { return available; };
         out.modelPath = [](const std::string& directory, int) { return directory; };
-        out.run = [this](const std::string&, int size, const auto& fillInput, const auto& shouldStop) {
+        out.run = [this](const std::string&, int size, const std::string& device, const auto& fillInput, const auto& shouldStop) {
             sizes.push_back(size);
+            devices.push_back("run " + device);
             return run(size, fillInput, shouldStop);
         };
         return out;
@@ -350,7 +359,7 @@ void testStaleMemoryHint() {
     // 应用登记的提示停在过去的内存警告（剩 0），而整机此刻有 4.5 GB。
     FakeHardware hardware;
     auto runtime = hardware.runtime();
-    runtime.availableBytes = [] { return std::optional<uint64_t>(0); };
+    runtime.availableBytes = [](const std::string&) { return std::optional<uint64_t>(0); };
     runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(4500 * kMiB); };
     const auto fine = detect(requestFor(picture, Level::Fine), runtime);
     CHECK(fine.outcome == Outcome::Ok && fine.level == Level::Fine, "an old warning does not lower the level");
@@ -366,6 +375,51 @@ void testStaleMemoryHint() {
     runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(); };
     CHECK(detect(requestFor(picture, Level::Fine), runtime).outcome == Outcome::OutOfMemory,
           "without a live value the reported one counts");
+}
+
+void testChosenDevice() {
+    TestPicture picture(300, 200);
+    picture.fill(0, 0, 150, 200, 0);
+    using Calls = std::vector<std::string>;
+    auto request = requestFor(picture, Level::Balanced);
+    request.device = "pci:2";
+    auto small = failingAbove(512, "Out of memory");
+    auto runtime = small.runtime();
+    runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(); };  // 桌面没有实时值，按显卡查余量
+    CHECK(detect(request, runtime).outcome == Outcome::Ok, "runs on the chosen GPU");
+    CHECK((small.devices == Calls{"check pci:2", "memory pci:2", "run pci:2", "memory pci:2", "run pci:2"}),
+          "whose memory decides the level, also after stepping down");
+
+    // 选定的显卡被拔掉或没有驱动：不换一块，也不先叫用户去下载模型。
+    FakeHardware unplugged;
+    runtime = unplugged.runtime();
+    runtime.deviceProblem = [](const std::string&) { return std::string("The selected AI GPU is missing"); };
+    request.modelDirectories = {"", "", ""};
+    const auto missing = detect(request, runtime);
+    CHECK(missing.outcome == Outcome::Failed && missing.message == "The selected AI GPU is missing", "says why");
+    CHECK(unplugged.sizes.empty(), "and never uses another GPU");
+    runtime.gpuAvailable = [] { return false; };
+    CHECK(detect(request, runtime).outcome == Outcome::Unsupported, "without any GPU the choice does not matter");
+
+    FakeHardware automatic;
+    runtime = automatic.runtime();
+    runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(); };
+    CHECK(detect(requestFor(picture), runtime).outcome == Outcome::Ok, "no choice");
+    CHECK((automatic.devices == Calls{"memory ", "run "}), "leaves the choice to the runtime");
+}
+
+// 真实的硬件部分不能悄悄忽略选定的显卡；没有显卡的机器上也查得出来。
+void testHardwareLooksForTheChosenDevice() {
+    const Runtime runtime = hardwareRuntime();
+    if (!runtime.run) {
+        CHECK(!runtime.gpuAvailable(), "a build without the inference runtime finds no GPU");
+        return;
+    }
+    const auto names = [](const std::string& message) { return message.find("The selected AI GPU is ") != std::string::npos; };
+    CHECK(names(runtime.deviceProblem("no-such-gpu")), "checking an unknown GPU");
+    CHECK(!runtime.availableBytes("no-such-gpu"), "the memory of an unknown GPU is unknown");
+    const auto run = runtime.run("no-such-model.onnx", 512, "no-such-gpu", [](float*) {}, [] { return false; });
+    CHECK(run.status == SubjectRunStatus::Failed && names(run.message), "nothing runs instead on another GPU");
 }
 
 void testClearFailures() {
@@ -439,8 +493,7 @@ void testCancel() {
     CHECK(running.get().outcome == Outcome::Cancelled, "the running request is cancelled");
 }
 
-void testCInterface() {
-    TestPicture picture(64, 32);
+sony2fuji_subject_mask_request_v1 cRequest(const TestPicture& picture) {
     sony2fuji_subject_mask_request_v1 request{};
     request.version = SONY2FUJI_SUBJECT_MASK_REQUEST_VERSION;
     request.struct_size = sizeof(request);
@@ -450,6 +503,12 @@ void testCInterface() {
     request.row_bytes = size_t(picture.width) * 4;
     request.pixel_format = SONY2FUJI_PIXEL_RGBA8;
     request.level = SONY2FUJI_SUBJECT_BALANCED;
+    return request;
+}
+
+void testCInterface() {
+    TestPicture picture(64, 32);
+    const auto request = cRequest(picture);
     const auto detectStatus = [](const sony2fuji_subject_mask_request_v1& value) {
         sony2fuji_subject_mask_result_v1 result{};
         const auto status = sony2fuji_subject_mask_detect(&value, &result);
@@ -488,6 +547,35 @@ void testCInterface() {
         std::copy(box.begin(), box.end(), bad.box);
         CHECK(detectStatus(bad) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "bad box");
     }
+}
+
+void testCInterfaceChoosesTheDevice() {
+    TestPicture picture(64, 32);
+    const auto request = cRequest(picture);
+    const auto outcome = [&](const char* device) {
+        sony2fuji_subject_mask_result_v1 result{};
+        CHECK(sony2fuji_subject_mask_detect_on(&request, device, &result) == SONY2FUJI_STATUS_OK, "a valid request is answered");
+        const auto value = result.outcome;
+        CHECK((value == SONY2FUJI_SUBJECT_FAILED) == (result.message != nullptr), "a GPU that cannot be used is explained");
+        sony2fuji_subject_mask_release(&result);
+        return value;
+    };
+    // 没有显卡的机器上两种选择的结果相同；有显卡时才分得出选的是哪一块。
+    const bool available = sony2fuji_subject_mask_available() != 0;
+    const auto automatic = available ? SONY2FUJI_SUBJECT_MODEL_MISSING : SONY2FUJI_SUBJECT_UNSUPPORTED;
+    CHECK(outcome(nullptr) == automatic && outcome("") == automatic, "no device means automatic");
+    CHECK(outcome("no-such-gpu") == (available ? SONY2FUJI_SUBJECT_FAILED : SONY2FUJI_SUBJECT_UNSUPPORTED), "an unknown GPU");
+    const auto devices = nlohmann::json::parse(sony2fuji_ai_get_devices());
+    for (const auto& device : devices.at("devices")) {
+        const bool usable = device.at("available").get<bool>();
+        CHECK((outcome(device.at("id").get<std::string>().c_str()) == SONY2FUJI_SUBJECT_FAILED) == (available && !usable),
+              "every usable GPU of the inventory can be chosen");
+    }
+    sony2fuji_subject_mask_result_v1 result{};
+    result.width = 7;
+    CHECK(sony2fuji_subject_mask_detect_on(&request, std::string(257, 'a').c_str(), &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+              result.width == 0, "an overlong device ID clears the result");
+    CHECK(outcome(std::string(256, 'a').c_str()) == outcome("no-such-gpu"), "256 bytes are still a device ID");
 }
 
 void testLensMark() {
@@ -533,9 +621,12 @@ int main() {
         testStepsDownWhenMemoryRunsOut();
         testGpuFailuresStepDown();
         testStaleMemoryHint();
+        testChosenDevice();
+        testHardwareLooksForTheChosenDevice();
         testClearFailures();
         testCancel();
         testCInterface();
+        testCInterfaceChoosesTheDevice();
         testLensMark();
     } catch (const std::exception& error) {
         std::cerr << "subject_mask_tests aborted: " << error.what() << '\n';

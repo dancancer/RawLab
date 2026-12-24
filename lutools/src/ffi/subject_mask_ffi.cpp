@@ -14,6 +14,7 @@ using namespace sony2fuji;
 namespace {
 
 constexpr uint32_t kMaxPictureEdge = 2048;
+constexpr size_t kMaxDeviceIdBytes = 256;
 
 char* copyText(const std::string& text) {
     auto* copy = static_cast<char*>(std::malloc(text.size() + 1u));
@@ -74,11 +75,18 @@ const char* sony2fuji_subject_mask_catalog_key(sony2fuji_subject_level level) {
 
 sony2fuji_status sony2fuji_subject_mask_detect(const sony2fuji_subject_mask_request_v1* request,
                                                sony2fuji_subject_mask_result_v1* out_result) {
+    return sony2fuji_subject_mask_detect_on(request, nullptr, out_result);
+}
+
+sony2fuji_status sony2fuji_subject_mask_detect_on(const sony2fuji_subject_mask_request_v1* request, const char* ai_device,
+                                                  sony2fuji_subject_mask_result_v1* out_result) {
     if (!out_result) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     *out_result = {};
     subject::DetectRequest parsed;
     try {
-        if (!request || !parseRequest(*request, parsed)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        if (ai_device) parsed.device = ai_device;
+        if (parsed.device.size() > kMaxDeviceIdBytes || !request || !parseRequest(*request, parsed))
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
         const auto detected = subject::detect(parsed, subject::hardwareRuntime());
         out_result->level = static_cast<sony2fuji_subject_level>(detected.level);
         if (!detected.message.empty()) out_result->message = copyText(detected.message);
