@@ -446,6 +446,76 @@ bool showsText(const QQuickItem* root, const QString& text) {
     return std::any_of(children.cbegin(), children.cend(), [&](const QQuickItem* c) { return showsText(c, text); });
 }
 
+// 真实主窗口里打开一张照片，用窗口收到的鼠标和键盘事件操作画布；自动保存照常开着。
+struct CanvasWindow {
+    CanvasWindow() {
+        engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+        window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        if (!window) return;
+        ctrl = window->property("controller").value<rawlab::DevelopController*>();
+        lt = ctrl->localTools();
+        overlay = window->findChild<rawlab::LocalToolsOverlayItem*>(QStringLiteral("localToolsOverlayItem"));
+        ctrl->setDataDir(tmp.filePath(QStringLiteral("data")));
+        ctrl->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        ctrl->setPreviewLongEdge(256);
+        ctrl->openFile(photo);
+        window->requestActivate();
+        ready = overlay && QTest::qWaitForWindowActive(window) && waitForSettledPhoto(*ctrl);
+    }
+
+    QPoint at(const QPointF& norm) const {
+        const QRectF r = overlay->imageBounds();
+        return overlay->mapToScene({r.x() + norm.x() * r.width(), r.y() + norm.y() * r.height()}).toPoint();
+    }
+    void press(const QPoint& p, Qt::MouseButton button = Qt::LeftButton) const { QTest::mousePress(window, button, {}, p); }
+    void release(const QPoint& p, Qt::MouseButton button = Qt::LeftButton) const { QTest::mouseRelease(window, button, {}, p); }
+    void hold(const QPointF& from, const QPointF& to) const {
+        press(at(from));
+        for (int i = 1; i <= 4; ++i) QTest::mouseMove(window, at(from + (to - from) * (i / 4.0)));
+    }
+    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) const { QTest::keyClick(window, k, mods); }
+
+    QByteArray edit() const {
+        const auto& p = ctrl->darkroomState().params;
+        return QJsonDocument(QJsonArray{p.localMasks.toJson(), p.spotHeal.toJson()}).toJson(QJsonDocument::Compact);
+    }
+    QByteArray stored() const {
+        const QJsonObject s = storedSettings(tmp.filePath(QStringLiteral("data")), photo);
+        return QJsonDocument(QJsonArray{
+            rawlab::LocalMaskStackState::fromJson(s.value(QStringLiteral("localMasks")).toObject()).toJson(),
+            rawlab::SpotHealStackState::fromJson(s.value(QStringLiteral("spotHeal")).toObject()).toJson()
+        }).toJson(QJsonDocument::Compact);
+    }
+    // 等到这份编辑已写盘，照片和蒙版区域也都是最新的。
+    bool settle() const {
+        return ctrl->drainPendingSaves() && waitForSettledPhoto(*ctrl) && drainWorker(*ctrl) && stored() == edit();
+    }
+
+    // 提亮的线性渐变、径向渐变或画过一笔的笔刷（kind 同 MaskComponentKind），-1 是两个污点。
+    void add(int kind) const {
+        if (kind < 0) {
+            lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+            (void)lt->addSpotCircle(0.75, 0.5);
+            (void)lt->addSpotCircle(0.2, 0.8);
+            lt->moveSpotSource(0, 0.6, 0.2, false);
+            lt->setSelectedSpotIndex(0);
+            return;
+        }
+        (void)lt->addLayerWithComponent(kind);
+        if (kind == static_cast<int>(rawlab::MaskComponentKind::Brush)) paintStroke(lt, 0.2);
+        lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 2.0, false);
+    }
+
+    QTemporaryDir tmp;
+    QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    QQmlApplicationEngine engine;
+    QQuickWindow* window = nullptr;
+    rawlab::DevelopController* ctrl = nullptr;
+    rawlab::LocalToolsController* lt = nullptr;
+    rawlab::LocalToolsOverlayItem* overlay = nullptr;
+    bool ready = false;
+};
+
 }  // namespace
 
 class LocalMasksSpotHealTests : public QObject {
@@ -477,6 +547,7 @@ private slots:
     void testIdleMaskEditsRetryAPhotoThatFailedToRender();
     void testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue();
     void testBeforeViewDoesNotStandInForTheEditedPhoto();
+    void testMaskAmountChangesTheMaskArea();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -2138,6 +2209,23 @@ void LocalMasksSpotHealTests::testBeforeViewDoesNotStandInForTheEditedPhoto() {
     resume.release();
     QVERIFY(waitForSettledPhoto(ctrl));
     QCOMPARE(ctrl.currentParamEpoch(), scheduled);
+}
+
+void LocalMasksSpotHealTests::testMaskAmountChangesTheMaskArea() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    QVERIFY(w.settle());
+    const auto alpha = [&] {
+        const QImage area = w.lt->maskOverlayImage();
+        return area.isNull() ? -1 : area.pixelColor(area.width() / 2, area.height() / 10).alpha();
+    };
+    const int full = alpha();
+    QVERIFY(full > 100);
+    w.lt->setLayerAmount(0, 50.0, true);
+    QTRY_VERIFY(std::abs(alpha() - full / 2) <= 2);
+    w.lt->setLayerAmount(0, 0.0, false);
+    QTRY_COMPARE(alpha(), 0);
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)

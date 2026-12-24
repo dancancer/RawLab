@@ -447,12 +447,12 @@ void LocalToolsController::setLayerAmount(int layerIndex, double amount, bool in
     const float next = static_cast<float>(std::clamp(std::isfinite(amount) ? amount : 100.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("mask.%1.amount").arg(QString::fromStdString(layer.id));
     if (std::abs(next - layer.amount) < 1e-4f) {
-        if (!interactive) finishInteractiveGesture(gKey, false);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("蒙版强度"), gKey, interactive);
     layer.amount = next;
-    commitMaskMutation(interactive, false);
+    commitMaskMutation(interactive, true);
 }
 
 void LocalToolsController::setComponentEnabled(int layerIndex, int compIndex, bool enabled) {
