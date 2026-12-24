@@ -768,7 +768,7 @@ private:
     uint64_t paramEpoch_ = 0u;
     uint64_t overlayEpoch_ = 0u;
     quint64 frameEpoch_ = 0u;
-    quint64 settledEpoch_ = 0u;
+    quint64 settledEpoch_ = 0u; quint64 settlingEpoch_ = 0u;  // 已完成的、正在等结果的正式渲染
     uint64_t neutralCompareToken_ = 0u;
     bool neutralComparePending_ = false;
     bool geometryDirtyDuringDrag_ = false;

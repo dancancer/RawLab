@@ -560,12 +560,13 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     job.ai = ai_->sessionConfig();
     worker_->enqueueRender(std::move(job));
-    if (localTools_) localTools_->noteRenderScheduled(effectiveInteractive);
+    if (localTools_) localTools_->noteRenderScheduled();
 
     if (effectiveInteractive) {
         settleTimer_.start();
     } else {
         settleTimer_.stop();
+        settlingEpoch_ = paramEpoch_;
     }
     renderIndicatorTimer_.stop();
     updateRenderIndicator();
@@ -593,8 +594,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         if (frame->compareToken != 0u && frame->compareToken != neutralCompareToken_) return;
         neutralFrame_ = frame;
         neutralComparePending_ = false;
-        // AI 没就绪时不会再有编辑后的画面来结束忙碌状态。
-        if (settledEpoch_ == paramEpoch_ || ai_->previewBlocked()) setBusy(false);
+        // 编辑后的画面还会来时，由它来结束忙碌状态。
+        if (settlingEpoch_ != paramEpoch_ && !settleTimer_.isActive()) setBusy(false);
         if (comparingBefore_) {
             if (viewport_) viewport_->submitFrame(neutralFrame_, true);
             syncHistogramFromFrame(neutralFrame_);
@@ -660,6 +661,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     const bool justSettled = !frame->interactive && frame->paramEpoch == paramEpoch_;
     if (justSettled) {
         settledEpoch_ = frame->paramEpoch;
+        settlingEpoch_ = 0u;
         if (!neutralComparePending_) setBusy(false);
     }
 
@@ -710,6 +712,7 @@ void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpo
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
         return;
     }
+    settlingEpoch_ = 0u;
     neutralComparePending_ = false;
     setBusy(false);
     if (!message.isEmpty()) {
@@ -725,6 +728,7 @@ void DevelopController::handleWorkerAiFailure(
     const QString& message
 ) {
     if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) return;
+    settlingEpoch_ = 0u;
     neutralComparePending_ = false;
     setBusy(false);
     ai_->onRenderFailure(notReady, message);

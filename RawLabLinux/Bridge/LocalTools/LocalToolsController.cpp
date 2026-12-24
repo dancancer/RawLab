@@ -284,18 +284,17 @@ void LocalToolsController::finishInteractiveGesture(const QString& gestureKey, b
     }
 }
 
-void LocalToolsController::noteRenderScheduled(bool interactive) {
+void LocalToolsController::noteRenderScheduled() {
     renderedMasks_ = maskStack();
-    renderedInteractive_ = interactive;
 }
 
 // 照片只有蒙版变了时调用：改动只落在不影响画面的图层上时，沿用已有或正在渲染的那一帧。
 void LocalToolsController::scheduleRenderForMaskChange(bool interactive) {
-    // 上一次渲染失败，或因 AI 未就绪没有提交时，没有可沿用的画面。
-    const bool hasRender = owner_->busy_ || owner_->settledEpoch_ == owner_->paramEpoch_;
-    // 拖动中的预览帧还欠一次正式渲染，松手时不能跳过。
-    const bool settles = interactive || !renderedInteractive_;
-    if (hasRender && settles && maskStack().rendersSamePixels(renderedMasks_)) {
+    // 只认当前编辑的正式渲染；busy_ 不能作准，原图对比也会让它为真。拖动中可以等计时器补上，松手时不能。
+    const bool hasRender = owner_->settledEpoch_ == owner_->paramEpoch_ ||
+                           owner_->settlingEpoch_ == owner_->paramEpoch_ ||
+                           (interactive && owner_->settleTimer_.isActive());
+    if (hasRender && maskStack().rendersSamePixels(renderedMasks_)) {
         owner_->updateRenderIndicator();
         return;
     }

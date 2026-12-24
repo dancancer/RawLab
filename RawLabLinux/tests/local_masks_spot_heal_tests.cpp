@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -414,6 +415,13 @@ quint64 photoRendersDuring(rawlab::DevelopController& ctrl, const std::function<
     return waitForSettledPhoto(ctrl) ? ctrl.currentParamEpoch() - before : ~quint64{0};
 }
 
+// 渲染线程停下后，把它排进事件队列的结果也处理完。
+bool drainWorker(rawlab::DevelopController& ctrl) {
+    const bool idle = ctrl.worker().waitForIdle(20000);
+    QCoreApplication::processEvents();
+    return idle;
+}
+
 void paintStroke(rawlab::LocalToolsController* lt, double y) {
     lt->beginBrushStroke(0.15, y);
     for (int i = 1; i <= 8; ++i) {
@@ -465,6 +473,10 @@ private slots:
     void testIdleMaskEditsKeepHistorySavesAndLaterRendersCorrect();
     void testStrokeWithEffectShowsFramesAndCoalescesToTheNewest();
     void testDevelopingIndicatorIgnoresInteractionAndShortRenders();
+    void testIdleMaskEditsRetryAPhotoThatFailedToRender_data();
+    void testIdleMaskEditsRetryAPhotoThatFailedToRender();
+    void testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue();
+    void testBeforeViewDoesNotStandInForTheEditedPhoto();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -1970,6 +1982,162 @@ void LocalMasksSpotHealTests::testDevelopingIndicatorIgnoresInteractionAndShortR
     });
     QVERIFY(waitForSettledPhoto(*ctrl));
     QTRY_VERIFY(!shown());
+}
+
+using PhotoEdit = std::function<void(rawlab::DevelopController&)>;
+Q_DECLARE_METATYPE(PhotoEdit)
+
+void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<PhotoEdit>("edit");
+    QTest::addColumn<bool>("beforeView");
+    using Kind = rawlab::MaskComponentKind;
+    using Ctrl = rawlab::DevelopController;
+    const auto rows = [](const char* name, Kind kind, const PhotoEdit& edit) {
+        QTest::addRow("%s", name) << static_cast<int>(kind) << edit << false;
+        QTest::addRow("%s after the before view", name) << static_cast<int>(kind) << edit << true;
+    };
+    rows("rename", Kind::Brush, [](Ctrl& c) { c.localTools()->setLayerName(0, QStringLiteral("renamed")); });
+    rows("paint", Kind::Brush, [](Ctrl& c) { paintStroke(c.localTools(), 0.5); });
+    rows("undo", Kind::Brush, [](Ctrl& c) { c.undo(); });
+    rows("layer amount slider", Kind::Brush, [](Ctrl& c) {
+        c.localTools()->setLayerAmount(0, 60.0, true);
+        c.localTools()->setLayerAmount(0, 60.0, false);
+    });
+    rows("component opacity slider", Kind::Brush, [](Ctrl& c) {
+        c.localTools()->setComponentOpacity(0, 0, 60.0, true);
+        c.localTools()->setComponentOpacity(0, 0, 60.0, false);
+    });
+    rows("gradient handle", Kind::RadialGradient, [](Ctrl& c) {
+        c.localTools()->setRadialParams(0, 0, 0.4, 0.4, 0.2, 0.2, 0.0, 50.0, 50.0, true);
+        c.localTools()->setRadialParams(0, 0, 0.4, 0.4, 0.2, 0.2, 0.0, 50.0, 50.0, false);
+    });
+    rows("range slider", Kind::LuminanceRange, [](Ctrl& c) {
+        c.localTools()->setLuminanceRange(0, 0, 0.3, 0.9, 0.1, 0.1, true);
+        c.localTools()->setLuminanceRange(0, 0, 0.3, 0.9, 0.1, 0.1, false);
+    });
+}
+
+// 渲染失败的照片没有可沿用的画面：不影响画面的蒙版编辑也要重新渲染，中间看过原图也一样。
+void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender() {
+    QFETCH(int, kind);
+    QFETCH(PhotoEdit, edit);
+    QFETCH(bool, beforeView);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = tmp.filePath(QStringLiteral("photo.dng"));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QCOMPARE(ctrl.localTools()->addLayerWithComponent(kind), 0);
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.errorMessage().isEmpty());
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+    if (beforeView) {
+        ctrl.setComparingBefore(true);
+        QVERIFY(drainWorker(ctrl));
+        ctrl.setComparingBefore(false);
+        QVERIFY(!ctrl.errorMessage().isEmpty());
+    }
+
+    edit(ctrl);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(ctrl.errorMessage().isEmpty());
+    QVERIFY(ctrl.latestFrame() != nullptr);
+    QVERIFY(!ctrl.latestFrame()->interactive);
+}
+
+void LocalMasksSpotHealTests::testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = tmp.filePath(QStringLiteral("photo.dng"));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.errorMessage().isEmpty());
+    QVERIFY(!ctrl.busy());
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+    ctrl.setComparingBefore(true);
+    QVERIFY(ctrl.busy());
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.busy());
+    QVERIFY(!ctrl.renderIndicatorVisible());
+
+    ctrl.setComparingBefore(false);
+    ctrl.setExposureEv(0.4, false);
+    // 带着已保存的编辑重新打开，原图就需要单独渲染。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    ctrl.setComparingBefore(true);
+    // 原图已经渲染好，但还排在事件队列里；这时又有了新的编辑。
+    QVERIFY(ctrl.worker().waitForIdle(20000));
+    ctrl.setExposureEv(0.8, false);
+    std::optional<bool> busyAtBeforeView;
+    connect(&ctrl, &rawlab::DevelopController::frameReady, this, [&](quint64, quint64 paramEpoch, bool) {
+        if (paramEpoch < ctrl.currentParamEpoch()) busyAtBeforeView = ctrl.busy();
+    });
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(busyAtBeforeView, std::optional<bool>(true));
+}
+
+// 原图对比会取消拖动后欠下的正式渲染，它自己的画面也不能顶替编辑后的照片。
+void LocalMasksSpotHealTests::testBeforeViewDoesNotStandInForTheEditedPhoto() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    auto* lt = ctrl.localTools();
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::ColorRange)), 0);
+    ctrl.setExposureEv(0.4, false);
+    // 带着已保存的编辑重新打开，原图就需要单独渲染。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(lt->layerCount(), 1);
+
+    ctrl.setExposureEv(0.8, true);
+    ctrl.setComparingBefore(true);
+    QVERIFY(drainWorker(ctrl));
+    ctrl.setComparingBefore(false);
+    lt->setLayerAmount(0, 50.0, true);
+    lt->setLayerAmount(0, 50.0, false);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(!ctrl.latestFrame()->interactive);
+
+    // 编辑后的照片确实在渲染时，打开原图对比也不会多渲染一次。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    lt->setSelectedLayerIndex(0);
+    QSemaphore held;
+    QSemaphore resume;
+    ctrl.worker().setRangeSampleCallback([&](const rawlab::RangeSampleResult&) {
+        held.release();
+        resume.acquire();
+    });
+    const auto release = qScopeGuard([&] { resume.release(); });
+    lt->sampleRangeAtOutputNorm(0.25, 0.5);
+    QVERIFY(held.tryAcquire(1, 20000));
+    ctrl.setExposureEv(1.2, false);
+    ctrl.setComparingBefore(true);
+    const quint64 scheduled = ctrl.currentParamEpoch();
+    lt->setLayerName(0, QStringLiteral("renamed"));
+    QCOMPARE(ctrl.currentParamEpoch(), scheduled);
+    QVERIFY(ctrl.busy());
+    resume.release();
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(ctrl.currentParamEpoch(), scheduled);
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)
