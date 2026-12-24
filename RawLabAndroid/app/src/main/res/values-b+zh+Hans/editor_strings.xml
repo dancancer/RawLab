@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"自动蒙版"</string>
     <string name="mask_brush_density">"密度"</string>
     <string name="mask_brush_erase">"擦除"</string>
+    <string name="mask_brush_erase_hint">"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"</string>
     <string name="mask_brush_flow">"流量"</string>
     <string name="mask_brush_paint">"绘制"</string>
     <string name="mask_brush_size">"大小"</string>

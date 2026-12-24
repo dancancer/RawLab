@@ -9288,14 +9288,6 @@
       "ja": "このMacでは被写体の選択を利用できません。",
       "zh-Hans": "这台 Mac 不支持选择主体。"
     },
-    "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。": {
-      "de": "Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske.",
-      "en": "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.",
-      "es": "Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen.",
-      "fr": "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.",
-      "ja": "ここではこのブラシで塗った範囲だけを消去します。自動選択を消去するには、先に画像マスクを選択してください。",
-      "zh-Hans": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"
-    },
     "退出白平衡吸管": {
       "de": "Weißabgleich-Pipette beenden",
       "en": "Exit WB Eyedropper",

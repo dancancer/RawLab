@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"Automatisch maskieren"</string>
     <string name="mask_brush_density">"Dichte"</string>
     <string name="mask_brush_erase">"Radieren"</string>
+    <string name="mask_brush_erase_hint">"Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske."</string>
     <string name="mask_brush_flow">"Fluss"</string>
     <string name="mask_brush_paint">"Malen"</string>
     <string name="mask_brush_size">"Größe"</string>

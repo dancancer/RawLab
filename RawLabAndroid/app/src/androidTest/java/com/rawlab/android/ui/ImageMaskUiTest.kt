@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -166,5 +167,32 @@ class ImageMaskUiTest {
         compose.onNodeWithContentDescription("Kantenweichheit").performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
         compose.runOnIdle { assertEquals(60f, layer.components.single().raster!!.feather, 0.5f) }
+    }
+    @Test fun erasingWithABrushSaysItCannotReachTheImageMask() {
+        val brush = LocalMaskComponent(id = "brush", kind = MaskComponentKind.BRUSH)
+        val withImage = LocalMaskStackSettings(listOf(layer.copy(components = layer.components + brush)))
+        val withoutImage = LocalMaskStackSettings(listOf(layer.copy(components = listOf(brush))))
+        fun show(masks: LocalMaskStackSettings, component: String, erase: Boolean) = compose.runOnIdle {
+            draft = draft.update(draft.value.copy(localMasks = masks))
+                .withMaskSelection(layerId = "layer", componentId = component).withMaskBrushWorkspace(erase = erase)
+        }
+        compose.setContent {
+            RawLabTheme {
+                Box(Modifier.size(320.dp, 640.dp).verticalScroll(rememberScrollState())) {
+                    LocalMasksControls(draft, enabled = true, colorEyedropperEnabled = false, onToggleColorEyedropper = {}) { next, _ -> draft = next }
+                }
+            }
+        }
+        val hint = compose.onNodeWithTag("mask.brush.eraseHint")
+        show(withImage, "brush", erase = false)
+        hint.assertDoesNotExist()
+        compose.onNodeWithTag("mask.brush.erase").performScrollTo().performClick()
+        hint.performScrollTo().assertIsDisplayed().assertTextEquals(
+            "Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske.",
+        )
+        show(withImage, "image", erase = true)
+        hint.assertDoesNotExist()
+        show(withoutImage, "brush", erase = true)
+        hint.assertDoesNotExist()
     }
 }

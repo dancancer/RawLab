@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"Masque automatique"</string>
     <string name="mask_brush_density">"Densité"</string>
     <string name="mask_brush_erase">"Effacer"</string>
+    <string name="mask_brush_erase_hint">"Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image."</string>
     <string name="mask_brush_flow">"Débit"</string>
     <string name="mask_brush_paint">"Peindre"</string>
     <string name="mask_brush_size">"Taille"</string>

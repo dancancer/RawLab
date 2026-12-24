@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"Máscara automática"</string>
     <string name="mask_brush_density">"Densidad"</string>
     <string name="mask_brush_erase">"Borrar"</string>
+    <string name="mask_brush_erase_hint">"Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen."</string>
     <string name="mask_brush_flow">"Flujo"</string>
     <string name="mask_brush_paint">"Pintar"</string>
     <string name="mask_brush_size">"Tamaño"</string>

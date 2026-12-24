@@ -6004,6 +6004,12 @@
       "source": "擦除",
       "types": []
     },
+    "mask_brush_erase_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。",
+      "types": []
+    },
     "mask_brush_flow": {
       "file": "editor_strings.xml",
       "formats": [],

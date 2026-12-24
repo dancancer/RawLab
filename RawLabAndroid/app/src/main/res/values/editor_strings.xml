@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"Auto Mask"</string>
     <string name="mask_brush_density">"Density"</string>
     <string name="mask_brush_erase">"Erase"</string>
+    <string name="mask_brush_erase_hint">"This only erases what this brush painted. To erase the automatic selection, select the image mask component first."</string>
     <string name="mask_brush_flow">"Flow"</string>
     <string name="mask_brush_paint">"Paint"</string>
     <string name="mask_brush_size">"Size"</string>

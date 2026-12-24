@@ -557,6 +557,7 @@
     <string name="mask_brush_auto_mask">"自動マスク"</string>
     <string name="mask_brush_density">"密度"</string>
     <string name="mask_brush_erase">"消去"</string>
+    <string name="mask_brush_erase_hint">"ここではこのブラシで塗った範囲だけを消去します。自動選択を消去するには、先に画像マスクを選択してください。"</string>
     <string name="mask_brush_flow">"流量"</string>
     <string name="mask_brush_paint">"描画"</string>
     <string name="mask_brush_size">"サイズ"</string>

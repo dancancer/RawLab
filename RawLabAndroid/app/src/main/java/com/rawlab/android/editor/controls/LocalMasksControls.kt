@@ -464,6 +464,9 @@ internal fun LocalMasksControls(
                                             dragging,
                                         )
                                     }
+                                    if (brushErase && activeComponent.kind == MaskComponentKind.BRUSH &&
+                                        activeLayer.components.any { it.kind == MaskComponentKind.RASTER }
+                                    ) BrushEraseHint()
                                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilterChip(
                                             selected = !brushErase,

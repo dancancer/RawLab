@@ -132,6 +132,17 @@ internal fun MaskLayerDisabledNotice(enabled: Boolean, onEnable: () -> Unit) {
     }
 }
 
+/** 选中手动画笔时擦除碰不到识别出的选区，看上去像没反应，所以要说明。 */
+@Composable
+internal fun BrushEraseHint() {
+    Text(
+        stringResource(R.string.mask_brush_erase_hint),
+        Modifier.testTag("mask.brush.eraseHint"),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 /** 图像蒙版自己的选项。画笔选项由面板接在后面，与画笔选区共用。 */
 @Composable
 internal fun ImageMaskControls(
