@@ -446,6 +446,12 @@ struct ViewingRenderTests {
                   expectedA.allSatisfy({ rawModel.detailTileCache[$0.key] != nil }) &&
                   !rawModel.detailTiles.isEmpty,
                   "RAW import immediately supports viewport ROI tile rendering without needing preview resize")
+            // “选择主体”和蒙版区域也排在这个队列里，清晰图块都画完后它必须空下来。
+            var queueIsFree = false
+            rawModel.renderQueue.async { DispatchQueue.main.async { queueIsFree = true } }
+            let queueDeadline = Date().addingTimeInterval(20)
+            while !queueIsFree && Date() < queueDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(queueIsFree, "the render queue is free again once every wanted RAW tile is rendered")
             check(rawModel.detailOverlay?.cgImage != nil &&
                   expectedA.allSatisfy({ rawModel.detailTileCache[$0.key]?.beforeCGImage == nil }),
                   "Single-view edited RAW ROI skips redundant before renders")
