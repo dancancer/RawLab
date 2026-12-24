@@ -699,6 +699,25 @@ internal static partial class Native
             _ => Loc.Text("照片处理失败。")
         };
     }
+    private const string NativeErrorContextKey = "RawLab.NativeErrorContext";
+    internal static InvalidOperationException CreateNativeException(
+        int status, string? x3fDetail, UnsupportedReason unsupportedReason = UnsupportedReason.None,
+        GpuFallbackReason fallbackReason = GpuFallbackReason.None, string? gpuError = null)
+    {
+        var ex = new InvalidOperationException(FormatErrorMessage(status, x3fDetail, unsupportedReason, gpuError));
+        var ctx = new Dictionary<string, string>(StringComparer.Ordinal) { ["nativeStatus"] = status.ToString() };
+        if (unsupportedReason != UnsupportedReason.None) ctx["unsupportedReason"] = unsupportedReason.ToString();
+        if (fallbackReason != GpuFallbackReason.None) ctx["gpuFallbackReason"] = fallbackReason.ToString();
+        if (!string.IsNullOrEmpty(x3fDetail)) ctx["hasX3fError"] = "true";
+        if (!string.IsNullOrWhiteSpace(gpuError)) ctx["hasGpuError"] = "true";
+        ex.Data[NativeErrorContextKey] = ctx;
+        return ex;
+    }
+    internal static void CopyErrorContext(Exception error, Dictionary<string, string> target)
+    {
+        if (error.Data[NativeErrorContextKey] is not IReadOnlyDictionary<string, string> ctx) return;
+        foreach (var pair in ctx) target[pair.Key] = pair.Value;
+    }
     internal static void Check(int status, Session session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -714,14 +733,14 @@ internal static partial class Native
         var fallbackReason = (GpuFallbackReason)sony2fuji_session_get_gpu_fallback_reason(session);
         if (fallbackReason != GpuFallbackReason.None || !string.IsNullOrWhiteSpace(gpuError))
             Trace.WriteLine($"Native GPU failure status={status} unsupported={unsupportedReason} fallback={fallbackReason} detail={gpuError}");
-        throw new InvalidOperationException(FormatErrorMessage(status, detail, unsupportedReason, gpuError));
+        throw CreateNativeException(status, detail, unsupportedReason, fallbackReason, gpuError);
     }
 
     internal static void CheckWithoutSession(int status)
     {
         if (status == 0) return;
         if (status == StatusCancelled) throw new OperationCanceledException();
-        throw new InvalidOperationException(FormatErrorMessage(status, null, UnsupportedReason.None));
+        throw CreateNativeException(status, null);
     }
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern int sony2fuji_session_create(out IntPtr session);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] private static extern int sony2fuji_session_destroy(IntPtr session);

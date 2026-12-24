@@ -528,6 +528,11 @@ internal sealed partial class PreviewRenderCoordinator
         }
     }
 
+    internal static bool ShouldSkipAdjacentPrefetch(string candidatePath, Adjustments candidateSettings) =>
+        candidateSettings.IsHDREditing ||
+        candidateSettings.ActiveAIDenoise ||
+        PhotoInput.IsNormalX3f(candidatePath, candidateSettings);
+
     private void MaybeScheduleAdjacentPrefetch(
         RenderWork settledWork,
         Host host,
@@ -605,7 +610,7 @@ internal sealed partial class PreviewRenderCoordinator
             var resolved = stateResolver(candidatePath, candidateSource);
             if (resolved is not { } state) return;
             var (candidateSettings, candidateLut) = state;
-            if (candidateSettings.IsHDREditing || candidateSettings.ActiveAIDenoise) return;
+            if (ShouldSkipAdjacentPrefetch(candidatePath, candidateSettings)) return;
             var lookAvailable = (!candidateSettings.RequiresLutFile || candidateLut != null) &&
                 LookAvailabilityTracker.ProbeExists(false, candidateLut);
             if (!lookAvailable) return;
