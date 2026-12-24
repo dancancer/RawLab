@@ -1,8 +1,9 @@
 # Third-party components
 
-RawLabLinux has no release package yet. This file lists what the development build
-links, so packaging (Flatpak, see `docs/design/linux-desktop-plan.md`) starts from a
-complete inventory.
+RawLabLinux has no public release package yet. This file lists what the development build
+links. The AppImage from `Packaging/build-appimage.sh` also carries libgphoto2 and the
+libraries that Qt, Lensfun and libgphoto2 load. Their licence texts must be added
+before anyone outside the project receives it.
 
 - Qt 6.11.3 (https://www.qt.io/): QtCore, QtGui, QtQml, QtQmlMeta, QtQmlModels,
   QtQmlWorkerScript, QtQuick, QtNetwork, QtOpenGL and their platform plugins, used
@@ -21,9 +22,9 @@ complete inventory.
   used under the zlib License.
 - libgphoto2 2.5 (http://www.gphoto.org/): USB tethering and card import, used under
   `LGPL-2.1-or-later`. RawLab compiles against the distribution's headers and loads the
-  distribution's `libgphoto2.so.6` at run time with `dlopen`; it is not linked, not
-  bundled and not modified, and RawLab starts without it. A package that ships
-  libgphoto2 must add its license text, its corresponding source and those of the
+  distribution's `libgphoto2.so.6` at run time with `dlopen`; it is not linked and
+  not modified, and RawLab starts without it. The AppImage carries the build machine's
+  copy. Before public release it must add its license text, its corresponding source and those of the
   libraries it loads (libgphoto2_port, libusb, libexif, libltdl).
 
 - `libsony2fuji.so` is RawLab's own core (`GPL-3.0-only` with the exceptions listed in

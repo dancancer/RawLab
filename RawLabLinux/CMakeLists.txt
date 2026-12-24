@@ -292,6 +292,8 @@ target_link_libraries(rawlab_linux_core PUBLIC
 qt_add_executable(rawlab App/main.cpp)
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
 target_link_libraries(rawlab PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2)
+qt_add_resources(rawlab rawlab_app_icon PREFIX "/rawlab" BASE "${CMAKE_CURRENT_SOURCE_DIR}/Packaging"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/io.raw_lab.RawLab.png")
 
 enable_testing()
 qt_add_executable(develop_viewport_tests tests/develop_viewport_tests.cpp)

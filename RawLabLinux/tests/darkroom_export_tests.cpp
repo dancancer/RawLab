@@ -636,9 +636,10 @@ private slots:
         QTRY_VERIFY(panel->isVisible());
         auto* scroll = window->findChild<QQuickItem*>(QStringLiteral("inspectorAdjustmentsScroll"));
         QVERIFY(scroll != nullptr);
-        QVERIFY(!note->isVisible());
-        controller->applyBundledLook(controller->bundledLooks().constFirst().toMap().value(QStringLiteral("id")).toString());
         controller->updateAnalogFilmEmulsion({{QStringLiteral("enabled"), true}}, false);
+        QTRY_VERIFY(note->parentItem()->isVisible());
+        QVERIFY(!note->isVisible()); // 没选外观时，没有可恢复的外观
+        controller->applyBundledLook(controller->bundledLooks().constFirst().toMap().value(QStringLiteral("id")).toString());
         QTRY_VERIFY(note->property("visible").toBool());
         QTRY_VERIFY(note->height() > 0 && note->width() > 0);
         QTest::qWait(50); // 布局在下一帧才更新
