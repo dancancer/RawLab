@@ -230,6 +230,7 @@ struct LocalAdjustmentsState {
     ToneCurveShape toneCurve{};
 
     bool isDefault() const noexcept;
+    bool active() const noexcept;
     LocalAdjustmentsState normalized() const;
     QJsonObject toJson() const;
     QVariantMap toVariantMap() const;
@@ -248,6 +249,8 @@ struct LocalMaskLayerState {
     std::vector<MaskComponentState> components;
     LocalAdjustmentsState adjustments{};
 
+    // 与核心 LocalMaskLayer::active() 一致，不活动的图层在渲染时整层跳过。
+    bool active() const noexcept;
     size_t brushPointCount() const noexcept;
     LocalMaskLayerState normalized(size_t remainingPointBudget = kLocalMaskMaxTotalBrushPoints) const;
     QJsonObject toJson() const;
@@ -266,6 +269,8 @@ struct LocalMaskStackState {
     bool hasRaster() const noexcept;
     bool rastersFitBudget() const noexcept;
     bool rastersValid() const noexcept;
+    // 两叠蒙版渲染出的照片是否必然相同。
+    bool rendersSamePixels(const LocalMaskStackState& other) const;
     LocalMaskStackState normalized() const;
     QJsonObject toJson() const;
     QVariantList toVariantList() const;

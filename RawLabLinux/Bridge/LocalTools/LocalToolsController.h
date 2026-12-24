@@ -198,6 +198,8 @@ public:
     // Lifecycle hooks invoked by DevelopController
     void onPhotoReset();
     void onExternalStateReplaced();
+    void noteRenderScheduled(bool interactive);
+    void scheduleRenderForMaskChange(bool interactive);
     void requestMaskOverlayRefresh(bool interactive = false);
     void clearMaskOverlayImage();
     void handleLocalMaskOverlayFrame(const std::shared_ptr<const LocalMaskOverlayFrame>& frame);
@@ -249,6 +251,8 @@ private:
     bool spotStrokeActive_ = false;
     int spotStrokeItemIdx_ = -1;
 
+    LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的蒙版
+    bool renderedInteractive_ = false;
     uint64_t localOverlayEpoch_ = 0u;
     uint64_t rangeSampleRequestId_ = 0u;
     std::string rangeSampleLayerId_;

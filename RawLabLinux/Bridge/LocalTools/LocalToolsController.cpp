@@ -284,6 +284,24 @@ void LocalToolsController::finishInteractiveGesture(const QString& gestureKey, b
     }
 }
 
+void LocalToolsController::noteRenderScheduled(bool interactive) {
+    renderedMasks_ = maskStack();
+    renderedInteractive_ = interactive;
+}
+
+// 照片只有蒙版变了时调用：改动只落在不影响画面的图层上时，沿用已有或正在渲染的那一帧。
+void LocalToolsController::scheduleRenderForMaskChange(bool interactive) {
+    // 上一次渲染失败，或因 AI 未就绪没有提交时，没有可沿用的画面。
+    const bool hasRender = owner_->busy_ || owner_->settledEpoch_ == owner_->paramEpoch_;
+    // 拖动中的预览帧还欠一次正式渲染，松手时不能跳过。
+    const bool settles = interactive || !renderedInteractive_;
+    if (hasRender && settles && maskStack().rendersSamePixels(renderedMasks_)) {
+        owner_->updateRenderIndicator();
+        return;
+    }
+    owner_->scheduleRender(interactive);
+}
+
 void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOverlay) {
     mutableMaskStack() = mutableMaskStack().normalized();
     reconcileSelection();
@@ -292,7 +310,7 @@ void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOver
     emit masksChanged();
     emit uiStateChanged();
     if (owner_->hasPhoto()) {
-        owner_->scheduleRender(interactive);
+        scheduleRenderForMaskChange(interactive);
         owner_->scheduleSave(interactive);
         if (refreshOverlay) {
             requestMaskOverlayRefresh(interactive);
@@ -573,7 +591,7 @@ void LocalToolsController::endBrushStroke() {
         owner_->finishHistoryGesture(QStringLiteral("mask.brush.%1").arg(QString::fromStdString(comp.id)));
     }
     if (owner_->hasPhoto()) {
-        owner_->scheduleRender(false);
+        scheduleRenderForMaskChange(false);
         owner_->scheduleSave(false);
         requestMaskOverlayRefresh(false);
     }

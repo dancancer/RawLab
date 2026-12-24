@@ -560,12 +560,15 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.gpuMode = static_cast<sony2fuji_gpu_mode>(gpuMode_);
     job.ai = ai_->sessionConfig();
     worker_->enqueueRender(std::move(job));
+    if (localTools_) localTools_->noteRenderScheduled(effectiveInteractive);
 
     if (effectiveInteractive) {
         settleTimer_.start();
     } else {
         settleTimer_.stop();
     }
+    renderIndicatorTimer_.stop();
+    updateRenderIndicator();
 }
 
 void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFrame>& frame) {
@@ -731,6 +734,24 @@ void DevelopController::setBusy(bool value) {
     if (value == busy_) return;
     busy_ = value;
     emit busyChanged();
+    updateRenderIndicator();
+}
+
+// 状态栏的“正在显影…”。只管提示，真实忙碌状态始终是 busy_：连续操作期间不提示，
+// 普通重渲染满 350 毫秒才提示；打开照片和更换处理版本（atOnce）立即提示。
+void DevelopController::updateRenderIndicator(bool atOnce) {
+    const bool opening = settledEpoch_ == 0u;
+    const bool interacting = history_.gestureActive() || settleTimer_.isActive();
+    const bool allowed = busy_ && (opening || !interacting);
+    const bool visible = allowed && (renderIndicatorVisible_ || opening || atOnce);
+    if (!allowed || visible) {
+        renderIndicatorTimer_.stop();
+    } else if (!renderIndicatorTimer_.isActive()) {
+        renderIndicatorTimer_.start();
+    }
+    if (visible == renderIndicatorVisible_) return;
+    renderIndicatorVisible_ = visible;
+    emit renderIndicatorChanged();
 }
 
 void DevelopController::setErrorMessage(const QString& message) {
