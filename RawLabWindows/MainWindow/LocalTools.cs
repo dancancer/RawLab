@@ -49,8 +49,9 @@ public partial class MainWindow
         ResultCanvas.MaskStackChangedFromCanvas += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit);
         ResultCanvas.SpotHealChangedFromCanvas += (nextHeal, selIndex, commit) =>
         {
-            SpotHealEditor.SelectItem(selIndex);
+            // 选中会按已写入的设置刷新画布，所以先写入；反过来画布总慢一步，松手时污点退回上一次移动的位置。
             ApplySpotHealEdit(nextHeal, commit);
+            SpotHealEditor.SelectItem(selIndex);
         };
         ResultCanvas.SpotSelectionChangedFromCanvas += selIndex => SpotHealEditor.SelectItem(selIndex);
         ResultCanvas.MaskRangeEyedropperClicked += SampleMaskRangeAt;

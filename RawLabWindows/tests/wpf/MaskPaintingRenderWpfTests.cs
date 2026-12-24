@@ -276,6 +276,29 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    public void SpotsAreSelectedWhenAddedAndStayWhereTheyAreDropped() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.OpenFile(editor.Photo);
+        editor.Settle();
+        window.ToggleSpotHealShortcut();
+        Assert.Equal(EditorToolMode.SpotHeal, window.ToolMode);
+
+        editor.Drag(0.2, 0.2, 0.3);
+        editor.Drag(0.5, 0.5, 0.7);
+        Assert.Equal(2, window.Settings.SpotHeal.Items.Count);
+        Assert.Equal(1, window.SpotHealEditor.SelectedIndex);
+        editor.Drag(0.5, 0.8, 0.7);
+        Assert.Equal(2, window.Settings.SpotHeal.Items.Count);
+        Assert.Equal(0.8, window.Settings.SpotHeal.Items[1].Target.X, 2);
+        Assert.True(window.SaveEditsForTests());
+        Assert.Equal(window.Settings.SpotHeal, window.EditStoreInstance!.ReadState(editor.Photo).Edit!.Settings.SpotHeal);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
     public void MaskChangeRendersAgainWhenTheLastRenderCannotBeUsed() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();
