@@ -77,6 +77,65 @@ class EditorDraftStoreTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun aLongPaintingKeepsTheNearestStepsInsteadOfLosingTheDraft() {
+        val directory = Files.createTempDirectory("painting-draft").toFile()
+        try {
+            val store = EditorDraftStore(directory)
+            val identity = PhotoIdentity("content://photos/painting")
+            val base = painted(0)
+            var draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base)
+            for (strokes in 1..60) draft = draft.update(painted(strokes))
+            repeat(20) { draft = draft.undo() }
+            store.save(identity, "fp", draft)
+            val restored = requireNotNull(store.load(identity, "fp", base))
+            val undo = restored.undoSteps.size
+            val redo = restored.redoSteps.size
+            assertEquals(draft.copy(undoSteps = draft.undoSteps.takeLast(undo), redoSteps = draft.redoSteps.takeLast(redo)), restored)
+            assertTrue("$undo and $redo steps", undo in 1 until 40 && redo in 1 until 20 && undo - redo in 0..1)
+            assertEquals(painted(39), restored.undo().value)
+            assertEquals(painted(41), restored.redo().value)
+            store.clear(identity)
+            assertNull(store.load(identity, "fp", base))
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun masksAtEveryLimitStillReadBack() {
+        val directory = Files.createTempDirectory("full-draft").toFile()
+        try {
+            val store = EditorDraftStore(directory)
+            val identity = PhotoIdentity("content://photos/full")
+            // 保存过的蒙版和正在改的蒙版完全不同，两份都要存。
+            val base = painted(64, y = 0.1234567f, raster = 'A')
+            val draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base).update(painted(64, y = 0.7654321f, raster = 'B'))
+            store.save(identity, "fp", draft)
+            val restored = requireNotNull(store.load(identity, "fp", base))
+            assertEquals(draft.value, restored.value)
+        } finally { directory.deleteRecursively() }
+    }
+
+    /** [strokes] 笔、每笔 512 个点；64 笔就是点数上限。[raster] 用来填满图像蒙版的数据上限。 */
+    private fun painted(strokes: Int, y: Float = 0.3333333f, raster: Char? = null): EditSettings {
+        val brush = com.rawlab.android.settings.LocalMaskComponent(
+            id = "brush",
+            kind = com.rawlab.android.settings.MaskComponentKind.BRUSH,
+            brush = com.rawlab.android.settings.BrushMask(List(strokes) { stroke ->
+                com.rawlab.android.settings.BrushStroke(
+                    points = List(512) { com.rawlab.android.settings.MaskPoint((stroke * 512 + it) / 32771f, y) },
+                )
+            }),
+        )
+        val images = if (raster == null) emptyList() else listOf(262_144, 262_144, 131_072).mapIndexed { index, size ->
+            com.rawlab.android.settings.LocalMaskComponent(
+                id = "image$index",
+                kind = com.rawlab.android.settings.MaskComponentKind.RASTER,
+                raster = com.rawlab.android.settings.RasterMask(1536, 1536, raster.toString().repeat(size - 4) + "AAA$index"),
+            )
+        }
+        return EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(
+            listOf(com.rawlab.android.settings.LocalMaskLayer(id = "layer", components = images + brush)),
+        ))
+    }
+
     @Test fun preservesLocalMasksAndSpotHealWorkspaceStateAcrossReload() {
         val directory = Files.createTempDirectory("v22-draft").toFile()
         try {

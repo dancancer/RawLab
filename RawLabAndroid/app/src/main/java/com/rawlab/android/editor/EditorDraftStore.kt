@@ -6,6 +6,7 @@ import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.StructuredSettingsCodec
 import com.rawlab.android.settings.mapRasterData
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Properties
@@ -15,13 +16,13 @@ internal class EditorDraftStore(private val directory: File) {
 
     fun save(identity: PhotoIdentity, fingerprint: String, draft: AdjustmentDraft) {
         require(fingerprint.isNotEmpty())
-        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的 4 MiB 上限。
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 [HISTORY_BYTES]。
         val rasterKeys = LinkedHashMap<String, String>()
         fun encode(value: EditSettings) = StructuredSettingsCodec.encode(
             value.mapRasterData { data -> rasterKeys.getOrPut(data) { rasterKeys.size.toString().padStart(4, '0') } },
             "photo_edit",
         )
-        val values = Properties().apply {
+        val sections = mutableListOf(section {
             setProperty("version", "1"); setProperty("identity", identity.value); setProperty("fingerprint", fingerprint)
             setProperty("group", draft.group.name)
             setProperty("original", encode(draft.original)); setProperty("value", encode(draft.value))
@@ -49,25 +50,42 @@ internal class EditorDraftStore(private val directory: File) {
             setProperty("spotHealFeather", draft.spotHealFeather.toString())
             setProperty("spotHealOpacity", draft.spotHealOpacity.toString())
             listOf("undo" to draft.undoSteps, "redo" to draft.redoSteps).forEach { (prefix, steps) ->
-                setProperty("$prefix.count", steps.size.toString())
-                steps.forEachIndexed { index, step ->
-                    val key = "$prefix.$index"
-                    setProperty("$key.value", encode(step.value)); setProperty("$key.ratio", step.ratio.name)
-                    setProperty("$key.portrait", step.portrait.toString()); setProperty("$key.grid", step.grid.toString())
-                    setProperty("$key.pair", step.includesPair.toString())
-                    step.lockedRatio?.let { setProperty("$key.lockedRatio", it.toString()) }
-                    step.activeMaskLayerId?.let { setProperty("$key.maskLayerId", it) }
-                    step.activeMaskComponentId?.let { setProperty("$key.maskComponentId", it) }
-                    setProperty("$key.maskToolMode", step.maskToolMode)
-                    step.activeSpotHealId?.let { setProperty("$key.spotHealId", it) }
-                }
+                setProperty("$prefix.count", steps.size.toString()); setProperty("$prefix.first", steps.size.toString())
             }
             rasterKeys.forEach { (data, key) -> setProperty("raster.$key", data) }
+        })
+        // 笔画很多时每一步都带着全部笔画。超过上限的文件读不回来，宁可少留几步撤销，也不能丢掉整个草稿。
+        // 从离现在最近的一步往外留，撤销和重做轮流；更早的步骤不再编码，历史再长也不会越存越久。
+        var left = HISTORY_BYTES - sections.single().size
+        fun keep(prefix: String, steps: List<AdjustmentDraftStep>, index: Int): Boolean {
+            val step = steps[index]
+            val saved = section {
+                val key = "$prefix.$index"
+                val rasters = rasterKeys.size
+                setProperty("$prefix.first", index.toString())
+                setProperty("$key.value", encode(step.value)); setProperty("$key.ratio", step.ratio.name)
+                setProperty("$key.portrait", step.portrait.toString()); setProperty("$key.grid", step.grid.toString())
+                setProperty("$key.pair", step.includesPair.toString())
+                step.lockedRatio?.let { setProperty("$key.lockedRatio", it.toString()) }
+                step.activeMaskLayerId?.let { setProperty("$key.maskLayerId", it) }
+                step.activeMaskComponentId?.let { setProperty("$key.maskComponentId", it) }
+                setProperty("$key.maskToolMode", step.maskToolMode)
+                step.activeSpotHealId?.let { setProperty("$key.spotHealId", it) }
+                rasterKeys.entries.drop(rasters).forEach { (data, raster) -> setProperty("raster.$raster", data) }
+            }
+            left -= saved.size
+            return left >= 0 && sections.add(saved)
+        }
+        var undo = draft.undoSteps.size
+        var redo = draft.redoSteps.size
+        while (undo > 0 || redo > 0) {
+            if (undo > 0 && !keep("undo", draft.undoSteps, --undo)) break
+            if (redo > 0 && !keep("redo", draft.redoSteps, --redo)) break
         }
         check(directory.isDirectory || directory.mkdirs())
         val pending = File(directory, "active.pending")
         try {
-            FileOutputStream(pending).use { output -> values.store(output, null); output.fd.sync() }
+            FileOutputStream(pending).use { output -> sections.forEach(output::write); output.fd.sync() }
             replaceFileAtomically(pending, file)
         } finally { pending.delete() }
     }
@@ -86,7 +104,8 @@ internal class EditorDraftStore(private val directory: File) {
         if (original != committed) return null
         fun history(prefix: String): List<AdjustmentDraftStep> {
             val count = required("$prefix.count").toInt().also { require(it in 0..100) }
-            return List(count) { index ->
+            val first = values.getProperty("$prefix.first")?.toInt() ?: 0
+            return (first until count).map { index ->
                 val key = "$prefix.$index"
                 AdjustmentDraftStep(
                     value = decode(required("$key.value")),
@@ -142,7 +161,17 @@ internal class EditorDraftStore(private val directory: File) {
 
     private fun read(): Properties? {
         if (!file.exists()) return null
-        require(file.length() <= 4 * 1024 * 1024)
+        require(file.length() <= MAX_BYTES)
         return Properties().apply { file.inputStream().use(::load) }
+    }
+
+    /** 各段首尾相接就是一个文件；同名的键以后面一段为准，所以 first 最后停在留下的最早一步。 */
+    private fun section(build: Properties.() -> Unit): ByteArray =
+        ByteArrayOutputStream().also { Properties().apply(build).store(it, null) }.toByteArray()
+
+    private companion object {
+        const val HISTORY_BYTES = 4 * 1024 * 1024
+        // 笔画和图像蒙版都写满时，不带撤销步骤也会略超过 4 MiB。
+        const val MAX_BYTES = 8 * 1024 * 1024
     }
 }
