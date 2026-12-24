@@ -620,7 +620,37 @@ private slots:
             QCOMPARE(families->property("displayText").toString(), state.value(QStringLiteral("family")).toString());
         }
 
-        // 本版本不认识的胶片名要原样显示，不能显示成列表里的别的胶片。
+        // 再点一次已选中的系列，档位不能被重置。
+        controller->updateAnalogOpticalDiffusion(
+            {{QStringLiteral("family"), QStringLiteral("Shadow-Retaining Mist")},
+             {QStringLiteral("preset"), QStringLiteral("Heavy 2")}}, false);
+        QVERIFY(QMetaObject::invokeMethod(families, "activated", Q_ARG(int, families->property("currentIndex").toInt())));
+        QCOMPARE(controller->analogDiffusion().value(QStringLiteral("preset")).toString(), QStringLiteral("Heavy 2"));
+
+        // 长说明要折行，不能让整个面板横向滑动。
+        window->show();
+        QObject* dock = window->property("inspectorDock").value<QObject*>();
+        QVERIFY(dock != nullptr && dock->setProperty("activeGroup", QStringLiteral("looks")));
+        auto* panel = window->findChild<QQuickItem*>(QStringLiteral("analogPanel"));
+        QVERIFY(panel != nullptr);
+        QTRY_VERIFY(panel->isVisible());
+        auto* scroll = window->findChild<QQuickItem*>(QStringLiteral("inspectorAdjustmentsScroll"));
+        QVERIFY(scroll != nullptr);
+        QVERIFY(!note->isVisible());
+        controller->applyBundledLook(controller->bundledLooks().constFirst().toMap().value(QStringLiteral("id")).toString());
+        controller->updateAnalogFilmEmulsion({{QStringLiteral("enabled"), true}}, false);
+        QTRY_VERIFY(note->property("visible").toBool());
+        QTRY_VERIFY(note->height() > 0 && note->width() > 0);
+        QTest::qWait(50); // 布局在下一帧才更新
+        QVERIFY(scroll->property("contentWidth").toReal() <= scroll->property("availableWidth").toReal());
+        QVERIFY(note->property("lineCount").toInt() > 1);
+
+        // 本版本不认识的名字要原样显示，不能显示成列表里的别的项。
+        controller->updateAnalogOpticalDiffusion(
+            {{QStringLiteral("family"), QStringLiteral("Unknown Family")},
+             {QStringLiteral("preset"), QStringLiteral("Unknown Grade")}}, false);
+        QTRY_COMPARE(families->property("displayText").toString(), QStringLiteral("Unknown Family"));
+        QTRY_COMPARE(presets->property("displayText").toString(), QStringLiteral("Unknown Grade"));
         controller->updateAnalogFilmEmulsion({{QStringLiteral("stock"), QStringLiteral("Unknown Stock")}}, false);
         auto* stock = window->findChild<QQuickItem*>(QStringLiteral("analogFilmStockCombo"));
         QVERIFY(stock != nullptr);

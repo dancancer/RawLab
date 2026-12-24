@@ -17,7 +17,7 @@ ColumnLayout {
 
     function stockNames() {
         const list = (root.catalog && root.catalog.stocks) ? root.catalog.stocks : []
-        if (list.length === 0) return ["Portra 160"]
+        if (list.length === 0) return withCurrent(["Portra 160"], root.filmState.stock)
         const out = []
         for (let i = 0; i < list.length; ++i) {
             out.push(list[i].name || "Portra 160")
@@ -145,6 +145,7 @@ ColumnLayout {
             Component.onCompleted: syncIdx()
             onModelChanged: syncIdx()
             onActivated: function(index) {
+                if (model[index] === root.diffState.family) return
                 // Presets differ between families, and an unknown pair fails to render.
                 const presets = root.diffusionPresets(model[index])
                 const patch = { "family": model[index] }
@@ -223,6 +224,7 @@ ColumnLayout {
 
         Text {
             objectName: "analogFilmTakeoverNote"
+            visible: root.controller.lookKind !== "neutral"
             Layout.fillWidth: true
             text: root.controller.trKey("已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。")
             color: "#b1b1bc"
