@@ -240,7 +240,8 @@ if [ "$provision" = 1 ]; then
       xauth xvfb fonts-dejavu-core libdbus-1-3 libfontconfig1 libfreetype6 \
       libice6 libsm6 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
       libxcb-keysyms1 libxcb-render-util0 libxcb-render0 libxcb-shape0 \
-      libxcb-xkb1 libxkbcommon-x11-0 libxkbcommon0 >/dev/null
+      libxcb-xkb1 libxkbcommon-x11-0 libxkbcommon0 \
+      libgphoto2-dev >/dev/null
 
     for sys_dir in / /usr /usr/local; do
       require_root_unwritable_entry "$sys_dir" dir
