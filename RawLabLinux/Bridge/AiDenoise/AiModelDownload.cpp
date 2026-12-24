@@ -1,10 +1,10 @@
 #include "AiModelDownload.h"
+#include "../SystemProxyFactory.h"
 
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QNetworkAccessManager>
-#include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QTimer>
 
@@ -18,12 +18,6 @@ constexpr qint64 kReadBufferBytes = 4 * 1024 * 1024;
 constexpr uint64_t kProgressStepBytes = 256u * 1024u;
 constexpr int kProgressStepMs = 100;
 constexpr int kCancelPollMs = 50;
-
-// 与 Mac / Windows 一致地遵守系统代理；Linux 上来自 https_proxy、no_proxy 等环境变量。
-class SystemProxyFactory final : public QNetworkProxyFactory {
-public:
-    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override { return systemProxyForQuery(query); }
-};
 
 bool isAllowedUrl(const QUrl& url, bool allowLoopbackHttp) {
     if (url.host().isEmpty()) return false;

@@ -26,6 +26,7 @@ Window {
     property alias agentConfirmDialog: agentConfirmDialog
     property alias agentSettingsPopup: agentSettingsPopup
     property alias aiModelDialog: aiModelDialog
+    property UpdateController updates: UpdateController {}
 
     property string workspaceMode: "editing"   // editing | selection | preview
     property string lastNonPreviewMode: "editing"
@@ -316,6 +317,7 @@ Window {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 controller: developController
+                updates: root.updates
                 selectionMode: root.workspaceMode === "selection"
                 libraryVisible: root.libraryVisible
                 inspectorVisible: root.showInspectorDock
@@ -344,6 +346,7 @@ Window {
                 onOpenAiModelRequested: aiModelDialog.open()
                 onOpenAgentSettingsRequested: agentSettingsPopup.opened ? agentSettingsPopup.close() : agentSettingsPopup.open()
                 onAboutRequested: aboutPopup.open()
+                onReleasePageRequested: aboutPopup.openReleasePage()
             }
 
             // Row 1: 48 px 3-Zone Centered Vector Icon Toolbar
@@ -794,6 +797,7 @@ Window {
         id: aboutPopup
         anchors.centerIn: Overlay.overlay
         controller: developController
+        updates: root.updates
         onClosed: keyScope.forceActiveFocus()
     }
 }

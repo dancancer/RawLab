@@ -8,6 +8,7 @@ Rectangle {
     objectName: "menuBarRow"
 
     required property var controller
+    required property UpdateController updates
     property bool selectionMode: false
     property bool libraryVisible: true
     property bool inspectorVisible: true
@@ -37,6 +38,7 @@ Rectangle {
     signal openAgentSettingsRequested()
     signal openAiModelRequested()
     signal aboutRequested()
+    signal releasePageRequested()
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     implicitHeight: 28
@@ -97,6 +99,7 @@ Rectangle {
     component MenuTrigger: Button {
         id: trigger
         property Menu targetMenu: null
+        property color ink: "#eeeef2"
         implicitHeight: 24
         leftPadding: 8
         rightPadding: 8
@@ -109,7 +112,7 @@ Rectangle {
         }
         contentItem: Text {
             text: trigger.text
-            color: "#eeeef2"
+            color: trigger.ink
             font.pixelSize: 12
             verticalAlignment: Text.AlignVCenter
         }
@@ -141,6 +144,18 @@ Rectangle {
             text: root.controller.trKey("帮助")
             targetMenu: helpMenu
         }
+    }
+
+    MenuTrigger {
+        objectName: "updateNotice"
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        visible: root.updates.availableVersion.length > 0
+        text: root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion)
+        ink: hovered ? "#eeeef2" : "#b1b1bc"
+        onClicked: root.releasePageRequested()
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
 
     DarkMenu {

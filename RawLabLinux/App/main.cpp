@@ -1,9 +1,11 @@
 #include "Bridge/DevelopController.h"
+#include "Bridge/Updates/UpdateController.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/AgentPolicy.g.h"
 #include "Generated/Catalog.g.h"
 #include "Generated/Strings.g.h"
 #include "Generated/Version.g.h"
+#include "PortalProbe.h"
 #include "Viewport/RawViewportItem.h"
 #include "Workspace/ThumbnailCache.h"
 #include "sony2fuji_c.h"
@@ -25,6 +27,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
@@ -411,9 +414,20 @@ int main(int argc, char* argv[]) {
         qputenv("VK_LOADER_DRIVERS_DISABLE", QByteArrayLiteral("*lvp*"));
     }
     // 让“打开”和“导出”用系统自己的文件对话框；否则 Qt 会弹出它自带的简易版。
-    const bool usePortalTheme = !qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME");
+    bool usePortalTheme = !qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME");
+    if (usePortalTheme && !rawlab::portalAnswersInTime()) {
+        usePortalTheme = false;
+        std::fprintf(stderr, "The desktop portal did not answer; using Qt's own file dialogs\n");
+    }
     if (usePortalTheme) qputenv("QT_QPA_PLATFORMTHEME", QByteArrayLiteral("xdgdesktopportal"));
+    int exitCode = 0;
+    bool lookupMayBePending = false;
     QGuiApplication app(argc, argv);
+    // 域名解析无法中途取消，Qt 销毁应用对象时会一直等它，断网时窗口关了进程还要留几十秒。
+    // 走到这里时编辑已保存、界面已清理，直接结束进程。必须在第一次联网前连接，才能排在 Qt 的等待之前。
+    QObject::connect(&app, &QObject::destroyed, [&] {
+        if (lookupMayBePending) std::_Exit(exitCode);
+    });
     if (usePortalTheme) qunsetenv("QT_QPA_PLATFORMTHEME"); // 不传给由本程序打开的浏览器
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
     // Wayland 用它把窗口对应到桌面图标，须与 Packaging 里的 .desktop 文件同名。
@@ -447,5 +461,12 @@ int main(int argc, char* argv[]) {
     if (window == nullptr || !applyStartupOptions(window, opts)) {
         return 1;
     }
-    return QGuiApplication::exec();
+    // 只在这里触发自动检查：加载主窗口的测试、--smoke 和打包后的自检都不能联网。
+    auto* updates = window->property("updates").value<rawlab::UpdateController*>();
+    if (updates && opts.smokePath.isEmpty()) updates->check(false);
+    exitCode = QGuiApplication::exec();
+    // 失败也算：总时限到了就报告失败，解析可能还在进行。
+    using Status = rawlab::UpdateController::Status;
+    lookupMayBePending = updates && (updates->status() == Status::Checking || updates->status() == Status::Failed);
+    return exitCode;
 }

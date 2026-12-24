@@ -309,6 +309,8 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"没能写入 .xmp 文件，标记只保存在 RawLab 里", {"没能写入 .xmp 文件，标记只保存在 RawLab 里", "Couldn’t write .xmp; saved in RawLab only", ".xmp nicht geschrieben; nur in RawLab", ".xmp non écrit ; gardé dans RawLab", ".xmp に書き込めず、RawLab にのみ保存", "No se escribió el .xmp; solo en RawLab"}},
     {"标记没有保存，标记文件已损坏：{0}", {"标记没有保存，标记文件已损坏：{0}", "Not saved, marks file is damaged: {0}", "Nicht gespeichert, Datei beschädigt: {0}", "Non enregistré, fichier endommagé : {0}", "保存できません。ファイルが破損しています：{0}", "No guardado, archivo dañado: {0}"}},
     {"所选 AI 显卡不可用，请重新选择。", {"所选 AI 显卡不可用，请重新选择。", "The selected AI GPU is unavailable. Choose another GPU.", "Die ausgewählte KI-GPU ist nicht verfügbar. Wählen Sie eine andere GPU.", "Le GPU IA choisi n’est pas disponible. Choisissez-en un autre.", "選択した AI 用 GPU は使用できません。別の GPU を選択してください。", "La GPU de IA seleccionada no está disponible. Elige otra."}},
+    {"未发现适用于 Linux 的新版本", {"未发现适用于 Linux 的新版本", "No new version for Linux found", "Keine neue Version für Linux gefunden", "Aucune nouvelle version pour Linux trouvée", "Linux 向けの新しいバージョンはありません", "No se encontró una versión nueva para Linux"}},
+    {"无法打开链接，请安装或启用浏览器。", {"无法打开链接，请安装或启用浏览器。", "Unable to open the link. Install or enable a browser.", "Link kann nicht geöffnet werden. Installieren oder aktivieren Sie einen Browser.", "Impossible d’ouvrir le lien. Installez ou activez un navigateur.", "リンクを開けません。ブラウザをインストールするか有効にしてください。", "No se puede abrir el enlace. Instala o habilita un navegador."}},
 };
 
 }  // namespace rawlab
