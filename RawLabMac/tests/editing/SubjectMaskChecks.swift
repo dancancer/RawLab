@@ -344,6 +344,23 @@ enum SubjectMaskChecks {
         reopened.settings.localMaskSettings.layers[0].components[0].payload = .raster(LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA")!)
         reopened.settings.lensCorrection = pasted.lensCorrection
         try check(reopened.subjectMaskFailure == nil, "a mask without a record of its lens settings shows no notice")
+        for (source, shown) in [("tool/2;lens=85mm", false), ("tool;lens=", false), ("tool;lens=off;v=2", false), ("tool;lens=off ", false),
+                                ("tool;lens=DEADBEEF", false), ("a;lens=off", true), ("a;lens=deadbeef", true)] {
+            reopened.settings.localMaskSettings.layers[0].components[0].payload = .raster(
+                LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA", source: source)!)
+            try check((reopened.subjectMaskFailure == .outdated) == shown, "source \"\(source)\" \(shown ? "is" : "is not") a lens record")
+        }
+
+        reopened.selectLocalEditMode(.localMasks)
+        reopened.resetAllLocalMasks()
+        reopened.detectSubjectOperation = { image, _ in try threshold(image) }
+        try check(reopened.saveEdits(), "automatic lens fixture saves"); try rendered(reopened)
+        _ = try selectSubject(reopened)
+        reopened.settings.lensCorrection?.mode = .manual
+        reopened.settings.lensCorrection?.profileID = "manual-profile"
+        try check(reopened.subjectMaskFailure == .outdated, "choosing a lens profile by hand shows the notice")
+        reopened.settings.lensCorrection?.mode = .automatic
+        try check(reopened.subjectMaskFailure == nil, "going back to automatic matching clears the notice")
     }
 
     // MARK: 失败提示

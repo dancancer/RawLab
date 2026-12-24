@@ -79,8 +79,11 @@ extension EditorModel {
         }
         let made = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> Substring? in
             guard case .raster(let raster) = component.payload, let source = raster.source,
-                  let start = source.range(of: Self.lensMarkPrefix)?.lowerBound else { return nil }
-            return source[start...]
+                  let prefix = source.range(of: Self.lensMarkPrefix, options: .backwards) else { return nil }
+            // 别的工具也可能写出相似的 source，格式不完全相符的不当作记录。
+            let value = source[prefix.upperBound...]
+            let isMark = value == "off" || (value.count == 8 && value.allSatisfy { "0123456789abcdef".contains($0) })
+            return isMark ? source[prefix.lowerBound...] : nil
         }
         let misaligned = !made.isEmpty && !made.contains { $0 == mark }
         if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
@@ -92,7 +95,8 @@ extension EditorModel {
     private func lensMark(of settings: Adjustments) -> String {
         let lens = settings.lensSettings
         guard canUseLensCorrection, lens.distortion else { return Self.lensMarkPrefix + "off" }
-        let parts = [String(lens.autoCrop), lens.mode.rawValue, lens.profileID ?? "",
+        // 切回自动匹配后，上次手动选的配置编号还留着但不起作用，所以用核心实际采用的编号。
+        let parts = [String(lens.autoCrop), lens.coreProfileID,
                      lens.focalLength.map { "\($0)" } ?? "", lens.cropFactor.map { "\($0)" } ?? ""]
         let digest = SHA256.hash(data: Data(parts.joined(separator: "\n").utf8))
         return Self.lensMarkPrefix + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
