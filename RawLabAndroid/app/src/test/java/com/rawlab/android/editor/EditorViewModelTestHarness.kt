@@ -23,6 +23,7 @@ import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.render.ExportDestinationCleanup
 import com.rawlab.android.editor.render.LookResult
 import com.rawlab.android.editor.render.LookWork
+import com.rawlab.android.editor.render.MaskOverlayRenderKey
 import com.rawlab.android.editor.render.PreviewDetailOverlay
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.RenderCancellation
@@ -452,6 +453,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 outputHeight = info.orientedSourceHeight,
             )
         },
+        maskOverlayRenderer: ((EditSettings, MaskOverlayRenderKey) -> Bitmap?)? = null,
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -545,6 +547,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
             displayNameResolver = displayNameResolver,
             focusPointInspector = focusPointInspector,
             focusPointProjector = focusPointProjector,
+            maskOverlayRenderer = maskOverlayRenderer,
         )
     }
 
