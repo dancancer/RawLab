@@ -106,4 +106,29 @@ final class MaskBrushTargetTests: XCTestCase {
         XCTAssertEqual(roomy.layers[0].components[1].brush.strokes.last?.points.count, LocalMaskLimits.maxPointsPerStroke)
         XCTAssertNil(stack.committing(LocalMaskBrushStroke(), to: target, usedPoints: 0), "a stroke without points writes nothing")
     }
+
+    func testPaintingALayerThatDoesNothingLeavesThePhotoAsItIs() throws {
+        var before = Adjustments.default
+        before.exposure = 0.5
+        before.localMaskSettings = image()
+        func painted(_ settings: Adjustments) throws -> Adjustments {
+            var next = settings
+            next.localMaskSettings = try XCTUnwrap(paint(stroke(0.2), erase: false, on: settings.localMaskSettings))
+            return next
+        }
+        XCTAssertTrue(before.rendersSamePixels(as: try painted(before)))
+        XCTAssertNotEqual(before, try painted(before))
+
+        var other = try painted(before)
+        other.exposure = 0.6
+        XCTAssertFalse(before.rendersSamePixels(as: other))
+
+        var adjusted = before
+        adjusted.localMaskSettings.layers[0].adjustments.exposureEv = 1
+        XCTAssertFalse(adjusted.rendersSamePixels(as: before))
+        XCTAssertFalse(adjusted.rendersSamePixels(as: try painted(adjusted)))
+        adjusted.localMaskSettings.layers[0].enabled = false
+        XCTAssertTrue(adjusted.rendersSamePixels(as: try painted(adjusted)))
+        XCTAssertTrue(adjusted.rendersSamePixels(as: before))
+    }
 }

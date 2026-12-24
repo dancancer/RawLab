@@ -767,11 +767,14 @@ struct EditorCoordinatorTests {
               "opening second RAW shows immediate importing pill and top bar")
 
         let scrubbing = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: true)
-        check(scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
-              "active slider scrubbing suppresses banner popup while keeping top progress bar")
+        check(!scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
+              "dragging a slider or painting shows neither the banner nor a flickering progress bar")
+        let scrubbingWhileSaving = resolveLoading(hasImage: true, isSaving: true, previewRendering: true, isAdjustingSlider: true)
+        check(scrubbingWhileSaving.showsTopProgressLine && !scrubbingWhileSaving.delaysTopProgressLine,
+              "a longer task still shows its progress bar at once")
 
         let slowRender = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: false)
-        check(slowRender.showsTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
+        check(slowRender.showsTopProgressLine && slowRender.delaysTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
               !slowRender.showsTopBannerImmediately && slowRender.delayedBannerKey == "正在显影…",
               "non-scrubbing preview render schedules delayed rendering banner")
 

@@ -362,6 +362,8 @@ enum IndeterminateProgressMath {
 
 struct EditorLoadingPresentation: Equatable {
     let showsTopProgressLine: Bool
+    /// 只是在重算画面时，进度条和说明一样等一会儿再出现，很快算完就不闪。
+    let delaysTopProgressLine: Bool
     let showsEmptyCanvasLoading: Bool
     let topBannerMessageKey: String?
     let showsTopBannerImmediately: Bool
@@ -390,8 +392,10 @@ struct EditorLoadingPresentation: Equatable {
     ) -> EditorLoadingPresentation {
         let isOpeningPhoto = isImporting || (isViewModelBusy && !isSaving && !isExportingHDR && !cameraHDRPreflight)
         let isRendering = previewRendering || previewResizePending
-        let showsTopProgressLine = isOpeningPhoto || isExportingHDR || isSaving || cameraHDRPreflight ||
-            isImportingLooks || isUpdatingLooks || isLoadingLUTs || isRendering || matchingProcessing || autoExposing || isBatchExportRunning
+        let hasLongTask = isOpeningPhoto || isExportingHDR || isSaving || cameraHDRPreflight ||
+            isImportingLooks || isUpdatingLooks || isLoadingLUTs || matchingProcessing || autoExposing || isBatchExportRunning
+        // 拖动滑块、涂抹时画面一直在重算，进度条跟着开关只会不停闪动。
+        let showsTopProgressLine = hasLongTask || (isRendering && !isAdjustingSlider)
         let showsEmptyCanvasLoading = !hasImage && isOpeningPhoto
 
         let topBannerMessageKey: String?
@@ -450,6 +454,7 @@ struct EditorLoadingPresentation: Equatable {
 
         return EditorLoadingPresentation(
             showsTopProgressLine: showsTopProgressLine,
+            delaysTopProgressLine: !hasLongTask,
             showsEmptyCanvasLoading: showsEmptyCanvasLoading,
             topBannerMessageKey: topBannerMessageKey,
             showsTopBannerImmediately: showsTopBannerImmediately,

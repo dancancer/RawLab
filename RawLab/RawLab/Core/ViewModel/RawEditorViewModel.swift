@@ -435,6 +435,13 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         let quality: PreviewQuality
         let includeHistogram: Bool
         let longEdge: Int
+
+        /// 这一帧能否直接用作 `other` 的结果：只动了不起作用的蒙版，画质和尺寸也不低于要求。
+        func covers(_ other: PreviewRequest) -> Bool {
+            settings.localMaskSettings != other.settings.localMaskSettings && settings.rendersSamePixels(as: other.settings)
+                && (quality == .final || other.quality == quality) && (includeHistogram || !other.includeHistogram)
+                && longEdge >= other.longEdge
+        }
     }
 
     struct PreviewLUTFileIdentity: Equatable {

@@ -10,6 +10,11 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
     public var isEmpty: Bool { layers.isEmpty }
     public var isDefault: Bool { layers.isEmpty }
 
+    /// 画面只取决于起作用的图层；停用、强度为 0 或还没有调整的图层怎么改，照片都不变。
+    func rendersSamePixels(as other: Self) -> Bool {
+        layers.filter(\.isActive) == other.layers.filter(\.isActive)
+    }
+
     public var totalBrushPoints: Int {
         layers.reduce(0) { $0 + $1.brushPointCount }
     }
@@ -90,5 +95,16 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
         guard isValid else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid local mask stack"))
         }
+    }
+}
+
+public extension Adjustments {
+    /// 两份设置渲染出的照片是否一定相同。给还没有调整的蒙版涂抹时，用它省掉整张照片的重算。
+    func rendersSamePixels(as other: Self) -> Bool {
+        if localMaskSettings == other.localMaskSettings { return self == other }
+        guard localMaskSettings.rendersSamePixels(as: other.localMaskSettings) else { return false }
+        var same = self
+        same.localMaskSettings = other.localMaskSettings
+        return same == other
     }
 }
