@@ -14,7 +14,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 
 | Constraint | Limit / Behavior |
 | :--- | :--- |
-| Max document size | `1 MiB` (`1024 * 1024` bytes) |
+| Max document size | `8 MiB` (`8 * 1024 * 1024` bytes); holds a photo with all local mask and spot heal limits used up, also when written with indentation |
 | NUL bytes | Rejected anywhere in document or string fields |
 | Max JSON nesting depth | `16` levels |
 | Duplicate object keys | Rejected |

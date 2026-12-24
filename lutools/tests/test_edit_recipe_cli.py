@@ -65,10 +65,15 @@ class RecipeCLI(unittest.TestCase):
         result = self.run_cli("--recipe", self.recipe)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Cannot read recipe", result.stderr)
-        self.recipe.write_bytes(b" " * (1024 * 1024 + 1))
+        self.recipe.write_bytes(b" " * (8 * 1024 * 1024 + 1))
         result = self.run_cli("--recipe", self.recipe)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("1 MiB", result.stderr)
+        self.assertIn("8 MiB", result.stderr)
+        # 涂得很多的照片写出来超过 1 MiB，不能只读进前面一段。
+        document = json.dumps(self.document)
+        self.recipe.write_text(document[:-1] + " " * (2 * 1024 * 1024) + document[-1], encoding="utf-8")
+        result = self.run_cli("--recipe", self.recipe, "--print-recipe")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_real_raw_legacy_parity_and_relative_paths(self):
         if RAW is None:
