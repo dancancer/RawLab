@@ -96,6 +96,28 @@ import SwiftUI
         try check(recovered.value == paintDraft.value && recovered.canUndo, "The nearest redo step is kept too")
         try store.clear(identity: identity)
 
+        // 笔画点数用满、每笔又很短时，改动前后两份设置就有好几 MB。
+        var crowded = RawSettings.default
+        crowded.localMaskSettings = LocalMaskStackSettings(layers: (0..<LocalMaskLimits.maxLayers).map { layer in
+            LocalMaskLayer(id: "l\(layer)", name: "Brush", components: (0..<LocalMaskLimits.maxComponentsPerLayer).map { component in
+                LocalMaskComponent(id: "c\(component)", payload: .brush(LocalMaskBrush(strokes: (0..<42).map { stroke in
+                    LocalMaskBrushStroke(points: (0..<3).map {
+                        LocalMaskPoint(x: Double(stroke * 3 + $0) / 131.7, y: Double(layer * 16 + component) / 263.3)
+                    })
+                })))
+            })
+        })
+        try check(crowded.localMaskSettings.isValid, "A photo full of short strokes is valid")
+        var crowdedDraft = EditorToolDraft.localMasks(original: crowded)
+        var renamed = crowded
+        renamed.localMaskSettings.layers[0].name = "Sky"
+        crowdedDraft.update(renamed)
+        try store.save(identity: identity, draft: crowdedDraft)
+        try check(try Data(contentsOf: directory.appendingPathComponent("active.json")).count > 4 * 1024 * 1024, "This draft is larger than the room for undo steps")
+        try check(try store.load(identity: identity, committed: crowded)?.value == renamed, "A photo full of short strokes is recovered")
+        try store.clear(identity: identity)
+        try check(try store.load(identity: identity, committed: crowded) == nil, "A very large draft can be cleared")
+
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
         try check(staleLens.afterSourceChange.collapsedEditorTool == nil,
             "A new photo never inherits the collapsed editor tool of the old one")

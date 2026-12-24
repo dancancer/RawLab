@@ -364,7 +364,10 @@ public struct EditorToolDraftStore {
             self.rasterData = rasterData
         }
     }
-    private static let maximumBytes = 4 * 1024 * 1024
+    /// 能读回来的最大文件。草稿至少带改动前后两份设置，核心允许每份到 8 MiB。
+    private static let maximumBytes = 20 * 1024 * 1024
+    /// 文件不到这个大小时才继续加撤销步骤，保存才不会越来越慢。
+    private static let historyBytes = 4 * 1024 * 1024
     public let directory: URL
     private var file: URL { directory.appendingPathComponent("active.json") }
 
@@ -381,7 +384,7 @@ public struct EditorToolDraftStore {
     public func save(identity: PhotoIdentity, draft: EditorToolDraft) throws {
         guard identity.contentIdentifier != nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的大小上限。
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会占满 historyBytes。
         var rasterData: [String] = []
         var indices: [String: Int] = [:]
         let compact = try draft.mappingRasterData { data in
@@ -393,8 +396,8 @@ public struct EditorToolDraftStore {
         func encoded(_ draft: EditorToolDraft) throws -> Data {
             try JSONEncoder().encode(Record(identity: identity, draft: draft, rasterData: rasterData.isEmpty ? nil : rasterData))
         }
-        // 笔画很多时每一步都带着全部笔画。超过上限的文件读不回来，宁可少留几步撤销，也不能丢掉整个草稿。
-        let budget = Self.maximumBytes - (try encoded(compact.withoutHistory).count)
+        // 笔画很多时每一步都带着全部笔画，宁可少留几步撤销。
+        let budget = Self.historyBytes - (try encoded(compact.withoutHistory).count)
         let kept = try compact.keepingNearestHistory(budget: budget) { step in
             try autoreleasepool { try JSONEncoder().encode(step).count + 1 }
         }
