@@ -19,6 +19,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
@@ -50,20 +51,26 @@ class AiModelStore internal constructor(
         }
     }
     private val descriptor by lazy { JSONObject(descriptorJson) }
-    private val installing = Mutex()
+    // 同一个目录可能有几个 store（每次 SubjectMaskEngine.create 都新建），锁按目录共用，
+    // 否则后开始的下载会把前一个的临时文件当成残留删掉。
+    private val installing = folderLocks.computeIfAbsent(root.absoluteFile.normalize()) { Mutex() }
 
     val downloadBytes: Long get() = descriptor.getLong("archiveBytes")
 
     /** 装好的目录，没有时返回 null。只核对文件和大小，摘要在安装时已经核对过。会读磁盘，不要放在界面线程。 */
-    fun installedDirectory(): File? = try {
-        packageDirectory().also { DomainNative.nativeAiModelVerifyPackage(it.path, descriptorJson, false) }
+    fun installedDirectory(): File? = verifiedDirectory(verifyHashes = false)
+
+    private fun verifiedDirectory(verifyHashes: Boolean): File? = try {
+        packageDirectory().also { DomainNative.nativeAiModelVerifyPackage(it.path, descriptorJson, verifyHashes) }
     } catch (_: IOException) {
         null
     }
 
-    /** 下载、核对并安装。取消或失败时不留下半成品，原来装好的包不受影响。 */
+    /** 下载、核对并安装；已经完好地装着时直接返回。取消或失败时不留下半成品，原来装好的包不受影响。 */
     suspend fun download(onProgress: (completedBytes: Long) -> Unit = {}) = installing.withLock {
         withContext(Dispatchers.IO) {
+            // 排队时别处可能已经装好。再装一次要换掉目录，会打断正在读它的识别。
+            if (verifiedDirectory(verifyHashes = true) != null) return@withContext
             wrapping(AiModelFailure.FILE_SYSTEM) { prepareRoot() }
             val archive = temporary(".download-")
             val staging = temporary(".staging-")
@@ -198,6 +205,7 @@ class AiModelStore internal constructor(
     private companion object {
         const val DISK_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
         const val TAR_BLOCK = 512
+        val folderLocks = ConcurrentHashMap<File, Mutex>()
 
         fun tarText(header: ByteArray, offset: Int, length: Int): String {
             val end = (offset until offset + length).firstOrNull { header[it] == 0.toByte() } ?: (offset + length)

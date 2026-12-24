@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -29,11 +30,11 @@ import kotlin.concurrent.thread
 class AiModelStoreTest {
     @get:Rule val folder = TemporaryFolder()
 
-    /** 只认一个地址的本机服务器。[limit] 之后停住不再发送，用来测试中途取消。 */
+    /** 只认一个地址的本机服务器。[stall] 时发到 [limit] 就停住，直到 [resume]。 */
     private inner class Server(val body: ByteArray, val status: Int = 200, val limit: Int = body.size, val stall: Boolean = false) {
         private val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val started = CountDownLatch(1)
-        private val closed = CountDownLatch(1)
+        private val resumed = CountDownLatch(1)
         val url get() = "http://127.0.0.1:${socket.localPort}/model.tar.gz"
 
         init {
@@ -47,13 +48,17 @@ class AiModelStoreTest {
                         output.write(body, 0, limit)
                         output.flush()
                         started.countDown()
-                        if (stall) closed.await()
+                        if (stall) {
+                            resumed.await()
+                            output.write(body, limit, body.size - limit)
+                        }
                     }
                 }
             }
         }
 
-        fun close() { closed.countDown(); socket.close() }
+        fun resume() = resumed.countDown()
+        fun close() { resume(); socket.close() }
     }
 
     private val servers = mutableListOf<Server>()
@@ -165,6 +170,33 @@ class AiModelStoreTest {
         }
         assertTrue(download.isCancelled)
         assertEquals(emptyList<String>(), leftovers())
+    }
+
+    @Test
+    fun aSecondDownloadIntoTheSameFolderWaits() = runBlocking {
+        val archive = archive(1)
+        val slow = Server(archive.bytes, limit = 1000, stall = true)
+        val first = async(Dispatchers.Default) { store(archive, slow).download() }
+        assertTrue(slow.started.await(10, TimeUnit.SECONDS))
+        val other = Server(archive.bytes)
+        val second = async(Dispatchers.Default) { store(archive, other).download() }
+        assertFalse("the second download waits", other.started.await(500, TimeUnit.MILLISECONDS))
+        slow.resume()
+        withTimeout(10_000) { first.await(); second.await() }
+        assertTrue(store(archive, other).installedDirectory() != null)
+        assertEquals("and then has nothing left to fetch", 1L, other.started.count)
+        assertEquals(emptyList<String>(), leftovers())
+    }
+
+    @Test
+    fun downloadingAgainRepairsADamagedPackage() = runBlocking {
+        val archive = archive(1)
+        val store = store(archive, Server(archive.bytes))
+        store.download()
+        val model = File(store.installedDirectory()!!, "model.onnx")
+        model.writeBytes(ByteArray(model.length().toInt()))
+        store.download()
+        assertArrayEquals(archive.files.getValue("model.onnx"), model.readBytes())
     }
 
     @Test
