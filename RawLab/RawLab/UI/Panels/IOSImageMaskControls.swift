@@ -111,6 +111,19 @@ struct IOSImageMaskControls: View {
     }
 }
 
+/// 选中手动画笔时擦除碰不到识别出的选区，看上去像没反应，所以放在画笔选项上面说明。
+struct IOSBrushEraseHint: View {
+    var body: some View {
+        Text(L10n.text("这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .accessibilityIdentifier("localMask.brush.eraseHint")
+    }
+}
+
 /// 画笔的共用选项：画笔选区和图像蒙版的手动涂抹都用它。
 struct IOSMaskBrushControls<Accessory: View>: View {
     @Binding var radius: Double

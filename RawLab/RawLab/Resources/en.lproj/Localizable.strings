@@ -1400,6 +1400,7 @@
 "返回批量集合" = "Return to batch collection";
 "返回调整后" = "Return to after";
 "还没有导入记录" = "No import history yet";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.";
 "进入纯预览" = "Enter immersive preview";
 "连接前准备" = "Before you connect";
 "连接未完成。请保持相机唤醒，重新查找并连接。" = "Connection did not complete. Keep the camera awake, then search and connect again.";

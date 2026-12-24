@@ -1400,6 +1400,7 @@
 "返回批量集合" = "Volver a la colección por lotes";
 "返回调整后" = "Volver a después";
 "还没有导入记录" = "Aún no hay historial de importación";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen.";
 "进入纯预览" = "Entrar en vista previa inmersiva";
 "连接前准备" = "Antes de conectar";
 "连接未完成。请保持相机唤醒，重新查找并连接。" = "La conexión no se completó. Mantén la cámara activa y vuelve a buscarla y conectarla.";

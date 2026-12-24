@@ -463,6 +463,9 @@ struct IOSLocalMasksWorkspaceView: View {
                 )
 
             case .brush(let brush):
+                if brushErase, layer.components.contains(where: { $0.kind == .raster }) {
+                    IOSBrushEraseHint()
+                }
                 brushControls {
                     if !brush.strokes.isEmpty { clearStrokesButton(layer: layer, component: component) }
                 }
