@@ -18,10 +18,13 @@ import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.engine.SubjectBox
 import com.rawlab.android.settings.MaskPoint
 
-/** 单指在照片上按下时开始的操作：框选打开时画框，识别中还给画笔。 */
+/**
+ * 单指在照片上按下时开始的操作：框选打开时画框，识别中还给画笔。
+ * 「主体」图层不是用户动手加的，屏幕晚一两帧才跟上。这时按下的一笔要从最新的草稿画起，否则写回时会盖掉它。
+ */
 internal fun MaskCanvasState.gesture(image: PhotoImageRect, pair: PreviewPair, hitRadiusPx: Float): MaskCanvasGesture =
     if (subject.state.boxMode && subject.state.phase != SubjectMaskPhase.Detecting) SubjectBoxGestureSession(subject, image, pair, hitRadiusPx)
-    else MaskCanvasGestureSession(this, image, pair, hitRadiusPx)
+    else MaskCanvasGestureSession(copy(draft = subject.latestDraft() ?: draft), image, pair, hitRadiusPx)
 
 /** 框记在蒙版坐标里，这里换成屏幕位置，或者反过来。 */
 private class SubjectBoxProjection(private val image: PhotoImageRect, private val pair: PreviewPair) {

@@ -66,6 +66,7 @@ data class SubjectMaskActions(
     val setBox: (SubjectBox?) -> Unit = {},
     val back: () -> Unit = {},
     val setWindowReady: (Boolean) -> Unit = {},
+    val latestDraft: () -> AdjustmentDraft? = { null },
 )
 
 private val SubjectLevel.label: Int

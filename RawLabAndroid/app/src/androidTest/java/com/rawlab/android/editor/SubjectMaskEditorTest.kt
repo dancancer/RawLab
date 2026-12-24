@@ -150,9 +150,11 @@ class SubjectMaskEditorTest {
 
     /** 识别完了，再等一阵：该加的图层早就加上了。 */
     private fun finish() {
-        answers.put(SubjectMaskNativeResult(0, SubjectLevel.BALANCED.ordinal, 8, 8, square, "test/subject/1", null))
+        answers.put(found())
         letPass()
     }
+
+    private fun found() = SubjectMaskNativeResult(0, SubjectLevel.BALANCED.ordinal, 8, 8, square, "test/subject/1", null)
 
     /** 测试里只有等待空闲时界面才会往下走，一直睡着的话菜单不会打开。 */
     private fun letPass() = repeat(40) { compose.waitForIdle(); SystemClock.sleep(20) }
@@ -193,6 +195,28 @@ class SubjectMaskEditorTest {
         assertWaiting("pressing", 2)
         canvas.performTouchInput { up() }
         awaitLayers("pressing", 3)
+    }
+
+    @Test fun aStrokeStartedBeforeTheScreenShowsTheNewLayerKeepsBoth() {
+        addBrushLayer()
+        select()
+        // 图层已经写入，屏幕上还是写入之前的样子：平时只有一两帧，连续点画正好会碰上。
+        compose.mainClock.autoAdvance = false
+        answers.put(found())
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (compose.runOnUiThread { layers.size } < 2 && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(10)
+        compose.onNodeWithTag("subject.cancel").assertExists("the screen must still show the moment before")
+        canvas.performTouchInput { down(center) }
+        canvas.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        fun assertLayersAndStrokes(what: String, count: Int, strokes: Int) = compose.runOnIdle {
+            assertEquals(what, count to strokes, layers.size to layers.sumOf { layer -> layer.components.sumOf { it.brush.strokes.size } })
+        }
+        assertLayersAndStrokes("the new layer and the stroke are kept", 2, 1)
+        compose.runOnUiThread { model.undoDraft() }
+        assertLayersAndStrokes("undo takes back the stroke", 2, 0)
+        compose.runOnUiThread { model.undoDraft() }
+        assertLayersAndStrokes("and then the layer", 1, 0)
     }
 
     @Test fun aMenuThatIsOpenOrOpeningStillBelongsToTheUsersLayer() {

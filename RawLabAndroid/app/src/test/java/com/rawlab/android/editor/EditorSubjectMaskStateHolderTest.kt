@@ -5,6 +5,8 @@ import androidx.compose.ui.geometry.Offset
 import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoImageRect
+import com.rawlab.android.editor.canvas.gesture
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.engine.AiModelFailure
 import com.rawlab.android.engine.AiModelStore
 import com.rawlab.android.engine.SubjectBox
@@ -287,6 +289,33 @@ class EditorSubjectMaskStateHolderTest {
         await("the new layer is missing") { layers.size == 2 }
         assertEquals("the stroke is kept", 1, layers.first().components.single().brush.strokes.size)
         assertEquals("the next stroke still goes to the brush", "mine", draft.activeMaskLayerId)
+    }
+
+    @Test fun aStrokeStartedBeforeTheScreenShowsTheNewLayerKeepsBoth() {
+        for (dragged in listOf(false, true)) scene {
+            openTool()
+            awaitReady()
+            startWithBrushes("mine")
+            val shown = draft
+            select().finish()
+            await("the layer is missing") { layers.size == 2 }
+            // 图层已经写入，画布手里还是上一次刷新时的草稿。
+            ui({
+                val canvas = MaskCanvasState(shown, onUpdateDraft = model::updateWorkspaceDraft,
+                    subject = SubjectMaskActions(latestDraft = { model.state.value.draft }))
+                canvas.gesture(PhotoImageRect(0f, 0f, 800f, 600f), TestBitmaps.pair(), hitRadiusPx = 24f).run {
+                    assertTrue(tryBegin(Offset(100f, 100f)))
+                    if (dragged) onMove(Offset(300f, 300f), pastSlop = true)
+                    onUp(Offset(300f, 300f), dragged)
+                }
+            })
+            fun strokes() = layers.sumOf { layer -> layer.components.sumOf { it.brush.strokes.size } }
+            assertEquals("dragged: $dragged", 2 to 1, layers.size to strokes())
+            ui({ model.undoDraft() })
+            assertEquals("the stroke is one step", 2 to 0, layers.size to strokes())
+            ui({ model.undoDraft() })
+            assertEquals("the layer is another", shown.value, draft.value)
+        }
     }
 
     @Test fun aSliderDragAndTheNewLayerAreTwoUndoSteps() = scene {

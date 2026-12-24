@@ -371,7 +371,7 @@ private fun RawLabApp(
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
             onPickMaskColorRange = model::sampleMaskColorRange, onMaskBrushFull = model::reportMaskBrushFull,
             subjectMask = model.subjectMask.run { SubjectMaskActions(subjectMask, ::select, ::cancel, ::download, ::cancelDownload,
-                ::setLevel, ::setBoxMode, ::setBox, ::back, ::setWindowReady) },
+                ::setLevel, ::setBoxMode, ::setBox, ::back, ::setWindowReady) { model.state.value.draft } },
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             snapshotLibrary = snapshotLibrary,
