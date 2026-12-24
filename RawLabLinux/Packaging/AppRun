@@ -9,4 +9,8 @@ if [ "${1:-}" = "--cli" ]; then
 fi
 # libgphoto2 按绝对路径找相机驱动，默认是打包机上的目录。
 export CAMLIBS="$here/usr/lib/libgphoto2" IOLIBS="$here/usr/lib/libgphoto2_port"
+# 包内没有 fcitx 插件；fcitx 也提供 ibus 接口，指过去才能在 X11 下输入中文。
+case "${QT_IM_MODULES:-};${QT_IM_MODULE:-}" in
+    *fcitx*) export QT_IM_MODULES="wayland;ibus" ;;
+esac
 exec "$here/usr/bin/rawlab" "$@"

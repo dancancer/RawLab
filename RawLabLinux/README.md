@@ -31,10 +31,10 @@ bash RawLabLinux/build.sh
 ```bash
 python3 scripts/assets/prepare.py --group luts   # 外观文件不在版本库里，缺了会拒绝打包
 RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
-bash RawLabLinux/Packaging/build-appimage.sh dist
+bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-输出 `dist/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据，不含 AI 运行库。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据，不含 AI 运行库。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
 - AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
   1. 运行 `./RawLab-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
