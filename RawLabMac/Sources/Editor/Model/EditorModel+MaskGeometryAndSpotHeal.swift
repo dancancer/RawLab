@@ -59,6 +59,7 @@ extension EditorModel {
         guard stack.totalBrushPoints < LocalMaskLimits.maxTotalBrushPoints else { return false }
         if let lIdx = selectedMaskLayerIndex {
             let layer = stack.layers[lIdx]
+            if selectedMaskComponent?.kind == .raster { return true }
             if let cIdx = selectedMaskComponentIndex, case .brush(let brush) = layer.components[cIdx].payload {
                 return brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush
             }
@@ -93,6 +94,20 @@ extension EditorModel {
         return nil
     }
 
+    private func prepareMaskBrushTarget() -> MaskBrushTarget? {
+        if let layerIndex = selectedMaskLayerIndex, let rasterIndex = selectedMaskComponentIndex,
+           settings.localMaskSettings.layers[layerIndex].components[rasterIndex].kind == .raster {
+            var stack = settings.localMaskSettings
+            guard let target = rasterBrushTarget(in: &stack, layerIndex: layerIndex, rasterIndex: rasterIndex,
+                                                 erase: maskBrushErase) else { return nil }
+            settings.localMaskSettings = stack
+            return target
+        }
+        guard let target = ensureActiveBrushTarget() else { return nil }
+        let layer = settings.localMaskSettings.layers[target.layerIndex]
+        return MaskBrushTarget(layerID: layer.id, componentID: layer.components[target.componentIndex].id, erase: maskBrushErase)
+    }
+
     @discardableResult
     func beginMaskBrushStroke(at sourcePoint: LocalMaskPoint) -> Bool {
         guard canUseLocalMaskCanvasTools, ParameterValueField.commitPendingInputs() else { return false }
@@ -106,19 +121,12 @@ extension EditorModel {
         beginAdjustmentInteraction()
         scheduler.setInteracting(true)
 
-        guard let target = ensureActiveBrushTarget() else {
-            cancelAdjustmentInteraction()
-            selectedMaskLayerID = entrySelection.layerID
-            selectedMaskComponentID = entrySelection.componentID
-            reconcileLocalEditSelections()
-            return false
-        }
+        let target = prepareMaskBrushTarget()
         let stack = settings.localMaskSettings
-        let layer = stack.layers[target.layerIndex]
-        let component = layer.components[target.componentIndex]
-        let currentBrush = component.brush
         let stackPoints = stack.totalBrushPoints
-        guard currentBrush.strokes.count < LocalMaskLimits.maxStrokesPerBrush,
+        guard let target, let layer = stack.layers.first(where: { $0.id == target.layerID }),
+              let component = layer.components.first(where: { $0.id == target.componentID }),
+              component.brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush,
               stackPoints < LocalMaskLimits.maxTotalBrushPoints else {
             cancelAdjustmentInteraction()
             selectedMaskLayerID = entrySelection.layerID
@@ -132,16 +140,17 @@ extension EditorModel {
         activeMaskBrushLayerHasAdjustments = layer.enabled && layer.amount > 0 && layer.adjustments.isActive
         activeMaskBrushLastInteractiveRenderTime = 0
         activeBrushPreview.stroke = .init(
-            layerID: layer.id,
-            componentID: component.id,
+            layerID: target.layerID,
+            componentID: target.componentID,
             radius: maskBrushRadius,
             feather: maskBrushFeather,
             flow: maskBrushFlow,
             density: maskBrushDensity,
             autoMask: maskBrushAutoMask,
-            erase: maskBrushErase,
+            erase: target.erase,
             points: [clampedPoint],
-            awaitingOverlayEpoch: nil
+            awaitingOverlayEpoch: nil,
+            restoreComponentID: target.restoreComponentID
         )
         if activeMaskBrushLayerHasAdjustments {
             submitInteractiveBrushPreviewIfNeeded(force: true)
@@ -175,24 +184,8 @@ extension EditorModel {
             return
         }
         var previewSettings = geometryPreviewSettings
-        var stack = previewSettings.localMaskSettings
-        guard let lIdx = stack.layers.firstIndex(where: { $0.id == live.layerID }),
-              let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == live.componentID }) else { return }
-        let budget = min(LocalMaskLimits.maxPointsPerStroke, max(1, LocalMaskLimits.maxTotalBrushPoints - activeMaskBrushOtherPointsCount))
-        let decimated = Self.decimateMaskPoints(live.points, maxCount: budget)
-        let stroke = LocalMaskBrushStroke(
-            radius: live.radius,
-            feather: live.feather,
-            flow: live.flow,
-            density: live.density,
-            autoMask: live.autoMask,
-            erase: live.erase,
-            points: decimated
-        )
-        var brush = stack.layers[lIdx].components[cIdx].brush
-        guard brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush else { return }
-        brush.strokes.append(stroke)
-        stack.layers[lIdx].components[cIdx].brush = brush
+        guard let stack = Self.committing(live, to: previewSettings.localMaskSettings,
+                                          usedPoints: activeMaskBrushOtherPointsCount) else { return }
         previewSettings.localMaskSettings = stack
 
         activeMaskBrushLastInteractiveRenderTime = now
@@ -211,37 +204,15 @@ extension EditorModel {
             scheduler.setInteracting(false)
         }
 
-        var stack = settings.localMaskSettings
-        var committed = false
-        if !live.points.isEmpty,
-           let lIdx = stack.layers.firstIndex(where: { $0.id == live.layerID }),
-           let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == live.componentID }) {
-            var brush = stack.layers[lIdx].components[cIdx].brush
-            let stackPoints = stack.totalBrushPoints
-            let budget = min(LocalMaskLimits.maxPointsPerStroke, max(1, LocalMaskLimits.maxTotalBrushPoints - stackPoints))
-            if brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush && stackPoints < LocalMaskLimits.maxTotalBrushPoints {
-                let decimated = Self.decimateMaskPoints(live.points, maxCount: budget)
-                let stroke = LocalMaskBrushStroke(
-                    radius: live.radius,
-                    feather: live.feather,
-                    flow: live.flow,
-                    density: live.density,
-                    autoMask: live.autoMask,
-                    erase: live.erase,
-                    points: decimated
-                )
-                brush.strokes.append(stroke)
-                stack.layers[lIdx].components[cIdx].brush = brush
-                committed = true
-            }
-        }
+        let committed = Self.committing(live, to: settings.localMaskSettings,
+                                        usedPoints: settings.localMaskSettings.totalBrushPoints)
 
         activeMaskBrushEntrySelection = nil
         activeMaskBrushLayerHasAdjustments = false
         activeMaskBrushLastInteractiveRenderTime = 0
         activeMaskBrushOtherPointsCount = 0
 
-        if committed {
+        if let stack = committed {
             if maskOverlayEnabled && localEditMode == .localMasks {
                 var waiting = live
                 waiting.awaitingOverlayEpoch = maskOverlayRequestEpoch &+ 1

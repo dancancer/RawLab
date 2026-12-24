@@ -4,18 +4,18 @@ import RawLabKit
 
 /// 选择主体的流程检查。识别函数由测试注入，不依赖本机的 Vision 结果。
 enum SubjectMaskChecks {
-    private static func check(_ value: @autoclosure () throws -> Bool, _ label: String) throws {
+    static func check(_ value: @autoclosure () throws -> Bool, _ label: String) throws {
         guard try value() else { throw NSError(domain: label, code: 1) }
         print("PASS: \(label)")
     }
 
-    private static func wait(_ label: String, _ predicate: () -> Bool) throws {
+    static func wait(_ label: String, _ predicate: () -> Bool) throws {
         let deadline = Date().addingTimeInterval(30)
         while !predicate(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         guard predicate() else { throw NSError(domain: "timeout: \(label)", code: 1) }
     }
 
-    private static func rendered(_ model: EditorModel) throws {
+    static func rendered(_ model: EditorModel) throws {
         try wait("render") { !model.busy && !model.workerActive && model.result != nil }
         guard model.error == nil else { throw NSError(domain: model.error ?? "render", code: 1) }
     }
@@ -40,6 +40,7 @@ enum SubjectMaskChecks {
         try maskConversionChecks()
         try geometryChecks(model)
         try undoChecks(model)
+        try brushChecks(model)
         try staleResultChecks(model, photo: photo, other: other)
         try failureChecks(model)
         try lensChangeChecks(model, raw: raw, other: other)
@@ -390,7 +391,7 @@ enum SubjectMaskChecks {
 
     // MARK: 工具
 
-    private static func selectSubject(_ model: EditorModel) throws -> LocalMaskRaster {
+    static func selectSubject(_ model: EditorModel) throws -> LocalMaskRaster {
         let count = model.settings.localMaskSettings.layers.count
         model.selectSubject()
         guard model.isSelectingSubject else { throw NSError(domain: "subject selection did not start", code: 1) }
@@ -402,7 +403,7 @@ enum SubjectMaskChecks {
         return raster
     }
 
-    private static func grayPixels(_ image: CGImage) throws -> (width: Int, height: Int, pixels: [UInt8]) {
+    static func grayPixels(_ image: CGImage) throws -> (width: Int, height: Int, pixels: [UInt8]) {
         var pixels = [UInt8](repeating: 0, count: image.width * image.height)
         try pixels.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -413,7 +414,7 @@ enum SubjectMaskChecks {
         return (image.width, image.height, pixels)
     }
 
-    private static func threshold(_ image: CGImage) throws -> LocalMaskRaster {
+    static func threshold(_ image: CGImage) throws -> LocalMaskRaster {
         let gray = try grayPixels(image)
         let data = try SubjectMaskDetector.encode(gray.pixels.map { $0 > 110 ? 255 : 0 }, width: gray.width, height: gray.height)!
         return LocalMaskRaster(width: gray.width, height: gray.height, data: data, source: "test")!

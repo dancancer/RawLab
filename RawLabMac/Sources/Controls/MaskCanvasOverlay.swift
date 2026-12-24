@@ -59,9 +59,9 @@ struct MaskCanvasOverlay: View {
                     drawLinearHandles(linear, in: &context)
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
-                case .brush:
+                case .brush, .raster:
                     if !spacePanActive { drawBrushCursor(in: &context) }
-                case .luminanceRange, .colorRange, .lowSatProtect, .raster:
+                case .luminanceRange, .colorRange, .lowSatProtect:
                     break
                 }
             } else if !spacePanActive {
@@ -272,7 +272,9 @@ struct MaskCanvasOverlay: View {
         }()
         let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
         let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
-        let cursorErases = EditorModel.brushStrokePreviewBehavior(
+        // 图像蒙版上的一笔直接决定区域去留，与它落在哪个画笔组件无关。
+        let paintsOnImageMask = model.selectedMaskComponent?.kind == .raster
+        let cursorErases = paintsOnImageMask ? model.maskBrushErase : EditorModel.brushStrokePreviewBehavior(
             erase: model.maskBrushErase,
             op: activeComp?.op ?? .add,
             componentInverted: activeComp?.inverted ?? false,
@@ -597,7 +599,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                             dragMode = mode
                             return
                         }
-                    case .brush:
+                    case .brush, .raster:
                         if owner.imageRect.contains(pt),
                            let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
                             if owner.model.beginMaskBrushStroke(at: LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y))) {
@@ -605,7 +607,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                                 return
                             }
                         }
-                    case .luminanceRange, .colorRange, .lowSatProtect, .raster:
+                    case .luminanceRange, .colorRange, .lowSatProtect:
                         break
                     }
                 } else {
