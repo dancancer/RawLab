@@ -119,12 +119,12 @@ A `raster` component (`v28+`, SDR only) stores the finished mask instead of a re
 
 ```json
 {"kind": "raster", "op": "add", "raster": {
-  "width": 1536, "height": 1024, "encoding": "zlib-r8", "data": "<base64>", "source": "apple-vision/subject/1"}}
+  "width": 1536, "height": 1024, "encoding": "zlib-r8", "data": "<base64>", "source": "apple-vision/subject/1;lens=off"}}
 ```
 
 - `width`, `height`: `1..2048`. `encoding`: only `"zlib-r8"`.
 - `data`: canonical padded base64 of a zlib stream that inflates to exactly `width * height` bytes, row-major from the top-left. Wrong length, trailing bytes, or non-canonical base64 rejects the document.
-- `source` (optional): printable ASCII, at most `64` bytes. Records where the mask came from; it never affects pixels or cache keys. An empty string is read as absent and is not written back.
+- `source` (optional): printable ASCII, at most `64` bytes. Records where the mask came from; it never affects pixels or cache keys. An empty string is read as absent and is not written back. A `;lens=` suffix marks the distortion settings the mask was made with; the Mac app uses it to suggest a new selection, other clients keep it as is.
 - Limits: `262144` characters per `data`; `655360` characters and `8388608` pixels for all raster components of a recipe.
 - Sampling: the mask covers the uncropped, oriented source frame `[0, 1]^2` with pixel-centred bilinear interpolation clamped at the edges; the weight outside the frame is `0`. `op`, `inverted`, and `opacity` work as for other components.
 - Encode and decode only through [`sony2fuji_raster_mask.h`](../include/sony2fuji/ffi/sony2fuji_raster_mask.h); clients keep `data` opaque.

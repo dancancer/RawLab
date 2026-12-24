@@ -270,7 +270,8 @@ enum SubjectMaskChecks {
         try undo()
         try check(model.subjectMaskFailure == .outdated, "undoing the restore shows the notice again")
         let again = try selectSubject(model); try rendered(model)
-        try check(masks.layers[0].components[0].payload == .raster(again) && model.subjectMaskFailure == nil,
+        guard case .raster(let first) = masks.layers[0].components[0].payload else { throw NSError(domain: "first mask", code: 1) }
+        try check(first.data == again.data && model.subjectMaskFailure == nil,
                   "selecting the subject again clears the notice, even when the mask data is the same")
         var lens = model.settings.lensSettings
         lens.distortion = true; lens.autoCrop.toggle()
@@ -329,10 +330,20 @@ enum SubjectMaskChecks {
         model.settings = pasted
         try check(model.saveEdits(), "the second photo saves the same mask"); try rendered(model)
 
+        try check(model.subjectMaskFailure == .outdated, "a mask copied to a photo with other lens settings shows the notice")
+
         reopened.open(copy); try rendered(reopened)
+        try check(reopened.subjectMaskFailure == .outdated, "the notice survives a restart")
+        reopened.settings.lensCorrection = nil
+        try check(reopened.saveEdits() && reopened.subjectMaskFailure == nil,
+                  "the lens settings the mask was made with clear the notice after a restart"); try rendered(reopened)
         reopened.open(raw); try rendered(reopened)
         try check(reopened.settings.localMaskSettings.containsRaster && reopened.subjectMaskFailure == nil,
                   "another photo with the same mask and other lens settings causes no notice")
+
+        reopened.settings.localMaskSettings.layers[0].components[0].payload = .raster(LocalMaskRaster(width: 2, height: 2, data: "eNpj+N/gAAAEQQHA")!)
+        reopened.settings.lensCorrection = pasted.lensCorrection
+        try check(reopened.subjectMaskFailure == nil, "a mask without a record of its lens settings shows no notice")
     }
 
     // MARK: 失败提示

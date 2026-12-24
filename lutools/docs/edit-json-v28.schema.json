@@ -2923,7 +2923,7 @@
           "type": "string",
           "maxLength": 64,
           "pattern": "^[ -~]*$",
-          "description": "Where the mask came from, for example apple-vision/subject/1. Never affects rendering."
+          "description": "Where the mask came from, for example apple-vision/subject/1;lens=off. Never affects rendering."
         }
       }
     },

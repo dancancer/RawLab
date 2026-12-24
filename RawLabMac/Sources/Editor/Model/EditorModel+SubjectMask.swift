@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import RawLabKit
 
@@ -68,45 +69,47 @@ extension EditorModel {
     }
 
     /// 畸变校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，要提醒用户重新选择。
-    /// 每张照片的每张蒙版记下第一次出现时的镜头设置，切换照片后仍保留；粘贴过蒙版的两张照片各记各的。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
+    /// 生成蒙版时的镜头设置记在它的 source 里，跟着蒙版复制、保存和撤销。没有这个记录的蒙版无从判断，不参与。
     func updateSubjectMaskAlignment() {
-        let framing = lensFraming(of: settings)
-        if toolState.subjectMaskFraming != framing {
-            toolState.subjectMaskFraming = framing
+        let mark = lensMark(of: settings)
+        if toolState.subjectMaskLensMark != mark {
+            toolState.subjectMaskLensMark = mark
             // 上一次选择失败的说明针对旧的镜头设置，不能盖住或冒充下面的提醒。
             if case .failed = subjectMaskState { subjectMaskState = .idle }
         }
-        let rasters = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> LocalMaskRaster? in
-            if case .raster(let raster) = component.payload { return raster }
-            return nil
+        let made = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> Substring? in
+            guard case .raster(let raster) = component.payload, let source = raster.source,
+                  let start = source.range(of: Self.lensMarkPrefix)?.lowerBound else { return nil }
+            return source[start...]
         }
-        for raster in rasters where !toolState.subjectMaskFramings.contains(where: { $0.photo == file && $0.raster == raster }) {
-            toolState.subjectMaskFramings.append((file, raster, framing))
-        }
-        let misaligned = !rasters.isEmpty && !toolState.subjectMaskFramings.contains {
-            $0.photo == file && $0.framing == framing && rasters.contains($0.raster)
-        }
+        let misaligned = !made.isEmpty && !made.contains { $0 == mark }
         if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
     }
 
+    private static let lensMarkPrefix = ";lens="
+
     /// 镜头设置里影响画面位置的部分。暗角和去紫边不移动画面；没开或用不了畸变校正时，其余几项也不起作用。
-    private func lensFraming(of settings: Adjustments) -> LensCorrectionSettings {
+    private func lensMark(of settings: Adjustments) -> String {
         let lens = settings.lensSettings
-        guard canUseLensCorrection, lens.distortion else { return LensCorrectionSettings() }
-        return LensCorrectionSettings(distortion: true, autoCrop: lens.autoCrop, mode: lens.mode, profileID: lens.profileID,
-                                      focalLength: lens.focalLength, cropFactor: lens.cropFactor)
+        guard canUseLensCorrection, lens.distortion else { return Self.lensMarkPrefix + "off" }
+        let parts = [String(lens.autoCrop), lens.mode.rawValue, lens.profileID ?? "",
+                     lens.focalLength.map { "\($0)" } ?? "", lens.cropFactor.map { "\($0)" } ?? ""]
+        let digest = SHA256.hash(data: Data(parts.joined(separator: "\n").utf8))
+        return Self.lensMarkPrefix + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
     private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>, detectedWith snapshot: Adjustments) {
         // 取消、换照片都会先清掉当前请求，迟到的结果在这里丢弃。
         guard case .running(let current) = subjectMaskState, current === request else { return }
         guard !settings.isHDREditing else { return subjectMaskState = .idle }
-        guard lensFraming(of: settings) == lensFraming(of: snapshot), settings.x3fMode == snapshot.x3fMode else {
+        guard lensMark(of: settings) == lensMark(of: snapshot), settings.x3fMode == snapshot.x3fMode else {
             return subjectMaskState = .failed(.outdated)
         }
         let raster: LocalMaskRaster
         switch result {
-        case .success(let value): raster = value
+        case .success(let value):
+            raster = LocalMaskRaster(width: value.width, height: value.height, data: value.data,
+                                     source: (value.source ?? "") + lensMark(of: snapshot)) ?? value
         case .failure(let error): return subjectMaskState = .failed(error as? SubjectMaskFailure ?? .failed)
         }
         guard canAddSubjectMask, !scheduler.interacting else {
@@ -117,8 +120,6 @@ extension EditorModel {
             return
         }
         _ = saveEditsAsync()
-        // 重新选择可能得到和旧蒙版相同的数据，这里补记它也适用于当前的镜头设置。
-        toolState.subjectMaskFramings.append((file, raster, lensFraming(of: settings)))
         guard settings.localMaskSettings.hasRasterBudget(for: raster),
               appendMaskLayer(payload: .raster(raster), name: L10n.text("主体")) != nil else {
             return subjectMaskState = .failed(.stackFull)
