@@ -75,11 +75,10 @@ class AiModelStore internal constructor(
         withContext(Dispatchers.IO) {
             // 排队时别处可能已经装好。再装一次要换掉目录，会打断正在读它的识别。
             if (verifiedDirectory(verifyHashes = true) != null) {
-                // 上次刚装好就被杀的话，旧包和临时文件还占着空间；清不掉也不影响使用。
                 try {
-                    DomainNative.nativeAiModelCleanupStaleTemp(root.path)
-                    discardOtherVersions()
+                    discardLeftovers()
                 } catch (_: IOException) {
+                    // 清不掉也不影响使用。
                 }
                 return@withContext
             }
@@ -102,6 +101,11 @@ class AiModelStore internal constructor(
                 staging.deleteRecursively()
             }
         }
+    }
+
+    /** 清掉上次升级没来得及删的旧包。与 [download] 不同，绝不联网：包已损坏时也不会悄悄重新下载。 */
+    suspend fun finishUpgrade() = installing.withLock {
+        withContext(Dispatchers.IO) { if (installedDirectory() != null) discardLeftovers() }
     }
 
     suspend fun remove() = installing.withLock {
@@ -213,6 +217,12 @@ class AiModelStore internal constructor(
         if (destination.exists()) discard(destination)
         if (!staging.renameTo(destination)) throw AiModelException(AiModelFailure.FILE_SYSTEM, "Unable to publish $destination")
         // 新包生效后才删。
+        discardOtherVersions()
+    }
+
+    // 上次刚装好就被杀的话，旧包和临时文件还占着空间。
+    private fun discardLeftovers() {
+        DomainNative.nativeAiModelCleanupStaleTemp(root.path)
         discardOtherVersions()
     }
 
