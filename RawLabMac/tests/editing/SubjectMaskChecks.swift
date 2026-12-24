@@ -39,7 +39,7 @@ enum SubjectMaskChecks {
         try undoChecks(model)
         try staleResultChecks(model, photo: photo, other: other)
         try failureChecks(model)
-        try lensChangeChecks(model, raw: raw)
+        try lensChangeChecks(model, raw: raw, other: other)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
         try check(!processors.isEmpty && SubjectMaskDetector.hardwareDevice(in: processors) == nil,
@@ -225,7 +225,7 @@ enum SubjectMaskChecks {
 
     // MARK: 镜头校正
 
-    private static func lensChangeChecks(_ model: EditorModel, raw: URL) throws {
+    private static func lensChangeChecks(_ model: EditorModel, raw: URL, other: URL) throws {
         func applyLens(_ change: (inout LensCorrectionSettings) -> Void) throws {
             model.beginGeometryDraft()
             model.updateLensDraft(change)
@@ -273,6 +273,20 @@ enum SubjectMaskChecks {
         model.settings.lensCorrection = lens
         try check(model.saveEdits(), "direct lens change saves"); try rendered(model)
         try check(model.subjectMaskFailure == .outdated, "a distortion change made outside the lens panel shows the notice")
+        model.open(other); try rendered(model)
+        try check(model.subjectMaskFailure == nil, "a photo without an image mask shows no notice")
+        model.open(raw); try rendered(model)
+        try check(model.subjectMaskFailure == .outdated, "coming back to the photo shows the notice again")
+        model.selectLocalEditMode(.localMasks)
+        model.detectSubjectOperation = { _, _ in throw SubjectMaskFailure.noSubject }
+        model.selectSubject(); try wait("failure") { !model.isSelectingSubject }
+        try check(model.subjectMaskFailure == .noSubject, "a failed selection says why")
+        var otherLens = lens
+        otherLens.focalLength = 35
+        model.settings.lensCorrection = otherLens
+        try check(model.saveEdits(), "next lens change saves"); try rendered(model)
+        try check(model.subjectMaskFailure == .outdated, "a distortion change replaces an old failure with the notice")
+        try undo()
         model.resetAllLocalMasks(); try rendered(model)
         try check(model.settings.localMaskSettings.isEmpty && model.subjectMaskFailure == nil, "deleting the masks clears the notice")
         try undo()
@@ -292,6 +306,8 @@ enum SubjectMaskChecks {
         try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings.isEmpty,
                   "a mask found before a distortion change is not used")
         try check(model.saveEdits(), "late result fixture saves"); try rendered(model)
+        try undo()
+        try check(model.subjectMaskFailure == nil, "undoing that distortion change clears the message")
     }
 
     // MARK: 失败提示

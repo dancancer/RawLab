@@ -68,9 +68,14 @@ extension EditorModel {
     }
 
     /// 畸变校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，要提醒用户重新选择。
-    /// 每张蒙版记下它第一次出现时的镜头设置。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
+    /// 每张蒙版记下它第一次出现时的镜头设置，切换照片后仍保留。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
     func updateSubjectMaskAlignment() {
         let framing = lensFraming(of: settings)
+        if toolState.subjectMaskFraming != framing {
+            toolState.subjectMaskFraming = framing
+            // 上一次选择失败的说明针对旧的镜头设置，不能盖住或冒充下面的提醒。
+            if case .failed = subjectMaskState { subjectMaskState = .idle }
+        }
         let rasters = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> LocalMaskRaster? in
             if case .raster(let raster) = component.payload { return raster }
             return nil

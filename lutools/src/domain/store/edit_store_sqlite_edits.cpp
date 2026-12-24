@@ -90,7 +90,7 @@ bool mentionsRaster(const Json& node) {
 
 Json* settingsInEdit(Json& edit) {
     if (Json* windows = objectAt(&edit, "Settings", "Settings")) return windows;
-    Json* state = objectAt(&edit, "state", "State");
+    Json* state = objectAt(&edit, "state", "state");
     return objectAt(state ? state : &edit, "settings", "Settings");
 }
 

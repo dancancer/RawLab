@@ -1362,6 +1362,7 @@ class AgentCommands(unittest.TestCase):
             {"settings": {**base, "local.masks": listed}},
             {"settings": base, "local_masks": listed},
             {"state": {"settings": base}, "settings": {**base, "localMasks": listed}},
+            {"State": {"settings": {**base, "localMasks": listed}}, "settings": base},
         ):
             request("--snapshots-create", {**snapshot, "name": "Misplaced", "payload": payload}, "settings.localMasks")
 

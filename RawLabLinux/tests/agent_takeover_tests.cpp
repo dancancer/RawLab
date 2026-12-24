@@ -689,6 +689,24 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QCOMPARE(aiScopes.value(QStringLiteral("histogram")).toArray().size(), 256);
     QCOMPARE(aiScopes.value(QStringLiteral("ai_denoise_applied")), QJsonValue(false));
 
+    // 没有图像蒙版时，预览和 apply_edits 对两份蒙版列表的取舍一致：changes 里的 mask_stack 生效。
+    const auto previewImage = [&](const QJsonObject& override, int id) {
+        return callRpcPumpingEvents(ctrl.agent()->endpointPath(), ctrl.agent()->bearerToken(), QStringLiteral("render_preview"), QJsonObject{
+            {QStringLiteral("max_edge_px"), 128}, {QStringLiteral("adjustments_override"), override}
+        }, id).value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString();
+    };
+    const auto darken = [](double centerX) {
+        return QJsonDocument::fromJson(QStringLiteral(R"([{"id":"a","components":[{"id":"b","kind":"radial_gradient","op":"add",
+            "radial":{"center":{"x":%1,"y":0.5},"radius_x":0.2,"radius_y":0.2}}],"adjustments":{"exposure_ev":-3}}])").arg(centerX).toUtf8()).array();
+    };
+    const QJsonObject nested{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("mask_stack"), darken(0.25)}}}};
+    QJsonObject nestedAndOuter = nested;
+    nestedAndOuter.insert(QStringLiteral("mask_stack"), darken(0.75));
+    const QString nestedImage = previewImage(nested, 40);
+    QVERIFY(!nestedImage.isEmpty());
+    QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41));
+    QCOMPARE(previewImage(nestedAndOuter, 42), nestedImage);
+
     // 照片有图像蒙版时，预览接受列出来的蒙版；接受不了的要报错，不能回一张没改过的画面。
     rawlab::DarkroomState withMask;
     withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",

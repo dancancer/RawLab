@@ -113,6 +113,7 @@ final class EditorModel {
         var maskRangeEyedropperNotice: String?
         var subjectMaskState = SubjectMaskState.idle
         var subjectMasksMisaligned = false
+        @ObservationIgnored var subjectMaskFraming = LensCorrectionSettings()
         @ObservationIgnored var subjectMaskFramings: [(raster: LocalMaskRaster, framing: LensCorrectionSettings)] = []
         var selectedSpotHealID: String?
         var spotHealToolMode: SpotHealMode = .heal
