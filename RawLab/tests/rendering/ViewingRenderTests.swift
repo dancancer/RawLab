@@ -475,12 +475,6 @@ struct ViewingRenderTests {
                   expectedA.allSatisfy({ rawModel.detailTileCache[$0.key] != nil }) &&
                   !rawModel.detailTiles.isEmpty,
                   "RAW import immediately supports viewport ROI tile rendering without needing preview resize")
-            // “选择主体”和蒙版区域也排在这个队列里，清晰图块都画完后它必须空下来。
-            var queueIsFree = false
-            rawModel.renderQueue.async { DispatchQueue.main.async { queueIsFree = true } }
-            let queueDeadline = Date().addingTimeInterval(20)
-            while !queueIsFree && Date() < queueDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-            check(queueIsFree, "the render queue is free again once every wanted RAW tile is rendered")
             check(rawModel.detailOverlay?.cgImage != nil &&
                   expectedA.allSatisfy({ rawModel.detailTileCache[$0.key]?.beforeCGImage == nil }),
                   "Single-view edited RAW ROI skips redundant before renders")
@@ -564,6 +558,22 @@ struct ViewingRenderTests {
             wait(rawModel)
             check(rawModel.previewImage === rawZoom, "RAW zoom reuses the completed frame")
             print("PASS: RAW matched native pixel oracle; lens report=\(rawModel.lensInfo?.message ?? "none")")
+            // “选择主体”和蒙版区域也排在渲染队列里：放大着改完参数，清晰图块都画完后队列必须空下来。
+            rawModel.updateDetailRequest(regionA)
+            edited.exposure = 0.75
+            rawModel.updatePreview(settings: edited)
+            wait(rawModel)
+            let retileDeadline = Date().addingTimeInterval(20)
+            while rawModel.detailBacking?.renderID != rawModel.acceptedPreviewFrameID && Date() < retileDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            check(rawModel.detailBacking?.renderID == rawModel.acceptedPreviewFrameID, "the zoomed RAW photo is sharp again after an edit")
+            var queueIsFree = false
+            rawModel.renderQueue.async { DispatchQueue.main.async { queueIsFree = true } }
+            let queueDeadline = Date().addingTimeInterval(20)
+            while !queueIsFree && Date() < queueDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(queueIsFree, "the render queue is free again once every wanted RAW tile is rendered")
+            print("PASS: the render queue is free again after editing a zoomed RAW photo")
         }
         if CommandLine.arguments.count > 3, !CommandLine.arguments[3].isEmpty {
             let url = URL(fileURLWithPath: CommandLine.arguments[3])
