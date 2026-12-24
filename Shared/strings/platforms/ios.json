@@ -666,6 +666,14 @@
       "formats": [],
       "source": "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。"
     },
+    "主体": {
+      "formats": [],
+      "source": "主体"
+    },
+    "主体轮廓太复杂，蒙版超出大小上限。": {
+      "formats": [],
+      "source": "主体轮廓太复杂，蒙版超出大小上限。"
+    },
     "乡村秋日 · 古典油画": {
       "formats": [],
       "source": "乡村秋日 · 古典油画"
@@ -1007,6 +1015,14 @@
     "停用": {
       "formats": [],
       "source": "停用"
+    },
+    "停用此图层的调整": {
+      "formats": [],
+      "source": "停用此图层的调整"
+    },
+    "停用此组件": {
+      "formats": [],
+      "source": "停用此组件"
     },
     "允许使用统计": {
       "formats": [],
@@ -1540,9 +1556,21 @@
       "formats": [],
       "source": "向左旋转 90°"
     },
+    "启用": {
+      "formats": [],
+      "source": "启用"
+    },
     "启用捕获锐化": {
       "formats": [],
       "source": "启用捕获锐化"
+    },
+    "启用此图层的调整": {
+      "formats": [],
+      "source": "启用此图层的调整"
+    },
+    "启用此组件": {
+      "formats": [],
+      "source": "启用此组件"
     },
     "启用黑白": {
       "formats": [],
@@ -1595,6 +1623,10 @@
     "在照片上取色并上下拖动": {
       "formats": [],
       "source": "在照片上取色并上下拖动"
+    },
+    "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
+      "formats": [],
+      "source": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
     },
     "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。": {
       "formats": [],
@@ -2201,6 +2233,10 @@
       "formats": [],
       "source": "已允许使用统计；可随时关闭。"
     },
+    "已关闭": {
+      "formats": [],
+      "source": "已关闭"
+    },
     "已到上限": {
       "formats": [],
       "source": "已到上限"
@@ -2737,6 +2773,10 @@
       "formats": [],
       "source": "手动"
     },
+    "手动修改选区": {
+      "formats": [],
+      "source": "手动修改选区"
+    },
     "手动指定等效焦距": {
       "formats": [],
       "source": "手动指定等效焦距"
@@ -2744,6 +2784,10 @@
     "手动源": {
       "formats": [],
       "source": "手动源"
+    },
+    "手动笔画已达上限。请先删除不需要的画笔组件。": {
+      "formats": [],
+      "source": "手动笔画已达上限。请先删除不需要的画笔组件。"
     },
     "手动连接 Wi-Fi": {
       "formats": [],
@@ -2967,6 +3011,10 @@
     "操作未完成，请重试。": {
       "formats": [],
       "source": "操作未完成，请重试。"
+    },
+    "擦除": {
+      "formats": [],
+      "source": "擦除"
     },
     "收起其他方案": {
       "formats": [],
@@ -3480,6 +3528,10 @@
     "显示对焦点": {
       "formats": [],
       "source": "显示对焦点"
+    },
+    "显示或隐藏洋红色的蒙版区域，不影响调整效果": {
+      "formats": [],
+      "source": "显示或隐藏洋红色的蒙版区域，不影响调整效果"
     },
     "智能修图助手（v0.18 预留）": {
       "formats": [],
@@ -4004,6 +4056,10 @@
       "formats": [],
       "source": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。"
     },
+    "正在识别主体…": {
+      "formats": [],
+      "source": "正在识别主体…"
+    },
     "正在读取镜头信息…": {
       "formats": [],
       "source": "正在读取镜头信息…"
@@ -4056,6 +4112,10 @@
       "formats": [],
       "source": "此像素不可取样。"
     },
+    "此图层已停用，调整不会生效。": {
+      "formats": [],
+      "source": "此图层已停用，调整不会生效。"
+    },
     "此外观已不在外观库中。": {
       "formats": [],
       "source": "此外观已不在外观库中。"
@@ -4101,6 +4161,10 @@
     "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。": {
       "formats": [],
       "source": "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。"
+    },
+    "此设备不支持选择主体。": {
+      "formats": [],
+      "source": "此设备不支持选择主体。"
     },
     "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。": {
       "formats": [],
@@ -4189,6 +4253,10 @@
     "没有可映射的调整参数。": {
       "formats": [],
       "source": "没有可映射的调整参数。"
+    },
+    "没有找到明显的主体。": {
+      "formats": [],
+      "source": "没有找到明显的主体。"
     },
     "没有找到相机。请保持相机处于等待连接画面。": {
       "formats": [],
@@ -4409,6 +4477,10 @@
     "照片缺少有效焦距，未应用校正": {
       "formats": [],
       "source": "照片缺少有效焦距，未应用校正"
+    },
+    "照片设置已变化，请重新选择主体。": {
+      "formats": [],
+      "source": "照片设置已变化，请重新选择主体。"
     },
     "物理柔光镜": {
       "formats": [],
@@ -5236,6 +5308,10 @@
       "formats": [],
       "source": "蒙版强度"
     },
+    "蒙版数据已达上限，请先删除不用的蒙版。": {
+      "formats": [],
+      "source": "蒙版数据已达上限，请先删除不用的蒙版。"
+    },
     "蓝": {
       "formats": [],
       "source": "蓝"
@@ -5706,6 +5782,10 @@
       "formats": [],
       "source": "边界比例仅供观察，不能据此判定配置或风格错误。"
     },
+    "边缘羽化": {
+      "formats": [],
+      "source": "边缘羽化"
+    },
     "边缘蒙版预览": {
       "formats": [],
       "source": "边缘蒙版预览"
@@ -5805,6 +5885,14 @@
     "选择一张照片即可比较方案；也可以展开高级设置手动配置。": {
       "formats": [],
       "source": "选择一张照片即可比较方案；也可以展开高级设置手动配置。"
+    },
+    "选择主体": {
+      "formats": [],
+      "source": "选择主体"
+    },
+    "选择主体失败，请重试。": {
+      "formats": [],
+      "source": "选择主体失败，请重试。"
     },
     "选择参考图": {
       "formats": [],
@@ -7569,6 +7657,14 @@
       "ja": "以前の調整は写真ライブラリの識別子だけで保存されています。同じ元の写真であれば復元できます。",
       "zh-Hans": "旧版记录只有相册标识。确认当前照片与原来的照片一致后，可恢复旧调整。"
     },
+    "显示或隐藏洋红色的蒙版区域，不影响调整效果": {
+      "de": "Maskenbereich in Magenta ein- oder ausblenden, ohne die Anpassungen zu ändern",
+      "en": "Show or hide the magenta mask area without changing the adjustments",
+      "es": "Mostrar u ocultar la zona de la máscara en magenta sin cambiar los ajustes",
+      "fr": "Afficher ou masquer la zone du masque en magenta sans modifier les réglages",
+      "ja": "調整に影響せずにマゼンタのマスク範囲を表示/非表示",
+      "zh-Hans": "显示或隐藏洋红色的蒙版区域，不影响调整效果"
+    },
     "最近打开": {
       "de": "Zuletzt geöffnet",
       "en": "Recently opened",
@@ -7752,6 +7848,14 @@
       "fr": "Cet appareil ne prend pas en charge le Bluetooth. Connectez-vous manuellement au Wi-Fi de la caméra.",
       "ja": "このデバイスは Bluetooth に対応していません。カメラの Wi-Fi に手動で接続してください。",
       "zh-Hans": "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。"
+    },
+    "此设备不支持选择主体。": {
+      "de": "„Motiv auswählen“ wird auf diesem Gerät nicht unterstützt.",
+      "en": "Select Subject is not supported on this device.",
+      "es": "Este dispositivo no admite la selección de sujeto.",
+      "fr": "La sélection du sujet n’est pas prise en charge sur cet appareil.",
+      "ja": "このデバイスでは被写体の選択を利用できません。",
+      "zh-Hans": "此设备不支持选择主体。"
     },
     "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。": {
       "de": "Dieses Gerät unterstützt den Export von ProRAW-Fotos im HDR-Modus noch nicht.",

@@ -1383,6 +1383,22 @@
     "ja": "アクティブな端末数を数えるため、アプリはランダムに生成したインストール ID をこの端末に保存します。個人情報は含まれず、分析を無効にすると削除されます。",
     "zh-Hans": "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。"
   },
+  "主体": {
+    "de": "Motiv",
+    "en": "Subject",
+    "es": "Sujeto",
+    "fr": "Sujet",
+    "ja": "被写体",
+    "zh-Hans": "主体"
+  },
+  "主体轮廓太复杂，蒙版超出大小上限。": {
+    "de": "Der Umriss des Motivs ist zu komplex, die Maske überschreitet die maximale Größe.",
+    "en": "The subject outline is too complex and the mask exceeds the size limit.",
+    "es": "El contorno del sujeto es demasiado complejo y la máscara supera el tamaño máximo.",
+    "fr": "Le contour du sujet est trop complexe et le masque dépasse la taille maximale.",
+    "ja": "被写体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。",
+    "zh-Hans": "主体轮廓太复杂，蒙版超出大小上限。"
+  },
   "乡村秋日 · 古典油画": {
     "de": "Ländlicher Herbst · klassisches Ölgemälde",
     "en": "Countryside autumn · classical oil painting",
@@ -2078,6 +2094,22 @@
     "fr": "Désactivé",
     "ja": "オフ",
     "zh-Hans": "停用"
+  },
+  "停用此图层的调整": {
+    "de": "Anpassungen dieser Ebene deaktivieren",
+    "en": "Turn off this layer's adjustments",
+    "es": "Desactivar los ajustes de esta capa",
+    "fr": "Désactiver les réglages de ce calque",
+    "ja": "このレイヤーの調整を無効にする",
+    "zh-Hans": "停用此图层的调整"
+  },
+  "停用此组件": {
+    "de": "Diese Komponente deaktivieren",
+    "en": "Turn off this component",
+    "es": "Desactivar este componente",
+    "fr": "Désactiver ce composant",
+    "ja": "このコンポーネントを無効にする",
+    "zh-Hans": "停用此组件"
   },
   "允许云端预览": {
     "de": "Cloud-Vorschau erlauben",
@@ -3231,6 +3263,30 @@
     "ja": "{0}を左へスクロール",
     "zh-Hans": "向左滚动{0}"
   },
+  "启用": {
+    "de": "Aktivieren",
+    "en": "Enable",
+    "es": "Activar",
+    "fr": "Activer",
+    "ja": "有効",
+    "zh-Hans": "启用"
+  },
+  "启用此图层的调整": {
+    "de": "Anpassungen dieser Ebene aktivieren",
+    "en": "Turn on this layer's adjustments",
+    "es": "Activar los ajustes de esta capa",
+    "fr": "Activer les réglages de ce calque",
+    "ja": "このレイヤーの調整を有効にする",
+    "zh-Hans": "启用此图层的调整"
+  },
+  "启用此组件": {
+    "de": "Diese Komponente aktivieren",
+    "en": "Turn on this component",
+    "es": "Activar este componente",
+    "fr": "Activer ce composant",
+    "ja": "このコンポーネントを有効にする",
+    "zh-Hans": "启用此组件"
+  },
   "启用黑白": {
     "de": "Schwarzweiß aktivieren",
     "en": "Enable B&W",
@@ -3326,6 +3382,14 @@
     "fr": "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas",
     "ja": "写真の色を選び、上下にドラッグ",
     "zh-Hans": "在照片上取色并上下拖动"
+  },
+  "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
+    "de": "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.",
+    "en": "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.",
+    "es": "Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita.",
+    "fr": "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.",
+    "ja": "写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。",
+    "zh-Hans": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
   },
   "在目录树中定位": {
     "de": "Im Ordnerbaum anzeigen",
@@ -4543,6 +4607,14 @@
     "ja": "利用状況の分析は許可されています。いつでも無効にできます。",
     "zh-Hans": "已允许使用统计；可随时关闭。"
   },
+  "已关闭": {
+    "de": "Aus",
+    "en": "Off",
+    "es": "Desactivado",
+    "fr": "Désactivé",
+    "ja": "オフ",
+    "zh-Hans": "已关闭"
+  },
   "已具备安装条件": {
     "de": "Installationsbereit",
     "en": "Ready to install",
@@ -5591,6 +5663,14 @@
     "ja": "手動",
     "zh-Hans": "手动"
   },
+  "手动修改选区": {
+    "de": "Auswahl von Hand ändern",
+    "en": "Edit Selection by Hand",
+    "es": "Editar la selección a mano",
+    "fr": "Modifier la sélection à la main",
+    "ja": "選択範囲を手動で修正",
+    "zh-Hans": "手动修改选区"
+  },
   "手动指定等效焦距": {
     "de": "35-mm-Brennweite überschreiben",
     "en": "Override 35mm Focal Length",
@@ -5606,6 +5686,14 @@
     "fr": "Source manuelle",
     "ja": "手動ソース",
     "zh-Hans": "手动源"
+  },
+  "手动笔画已达上限。请先删除不需要的画笔组件。": {
+    "de": "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.",
+    "en": "No more brush strokes fit. Delete brush components you don't need first.",
+    "es": "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.",
+    "fr": "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.",
+    "ja": "ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。",
+    "zh-Hans": "手动笔画已达上限。请先删除不需要的画笔组件。"
   },
   "手动连接 Wi-Fi": {
     "de": "Manuell mit Wi-Fi verbinden",
@@ -8543,6 +8631,14 @@
     "ja": "詳細な診断ログを記録中です（30 分後または次回再起動後に自動でオフになります）。問題を再現した後に保存またはアップロードしてください。",
     "zh-Hans": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。"
   },
+  "正在识别主体…": {
+    "de": "Motiv wird erkannt …",
+    "en": "Finding subject…",
+    "es": "Detectando el sujeto…",
+    "fr": "Détection du sujet…",
+    "ja": "被写体を検出中…",
+    "zh-Hans": "正在识别主体…"
+  },
   "正在读取目录…": {
     "de": "Ordner wird geladen…",
     "en": "Loading folder…",
@@ -8662,6 +8758,14 @@
     "fr": "Ce pixel ne peut pas être échantillonné.",
     "ja": "このピクセルからは色を取得できません。",
     "zh-Hans": "此像素不可取样。"
+  },
+  "此图层已停用，调整不会生效。": {
+    "de": "Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung.",
+    "en": "This layer is off, so its adjustments have no effect.",
+    "es": "Esta capa está desactivada; sus ajustes no tienen efecto.",
+    "fr": "Ce calque est désactivé ; ses réglages n’ont aucun effet.",
+    "ja": "このレイヤーは無効のため、調整は反映されません。",
+    "zh-Hans": "此图层已停用，调整不会生效。"
   },
   "此外观已不在外观库中。": {
     "de": "Dieser Look ist nicht mehr in der Look-Bibliothek enthalten.",
@@ -8894,6 +8998,14 @@
     "fr": "Aucun paramètre de réglage mappable.",
     "ja": "マッピング可能な調整パラメータはありません。",
     "zh-Hans": "没有可映射的调整参数。"
+  },
+  "没有找到明显的主体。": {
+    "de": "Es wurde kein eindeutiges Motiv gefunden.",
+    "en": "No clear subject was found.",
+    "es": "No se encontró un sujeto claro.",
+    "fr": "Aucun sujet net n’a été trouvé.",
+    "ja": "はっきりした被写体が見つかりませんでした。",
+    "zh-Hans": "没有找到明显的主体。"
   },
   "没有找到相机。请保持相机处于等待连接画面。": {
     "de": "Keine Kamera gefunden. Lassen Sie die Kamera im Bildschirm zum Warten auf eine Verbindung.",
@@ -9366,6 +9478,14 @@
     "fr": "Distance focale invalide ; correction non appliquée",
     "ja": "有効な焦点距離がないため補正は未適用です",
     "zh-Hans": "照片缺少有效焦距，未应用校正"
+  },
+  "照片设置已变化，请重新选择主体。": {
+    "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.",
+    "en": "The photo settings changed. Select the subject again.",
+    "es": "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.",
+    "fr": "Les réglages de la photo ont changé. Sélectionnez à nouveau le sujet.",
+    "ja": "写真の設定が変わりました。もう一度被写体を選択してください。",
+    "zh-Hans": "照片设置已变化，请重新选择主体。"
   },
   "照片选择已变化，请重新检查。": {
     "de": "Die Fotoauswahl hat sich geändert. Prüfen Sie sie erneut.",
@@ -11095,6 +11215,14 @@
     "ja": "マスク名",
     "zh-Hans": "蒙版名称"
   },
+  "蒙版数据已达上限，请先删除不用的蒙版。": {
+    "de": "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.",
+    "en": "Mask data has reached its limit. Delete masks you no longer need first.",
+    "es": "Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites.",
+    "fr": "Les données de masque ont atteint leur limite. Supprimez d’abord les masques inutiles.",
+    "ja": "マスクのデータが上限に達しました。先に不要なマスクを削除してください。",
+    "zh-Hans": "蒙版数据已达上限，请先删除不用的蒙版。"
+  },
   "蓝": {
     "de": "Blau",
     "en": "Blue",
@@ -11999,6 +12127,14 @@
     "ja": "境界比率は観察用であり、設定やルックの誤りを示すものではありません。",
     "zh-Hans": "边界比例仅供观察，不能据此判定配置或风格错误。"
   },
+  "边缘羽化": {
+    "de": "Kantenweichheit",
+    "en": "Edge Feather",
+    "es": "Suavizado del borde",
+    "fr": "Adoucissement du bord",
+    "ja": "エッジのぼかし",
+    "zh-Hans": "边缘羽化"
+  },
   "边缘蒙版预览": {
     "de": "Kantenmasken-Vorschau",
     "en": "Edge Mask Preview",
@@ -12198,6 +12334,22 @@
     "fr": "Choisissez une photo pour comparer les options, ou ouvrez les réglages avancés pour les configurer manuellement.",
     "ja": "写真を選ぶと案を比較できます。詳細な設定を開いて手動で設定することもできます。",
     "zh-Hans": "选择一张照片即可比较方案；也可以展开高级设置手动配置。"
+  },
+  "选择主体": {
+    "de": "Motiv auswählen",
+    "en": "Select Subject",
+    "es": "Seleccionar sujeto",
+    "fr": "Sélectionner le sujet",
+    "ja": "被写体を選択",
+    "zh-Hans": "选择主体"
+  },
+  "选择主体失败，请重试。": {
+    "de": "Das Motiv konnte nicht ausgewählt werden. Versuchen Sie es erneut.",
+    "en": "Could not select the subject. Try again.",
+    "es": "No se pudo seleccionar el sujeto. Inténtalo de nuevo.",
+    "fr": "Impossible de sélectionner le sujet. Réessayez.",
+    "ja": "被写体を選択できませんでした。もう一度お試しください。",
+    "zh-Hans": "选择主体失败，请重试。"
   },
   "选择参考图": {
     "de": "Referenzbild auswählen",

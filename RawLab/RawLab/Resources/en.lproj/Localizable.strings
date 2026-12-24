@@ -155,6 +155,8 @@
 "中间调" = "Midtones";
 "临时选择" = "Temporary Selection";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "To count active devices, the app stores a randomly generated installation ID on this device. It contains no personal information and is deleted when you turn analytics off.";
+"主体" = "Subject";
+"主体轮廓太复杂，蒙版超出大小上限。" = "The subject outline is too complex and the mask exceeds the size limit.";
 "乡村秋日 · 古典油画" = "Countryside autumn · classical oil painting";
 "乳剂物理光晕 (Halation)" = "Emulsion Halation";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "Cloud upload is currently unavailable. Save the diagnostic package to your device and send it manually.";
@@ -238,6 +240,8 @@
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "False color: blue for shadows, amber above reference white, pink beyond display capacity.";
 "停止导入" = "Stop import";
 "停用" = "Off";
+"停用此图层的调整" = "Turn off this layer's adjustments";
+"停用此组件" = "Turn off this component";
 "允许使用统计" = "Allow usage analytics";
 "元数据匹配" = "Metadata Match";
 "元数据隐私" = "Metadata Privacy";
@@ -367,7 +371,10 @@
 "同步调整" = "Sync adjustments";
 "向右旋转 90°" = "Rotate right 90°";
 "向左旋转 90°" = "Rotate left 90°";
+"启用" = "Enable";
 "启用捕获锐化" = "Enable Capture Sharpening";
+"启用此图层的调整" = "Turn on this layer's adjustments";
+"启用此组件" = "Turn on this component";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
@@ -381,6 +388,7 @@
 "圆度" = "Roundness";
 "在参考视图中对比" = "Compare in Reference View";
 "在照片上取色并上下拖动" = "Sample the photo and drag up or down";
+"在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Select single shooting on the camera and keep originals on its memory card. Live-view images and thumbnails do not confirm that originals were saved.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Open Smartphone Connection on the camera and check its Wi-Fi name and password. You can also connect in system Wi-Fi settings, then return to continue.";
 "在系统 Wi-Fi 设置连接" = "Connect in System Wi-Fi Settings";
@@ -524,6 +532,7 @@
 "已保存的原件缺失或已改变，无法打开。" = "The saved original is missing or has changed and cannot be opened.";
 "已保存调色快照" = "Saved Edit Snapshot";
 "已允许使用统计；可随时关闭。" = "Usage analytics is allowed; you can turn it off at any time.";
+"已关闭" = "Off";
 "已到上限" = "Maximum Reached";
 "已到下限" = "Minimum Reached";
 "已匹配镜头" = "Lens Matched";
@@ -646,8 +655,10 @@
 "所选照片：%@" = "Selected Photo: %@";
 "所选调整与目标不兼容，请调整范围或跳过目标。" = "These adjustments are incompatible with this photo. Change the scope or skip it.";
 "手动" = "Manual";
+"手动修改选区" = "Edit Selection by Hand";
 "手动指定等效焦距" = "Override 35mm Focal Length";
 "手动源" = "Manual Source";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "No more brush strokes fit. Delete brush components you don't need first.";
 "手动连接 Wi-Fi" = "Connect to Wi-Fi manually";
 "手动选片" = "Manual selection";
 "打开" = "Open";
@@ -702,6 +713,7 @@
 "撤销 %@ 张" = "Undo photos: %@";
 "操作已失效" = "Operation no longer valid";
 "操作未完成，请重试。" = "The operation is incomplete. Try again.";
+"擦除" = "Erase";
 "收起其他方案" = "Hide other options";
 "收起直方图" = "Collapse histogram";
 "改用中性外观" = "Switch to Neutral Look";
@@ -826,6 +838,7 @@
 "显示图像" = "Display image";
 "显示密码" = "Show password";
 "显示对焦点" = "Show Focus Point";
+"显示或隐藏洋红色的蒙版区域，不影响调整效果" = "Show or hide the magenta mask area without changing the adjustments";
 "智能修图助手（v0.18 预留）" = "Smart Editing Assistant (Reserved for v0.18)";
 "智能助手" = "Smart Assistant";
 "暂不支持三光源（DNG 1.6）相机配置文件。" = "Triple-illuminant (DNG 1.6) camera profiles are not supported yet.";
@@ -955,6 +968,7 @@
 "正在生成效果预览…" = "Generating Result Preview…";
 "正在生成预览…" = "Generating previews…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
+"正在识别主体…" = "Finding subject…";
 "正在读取镜头信息…" = "Reading Lens Information…";
 "正在连接相机…" = "Connecting to camera…";
 "正在验证访问凭据…" = "Verifying access credentials…";
@@ -968,6 +982,7 @@
 "此 XMP 文件为参数预设，不含 LUT 查找表" = "This XMP file is a parametric preset without a LUT table";
 "此 XMP 文件没有可导入的调整参数。" = "This XMP file contains no mappable adjustment parameters.";
 "此像素不可取样。" = "This pixel cannot be sampled.";
+"此图层已停用，调整不会生效。" = "This layer is off, so its adjustments have no effect.";
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
 "此快照已损坏并被隔离，无法应用。" = "This snapshot is damaged and isolated, so it cannot be applied.";
@@ -979,6 +994,7 @@
 "此照片的调整保留原处理版本。" = "This photo keeps its previous processing version.";
 "此蓝牙连接无法完成配对，请手动连接相机 Wi-Fi。" = "This Bluetooth connection cannot complete pairing. Connect to the camera’s Wi-Fi manually.";
 "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。" = "This device does not support Bluetooth. Connect to the camera’s Wi-Fi manually.";
+"此设备不支持选择主体。" = "Select Subject is not supported on this device.";
 "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。" = "This device does not yet support exporting ProRAW photos in HDR editing mode.";
 "此输入不支持镜头校正" = "Lens Correction Unsupported for This Input";
 "此连接方式不能接收卡内原件，软件快门已停用。" = "This connection cannot receive memory-card originals. The shutter in the app is disabled.";
@@ -1001,6 +1017,7 @@
 "没有可处理目标，请重新选择照片。" = "No photos remain to process. Select photos again.";
 "没有可复制的调整，请选择其他范围。" = "No adjustments to copy. Choose a different scope.";
 "没有可映射的调整参数。" = "No mappable adjustment parameters.";
+"没有找到明显的主体。" = "No clear subject was found.";
 "没有找到相机。请保持相机处于等待连接画面。" = "No camera found. Keep the camera on its connection-waiting screen.";
 "没有新的照片" = "No new photos";
 "没有符合筛选条件的照片。" = "No photos match the current filter.";
@@ -1056,6 +1073,7 @@
 "照片或调整已变化，请重新确认重置。" = "The photo or its adjustments have changed. Confirm the reset again.";
 "照片格式" = "Photo format";
 "照片缺少有效焦距，未应用校正" = "No Valid Focal Length; Correction Not Applied";
+"照片设置已变化，请重新选择主体。" = "The photo settings changed. Select the subject again.";
 "物理柔光镜" = "Optical Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Coupled Grain (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "The available parameter ranges cannot preserve the recipe's full appearance. Cancel, or separately confirm resetting all adjustments.";
@@ -1256,6 +1274,7 @@
 "蒙版叠加" = "Mask Overlay";
 "蒙版名称" = "Mask Name";
 "蒙版强度" = "Mask Amount";
+"蒙版数据已达上限，请先删除不用的蒙版。" = "Mask data has reached its limit. Delete masks you no longer need first.";
 "蓝" = "Blue";
 "蓝光波长" = "Blue Wavelength";
 "蓝原色" = "Blue Primary";
@@ -1372,6 +1391,7 @@
 "输出锐化" = "Output Sharpening";
 "输出颜色" = "Output color space";
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Boundary ratios are for observation only; they cannot establish that a configuration or look is wrong.";
+"边缘羽化" = "Edge Feather";
 "边缘蒙版预览" = "Edge Mask Preview";
 "边缘边界" = "Edge Handling";
 "过渡羽化" = "Transition Feather";
@@ -1397,6 +1417,8 @@
 "选区不透明度" = "Component Opacity";
 "选择" = "Select";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Choose a photo to compare the options, or expand Advanced settings to configure them manually.";
+"选择主体" = "Select Subject";
+"选择主体失败，请重试。" = "Could not select the subject. Try again.";
 "选择参考图" = "Choose reference image";
 "选择外部参考图像" = "Choose External Reference Image";
 "选择曲线文件…" = "Choose curve file…";

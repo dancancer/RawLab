@@ -231,7 +231,6 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+MaskLayers.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+MaskBrushTarget.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+SubjectMask.swift"
-        "$ROOT/RawLabMac/Sources/Rendering/SubjectMaskDetector.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+MaskGeometryAndSpotHeal.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentHistory.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentTransfer.swift"
