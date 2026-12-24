@@ -4,14 +4,18 @@
 #include "pipeline/sdr/subject_mask_detector.h"
 #include "sony2fuji/ffi/sony2fuji_subject_mask.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -486,6 +490,36 @@ void testCInterface() {
     }
 }
 
+void testLensMark() {
+    struct Mark {
+        char text[16];
+        sony2fuji_status status;
+        Mark(bool active, bool autoCrop, const char* profile, std::optional<double> focal, std::optional<double> crop) {
+            std::fill(std::begin(text), std::end(text), '?');
+            status = sony2fuji_subject_lens_mark(active, autoCrop, profile, focal.has_value(), focal.value_or(-1.0),
+                                                 crop.has_value(), crop.value_or(-1.0), text);
+        }
+    };
+    std::ifstream file(RAWLAB_SUBJECT_LENS_MARKS);
+    const auto cases = nlohmann::json::parse(file).at("cases");
+    const auto number = [](const nlohmann::json& value) {
+        return value.is_null() ? std::optional<double>() : std::optional<double>(value.get<double>());
+    };
+    CHECK(!cases.empty(), "the shared cases are there");
+    for (const auto& item : cases) {
+        const std::string profile = item.at("profile").is_null() ? "" : item.at("profile").get<std::string>();
+        const Mark mark(item.at("distortion").get<bool>(), item.at("autoCrop").get<bool>(),
+                        item.at("profile").is_null() ? nullptr : profile.c_str(), number(item.at("focalLength")), number(item.at("cropFactor")));
+        CHECK(mark.status == SONY2FUJI_STATUS_OK && item.at("mark") == mark.text,
+              "the same text as SubjectMaskLensMark.swift: " + item.dump());
+    }
+    // JSON 写不出的数，Swift 也有固定写法："nan"、"inf"、"-inf"。
+    const double infinity = std::numeric_limits<double>::infinity();
+    CHECK(std::string(Mark(true, true, "", NAN, infinity).text) == ";lens=c2d78d2e" &&
+              std::string(Mark(true, true, "", -NAN, -infinity).text) == ";lens=14e5f3a5", "numbers that are not finite");
+    CHECK(sony2fuji_subject_lens_mark(1, 1, "", 0, 0, 0, 0, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "nowhere to write");
+}
+
 }
 
 int main() {
@@ -502,6 +536,7 @@ int main() {
         testClearFailures();
         testCancel();
         testCInterface();
+        testLensMark();
     } catch (const std::exception& error) {
         std::cerr << "subject_mask_tests aborted: " << error.what() << '\n';
         return 1;

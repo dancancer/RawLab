@@ -107,4 +107,23 @@ void sony2fuji_subject_mask_release(sony2fuji_subject_mask_result_v1* result) {
     *result = {};
 }
 
+sony2fuji_status sony2fuji_subject_lens_mark(int32_t distortion_active, int32_t auto_crop, const char* profile_id,
+                                             int32_t has_focal, double focal, int32_t has_crop_factor, double crop_factor,
+                                             char out[16]) {
+    if (!out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    out[0] = '\0';
+    try {
+        const std::string mark = subject::lensMark(
+            distortion_active != 0, auto_crop != 0, profile_id ? profile_id : "",
+            has_focal != 0 ? std::optional<double>(focal) : std::nullopt,
+            has_crop_factor != 0 ? std::optional<double>(crop_factor) : std::nullopt);
+        std::memcpy(out, mark.c_str(), mark.size() + 1u);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (const std::exception&) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
 }

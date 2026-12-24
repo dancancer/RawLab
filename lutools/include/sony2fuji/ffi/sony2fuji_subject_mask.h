@@ -71,6 +71,14 @@ sony2fuji_status sony2fuji_subject_mask_detect(const sony2fuji_subject_mask_requ
                                                sony2fuji_subject_mask_result_v1* out_result);
 void sony2fuji_subject_mask_release(sony2fuji_subject_mask_result_v1* result);
 
+// 生成蒙版时的镜头设置，形如 ";lens=ed07aff9"，接在 source 后面；与现在的不同就提醒重新选择。文字与 Swift 的
+// SubjectMaskLensMark 完全相同，换设备打开不会误报。distortion_active：畸变校正开着，而且这张照片能用。
+// profile_id 是实际交给核心的配置编号，自动匹配时为空串或 NULL。焦距和系数传 Edit JSON 里的双精度原值：
+// 经过单精度会多出尾数，结果就不同了。
+sony2fuji_status sony2fuji_subject_lens_mark(int32_t distortion_active, int32_t auto_crop, const char* profile_id,
+                                             int32_t has_focal, double focal, int32_t has_crop_factor, double crop_factor,
+                                             char out[16]);
+
 #ifdef __cplusplus
 }
 #endif
