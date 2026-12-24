@@ -461,6 +461,7 @@ private slots:
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
+    void testImageMasksOfIdleLayersCountAsPhotoChanges();
     void testIdleMaskEditsKeepHistorySavesAndLaterRendersCorrect();
     void testStrokeWithEffectShowsFramesAndCoalescesToTheNewest();
     void testDevelopingIndicatorIgnoresInteractionAndShortRenders();
@@ -1726,6 +1727,22 @@ void LocalMasksSpotHealTests::testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffe
     QVERIFY(!ctrl.latestFrame()->interactive);
     QCOMPARE(imageDiff(shown, rerenderedPhoto(ctrl)).max, 0);
     QCOMPARE(imageDiff(shown, original).max > 0, changesPhoto);
+}
+
+// 核心解不开任何一层的图像蒙版时整张照片都不渲染，关掉的图层也一样。
+void LocalMasksSpotHealTests::testImageMasksOfIdleLayersCountAsPhotoChanges() {
+    const auto switchedOff = [](const QJsonObject& raster) {
+        auto stack = rawlab::LocalMaskStackState::fromJson(rasterMasks(raster));
+        stack.layers.at(0).enabled = false;
+        return stack;
+    };
+    const auto good = switchedOff(rampRaster());
+    const auto damaged = switchedOff(rasterObject(96, 60, QStringLiteral("AAAA")));
+    auto renamed = good;
+    renamed.layers.at(0).name = "renamed";
+    QVERIFY(good.rendersSamePixels(renamed));
+    QVERIFY(!good.rendersSamePixels(damaged));
+    QVERIFY(!damaged.rendersSamePixels({}));
 }
 
 void LocalMasksSpotHealTests::testIdleMaskEditsKeepHistorySavesAndLaterRendersCorrect() {
