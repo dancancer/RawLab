@@ -172,6 +172,14 @@ public struct EditorToolDraft: Codable, Equatable {
     }
     public mutating func finishInteraction() { interacting = false }
 
+    /// 丢掉离现在较远的一半历史；已经没有历史时返回 false。
+    fileprivate mutating func dropOlderHistory() -> Bool {
+        guard canUndo || canRedo else { return false }
+        undoSteps.removeFirst((undoSteps.count + 1) / 2)
+        redoSteps.removeFirst((redoSteps.count + 1) / 2)
+        return true
+    }
+
     fileprivate func mappingRasterData(_ transform: (String) throws -> String) throws -> Self {
         func mapped(_ step: EditorToolDraftStep) throws -> EditorToolDraftStep {
             EditorToolDraftStep(value: try step.value.mappingRasterData(transform), geometry: step.geometry)
@@ -339,6 +347,7 @@ public struct EditorToolDraftStore {
             self.rasterData = rasterData
         }
     }
+    private static let maximumBytes = 4 * 1024 * 1024
     public let directory: URL
     private var file: URL { directory.appendingPathComponent("active.json") }
 
@@ -355,7 +364,7 @@ public struct EditorToolDraftStore {
     public func save(identity: PhotoIdentity, draft: EditorToolDraft) throws {
         guard identity.contentIdentifier != nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的 4 MiB 上限。
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的大小上限。
         var rasterData: [String] = []
         var indices: [String: Int] = [:]
         let compact = try draft.mappingRasterData { data in
@@ -364,8 +373,14 @@ public struct EditorToolDraftStore {
             rasterData.append(data)
             return String(rasterData.count - 1)
         }
-        let record = Record(identity: identity, draft: compact, rasterData: rasterData.isEmpty ? nil : rasterData)
-        try JSONEncoder().encode(record).write(to: file, options: .atomic)
+        func encoded(_ draft: EditorToolDraft) throws -> Data {
+            try JSONEncoder().encode(Record(identity: identity, draft: draft, rasterData: rasterData.isEmpty ? nil : rasterData))
+        }
+        // 笔画很多时每一步都带着全部笔画。超过上限的文件读不回来，宁可少留几步撤销，也不能丢掉整个草稿。
+        var kept = compact
+        var data = try encoded(kept)
+        while data.count > Self.maximumBytes, kept.dropOlderHistory() { data = try encoded(kept) }
+        try data.write(to: file, options: .atomic)
     }
 
     public func load(identity: PhotoIdentity, committed: RawSettings) throws -> EditorToolDraft? {
@@ -380,7 +395,7 @@ public struct EditorToolDraftStore {
     private func read() throws -> Record? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 4 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+        guard size <= Self.maximumBytes else { throw CocoaError(.fileReadCorruptFile) }
         let stored = try JSONDecoder().decode(Record.self, from: Data(contentsOf: file))
         let rasterData = stored.rasterData ?? []
         let draft = try stored.draft.mappingRasterData { key in

@@ -66,6 +66,28 @@ import SwiftUI
             try store.clear(identity: identity)
             try check(try store.load(identity: identity, committed: masked) == nil, "A long image mask draft can be cleared")
         }
+        var painted = RawSettings.default
+        painted.localMaskSettings = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "l", name: "Brush", components: [
+            LocalMaskComponent(id: "c", payload: .brush(LocalMaskBrush(strokes: [])))
+        ])])
+        var paintDraft = EditorToolDraft.localMasks(original: painted)
+        for stroke in 0..<90 {
+            var next = paintDraft.value
+            var brush = next.localMaskSettings.layers[0].components[0].brush
+            brush.strokes.append(LocalMaskBrushStroke(points: (0..<100).map {
+                LocalMaskPoint(x: Double($0) / 101.7, y: Double(stroke) / 91.3)
+            }))
+            next.localMaskSettings.layers[0].components[0].brush = brush
+            paintDraft.update(next)
+        }
+        try store.save(identity: identity, draft: paintDraft)
+        var recovered = try checkPresent(try store.load(identity: identity, committed: painted), "90 long strokes are recovered")
+        try check(recovered.value == paintDraft.value && recovered.canUndo, "Every stroke is kept, with the latest undo steps")
+        recovered.undo()
+        paintDraft.undo()
+        try check(recovered.value == paintDraft.value, "The kept undo steps are the most recent ones")
+        try store.clear(identity: identity)
+
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
         try check(staleLens.afterSourceChange.collapsedEditorTool == nil,
             "A new photo never inherits the collapsed editor tool of the old one")
