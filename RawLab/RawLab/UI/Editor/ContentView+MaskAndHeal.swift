@@ -5,7 +5,7 @@ import RawLabNative
 import SwiftUI
 
 final class MaskCanvasGestureSession {
-    let beforeSettings: RawSettings
+    let beforeDraft: EditorToolDraft?
     let beforeLayerID: String?
     let beforeComponentID: String?
     let beforeSpotID: String?
@@ -25,7 +25,7 @@ final class MaskCanvasGestureSession {
     var spotIsStroke = false
 
     init(
-        beforeSettings: RawSettings,
+        beforeDraft: EditorToolDraft?,
         beforeLayerID: String?,
         beforeComponentID: String?,
         beforeSpotID: String?,
@@ -33,7 +33,7 @@ final class MaskCanvasGestureSession {
         eyedropperMode: Bool,
         startOutputNorm: CGPoint
     ) {
-        self.beforeSettings = beforeSettings
+        self.beforeDraft = beforeDraft
         self.beforeLayerID = beforeLayerID
         self.beforeComponentID = beforeComponentID
         self.beforeSpotID = beforeSpotID
@@ -152,7 +152,7 @@ extension ContentView {
         let hit = MaskCanvasGeometry.hitTestHandle(atViewPoint: viewPoint, state: state, imageRect: imageRect)
         let eyedropper = localMasksSelected && coordinator.maskRangeEyedropperActive && hit == nil
         let session = MaskCanvasGestureSession(
-            beforeSettings: workingSettings,
+            beforeDraft: coordinator.workspaceDraft,
             beforeLayerID: coordinator.selectedMaskLayerID,
             beforeComponentID: coordinator.selectedMaskComponentID,
             beforeSpotID: coordinator.selectedSpotHealID,
@@ -357,12 +357,12 @@ extension ContentView {
 
         guard let session else { return }
         if session.didMutateDraft {
-            coordinator.discardCanvasInteraction(restoring: session.beforeSettings)
+            coordinator.discardCanvasInteraction(restoring: session.beforeDraft)
             coordinator.selectedMaskLayerID = session.beforeLayerID
             coordinator.selectedMaskComponentID = session.beforeComponentID
             coordinator.selectedSpotHealID = session.beforeSpotID
             coordinator.cancelRulerFocus()
-            coordinator.restoreDraftControls()
+            coordinator.syncLocalWorkspaceSelectionFromSettings()
             coordinator.previewEditorDraft()
             refreshMaskOverlayIfNeeded(interactive: false)
         }

@@ -292,14 +292,15 @@ enum ImageMaskChecks {
         check(brush(1).op == .add, "erasing on an inverted layer selects more before the inversion")
         coordinator.undoEditorDraft()
 
-        let before = coordinator.workingSettings, undo = steps(coordinator)
+        coordinator.geometryGrid.toggle()
+        let before = coordinator.workspaceDraft
         coordinator.maskBrushErase = false
         let cancelled = coordinator.beginImageMaskStroke(layerID: layerID, at: .init(x: 0.5, y: 0.5))!
         coordinator.setSliderEditing(true)
         coordinator.applyImageMaskStroke(cancelled)
         coordinator.discardCanvasInteraction(restoring: before)
-        check(coordinator.workingSettings == before && steps(coordinator) == undo && coordinator.workspaceDraft?.canRedo == false
-              && !coordinator.isAdjustingSlider, "a stroke interrupted by a second finger leaves no undo or redo step")
+        check(coordinator.workspaceDraft == before && before?.canRedo == true
+              && !coordinator.isAdjustingSlider, "a stroke interrupted by a second finger leaves the undo and redo steps as they were")
 
         let line = LocalMaskBrushStroke(points: [.init(x: 0, y: 0), .init(x: 1, y: 1)])
         let full = LocalMaskBrush(strokes: Array(repeating: line, count: LocalMaskLimits.maxStrokesPerBrush))

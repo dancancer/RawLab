@@ -24,9 +24,9 @@ extension EditorCoordinator {
         restoreDraftControls()
     }
 
-    /// 放弃一次没做完的画布操作。双指缩放常先落下一指画出半笔，撤掉时不能留下可以重做的一步。
-    func discardCanvasInteraction(restoring before: RawSettings) {
-        workspaceDraft?.update(before)
+    /// 放弃一次没做完的画布操作。双指缩放常先落下一指画出半笔，撤掉后撤销和重做记录要和落指前完全一样。
+    func discardCanvasInteraction(restoring before: EditorToolDraft?) {
+        workspaceDraft = before
         isAdjustingSlider = false
     }
 

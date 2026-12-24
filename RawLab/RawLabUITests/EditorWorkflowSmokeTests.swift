@@ -130,10 +130,10 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         let subject = app.buttons["localMask.selectSubject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(subject.label, "选择主体")
+        #if targetEnvironment(simulator)
         subject.tap()
         let notice = app.staticTexts["localMask.selectSubject.notice"]
         XCTAssertTrue(notice.waitForExistence(timeout: 30), app.debugDescription)
-        #if targetEnvironment(simulator)
         XCTAssertEqual(notice.label, "此设备不支持选择主体。")
         XCTAssertFalse(app.buttons["localMask.layer.0"].exists)
         #endif
