@@ -81,12 +81,12 @@ struct LocalMaskInspector: View {
                 .foregroundStyle(.secondary)
 
             Toggle(isOn: $model.maskOverlayEnabled) {
-                Image(systemName: "square.stack.3d.up.fill")
+                Image(systemName: model.maskOverlayEnabled ? "eye" : "eye.slash")
             }
             .toggleStyle(.button)
             .controlSize(.small)
             .tint(model.maskOverlayEnabled ? Color(red: 1.0, green: 0.15, blue: 0.75) : .secondary)
-            .help(L10n.text("显示/隐藏洋红蒙版叠加 (O)"))
+            .help(L10n.text("显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)"))
             .accessibilityLabel(L10n.text("洋红蒙版叠加"))
             .accessibilityIdentifier("localMasks.overlayToggle")
             .disabled(layers.isEmpty)
@@ -127,6 +127,11 @@ struct LocalMaskInspector: View {
         let selected = layer.id == model.selectedMaskLayerID
         let modified = layer.isActive || !layer.components.isEmpty
         return HStack(spacing: 6) {
+            MaskEnabledCheckbox(isOn: layer.enabled, help: L10n.text(layer.enabled ? "停用此图层的调整" : "启用此图层的调整")) {
+                model.toggleMaskLayerEnabled(id: layer.id)
+            }
+            .accessibilityIdentifier("localMasks.layer.enabled.\(index)")
+
             if renamingLayerID == layer.id {
                 TextField(L10n.text("蒙版名称"), text: $renameDraft)
                     .textFieldStyle(.roundedBorder)
@@ -146,6 +151,7 @@ struct LocalMaskInspector: View {
                             .font(.system(size: 12, weight: selected || modified ? .semibold : .regular))
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .foregroundStyle(layer.enabled ? .primary : .secondary)
                         Spacer(minLength: 2)
                         if layer.inverted {
                             Text(L10n.text("反相"))
@@ -175,17 +181,6 @@ struct LocalMaskInspector: View {
             .buttonStyle(.borderless)
             .help(L10n.text("重命名图层"))
             .accessibilityIdentifier("localMasks.layer.rename.\(index)")
-
-            Button {
-                model.toggleMaskLayerEnabled(id: layer.id)
-            } label: {
-                Image(systemName: layer.enabled ? "eye" : "eye.slash")
-                    .font(.system(size: 11))
-                    .foregroundStyle(layer.enabled ? .primary : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(L10n.text(layer.enabled ? "隐藏图层" : "显示图层"))
-            .accessibilityIdentifier("localMasks.layer.eye.\(index)")
 
             Button {
                 model.toggleMaskLayerInverted(id: layer.id)
@@ -335,6 +330,11 @@ struct LocalMaskInspector: View {
         let selected = comp.id == model.selectedMaskComponentID
         let modified = !comp.enabled || comp.inverted || comp.opacity < 100.0
         return HStack(spacing: 6) {
+            MaskEnabledCheckbox(isOn: comp.enabled, help: L10n.text(comp.enabled ? "停用此组件" : "启用此组件")) {
+                model.updateMaskComponent(layerID: layerID, componentID: comp.id) { $0.enabled.toggle() }
+            }
+            .accessibilityIdentifier("localMasks.component.enabled.\(index)")
+
             Button {
                 model.selectedMaskComponentID = comp.id
                 if comp.kind != .luminanceRange && comp.kind != .colorRange {
@@ -384,16 +384,6 @@ struct LocalMaskInspector: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityIdentifier("localMasks.component.op.\(index)")
-
-            Button {
-                model.updateMaskComponent(layerID: layerID, componentID: comp.id) { $0.enabled.toggle() }
-            } label: {
-                Image(systemName: comp.enabled ? "eye" : "eye.slash")
-                    .font(.system(size: 10))
-                    .foregroundStyle(comp.enabled ? .primary : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("localMasks.component.eye.\(index)")
 
             Button {
                 model.updateMaskComponent(layerID: layerID, componentID: comp.id) { $0.inverted.toggle() }
@@ -582,68 +572,14 @@ struct LocalMaskInspector: View {
                 .id("radialRY.\(component.id).\(resetVersion)")
 
             case .brush(let brush):
-                Picker(L10n.text("画笔模式"), selection: $model.maskBrushErase) {
-                    Text(L10n.text("绘制")).tag(false)
-                    Text(L10n.text("擦除")).tag(true)
+                MaskBrushToolControls(model: model, resetVersion: resetVersion)
+                if model.maskBrushErase, layer.components.contains(where: { $0.kind == .raster }) {
+                    Text(L10n.text("这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("localMasks.brush.eraseHint")
                 }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .accessibilityIdentifier("localMasks.brush.erase")
-
-                Toggle(L10n.text("自动蒙版（边缘感知）"), isOn: $model.maskBrushAutoMask)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("localMasks.brush.autoMask")
-
-                ParameterRow(
-                    title: L10n.text("画笔大小"),
-                    value: Binding(
-                        get: { model.maskBrushRadius * 100.0 },
-                        set: { model.maskBrushRadius = $0 / 100.0 }
-                    ),
-                    range: 0.05...50.0,
-                    defaultValue: 3.0,
-                    unit: "%",
-                    precision: .exposure,
-                    identifier: "localMasks.brush.value.radius",
-                    externalResetRevision: resetVersion,
-                    compact: true
-                )
-
-                ParameterRow(
-                    title: L10n.text("羽化"),
-                    value: $model.maskBrushFeather,
-                    range: 0...100,
-                    defaultValue: 50,
-                    unit: "%",
-                    precision: .standard,
-                    identifier: "localMasks.brush.value.feather",
-                    externalResetRevision: resetVersion,
-                    compact: true
-                )
-
-                ParameterRow(
-                    title: L10n.text("流量"),
-                    value: $model.maskBrushFlow,
-                    range: 0...100,
-                    defaultValue: 100,
-                    unit: "%",
-                    precision: .standard,
-                    identifier: "localMasks.brush.value.flow",
-                    externalResetRevision: resetVersion,
-                    compact: true
-                )
-
-                ParameterRow(
-                    title: L10n.text("浓度"),
-                    value: $model.maskBrushDensity,
-                    range: 0...100,
-                    defaultValue: 100,
-                    unit: "%",
-                    precision: .standard,
-                    identifier: "localMasks.brush.value.density",
-                    externalResetRevision: resetVersion,
-                    compact: true
-                )
 
                 HStack {
                     Text(L10n.format("笔画：%d / %d", brush.strokes.count, LocalMaskLimits.maxStrokesPerBrush))
@@ -971,8 +907,41 @@ struct LocalMaskInspector: View {
                 )
                 .id("lspStrength.\(component.id).\(resetVersion)")
 
-            case .raster:
-                EmptyView()
+            case .raster(let raster):
+                ParameterRow(
+                    title: L10n.text("边缘羽化"),
+                    value: Binding(
+                        get: {
+                            guard case .raster(let current)? = model.selectedMaskComponent?.payload else { return raster.feather }
+                            return current.feather
+                        },
+                        set: { model.setImageMaskFeather(layerID: layer.id, componentID: component.id, feather: $0) }
+                    ),
+                    range: LocalMaskLimits.rasterFeatherRange,
+                    defaultValue: 0,
+                    unit: "%",
+                    precision: .standard,
+                    identifier: "localMasks.raster.value.feather",
+                    onEditingChanged: model.setInteracting,
+                    externalResetRevision: resetVersion,
+                    compact: true
+                )
+                .id("rasterFeather.\(component.id).\(resetVersion)")
+
+                Divider()
+                Text(L10n.text("手动修改选区"))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(L10n.text("在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.imageMaskBrushIsFull {
+                    Label(L10n.text("手动笔画已达上限。请先删除不需要的画笔组件。"), systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("localMasks.raster.brushFull")
+                }
+                MaskBrushToolControls(model: model, resetVersion: resetVersion)
             }
         }
     }
@@ -1038,7 +1007,7 @@ struct LocalMaskInspector: View {
                 .disabled(!adj.isActive)
                 .accessibilityIdentifier("localMasks.adjustments.reset")
             }
-
+            if !layer.enabled { MaskLayerDisabledNotice { model.toggleMaskLayerEnabled(id: layer.id) } }
             disclosureGroup(L10n.text("光线"), changed: lightChanged, open: $showAdjustmentsLight) {
                 ParameterRow(
                     title: L10n.text("曝光"),

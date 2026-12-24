@@ -1,0 +1,158 @@
+import AppKit
+import RawLabKit
+
+/// 在图像蒙版上手动涂抹：结果按成片像素检查，不看内部怎么存。
+extension SubjectMaskChecks {
+    static func brushChecks(_ model: EditorModel) throws {
+        // 照片 240×160，主体在 x 30..<90、y 20..<60。
+        let kept = (x: 45, y: 40), erased = (x: 75, y: 40), added = (x: 180, y: 120), untouched = (x: 150, y: 40)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        try rendered(model)
+        let before = try grayPixels(model.result!.image)
+        func changed(_ point: (x: Int, y: Int), by threshold: Int = 8) throws -> Bool {
+            let now = try grayPixels(model.result!.image)
+            let index = point.y * now.width + point.x
+            return abs(Int(now.pixels[index]) - Int(before.pixels[index])) > threshold
+        }
+        func stroke(_ point: (x: Int, y: Int), erase: Bool) throws {
+            model.maskBrushErase = erase
+            let start = LocalMaskPoint(x: (Double(point.x) - 3) / 240, y: Double(point.y) / 160)
+            guard model.beginMaskBrushStroke(at: start) else { throw NSError(domain: "stroke did not start", code: 1) }
+            model.appendMaskBrushPoint(LocalMaskPoint(x: (Double(point.x) + 3) / 240, y: Double(point.y) / 160))
+            model.endMaskBrushStroke()
+            try rendered(model); try wait("stroke save") { !model.dirty }
+        }
+        model.maskBrushRadius = 0.04; model.maskBrushFeather = 0; model.maskBrushAutoMask = false
+        model.maskBrushFlow = 100; model.maskBrushDensity = 100
+
+        let raster = try selectSubject(model)
+        let imageMask = model.selectedMaskComponentID
+        model.settings.localMaskSettings.layers[0].adjustments.exposureEv = -4
+        try check(model.saveEdits(), "darkened subject saves"); try rendered(model)
+        try check(changed(kept) && changed(erased) && !changed(added) && !changed(untouched), "the adjustment starts on the subject only")
+
+        model.maskOverlayEnabled = false
+        model.settings.localMaskSettings.layers[0].adjustments.exposureEv = -3
+        try check(model.saveEdits(), "adjustment without the overlay saves"); try rendered(model)
+        try check(changed(kept) && !changed(added), "adjustments still apply while the mask area is hidden")
+        model.maskOverlayEnabled = true
+
+        let beside = (x: 92, y: 40), layerID = model.settings.localMaskSettings.layers[0].id
+        try check(!changed(beside, by: 2), "without feather the edge is sharp")
+        let beforeFeather = model.adjustmentSession!.transactions.count
+        model.setInteracting(true)
+        for value in [20.0, 60, 100] { model.setImageMaskFeather(layerID: layerID, componentID: imageMask!, feather: value) }
+        model.setInteracting(false)
+        try rendered(model); try wait("feather save") { !model.dirty }
+        try check(changed(beside, by: 4) && changed(kept) && !changed(added), "feather softens the edge of the subject outward")
+        try check(model.adjustmentSession!.transactions.count == beforeFeather + 1, "dragging the feather slider is one undo step")
+        model.undoAdjustment(); try rendered(model)
+        try check(!changed(beside, by: 2) && model.settings.localMaskSettings.layers[0].components[0].payload == .raster(raster),
+                  "undo restores the sharp edge")
+
+        let steps = model.adjustmentSession!.transactions.count
+        try stroke(erased, erase: true)
+        try check(changed(kept) && !changed(erased), "erasing removes part of the selected subject")
+        try stroke(added, erase: false)
+        try check(changed(added) && !changed(erased) && !changed(untouched), "painting adds an area next to the subject")
+        try stroke(erased, erase: false)
+        try check(changed(erased), "painting an erased area brings it back")
+        try stroke(added, erase: true)
+        try check(!changed(added) && changed(kept), "erasing a painted area removes it again")
+        let layer = model.settings.localMaskSettings.layers[0]
+        try check(layer.components[0].payload == .raster(raster)
+            && model.selectedMaskComponentID == imageMask, "manual strokes keep the detected mask and the selection")
+        try check(model.adjustmentSession!.transactions.count == steps + 4, "each stroke is one undo step")
+        model.undoAdjustment(); try rendered(model)
+        try check(changed(added), "undo takes back the last stroke")
+        for _ in 0..<3 { model.undoAdjustment(); try rendered(model) }
+        try check(model.settings.localMaskSettings.layers[0].components.count == 1 && changed(erased) && !changed(added),
+                  "undoing every stroke leaves the detected mask")
+
+        model.toggleMaskLayerInverted(id: layer.id); try rendered(model)
+        try stroke(untouched, erase: true)
+        try check(!changed(untouched) && changed(added), "erasing works on an inverted layer")
+        try stroke(kept, erase: false)
+        try check(changed(kept), "painting works on an inverted layer")
+        try stroke(untouched, erase: false)
+        try check(changed(untouched), "an erased area comes back on an inverted layer")
+
+        try check(model.saveEdits(), "inverted strokes save")
+        try limitChecks(model, photoChanged: { try changed($0, by: $1) })
+        let count = model.settings.localMaskSettings.layers[0].components.count
+        guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.9, y: 0.9)) else { throw NSError(domain: "stroke did not start", code: 1) }
+        model.cancelMaskBrushStroke(); try rendered(model)
+        try check(model.settings.localMaskSettings.layers[0].components.count == count && model.selectedMaskComponentID == imageMask,
+                  "a cancelled stroke leaves nothing behind")
+        model.maskBrushErase = false
+        model.resetAllLocalMasks(); try check(model.saveEdits(), "brush fixture resets"); try rendered(model)
+    }
+
+    /// 笔画数和点数到上限时，要么照常生效，要么不开始画；绝不能留下无效的蒙版。
+    private static func limitChecks(_ model: EditorModel, photoChanged: ((x: Int, y: Int), Int) throws -> Bool) throws {
+        let entry = model.settings.localMaskSettings
+        func stroke(points: Int, erase: Bool) -> Bool {
+            model.maskBrushErase = erase
+            guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.2)) else { return false }
+            for index in 1..<max(2, points) { model.appendMaskBrushPoint(LocalMaskPoint(x: index % 2 == 0 ? 0.2 : 0.6, y: 0.2)) }
+            model.endMaskBrushStroke()
+            return true
+        }
+        func brush(_ op: LocalMaskBooleanOp, strokes: Int, points: Int) -> LocalMaskComponent {
+            let line = LocalMaskBrushStroke(radius: 0.01, feather: 0, flow: 100, density: 100, autoMask: false, erase: false,
+                                            points: Array(repeating: LocalMaskPoint(x: 0.01, y: 0.99), count: points))
+            return LocalMaskComponent(id: EditorModel.makeLocalID(), op: op, enabled: true, inverted: false, opacity: 100,
+                                      payload: .brush(LocalMaskBrush(strokes: Array(repeating: line, count: strokes))))
+        }
+        func start(_ brushes: [LocalMaskComponent], enabled: Bool = true) {
+            var stack = entry
+            stack.layers[0].inverted = false
+            stack.layers[0].enabled = enabled
+            stack.layers[0].components = [stack.layers[0].components[0]] + brushes
+            model.settings.localMaskSettings = stack
+        }
+        let kept = (x: 45, y: 40)
+
+        // 减去画笔满 128 笔后，擦除和绘制都继续生效。
+        start([brush(.add, strokes: 1, points: 2), brush(.subtract, strokes: 128, points: 1)]); try rendered(model)
+        try check(photoChanged(kept, 8), "a full brush far from the subject changes nothing there")
+        model.maskBrushRadius = 0.1
+        try check(stroke(points: 4, erase: true), "erasing continues after 128 strokes"); try rendered(model)
+        try check(model.settings.localMaskSettings.isValid && !photoChanged(kept, 8), "the stroke after the limit still erases")
+        try check(stroke(points: 4, erase: false), "painting continues after 128 strokes"); try rendered(model)
+        try check(model.settings.localMaskSettings.isValid && photoChanged(kept, 8), "the stroke after the limit still paints")
+
+        // 点数只剩 0...5 个时，擦除和绘制都不能超额。
+        // 只核对额度，所以停用图层，免得每次都渲染三万多个点。
+        for left in 0...5 {
+            for erase in [true, false] {
+                let total = LocalMaskLimits.maxTotalBrushPoints - left, full = LocalMaskLimits.maxPointsPerStroke
+                start([brush(.subtract, strokes: 63, points: full), brush(.add, strokes: 1, points: 1),
+                       brush(.subtract, strokes: 1, points: total - 63 * full - 1)], enabled: false)
+                let before = model.settings.localMaskSettings
+                try check(before.totalBrushPoints == total && before.isValid, "fixture leaves \(left) points")
+                model.maskBrushErase = erase
+                let reported = model.imageMaskBrushIsFull
+                let started = stroke(points: 40, erase: erase)
+                let after = model.settings.localMaskSettings
+                try check(after.isValid && started == !reported && started == (left >= (erase ? 2 : 4)) && (after != before) == started,
+                          "\(left) points left, \(erase ? "erasing" : "painting"): the stroke fits or does not start")
+            }
+        }
+
+        // 组件用满后不能再接画笔，面板要能说明。
+        start((0..<15).map { _ in brush(.add, strokes: 1, points: 1) })
+        model.maskBrushErase = true
+        try check(model.imageMaskBrushIsFull && !stroke(points: 4, erase: true), "no room for another brush is reported, not ignored")
+        // 后面的组件减去的区域也能画回来。
+        start([LocalMaskComponent(id: "r", op: .subtract, payload: .radial(LocalMaskRadial(
+            center: .init(x: 45.0 / 240, y: 0.25), radiusX: 0.1, radiusY: 0.1, rotationDeg: 0, feather: 0, midpoint: 50)))])
+        try rendered(model); try check(!photoChanged(kept, 8), "a later component removes part of the subject")
+        try check(stroke(points: 4, erase: false), "painting starts"); try rendered(model)
+        try check(photoChanged(kept, 8), "painting wins over a later component")
+
+        model.maskBrushRadius = 0.04; model.maskBrushErase = false
+        model.settings.localMaskSettings = entry
+        try check(model.saveEdits(), "limit fixture restores"); try rendered(model)
+    }
+}

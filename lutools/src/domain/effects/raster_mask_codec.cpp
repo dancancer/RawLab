@@ -1,10 +1,14 @@
 #include "domain/effects/raster_mask_codec.h"
 
+#include "domain/effects/raster_mask_feather.h"
+
 #include <zlib.h>
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -73,28 +77,29 @@ bool inflateExact(std::vector<uint8_t>& compressed, std::vector<uint8_t>& pixels
     return exact;
 }
 
-void computeBounds(RasterMaskImage& image) {
+std::optional<RasterMaskRect> nonZeroRect(const RasterMaskImage& image) {
     const auto nonZero = [](uint8_t value) { return value != 0u; };
     const size_t width = image.width;
-    size_t minX = width, maxX = 0, minY = 0, maxY = 0;
-    bool any = false;
+    std::optional<RasterMaskRect> rect;
     for (size_t y = 0; y < image.height; ++y) {
         const auto row = image.pixels.begin() + static_cast<std::ptrdiff_t>(y * width);
         const auto rowEnd = row + static_cast<std::ptrdiff_t>(width);
         const auto first = std::find_if(row, rowEnd, nonZero);
         if (first == rowEnd) continue;
         const auto last = std::find_if(std::make_reverse_iterator(rowEnd), std::make_reverse_iterator(first), nonZero);
-        minX = std::min(minX, static_cast<size_t>(first - row));
-        maxX = std::max(maxX, static_cast<size_t>(last.base() - row) - 1u);
-        if (!any) minY = y;
-        maxY = y;
-        any = true;
+        if (!rect) rect = RasterMaskRect{width, y, 0, y};
+        rect->x0 = std::min(rect->x0, static_cast<size_t>(first - row));
+        rect->x1 = std::max(rect->x1, static_cast<size_t>(last.base() - row));
+        rect->y1 = y + 1u;
     }
-    if (!any) return;
-    image.bounds[0] = (static_cast<float>(minX) - 1.0f) / static_cast<float>(image.width);
-    image.bounds[1] = (static_cast<float>(minY) - 1.0f) / static_cast<float>(image.height);
-    image.bounds[2] = (static_cast<float>(maxX) + 2.0f) / static_cast<float>(image.width);
-    image.bounds[3] = (static_cast<float>(maxY) + 2.0f) / static_cast<float>(image.height);
+    return rect;
+}
+
+void computeBounds(RasterMaskImage& image, const RasterMaskRect& rect) {
+    image.bounds[0] = (static_cast<float>(rect.x0) - 1.0f) / static_cast<float>(image.width);
+    image.bounds[1] = (static_cast<float>(rect.y0) - 1.0f) / static_cast<float>(image.height);
+    image.bounds[2] = (static_cast<float>(rect.x1) + 1.0f) / static_cast<float>(image.width);
+    image.bounds[3] = (static_cast<float>(rect.y1) + 1.0f) / static_cast<float>(image.height);
 }
 
 uint64_t hashContent(const RasterMaskImage& image) noexcept {
@@ -106,13 +111,18 @@ uint64_t hashContent(const RasterMaskImage& image) noexcept {
     combine(image.width);
     combine(image.height);
     for (const char c : image.data) combine(static_cast<unsigned char>(c));
+    if (image.feather > 0.0f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &image.feather, sizeof(bits));
+        combine(bits);
+    }
     return h;
 }
 
 }
 
 std::shared_ptr<const RasterMaskImage> decodeRasterMask(
-    uint32_t width, uint32_t height, std::string data, const char** outError
+    uint32_t width, uint32_t height, std::string data, const char** outError, float feather
 ) {
     const auto fail = [&](const char* message) {
         if (outError) *outError = message;
@@ -122,6 +132,7 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
         return fail("width and height must be in [1, 2048]");
     }
     if (data.size() > kRasterMaskMaxDataChars) return fail("data exceeds 262144 characters");
+    if (!(feather >= 0.0f && feather <= kRasterMaskMaxFeather)) return fail("feather must be in [0, 100]");
     std::vector<uint8_t> compressed;
     if (!decodeBase64(data, compressed)) return fail("data is not canonical base64");
     auto image = std::make_shared<RasterMaskImage>();
@@ -130,8 +141,14 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
     image->pixels.resize(static_cast<size_t>(width) * height);
     if (!inflateExact(compressed, image->pixels)) return fail("data does not inflate to exactly width*height bytes");
     image->data = std::move(data);
+    image->feather = feather;
     image->contentHash = hashContent(*image);
-    computeBounds(*image);
+    if (auto content = nonZeroRect(*image)) {
+        featherRasterMask(image->pixels, width, height, *content, feather);
+        // 很小的孤立选区可能被柔化到 0。
+        if (feather > 0.0f) content = nonZeroRect(*image);
+        if (content) computeBounds(*image, *content);
+    }
     return image;
 }
 

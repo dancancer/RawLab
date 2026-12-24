@@ -135,7 +135,8 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
                 const QJsonObject raster = candidate.value(QStringLiteral("raster")).toObject();
                 const QStringList keys = given.keys();
                 if (!hasId(candidate) || !std::all_of(keys.begin(), keys.end(), [&](const QString& key) {
-                        return raster.value(key) == given.value(key);
+                        // 羽化是可以改的参数，不用来认蒙版。
+                        return key == QStringLiteral("feather") || raster.value(key) == given.value(key);
                     })) {
                     continue;
                 }
@@ -143,6 +144,9 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
                 match = raster;
             }
             if (match.isEmpty()) throw notFound(id);
+            if (given.contains(QStringLiteral("feather"))) {
+                match.insert(QStringLiteral("feather"), given.value(QStringLiteral("feather")));
+            }
             component.insert(QStringLiteral("raster"), match);
             components.replace(ci, component);
         }

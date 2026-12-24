@@ -125,6 +125,7 @@ A `raster` component (`v28+`, SDR only) stores the finished mask instead of a re
 - `width`, `height`: `1..2048`. `encoding`: only `"zlib-r8"`.
 - `data`: canonical padded base64 of a zlib stream that inflates to exactly `width * height` bytes, row-major from the top-left. Wrong length, trailing bytes, or non-canonical base64 rejects the document.
 - `source` (optional): printable ASCII, at most `64` bytes. Records where the mask came from; it never affects pixels or cache keys. An empty string is read as absent and is not written back. A `;lens=` suffix marks the distortion settings the mask was made with; the Mac app uses it to suggest a new selection, other clients keep it as is.
+- `feather` (optional, `0..100`, default `0`): softens the edge inward and outward when rendering; `data` keeps the original mask. `100` is a Gaussian blur with a sigma of 3% of the long edge.
 - Limits: `262144` characters per `data`; `655360` characters and `8388608` pixels for all raster components of a recipe.
 - Sampling: the mask covers the uncropped, oriented source frame `[0, 1]^2` with pixel-centred bilinear interpolation clamped at the edges; the weight outside the frame is `0`. `op`, `inverted`, and `opacity` work as for other components.
 - Encode and decode only through [`sony2fuji_raster_mask.h`](../include/sony2fuji/ffi/sony2fuji_raster_mask.h); clients keep `data` opaque.
@@ -145,7 +146,7 @@ A `raster` component (`v28+`, SDR only) stores the finished mask instead of a re
   - `0x0700..0x070E`: HDR settings (`HdrProcessingVersion`..`HdrBaseColor`, with `0x070D = HdrOutputEnabled`).
   - `0x0800..0x0814`: HDR `camera_development` (`HdrCamDev*`, including `HdrCamDevCaptureSharpening*` `0x0810..0x0814`).
   - `0x0900..0x091F`: Reserved for Analog extension.
-  - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only). A raster component (kind `6`, `v28+`) continues with `width:u32, height:u32, source` (length-prefixed), `data` (length-prefixed ASCII); a frame that declares a lower `SchemaVersion` is rejected.
+  - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only). A raster component (kind `6`, `v28+`) continues with `width:u32, height:u32, feather:f32, source` (length-prefixed), `data` (length-prefixed ASCII); a frame that declares a lower `SchemaVersion` is rejected.
 
 ---
 

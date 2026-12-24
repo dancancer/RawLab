@@ -42,7 +42,7 @@ EditRasterMaskConfig rasterMaskToEdit(const RasterMask& mask);
 RasterMask parseRasterMaskJson(const nlohmann::json& node, const std::string& path, RasterMaskBudget& budget);
 nlohmann::json rasterMaskToJson(const EditRasterMaskConfig& config);
 
-// RFB1 LocalMasks 载荷里 kind=6 之后的部分：u32 width, u32 height, label source, u32 dataLen, data。
+// RFB1 LocalMasks 载荷里 kind=6 之后的部分：u32 width, u32 height, f32 feather, label source, u32 dataLen, data。
 void appendRasterMaskBlob(std::vector<uint8_t>& out, const RasterMask& mask);
 bool decodeRasterMaskBlob(const uint8_t* data, size_t size, size_t& pos, RasterMaskBudget& budget, RasterMask& out);
 

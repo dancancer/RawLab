@@ -278,6 +278,8 @@
 "停止" = "Arrêter";
 "停止接管" = "Arrêter le contrôle";
 "停用" = "Désactivé";
+"停用此图层的调整" = "Désactiver les réglages de ce calque";
+"停用此组件" = "Désactiver ce composant";
 "像素" = "Pixels";
 "允许云端预览" = "Autoriser l'aperçu cloud";
 "允许使用统计" = "Autoriser l’analyse d’utilisation";
@@ -429,6 +431,8 @@
 "向左滚动%@" = "Faire défiler %@ vers la gauche";
 "启用" = "Activer";
 "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。" = "Bloque toute requête réseau sortante sauf 127.0.0.1, localhost et ::1.";
+"启用此图层的调整" = "Activer les réglages de ce calque";
+"启用此组件" = "Activer ce composant";
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
@@ -442,6 +446,7 @@
 "在参考视图中对比" = "Comparer dans la vue de référence";
 "在照片上取色并上下拖动" = "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas";
 "在照片上拖动起点、终点或中点调整渐变。" = "Faites glisser les poignées de début, de fin ou le point médian sur la photo pour régler le dégradé.";
+"在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Cliquez jusqu'à 4 points de référence sur le canevas (peau, ciel) pour guider l'étalonnage.";
 "在目录树中定位" = "Afficher dans l’arborescence des dossiers";
 "在细节中调整" = "Régler dans Détail";
@@ -722,8 +727,10 @@
 "所选调整与目标不兼容，请调整范围或跳过目标。" = "Ces réglages sont incompatibles avec cette photo. Modifiez la sélection ou ignorez-la.";
 "所选镜头不可用" = "Objectif sélectionné indisponible";
 "手动" = "Manuel";
+"手动修改选区" = "Modifier la sélection à la main";
 "手动指定等效焦距" = "Forcer la focale éq. 35 mm";
 "手动源" = "Source manuelle";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.";
 "手动迫冲/降冲 ISO" = "ISO poussé/retenu manuel";
 "手动选择" = "Sélection manuelle";
 "打开 RAW" = "Ouvrir RAW";
@@ -914,12 +921,12 @@
 "明度：从暗到亮。" = "Luminosité : du sombre au clair.";
 "明暗" = "Tons";
 "显示 %@" = "Affichage de %@";
-"显示/隐藏洋红蒙版叠加 (O)" = "Afficher/Masquer l’incrustation magenta du masque (O)";
 "显示作用蒙版" = "Afficher le masque d'effet";
 "显示图像" = "Image affichée";
 "显示对焦点" = "Afficher le point AF";
 "显示成片" = "Afficher la photo exportée";
 "显示或收起文件树" = "Afficher ou masquer l’arborescence des fichiers";
+"显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)" = "Afficher ou masquer la zone du masque en magenta sans modifier les réglages (O)";
 "显示裁切提示" = "Afficher les alertes d'écrêtage";
 "显示裁剪三分网格" = "Afficher la grille des tiers du recadrage";
 "显示输出高光与黑位裁切" = "Afficher l'écrêtage des hautes lumières et du niveau de noir de la sortie";
@@ -1095,6 +1102,7 @@
 "此 XMP 文件为参数预设，不含 LUT 查找表" = "Ce fichier XMP est un préréglage paramétrique sans table LUT";
 "此 XMP 文件没有可导入的调整参数。" = "Ce fichier XMP ne contient aucun paramètre de réglage mappable.";
 "此像素不可取样。" = "Ce pixel ne peut pas être échantillonné.";
+"此图层已停用，调整不会生效。" = "Ce calque est désactivé ; ses réglages n’ont aucun effet.";
 "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。" = "Aucun composant dans ce calque. Utilisez +, − ou ∩ pour en ajouter un.";
 "此外观已不在外观库中。" = "Ce look n'est plus dans la bibliothèque de looks.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Ce look ne peut pas être lu. Il est peut-être endommagé ou provient d’une version incompatible.";
@@ -1516,6 +1524,7 @@
 "输出锐化" = "Netteté de sortie";
 "输出颜色" = "Espace couleur en sortie";
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Les proportions aux limites sont indicatives ; elles ne permettent pas de conclure que la configuration ou le rendu est erroné.";
+"边缘羽化" = "Adoucissement du bord";
 "边缘蒙版预览" = "Aperçu du masque de contour";
 "边缘边界" = "Gestion des bords";
 "边角半径补偿" = "Renforcement rayon coins";
@@ -1526,6 +1535,7 @@
 "返回选片集合" = "Revenir à la collection de photos";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.";
 "这台 Mac 不支持选择主体。" = "La sélection du sujet n’est pas prise en charge sur ce Mac.";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
 "迭代次数" = "Itérations";
 "退出参考视图" = "Quitter la vue de référence";
 "退出白平衡吸管" = "Quitter la pipette BB";

@@ -21,16 +21,19 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
     public int Height { get; }
     public string Data { get; }
     public string? Source { get; }
+    /// <summary>0..100，渲染时柔化选区边缘；Data 始终是羽化前的蒙版。</summary>
+    public double Feather { get; }
     // 每次编辑都会重新校验整个栈；数据不可变，字符集只扫描一次。
     public bool IsValid { get; }
 
-    public LocalMaskRasterParams(int width, int height, string data, string? source = null)
+    public LocalMaskRasterParams(int width, int height, string data, string? source = null, double feather = 0)
     {
         Width = width;
         Height = height;
         Data = data ?? throw new ArgumentNullException(nameof(data));
         Source = source;
-        IsValid = width is >= 1 and <= MaxSide && height is >= 1 and <= MaxSide && IsBase64(data) &&
+        Feather = feather;
+        IsValid = width is >= 1 and <= MaxSide && height is >= 1 and <= MaxSide && IsBase64(data) && feather is >= 0 and <= 100 &&
             (source == null || (source.Length <= MaxSourceBytes && source.All(c => c is >= ' ' and <= '~')));
     }
 
@@ -40,11 +43,11 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
     }
 
     public bool Equals(LocalMaskRasterParams? other) =>
-        other != null && Width == other.Width && Height == other.Height && Source == other.Source && Data == other.Data;
+        other != null && Width == other.Width && Height == other.Height && Source == other.Source && Feather == other.Feather && Data == other.Data;
 
     public override bool Equals(object? obj) => obj is LocalMaskRasterParams other && Equals(other);
 
-    public override int GetHashCode() => HashCode.Combine(Width, Height, Data, Source);
+    public override int GetHashCode() => HashCode.Combine(Width, Height, Data, Source, Feather);
 
     private static bool IsBase64(string data)
     {
@@ -69,14 +72,15 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
 
     internal static LocalMaskRasterParams ReadJson(JsonElement el)
     {
-        LocalMaskValidation.RejectUnknownKeys(el, "width", "height", "encoding", "data", "source");
+        LocalMaskValidation.RejectUnknownKeys(el, "width", "height", "encoding", "data", "source", "feather");
         if (LocalMaskValidation.ReadRequiredString(el, "encoding") != Encoding)
             throw new InvalidDataException("Unsupported local mask raster encoding.");
         var raster = new LocalMaskRasterParams(
             ReadSide(el, "width"),
             ReadSide(el, "height"),
             LocalMaskValidation.ReadRequiredString(el, "data"),
-            el.TryGetProperty("source", out _) ? LocalMaskValidation.ReadRequiredString(el, "source") : null);
+            el.TryGetProperty("source", out _) ? LocalMaskValidation.ReadRequiredString(el, "source") : null,
+            LocalMaskValidation.ReadDouble(el, "feather", 0.0));
         raster.Validate();
         return raster;
     }
@@ -98,6 +102,7 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
         // 默认编码器把每个 '+' 写成 6 个字符的 \u002B，会让大蒙版更早碰到 1 MiB 文档上限；base64 字符集无需转义。
         writer.WriteString("data", JsonEncodedText.Encode(Data, JavaScriptEncoder.UnsafeRelaxedJsonEscaping));
         if (Source != null) writer.WriteString("source", Source);
+        if (Feather != 0) writer.WriteNumber("feather", Feather);
         writer.WriteEndObject();
     }
 

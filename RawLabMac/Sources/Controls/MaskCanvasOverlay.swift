@@ -59,9 +59,9 @@ struct MaskCanvasOverlay: View {
                     drawLinearHandles(linear, in: &context)
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
-                case .brush:
+                case .brush, .raster:
                     if !spacePanActive { drawBrushCursor(in: &context) }
-                case .luminanceRange, .colorRange, .lowSatProtect, .raster:
+                case .luminanceRange, .colorRange, .lowSatProtect:
                     break
                 }
             } else if !spacePanActive {
@@ -265,21 +265,7 @@ struct MaskCanvasOverlay: View {
 
         let outerR = max(2.0, rPts)
         let innerR = max(1.0, outerR * CGFloat(max(0.0, 1.0 - model.maskBrushFeather / 100.0)))
-        let activeLayer = model.selectedMaskLayer
-        let activeComp: LocalMaskComponent? = {
-            if let comp = model.selectedMaskComponent, comp.kind == .brush { return comp }
-            return activeLayer?.components.first { $0.kind == .brush }
-        }()
-        let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
-        let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
-        let cursorErases = EditorModel.brushStrokePreviewBehavior(
-            erase: model.maskBrushErase,
-            op: activeComp?.op ?? .add,
-            componentInverted: activeComp?.inverted ?? false,
-            layerInverted: activeLayer?.inverted ?? false,
-            isFirstEnabledComponent: isFirstEnabled
-        ).erases
-        let ringColor: Color = cursorErases ? .orange : .white
+        let ringColor: Color = model.maskBrushCursorErases ? .orange : .white
 
         let outerRect = CGRect(x: hover.x - outerR, y: hover.y - outerR, width: outerR * 2, height: outerR * 2)
         context.stroke(Path(ellipseIn: outerRect), with: .color(.black.opacity(0.6)), lineWidth: 2.2)
@@ -597,7 +583,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                             dragMode = mode
                             return
                         }
-                    case .brush:
+                    case .brush, .raster:
                         if owner.imageRect.contains(pt),
                            let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
                             if owner.model.beginMaskBrushStroke(at: LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y))) {
@@ -605,7 +591,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                                 return
                             }
                         }
-                    case .luminanceRange, .colorRange, .lowSatProtect, .raster:
+                    case .luminanceRange, .colorRange, .lowSatProtect:
                         break
                     }
                 } else {

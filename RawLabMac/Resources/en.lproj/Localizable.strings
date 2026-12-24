@@ -278,6 +278,8 @@
 "停止" = "Stop";
 "停止接管" = "Stop Takeover";
 "停用" = "Off";
+"停用此图层的调整" = "Turn off this layer's adjustments";
+"停用此组件" = "Turn off this component";
 "像素" = "Pixels";
 "允许云端预览" = "Allow Cloud Preview";
 "允许使用统计" = "Allow usage analytics";
@@ -429,6 +431,8 @@
 "向左滚动%@" = "Scroll %@ to the left";
 "启用" = "Enable";
 "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。" = "Blocks all outbound network requests except 127.0.0.1, localhost, and ::1.";
+"启用此图层的调整" = "Turn on this layer's adjustments";
+"启用此组件" = "Turn on this component";
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
@@ -442,6 +446,7 @@
 "在参考视图中对比" = "Compare in Reference View";
 "在照片上取色并上下拖动" = "Sample the photo and drag up or down";
 "在照片上拖动起点、终点或中点调整渐变。" = "Drag start, end, or midpoint handles on the photo to adjust the gradient.";
+"在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Click up to 4 reference points on the canvas (e.g., skin or sky) to guide color grading.";
 "在目录树中定位" = "Reveal in Folder Tree";
 "在细节中调整" = "Adjust in Detail";
@@ -722,8 +727,10 @@
 "所选调整与目标不兼容，请调整范围或跳过目标。" = "These adjustments are incompatible with this photo. Change the scope or skip it.";
 "所选镜头不可用" = "Selected Lens Unavailable";
 "手动" = "Manual";
+"手动修改选区" = "Edit Selection by Hand";
 "手动指定等效焦距" = "Override 35mm Focal Length";
 "手动源" = "Manual Source";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "No more brush strokes fit. Delete brush components you don't need first.";
 "手动迫冲/降冲 ISO" = "Manual Push/Pull ISO";
 "手动选择" = "Manual Selection";
 "打开 RAW" = "Open RAW";
@@ -914,12 +921,12 @@
 "明度：从暗到亮。" = "Lightness: from dark to light.";
 "明暗" = "Tone";
 "显示 %@" = "Showing %@";
-"显示/隐藏洋红蒙版叠加 (O)" = "Show/Hide Magenta Mask Overlay (O)";
 "显示作用蒙版" = "Show Effect Mask";
 "显示图像" = "Display image";
 "显示对焦点" = "Show Focus Point";
 "显示成片" = "Show Exported Photo";
 "显示或收起文件树" = "Show or hide the file tree";
+"显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)" = "Show or hide the magenta mask area without changing the adjustments (O)";
 "显示裁切提示" = "Show clipping warnings";
 "显示裁剪三分网格" = "Show Rule of Thirds Crop Grid";
 "显示输出高光与黑位裁切" = "Show output highlight and black-level clipping";
@@ -1095,6 +1102,7 @@
 "此 XMP 文件为参数预设，不含 LUT 查找表" = "This XMP file is a parametric preset without a LUT table";
 "此 XMP 文件没有可导入的调整参数。" = "This XMP file contains no mappable adjustment parameters.";
 "此像素不可取样。" = "This pixel cannot be sampled.";
+"此图层已停用，调整不会生效。" = "This layer is off, so its adjustments have no effect.";
 "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。" = "No components in this layer. Use +, −, or ∩ to add a mask component.";
 "此外观已不在外观库中。" = "This look is no longer in the look library.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "This look cannot be read. It may be damaged or from an incompatible version.";
@@ -1516,6 +1524,7 @@
 "输出锐化" = "Output Sharpening";
 "输出颜色" = "Output color space";
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Boundary ratios are for observation only; they cannot establish that a configuration or look is wrong.";
+"边缘羽化" = "Edge Feather";
 "边缘蒙版预览" = "Edge Mask Preview";
 "边缘边界" = "Edge Handling";
 "边角半径补偿" = "Corner Radius Boost";
@@ -1526,6 +1535,7 @@
 "返回选片集合" = "Return to photo collection";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.";
 "迭代次数" = "Iterations";
 "退出参考视图" = "Exit Reference View";
 "退出白平衡吸管" = "Exit WB Eyedropper";

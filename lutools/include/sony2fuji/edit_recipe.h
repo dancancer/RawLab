@@ -184,6 +184,7 @@ struct EditRasterMaskConfig {
     uint32_t height = 0;
     std::string data;
     std::string source;
+    float feather = 0.0f;  // 0..100，渲染时柔化选区边缘，data 不变
 };
 
 struct EditMaskComponentConfig {

@@ -44,6 +44,13 @@ public sealed class LocalMaskRasterTests
         var anonymous = RoundTrip(Stack(Component(Raster(source: null))));
         Assert.Null(anonymous.Layers[0].Components[0].Raster!.Source);
         Assert.DoesNotContain("source", JsonSerializer.Serialize(anonymous));
+        Assert.DoesNotContain("\"feather\":12.5", JsonSerializer.Serialize(anonymous));
+
+        var soft = Stack(Component(new LocalMaskRasterParams(3, 2, Data, "s/1", 12.5)));
+        Assert.Equal(12.5, RoundTrip(soft).Layers[0].Components[0].Raster!.Feather);
+        Assert.Equal(soft, RoundTrip(soft));
+        Assert.NotEqual(soft, Stack(Component(Raster(source: "s/1"))));
+        Assert.False(new LocalMaskRasterParams(3, 2, Data, null, -1).IsValid || new LocalMaskRasterParams(3, 2, Data, null, 100.5).IsValid);
 
         var plus = string.Concat(Enumerable.Repeat("A+/9", 1000));
         Assert.Contains(plus, JsonSerializer.Serialize(Stack(Component(Raster(plus)))));
@@ -86,12 +93,12 @@ public sealed class LocalMaskRasterTests
     public void Rfb1PayloadMatchesTheHandWrittenContractBytes()
     {
         var comp = new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1", op: LocalMaskOp.Intersect,
-            enabled: true, inverted: true, opacity: 50.0, raster: new LocalMaskRasterParams(1536, 1024, "AQ+/Zg==", "s/1"));
+            enabled: true, inverted: true, opacity: 50.0, raster: new LocalMaskRasterParams(1536, 1024, "AQ+/Zg==", "s/1", 12.5));
         var expected = Convert.FromHexString(string.Concat("""
             01000000  01000000
             01000000 6D  01000000 53  01  0000C842  01000000
             02000000 6331  06000000  02000000  03  00004842
-            00060000  00040000
+            00060000  00040000  00004841
             03000000 732F31
             08000000 41512B2F5A673D3D
             """.Where(c => !char.IsWhiteSpace(c))) + new string('0', 17 * 8));

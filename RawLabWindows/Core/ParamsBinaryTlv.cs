@@ -589,6 +589,7 @@ internal static partial class ParamsBinaryTlv
                         case LocalMaskComponentKind.Raster:
                             WriteU32(buf, (uint)comp.Raster!.Width);
                             WriteU32(buf, (uint)comp.Raster.Height);
+                            WriteF32(buf, (float)comp.Raster.Feather);
                             WriteLabel(buf, comp.Raster.Source ?? "");
                             WriteLabel(buf, comp.Raster.Data);
                             break;

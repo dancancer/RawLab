@@ -132,7 +132,10 @@ bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
             for (const Json* candidate : rasters) {
                 const Json& raster = candidate->at("raster");
                 bool same = labelAt(*candidate, "id") == id && raster.is_object();
-                for (const auto& field : given.items()) same = same && raster.value(field.key(), Json()) == field.value();
+                for (const auto& field : given.items()) {
+                    // 羽化是可以改的参数，不用来认蒙版。
+                    if (field.key() != "feather") same = same && raster.value(field.key(), Json()) == field.value();
+                }
                 if (!same) continue;
                 if (match && *match != raster) reject(id);
                 match = &raster;
@@ -140,6 +143,7 @@ bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
             if (!match) reject(id);
             component["kind"] = "raster";
             component["raster"] = *match;
+            if (given.contains("feather")) component["raster"]["feather"] = given.at("feather");
         }
     }
     giveFreeIds(layers, "mask", "-");

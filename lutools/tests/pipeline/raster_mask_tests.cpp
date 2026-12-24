@@ -43,10 +43,10 @@ std::vector<uint8_t> noisePixels(size_t count, uint32_t seed) {
     return out;
 }
 
-RasterMask makeRaster(uint32_t width, uint32_t height, const std::string& data, const std::string& source = {}) {
+RasterMask makeRaster(uint32_t width, uint32_t height, const std::string& data, const std::string& source = {}, float feather = 0.0f) {
     RasterMask mask;
     const char* error = nullptr;
-    mask.image = decodeRasterMask(width, height, data, &error);
+    mask.image = decodeRasterMask(width, height, data, &error, feather);
     REQUIRE(mask.image != nullptr, std::string("decode fixture: ") + (error ? error : ""));
     mask.source = source;
     return mask;
@@ -255,6 +255,47 @@ void testIdentity() {
           "copying an edit must share the decoded pixels");
 }
 
+// 左半边全选。羽化应当以边缘为中心两侧对称，画面边上不变淡。
+void testFeather() {
+    constexpr uint32_t width = 1000, height = 600;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = i % width < width / 2 ? 255 : 0;
+    const std::string data = encode(pixels, width, height);
+    const auto image = [&](float feather) { return makeRaster(width, height, data, {}, feather).image; };
+    CHECK(image(0.0f)->pixels == pixels, "no feather leaves the mask as stored");
+
+    // 100 对应 sigma = 长边的 3%，边缘外 1 个 sigma 处应剩 15.87%。
+    const auto soft = image(100.0f);
+    const auto at = [&](const RasterMaskImage& mask, size_t x, size_t y) { return mask.pixels[y * width + x] / 255.0f; };
+    CHECK(std::abs(at(*soft, 499, 300) + at(*soft, 500, 300) - 1.0f) < 0.01f, "the edge stays where it was");
+    CHECK(std::abs(at(*soft, 529, 300) - 0.1587f) < 0.02f && std::abs(at(*soft, 470, 300) - 0.8413f) < 0.02f,
+          "feather 100 spreads the edge by 3% of the long edge on both sides");
+    CHECK(soft->pixels[0] == 255 && soft->pixels[width * (height - 1u)] == 255 && at(*soft, 999, 0) == 0.0f,
+          "a mask that touches the frame stays solid there");
+    CHECK(at(*soft, 470, 0) == at(*soft, 470, 300) && soft->data == data, "rows match and the stored data is unchanged");
+    CHECK(soft->bounds[2] > image(0.0f)->bounds[2] + 0.05f && soft->bounds[2] < 0.7f, "the render bounds grow with the soft edge");
+
+    float previous = at(*image(0.0f), 500, 300);
+    for (const float feather : {0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 10.0f, 30.0f, 100.0f}) {
+        const float now = at(*image(feather), 500, 300);
+        CHECK(now > previous && now < 0.5f, "every step makes the edge softer: " + std::to_string(feather));
+        previous = now;
+    }
+
+    std::vector<uint8_t> dot(9, 0);
+    dot[4] = 255;
+    const auto tiny = makeRaster(3, 3, encode(dot, 3, 3), {}, 100.0f).image;
+    CHECK(tiny->pixels[4] > 0 && tiny->pixels[4] <= 255, "a 3x3 mask can be feathered");
+
+    const auto stack = [&](float feather) { return stackOf({rasterComponent(makeRaster(width, height, data, "a/1", feather))}); };
+    CHECK(hashLocalMaskStack(stack(0.0f)) != hashLocalMaskStack(stack(10.0f)) &&
+          hashLocalMaskStack(stack(10.0f)) != hashLocalMaskStack(stack(10.5f)) && !(stack(10.0f) == stack(10.5f)),
+          "feather takes part in the render hash and in equality");
+    for (const float bad : {-0.1f, 100.1f, std::nanf("")}) {
+        CHECK(!decodeRasterMask(width, height, data, nullptr, bad), "feather outside 0..100 is rejected");
+    }
+}
+
 std::string componentJson(uint32_t width, uint32_t height, const std::string& data, const std::string& extra = {}) {
     return R"({"kind":"raster","op":"add","raster":{"width":)" + std::to_string(width) + R"(,"height":)" +
         std::to_string(height) + R"(,"encoding":"zlib-r8","data":")" + data + "\"" + extra + "}}";
@@ -315,6 +356,17 @@ void testJson() {
     const std::string canonical = serializeEditRecipe(emptyLabel);
     CHECK(canonical == serializeEditRecipe(unlabelled) && canonical.find("\"source\"") == std::string::npos,
           "an empty source means no source and is left out of the output");
+
+    EditRecipe soft, notSoft;
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"feather":12.5)")), soft, error), error);
+    REQUIRE(parseEditRecipe(recipeJson(28, componentJson(2, 2, k2x2, R"(,"feather":0)")), notSoft, error), error);
+    CHECK(soft.localMasks.layers[0].components[0].raster.feather == 12.5f &&
+          nlohmann::json::parse(serializeEditRecipe(soft))["edits"]["local_masks"]["layers"][0]["components"][0]["raster"]["feather"] == 12.5,
+          "feather must survive parsing and writing");
+    CHECK(serializeEditRecipe(notSoft) == serializeEditRecipe(unlabelled), "feather 0 is left out of the output");
+    for (const char* bad : {R"(,"feather":-1)", R"(,"feather":100.5)", R"(,"feather":"10")", R"(,"feather":null)"}) {
+        CHECK(!parses(recipeJson(28, componentJson(2, 2, k2x2, bad))), std::string("bad feather") + bad);
+    }
 
     recipe.schemaVersion = 27;
     bool threw = false;
@@ -381,7 +433,7 @@ void testStackLimits() {
 void testBinaryFrame() {
     CanonicalEditState state;
     state.schemaVersion = 28u;
-    state.localMasks = stackOf({rasterComponent(makeRaster(4, 3, k4x3, "apple-vision/subject/1"))});
+    state.localMasks = stackOf({rasterComponent(makeRaster(4, 3, k4x3, "apple-vision/subject/1", 12.5f))});
     const auto decode = [](const std::vector<uint8_t>& frame, CanonicalEditState& out) {
         tlv::FrameOp op{};
         return tlv::decodeEditStateBinaryFrame(frame.data(), frame.size(), false, {}, out, op);
@@ -413,12 +465,12 @@ void testBinaryFrame() {
     // 手工拼 kind=6 之后的字节，锁定字段顺序与小端布局。
     std::vector<uint8_t> tail;
     appendRasterMaskBlob(tail, state.localMasks.layers[0].components[0].raster);
-    std::vector<uint8_t> expected = {4, 0, 0, 0, 3, 0, 0, 0, 22, 0, 0, 0};
+    std::vector<uint8_t> expected = {4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0x48, 0x41, 22, 0, 0, 0};
     const std::string source = "apple-vision/subject/1", data = k4x3;
     expected.insert(expected.end(), source.begin(), source.end());
     expected.insert(expected.end(), {static_cast<uint8_t>(data.size()), 0, 0, 0});
     expected.insert(expected.end(), data.begin(), data.end());
-    CHECK(tail == expected, "raster payload layout: width, height, source label, data length, data");
+    CHECK(tail == expected, "raster payload layout: width, height, feather, source label, data length, data");
     for (size_t size = 0; size < tail.size(); ++size) {
         size_t pos = 0;
         RasterMaskBudget budget;
@@ -438,6 +490,7 @@ int main() {
         testSampling();
         testSparseMaskAndRegions();
         testIdentity();
+        testFeather();
         testJson();
         testTransfer();
         testStackLimits();

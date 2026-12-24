@@ -1,7 +1,7 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
-> **Scope**: `lutools/src/` (533 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Scope**: `lutools/src/` (541 files across 8 unidirectional layers + independent `analog/` plugin).
 > **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
 This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
@@ -121,7 +121,7 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ## 4. Complete File-by-File Bijection Table (533 Files)
 
-Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 533 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (540 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 541 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -484,6 +484,8 @@ Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/raster_mask.h` | `lutools/src/domain/effects/raster_mask.h` | Layer 4 (`domain`) | Immutable raster mask pixels, sampling and stack budget |
 | `lutools/src/domain/effects/raster_mask_codec.cpp` | `lutools/src/domain/effects/raster_mask_codec.cpp` | Layer 4 (`domain`) | zlib-r8 base64 raster mask encoder & bounded decoder |
 | `lutools/src/domain/effects/raster_mask_codec.h` | `lutools/src/domain/effects/raster_mask_codec.h` | Layer 4 (`domain`) | zlib-r8 base64 raster mask encoder & bounded decoder |
+| `lutools/src/domain/effects/raster_mask_feather.cpp` | `lutools/src/domain/effects/raster_mask_feather.cpp` | Layer 4 (`domain`) | Soft edges for raster masks |
+| `lutools/src/domain/effects/raster_mask_feather.h` | `lutools/src/domain/effects/raster_mask_feather.h` | Layer 4 (`domain`) | Soft edges for raster masks |
 | `lutools/src/domain/effects/wavelet_cache.h` | `lutools/src/domain/effects/wavelet_cache.h` | Layer 4 (`domain`) | Wavelet decomposition cache entry POD |
 | `lutools/src/domain/effects/wavelet_denoise.h` | `lutools/src/domain/effects/wavelet_denoise.h` | Layer 4 (`domain`) | Wavelet denoise parameters & diagnostics contract |
 | `lutools/src/domain/effects/wavelet_tile.h` | `lutools/src/domain/effects/wavelet_tile.h` | Layer 4 (`domain`) | Wavelet tile strip layout helper |

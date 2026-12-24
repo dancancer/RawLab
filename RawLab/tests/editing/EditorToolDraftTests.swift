@@ -46,7 +46,7 @@ import SwiftUI
             var masked = RawSettings.default
             masked.localMaskSettings = LocalMaskStackSettings(layers: try lengths.enumerated().map { index, length in
                 let raster = LocalMaskRaster(width: 1536, height: 1024, data: String(repeating: "\(index)Ab+", count: length / 4),
-                                             source: "apple-vision/subject/1")
+                                             source: "apple-vision/subject/1", feather: 12.5)
                 return LocalMaskLayer(id: "l\(index)", name: "Subject", components: [
                     LocalMaskComponent(id: "c\(index)", op: .add, payload: .raster(try checkPresent(raster, "Raster mask \(index) is valid")))
                 ])

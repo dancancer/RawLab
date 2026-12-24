@@ -221,7 +221,7 @@ if(NOT IOS AND NOT ANDROID)
         rawlab_add_test(
             NAME gpu_gles_raster_mask
             TARGET gles_raster_mask_tests
-            SOURCES tests/gpu/raster_mask_gpu_tests.cpp src/domain/effects/raster_mask_codec.cpp ${gles_photo_sources}
+            SOURCES tests/gpu/raster_mask_gpu_tests.cpp src/domain/effects/raster_mask_codec.cpp src/domain/effects/raster_mask_feather.cpp ${gles_photo_sources}
             INCLUDES . tests tests/gles_stub third_party
             LIBRARIES ${gles_stub_libs} ZLIB::ZLIB
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"

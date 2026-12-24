@@ -104,6 +104,12 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(1.25, brighter.Layers[0].Adjustments.ExposureEv);
         Assert.Equal(original.Layers[0].Components.Select(c => c.Raster), brighter.Layers[0].Components.Select(c => c.Raster));
 
+        // 列出来的蒙版没有羽化时可以直接加上；不提羽化时保持原值。
+        var soft = Edit(layers => layers[0]!["components"]![0]!["raster"]!["feather"] = 20);
+        Assert.Equal(20, soft.Layers[0].Components[0].Raster!.Feather);
+        Assert.Equal(original.Layers[0].Components[0].Raster!.Data, soft.Layers[0].Components[0].Raster!.Data);
+        Assert.Equal(original.Layers[1], soft.Layers[1]);
+
         var reordered = Edit(layers => { var first = layers[0]!; layers.RemoveAt(0); layers.Add(first); });
         Assert.Equal(original.Layers.Reverse(), reordered.Layers);
         Assert.Equal([original.Layers[1]], Edit(layers => layers.RemoveAt(0)).Layers);

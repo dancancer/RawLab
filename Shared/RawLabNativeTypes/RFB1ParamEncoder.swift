@@ -1666,6 +1666,7 @@ internal struct FrameWriter {
                 case .raster(let raster):
                     appendU32(&buf, UInt32(raster.width))
                     appendU32(&buf, UInt32(raster.height))
+                    appendF32(&buf, Float(raster.feather))
                     appendLabel(&buf, raster.source ?? "")
                     appendLabel(&buf, raster.data)
                 }

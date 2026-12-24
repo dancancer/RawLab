@@ -1385,6 +1385,14 @@ class AgentCommands(unittest.TestCase):
         self.assertEqual(saved["layers"][0]["components"][0]["opacity"], 40.0)
         self.assertEqual(saved["layers"][0]["adjustments"]["exposure_ev"], 1.25)
 
+        saved = sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(feather=20)))
+        self.assertEqual(rasters(saved)[("subject", "person")], {**expected[("subject", "person")], "feather": 20.0})
+        saved = sync(edited(lambda layers: layers[0]["components"][0].pop("raster")))
+        self.assertEqual(rasters(saved)[("subject", "person")]["feather"], 20.0)
+        saved = sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(feather=0)))
+        self.assertEqual(rasters(saved), expected)
+        sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(feather=101)), "feather")
+
         def reorder(layers):
             layers.reverse()
             layers[1]["components"].reverse()

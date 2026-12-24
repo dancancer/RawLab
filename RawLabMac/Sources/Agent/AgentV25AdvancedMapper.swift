@@ -467,6 +467,7 @@ public enum AgentV25AdvancedMapper {
                 "encoding": LocalMaskRaster.encoding as NSString, "data": raster.data as NSString,
             ]
             fields["source"] = raster.source.map { $0 as NSString }
+            if raster.feather != 0 { fields["feather"] = raster.feather as NSNumber }
             return ($0.id, fields)
         }
         func notFound(_ componentID: String) -> AgentRpcError {
@@ -493,12 +494,15 @@ public enum AgentV25AdvancedMapper {
             }
             let raster = components[index]["raster"]
             guard let given = isAbsent(raster) ? [:] : raster as? [String: Any], given["data"] == nil else { continue }
+            // 羽化是可以改的参数，不用来认蒙版。
             let matches = rasters.filter { raster in
-                raster.id == id && given.allSatisfy { raster.fields[$0.key] == $0.value as? NSObject }
+                raster.id == id && given.allSatisfy { $0.key == "feather" || raster.fields[$0.key] == $0.value as? NSObject }
             }
             guard let match = matches.first, matches.allSatisfy({ $0.fields == match.fields }) else { throw notFound(id) }
             components[index]["kind"] = "raster"
-            components[index]["raster"] = match.fields
+            var fields: [String: Any] = match.fields
+            if let feather = given["feather"] { fields["feather"] = feather }
+            components[index]["raster"] = fields
         }
         layer["components"] = components
     }

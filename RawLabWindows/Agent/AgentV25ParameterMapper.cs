@@ -661,6 +661,8 @@ public static partial class AgentV25ParameterMapper
                 ["encoding"] = LocalMaskRasterParams.Encoding, ["data"] = matches[0].Data
             };
             if (matches[0].Source != null) component["raster"]!["source"] = matches[0].Source;
+            var feather = given is JsonObject sent && sent.ContainsKey("feather") ? sent["feather"]?.DeepClone() : matches[0].Feather;
+            component["raster"]!["feather"] = feather;
         }
     }
 
@@ -676,6 +678,8 @@ public static partial class AgentV25ParameterMapper
             "height" => Number(field.Value) == raster.Height,
             "encoding" => Text(field.Value) == LocalMaskRasterParams.Encoding,
             "source" => raster.Source != null && Text(field.Value) == raster.Source,
+            // 羽化是可以改的参数，不用来认蒙版。
+            "feather" => true,
             _ => false
         });
 

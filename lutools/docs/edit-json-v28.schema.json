@@ -2924,6 +2924,13 @@
           "maxLength": 64,
           "pattern": "^[ -~]*$",
           "description": "Where the mask came from, for example apple-vision/subject/1;lens=off. Never affects rendering."
+        },
+        "feather": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0,
+          "description": "Softens the edge of the mask when rendering; data keeps the original mask. 100 is a Gaussian blur with a sigma of 3% of the long edge."
         }
       }
     },

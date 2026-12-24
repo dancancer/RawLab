@@ -104,7 +104,7 @@ class LocalMaskSpotHealTlvTest {
             enabled = true,
             inverted = true,
             opacity = 50f,
-            raster = RasterMask(width = 1536, height = 1024, data = "AQ+/Zg==", source = "s/1"),
+            raster = RasterMask(width = 1536, height = 1024, data = "AQ+/Zg==", source = "s/1", feather = 12.5f),
         )
         fun settings(component: LocalMaskComponent) = EditSettings(
             localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "m", name = "S", components = listOf(component)))),
@@ -114,7 +114,7 @@ class LocalMaskSpotHealTlvTest {
             01000000  01000000
             01000000 6D  01000000 53  01  0000C842  01000000
             02000000 6331  06000000  02000000  03  00004842
-            00060000  00040000
+            00060000  00040000  00004841
             03000000 732F31
             08000000 41512B2F5A673D3D
             """ + "00000000".repeat(15) + "00000000 00000000",

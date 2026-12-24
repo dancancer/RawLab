@@ -192,6 +192,7 @@ final class EditorModel {
             var erase: Bool
             var points: [LocalMaskPoint]
             var awaitingOverlayEpoch: UInt64?
+            var restoreComponentID: String?
         }
         var stroke: LiveStroke?
     }
