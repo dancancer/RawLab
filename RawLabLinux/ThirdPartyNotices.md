@@ -27,6 +27,14 @@ before anyone outside the project receives it.
   copy. Before public release it must add its license text, its corresponding source and those of the
   libraries it loads (libgphoto2_port, libusb, libexif, libltdl).
 
+- ONNX Runtime 1.32.0 (https://github.com/microsoft/onnxruntime) and its WebGPU plugin
+  0.6.0 (`onnxruntime-ep-webgpu`, which contains Dawn): run AI denoise on the GPU through
+  Vulkan, used under the MIT License. An AppImage built with AI denoise carries the
+  unmodified official Linux binaries, checked by SHA-256 in `Packaging/fetch-ai-runtime.sh`,
+  and their license and third-party notice files in `usr/share/doc/rawlab`. The models are
+  not included; users download them in the app under the terms in
+  `docs/reference/licensing.md`.
+
 - `libsony2fuji.so` is RawLab's own core (`GPL-3.0-only` with the exceptions listed in
   `docs/reference/licensing.md`). The components built into it and the system
   libraries it loads on Linux (Lensfun, zlib, libgomp, EGL and GLES) keep the notices

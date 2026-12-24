@@ -99,6 +99,10 @@ CMAKE_ARGS=(
 if [[ -n "${RAWLAB_HDR_SOURCE_CACHE:-}" ]]; then
     CMAKE_ARGS+=(-DRAWLAB_HDR_SOURCE_CACHE="$RAWLAB_HDR_SOURCE_CACHE")
 fi
+# 带 AI 降噪构建：目录来自 RawLabLinux/Packaging/fetch-ai-runtime.sh。
+if [[ -n "${RAWLAB_ONNXRUNTIME_ROOT:-}" ]]; then
+    CMAKE_ARGS+=(-DSONY2FUJI_ENABLE_AI_DENOISE=ON -DONNXRUNTIME_ROOT="$RAWLAB_ONNXRUNTIME_ROOT")
+fi
 if [[ -n "${RAWLAB_CARGO_HOME:-}" ]]; then
     export CARGO_HOME="$RAWLAB_CARGO_HOME"
 fi
