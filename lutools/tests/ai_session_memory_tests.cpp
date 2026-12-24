@@ -618,7 +618,7 @@ int main(int argc, char** argv) {
             try { findDirectMLAdapter(); } catch (const std::runtime_error&) { hasGpuHardware = false; }
 #elif defined(__linux__) && !defined(__ANDROID__)
             constexpr auto aiPref = AiBackendPreference::Auto;
-            constexpr auto backend = Backend::LinuxGpu;
+            constexpr auto backend = Backend::Auto;  // The cache key holds the requested backend, as set by aiPref.
             bool hasGpuHardware = true;
             try { findLinuxAiAdapter(); } catch (const std::runtime_error&) { hasGpuHardware = false; }
 #else

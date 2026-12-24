@@ -370,7 +370,8 @@ std::string linuxAiDevicesJSON(bool forceRefresh) {
 }
 
 std::string linuxAiRuntimeVersion(const DirectMLAdapter* adapter) {
-    std::string identity = "linux-gpu-v1";
+    // v2: results cached by v1 can come from an empty input.
+    std::string identity = "linux-gpu-v2";
     if (adapter) return identity + ":" + linuxAiAdapterIdentity(*adapter);
     try {
         return identity + ":" + linuxAiAdapterIdentity(findLinuxAiAdapter());
@@ -416,7 +417,7 @@ bool linuxAiHardwareAvailable(bool) { return false; }
 std::string linuxAiDevicesJSON(bool) {
     return formatLinuxAiDevicesJSON({}, "Linux GPU AI backend is unavailable on this platform");
 }
-std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "linux-gpu-v1:unavailable"; }
+std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "linux-gpu-v2:unavailable"; }
 void appendLinuxAiExecutionProvider(Ort::Env&, Ort::SessionOptions&, const DirectMLAdapter&, AIDiagnostics*) {
     throw std::runtime_error("Linux GPU AI backend is unavailable on this platform");
 }
