@@ -1299,7 +1299,7 @@ internal object ParamsBinaryTlv {
                         f32(comp.lowSatProtect.feather)
                         f32(comp.lowSatProtect.strength)
                     }
-                    MaskComponentKind.RASTER -> with(requireNotNull(comp.raster)) { u32(width); u32(height); label(source.orEmpty(), com.rawlab.android.settings.RasterMask.MAX_SOURCE_BYTES); label(data, data.length) }
+                    MaskComponentKind.RASTER -> with(requireNotNull(comp.raster)) { u32(width); u32(height); f32(feather); label(source.orEmpty(), com.rawlab.android.settings.RasterMask.MAX_SOURCE_BYTES); label(data, data.length) }
                 }
             }
             val adj = layer.adjustments

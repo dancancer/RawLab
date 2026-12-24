@@ -274,6 +274,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/recipe/adjustment_transfer_apply.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/local_masks_recipe.cpp"),
         File(repoRoot, "lutools/src/domain/effects/raster_mask_codec.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/raster_mask_feather.cpp"),
         File(repoRoot, "lutools/src/domain/store/ai_model_package.cpp"),
         File(repoRoot, "lutools/src/domain/store/batch_journal.cpp"),
         File(repoRoot, "lutools/src/domain/store/diagnostics.cpp"),

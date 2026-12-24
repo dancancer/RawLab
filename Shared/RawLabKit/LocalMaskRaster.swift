@@ -4,6 +4,7 @@ public extension LocalMaskLimits {
     static let maxRasterDimension = 2048
     static let maxRasterDataLength = 262_144
     static let maxRasterSourceBytes = 64
+    static let rasterFeatherRange = 0.0...100.0
     static let maxTotalRasterDataLength = 655_360
     static let maxTotalRasterPixels = 8_388_608
 }
@@ -23,8 +24,10 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
     public let data: String
     /// 生成方式的记录，不影响像素。
     public let source: String?
+    /// 渲染时柔化选区边缘；`data` 始终是羽化前的蒙版。
+    public let feather: Double
 
-    public init?(width: Int, height: Int, data: String, source: String? = nil) {
+    public init?(width: Int, height: Int, data: String, source: String? = nil, feather: Double = 0) {
         var data = data
         data.makeContiguousUTF8()
         // 契约里空的 source 等同于没有，统一成 nil，写出时省略。
@@ -32,11 +35,28 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         let dimensions = 1...LocalMaskLimits.maxRasterDimension
         guard dimensions.contains(width), dimensions.contains(height),
               (1...LocalMaskLimits.maxRasterDataLength).contains(data.utf8.count),
+              LocalMaskLimits.rasterFeatherRange.contains(feather),
               source.map(Self.isValidSource) ?? true else { return nil }
         self.width = width
         self.height = height
         self.data = data
         self.source = source
+        self.feather = feather
+    }
+
+    private init(_ other: LocalMaskRaster, feather: Double) {
+        width = other.width
+        height = other.height
+        data = other.data
+        source = other.source
+        self.feather = feather
+    }
+
+    /// 只换羽化值，不重新检查上百 KB 的数据。
+    public func feathered(_ value: Double) -> LocalMaskRaster {
+        guard value.isFinite else { return self }
+        let range = LocalMaskLimits.rasterFeatherRange
+        return LocalMaskRaster(self, feather: min(range.upperBound, max(range.lowerBound, value)))
     }
 
     public var pixelCount: Int { width * height }
@@ -51,6 +71,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         hasher.combine(width)
         hasher.combine(height)
         hasher.combine(data.utf8.count)
+        hasher.combine(feather)
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -59,12 +80,13 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         case encoding
         case data
         case source
+        case feather
     }
 
     public init(from decoder: Decoder) throws {
         try LocalEditLabelValidation.validateKnownKeys(
             in: decoder,
-            allowed: ["width", "height", "encoding", "data", "source"],
+            allowed: ["width", "height", "encoding", "data", "source", "feather"],
             keyType: CodingKeys.self
         )
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -73,7 +95,8 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
                   width: try container.decode(Int.self, forKey: .width),
                   height: try container.decode(Int.self, forKey: .height),
                   data: try container.decode(String.self, forKey: .data),
-                  source: try container.decodeIfPresent(String.self, forKey: .source)
+                  source: try container.decodeIfPresent(String.self, forKey: .source),
+                  feather: try container.decodeIfPresent(Double.self, forKey: .feather) ?? 0
               ) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid raster mask"))
         }
@@ -87,6 +110,7 @@ public struct LocalMaskRaster: Equatable, Hashable, Codable, Sendable {
         try container.encode(Self.encoding, forKey: .encoding)
         try container.encode(data, forKey: .data)
         try container.encodeIfPresent(source, forKey: .source)
+        if feather != 0 { try container.encode(feather, forKey: .feather) }
     }
 }
 

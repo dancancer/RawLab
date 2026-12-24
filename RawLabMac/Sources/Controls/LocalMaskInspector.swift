@@ -907,7 +907,30 @@ struct LocalMaskInspector: View {
                 )
                 .id("lspStrength.\(component.id).\(resetVersion)")
 
-            case .raster:
+            case .raster(let raster):
+                ParameterRow(
+                    title: L10n.text("边缘羽化"),
+                    value: Binding(
+                        get: {
+                            guard case .raster(let current)? = model.selectedMaskComponent?.payload else { return raster.feather }
+                            return current.feather
+                        },
+                        set: { model.setImageMaskFeather(layerID: layer.id, componentID: component.id, feather: $0) }
+                    ),
+                    range: LocalMaskLimits.rasterFeatherRange,
+                    defaultValue: 0,
+                    unit: "%",
+                    precision: .standard,
+                    identifier: "localMasks.raster.value.feather",
+                    onEditingChanged: model.setInteracting,
+                    externalResetRevision: resetVersion,
+                    compact: true
+                )
+                .id("rasterFeather.\(component.id).\(resetVersion)")
+
+                Divider()
+                Text(L10n.text("手动修改选区"))
+                    .font(.system(size: 12, weight: .semibold))
                 Text(L10n.text("在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -978,19 +1001,7 @@ struct LocalMaskInspector: View {
                 .disabled(!adj.isActive)
                 .accessibilityIdentifier("localMasks.adjustments.reset")
             }
-            if !layer.enabled {
-                HStack(spacing: 6) {
-                    Label(L10n.text("此图层已停用，调整不会生效。"), systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button(L10n.text("启用")) { model.toggleMaskLayerEnabled(id: layer.id) }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("localMasks.adjustments.enableLayer")
-                }
-                .accessibilityIdentifier("localMasks.adjustments.disabledNotice")
-            }
-
+            if !layer.enabled { MaskLayerDisabledNotice { model.toggleMaskLayerEnabled(id: layer.id) } }
             disclosureGroup(L10n.text("光线"), changed: lightChanged, open: $showAdjustmentsLight) {
                 ParameterRow(
                     title: L10n.text("曝光"),

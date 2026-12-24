@@ -15,6 +15,7 @@ constexpr size_t kRasterMaskMaxDataChars = 262144;
 constexpr size_t kRasterMaskMaxStackDataChars = 655360;
 constexpr size_t kRasterMaskMaxStackPixels = 8388608;
 constexpr size_t kRasterMaskMaxSourceBytes = 64;
+constexpr float kRasterMaskMaxFeather = 100.0f;
 constexpr const char* kRasterMaskEncoding = "zlib-r8";
 
 // 解码校验通过后才会存在的不可变位图。撤销副本、哈希和逐 band 打包都共享同一份，
@@ -23,8 +24,9 @@ struct RasterMaskImage {
     uint32_t width = 0;
     uint32_t height = 0;
     std::string data;             // 原样保留的 base64，序列化时直接写回
+    float feather = 0.0f;         // 0..100，已经作用在 pixels 上；data 仍是羽化前的内容
     std::vector<uint8_t> pixels;  // width*height，逐行，左上原点
-    uint64_t contentHash = 0;     // 由尺寸和 data 得出，不含来源标签
+    uint64_t contentHash = 0;     // 由尺寸、data 和羽化得出，不含来源标签
     // 归一化包围盒：非零像素外扩 1 个蒙版像素；全零时 x1 < x0。
     float bounds[4]{1.0f, 1.0f, 0.0f, 0.0f};
 
@@ -83,7 +85,8 @@ struct RasterMask {
         if (source != other.source) return false;
         if (image == other.image) return true;
         return image && other.image && image->width == other.image->width &&
-               image->height == other.image->height && image->data == other.image->data;
+               image->height == other.image->height && image->feather == other.image->feather &&
+               image->data == other.image->data;
     }
 };
 

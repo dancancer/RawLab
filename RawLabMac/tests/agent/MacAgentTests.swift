@@ -1369,6 +1369,14 @@ struct MacAgentTests {
         var expected = original
         expected.layers[0].components[0].opacity = 40
         check(model.settings.localMaskSettings == expected, "an agent changes the opacity of an image mask")
+        _ = try await apply(edited(0, 0, raster { $0["feather"] = 20 }))
+        expected = original
+        if case .raster(let mask) = original.layers[0].components[0].payload { expected.layers[0].components[0].payload = .raster(mask.feathered(20)) }
+        check(model.settings.localMaskSettings == expected, "an agent changes the feather of an image mask")
+        _ = try await apply(edited(0, 0) { $0["raster"] = nil })
+        check(model.settings.localMaskSettings == expected, "an edit that does not mention the feather keeps it")
+        _ = try await apply(edited(0, 0, raster { $0["feather"] = 0 }))
+        check(model.settings.localMaskSettings == original, "an agent removes the feather of an image mask")
         _ = try await apply(edited(0) { $0["adjustments"] = ["light.exposure": 1.25] })
         expected = original
         expected.layers[0].adjustments = LocalMaskAdjustments(exposureEv: 1.25)

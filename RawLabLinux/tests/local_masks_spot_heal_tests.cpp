@@ -989,13 +989,14 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
         QCOMPARE(schemaOf(plain, rawlab::buildCanonicalEditStateJson).first, 22);
     }
 
-    // 手写的 RFB1 组件字节：kind 6、宽、高、source、data。
+    // 手写的 RFB1 组件字节：kind 6、宽、高、羽化、source、data。
     QJsonObject layer = rasterMasks(withRasterField(rasterObject(1536, 1024, QStringLiteral("AQ+/Zg==")), "source", QStringLiteral("s/1")))
                             .value(QStringLiteral("layers")).toArray().at(0).toObject();
     QJsonObject component = layer.value(QStringLiteral("components")).toArray().at(0).toObject();
     component.insert(QStringLiteral("op"), QStringLiteral("intersect"));
     component.insert(QStringLiteral("inverted"), true);
     component.insert(QStringLiteral("opacity"), 50.0);
+    component.insert(QStringLiteral("raster"), withRasterField(component.value(QStringLiteral("raster")).toObject(), "feather", 12.5));
     layer.insert(QStringLiteral("id"), QStringLiteral("m"));
     layer.insert(QStringLiteral("name"), QStringLiteral("S"));
     layer.insert(QStringLiteral("components"), QJsonArray{component});
@@ -1005,7 +1006,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     const std::vector<uint8_t> frame = rawlab::encodeFullSnapshot(exact);
     QCOMPARE(rfb1Record(frame, 0x0A00).toHex(),
              QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
-                        "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000"
+                        "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000" "00004841"
                         "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0'));
     QCOMPARE(rfb1Record(frame, 0x0001).toHex(), QByteArray("1c000000"));
 
@@ -1250,6 +1251,7 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
     const QJsonObject flippedByte = withRasterField(good, "data", QStringLiteral("eNpj+N/gAAAEQQHB"));
     const std::vector<QJsonObject> badFields = {
         withRasterField(good, "encoding", QStringLiteral("raw")), withRasterField(good, "future", 1),
+        withRasterField(good, "feather", 100.5), withRasterField(good, "feather", QStringLiteral("10")),
         withRasterField(good, "width", 1.5), withRasterField(good, "width", QStringLiteral("2")),
         withRasterField(good, "width", 0), withRasterField(good, "height", 2049),
         withRasterField(good, "data", QJsonValue::Null), withRasterField(good, "data", QStringLiteral("")),

@@ -91,3 +91,19 @@ struct MaskEnabledCheckbox: View {
             .accessibilityLabel(help)
     }
 }
+
+struct MaskLayerDisabledNotice: View {
+    let enable: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(L10n.text("此图层已停用，调整不会生效。"), systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(L10n.text("启用"), action: enable)
+                .controlSize(.small)
+                .accessibilityIdentifier("localMasks.adjustments.enableLayer")
+        }
+    }
+}

@@ -11,35 +11,42 @@ data class RasterMask(
     val height: Int,
     val data: String,
     val source: String? = null,
+    /** 渲染时柔化选区边缘；[data] 始终是羽化前的蒙版。 */
+    val feather: Float = 0f,
 ) {
     init {
         require(width in 1..MAX_SIDE && height in 1..MAX_SIDE) { "raster size ${width}x$height out of 1..$MAX_SIDE" }
         require(data.length in 4..MAX_DATA_CHARS && data.length % 4 == 0) { "raster.data length ${data.length} is invalid" }
         val body = data.length - data.takeLast(2).count { it == '=' }
         require((0 until body).all { isBase64(data[it]) }) { "raster.data is not base64" }
+        require(feather in 0f..MAX_FEATHER) { "raster.feather $feather out of 0..$MAX_FEATHER" }
         require(source == null || (source.length <= MAX_SOURCE_BYTES && source.all { it.code in 0x20..0x7E })) {
             "raster.source must be printable ASCII up to $MAX_SOURCE_BYTES bytes"
         }
     }
 
     // 数据可达 256 KB，不进入日志和异常文本。
-    override fun toString(): String = "RasterMask(${width}x$height, ${data.length} chars, source=$source)"
+    override fun toString(): String = "RasterMask(${width}x$height, ${data.length} chars, source=$source, feather=$feather)"
 
     fun toJson(): JSONObject = JSONObject()
         .put("width", width)
         .put("height", height)
         .put("encoding", ENCODING)
         .put("data", data)
-        .apply { source?.let { put("source", it) } }
+        .apply {
+            source?.let { put("source", it) }
+            if (feather != 0f) put("feather", feather.toDouble())
+        }
 
     companion object {
         const val ENCODING = "zlib-r8"
         const val MAX_SIDE = 2048
         const val MAX_DATA_CHARS = 262_144
         const val MAX_SOURCE_BYTES = 64
+        const val MAX_FEATHER = 100f
         const val MAX_STACK_DATA_CHARS = 655_360
         const val MAX_STACK_PIXELS = 8_388_608L
-        private val KEYS = setOf("width", "height", "encoding", "data", "source")
+        private val KEYS = setOf("width", "height", "encoding", "data", "source", "feather")
 
         private fun isBase64(ch: Char) = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/'
 
@@ -56,7 +63,9 @@ data class RasterMask(
             require(data is String) { "Expected string for raster.data" }
             val source = obj.opt("source")
             require(source == null || source is String) { "Expected string for raster.source" }
-            return RasterMask(side("width"), side("height"), data, source as String?)
+            val feather = obj.opt("feather")
+            require(feather == null || feather is Number) { "Expected number for raster.feather" }
+            return RasterMask(side("width"), side("height"), data, source as String?, (feather as Number?)?.toFloat() ?: 0f)
         }
     }
 }

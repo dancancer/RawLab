@@ -342,7 +342,7 @@ LowSatProtectMaskParams LowSatProtectMaskParams::fromJson(const QJsonObject& obj
 std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonObject& obj) {
     static const QStringList kKeys = {
         QStringLiteral("width"), QStringLiteral("height"), QStringLiteral("encoding"),
-        QStringLiteral("data"), QStringLiteral("source")
+        QStringLiteral("data"), QStringLiteral("source"), QStringLiteral("feather")
     };
     auto out = std::make_shared<RasterMaskParams>();
     out->json = obj;
@@ -351,10 +351,12 @@ std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonOb
     const QString data = obj.value(QStringLiteral("data")).toString();
     const QJsonValue sourceValue = obj.value(QStringLiteral("source"));
     const QString source = sourceValue.toString();
+    const QJsonValue feather = obj.value(QStringLiteral("feather"));
     const QStringList keys = obj.keys();
     const bool valid = width != 0u && height != 0u &&
         obj.value(QStringLiteral("encoding")).toString() == QStringLiteral("zlib-r8") && isBase64Text(data) &&
         (sourceValue.isUndefined() || sourceValue.isString()) &&
+        (feather.isUndefined() || (feather.isDouble() && feather.toDouble() >= 0.0 && feather.toDouble() <= 100.0)) &&
         source.size() <= static_cast<qsizetype>(kLocalMaskMaxRasterSourceBytes) &&
         std::all_of(source.cbegin(), source.cend(), [](QChar c) { return c >= u' ' && c <= u'~'; }) &&
         std::all_of(keys.cbegin(), keys.cend(), [](const QString& key) { return kKeys.contains(key); });

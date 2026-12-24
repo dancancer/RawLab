@@ -42,6 +42,15 @@ final class LocalMaskRasterTests: XCTestCase {
         let unnamed = try JSONDecoder().decode(LocalMaskRaster.self, from: Data(emptySource.utf8))
         XCTAssertEqual(unnamed, minimal)
         XCTAssertEqual(try jsonObject(JSONEncoder().encode(unnamed)), try jsonObject(Data(withoutSource.utf8)))
+
+        let feathered = #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","feather":12.5}"#
+        let soft = try JSONDecoder().decode(LocalMaskRaster.self, from: Data(feathered.utf8))
+        XCTAssertEqual(soft.feather, 12.5)
+        XCTAssertEqual(try jsonObject(JSONEncoder().encode(soft)), try jsonObject(Data(feathered.utf8)))
+        XCTAssertNotEqual(soft, minimal)
+        XCTAssertEqual(minimal.feathered(12.5), soft)
+        XCTAssertEqual(soft.feathered(0), minimal)
+        XCTAssertEqual(soft.feathered(140).feather, 100)
     }
 
     func testRejectsFieldsOutsideTheContract() {
@@ -61,7 +70,9 @@ final class LocalMaskRasterTests: XCTestCase {
             #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","source":"\#(longSource)"}"#,
             #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","source":"主体"}"#,
             #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","source":"a\nb"}"#,
-            #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","extra":1}"#
+            #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","extra":1}"#,
+            #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","feather":-1}"#,
+            #"{"width":1,"height":1,"encoding":"zlib-r8","data":"eA==","feather":100.5}"#
         ]
         for json in rejected {
             XCTAssertThrowsError(try JSONDecoder().decode(LocalMaskRaster.self, from: Data(json.utf8)), String(json.prefix(90)))
@@ -155,7 +166,7 @@ final class LocalMaskRasterTests: XCTestCase {
         var settings = Adjustments()
         settings.localMaskSettings = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "l", components: [
             LocalMaskComponent(id: "c", op: .subtract, enabled: true, inverted: true, opacity: 50,
-                               payload: .raster(try raster(1536, 2, "eJxjYGBg", source: "a/1")))
+                               payload: .raster(try raster(1536, 2, "eJxjYGBg", source: "a/1").feathered(12.5)))
         ])])
         var expected: [UInt8] = [
             0x01, 0x00, 0x00, 0x00,                         // 载荷版本 1
@@ -172,6 +183,7 @@ final class LocalMaskRasterTests: XCTestCase {
             0x00, 0x00, 0x48, 0x42,                         // 不透明度 50.0
             0x00, 0x06, 0x00, 0x00,                         // 宽 1536
             0x02, 0x00, 0x00, 0x00,                         // 高 2
+            0x00, 0x00, 0x48, 0x41,                         // 羽化 12.5
             0x03, 0x00, 0x00, 0x00, 0x61, 0x2F, 0x31,       // source "a/1"
             0x08, 0x00, 0x00, 0x00,                         // 数据长度 8
             0x65, 0x4A, 0x78, 0x6A, 0x59, 0x47, 0x42, 0x67  // "eJxjYGBg"
@@ -180,10 +192,10 @@ final class LocalMaskRasterTests: XCTestCase {
         let frame = RFB1ParamEncoder.encodeFullSnapshot(try RFB1Snapshot.sdr(settings))
         XCTAssertEqual(try record(0x0A00, in: frame).map(Array.init), expected)
 
-        settings.localMaskSettings.layers[0].components[0].payload = .raster(try raster(1536, 2, "eJxjYGBg"))
+        settings.localMaskSettings.layers[0].components[0].payload = .raster(try raster(1536, 2, "eJxjYGBg").feathered(12.5))
         let withoutSource = RFB1ParamEncoder.encodeFullSnapshot(try RFB1Snapshot.sdr(settings))
         var empty = expected
-        empty.replaceSubrange(52..<59, with: [0x00, 0x00, 0x00, 0x00])
+        empty.replaceSubrange(56..<63, with: [0x00, 0x00, 0x00, 0x00])
         XCTAssertEqual(try record(0x0A00, in: withoutSource).map(Array.init), empty)
     }
 

@@ -45,6 +45,29 @@ extension EditorModel {
                                restoreComponentID: restores ? removal?.id : nil)
     }
 
+    /// 光标颜色：这一笔会缩小选区时为 true。
+    var maskBrushCursorErases: Bool {
+        // 图像蒙版上的一笔直接决定区域去留，与它落在哪个画笔组件无关。
+        if selectedMaskComponent?.kind == .raster { return maskBrushErase }
+        let layer = selectedMaskLayer
+        let component = selectedMaskComponent?.kind == .brush ? selectedMaskComponent : layer?.components.first { $0.kind == .brush }
+        let firstEnabled = layer?.components.first { $0.enabled && $0.opacity > 0 }
+        return Self.brushStrokePreviewBehavior(
+            erase: maskBrushErase,
+            op: component?.op ?? .add,
+            componentInverted: component?.inverted ?? false,
+            layerInverted: layer?.inverted ?? false,
+            isFirstEnabledComponent: component.map { firstEnabled?.id == $0.id } ?? true
+        ).erases
+    }
+
+    func setImageMaskFeather(layerID: String, componentID: String, feather: Double) {
+        updateMaskComponent(layerID: layerID, componentID: componentID) {
+            guard case .raster(let raster) = $0.payload else { return }
+            $0.payload = .raster(raster.feathered(feather))
+        }
+    }
+
     /// 把正在画的一笔写进蒙版栈；数量超限时返回 nil，调用方保持原样。
     static func committing(_ live: ActiveBrushPreviewState.LiveStroke, to stack: LocalMaskStackSettings,
                            usedPoints: Int) -> LocalMaskStackSettings? {

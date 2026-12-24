@@ -265,23 +265,7 @@ struct MaskCanvasOverlay: View {
 
         let outerR = max(2.0, rPts)
         let innerR = max(1.0, outerR * CGFloat(max(0.0, 1.0 - model.maskBrushFeather / 100.0)))
-        let activeLayer = model.selectedMaskLayer
-        let activeComp: LocalMaskComponent? = {
-            if let comp = model.selectedMaskComponent, comp.kind == .brush { return comp }
-            return activeLayer?.components.first { $0.kind == .brush }
-        }()
-        let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
-        let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
-        // 图像蒙版上的一笔直接决定区域去留，与它落在哪个画笔组件无关。
-        let paintsOnImageMask = model.selectedMaskComponent?.kind == .raster
-        let cursorErases = paintsOnImageMask ? model.maskBrushErase : EditorModel.brushStrokePreviewBehavior(
-            erase: model.maskBrushErase,
-            op: activeComp?.op ?? .add,
-            componentInverted: activeComp?.inverted ?? false,
-            layerInverted: activeLayer?.inverted ?? false,
-            isFirstEnabledComponent: isFirstEnabled
-        ).erases
-        let ringColor: Color = cursorErases ? .orange : .white
+        let ringColor: Color = model.maskBrushCursorErases ? .orange : .white
 
         let outerRect = CGRect(x: hover.x - outerR, y: hover.y - outerR, width: outerR * 2, height: outerR * 2)
         context.stroke(Path(ellipseIn: outerRect), with: .color(.black.opacity(0.6)), lineWidth: 2.2)

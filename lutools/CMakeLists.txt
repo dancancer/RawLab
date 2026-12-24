@@ -154,6 +154,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
     src/domain/effects/raster_mask_codec.cpp
+    src/domain/effects/raster_mask_feather.cpp
     src/domain/effects/photo_spot_heal.cpp
     src/domain/tone/photo_tone_curve.cpp
     src/codecs/raw/white_balance.cpp

@@ -9,10 +9,10 @@ extension SubjectMaskChecks {
         model.detectSubjectOperation = { image, _ in try threshold(image) }
         try rendered(model)
         let before = try grayPixels(model.result!.image)
-        func changed(_ point: (x: Int, y: Int)) throws -> Bool {
+        func changed(_ point: (x: Int, y: Int), by threshold: Int = 8) throws -> Bool {
             let now = try grayPixels(model.result!.image)
             let index = point.y * now.width + point.x
-            return abs(Int(now.pixels[index]) - Int(before.pixels[index])) > 8
+            return abs(Int(now.pixels[index]) - Int(before.pixels[index])) > threshold
         }
         func stroke(_ point: (x: Int, y: Int), erase: Bool) throws {
             model.maskBrushErase = erase
@@ -36,6 +36,19 @@ extension SubjectMaskChecks {
         try check(model.saveEdits(), "adjustment without the overlay saves"); try rendered(model)
         try check(changed(kept) && !changed(added), "adjustments still apply while the mask area is hidden")
         model.maskOverlayEnabled = true
+
+        let beside = (x: 92, y: 40), layerID = model.settings.localMaskSettings.layers[0].id
+        try check(!changed(beside, by: 2), "without feather the edge is sharp")
+        let beforeFeather = model.adjustmentSession!.transactions.count
+        model.setInteracting(true)
+        for value in [20.0, 60, 100] { model.setImageMaskFeather(layerID: layerID, componentID: imageMask!, feather: value) }
+        model.setInteracting(false)
+        try rendered(model); try wait("feather save") { !model.dirty }
+        try check(changed(beside, by: 4) && changed(kept) && !changed(added), "feather softens the edge of the subject outward")
+        try check(model.adjustmentSession!.transactions.count == beforeFeather + 1, "dragging the feather slider is one undo step")
+        model.undoAdjustment(); try rendered(model)
+        try check(!changed(beside, by: 2) && model.settings.localMaskSettings.layers[0].components[0].payload == .raster(raster),
+                  "undo restores the sharp edge")
 
         let steps = model.adjustmentSession!.transactions.count
         try stroke(erased, erase: true)

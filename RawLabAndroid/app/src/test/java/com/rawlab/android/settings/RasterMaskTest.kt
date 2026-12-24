@@ -21,7 +21,7 @@ class RasterMaskTest {
         LocalMaskStackSettings(listOf(LocalMaskLayer(id = "l1", name = "Subject", components = components.toList())))
 
     @Test fun roundTripsEveryRasterFieldThroughSettingsRecordsAndSnapshots() {
-        val comp = component("c1", raster()).copy(
+        val comp = component("c1", raster().copy(feather = 22.3f)).copy(
             op = MaskBoolOp.SUBTRACT, enabled = false, inverted = true, opacity = 40f,
         )
         val settings = EditSettings(exposure = 0.5f, localMasks = stack(comp, component("c2", raster(source = null))))
@@ -71,7 +71,14 @@ class RasterMaskTest {
         assertEquals(data, body.get("data"))
 
         val anonymous = raster(source = null).toJson()
-        assertFalse(anonymous.has("source"))
+        assertFalse(anonymous.has("source") || anonymous.has("feather"))
+
+        val soft = raster().copy(feather = 12.5f)
+        assertEquals(12.5, soft.toJson().getDouble("feather"), 0.0)
+        assertEquals(soft, RasterMask.fromJson(soft.toJson()))
+        for (bad in listOf<Any>(-1, 100.5, "10")) {
+            assertThrows(IllegalArgumentException::class.java) { RasterMask.fromJson(raster().toJson().put("feather", bad)) }
+        }
     }
 
     @Test fun usesSchema28OnlyWhenARasterComponentIsPresent() {
