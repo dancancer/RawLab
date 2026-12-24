@@ -172,12 +172,29 @@ public struct EditorToolDraft: Codable, Equatable {
     }
     public mutating func finishInteraction() { interacting = false }
 
-    /// 丢掉离现在较远的一半历史；已经没有历史时返回 false。
-    fileprivate mutating func dropOlderHistory() -> Bool {
-        guard canUndo || canRedo else { return false }
-        undoSteps.removeFirst((undoSteps.count + 1) / 2)
-        redoSteps.removeFirst((redoSteps.count + 1) / 2)
-        return true
+    fileprivate var withoutHistory: Self {
+        var result = self
+        result.undoSteps = []
+        result.redoSteps = []
+        return result
+    }
+
+    /// 从离现在最近的一步往外留，撤销和重做轮流，直到用完 `budget`。更早的步骤不再计算大小，历史再长也不会越算越久。
+    fileprivate func keepingNearestHistory(budget: Int, size: (EditorToolDraftStep) throws -> Int) rethrows -> Self {
+        var undoCount = 0, redoCount = 0, left = budget
+        func fits(_ steps: [EditorToolDraftStep], _ count: inout Int) throws -> Bool {
+            guard count < steps.count else { return true }
+            left -= try size(steps[steps.count - 1 - count])
+            if left >= 0 { count += 1 }
+            return left >= 0
+        }
+        while undoCount < undoSteps.count || redoCount < redoSteps.count {
+            guard try fits(undoSteps, &undoCount), try fits(redoSteps, &redoCount) else { break }
+        }
+        var result = self
+        result.undoSteps = undoSteps.suffix(undoCount)
+        result.redoSteps = redoSteps.suffix(redoCount)
+        return result
     }
 
     fileprivate func mappingRasterData(_ transform: (String) throws -> String) throws -> Self {
@@ -377,10 +394,11 @@ public struct EditorToolDraftStore {
             try JSONEncoder().encode(Record(identity: identity, draft: draft, rasterData: rasterData.isEmpty ? nil : rasterData))
         }
         // 笔画很多时每一步都带着全部笔画。超过上限的文件读不回来，宁可少留几步撤销，也不能丢掉整个草稿。
-        var kept = compact
-        var data = try encoded(kept)
-        while data.count > Self.maximumBytes, kept.dropOlderHistory() { data = try encoded(kept) }
-        try data.write(to: file, options: .atomic)
+        let budget = Self.maximumBytes - (try encoded(compact.withoutHistory).count)
+        let kept = try compact.keepingNearestHistory(budget: budget) { step in
+            try autoreleasepool { try JSONEncoder().encode(step).count + 1 }
+        }
+        try encoded(kept).write(to: file, options: .atomic)
     }
 
     public func load(identity: PhotoIdentity, committed: RawSettings) throws -> EditorToolDraft? {

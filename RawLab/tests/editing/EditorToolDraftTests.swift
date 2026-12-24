@@ -83,9 +83,17 @@ import SwiftUI
         try store.save(identity: identity, draft: paintDraft)
         var recovered = try checkPresent(try store.load(identity: identity, committed: painted), "90 long strokes are recovered")
         try check(recovered.value == paintDraft.value && recovered.canUndo, "Every stroke is kept, with the latest undo steps")
+        let size = try Data(contentsOf: directory.appendingPathComponent("active.json")).count
+        try check(size > 3 * 1024 * 1024, "Trimming keeps as much history as fits")
         recovered.undo()
         paintDraft.undo()
         try check(recovered.value == paintDraft.value, "The kept undo steps are the most recent ones")
+        for _ in 0..<20 { paintDraft.undo() }
+        try store.save(identity: identity, draft: paintDraft)
+        recovered = try checkPresent(try store.load(identity: identity, committed: painted), "A long draft with redo steps is recovered")
+        recovered.redo()
+        paintDraft.redo()
+        try check(recovered.value == paintDraft.value && recovered.canUndo, "The nearest redo step is kept too")
         try store.clear(identity: identity)
 
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
