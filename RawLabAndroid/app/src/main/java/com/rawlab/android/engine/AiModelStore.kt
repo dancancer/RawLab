@@ -93,7 +93,11 @@ class AiModelStore internal constructor(
     }
 
     suspend fun remove() = installing.withLock {
-        withContext(Dispatchers.IO) { packageDirectories().forEach(::discard) }
+        withContext(Dispatchers.IO) {
+            // 下载途中进程被杀会留下几十 MB 的临时文件，用户删除模型时也要一起清掉。
+            wrapping(AiModelFailure.FILE_SYSTEM) { DomainNative.nativeAiModelCleanupStaleTemp(root.path) }
+            packageDirectories().forEach(::discard)
+        }
     }
 
     private fun packageDirectory() = File(root, descriptor.getString("manifestSha256"))

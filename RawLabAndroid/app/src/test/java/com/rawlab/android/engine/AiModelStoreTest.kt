@@ -189,6 +189,18 @@ class AiModelStoreTest {
     }
 
     @Test
+    fun removingAlsoDeletesWhatAKilledDownloadLeft() = runBlocking {
+        val archive = archive(1)
+        val store = store(archive, Server(archive.bytes))
+        store.download()
+        val root = File(folder.root, "models")
+        File(root, ".download-dead").writeBytes(ByteArray(1000))
+        File(root, ".staging-dead").apply { mkdirs() }.resolve("model.onnx").writeBytes(ByteArray(1000))
+        store.remove()
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+    }
+
+    @Test
     fun downloadingAgainRepairsADamagedPackage() = runBlocking {
         val archive = archive(1)
         val store = store(archive, Server(archive.bytes))
