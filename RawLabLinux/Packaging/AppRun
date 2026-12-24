@@ -1,0 +1,12 @@
+#!/bin/sh
+# AppImage 入口。`RawLab.AppImage --cli ...` 运行包内的 sony2fuji 命令行工具。
+here="$(dirname "$(readlink -f "$0")")"
+# 用户环境里的其他 Qt 会顶替包内的库，导致打不开。
+unset LD_LIBRARY_PATH QML_IMPORT_PATH QML2_IMPORT_PATH
+if [ "${1:-}" = "--cli" ]; then
+    shift
+    exec "$here/usr/bin/sony2fuji" "$@"
+fi
+# libgphoto2 按绝对路径找相机驱动，默认是打包机上的目录。
+export CAMLIBS="$here/usr/lib/libgphoto2" IOLIBS="$here/usr/lib/libgphoto2_port"
+exec "$here/usr/bin/rawlab" "$@"

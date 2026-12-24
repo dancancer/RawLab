@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -409,11 +410,18 @@ int main(int argc, char* argv[]) {
     if (!qEnvironmentVariableIsSet("VK_LOADER_DRIVERS_DISABLE")) {
         qputenv("VK_LOADER_DRIVERS_DISABLE", QByteArrayLiteral("*lvp*"));
     }
+    // 让“打开”和“导出”用系统自己的文件对话框；否则 Qt 会弹出它自带的简易版。
+    const bool usePortalTheme = !qEnvironmentVariableIsSet("QT_QPA_PLATFORMTHEME");
+    if (usePortalTheme) qputenv("QT_QPA_PLATFORMTHEME", QByteArrayLiteral("xdgdesktopportal"));
     QGuiApplication app(argc, argv);
+    if (usePortalTheme) qunsetenv("QT_QPA_PLATFORMTHEME"); // 不传给由本程序打开的浏览器
     QGuiApplication::setApplicationName(QStringLiteral("RawLab"));
+    // Wayland 用它把窗口对应到桌面图标，须与 Packaging 里的 .desktop 文件同名。
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.raw_lab.RawLab"));
     QGuiApplication::setApplicationVersion(
         QString::fromUtf8(rawlab::generated::kVersion.data(),
                           static_cast<qsizetype>(rawlab::generated::kVersion.size())));
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/rawlab/io.raw_lab.RawLab.png")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [] {
         rawlab::ThumbnailCache::shared().clearAll();

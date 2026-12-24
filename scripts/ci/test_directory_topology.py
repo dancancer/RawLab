@@ -120,7 +120,7 @@ SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
     ),
     # 只登记已用到的子目录，其余按 docs/design/linux-desktop-plan.md 随后续 PR 逐个登记。
     "RawLabLinux": (
-        frozenset({"Agent", "App", "Bridge", "Generated", "Qml", "Tether", "Viewport", "Workspace", "scripts", "tests"}),
+        frozenset({"Agent", "App", "Bridge", "Generated", "Packaging", "Qml", "Tether", "Viewport", "Workspace", "scripts", "tests"}),
         frozenset({"CMakeLists.txt", "README.md", "ThirdPartyNotices.md", "build.sh"}),
         False,
     ),

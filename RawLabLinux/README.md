@@ -2,7 +2,7 @@
 
 Linux 桌面客户端（Qt 6.11 Quick + C++17），与其他客户端一样只经冻结 C ABI [`sony2fuji_c.h`](../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 调用 `libsony2fuji.so`。架构、目录规划与分阶段里程碑见 [Linux 桌面版规划](../docs/design/linux-desktop-plan.md)。
 
-当前是 Phase 1 骨架：启动后显示一个空的暗色主窗口，用来承接后续的后台显影、视口与暗房面板。尚无发行包，第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
+尚未公开发布，可以自己打包（见“打包”）。第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
 
 ## 构建
 
@@ -25,6 +25,25 @@ bash RawLabLinux/build.sh
 | `JOBS` | `nproc` | 并行编译数 |
 | `RAWLAB_GPHOTO2` | `AUTO` | USB 联机：`AUTO` 有头文件才编译，`ON` 缺头文件时报错（CI 使用），`OFF` 不编译 |
 | `RAWLAB_VIRTUAL_CAMERA_PREFIX` | 空 | 指向 `scripts/build-virtual-camera.sh` 的安装目录时，多构建 `virtual_camera_tests` |
+
+## 打包
+
+```bash
+python3 scripts/assets/prepare.py --group luts   # 外观文件不在版本库里，缺了会拒绝打包
+RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
+bash RawLabLinux/Packaging/build-appimage.sh dist
+```
+
+输出 `dist/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据，不含 AI 运行库。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+
+- AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
+  1. 运行 `./RawLab-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
+  2. 把其中的 `.desktop` 放进 `~/.local/share/applications/`，把 `Exec=` 后的 `rawlab` 改成 AppImage 的完整路径，路径含空格时加英文双引号。
+  3. 把 `.png` 放进 `~/.local/share/icons/hicolor/256x256/apps/`，再重新登录。
+- 提示缺少 FUSE 时，在命令后加 `--appimage-extract-and-run`。
+- 启动约 25 秒没有窗口，多半是桌面的 portal 服务没有响应，可用 `QT_QPA_PLATFORMTHEME=none` 启动，此时文件对话框改用 Qt 自带的。
+- 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库；缺库时脚本会列出名字，也可以把它们放进 `LD_LIBRARY_PATH` 指定的目录。
+- 显卡驱动、X11、Wayland 和字体相关的库一律用系统自带的，清单在 `make_appdir.py` 的 `SYSTEM_LIBS`。
 
 ## AI 降噪
 

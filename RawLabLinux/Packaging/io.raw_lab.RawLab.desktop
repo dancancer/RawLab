@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=RawLab
+GenericName=RAW Photo Editor
+GenericName[zh_CN]=RAW 照片编辑器
+Comment=Develop RAW and other photos
+Comment[zh_CN]=处理 RAW 与普通照片
+Exec=rawlab %f
+Icon=io.raw_lab.RawLab
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=raw;photo;camera;film;
+MimeType=image/x-sony-arw;image/x-canon-cr2;image/x-canon-cr3;image/x-nikon-nef;image/x-fuji-raf;image/x-adobe-dng;image/x-panasonic-rw2;image/x-olympus-orf;image/x-pentax-pef;image/x-sigma-x3f;
+StartupWMClass=RawLab
