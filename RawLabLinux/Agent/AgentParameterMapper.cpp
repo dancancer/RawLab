@@ -681,6 +681,13 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
     return out;
 }
 
+void AgentParameterMapper::addMaskStack(QJsonObject& changes, const QJsonValue& list, const LocalMaskStackState& storedMasks) {
+    const QString masks = QStringLiteral("local.masks");
+    const bool both = changes.contains(masks) &&
+        (storedMasks.hasRaster() || mentionsRaster(list) || mentionsRaster(changes.value(masks)));
+    changes.insert(both ? QStringLiteral("mask_stack") : masks, list);
+}
+
 AgentApplyResult AgentParameterMapper::applyChanges(
     const QJsonObject& rawChanges,
     DarkroomState& inOutState,

@@ -23,6 +23,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QUrl>
 
 #include <atomic>
@@ -714,6 +715,30 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     const QJsonObject refusedPreview = preview(R"({"id":"cat","kind":"raster"})");
     QVERIFY(!refusedPreview.contains(QStringLiteral("result")));
     QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("Image mask not found")));
+
+    // changes 和 mask_stack 各带一份蒙版列表时，不能让后一份悄悄顶替图像蒙版。
+    const QJsonArray listed = QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]}])").array();
+    const QJsonArray sky = QJsonDocument::fromJson(R"([{"id":"sky","components":[{"id":"s","kind":"radial_gradient"}]}])").array();
+    const QJsonObject twoLists{{QStringLiteral("changes"), QJsonObject{{QStringLiteral("local.masks"), listed}}}, {QStringLiteral("mask_stack"), sky}};
+    QJsonObject applyParams = twoLists;
+    applyParams.insert(QStringLiteral("session_id"), QStringLiteral("sess-two-lists"));
+    applyParams.insert(QStringLiteral("provenance"), QJsonObject{
+        {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")}, {QStringLiteral("source_note"), QStringLiteral("two lists")}});
+    QTimer allowTakeover;
+    connect(&allowTakeover, &QTimer::timeout, this, [&] {
+        if (maskCtrl.agent()->confirmationPending()) maskCtrl.agent()->allowPendingTakeover();
+    });
+    allowTakeover.start(20);
+    for (const auto& [method, params] : {
+        std::pair{QStringLiteral("render_preview"), QJsonObject{{QStringLiteral("adjustments_override"), twoLists}}},
+        std::pair{QStringLiteral("apply_edits"), applyParams}
+    }) {
+        const QJsonObject reply = callRpcPumpingEvents(
+            maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), method, params, requestId++);
+        QVERIFY2(reply.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("more than one mask list")),
+                 QJsonDocument(reply).toJson().left(300).constData());
+    }
+    QVERIFY(!maskCtrl.canUndo());
 }
 
 void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n() {

@@ -144,7 +144,7 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
         if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
             // 没有 changes 时 rawChanges 就是整个 ov，留着 mask_stack 会算成两份蒙版列表。
             rawChanges.remove(QStringLiteral("mask_stack"));
-            rawChanges.insert(QStringLiteral("local.masks"), ov.value(QStringLiteral("mask_stack")));
+            AgentParameterMapper::addMaskStack(rawChanges, ov.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
         }
     }
 
