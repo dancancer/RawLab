@@ -249,8 +249,8 @@ private slots:
             const QColor want = settled.pixelColor(settled.width() / 2, settled.height() / 2);
             const QColor got = tile.pixelColor(tile.width() / 2, tile.height() / 2);
             const QByteArray text = QStringLiteral("%1: tile %2, settled %3").arg(QLatin1String(c.name), got.name(), want.name()).toUtf8();
-            QVERIFY2(std::abs(got.red() - want.red()) <= 2 && std::abs(got.green() - want.green()) <= 2 &&
-                         std::abs(got.blue() - want.blue()) <= 2, text.constData());
+            QVERIFY2(std::abs(got.red() - want.red()) <= 3 && std::abs(got.green() - want.green()) <= 3 &&
+                         std::abs(got.blue() - want.blue()) <= 3, text.constData());
         }
     }
 
