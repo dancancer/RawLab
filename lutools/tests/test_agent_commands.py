@@ -1413,6 +1413,54 @@ class AgentCommands(unittest.TestCase):
         sync(listed, "Image mask not found")
 
     @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_new_layers_next_to_an_image_mask_get_free_ids(self):
+        photo = self.root / "ids.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-ids"
+        data = base64.b64encode(zlib.compress(bytes(range(256)) * 16, 1)).decode("ascii")
+
+        def image(component_id):
+            return {"id": component_id, "kind": "raster", "op": "add", "raster": {
+                "width": 64, "height": 64, "encoding": "zlib-r8", "data": data}}
+
+        def shape(**fields):
+            return {"kind": "radial_gradient", "op": "add",
+                    "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.2, "radius_y": 0.2}, **fields}
+
+        def saved_ids(layers, error=None):
+            path = self.root / "ids_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), "photo_path": str(photo), "is_raster": False, "auto_snapshot": False,
+                                        "adjustments": {"local_masks": {"layers": layers}}}), encoding="utf-8")
+            reply = self.envelope(self.run_cli("--sync-photo-edit", "--request", path, "--json"), "sync_photo_edit",
+                                  "invalid_argument" if error else None)
+            if error:
+                self.assertIn(error, reply["error"]["message"])
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            record = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"].values()))
+            settings = record["state"]["settings"]["localMasks"] if _IS_POSIX_GUI_SYNC else record["Settings"]["LocalMasks"]
+            return [(layer.get("id"), [item.get("id") for item in layer["components"]]) for layer in settings["layers"]]
+
+        free = [{"id": "subject", "components": [image("person")]}, {"components": [shape(), shape(id=None)]}]
+        self.assertEqual(saved_ids(free), [("subject", ["person"]), ("mask-2", ["mask-2-c1", "mask-2-c2"])])
+        # 位置号已被占用，包括排在后面的图层和组件；没被占用的位置号照旧。
+        self.assertEqual(saved_ids([{"id": "mask-2", "components": [image("person")]}, {"components": [shape()]}, {"id": "", "components": []},
+                                    {"id": "mask-5", "components": [shape(), shape(id="mask-5-c1"), shape(id="mask-5-c4"), shape()]}]),
+                         [("mask-2", ["person"]), ("mask-6", ["mask-6-c1"]), ("mask-3", []),
+                          ("mask-5", ["mask-5-c5", "mask-5-c1", "mask-5-c4", "mask-5-c6"])])
+        for length in range(60, 65):
+            layer_id = "x" * length
+            self.assertEqual(saved_ids([{"id": layer_id, "components": [image("person"), shape(), shape()]}]),
+                             [(layer_id, ["person", layer_id[:61] + "-c2", layer_id[:61] + "-c3"])])
+        layer_id = "\u8499" * 21
+        self.assertEqual(saved_ids([{"id": layer_id, "components": [shape(), image("person")]}]), [(layer_id, [layer_id[:20] + "-c1", "person"])])
+
+        stored = saved_ids(free)
+        twice = 'have the id "subject"'
+        self.assertEqual(saved_ids([*free, {"id": "subject", "components": [shape()]}], twice), stored)
+        self.assertEqual(saved_ids([{"id": "a", "components": [image("subject"), shape(id="subject")]}], twice), stored)
+        self.assertEqual(saved_ids([{"id": "subject", "components": []}, {"id": "subject", "components": []}], twice), stored)
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
     def test_requests_that_would_lose_an_image_mask_are_refused_without_a_trace(self):
         photo = self.root / "kept.dng"
         photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())

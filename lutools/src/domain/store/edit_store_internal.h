@@ -52,6 +52,7 @@ bool lacksRasterData(const Json& localMasks);
 // 照片当前的编辑记录和 localMasks 里都没有图像蒙版时什么也不做，返回 false。
 // 否则按图层 id 和组件 id 从编辑记录补齐 data 并返回 true，由调用方再校验；送回的其他 raster 字段必须与那张蒙版一致，
 // 找不到唯一对应的蒙版，或图层漏写 components（写成空列表是明确删除）而那里有图像蒙版时抛 StoreError。
+// 没有 id 的图层和组件补上空着的 id；同一列表里两项同 id 时也抛 StoreError。
 bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit);
 Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::string& rendition, bool isIos);
 bool validateSnapshotRow(
