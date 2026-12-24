@@ -122,11 +122,16 @@ class AiModelStore internal constructor(
         val request = Request.Builder().url(descriptor.getString("url")).header("Accept-Encoding", "identity").build()
         val call = client.newCall(request)
         blockingWithCancel(call::cancel) {
-            wrapping(AiModelFailure.NETWORK) {
-                call.execute().use { response ->
-                    if (response.code != 200) throw IOException("HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("Empty response")
-                    FileOutputStream(archive).use { output -> copyLimited(body.byteStream(), output, onProgress) }
+            // 文件先建好再联网，建不了或写不完都是磁盘的问题，不能说成网络问题。
+            wrapping(AiModelFailure.FILE_SYSTEM) {
+                FileOutputStream(archive).use { output ->
+                    wrapping(AiModelFailure.NETWORK) {
+                        call.execute().use { response ->
+                            if (response.code != 200) throw IOException("HTTP ${response.code}")
+                            val body = response.body ?: throw IOException("Empty response")
+                            copyLimited(body.byteStream(), output, onProgress)
+                        }
+                    }
                 }
             }
         }

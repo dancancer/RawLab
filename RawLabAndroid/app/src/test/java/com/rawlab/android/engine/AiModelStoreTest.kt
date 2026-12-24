@@ -158,6 +158,17 @@ class AiModelStoreTest {
     }
 
     @Test
+    fun aFileThatCannotBeCreatedIsNotANetworkFailure() {
+        val archive = archive(1)
+        val root = File(folder.root, "models").apply { mkdirs(); setWritable(false) }
+        try {
+            assertEquals(AiModelFailure.FILE_SYSTEM, failure(store(archive, Server(archive.bytes))))
+        } finally {
+            root.setWritable(true)
+        }
+    }
+
+    @Test
     fun cancellingAStalledDownloadReturnsAtOnce() = runBlocking {
         val archive = archive(1)
         val server = Server(archive.bytes, limit = 1000, stall = true)
