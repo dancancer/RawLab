@@ -39,11 +39,17 @@ extension RawEditorViewModel {
     }
 
     func clearLocalMaskOverlayCache() {
+        stopLocalMaskOverlay()
+        localMaskOverlayCache.removeAll()
+        localMaskOverlayImage = nil
+    }
+
+    private func stopLocalMaskOverlay() {
         localMaskOverlayEpoch &+= 1
         localMaskOverlayWorkItem?.cancel()
         localMaskOverlayWorkItem = nil
-        localMaskOverlayCache.removeAll()
-        localMaskOverlayImage = nil
+        localMaskOverlayDragging = false
+        localMaskOverlayNext = nil
     }
 
     func updateLocalMaskOverlay(
@@ -53,12 +59,18 @@ extension RawEditorViewModel {
         interactive: Bool = false
     ) {
         guard visible, hasImage, !settings.isHDREditing, !settings.localMaskSettings.isEmpty else {
-            localMaskOverlayEpoch &+= 1
-            localMaskOverlayWorkItem?.cancel()
-            localMaskOverlayWorkItem = nil
+            stopLocalMaskOverlay()
             localMaskOverlayImage = nil
             return
         }
+        if interactive, localMaskOverlayDragging {
+            // 手指移动比画一张蒙版区域快，每次都取消重来的话，停下之前什么也看不到。
+            localMaskOverlayNext = { [weak self] in
+                self?.updateLocalMaskOverlay(visible: true, settings: settings, layerID: layerID, interactive: true)
+            }
+            return
+        }
+        stopLocalMaskOverlay()
 
         let longEdge = min(1024, max(384, interactive ? 512 : min(previewLongEdge, 1024)))
         let key = LocalMaskOverlayCacheKey(
@@ -76,10 +88,8 @@ extension RawEditorViewModel {
             return
         }
 
-        localMaskOverlayEpoch &+= 1
         let epoch = localMaskOverlayEpoch
-        localMaskOverlayWorkItem?.cancel()
-
+        localMaskOverlayDragging = interactive
         let source = sourceRevision
         let file = sourceFile
         let isRaw = sourceKind == .raw
@@ -111,7 +121,10 @@ extension RawEditorViewModel {
                             cancelled: isCancelled
                         )
                     }
-                } else if let buffer {
+                } else if let buffer = try buffer ?? file?.withReadAccess({
+                    // 以 HDR 打开的照片没有留下 SDR 画面，转为按 SDR 编辑后要自己读一次。
+                    try processor.loadRasterBuffer(url: $0, previewLongEdge: longEdge).buffer
+                }) {
                     rendered = try processor.renderMaskOverlay(
                         url: nil,
                         buffer: buffer,
@@ -139,15 +152,45 @@ extension RawEditorViewModel {
                     self.localMaskOverlayCache[key] = rendered
                     self.localMaskOverlayImage = rendered
                 }
+                let next = self.localMaskOverlayNext
+                self.localMaskOverlayDragging = false
+                self.localMaskOverlayNext = nil
+                next?()
             }
         }
 
         localMaskOverlayWorkItem = item
-        let delay: TimeInterval = interactive ? 0.06 : 0.0
+        let delay: TimeInterval = interactive ? 0.03 : 0.0
         if delay > 0 {
             renderQueue.asyncAfter(deadline: .now() + delay, execute: item)
         } else {
             renderQueue.async(execute: item)
+        }
+    }
+
+    private static let subjectMaskQueue = DispatchQueue(label: "com.rawlab.subject-mask", qos: .userInitiated)
+
+    @MainActor
+    func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
+        guard hasImage, let sourceFile else { throw SubjectMaskFailure.failed }
+        let isRaw = sourceKind == .raw
+        let processor = self.processor
+        let detect = detectSubjectOperation
+        return try await withCheckedThrowingContinuation { continuation in
+            renderQueue.async {
+                let image = Result {
+                    try request.checkCancellation()
+                    return try sourceFile.withReadAccess {
+                        try processor.maskSpaceImage(url: $0, isRaw: isRaw, settings: settings,
+                                                     longEdge: SubjectMaskDetector.imageLongEdge,
+                                                     cancelled: { request.isCancelled })
+                    }
+                }
+                // 识别不占用渲染队列，期间仍可继续调整照片。
+                Self.subjectMaskQueue.async {
+                    continuation.resume(with: Result { try detect(image.get(), request) })
+                }
+            }
         }
     }
 

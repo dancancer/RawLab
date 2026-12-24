@@ -24,7 +24,7 @@ struct SubjectMaskControls: View {
                 .accessibilityIdentifier("localMasks.selectSubject")
             }
             if let failure = model.subjectMaskFailure {
-                Text(failure.message)
+                Text(failure.message(unsupportedDevice: L10n.text("这台 Mac 不支持选择主体。")))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -32,18 +32,5 @@ struct SubjectMaskControls: View {
             }
         }
         .controlSize(.small)
-    }
-}
-
-private extension SubjectMaskFailure {
-    var message: String {
-        switch self {
-        case .noSubject: return L10n.text("没有找到明显的主体。")
-        case .unsupportedDevice: return L10n.text("这台 Mac 不支持选择主体。")
-        case .maskTooLarge: return L10n.text("主体轮廓太复杂，蒙版超出大小上限。")
-        case .stackFull: return L10n.text("蒙版数据已达上限，请先删除不用的蒙版。")
-        case .outdated: return L10n.text("照片设置已变化，请重新选择主体。")
-        case .failed: return L10n.text("选择主体失败，请重试。")
-        }
     }
 }

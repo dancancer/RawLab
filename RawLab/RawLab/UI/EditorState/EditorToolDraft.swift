@@ -172,6 +172,31 @@ public struct EditorToolDraft: Codable, Equatable {
     }
     public mutating func finishInteraction() { interacting = false }
 
+    fileprivate var withoutHistory: Self {
+        var result = self
+        result.undoSteps = []
+        result.redoSteps = []
+        return result
+    }
+
+    /// 从离现在最近的一步往外留，撤销和重做轮流，直到用完 `budget`。更早的步骤不再计算大小，历史再长也不会越算越久。
+    fileprivate func keepingNearestHistory(budget: Int, size: (EditorToolDraftStep) throws -> Int) rethrows -> Self {
+        var undoCount = 0, redoCount = 0, left = budget
+        func fits(_ steps: [EditorToolDraftStep], _ count: inout Int) throws -> Bool {
+            guard count < steps.count else { return true }
+            left -= try size(steps[steps.count - 1 - count])
+            if left >= 0 { count += 1 }
+            return left >= 0
+        }
+        while undoCount < undoSteps.count || redoCount < redoSteps.count {
+            guard try fits(undoSteps, &undoCount), try fits(redoSteps, &redoCount) else { break }
+        }
+        var result = self
+        result.undoSteps = undoSteps.suffix(undoCount)
+        result.redoSteps = redoSteps.suffix(redoCount)
+        return result
+    }
+
     fileprivate func mappingRasterData(_ transform: (String) throws -> String) throws -> Self {
         func mapped(_ step: EditorToolDraftStep) throws -> EditorToolDraftStep {
             EditorToolDraftStep(value: try step.value.mappingRasterData(transform), geometry: step.geometry)
@@ -339,6 +364,10 @@ public struct EditorToolDraftStore {
             self.rasterData = rasterData
         }
     }
+    /// 能读回来的最大文件。草稿至少带改动前后两份设置，核心允许每份到 8 MiB。
+    private static let maximumBytes = 20 * 1024 * 1024
+    /// 文件不到这个大小时才继续加撤销步骤，保存才不会越来越慢。
+    private static let historyBytes = 4 * 1024 * 1024
     public let directory: URL
     private var file: URL { directory.appendingPathComponent("active.json") }
 
@@ -355,7 +384,7 @@ public struct EditorToolDraftStore {
     public func save(identity: PhotoIdentity, draft: EditorToolDraft) throws {
         guard identity.contentIdentifier != nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的 4 MiB 上限。
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会占满 historyBytes。
         var rasterData: [String] = []
         var indices: [String: Int] = [:]
         let compact = try draft.mappingRasterData { data in
@@ -364,8 +393,15 @@ public struct EditorToolDraftStore {
             rasterData.append(data)
             return String(rasterData.count - 1)
         }
-        let record = Record(identity: identity, draft: compact, rasterData: rasterData.isEmpty ? nil : rasterData)
-        try JSONEncoder().encode(record).write(to: file, options: .atomic)
+        func encoded(_ draft: EditorToolDraft) throws -> Data {
+            try JSONEncoder().encode(Record(identity: identity, draft: draft, rasterData: rasterData.isEmpty ? nil : rasterData))
+        }
+        // 笔画很多时每一步都带着全部笔画，宁可少留几步撤销。
+        let budget = Self.historyBytes - (try encoded(compact.withoutHistory).count)
+        let kept = try compact.keepingNearestHistory(budget: budget) { step in
+            try autoreleasepool { try JSONEncoder().encode(step).count + 1 }
+        }
+        try encoded(kept).write(to: file, options: .atomic)
     }
 
     public func load(identity: PhotoIdentity, committed: RawSettings) throws -> EditorToolDraft? {
@@ -380,7 +416,7 @@ public struct EditorToolDraftStore {
     private func read() throws -> Record? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 4 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+        guard size <= Self.maximumBytes else { throw CocoaError(.fileReadCorruptFile) }
         let stored = try JSONDecoder().decode(Record.self, from: Data(contentsOf: file))
         let rasterData = stored.rasterData ?? []
         let draft = try stored.draft.mappingRasterData { key in

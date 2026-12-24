@@ -122,6 +122,48 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         }
     }
 
+    func testMaskPanelSubjectEyeAndEnableControlsSmoke() throws {
+        let (_, editor) = try launchWithSeededPhoto(language: "zh-Hans")
+        let app = editor.app
+        editor.openTool("localMasks", in: "local")
+
+        let subject = app.buttons["localMask.selectSubject"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(subject.label, "选择主体")
+        #if targetEnvironment(simulator)
+        subject.tap()
+        let notice = app.staticTexts["localMask.selectSubject.notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertEqual(notice.label, "此设备不支持选择主体。")
+        XCTAssertFalse(app.buttons["localMask.layer.0"].exists)
+        #endif
+
+        app.buttons["localMask.addLayer"].tap()
+        app.buttons["线性渐变"].firstMatch.tap()
+        let layerSwitch = app.buttons["localMask.layer.enabled.0"], eye = app.buttons["mask.overlay.toggle"]
+        XCTAssertTrue(layerSwitch.waitForExistence(timeout: 10), app.debugDescription)
+        for control in [subject, layerSwitch, eye, app.buttons["localMask.layer.0"], app.buttons["localMask.component.0"],
+                        app.buttons["localMask.component.enabled"], app.buttons["localMask.layer.delete"]] {
+            XCTAssertGreaterThanOrEqual(control.frame.height.rounded(), 44, control.identifier)
+            XCTAssertGreaterThanOrEqual(control.frame.width.rounded(), 44, control.identifier)
+        }
+
+        eye.tap()
+        editor.waitForCondition(timeout: 5) { eye.value as? String == "已关闭" }
+        XCTAssertEqual(layerSwitch.label, "停用此图层的调整", "Hiding the mask area must leave the layer enabled")
+        layerSwitch.tap()
+        editor.waitForCondition(timeout: 5) { layerSwitch.label == "启用此图层的调整" }
+        XCTAssertEqual(eye.value as? String, "已关闭")
+        eye.tap()
+        editor.waitForCondition(timeout: 5) { eye.value as? String == "已开启" }
+
+        let enable = app.buttons["localMask.layer.enable"]
+        for _ in 0..<6 where !enable.isHittable { app.scrollViews["editor.panel"].swipeUp() }
+        XCTAssertTrue(app.staticTexts["此图层已停用，调整不会生效。"].exists, app.debugDescription)
+        enable.tap()
+        editor.waitForCondition(timeout: 5) { !enable.exists && layerSwitch.label == "停用此图层的调整" }
+    }
+
     func testPortraitLandscapeAndAccessibilityLayoutSmoke() throws {
         let (_, editor) = try launchWithSeededPhoto(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraLarge"])
         editor.openTool("exposure", in: "light")

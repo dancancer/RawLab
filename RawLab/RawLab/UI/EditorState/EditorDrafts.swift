@@ -132,7 +132,7 @@ extension ContentView {
         let geometry = base.geometrySettings
         guard geometrySelected || !geometry.isIdentity else { return nil }
         base.setGeometrySettings(GeometrySettings())
-        guard viewModel.acceptedPreviewRequest?.settings == base else { return nil }
+        guard viewModel.acceptedPreviewRequest?.settings.rendersSamePixels(as: base) == true else { return nil }
         return GeometryDraftProjection(source: viewModel.nativeImageSize ?? size, settings: geometry)
     }
 

@@ -369,6 +369,35 @@ struct ViewingRenderTests {
                   "viewport resize binds neutral and after RGB to each actual displayed frame")
         }
         print("PASS: neutral pixels and key follow committed crop/lens/demand, not draft crop or user exposure; empty stats remain empty")
+        var masked = committed
+        masked.localMaskSettings = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "layer", components: [
+            LocalMaskComponent(id: "brush", payload: .brush(LocalMaskBrush(strokes: [LocalMaskBrushStroke(points: [LocalMaskPoint(x: 0.2, y: 0.5)])])))
+        ])])
+        var renders = 0
+        model.onPreviewRequest = { _, _ in renders += 1 }
+        func paintStroke() {
+            guard case .brush(var brush) = masked.localMaskSettings.layers[0].components[0].payload else { return }
+            for step in 1...6 {
+                brush.strokes[0].points.append(LocalMaskPoint(x: 0.2 + Double(step) * 0.05, y: 0.5))
+                masked.localMaskSettings.layers[0].components[0].payload = .brush(brush)
+                model.updatePreview(settings: masked, includeHistogram: false, quality: .interactive)
+            }
+            model.updatePreview(settings: masked)
+            wait(model)
+        }
+        let unpainted = model.previewImage
+        paintStroke()
+        check(renders == 0 && model.previewImage === unpainted && model.currentPreviewSettings == masked,
+              "painting a mask without adjustments never renders the photo again, got \(renders)")
+        masked.localMaskSettings.layers[0].adjustments.exposureEv = 1
+        model.updatePreview(settings: masked)
+        wait(model)
+        check(renders == 1 && !model.previewFailed && model.previewImage !== unpainted,
+              "giving the painted mask an adjustment renders the photo")
+        paintStroke()
+        check(renders == 8 && model.acceptedPreviewRequest?.settings == masked, "painting an adjusted mask still updates the photo, got \(renders)")
+        model.onPreviewRequest = nil
+        print("PASS: painting renders the photo only when the mask changes it")
         let accepted = model.previewImage!
         model.sourceFile = nil
         model.draftBuffer = nil
@@ -529,6 +558,22 @@ struct ViewingRenderTests {
             wait(rawModel)
             check(rawModel.previewImage === rawZoom, "RAW zoom reuses the completed frame")
             print("PASS: RAW matched native pixel oracle; lens report=\(rawModel.lensInfo?.message ?? "none")")
+            // “选择主体”和蒙版区域也排在渲染队列里：放大着改完参数，清晰图块都画完后队列必须空下来。
+            rawModel.updateDetailRequest(regionA)
+            edited.exposure = 0.75
+            rawModel.updatePreview(settings: edited)
+            wait(rawModel)
+            let retileDeadline = Date().addingTimeInterval(20)
+            while rawModel.detailBacking?.renderID != rawModel.acceptedPreviewFrameID && Date() < retileDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            check(rawModel.detailBacking?.renderID == rawModel.acceptedPreviewFrameID, "the zoomed RAW photo is sharp again after an edit")
+            var queueIsFree = false
+            rawModel.renderQueue.async { DispatchQueue.main.async { queueIsFree = true } }
+            let queueDeadline = Date().addingTimeInterval(20)
+            while !queueIsFree && Date() < queueDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(queueIsFree, "the render queue is free again once every wanted RAW tile is rendered")
+            print("PASS: the render queue is free again after editing a zoomed RAW photo")
         }
         if CommandLine.arguments.count > 3, !CommandLine.arguments[3].isEmpty {
             let url = URL(fileURLWithPath: CommandLine.arguments[3])
@@ -612,6 +657,7 @@ struct ViewingRenderTests {
         try runIOSNativeFocusPointTests(out: out)
         let rawFixture = (CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty)
             ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
+        try ImageMaskRenderChecks.run(out: out, raw: rawFixture)
         try runProgressiveRawOpenTests(raw: rawFixture, out: out)
     }
 

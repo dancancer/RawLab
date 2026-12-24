@@ -252,7 +252,7 @@ final class MaskOverlayCanvasView: UIView {
                 }
             }
 
-        case .brush:
+        case .brush, .raster:
             if let brushPt = renderState.activeBrushPoint,
                let outNorm = GeometryCoordinateMapper.sourceNormToOutputNorm(
                    brushPt,
@@ -278,7 +278,7 @@ final class MaskOverlayCanvasView: UIView {
                 ctx.restoreGState()
             }
 
-        case .luminanceRange, .colorRange, .lowSatProtect, .raster:
+        case .luminanceRange, .colorRange, .lowSatProtect:
             break
         }
     }
