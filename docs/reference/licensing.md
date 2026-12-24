@@ -145,6 +145,13 @@ provenance and license text are retained in
 and [LICENSE.md](../../lutools/third_party/pugixml/LICENSE.md), and client
 packages include its MIT notice (`pugixml/LICENSE.md` or `pugixml-LICENSE.md`).
 
+The 14 master recipe tables (`RawLabMac/Resources/MasterRecipes/*.cube`) are
+RawLab's existing authored looks, refined with the script in
+[master-recipes-v2](../archive/experiments/master-recipes-v2/README.md) and the
+[CanonCGT](https://github.com/Jinwon-Ko/CanonCGT) model (Apache-2.0). Only the
+tables are shipped, not the model, its weights or reference photographs. They do
+not recover the original recipes of the photographers named in some file names.
+
 ## DualDn Models and Desktop Inference Runtimes
 
 Apple Silicon macOS and Windows release packages include the inference runtimes
