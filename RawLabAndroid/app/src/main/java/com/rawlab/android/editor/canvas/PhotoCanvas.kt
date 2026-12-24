@@ -353,6 +353,7 @@ internal fun PhotoCanvas(
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
                         MaskSpotCanvasOverlay(maskCanvas, image, pair)
+                        SubjectBoxOverlay(maskCanvas.subject.state, image, pair)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {
@@ -1074,7 +1075,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         var targetStarted = false; var targetEnded = false
         var inspectionStarted = false
         var probeDownPoint: Offset? = null
-        var maskSession: MaskCanvasGestureSession? = null
+        var maskSession: MaskCanvasGesture? = null
         if (targeting != null) {
             val point = targetHit(down.position)
             if (point != null) {
@@ -1084,7 +1085,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         } else if (activeProbe != null || activePointProbe != null) {
             probeDownPoint = targetHit(down.position)
         } else if (!wipeHit && maskCanvas() != null && maskPair != null && !maskBlocked(down.position)) {
-            val candidate = MaskCanvasGestureSession(maskCanvas()!!, image, maskPair, maskHitRadiusPx)
+            val candidate = maskCanvas()!!.gesture(image, maskPair, maskHitRadiusPx)
             if (candidate.tryBegin(down.position - maskResultOrigin)) {
                 maskSession = candidate
                 if (candidate.blocksDefaultPanOnDrag) down.consume()

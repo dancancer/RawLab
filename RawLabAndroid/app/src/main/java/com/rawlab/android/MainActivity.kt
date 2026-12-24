@@ -4,7 +4,9 @@ import com.rawlab.android.camera.CameraImportScreen
 import com.rawlab.android.camera.CameraImportViewModel
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.WbProbeActions
+import com.rawlab.android.editor.controls.reportTouching
 
 import android.os.Build
 import android.os.Bundle
@@ -326,12 +328,13 @@ private fun RawLabApp(
                 TextButton(onClick = { model.resumeBatch(job) }, enabled = !hasDraft) { Text(AppStrings.text(R.string.message_view_task)) }
             }
         }
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).reportTouching(model.subjectMask::setTouching)) {
         val state by model.state.collectAsStateWithLifecycle()
         val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
         val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
         val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
         val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
+        val subjectMask by model.subjectMask.state.collectAsStateWithLifecycle()
         val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
         val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
         val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
@@ -363,11 +366,11 @@ private fun RawLabApp(
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
             onCaptureSharpeningMaskPreviewChange = model::setCaptureSharpeningMaskPreview,
             localMaskOverlay = localMaskOverlay,
-            maskColorEyedropperEnabled = maskColorEyedropper,
-            onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
+            maskColorEyedropperEnabled = maskColorEyedropper, onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
-            onPickMaskColorRange = model::sampleMaskColorRange,
-            onMaskBrushFull = model::reportMaskBrushFull,
+            onPickMaskColorRange = model::sampleMaskColorRange, onMaskBrushFull = model::reportMaskBrushFull,
+            subjectMask = model.subjectMask.run { SubjectMaskActions(subjectMask, ::select, ::cancel, ::download, ::cancelDownload,
+                ::setLevel, ::setBoxMode, ::setBox, ::back, ::setWindowReady) },
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             snapshotLibrary = snapshotLibrary,

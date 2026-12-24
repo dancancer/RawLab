@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.geometry.GeometrySettings
@@ -56,7 +57,16 @@ internal data class MaskCanvasState(
     val onPickColorRange: (Float, Float) -> Unit = { _, _ -> },
     /** 图像蒙版的手动笔画已到上限，这一笔没有画上去。 */
     val onBrushFull: () -> Unit = {},
+    val subject: SubjectMaskActions = SubjectMaskActions(),
 )
+
+internal interface MaskCanvasGesture {
+    val blocksDefaultPanOnDrag: Boolean
+    fun tryBegin(downPosition: Offset): Boolean
+    fun onMove(canvasPoint: Offset, pastSlop: Boolean)
+    fun onUp(canvasPoint: Offset, dragged: Boolean)
+    fun cancelOnMultiTouchOrAbort()
+}
 
 internal object MaskProjection {
     fun sourceToCanvas(
@@ -169,7 +179,7 @@ internal class MaskCanvasGestureSession(
     private val image: PhotoImageRect,
     private val pair: PreviewPair,
     private val hitRadiusPx: Float,
-) {
+) : MaskCanvasGesture {
     private val srcSize = InspectionGeometryMapper.inferSourceSize(
         pair.nativeWidth,
         pair.nativeHeight,
@@ -198,7 +208,7 @@ internal class MaskCanvasGestureSession(
             else -> emptyList()
         }
 
-    fun tryBegin(downPosition: Offset): Boolean {
+    override fun tryBegin(downPosition: Offset): Boolean {
         if (beforeDraft.value.isHDREditing) return false
         downCanvasPoint = downPosition
         val outNorm = MaskProjection.canvasToOutputNorm(downPosition, image) ?: return false
@@ -313,10 +323,10 @@ internal class MaskCanvasGestureSession(
         return true
     }
 
-    val blocksDefaultPanOnDrag: Boolean
+    override val blocksDefaultPanOnDrag: Boolean
         get() = activeHandle != null || brushStrokeActive || spotStrokeActive
 
-    fun onMove(canvasPoint: Offset, pastSlop: Boolean) {
+    override fun onMove(canvasPoint: Offset, pastSlop: Boolean) {
         if (eyedropperPending || spotCirclePending) return
         val clamp = activeHandle == MaskHandleTarget.SPOT_TARGET || activeHandle == MaskHandleTarget.SPOT_SOURCE || spotStrokeActive
         val srcPt = MaskProjection.canvasToSource(
@@ -364,7 +374,7 @@ internal class MaskCanvasGestureSession(
         }
     }
 
-    fun onUp(canvasPoint: Offset, dragged: Boolean) {
+    override fun onUp(canvasPoint: Offset, dragged: Boolean) {
         if (eyedropperPending) {
             if (!dragged) {
                 val out = MaskProjection.canvasToOutputNorm(downCanvasPoint, image)
@@ -445,7 +455,7 @@ internal class MaskCanvasGestureSession(
         }
     }
 
-    fun cancelOnMultiTouchOrAbort() {
+    override fun cancelOnMultiTouchOrAbort() {
         activeHandle = null
         brushStrokeActive = false
         spotStrokeActive = false
