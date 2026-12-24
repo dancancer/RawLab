@@ -22,6 +22,12 @@ pinned native dependency sources and the scripts needed to rebuild them,
 subject to the narrow exception below. Signing keys, build-machine
 credentials and personal RAW files are not distributed.
 
+The Linux AppImage has no public download yet. It carries `LICENSE`,
+`LICENSE-RAWLAB-ANALOG-EXCEPTION`, this notice and the Linux dependency notices
+in `usr/share/doc/rawlab`. The `licenses` folder there holds the texts for Qt and
+its ICU, the libraries built into the core, the Ubuntu libraries and the AppImage
+launcher. Third-party sources are linked in the notices and `licenses/SOURCES.txt`.
+
 ## Alibaba Cloud RUM Linking Exception
 
 On 16 October 2026, the owner of the original RawLab project code authorized
@@ -50,6 +56,9 @@ has taken responsibility for confirming each vendor SDK's redistribution terms;
 until written confirmation exists, the packaged notices state that those terms
 are pending. The exception itself still grants no rights in the SDKs.
 
+The Linux client contains no usage-statistics SDK, so this exception does not
+apply to it and the AppImage does not include its text.
+
 ## RawLab Official Modules Linking Exception
 
 The [RawLab Official Modules Linking Exception](../../LICENSE-RAWLAB-ANALOG-EXCEPTION)
@@ -77,6 +86,7 @@ Keep their license texts and attribution with redistributed copies:
 - [Windows dependency notices](../../RawLabWindows/ThirdPartyNotices.md)
 - [Android dependency notices](../../RawLabAndroid/app/src/main/notices/ThirdPartyNotices.txt)
 - [iOS dependency notices](../../lutools/platform/ios/ThirdPartyNotices.md)
+- [Linux dependency notices](../../RawLabLinux/ThirdPartyNotices.md)
 
 LibRaw is used under its LGPL option, with its CDDL alternative and copyright
 notice also retained. Its corresponding patched source is supplied with the
@@ -104,6 +114,7 @@ provenance, attribution and original license retained in
 macOS packages also retain the GLib, proxy-libintl and PCRE2 runtime notices.
 iOS, Android and Windows statically link target-built Lensfun/GLib/PCRE2 and
 proxy-libintl; Android also links GNU libiconv/libcharset, Windows bundled TRE.
+The Linux AppImage carries Ubuntu's Lensfun, GLib and PCRE2 packages.
 Their original license texts accompany the clients. Pinned source URLs, hashes,
 the iOS GLib availability-probe adjustment and complete rebuild commands live in
 `lutools/cmake/lens-dependencies.json`, `build-lens-dependencies.py` and
@@ -140,6 +151,8 @@ Apple Silicon macOS and Windows release packages include the inference runtimes
 (ONNX Runtime 1.23.2 on macOS; ONNX Runtime DirectML 1.23.0 and DirectML 1.15.4
 on Windows) and `ai-model-catalog.json`, but **do not distribute DualDn or
 Restormer model weights**. Intel macOS packages contain no AI runtime or models.
+A Linux AppImage built with AI denoise carries ONNX Runtime 1.28.3 and its WebGPU
+plugin 0.2.1, and never model weights.
 Users who enable AI denoise trigger an explicit on-demand in-app download
 (including users updating from an earlier version that bundled the models). The
 original DualDn weights and converted ONNX/Core ML resources retain
