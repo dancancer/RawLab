@@ -100,7 +100,7 @@ enum ImageMaskRenderChecks {
         var points = LocalMaskLimits.maxTotalBrushPoints
         while points > 0 {
             let count = min(points, LocalMaskLimits.maxPointsPerStroke)
-            let line = LocalMaskBrushStroke(points: (0..<count).map { LocalMaskPoint(x: Double($0) / Double(count) + 1e-9, y: Double(points) / 40_000) })
+            let line = LocalMaskBrushStroke(points: (0..<count).map { LocalMaskPoint(x: (Double($0) / Double(count)).squareRoot(), y: (Double(points + $0) / 40_000).squareRoot()) })
             if case .brush(var brush)? = full.localMaskSettings.layers[0].components.last?.payload,
                brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush {
                 brush.strokes.append(line)

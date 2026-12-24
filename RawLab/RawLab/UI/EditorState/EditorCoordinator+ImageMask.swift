@@ -119,6 +119,14 @@ struct ImageMaskStroke {
 }
 
 extension EditorCoordinator {
+    /// 蒙版区域只画哪个图层，nil 表示全部。默认和 Mac 一样只画选中的图层：
+    /// 叠在一起时，在一个图层里擦掉的地方会被别的图层盖住，看上去像没擦。
+    var maskOverlayLayerID: String? {
+        guard maskOverlaySelectedLayerOnly else { return nil }
+        // 撤销后选中的图层可能已经不在了。
+        return workingSettings.localMaskSettings.layers.first { $0.id == selectedMaskLayerID }?.id
+    }
+
     /// 已到上限、不能再画时返回 nil。
     func beginImageMaskStroke(layerID: String, at point: LocalMaskPoint) -> ImageMaskStroke? {
         var stack = workingSettings.localMaskSettings

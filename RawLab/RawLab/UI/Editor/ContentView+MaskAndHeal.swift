@@ -650,11 +650,10 @@ extension ContentView {
 
     func refreshMaskOverlayIfNeeded(interactive: Bool = false) {
         let shouldShow = coordinator.maskOverlayVisible && localMasksSelected && !workingSettings.isHDREditing
-        let targetLayerID = coordinator.maskOverlaySelectedLayerOnly ? coordinator.selectedMaskLayerID : nil
         viewModel.updateLocalMaskOverlay(
             visible: shouldShow,
             settings: workingSettings,
-            layerID: targetLayerID,
+            layerID: coordinator.maskOverlayLayerID,
             interactive: interactive
         )
     }

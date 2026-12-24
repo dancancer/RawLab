@@ -283,7 +283,7 @@ final class EditorCoordinator {
         var selectedMaskLayerID: String? = nil
         var selectedMaskComponentID: String? = nil
         var maskOverlayVisible = false
-        var maskOverlaySelectedLayerOnly = false
+        var maskOverlaySelectedLayerOnly = true
         var maskBrushRadius: Double = 0.03
         var maskBrushFeather: Double = 50.0
         var maskBrushFlow: Double = 100.0

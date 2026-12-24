@@ -314,6 +314,14 @@ enum ImageMaskChecks {
         let (coordinator, backend) = session()
         addSubject(coordinator, backend)
         let masks = layers(coordinator)
+        coordinator.selectedMaskLayerID = masks[0].id
+        check(coordinator.maskOverlayLayerID == masks[0].id, "the mask area shows the selected layer, so erasing is not hidden by another layer")
+        coordinator.maskOverlaySelectedLayerOnly = false
+        check(coordinator.maskOverlayLayerID == nil, "the menu can still show every layer")
+        coordinator.maskOverlaySelectedLayerOnly = true
+        coordinator.selectedMaskLayerID = "removed"
+        check(coordinator.maskOverlayLayerID == nil, "a layer that is gone is not asked for")
+        coordinator.selectedMaskLayerID = masks[0].id
         coordinator.maskOverlayVisible = false
         check(layers(coordinator) == masks, "hiding the mask area keeps every layer enabled")
         coordinator.workingSettings.localMaskSettings.layers[0].enabled = false
