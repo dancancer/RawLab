@@ -201,6 +201,7 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(level, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            if (session.editorActive) refreshLocalMaskOverlayIfNeeded()
         }
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
@@ -209,6 +210,7 @@ class EditorViewModel internal constructor(
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
+            if (session.editorActive) refreshLocalMaskOverlayIfNeeded()
         }
     }
 
@@ -905,11 +907,7 @@ class EditorViewModel internal constructor(
         pointColorEyedropperState.value = false
         maskColorEyedropperState.value = false
         draftHolder.beginDraft(group)
-        if (group == AdjustmentGroup.LOCAL_MASKS) {
-            refreshLocalMaskOverlayIfNeeded()
-        } else {
-            clearLocalMaskOverlayCache(releaseProcessor = false)
-        }
+        refreshLocalMaskOverlayIfNeeded()
     }
     fun changeDraft(edits: EditSettings, interactive: Boolean = false) {
         draftHolder.changeDraft(edits, interactive)
@@ -963,6 +961,7 @@ class EditorViewModel internal constructor(
             processingMigrationHolder.resumeDeferredPreviewIfReady()
             processingMigrationHolder.startIfNeeded()
             viewport.scheduleDetailIfNeeded()
+            refreshLocalMaskOverlayIfNeeded()  // 退到后台时清掉了
         }
     }
     fun rollbackProcessingMigration() = processingMigrationHolder.rollback()

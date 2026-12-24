@@ -1,5 +1,7 @@
 package com.rawlab.android.editor.canvas
 
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -118,6 +120,24 @@ class MaskOverlayInstrumentedTest {
         }
         assertEquals("A hidden mask area stays hidden", 0, drag(model, steps = 60))
         assertNull(model.localMaskOverlay.value)
+    }
+
+    @Test fun maskAreaComesBackAfterMemoryIsReclaimed() = withPhoto(photo(1200, 800)) { model ->
+        drag(model, steps = 5)
+        val before = awaitOverlay(model)
+        val application = context.applicationContext as Application
+        fun reclaim(level: Int) = instrumentation.runOnMainSync {
+            application.onTrimMemory(level)
+            assertNull(model.localMaskOverlay.value)
+        }
+        instrumentation.runOnMainSync { model.setEditorActive(false) }
+        reclaim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        SystemClock.sleep(500)
+        assertNull("Nothing is drawn in the background", model.localMaskOverlay.value)
+        instrumentation.runOnMainSync { model.setEditorActive(true) }
+        assertTrue("Back in the editor", before.sameAs(awaitOverlay(model)))
+        @Suppress("DEPRECATION") reclaim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        assertTrue("Memory reclaimed while editing", before.sameAs(awaitOverlay(model)))
     }
 
     @Test fun aStrokeTakenBackLeavesNoMaskArea() = withPhoto(photo(4000, 3000)) { model ->
