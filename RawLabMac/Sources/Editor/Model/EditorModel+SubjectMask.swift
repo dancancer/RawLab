@@ -22,8 +22,11 @@ extension EditorModel {
     }
 
     var subjectMaskFailure: SubjectMaskFailure? {
-        if case .failed(let failure) = subjectMaskState { return failure }
-        return nil
+        switch subjectMaskState {
+        case .failed(let failure): return failure
+        case .running: return nil
+        case .idle: return toolState.subjectMasksMisaligned ? .outdated : nil
+        }
     }
 
     var canSelectSubject: Bool {
@@ -64,18 +67,36 @@ extension EditorModel {
         subjectMaskState = .idle
     }
 
-    /// 镜头校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，提醒用户重新选择。
-    func noteSubjectMasksMayBeMisaligned() {
-        guard !isSelectingSubject,
-              settings.localMaskSettings.layers.contains(where: { $0.components.contains { $0.kind == .raster } }) else { return }
-        subjectMaskState = .failed(.outdated)
+    /// 畸变校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，要提醒用户重新选择。
+    /// 每张蒙版记下它第一次出现时的镜头设置。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
+    func updateSubjectMaskAlignment() {
+        let framing = lensFraming(of: settings)
+        let rasters = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> LocalMaskRaster? in
+            if case .raster(let raster) = component.payload { return raster }
+            return nil
+        }
+        for raster in rasters where !toolState.subjectMaskFramings.contains(where: { $0.raster == raster }) {
+            toolState.subjectMaskFramings.append((raster, framing))
+        }
+        let misaligned = !rasters.isEmpty && !toolState.subjectMaskFramings.contains {
+            $0.framing == framing && rasters.contains($0.raster)
+        }
+        if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
+    }
+
+    /// 镜头设置里影响画面位置的部分。暗角和去紫边不移动画面；没开或用不了畸变校正时，其余几项也不起作用。
+    private func lensFraming(of settings: Adjustments) -> LensCorrectionSettings {
+        let lens = settings.lensSettings
+        guard canUseLensCorrection, lens.distortion else { return LensCorrectionSettings() }
+        return LensCorrectionSettings(distortion: true, autoCrop: lens.autoCrop, mode: lens.mode, profileID: lens.profileID,
+                                      focalLength: lens.focalLength, cropFactor: lens.cropFactor)
     }
 
     private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>, detectedWith snapshot: Adjustments) {
         // 取消、换照片都会先清掉当前请求，迟到的结果在这里丢弃。
         guard case .running(let current) = subjectMaskState, current === request else { return }
         guard !settings.isHDREditing else { return subjectMaskState = .idle }
-        guard settings.lensSettings == snapshot.lensSettings, settings.x3fMode == snapshot.x3fMode else {
+        guard lensFraming(of: settings) == lensFraming(of: snapshot), settings.x3fMode == snapshot.x3fMode else {
             return subjectMaskState = .failed(.outdated)
         }
         let raster: LocalMaskRaster
@@ -91,6 +112,8 @@ extension EditorModel {
             return
         }
         _ = saveEditsAsync()
+        // 重新选择可能得到和旧蒙版相同的数据，这里补记它也适用于当前的镜头设置。
+        toolState.subjectMaskFramings.append((raster, lensFraming(of: settings)))
         guard settings.localMaskSettings.hasRasterBudget(for: raster),
               appendMaskLayer(payload: .raster(raster), name: L10n.text("主体")) != nil else {
             return subjectMaskState = .failed(.stackFull)

@@ -26,16 +26,20 @@ enum SubjectMaskChecks {
         let photo = directory.appendingPathComponent("photo.png"), other = directory.appendingPathComponent("other.png")
         try writePhoto(photo); try writePhoto(other)
         let model = EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
-                                editDirectory: directory.appendingPathComponent("edits"),
+                                editDirectory: directory.appendingPathComponent("Edits"),
                                 batchDirectory: directory.appendingPathComponent("batch"))
+        // 畸变校正只对 RAW 起作用。
+        let raw = directory.appendingPathComponent("photo.dng")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../lutools/tests/fixtures/bayer-demosaic.dng").standardizedFileURL, to: raw)
         model.open(photo); try rendered(model)
         model.selectLocalEditMode(.localMasks)
         try maskConversionChecks()
         try geometryChecks(model)
         try undoChecks(model)
         try staleResultChecks(model, photo: photo, other: other)
-        try lensChangeChecks(model)
         try failureChecks(model)
+        try lensChangeChecks(model, raw: raw)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
         try check(!processors.isEmpty && SubjectMaskDetector.hardwareDevice(in: processors) == nil,
@@ -217,20 +221,11 @@ enum SubjectMaskChecks {
         try check(!model.isSelectingSubject && model.canSelectSubject, "cancelling frees the button at once")
         release()
         try check(cancelled && model.settings.localMaskSettings.isEmpty && !model.dirty, "a cancelled result is discarded")
-
-        model.selectSubject()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        var lens = LensCorrectionSettings()
-        lens.autoCrop.toggle()
-        model.settings.lensCorrection = lens
-        release()
-        try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings.isEmpty,
-                  "a mask found before a lens correction change is not used")
-        model.settings.lensCorrection = nil
-        try check(model.saveEdits(), "lens fixture resets"); try rendered(model)
     }
 
-    private static func lensChangeChecks(_ model: EditorModel) throws {
+    // MARK: 镜头校正
+
+    private static func lensChangeChecks(_ model: EditorModel, raw: URL) throws {
         func applyLens(_ change: (inout LensCorrectionSettings) -> Void) throws {
             model.beginGeometryDraft()
             model.updateLensDraft(change)
@@ -238,23 +233,65 @@ enum SubjectMaskChecks {
             try check(model.applyGeometryDraft(), "a lens correction change is applied")
             try rendered(model)
         }
-        model.cancelSubjectMask()
-        try applyLens { $0.autoCrop.toggle() }
-        try check(model.subjectMaskFailure == nil, "a lens change without an image mask shows no notice")
+        func undo() throws { model.undoAdjustment(); try rendered(model) }
+        func redo() throws { model.redoAdjustment(); try rendered(model) }
+        model.open(raw); try rendered(model)
+        try applyLens { $0.distortion = true }
+        try check(model.subjectMaskFailure == nil, "a distortion change without an image mask shows no notice")
 
         model.detectSubjectOperation = { image, _ in try threshold(image) }
         model.selectLocalEditMode(.localMasks)
         _ = try selectSubject(model); try rendered(model)
         let masks = model.settings.localMaskSettings
-        try applyLens { $0.autoCrop.toggle() }
+        try check(model.subjectMaskFailure == nil, "a mask selected with the current lens settings shows no notice")
+        guard let snapshot = model.createEditSnapshot(name: "distortion on") else { throw NSError(domain: "snapshot: \(model.snapshotActionError ?? model.saveError ?? "blocked")", code: 1) }
+        try applyLens { $0.vignetting = true; $0.defringePurpleAmount = 5 }
+        try check(model.subjectMaskFailure == nil, "lens changes that do not move the picture show no notice")
+        try applyLens { $0.distortion = false }
         try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings == masks,
-                  "a lens change after selecting the subject asks to select again and keeps the mask")
-        model.undoAdjustment(); try rendered(model)
-        try check(model.subjectMaskFailure == nil && model.settings.localMaskSettings == masks, "undoing the lens change clears the notice")
+                  "a distortion change after selecting the subject asks to select again and keeps the mask")
+
+        model.settings.contrast = 1.2
+        try check(model.saveEdits(), "contrast saves"); try rendered(model)
+        try undo()
+        try check(model.settings.contrast != 1.2 && model.subjectMaskFailure == .outdated, "undoing another change keeps the notice")
+        try undo()
+        try check(model.subjectMaskFailure == nil && model.settings.localMaskSettings == masks, "undoing the distortion change clears the notice")
+        try redo()
+        try check(model.subjectMaskFailure == .outdated, "redoing the distortion change shows the notice again")
+        try check(model.applyEditSnapshot(snapshot), "a snapshot is restored"); try rendered(model)
+        try check(model.subjectMaskFailure == nil && model.settings.localMaskSettings == masks,
+                  "restoring a snapshot with matching lens settings clears the notice")
+
+        try undo()
+        try check(model.subjectMaskFailure == .outdated, "undoing the restore shows the notice again")
+        let again = try selectSubject(model); try rendered(model)
+        try check(masks.layers[0].components[0].payload == .raster(again) && model.subjectMaskFailure == nil,
+                  "selecting the subject again clears the notice, even when the mask data is the same")
+        var lens = model.settings.lensSettings
+        lens.distortion = true; lens.autoCrop.toggle()
+        model.settings.lensCorrection = lens
+        try check(model.saveEdits(), "direct lens change saves"); try rendered(model)
+        try check(model.subjectMaskFailure == .outdated, "a distortion change made outside the lens panel shows the notice")
         model.resetAllLocalMasks(); try rendered(model)
-        try check(model.settings.localMaskSettings.isEmpty, "lens fixture masks reset")
-        try check(model.settings.lensSettings != LensCorrectionSettings(), "the first lens change is still applied")
-        try applyLens { $0 = LensCorrectionSettings() }
+        try check(model.settings.localMaskSettings.isEmpty && model.subjectMaskFailure == nil, "deleting the masks clears the notice")
+        try undo()
+        try check(model.subjectMaskFailure == .outdated, "undoing the deletion shows the notice again")
+        guard case .prepared(let reset) = model.prepareReset(scope: .all), model.commitReset(reset) else { throw NSError(domain: "reset", code: 1) }
+        try check(model.saveEdits(), "reset saves"); try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty && model.subjectMaskFailure == nil, "resetting everything clears the notice")
+
+        let gate = DispatchSemaphore(value: 0)
+        model.detectSubjectOperation = { image, _ in gate.wait(); return try threshold(image) }
+        model.selectLocalEditMode(.localMasks)
+        model.selectSubject()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        model.settings.lensCorrection = lens
+        gate.signal()
+        try wait("late result") { !model.isSelectingSubject }
+        try check(model.subjectMaskFailure == .outdated && model.settings.localMaskSettings.isEmpty,
+                  "a mask found before a distortion change is not used")
+        try check(model.saveEdits(), "late result fixture saves"); try rendered(model)
     }
 
     // MARK: 失败提示

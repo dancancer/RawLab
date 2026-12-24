@@ -188,9 +188,7 @@ extension EditorModel {
             return false
         }
         saveWork?.cancel()
-        let lensChanged = committed.lensSettings != settings.lensSettings
         updatingMetadata = true; settings = committed; updatingMetadata = false
-        if lensChanged { noteSubjectMasksMayBeMisaligned() }
         dirty = false; saveError = nil; saveStatusKey = "调整已保存"
         pendingGeometryPresentation = draft.geometry
         clearSaveStatusLater(); endGeometryDraft(); synchronizeAI(); schedule(forceExact: true)
