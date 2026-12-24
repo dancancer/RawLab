@@ -137,6 +137,7 @@ public:
     Q_INVOKABLE void setSpotOpacity(double opacity);
 
     Q_INVOKABLE int addLayerWithComponent(int kind);
+    Q_INVOKABLE void activateComponentKind(int kind);
     Q_INVOKABLE int addComponentToSelectedLayer(int kind, int op = 0);
     Q_INVOKABLE int duplicateSelectedLayer();
     Q_INVOKABLE void removeLayer(int layerIndex);

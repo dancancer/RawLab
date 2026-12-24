@@ -531,7 +531,8 @@ private slots:
             QStringLiteral("编辑与工具"), QStringLiteral("选片与筛选"), QStringLiteral("星级评分 (0-5)"),
             QStringLiteral("留用 / 淘汰 / 清除标记"), QStringLiteral("颜色标签 (红/黄/绿/蓝)"),
             QStringLiteral("全选可见照片"), QStringLiteral("蒙版叠加显示"), QStringLiteral("调整画笔大小 / 羽化"),
-            QStringLiteral("显示快捷键"), QStringLiteral("按住查看调整前")
+            QStringLiteral("显示快捷键"), QStringLiteral("按住查看调整前"),
+            QStringLiteral("显示或收起两侧栏")
         };
 
         const QLocale locales[] = {

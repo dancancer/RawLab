@@ -35,7 +35,7 @@ Item {
 
         Text {
             width: parent.width
-            text: root.controller.trKey("打开文件夹") + " (Ctrl+O)"
+            text: root.controller.trKey("打开文件夹") + " (Ctrl+Shift+O)"
             color: "#b1b1bc"
             font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter

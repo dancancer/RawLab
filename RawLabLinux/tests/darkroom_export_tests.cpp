@@ -360,6 +360,38 @@ private slots:
         QVERIFY(resetRec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject().contains(QStringLiteral("futureSplineV99")));
     }
 
+    // exFAT/FAT 存储卡重新插上后文件号会变，照片没换，编辑不能丢；修改时间变了才算换过。
+    void editsSurviveANewFileNumber() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QDir dir(tempDir.path());
+        const QString photo = dir.filePath(QStringLiteral("card.dng")), copy = dir.filePath(QStringLiteral("copy"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+        const auto openAndReadExposure = [&](double change) {
+            rawlab::DevelopController controller;
+            controller.setDataDir(dir.filePath(QStringLiteral("xdg-data")));
+            controller.setPreviewLongEdge(128);
+            controller.openFile(photo);
+            if (change != 0.0) controller.setExposureEv(change, false);
+            return controller.flushPendingSave() && controller.worker().waitForIdle(15000) ? controller.exposureEv() : -99.0;
+        };
+        QVERIFY(std::abs(openAndReadExposure(0.85) - 0.85) < 1e-5);
+
+        const auto setModified = [](const QString& path, const QDateTime& time) {
+            QFile file(path);
+            return file.open(QIODevice::ReadWrite) && file.setFileTime(time, QFileDevice::FileModificationTime);
+        };
+        const QDateTime modified = QFileInfo(photo).lastModified();
+        const QJsonValue oldNumber = buildPosixIdentity(photo).value(QStringLiteral("fileNumber"));
+        QVERIFY(QFile::copy(photo, copy) && setModified(copy, modified));
+        QVERIFY(QFile::remove(photo) && QFile::rename(copy, photo));
+        QVERIFY(buildPosixIdentity(photo).value(QStringLiteral("fileNumber")) != oldNumber);
+        QVERIFY(std::abs(openAndReadExposure(0.0) - 0.85) < 1e-5);
+
+        QVERIFY(setModified(photo, modified.addSecs(60)));
+        QCOMPARE(openAndReadExposure(0.0), 0.0);
+    }
+
     void deterministicLocaleTrKeyWorksAcrossLocales() {
         const QLocale saved = QLocale();
         rawlab::DevelopController controller;

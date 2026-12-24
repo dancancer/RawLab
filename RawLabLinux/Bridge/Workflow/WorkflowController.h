@@ -14,6 +14,8 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
+
 namespace rawlab {
 
 class DevelopController;
@@ -50,6 +52,7 @@ class WorkflowController : public QObject {
     Q_PROPERTY(int currentPhotoRating READ currentPhotoRating NOTIFY cullChanged)
     Q_PROPERTY(int currentPhotoPickFlag READ currentPhotoPickFlag NOTIFY cullChanged)
     Q_PROPERTY(QString currentPhotoColorLabel READ currentPhotoColorLabel NOTIFY cullChanged)
+    Q_PROPERTY(bool marksWriteXmp READ marksWriteXmp NOTIFY marksWriteXmpChanged)
 
     // Batch Export Queue
     Q_PROPERTY(int batchTargetCount READ batchTargetCount NOTIFY batchTargetsChanged)
@@ -138,7 +141,7 @@ public:
     Q_INVOKABLE void selectAllVisible();
     Q_INVOKABLE void clearSelection();
 
-    // Star Rating, Pick/Reject Flag, Color Label (XMP Sidecars)
+    // Star Rating, Pick/Reject Flag, Color Label（存在 PhotoMarkStore，照片旁的 .xmp 只在打开开关后写）
     int currentPhotoRating() const;
     int currentPhotoPickFlag() const;
     QString currentPhotoColorLabel() const;
@@ -148,6 +151,8 @@ public:
     Q_INVOKABLE bool toggleRejectFlag(bool applyToSelection = false);
     Q_INVOKABLE bool clearPickFlag(bool applyToSelection = false);
     Q_INVOKABLE bool toggleColorLabel(const QString& color, bool applyToSelection = false);
+    bool marksWriteXmp() const noexcept;
+    Q_INVOKABLE void setMarksWriteXmp(bool enabled);
 
     // Batch Export Queue
     int batchTargetCount() const;
@@ -187,6 +192,7 @@ signals:
     void filterChanged();
     void selectionChanged();
     void cullChanged();
+    void marksWriteXmpChanged();
     void batchTargetsChanged();
     void batchExportChanged();
     void batchExportFinished(bool cancelled, int succeeded, int failed, int skipped);
@@ -196,6 +202,9 @@ private:
     bool applyTransferPayloadToActivePhoto(const QJsonObject& payload, const QString& historyLabel, QString* errorOut);
     int applyTransferPayloadToPaths(const QJsonObject& payload, const QStringList& targetPaths, const QString& historyLabel, QString* statusOut);
     QStringList resolveCullTargets(bool applyToSelection) const;
+    PhotoCullMetadata firstTargetMarks(const QStringList& targets) const;
+    bool changeMarks(const QStringList& targets, const std::function<void(PhotoCullMetadata&)>& change);
+    void reportMarkError(const QString& error);
     bool isActivePhotoVisibleInFilter() const;
     void applyFilterSpec(const LibraryFilterSpec& next);
     void handleBatchItemUpdate(const BatchExportItemUpdate& upd);
@@ -212,6 +221,7 @@ private:
     QString clipboardSummary_;
     QString transferStatusMessage_;
 
+    QString markError_;
     QSet<QString> selectedCanonPaths_;
     QString selectionAnchorPath_;
 

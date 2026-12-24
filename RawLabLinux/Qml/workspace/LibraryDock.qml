@@ -195,7 +195,7 @@ Rectangle {
                 anchors.rightMargin: 10
                 anchors.top: parent.top
                 anchors.topMargin: 4
-                text: root.controller.trKey("添加目录") + " (Ctrl+O)"
+                text: root.controller.trKey("打开文件夹") + " (Ctrl+Shift+O)"
                 color: "#848490"
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
