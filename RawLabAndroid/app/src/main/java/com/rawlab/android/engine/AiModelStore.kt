@@ -23,7 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-enum class AiModelFailure { INVALID_CATALOG, DISK_SPACE, NETWORK, DAMAGED, FILE_SYSTEM }
+/** [SERVER] 是连上了服务器但拿不到文件，检查网络没有用；[NETWORK] 才是连不上或中途断开。 */
+enum class AiModelFailure { INVALID_CATALOG, DISK_SPACE, NETWORK, SERVER, DAMAGED, FILE_SYSTEM }
 
 /** [requiredBytes] 只在 [AiModelFailure.DISK_SPACE] 时有值；[message] 是写日志用的英文细节。 */
 class AiModelException(
@@ -135,7 +136,7 @@ class AiModelStore internal constructor(
                 FileOutputStream(archive).use { output ->
                     wrapping(AiModelFailure.NETWORK) {
                         call.execute().use { response ->
-                            if (response.code != 200) throw IOException("HTTP ${response.code}")
+                            if (response.code != 200) throw AiModelException(AiModelFailure.SERVER, "HTTP ${response.code}")
                             val body = response.body ?: throw IOException("Empty response")
                             copyLimited(body.byteStream(), output, onProgress)
                         }

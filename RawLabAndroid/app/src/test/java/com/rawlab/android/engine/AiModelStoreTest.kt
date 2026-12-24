@@ -149,7 +149,7 @@ class AiModelStoreTest {
         }
         assertTrue("stops at the pinned size", received <= next.bytes.size)
         assertEquals(AiModelFailure.NETWORK, failure(store(next, Server(next.bytes, limit = 1000))))
-        assertEquals(AiModelFailure.NETWORK, failure(store(next, Server(next.bytes, status = 404))))
+        for (status in listOf(404, 503)) assertEquals("HTTP $status", AiModelFailure.SERVER, failure(store(next, Server(next.bytes, status = status))))
         val sneaky = archive(2, mapOf("../escaped" to byteArrayOf(1)))
         assertEquals(AiModelFailure.DAMAGED, failure(store(sneaky, Server(sneaky.bytes))))
         assertTrue(!File(folder.root, "escaped").exists() && !File(folder.root, "models/escaped").exists())
