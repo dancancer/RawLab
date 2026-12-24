@@ -241,6 +241,10 @@ ErrorCode runRawProcessWithScopes(
     return processor.process(options, decoded);
 }
 
+void captureX3fLoadError(const std::string& path, bool normalX3f, const std::string& detail, std::string& out) {
+    if (!detail.empty() && (normalX3f || hasX3fSignature(path) || hasX3fExtension(path))) out = detail;
+}
+
 ErrorCode estimateRawPreviewAnchor(
     RAWProcessor& processor, const RAWProcessOptions& wbOptions, bool actualHalfDecode,
     int rawNoiseReduction, const PipelineEditState& state, PipelineRawCache& rawCache, float& outBaselineEv
@@ -545,7 +549,7 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->processorKey.clear();
             auto processor = std::make_unique<RAWProcessor>(legacySonyCrop);
             const auto loaded = processor->loadFile(params.inputPath, state_->x3fMode);
-            if (loaded != ErrorCode::Success) return mapErrorCode(loaded);
+            if (loaded != ErrorCode::Success) { captureX3fLoadError(params.inputPath, normalX3f, processor->getLastError(), fieldCaches_->x3fError); return mapErrorCode(loaded); }
             rawCache_->rawProcessor = std::move(processor);
             rawCache_->processorKey = fileKey;
         }
@@ -624,7 +628,7 @@ RenderStatus Pipeline::loadRawImage(
         }
 #endif
         if (result != ErrorCode::Success) {
-            fieldCaches_->x3fError = processor.getLastError();
+            captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
             rawCache_->rawProcessor.reset();
             rawCache_->processorKey.clear();
             return mapErrorCode(result);

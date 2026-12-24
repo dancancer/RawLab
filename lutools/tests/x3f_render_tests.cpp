@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
 #include "base/processing_cancellation.h"
 #include "codecs/raw/x3f_processor.h"
@@ -169,7 +170,9 @@ void familyDispatchCapabilities() {
              "DP1", "SIGMA DP1", "DP1S", "SIGMA DP1S", "DP1X", "SIGMA DP1X",
              "DP2", "SIGMA DP2", "DP2S", "SIGMA DP2S", "DP2X", "SIGMA DP2X",
              "SD9", "SIGMA SD9", "SD10", "SIGMA SD10", "SD14", "SIGMA SD14", "SD15", "SIGMA SD15",
-             "SD1", "SIGMA SD1", "DP2 Merrill", "SIGMA SD1 Merrill",
+             "SD1", "SIGMA SD1", "SD1M", "SIGMA SD1M", "DP1M", "SIGMA DP1M",
+             "DP2M", "SIGMA DP2M", "DP3M", "SIGMA DP3M",
+             "DP2 Merrill", "SIGMA SD1 Merrill",
              "dp2 Quattro", "sd Quattro H"}) {
         require(sony2fuji::x3fModelSupported(supported) == available,
                 "Sigma Foveon Classic/Merrill/Quattro models use Normal when available");
@@ -215,6 +218,117 @@ void errorSemantics(const char* path) {
     require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
             "session_render validation failure does not reuse a previous X3F error");
 }
+
+void librawLoadErrorDiagnostics() {
+    TemporaryDirectory temp;
+    const auto brokenX3f = temp.path / "broken.X3F";
+    {
+        std::ofstream out(brokenX3f, std::ios::binary);
+        out.write("FOVb\0\0\0\0", 8);
+    }
+    const auto brokenArw = temp.path / "broken.ARW";
+    {
+        std::ofstream out(brokenArw, std::ios::binary);
+        out.write("NOT_A_RAW_FILE", 14);
+    }
+    auto makeRequest = [](const char* path) {
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION; req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_RAW; req.input_path = path;
+        req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500;
+        req.brightness = req.contrast = req.saturation = 1;
+        std::fill(std::begin(req.wb_mul), std::end(req.wb_mul), 1);
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.preview_long_edge = 32;
+        return req;
+    };
+    auto s = session();
+    require(sony2fuji_session_set_x3f_mode(s.get(), SONY2FUJI_X3F_NORMAL) == SONY2FUJI_STATUS_OK, "set x3f normal");
+    sony2fuji_buffer buf{};
+    auto x3fPath = brokenX3f.u8string();
+    auto x3fReq = makeRequest(x3fPath.c_str());
+    const auto x3fStatus = sony2fuji_process(s.get(), &x3fReq, &buf);
+    require(x3fStatus != SONY2FUJI_STATUS_OK, "broken FOVb must fail");
+    const std::string x3fMsg = sony2fuji_session_x3f_error(s.get());
+    require(x3fMsg.find("LibRaw open failed:") != std::string::npos,
+            "broken X3F load failure must expose LibRaw reason in x3f_error");
+
+    sony2fuji_hdr_source_info_v1 hdrInfo{};
+    hdrInfo.version = SONY2FUJI_HDR_VERSION; hdrInfo.struct_size = sizeof(hdrInfo);
+    sony2fuji_hdr_diagnostic_v1 hdrDiag{};
+    hdrDiag.version = SONY2FUJI_HDR_VERSION; hdrDiag.struct_size = sizeof(hdrDiag);
+    require(sony2fuji_hdr_probe_camera_raw(x3fPath.c_str(), &hdrInfo, &hdrDiag) == SONY2FUJI_STATUS_UNSUPPORTED &&
+            hdrDiag.reason == SONY2FUJI_HDR_REASON_UNSUPPORTED_RAW,
+            "broken FOVb X3F must report NotHDR/UNSUPPORTED_RAW instead of HDR failure");
+
+    auto arwPath = brokenArw.u8string();
+    auto arwReq = makeRequest(arwPath.c_str());
+    const auto arwStatus = sony2fuji_process(s.get(), &arwReq, &buf);
+    require(arwStatus != SONY2FUJI_STATUS_OK, "broken ARW must fail");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
+            "non-X3F RAW failure must not populate x3f_error");
+    std::cout << "PASS X3F LibRaw load error diagnostics\n";
+}
+
+void merrillHeaderVariants(const char* source) {
+    std::ifstream original(std::filesystem::u8path(source), std::ios::binary);
+    unsigned char header[424]{};
+    original.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (!original || std::memcmp(header, "FOVb", 4) != 0) return;
+    uint32_t version = 0;
+    std::memcpy(&version, header + 4, 4);
+    if (version != 0x30000u) return;
+
+    auto findSlot = [&](unsigned char kind) -> int {
+        for (int i = 0; i < 64; ++i) if (header[104 + i] == kind) return i;
+        return -1;
+    };
+    const int s7 = findSlot(7), s8 = findSlot(8), s9 = findSlot(9);
+    require(s7 >= 0 && s8 >= 0 && s9 >= 0, "Merrill fixture has color wheel slots 7..9");
+
+    TemporaryDirectory temp;
+    auto writeVariant = [&](const char* name, auto&& mutate) {
+        const auto dst = temp.path / name;
+        std::filesystem::copy_file(std::filesystem::u8path(source), dst);
+        std::filesystem::permissions(dst, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+        {
+            std::fstream file(dst, std::ios::binary | std::ios::in | std::ios::out);
+            require(bool(file), "open Merrill variant for header mutation");
+            mutate(file);
+            file.flush();
+            require(bool(file), "write Merrill variant header");
+        }
+        auto fresh = session();
+        const auto rendered = render(fresh.get(), dst.u8string().c_str(), SONY2FUJI_X3F_NORMAL);
+        require(rendered.width > 0 && rendered.height > 0 && !rendered.pixels.empty(),
+                "Merrill variant rendered non-empty pixels");
+    };
+
+    auto writeFloat = [](std::fstream& file, int slot, float value) {
+        file.seekp(168 + slot * 4);
+        file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    writeVariant("merrill_spp_signed_color.x3f", [&](std::fstream& f) {
+        writeFloat(f, s7, -0.05f);
+        writeFloat(f, s8, 0.02f);
+        writeFloat(f, s9, 0.0f);
+    });
+    writeVariant("merrill_spp_single_color.x3f", [&](std::fstream& f) {
+        writeFloat(f, s7, 0.05f);
+        writeFloat(f, s8, 0.0f);
+        writeFloat(f, s9, 0.0f);
+    });
+    for (const char* wb : {"ColorTemp", "Monochrome", "AutoLSP", "Shadow"}) {
+        const std::string filename = std::string("merrill_wb_") + wb + ".x3f";
+        writeVariant(filename.c_str(), [&](std::fstream& f) {
+            char buf[32]{};
+            std::strncpy(buf, wb, sizeof(buf) - 1);
+            f.seekp(40);
+            f.write(buf, sizeof(buf));
+        });
+    }
+    std::cout << "PASS Merrill SPP color-wheel & unmapped WB variants\n";
+}
 }
 
 int main(int argc, char** argv) {
@@ -226,6 +340,7 @@ int main(int argc, char** argv) {
                 "unknown mode rejected");
         formatIdentity();
         familyDispatchCapabilities();
+        librawLoadErrorDiagnostics();
         {
             TemporaryDirectory synthetic;
             const auto fovb = synthetic.path / "synthetic.X3F";
@@ -311,6 +426,7 @@ int main(int argc, char** argv) {
         }
         for (int i = 1; i < argc; ++i) {
             if (defaults[static_cast<size_t>(i - 1)] != SONY2FUJI_X3F_NORMAL) continue;
+            merrillHeaderVariants(argv[i]);
             replacedSource(argv[i]);
             cancellation(argv[i]);
         }

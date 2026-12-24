@@ -1,5 +1,10 @@
 use crate::native_settings::MerrillSettings;
-use std::{ffi::CString, path::Path, ptr, sync::atomic::AtomicBool};
+use std::{
+    ffi::{c_char, CStr},
+    path::Path,
+    ptr,
+    sync::atomic::AtomicBool,
+};
 use x3f_sys::{self as sys, Control};
 
 struct Reader {
@@ -29,6 +34,7 @@ fn open(path: &Path, control: Control<'_>) -> Result<Reader, sys::Error> {
     control.check()?;
     #[cfg(not(windows))]
     let file = {
+        use std::ffi::CString;
         #[cfg(unix)]
         use std::os::unix::ffi::OsStrExt;
         let path = CString::new(path.as_os_str().as_bytes())
@@ -62,6 +68,128 @@ fn open(path: &Path, control: Control<'_>) -> Result<Reader, sys::Error> {
     Ok(reader)
 }
 
+fn wb_alias(wb: &CStr) -> Option<&'static CStr> {
+    match wb.to_bytes() {
+        b"Shadow" => Some(c"Shade"),
+        b"Shade" => Some(c"Shadow"),
+        b"Florescent" => Some(c"Fluorescent"),
+        b"Fluorescent" => Some(c"Florescent"),
+        b"AutoLSP" => Some(c"Auto"),
+        b"Daylight" => Some(c"Sunlight"),
+        b"Sunlight" => Some(c"Daylight"),
+        _ => None,
+    }
+}
+
+unsafe fn has_camf_wb_entry(raw: *mut sys::x3f_t, list: &CStr, wb: *mut c_char) -> bool {
+    let mut matrix_name: *mut c_char = ptr::null_mut();
+    if unsafe { sys::x3f_get_camf_property(raw, list.as_ptr().cast_mut(), wb, &mut matrix_name) }
+        != 0
+    {
+        return true;
+    }
+    let name = unsafe { CStr::from_ptr(wb) };
+    if name == c"Daylight" {
+        return unsafe {
+            sys::x3f_get_camf_property(
+                raw,
+                list.as_ptr().cast_mut(),
+                c"Sunlight".as_ptr().cast_mut(),
+                &mut matrix_name,
+            )
+        } != 0;
+    }
+    if name == c"Sunlight" {
+        return unsafe {
+            sys::x3f_get_camf_property(
+                raw,
+                list.as_ptr().cast_mut(),
+                c"Daylight".as_ptr().cast_mut(),
+                &mut matrix_name,
+            )
+        } != 0;
+    }
+    false
+}
+
+unsafe fn camf_supports_wb(raw: *mut sys::x3f_t, wb: *mut c_char) -> bool {
+    if wb.is_null() {
+        return false;
+    }
+    let has_gains = unsafe { has_camf_prop_list(raw, c"WhiteBalanceGains") };
+    let has_cc = unsafe { has_camf_prop_list(raw, c"WhiteBalanceColorCorrections") };
+    if has_gains {
+        let gain_ok = unsafe { has_camf_wb_entry(raw, c"WhiteBalanceGains", wb) };
+        let cc_ok = !has_cc || unsafe { has_camf_wb_entry(raw, c"WhiteBalanceColorCorrections", wb) };
+        if gain_ok && cc_ok {
+            return true;
+        }
+    }
+    if unsafe { has_camf_prop_list(raw, c"DP1_WhiteBalanceGains") } {
+        let gain_ok = unsafe { has_camf_wb_entry(raw, c"DP1_WhiteBalanceGains", wb) };
+        let has_dp1_cc = unsafe { has_camf_prop_list(raw, c"DP1_WhiteBalanceColorCorrections") };
+        let cc_ok = !has_dp1_cc
+            || unsafe { has_camf_wb_entry(raw, c"DP1_WhiteBalanceColorCorrections", wb) };
+        if gain_ok && cc_ok {
+            return true;
+        }
+    }
+    unsafe {
+        has_camf_wb_entry(raw, c"WhiteBalanceIlluminants", wb)
+            && has_camf_wb_entry(raw, c"WhiteBalanceCorrections", wb)
+    }
+}
+
+unsafe fn resolve_effective_wb(raw: *mut sys::x3f_t) -> *mut c_char {
+    let current = unsafe { sys::x3f_get_wb(raw) };
+    if !current.is_null() && unsafe { camf_supports_wb(raw, current) } {
+        return ptr::null_mut();
+    }
+    if !current.is_null() {
+        if let Some(alias) = wb_alias(unsafe { CStr::from_ptr(current) }) {
+            let ptr = alias.as_ptr().cast_mut();
+            if unsafe { camf_supports_wb(raw, ptr) } {
+                return ptr;
+            }
+        }
+    }
+    for fallback in [c"Auto", c"Sunlight", c"Daylight", c"Custom"] {
+        let ptr = fallback.as_ptr().cast_mut();
+        if unsafe { camf_supports_wb(raw, ptr) } {
+            return ptr;
+        }
+    }
+    for list in [
+        c"WhiteBalanceGains",
+        c"DP1_WhiteBalanceGains",
+        c"WhiteBalanceIlluminants",
+    ] {
+        let mut names: *mut *mut c_char = ptr::null_mut();
+        let mut values: *mut *mut c_char = ptr::null_mut();
+        let mut num: libc::c_uint = 0;
+        if unsafe {
+            sys::x3f_get_camf_property_list(
+                raw,
+                list.as_ptr().cast_mut(),
+                &mut names,
+                &mut values,
+                &mut num,
+            )
+        } != 0
+            && !names.is_null()
+            && num > 0
+        {
+            for i in 0..num as usize {
+                let candidate = unsafe { *names.add(i) };
+                if !candidate.is_null() && unsafe { camf_supports_wb(raw, candidate) } {
+                    return candidate;
+                }
+            }
+        }
+    }
+    ptr::null_mut()
+}
+
 fn render_attempt(
     path: &Path,
     color_mode: Option<sys::ColorMode>,
@@ -90,6 +218,7 @@ fn render_attempt(
     }
     let mut area = Area(sys::x3f_area16_t::default());
     let mut levels = sys::x3f_image_levels_t::default();
+    let effective_wb = unsafe { resolve_effective_wb(reader.raw) };
     unsafe {
         sys::get_image_controlled(
             reader.raw,
@@ -100,7 +229,7 @@ fn render_attempt(
             1,
             10,
             i32::from((*reader.raw).header.version < 0x40000),
-            ptr::null_mut(),
+            effective_wb,
             sys::ProcessingOptions {
                 color_mode,
                 spp_denoise,
@@ -230,4 +359,147 @@ pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f6
         }
     }
     Ok((iso, is_true_engine))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wb_alias_maps_known_sigma_variants() {
+        assert_eq!(wb_alias(c"Shadow"), Some(c"Shade"));
+        assert_eq!(wb_alias(c"Shade"), Some(c"Shadow"));
+        assert_eq!(wb_alias(c"Florescent"), Some(c"Fluorescent"));
+        assert_eq!(wb_alias(c"AutoLSP"), Some(c"Auto"));
+        assert_eq!(wb_alias(c"Daylight"), Some(c"Sunlight"));
+        assert_eq!(wb_alias(c"Sunlight"), Some(c"Daylight"));
+        assert_eq!(wb_alias(c"ColorTemp"), None);
+    }
+
+    fn encode_camf_property_list(list_name: &str, entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut name_bytes = list_name.as_bytes().to_vec();
+        name_bytes.push(0);
+        let name_offset = 20_u32;
+        let value_offset = name_offset + name_bytes.len() as u32;
+        let string_offset = value_offset + 8 + (entries.len() as u32) * 8;
+
+        let mut pool = Vec::new();
+        let mut pairs = Vec::with_capacity(entries.len());
+        for (k, v) in entries {
+            let ko = pool.len() as u32;
+            pool.extend_from_slice(k.as_bytes());
+            pool.push(0);
+            let vo = pool.len() as u32;
+            pool.extend_from_slice(v.as_bytes());
+            pool.push(0);
+            pairs.push((ko, vo));
+        }
+
+        let entry_size = string_offset + pool.len() as u32;
+        let mut out = Vec::with_capacity(entry_size as usize);
+        out.extend_from_slice(b"CMbP");
+        out.extend_from_slice(&0x10000_u32.to_le_bytes());
+        out.extend_from_slice(&entry_size.to_le_bytes());
+        out.extend_from_slice(&name_offset.to_le_bytes());
+        out.extend_from_slice(&value_offset.to_le_bytes());
+        out.extend_from_slice(&name_bytes);
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        out.extend_from_slice(&string_offset.to_le_bytes());
+        for (ko, vo) in pairs {
+            out.extend_from_slice(&ko.to_le_bytes());
+            out.extend_from_slice(&vo.to_le_bytes());
+        }
+        out.extend_from_slice(&pool);
+        out
+    }
+
+    fn build_synthetic_merrill_x3f_with_camf(header_wb: &str, camf_wbs: &[&str]) -> Vec<u8> {
+        let mut plain_camf = Vec::new();
+        let gains: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "GAIN")).collect();
+        let ccs: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "CC")).collect();
+        plain_camf.extend_from_slice(&encode_camf_property_list("WhiteBalanceGains", &gains));
+        plain_camf.extend_from_slice(&encode_camf_property_list("WhiteBalanceColorCorrections", &ccs));
+
+        let crypt_key: u32 = 0x1234_5678;
+        let mut key = crypt_key;
+        let mut encrypted = Vec::with_capacity(plain_camf.len());
+        for byte in plain_camf {
+            key = key.wrapping_mul(1597).wrapping_add(51749) % 244944;
+            let tmp = ((key as i64) * 301_593_171_i64 >> 24) as u32;
+            let a = (key << 8).wrapping_sub(tmp);
+            let mix = ((a >> 1).wrapping_add(tmp)) >> 17;
+            encrypted.push(byte ^ mix as u8);
+        }
+
+        let mut secc = Vec::with_capacity(28 + encrypted.len());
+        secc.extend_from_slice(b"SECc");
+        for word in [0x0002_0000_u32, 2, 0, 0, 0, crypt_key] {
+            secc.extend_from_slice(&word.to_le_bytes());
+        }
+        secc.extend_from_slice(&encrypted);
+
+        let mut container = vec![0_u8; 424];
+        container[..4].copy_from_slice(b"FOVb");
+        container[4..8].copy_from_slice(&0x0003_0000_u32.to_le_bytes());
+        container[28..32].copy_from_slice(&4704_u32.to_le_bytes());
+        container[32..36].copy_from_slice(&3136_u32.to_le_bytes());
+        let wb_bytes = header_wb.as_bytes();
+        container[40..40 + wb_bytes.len()].copy_from_slice(wb_bytes);
+        container[72..79].copy_from_slice(b"Neutral");
+
+        let camf_offset = container.len() as u32;
+        container.extend_from_slice(&secc);
+        let dir_offset = container.len() as u32;
+        container.extend_from_slice(b"SECd");
+        container.extend_from_slice(&0x0002_0000_u32.to_le_bytes());
+        container.extend_from_slice(&1_u32.to_le_bytes());
+        container.extend_from_slice(&camf_offset.to_le_bytes());
+        container.extend_from_slice(&(secc.len() as u32).to_le_bytes());
+        container.extend_from_slice(b"CAMF");
+        container.extend_from_slice(&dir_offset.to_le_bytes());
+        container
+    }
+
+    #[test]
+    fn resolve_effective_wb_exercises_real_x3f_sys_camf_parser() {
+        let dir = std::env::temp_dir().join(format!(
+            "rawlab-x3f-camf-wb-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cancel = AtomicBool::new(false);
+        let cases: &[(&str, &[&str], Option<&str>)] = &[
+            ("Auto", &["Auto", "Sunlight", "Shade"], None),
+            ("Shadow", &["Auto", "Sunlight", "Shade"], Some("Shade")),
+            ("Florescent", &["Auto", "Fluorescent"], Some("Fluorescent")),
+            ("AutoLSP", &["Auto", "Sunlight"], Some("Auto")),
+            ("ColorTemp", &["Auto", "Sunlight", "Shade"], Some("Auto")),
+            ("Monochrome", &["Sunlight", "Shade"], Some("Sunlight")),
+            ("ColorTemp", &["Overcast", "Shade"], Some("Overcast")),
+        ];
+        for (idx, (header_wb, camf_wbs, expected)) in cases.iter().enumerate() {
+            let path = dir.join(format!("case-{idx}.x3f"));
+            let data = build_synthetic_merrill_x3f_with_camf(header_wb, camf_wbs);
+            std::fs::write(&path, &data).unwrap();
+            let control = Control::new(&cancel);
+            let reader = open(&path, control).expect("synthetic X3F opens via x3f-sys");
+            unsafe {
+                let camf = sys::x3f_get_camf(reader.raw);
+                assert!(!camf.is_null(), "CAMF directory entry present");
+                sys::load_data(reader.raw, camf, control).expect("synthetic CAMF decodes");
+                let resolved = resolve_effective_wb(reader.raw);
+                let actual = if resolved.is_null() {
+                    None
+                } else {
+                    Some(CStr::from_ptr(resolved).to_str().unwrap())
+                };
+                assert_eq!(
+                    actual, *expected,
+                    "header_wb={header_wb} camf_wbs={camf_wbs:?}"
+                );
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
