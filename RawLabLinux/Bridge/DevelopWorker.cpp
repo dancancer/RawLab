@@ -420,6 +420,7 @@ void DevelopWorker::populateSessionMetadataOnFrame(
     frame.backend = static_cast<int>(sony2fuji_session_get_last_backend(session_));
     frame.isRaster = (loadedKind_ == SONY2FUJI_FILE_KIND_RASTER);
     frame.isX3f = loadedIsX3f_;
+    frame.isHdrPhoto = loadedIsHdr_;
 
     if (!frame.isRaster) {
         if (!loadedHasAsShotWb_) {

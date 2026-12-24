@@ -142,6 +142,7 @@ bool DevelopWorker::tryAdoptWarmSession(
         loadedPhotoEpoch_ = photoEpoch;
         loadedKind_ = adopted.kind;
         loadedIsX3f_ = adopted.isX3f;
+        loadedIsHdr_ = false;
         loadedX3fMode_ = adopted.x3fMode;
         loadedHasAsShotWb_ = adopted.hasAsShotWb;
         loadedAsShotTemp_ = adopted.asShotTemp;
@@ -170,6 +171,7 @@ void DevelopWorker::resetPhotoState(bool clearWarmPoolFlag) {
     loadedPhotoEpoch_ = 0u;
     loadedKind_ = SONY2FUJI_FILE_KIND_UNKNOWN;
     loadedIsX3f_ = false;
+    loadedIsHdr_ = false;
     loadedX3fMode_ = SONY2FUJI_X3F_LEGACY;
     loadedHasAsShotWb_ = false;
     loadedAsShotTemp_ = 6500.0f;
@@ -249,7 +251,9 @@ bool DevelopWorker::ensurePhotoLoaded(
     }
 
     if (kind == SONY2FUJI_FILE_KIND_RASTER) {
-        const sony2fuji_status loadStatus = sony2fuji_load_display_image(effectivePath.c_str(), &cachedRaster_);
+        int32_t isHdr = 0;
+        const sony2fuji_status loadStatus =
+            sony2fuji_load_display_sdr_base(effectivePath.c_str(), 0u, &cachedRaster_, nullptr, nullptr, &isHdr);
         if (loadStatus != SONY2FUJI_STATUS_OK || cachedRaster_.data == nullptr) {
             sony2fuji_release_buffer(&cachedRaster_);
             cachedRaster_ = {};
@@ -259,6 +263,7 @@ bool DevelopWorker::ensurePhotoLoaded(
         }
         loadedX3fMode_ = SONY2FUJI_X3F_LEGACY;
         loadedIsX3f_ = false;
+        loadedIsHdr_ = isHdr != 0;
         loadedNativeWidth_ = cachedRaster_.width;
         loadedNativeHeight_ = cachedRaster_.height;
         updateCachedRasterMetric();

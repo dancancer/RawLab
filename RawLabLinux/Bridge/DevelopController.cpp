@@ -203,6 +203,7 @@ void DevelopController::openFile(const QString& path) {
 
     isRasterPhoto_ = false;
     isX3fPhoto_ = false;
+    isHdrPhoto_ = false;
     if (openInfo.exists() && openInfo.isFile()) {
         sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
         sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
@@ -397,6 +398,7 @@ void DevelopController::clearPhoto() {
     hasPhoto_ = false;
     isRasterPhoto_ = false;
     isX3fPhoto_ = false;
+    isHdrPhoto_ = false;
     currentPath_.clear();
     fileName_.clear();
     imageWidth_ = 0;

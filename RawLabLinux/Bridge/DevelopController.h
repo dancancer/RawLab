@@ -38,6 +38,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString fileName READ fileName NOTIFY photoStateChanged)
     Q_PROPERTY(bool isRasterPhoto READ isRasterPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool isX3fPhoto READ isX3fPhoto NOTIFY photoStateChanged)
+    Q_PROPERTY(bool isHdrPhoto READ isHdrPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(int imageWidth READ imageWidth NOTIFY frameInfoChanged)
@@ -235,6 +236,7 @@ public:
     QString fileName() const { return fileName_; }
     bool isRasterPhoto() const noexcept { return isRasterPhoto_; }
     bool isX3fPhoto() const noexcept { return isX3fPhoto_; }
+    bool isHdrPhoto() const noexcept { return isHdrPhoto_; }
     bool busy() const noexcept { return busy_; }
     QString errorMessage() const { return errorMessage_; }
     int imageWidth() const noexcept { return imageWidth_; }
@@ -711,7 +713,7 @@ private:
 
     bool hasPhoto_ = false;
     bool isRasterPhoto_ = false;
-    bool isX3fPhoto_ = false;
+    bool isX3fPhoto_ = false, isHdrPhoto_ = false;
     QString currentPath_;
     QString fileName_;
     QString currentFolderPath_;

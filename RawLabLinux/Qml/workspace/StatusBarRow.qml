@@ -202,6 +202,20 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
         }
 
+        Text {
+            objectName: "hdrAsSdrLabel"
+            visible: root.controller.isHdrPhoto
+            text: "HDR → SDR"
+            color: "#f2ce48"
+            font.family: "monospace"
+            font.pixelSize: 11
+            verticalAlignment: Text.AlignVCenter
+            HoverHandler { id: hdrHover }
+            ToolTip.visible: hdrHover.hovered
+            ToolTip.delay: 450
+            ToolTip.text: root.controller.trKey("HDR 照片，按 SDR 编辑和导出")
+        }
+
         ComboBox {
             id: gpuCombo
             objectName: "gpuModeCombo"

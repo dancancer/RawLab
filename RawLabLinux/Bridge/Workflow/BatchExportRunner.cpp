@@ -94,7 +94,8 @@ SingleExportResult exportSingleBatchItem(
     } rGuard{&rasterBuf};
 
     if (item.isRaster) {
-        const sony2fuji_status loadSt = sony2fuji_load_display_image(inPathUtf8.c_str(), &rasterBuf);
+        const sony2fuji_status loadSt =
+            sony2fuji_load_display_sdr_base(inPathUtf8.c_str(), 0u, &rasterBuf, nullptr, nullptr, nullptr);
         if (loadSt != SONY2FUJI_STATUS_OK || rasterBuf.data == nullptr) {
             if (cancelRequested.load(std::memory_order_acquire) || loadSt == SONY2FUJI_STATUS_CANCELLED) {
                 return {QStringLiteral("cancelled"), finalOutPath, QString(), 0u};
