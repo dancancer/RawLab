@@ -1,8 +1,10 @@
 package com.rawlab.android.editor.canvas
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Gainmap
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -12,7 +14,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.EditorViewModel
+import com.rawlab.android.engine.FilmEmulsionSettings
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.engine.OpticalDiffusionSettings
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.*
 import org.junit.Assert.*
@@ -61,6 +65,48 @@ class MaskOverlayInstrumentedTest {
             EditStore(directory).save(identity, settings)
             assertEquals(settings.localMasks, EditStore(directory).load(identity)!!.localMasks)
         } finally { photo.delete(); directory.deleteRecursively() }
+    }
+
+    @Test fun aFullBrushKeepsTheAnalogLook() {
+        val photo = photo(600, 400) { it.drawRect(250f, 150f, 350f, 250f, Paint().apply { color = Color.WHITE }) }
+        try {
+            NativeProcessor(NativeProcessor.CPU).use { processor ->
+                val masked = circle(0.25f, LocalMaskAdjustments(exposureEv = 1f))
+                val plain = processor.pixels(photo, masked)
+                for (look in listOf(
+                    masked.copy(opticalDiffusionJson = OpticalDiffusionSettings(enabled = true).toJson()),
+                    masked.copy(filmEmulsionJson = FilmEmulsionSettings(enabled = true).toJson()),
+                )) {
+                    val few = processor.pixels(photo, look)
+                    assertFalse("The look shows", few.contentEquals(plain))
+                    assertFalse("The mask shows", few.contentEquals(processor.pixels(photo, look.copy(localMasks = LocalMaskStackSettings()))))
+                    assertArrayEquals(few, processor.pixels(photo, look.withFullBrush()))
+                }
+            }
+        } finally { photo.delete() }
+    }
+
+    @Test fun aFullBrushLeavesAutomaticAdjustmentsUnchanged() {
+        val jpeg = photo(600, 400) { it.drawColor(Color.rgb(190, 120, 60)) }
+        val dng = File(context.cacheDir, "mask-overlay-${System.nanoTime()}.dng")
+        try {
+            instrumentation.context.assets.open("bayer-demosaic.dng").use { input -> dng.outputStream().use(input::copyTo) }
+            for ((file, kind) in listOf(jpeg to PhotoInputKind.RASTER, dng to PhotoInputKind.RAW)) {
+                val few = circle(0.25f, LocalMaskAdjustments(exposureEv = 1f)).copy(customWb = kind == PhotoInputKind.RAW, temperature = 3200f)
+                /** 每次都用新的处理器，前一次留下的参数不会混进来。 */
+                fun <T> measure(settings: EditSettings, read: NativeProcessor.(EditSettings) -> T): T =
+                    NativeProcessor(NativeProcessor.CPU).use { it.read(settings) }
+                fun NativeProcessor.exposure(settings: EditSettings) = autoExposure(file, settings, kind)
+                fun NativeProcessor.whiteBalance(settings: EditSettings) = sampleWhiteBalance(file, null, settings, 300, kind, 0.5f, 0.8f)
+                fun NativeProcessor.migration(settings: EditSettings) =
+                    migrateProcessing(file, null, settings.copy(processing = ProcessingIdentity.C5), kind, -1L).quality
+                assertNotEquals("$kind: the settings count", measure(EditSettings()) { exposure(it) }, measure(few) { exposure(it) })
+                assertEquals("$kind", measure(few) { exposure(it) }, measure(few.withFullBrush()) { exposure(it) })
+                assertEquals("$kind", NativeProcessor.WbProbeAvailability.AVAILABLE, measure(few) { whiteBalance(it) }.availability)
+                assertEquals("$kind", measure(few) { whiteBalance(it) }, measure(few.withFullBrush()) { whiteBalance(it) })
+                assertEquals("$kind", measure(few) { migration(it) }, measure(few.withFullBrush()) { migration(it) })
+            }
+        } finally { jpeg.delete(); dng.delete() }
     }
 
     @Test fun maskAreaFollowsTheFingerAndStaysHiddenWhenSwitchedOff() = withPhoto(photo(4000, 3000)) { model ->
@@ -122,8 +168,20 @@ class MaskOverlayInstrumentedTest {
         }
     }
 
-    private fun circle(x: Float) = EditSettings(
-        localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", components = listOf(
+    /** 画在照片外的笔画不改变照片，但数量写满后，参数的 JSON 会超过 1 MiB。 */
+    private fun EditSettings.withFullBrush(): EditSettings {
+        val stroke = BrushStroke(radius = 0.001f, points = List(512) { MaskPoint(-0.9f + it / 1e6f, -0.9f) })
+        val brush = LocalMaskComponent(id = "outside", kind = MaskComponentKind.BRUSH, brush = BrushMask(List(64) { stroke }))
+        return copy(localMasks = LocalMaskStackSettings(localMasks.layers.map { it.copy(components = it.components + brush) }))
+    }
+
+    private fun NativeProcessor.pixels(photo: File, settings: EditSettings): IntArray {
+        val bitmap = preview(photo, null, settings, 300, interactive = false, inputKind = PhotoInputKind.RASTER).bitmap()
+        return IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+    }
+
+    private fun circle(x: Float, adjustments: LocalMaskAdjustments = LocalMaskAdjustments()) = EditSettings(
+        localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "layer", adjustments = adjustments, components = listOf(
             LocalMaskComponent(
                 id = "circle", kind = MaskComponentKind.RADIAL_GRADIENT,
                 radial = RadialGradientMask(center = MaskPoint(x, 0.5f), radiusX = 0.1f, radiusY = 0.1f, feather = 0f),
@@ -169,8 +227,9 @@ class MaskOverlayInstrumentedTest {
         return model.state.value
     }
 
-    private fun photo(width: Int, height: Int, hdr: Boolean = false): File {
+    private fun photo(width: Int, height: Int, hdr: Boolean = false, draw: (Canvas) -> Unit = {}): File {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        draw(Canvas(bitmap))
         if (hdr && Build.VERSION.SDK_INT >= 34) {
             val gain = Bitmap.createBitmap(width / 4, height / 4, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
             bitmap.gainmap = Gainmap(gain).apply { setRatioMax(4f, 4f, 4f); setDisplayRatioForFullHdr(4f) }

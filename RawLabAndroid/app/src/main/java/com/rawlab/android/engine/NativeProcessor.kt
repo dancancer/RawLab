@@ -316,9 +316,7 @@ class NativeProcessor(
                     inputProfilePath = ipPath,
                     includeInputProfile = ipInclude,
                 )
-                // 笔画很多时 JSON 会超过引擎的上限，照片就打不开；改传同一份参数的二进制形式。
-                if (json.length <= MAX_PARAMS_JSON_CHARS) nativeApplyParamsJson(handle, json)
-                else nativeApplyParamsBinary(handle, ParamsBinaryTlv.encodeFullSnapshot(canonical))
+                nativeApplyParamsJson(handle, json)
             },
             applyBinary = { frameBytes ->
                 nativeApplyParamsBinary(handle, frameBytes)
@@ -1356,8 +1354,6 @@ class NativeProcessor(
         fun convertEnhancedProfileXmpBytes(data: ByteArray, sourceName: String = ""): XmpNativeConversionResult =
             NativeXmpBridge.convertEnhancedProfileBytes(data, sourceName)
 
-        // 引擎只收 1 MiB 以内的 JSON，留出非 ASCII 名称多占的字节。
-        private const val MAX_PARAMS_JSON_CHARS = 1_000_000
         private const val MAX_DCP_SOURCE_BYTES = 128 * 1024 * 1024L
         private const val MAX_DCP_OUTPUT_BYTES = 64 * 1024 * 1024L
     }
