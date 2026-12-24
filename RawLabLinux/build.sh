@@ -35,6 +35,10 @@ fi
 flock -u 9
 exec 9>&-
 
+# CMakeCache 记着各 Qt 模块的绝对路径，换 Qt 版本后只改 CMAKE_PREFIX_PATH 仍会链接旧版本。
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]] && ! grep -q "^Qt6_DIR:PATH=$QT_PREFIX/" "$BUILD_DIR/CMakeCache.txt"; then
+    rm -rf "$BUILD_DIR/CMakeCache.txt" "$BUILD_DIR/CMakeFiles"
+fi
 cmake -S "$ROOT/RawLabLinux" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
