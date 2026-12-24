@@ -21,6 +21,7 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
         private readonly string root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-mask-paint-" + Guid.NewGuid().ToString("N"));
         private readonly List<PhotoRender> renders = [];
         internal readonly ManualResetEventSlim Gate = new(true);
+        internal volatile bool RenderFails;
         internal readonly MainWindow Window;
         internal readonly string Photo;
 
@@ -40,6 +41,7 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
                 lock (renders) renders.Add(new(settings.LocalMasks, interactive));
                 Thread.Sleep(20);
                 Gate.Wait();
+                if (RenderFails) throw new InvalidOperationException("render failed");
                 return new PreviewFrame(rendered, rendered);
             };
             Window.Show();
@@ -265,6 +267,42 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
         Assert.Null(window.ResultCanvas.MaskOverlayBitmapForTests);
         AssertShown("redo the first layer", () => { for (var i = 0; i < 2; i++) window.RunPhotoHistoryForTests(undo: false); }, () => Painted(0.3));
         AssertShown("stroke after redo", () => editor.Paint(0.7), () => Painted(0.3, 0.7));
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void MaskChangeRendersAgainWhenTheLastRenderCannotBeUsed() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.OpenWithBrushLayer();
+        Assert.True(window.SaveEditsForTests());
+        void AssertExportUnlocks()
+        {
+            var clock = Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy || clock.ElapsedMilliseconds > 5000);
+            Assert.True(window.ExactReady && window.ExportPng.IsEnabled);
+        }
+
+        // 镜头草稿还在渲染时接受了只改蒙版的外部更新：草稿那一帧会被丢弃，不能拿它顶替。
+        editor.Gate.Reset();
+        window.BeginTransformForTests(TransformTool.Lens);
+        editor.SaveOutside(editor.WithLayer(l => l.With(name: "Renamed outside")));
+        Assert.True(window.HasActiveExternalReloadBannerForTests && window.SchedulerBusy);
+        window.ReloadExternalUpdateForTests();
+        editor.Gate.Set();
+        AssertExportUnlocks();
+        Assert.Equal("Renamed outside", window.Settings.LocalMasks.Layers[0].Name);
+
+        // 上一次渲染失败了，再改一次蒙版就重试。
+        editor.RenderFails = true;
+        window.ScheduleForTests();
+        WpfTestHost.PumpUntil(() => !window.SchedulerBusy);
+        Assert.False(window.ExactReady);
+        editor.RenderFails = false;
+        window.ApplyMaskStackEditForTests(editor.WithLayer(l => l.With(name: "Sky")), commit: true);
+        AssertExportUnlocks();
     });
 
     [StaFact]

@@ -1064,14 +1064,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                 work.Source, beforeRenderSource, afterRenderSource,
                 sameOpenFile ? CurrentViewSource(currentFile, currentOpenRevision) : null, sameOpenFile);
             var sameSource = effectiveSource != null;
-            var sameRenderInputs = work.Lut == currentLut &&
-                work.Settings.IsHDREditing == currentSettings.IsHDREditing &&
-                work.Settings.ActiveAIDenoise == currentSettings.ActiveAIDenoise &&
-                work.Settings.X3fMode == currentSettings.X3fMode &&
-                (!work.Settings.ActiveAIDenoise || (host.IsAIResultReady() && work.AIIdentity == aiJob.Identity)) &&
-                work.Settings.Geometry == host.GetPreviewGeometry() &&
-                work.Settings.Lens == host.GetPreviewLens() &&
-                work.TransformGeneration == host.GetTransformGeneration() &&
+            var sameRenderInputs = HasCurrentInputs(work, host) &&
                 (!(view.NeedsReference || host.IsInspectionNeedsReference()) || work.Compare) &&
                 (current || (work.Interactive && host.IsInteracting() && work.Edge == RenderEdge(true)));
             var aiRunning = currentSettings.ActiveAIDenoise && aiJob.State.IsRunning;
