@@ -706,6 +706,10 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     QVERIFY(!nestedImage.isEmpty());
     QVERIFY(nestedImage != previewImage(QJsonObject{{QStringLiteral("mask_stack"), darken(0.75)}}, 41));
     QCOMPARE(previewImage(nestedAndOuter, 42), nestedImage);
+    const QJsonObject flat{{QStringLiteral("local_masks"), darken(0.75)}, {QStringLiteral("mask_stack"), darken(0.25)}};
+    QCOMPARE(previewImage(flat, 43), nestedImage);
+    QVERIFY2(previewImage(QJsonObject{{QStringLiteral("mask_stack"), QJsonValue::Null}, {QStringLiteral("light.exposure"), 1.0}}, 44).isEmpty(),
+             "a null mask list is refused, not ignored");
 
     // 照片有图像蒙版时，预览接受列出来的蒙版；接受不了的要报错，不能回一张没改过的画面。
     rawlab::DarkroomState withMask;

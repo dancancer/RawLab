@@ -138,13 +138,11 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
             rawChanges = ov.value(QStringLiteral("changes")).toObject();
             units = ov.value(QStringLiteral("units")).toString(units);
             mode = ov.value(QStringLiteral("mode")).toString(mode);
+            if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
+                AgentParameterMapper::addMaskStack(rawChanges, ov.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
+            }
         } else {
-            rawChanges = ov;
-            // mask_stack 由下面统一放进去，留着会算成两份蒙版列表。
-            rawChanges.remove(QStringLiteral("mask_stack"));
-        }
-        if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
-            AgentParameterMapper::addMaskStack(rawChanges, ov.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
+            rawChanges = ov;  // mask_stack 已在其中
         }
     }
 

@@ -114,7 +114,7 @@ final class EditorModel {
         var subjectMaskState = SubjectMaskState.idle
         var subjectMasksMisaligned = false
         @ObservationIgnored var subjectMaskFraming = LensCorrectionSettings()
-        @ObservationIgnored var subjectMaskFramings: [(raster: LocalMaskRaster, framing: LensCorrectionSettings)] = []
+        @ObservationIgnored var subjectMaskFramings: [(photo: URL?, raster: LocalMaskRaster, framing: LensCorrectionSettings)] = []
         var selectedSpotHealID: String?
         var spotHealToolMode: SpotHealMode = .heal
         var spotHealToolSourceMode: SpotHealSourceMode = .auto

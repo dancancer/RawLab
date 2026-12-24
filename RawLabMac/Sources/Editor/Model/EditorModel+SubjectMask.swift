@@ -68,7 +68,7 @@ extension EditorModel {
     }
 
     /// 畸变校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，要提醒用户重新选择。
-    /// 每张蒙版记下它第一次出现时的镜头设置，切换照片后仍保留。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
+    /// 每张照片的每张蒙版记下第一次出现时的镜头设置，切换照片后仍保留；粘贴过蒙版的两张照片各记各的。照片里没有一张和当前设置对得上时才提醒，撤销或重新选择后提醒自然消失。
     func updateSubjectMaskAlignment() {
         let framing = lensFraming(of: settings)
         if toolState.subjectMaskFraming != framing {
@@ -80,11 +80,11 @@ extension EditorModel {
             if case .raster(let raster) = component.payload { return raster }
             return nil
         }
-        for raster in rasters where !toolState.subjectMaskFramings.contains(where: { $0.raster == raster }) {
-            toolState.subjectMaskFramings.append((raster, framing))
+        for raster in rasters where !toolState.subjectMaskFramings.contains(where: { $0.photo == file && $0.raster == raster }) {
+            toolState.subjectMaskFramings.append((file, raster, framing))
         }
         let misaligned = !rasters.isEmpty && !toolState.subjectMaskFramings.contains {
-            $0.framing == framing && rasters.contains($0.raster)
+            $0.photo == file && $0.framing == framing && rasters.contains($0.raster)
         }
         if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
     }
@@ -118,7 +118,7 @@ extension EditorModel {
         }
         _ = saveEditsAsync()
         // 重新选择可能得到和旧蒙版相同的数据，这里补记它也适用于当前的镜头设置。
-        toolState.subjectMaskFramings.append((raster, lensFraming(of: settings)))
+        toolState.subjectMaskFramings.append((file, raster, lensFraming(of: settings)))
         guard settings.localMaskSettings.hasRasterBudget(for: raster),
               appendMaskLayer(payload: .raster(raster), name: L10n.text("主体")) != nil else {
             return subjectMaskState = .failed(.stackFull)

@@ -25,9 +25,12 @@ enum SubjectMaskChecks {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let photo = directory.appendingPathComponent("photo.png"), other = directory.appendingPathComponent("other.png")
         try writePhoto(photo); try writePhoto(other)
-        let model = EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
-                                editDirectory: directory.appendingPathComponent("Edits"),
-                                batchDirectory: directory.appendingPathComponent("batch"))
+        func makeModel() -> EditorModel {
+            EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
+                        editDirectory: directory.appendingPathComponent("Edits"),
+                        batchDirectory: directory.appendingPathComponent("batch"))
+        }
+        let model = makeModel()
         // 畸变校正只对 RAW 起作用。
         let raw = directory.appendingPathComponent("photo.dng")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -40,6 +43,7 @@ enum SubjectMaskChecks {
         try staleResultChecks(model, photo: photo, other: other)
         try failureChecks(model)
         try lensChangeChecks(model, raw: raw, other: other)
+        try sharedMaskChecks(model, reopened: makeModel(), raw: raw)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
         try check(!processors.isEmpty && SubjectMaskDetector.hardwareDevice(in: processors) == nil,
@@ -308,6 +312,27 @@ enum SubjectMaskChecks {
         try check(model.saveEdits(), "late result fixture saves"); try rendered(model)
         try undo()
         try check(model.subjectMaskFailure == nil, "undoing that distortion change clears the message")
+    }
+
+    private static func sharedMaskChecks(_ model: EditorModel, reopened: EditorModel, raw: URL) throws {
+        let copy = raw.deletingLastPathComponent().appendingPathComponent("copy.dng")
+        try FileManager.default.copyItem(at: raw, to: copy)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        model.open(raw); try rendered(model)
+        model.settings.lensCorrection = nil
+        model.selectLocalEditMode(.localMasks)
+        _ = try selectSubject(model)
+        try check(model.saveEdits(), "the first photo saves its mask"); try rendered(model)
+        var pasted = model.settings
+        pasted.lensCorrection = LensCorrectionSettings(distortion: true)
+        model.open(copy); try rendered(model)
+        model.settings = pasted
+        try check(model.saveEdits(), "the second photo saves the same mask"); try rendered(model)
+
+        reopened.open(copy); try rendered(reopened)
+        reopened.open(raw); try rendered(reopened)
+        try check(reopened.settings.localMaskSettings.containsRaster && reopened.subjectMaskFailure == nil,
+                  "another photo with the same mask and other lens settings causes no notice")
     }
 
     // MARK: 失败提示
