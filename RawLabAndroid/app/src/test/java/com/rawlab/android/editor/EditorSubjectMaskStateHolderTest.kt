@@ -152,7 +152,7 @@ class EditorSubjectMaskStateHolderTest {
         }
 
         /** 等到能发生的都发生完，再确认什么也没变。 */
-        fun settle() = repeat(10) { Thread.sleep(15); harness.drainMain() }
+        fun settle() = repeat(10) { Thread.sleep(45); harness.drainMain() }
 
         fun edit(interactive: Boolean = false, change: (List<LocalMaskLayer>) -> List<LocalMaskLayer>) = ui({
             val draft = model.state.value.draft!!
@@ -331,6 +331,24 @@ class EditorSubjectMaskStateHolderTest {
         }
     }
 
+    @Test fun aButtonThatOpensAMenuStillBelongsToTheUser() = scene {
+        openTool()
+        awaitReady()
+        val detection = select()
+        ui({ holder.setTouching(true) })
+        detection.finish()
+        settle()
+        // 抬手后菜单过几帧才打开，中间这一刻看起来没有人在操作。
+        ui({ holder.setTouching(false) })
+        Thread.sleep(100)
+        ui({ holder.setWindowReady(false) })
+        settle()
+        assertEquals(0, layers.size)
+        assertEquals(SubjectMaskPhase.Detecting, subject.phase)
+        ui({ holder.setWindowReady(true) })
+        await("the layer never arrived") { layers.size == 1 }
+    }
+
     @Test fun rotatingTheScreenChangesNothing() = scene {
         openTool()
         awaitReady()
@@ -383,7 +401,9 @@ class EditorSubjectMaskStateHolderTest {
     @Test fun successClearsTheBoxAndFailureKeepsIt() = scene {
         openTool()
         awaitReady()
-        ui({ holder.setBoxMode(true) }, { holder.setBox(box) })
+        ui({ holder.setBoxMode(true) }, { holder.setBox(box) }, { holder.setBox(null) })
+        assertEquals("a first box can be taken back while drawing it", true to null, subject.boxMode to subject.box)
+        ui({ holder.setBox(box) })
         val failed = select()
         assertTrue("the outline stays", subject.boxMode && subject.box == box)
         ui({ holder.setBox(SubjectBox(0f, 0f, 1f, 1f)) })

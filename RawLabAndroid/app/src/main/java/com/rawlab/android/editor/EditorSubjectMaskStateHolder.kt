@@ -17,6 +17,7 @@ import com.rawlab.android.settings.SubjectMaskLensMark
 import com.rawlab.android.settings.hasRaster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,10 +34,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 
 private const val SUBJECT_TAG = "RawLabSubjectMask"
 private const val LEVEL_KEY = "rawlab.subjectLevel"
+private const val SETTLE_MS = 300L
 
 /** 局部蒙版工具开着；HDR 编辑没有局部蒙版。 */
 private val EditorState.maskToolOpen: Boolean
@@ -159,7 +161,8 @@ internal class EditorSubjectMaskStateHolder(
         mutableState.update { it.copy(boxMode = enabled, box = null, notice = null) }
     }
 
-    fun setBox(box: SubjectBox) {
+    /** 传 null 收回正在画、还没画成的第一个框。 */
+    fun setBox(box: SubjectBox?) {
         mutableState.update {
             if (it.boxMode && it.phase != SubjectMaskPhase.Detecting) it.copy(box = box, notice = null) else it
         }
@@ -263,11 +266,11 @@ internal class EditorSubjectMaskStateHolder(
         mutableState.update { it.copy(phase = prompt) }
     }
 
+    @OptIn(FlowPreview::class)
     private suspend fun addLayer(request: Request, found: SubjectMaskResult.Found, mark: SubjectMaskLensMark, source: Long) {
         do {
-            combine(session.state, hands) { _, _ -> canAddLayer() }.first { it }
-            // 抬手和画布写入这一笔在同一次触摸事件里，等它处理完再看一遍，否则刚加的图层会被这一笔盖掉。
-            yield()
+            // 抬手之后画布才写入这一笔，按钮打开的菜单也要过几帧才成为最前面的窗口，所以要空闲一小会儿才算做完。
+            combine(session.state, hands) { _, _ -> canAddLayer() }.distinctUntilChanged().debounce(SETTLE_MS).first { it }
         } while (!canAddLayer())
         val draft = session.state.value.draft
         if (draft == null || session.sourceRevision != source) return finish(null)
