@@ -558,7 +558,10 @@
     <string name="mask_brush_density">"Densité"</string>
     <string name="mask_brush_erase">"Effacer"</string>
     <string name="mask_brush_flow">"Débit"</string>
+    <string name="mask_brush_paint">"Peindre"</string>
     <string name="mask_brush_size">"Taille"</string>
+    <string name="mask_component_disable">"Désactiver ce composant"</string>
+    <string name="mask_component_enable">"Activer ce composant"</string>
     <string name="mask_components">"Composants"</string>
     <string name="mask_delete">"Supprimer"</string>
     <string name="mask_empty_hint">"Appuyez sur + pour ajouter un masque, puis choisissez Linéaire, Radial, Pinceau ou Plage."</string>
@@ -573,6 +576,10 @@
     <string name="mask_kind_raster">"Masque image"</string>
     <string name="mask_layer_count">"%1$d calques"</string>
     <string name="mask_layer_default_name">"Masque %1$d"</string>
+    <string name="mask_layer_disable">"Désactiver les réglages de ce calque"</string>
+    <string name="mask_layer_disabled_enable">"Activer"</string>
+    <string name="mask_layer_disabled_notice">"Ce calque est désactivé ; ses réglages n’ont aucun effet."</string>
+    <string name="mask_layer_enable">"Activer les réglages de ce calque"</string>
     <string name="mask_low_sat_strength">"Intensité de protection"</string>
     <string name="mask_midpoint">"Point médian"</string>
     <string name="mask_move_down">"Descendre"</string>
@@ -581,14 +588,18 @@
     <string name="mask_op_intersect">"Intersection"</string>
     <string name="mask_op_subtract">"Soustraire"</string>
     <string name="mask_opacity">"Opacité"</string>
+    <string name="mask_overlay_action">"Afficher ou masquer la zone du masque"</string>
     <string name="mask_overlay_toggle">"Incrustation du masque"</string>
     <string name="mask_range_high">"Élevé"</string>
     <string name="mask_range_high_feather">"Contour progressif haut"</string>
     <string name="mask_range_low">"Faible"</string>
     <string name="mask_range_low_feather">"Contour progressif bas"</string>
+    <string name="mask_raster_brush_full">"Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles."</string>
+    <string name="mask_raster_edit_hint">"Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire."</string>
+    <string name="mask_raster_edit_title">"Modifier la sélection à la main"</string>
+    <string name="mask_raster_feather">"Adoucissement du bord"</string>
     <string name="mask_rename">"Renommer"</string>
     <string name="mask_rotation">"Rotation"</string>
-    <string name="mask_show_hide">"Afficher / Masquer"</string>
     <string name="output_destination">"Emplacement"</string>
     <string name="overlay_gray_50" formatted="false">"Gris neutre 50 %"</string>
     <string name="overlay_none">"Sans calque"</string>

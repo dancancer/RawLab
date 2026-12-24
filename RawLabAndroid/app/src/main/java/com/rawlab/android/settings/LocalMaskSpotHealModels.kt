@@ -408,14 +408,15 @@ data class LocalMaskLayer(
 data class LocalMaskStackSettings(
     val layers: List<LocalMaskLayer> = emptyList(),
 ) {
+    val totalBrushPoints: Int = layers.sumOf { layer ->
+        layer.components.sumOf { comp ->
+            if (comp.kind == MaskComponentKind.BRUSH) comp.brush.strokes.sumOf { it.points.size } else 0
+        }
+    }
+
     init {
         require(layers.size <= LocalMaskConstants.MAX_LAYERS) {
             "Local mask layers ${layers.size} exceeds ${LocalMaskConstants.MAX_LAYERS}"
-        }
-        val totalBrushPoints = layers.sumOf { layer ->
-            layer.components.sumOf { comp ->
-                if (comp.kind == MaskComponentKind.BRUSH) comp.brush.strokes.sumOf { it.points.size } else 0
-            }
         }
         require(totalBrushPoints <= LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS) {
             "Total brush points $totalBrushPoints exceeds ${LocalMaskConstants.MAX_TOTAL_BRUSH_POINTS}"

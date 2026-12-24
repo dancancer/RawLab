@@ -338,7 +338,8 @@ internal class EditorDraftStateHolder(
             } ?: return
         draftRevision += 1
         draftSaveBaseline = current.saveState to current.saveError
-        mutable.value = current.copy(draft = draft.copy(interacting = false))
+        // 关掉的蒙版区域只对当时打开的照片有效；重新打开后先显示出来，免得以为选区没了。
+        mutable.value = current.copy(draft = draft.copy(interacting = false, maskOverlayVisible = true))
         renderDraft(false)
     }
 

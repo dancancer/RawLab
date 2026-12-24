@@ -122,7 +122,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     localMaskOverlay: android.graphics.Bitmap? = null,
     maskColorEyedropperEnabled: Boolean = false,
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
-    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> }, onMaskBrushFull: () -> Unit = {},
     onSwitchToNeutralLook: () -> Unit = {},
     referenceView: ReferenceViewState? = null,
     onClearReferenceView: () -> Unit = {},
@@ -188,7 +188,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                         overlayBitmap = localMaskOverlay,
                         colorEyedropperActive = maskColorEyedropperEnabled,
                         onUpdateDraft = onUpdateWorkspaceDraft,
-                        onPickColorRange = onPickMaskColorRange,
+                        onPickColorRange = onPickMaskColorRange, onBrushFull = onMaskBrushFull,
                     )
                 })
         } ?: if (loading.showsEmptyCanvasLoading) {

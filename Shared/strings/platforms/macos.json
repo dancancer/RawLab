@@ -7656,22 +7656,6 @@
       "ja": "直線の歪みを補正",
       "zh-Hans": "修正直线弯曲"
     },
-    "停用此图层的调整": {
-      "de": "Anpassungen dieser Ebene deaktivieren",
-      "en": "Turn off this layer's adjustments",
-      "es": "Desactivar los ajustes de esta capa",
-      "fr": "Désactiver les réglages de ce calque",
-      "ja": "このレイヤーの調整を無効にする",
-      "zh-Hans": "停用此图层的调整"
-    },
-    "停用此组件": {
-      "de": "Diese Komponente deaktivieren",
-      "en": "Turn off this component",
-      "es": "Desactivar este componente",
-      "fr": "Désactiver ce composant",
-      "ja": "このコンポーネントを無効にする",
-      "zh-Hans": "停用此组件"
-    },
     "像素": {
       "de": "Pixel",
       "en": "Pixels",
@@ -7872,14 +7856,6 @@
       "ja": "後段",
       "zh-Hans": "后段"
     },
-    "启用": {
-      "de": "Aktivieren",
-      "en": "Enable",
-      "es": "Activar",
-      "fr": "Activer",
-      "ja": "有効",
-      "zh-Hans": "启用"
-    },
     "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。": {
       "de": "Blockiert alle ausgehenden Netzwerkanfragen außer 127.0.0.1, localhost und ::1.",
       "en": "Blocks all outbound network requests except 127.0.0.1, localhost, and ::1.",
@@ -7887,22 +7863,6 @@
       "fr": "Bloque toute requête réseau sortante sauf 127.0.0.1, localhost et ::1.",
       "ja": "有効にすると 127.0.0.1 / localhost / ::1 以外の外部通信をすべて遮断します。",
       "zh-Hans": "启用后将拦截一切非 127.0.0.1 / localhost / ::1 的外网请求。"
-    },
-    "启用此图层的调整": {
-      "de": "Anpassungen dieser Ebene aktivieren",
-      "en": "Turn on this layer's adjustments",
-      "es": "Activar los ajustes de esta capa",
-      "fr": "Activer les réglages de ce calque",
-      "ja": "このレイヤーの調整を有効にする",
-      "zh-Hans": "启用此图层的调整"
-    },
-    "启用此组件": {
-      "de": "Diese Komponente aktivieren",
-      "en": "Turn on this component",
-      "es": "Activar este componente",
-      "fr": "Activer ce composant",
-      "ja": "このコンポーネントを有効にする",
-      "zh-Hans": "启用此组件"
     },
     "在 Finder 中打开": {
       "de": "Im Finder öffnen",
@@ -7919,14 +7879,6 @@
       "fr": "Faites glisser les poignées de début, de fin ou le point médian sur la photo pour régler le dégradé.",
       "ja": "写真上の開始点、終了点、または中間点をドラッグしてグラデーションを調整します。",
       "zh-Hans": "在照片上拖动起点、终点或中点调整渐变。"
-    },
-    "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
-      "de": "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.",
-      "en": "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.",
-      "es": "Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita.",
-      "fr": "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.",
-      "ja": "写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。",
-      "zh-Hans": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
     },
     "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。": {
       "de": "Klicken Sie auf bis zu 4 Referenzpunkte auf der Leinwand (z. B. Haut oder Himmel).",
@@ -8295,22 +8247,6 @@
       "fr": "Objectif sélectionné indisponible",
       "ja": "選択したレンズを利用できません",
       "zh-Hans": "所选镜头不可用"
-    },
-    "手动修改选区": {
-      "de": "Auswahl von Hand ändern",
-      "en": "Edit Selection by Hand",
-      "es": "Editar la selección a mano",
-      "fr": "Modifier la sélection à la main",
-      "ja": "選択範囲を手動で修正",
-      "zh-Hans": "手动修改选区"
-    },
-    "手动笔画已达上限。请先删除不需要的画笔组件。": {
-      "de": "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.",
-      "en": "No more brush strokes fit. Delete brush components you don't need first.",
-      "es": "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.",
-      "fr": "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.",
-      "ja": "ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。",
-      "zh-Hans": "手动笔画已达上限。请先删除不需要的画笔组件。"
     },
     "手动迫冲/降冲 ISO": {
       "de": "Manuelles Push/Pull-ISO",
@@ -8767,14 +8703,6 @@
       "fr": "Aperçu de la correction optique…",
       "ja": "レンズ補正をプレビュー中…",
       "zh-Hans": "正在预览镜头校正…"
-    },
-    "此图层已停用，调整不会生效。": {
-      "de": "Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung.",
-      "en": "This layer is off, so its adjustments have no effect.",
-      "es": "Esta capa está desactivada; sus ajustes no tienen efecto.",
-      "fr": "Ce calque est désactivé ; ses réglages n’ont aucun effet.",
-      "ja": "このレイヤーは無効のため、調整は反映されません。",
-      "zh-Hans": "此图层已停用，调整不会生效。"
     },
     "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。": {
       "de": "Keine Komponenten in dieser Ebene. Verwende +, − oder ∩ zum Hinzufügen.",
@@ -9335,14 +9263,6 @@
       "fr": "Nom du préréglage",
       "ja": "プリセット名を入力",
       "zh-Hans": "输入预设名称"
-    },
-    "边缘羽化": {
-      "de": "Kantenweichheit",
-      "en": "Edge Feather",
-      "es": "Suavizado del borde",
-      "fr": "Adoucissement du bord",
-      "ja": "エッジのぼかし",
-      "zh-Hans": "边缘羽化"
     },
     "过饱和": {
       "de": "Übersätt.",

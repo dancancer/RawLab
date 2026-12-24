@@ -558,7 +558,10 @@
     <string name="mask_brush_density">"Density"</string>
     <string name="mask_brush_erase">"Erase"</string>
     <string name="mask_brush_flow">"Flow"</string>
+    <string name="mask_brush_paint">"Paint"</string>
     <string name="mask_brush_size">"Size"</string>
+    <string name="mask_component_disable">"Turn off this component"</string>
+    <string name="mask_component_enable">"Turn on this component"</string>
     <string name="mask_components">"Components"</string>
     <string name="mask_delete">"Delete"</string>
     <string name="mask_empty_hint">"Tap + to add a mask layer, then choose Linear, Radial, Brush, or Range."</string>
@@ -573,6 +576,10 @@
     <string name="mask_kind_raster">"Image Mask"</string>
     <string name="mask_layer_count">"%1$d layers"</string>
     <string name="mask_layer_default_name">"Mask %1$d"</string>
+    <string name="mask_layer_disable">"Turn off this layer\'s adjustments"</string>
+    <string name="mask_layer_disabled_enable">"Enable"</string>
+    <string name="mask_layer_disabled_notice">"This layer is off, so its adjustments have no effect."</string>
+    <string name="mask_layer_enable">"Turn on this layer\'s adjustments"</string>
     <string name="mask_low_sat_strength">"Protection Strength"</string>
     <string name="mask_midpoint">"Midpoint"</string>
     <string name="mask_move_down">"Move Down"</string>
@@ -581,14 +588,18 @@
     <string name="mask_op_intersect">"Intersect"</string>
     <string name="mask_op_subtract">"Subtract"</string>
     <string name="mask_opacity">"Opacity"</string>
+    <string name="mask_overlay_action">"Show or hide the mask area"</string>
     <string name="mask_overlay_toggle">"Mask Overlay"</string>
     <string name="mask_range_high">"High"</string>
     <string name="mask_range_high_feather">"High Feather"</string>
     <string name="mask_range_low">"Low"</string>
     <string name="mask_range_low_feather">"Low Feather"</string>
+    <string name="mask_raster_brush_full">"No more brush strokes fit. Delete brush components you don\'t need first."</string>
+    <string name="mask_raster_edit_hint">"Paint on the photo to change the selection. Paint adds to it, Erase removes from it."</string>
+    <string name="mask_raster_edit_title">"Edit Selection by Hand"</string>
+    <string name="mask_raster_feather">"Edge Feather"</string>
     <string name="mask_rename">"Rename"</string>
     <string name="mask_rotation">"Rotation"</string>
-    <string name="mask_show_hide">"Show / Hide"</string>
     <string name="output_destination">"Save location"</string>
     <string name="overlay_gray_50" formatted="false">"50% Neutral Gray"</string>
     <string name="overlay_none">"Overlay Off"</string>

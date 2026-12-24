@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import kotlinx.coroutines.Job
 import com.rawlab.android.adjustments.AdjustmentHistoryTransaction
@@ -638,6 +639,7 @@ class EditorViewModel internal constructor(
         }
     }
 
+    fun reportMaskBrushFull() { mutable.value = mutable.value.copy(message = session.strings.text(R.string.mask_raster_brush_full)) }
     fun setMaskColorEyedropperEnabled(enabled: Boolean) {
         if (enabled) {
             hslHolder.setEnabled(false)

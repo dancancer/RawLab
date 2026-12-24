@@ -2079,6 +2079,22 @@
     "ja": "オフ",
     "zh-Hans": "停用"
   },
+  "停用此图层的调整": {
+    "de": "Anpassungen dieser Ebene deaktivieren",
+    "en": "Turn off this layer's adjustments",
+    "es": "Desactivar los ajustes de esta capa",
+    "fr": "Désactiver les réglages de ce calque",
+    "ja": "このレイヤーの調整を無効にする",
+    "zh-Hans": "停用此图层的调整"
+  },
+  "停用此组件": {
+    "de": "Diese Komponente deaktivieren",
+    "en": "Turn off this component",
+    "es": "Desactivar este componente",
+    "fr": "Désactiver ce composant",
+    "ja": "このコンポーネントを無効にする",
+    "zh-Hans": "停用此组件"
+  },
   "允许云端预览": {
     "de": "Cloud-Vorschau erlauben",
     "en": "Allow Cloud Preview",
@@ -3231,6 +3247,30 @@
     "ja": "{0}を左へスクロール",
     "zh-Hans": "向左滚动{0}"
   },
+  "启用": {
+    "de": "Aktivieren",
+    "en": "Enable",
+    "es": "Activar",
+    "fr": "Activer",
+    "ja": "有効",
+    "zh-Hans": "启用"
+  },
+  "启用此图层的调整": {
+    "de": "Anpassungen dieser Ebene aktivieren",
+    "en": "Turn on this layer's adjustments",
+    "es": "Activar los ajustes de esta capa",
+    "fr": "Activer les réglages de ce calque",
+    "ja": "このレイヤーの調整を有効にする",
+    "zh-Hans": "启用此图层的调整"
+  },
+  "启用此组件": {
+    "de": "Diese Komponente aktivieren",
+    "en": "Turn on this component",
+    "es": "Activar este componente",
+    "fr": "Activer ce composant",
+    "ja": "このコンポーネントを有効にする",
+    "zh-Hans": "启用此组件"
+  },
   "启用黑白": {
     "de": "Schwarzweiß aktivieren",
     "en": "Enable B&W",
@@ -3326,6 +3366,14 @@
     "fr": "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas",
     "ja": "写真の色を選び、上下にドラッグ",
     "zh-Hans": "在照片上取色并上下拖动"
+  },
+  "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
+    "de": "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.",
+    "en": "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.",
+    "es": "Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita.",
+    "fr": "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.",
+    "ja": "写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。",
+    "zh-Hans": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
   },
   "在目录树中定位": {
     "de": "Im Ordnerbaum anzeigen",
@@ -5591,6 +5639,14 @@
     "ja": "手動",
     "zh-Hans": "手动"
   },
+  "手动修改选区": {
+    "de": "Auswahl von Hand ändern",
+    "en": "Edit Selection by Hand",
+    "es": "Editar la selección a mano",
+    "fr": "Modifier la sélection à la main",
+    "ja": "選択範囲を手動で修正",
+    "zh-Hans": "手动修改选区"
+  },
   "手动指定等效焦距": {
     "de": "35-mm-Brennweite überschreiben",
     "en": "Override 35mm Focal Length",
@@ -5606,6 +5662,14 @@
     "fr": "Source manuelle",
     "ja": "手動ソース",
     "zh-Hans": "手动源"
+  },
+  "手动笔画已达上限。请先删除不需要的画笔组件。": {
+    "de": "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.",
+    "en": "No more brush strokes fit. Delete brush components you don't need first.",
+    "es": "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.",
+    "fr": "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.",
+    "ja": "ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。",
+    "zh-Hans": "手动笔画已达上限。请先删除不需要的画笔组件。"
   },
   "手动连接 Wi-Fi": {
     "de": "Manuell mit Wi-Fi verbinden",
@@ -7102,14 +7166,6 @@
     "fr": "Intensité d’émulsion",
     "ja": "現像強度",
     "zh-Hans": "显影强度"
-  },
-  "显示/隐藏": {
-    "de": "Ein- / Ausblenden",
-    "en": "Show / Hide",
-    "es": "Mostrar / Ocultar",
-    "fr": "Afficher / Masquer",
-    "ja": "表示/非表示",
-    "zh-Hans": "显示/隐藏"
   },
   "显示图像": {
     "de": "Anzeigebild",
@@ -8662,6 +8718,14 @@
     "fr": "Ce pixel ne peut pas être échantillonné.",
     "ja": "このピクセルからは色を取得できません。",
     "zh-Hans": "此像素不可取样。"
+  },
+  "此图层已停用，调整不会生效。": {
+    "de": "Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung.",
+    "en": "This layer is off, so its adjustments have no effect.",
+    "es": "Esta capa está desactivada; sus ajustes no tienen efecto.",
+    "fr": "Ce calque est désactivé ; ses réglages n’ont aucun effet.",
+    "ja": "このレイヤーは無効のため、調整は反映されません。",
+    "zh-Hans": "此图层已停用，调整不会生效。"
   },
   "此外观已不在外观库中。": {
     "de": "Dieser Look ist nicht mehr in der Look-Bibliothek enthalten.",
@@ -11998,6 +12062,14 @@
     "fr": "Les proportions aux limites sont indicatives ; elles ne permettent pas de conclure que la configuration ou le rendu est erroné.",
     "ja": "境界比率は観察用であり、設定やルックの誤りを示すものではありません。",
     "zh-Hans": "边界比例仅供观察，不能据此判定配置或风格错误。"
+  },
+  "边缘羽化": {
+    "de": "Kantenweichheit",
+    "en": "Edge Feather",
+    "es": "Suavizado del borde",
+    "fr": "Adoucissement du bord",
+    "ja": "エッジのぼかし",
+    "zh-Hans": "边缘羽化"
   },
   "边缘蒙版预览": {
     "de": "Kantenmasken-Vorschau",
