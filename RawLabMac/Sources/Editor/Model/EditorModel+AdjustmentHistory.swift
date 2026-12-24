@@ -47,6 +47,7 @@ extension EditorModel {
                 pendingMigrationClearToken = nil
             }
             if let state = saved.state { recordSavedLookChange(from: previous, to: state) }
+            shareCompletedEditPreview()
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
             clearSaveStatusLater()
@@ -98,6 +99,7 @@ extension EditorModel {
                         if let state = finalOutcome.saved?.state {
                             self.recordSavedLookChange(from: previous, to: state)
                         }
+                        self.shareCompletedEditPreview()
                         if !self.hasPendingEditCommits {
                             self.documentState.pendingEditCommitRevision &+= 1
                             self.flushDeferredExternalEditsCheckIfNeeded()

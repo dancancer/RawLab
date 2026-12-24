@@ -110,6 +110,16 @@ extension SubjectMaskChecks {
             watch()
         }
         try check(!developed, "painting a mask without adjustments never develops the photo again")
+        func handsOver(_ image: CGImage) -> Bool {
+            model.committedEdit?.state == model.editState(settings: model.settings)
+                && model.completedEditPreview == .init(record: model.committedEdit!, image: image)
+        }
+        try wait("strokes save") { !model.dirty && !model.hasPendingEditCommits }
+        try check(handsOver(photo), "the thumbnail gets the photo on screen after a stroke")
+        model.undoAdjustment(); try rendered(model)
+        try check(handsOver(photo), "the thumbnail gets the photo on screen after an undo")
+        model.redoAdjustment(); try rendered(model)
+        try check(handsOver(photo), "the thumbnail gets the photo on screen after a redo")
         model.setInteracting(true); watch()
         let layerID = model.settings.localMaskSettings.layers[0].id, imageMask = model.settings.localMaskSettings.layers[0].components[0].id
         let coarse = model.result!.image
@@ -133,12 +143,38 @@ extension SubjectMaskChecks {
         model.selectedFilmID = look.path
         model.settings.localMaskSettings.layers[0].name = "renamed"
         model.finishAdjustmentInteraction()
-        try rendered(model); try wait("look save") { !model.dirty && !model.hasPendingEditCommits }
+        try wait("look save") { !model.dirty && !model.hasPendingEditCommits }
+        try check(!handsOver(photo), "the old frame is not the thumbnail of a new look")
+        try rendered(model)
         let inverted = try grayPixels(model.result!.image).pixels, tiles = model.detailTileRenderID
         model.undoAdjustment(); try rendered(model)
         try check(model.selectedFilmID.isEmpty && model.settings.localMaskSettings == entry, "one undo takes back the look and the layer name")
         try check(grayPixels(model.result!.image).pixels == grayPixels(photo).pixels && grayPixels(photo).pixels != inverted
             && model.detailTileRenderID != tiles, "a look change in the same step develops the photo and its sharp tiles again")
+
+        model.setInteracting(true); model.settings.contrast = 1.3
+        try wait("coarse frame") { !model.workerActive && model.publishedResultTileRenderID == nil }
+        let dragged = model.result!.image
+        model.setInteracting(false)
+        try wait("drag save") { !model.dirty && !model.hasPendingEditCommits }
+        try check(!handsOver(dragged), "a coarse frame is not used as the thumbnail")
+        try rendered(model)
+        try check(handsOver(model.result!.image), "the finished frame is used as the thumbnail")
+        model.undoAdjustment(); try rendered(model)
+
+        // 外观文件坏了，渲染失败：旧画面不能记到新调整名下。
+        let undamaged = try Data(contentsOf: look), old = model.result!.image
+        try Data("broken".utf8).write(to: look)
+        model.selectedFilmID = look.path
+        func failed() -> Bool { model.previewOutdated && !model.busy && !model.dirty && !model.hasPendingEditCommits }
+        try wait("look fails") { failed() }
+        model.renameMaskLayer(id: layerID, name: "kept")
+        try wait("rename saves") { failed() }
+        try check(model.result!.image === old && !handsOver(old), "a frame from before a failed render is not used as the thumbnail")
+        try undamaged.write(to: look)
+        model.undoAdjustment(); try wait("rename undone") { !model.busy }
+        model.undoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings == entry && handsOver(model.result!.image), "undoing the broken look brings the thumbnail back")
         model.films = films
     }
 

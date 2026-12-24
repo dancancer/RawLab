@@ -124,6 +124,11 @@ final class EditorModel {
         var dismissProcessingSettingsToken: UInt64 = 0
     }
 
+    struct CompletedEditPreview: Equatable {
+        let record: MacPhotoEditRecord
+        let image: CGImage
+    }
+
     @Observable
     final class DocumentState {
         var sourceRevision = UUID()
@@ -131,7 +136,7 @@ final class EditorModel {
         var sourceIsHDR = false
         var rawHDRSource: HDRSourceInfo?
         var importing = false
-        var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)?
+        var completedEditPreview: CompletedEditPreview?
         var adjustmentHistoryRevision = 0
         var pendingEditCommitRevision: UInt64 = 0
         var adjustmentClipboard: AdjustmentTransferPayload?

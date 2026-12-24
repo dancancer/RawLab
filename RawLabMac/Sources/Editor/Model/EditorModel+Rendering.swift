@@ -465,15 +465,9 @@ extension EditorModel {
                     settings.resolveRawNoiseReductionSupport(result.supportsRawNoiseReduction)
                     updatingMetadata = false
                 }
-                if completion == .publishExact, !request.value.editingGeometry,
-                   !degradedLook,
-                   let committedEdit, isRecordModified(committedEdit),
-                   committedEdit.state == editState(settings: request.value.settings),
-                   request.value.lut == nil || request.value.previewScope?.look == request.value.lut.flatMap({ try? OriginalFileIdentity($0) }) {
-                    completedEditPreview = (committedEdit, result.image)
-                }
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
+                shareCompletedEditPreview()
                 refreshScopesIfNeeded()
                 if completion == .publishInteractive {
                     statusState = .interactive(result.pixelWidth, result.pixelHeight)
@@ -508,6 +502,16 @@ extension EditorModel {
         if !workerActive && !scheduler.isBusy {
             scheduleAdjacentPrefetchIfIdle()
         }
+    }
+
+    /// 屏幕上的完整画面属于当前调整时，直接交给缩略图，省掉一次渲染。
+    /// 缩略图只认已经写进磁盘的记录，所以要等保存完成；只改了不起作用的蒙版时不会再有新画面，由保存完成时补交。
+    func shareCompletedEditPreview() {
+        guard !hasPendingEditCommits, !previewOutdated, publishedResultTileRenderID == photoRevision,
+              let result, let shown = hslAcceptedRequest?.value, !shown.editingGeometry,
+              let committedEdit, isRecordModified(committedEdit), committedEdit.state == editState(settings: shown.settings),
+              shown.lut == nil || shown.previewScope?.look == shown.lut.flatMap({ try? OriginalFileIdentity($0) }) else { return }
+        completedEditPreview = .init(record: committedEdit, image: result.image)
     }
 
     func refreshBusy() {

@@ -487,7 +487,7 @@ extension EditorModel {
         get { documentState.matchingProcessing }
         set { documentState.matchingProcessing = newValue }
     }
-    var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)? {
+    var completedEditPreview: CompletedEditPreview? {
         get { documentState.completedEditPreview }
         set { documentState.completedEditPreview = newValue }
     }

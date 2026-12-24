@@ -170,10 +170,7 @@ struct EditorView: View {
             model.markAgentWindowActive()
         }
         .modifier(AgentModalsViewModifier(controller: model.agentController))
-        .onChange(of: model.completedEditPreview.map { ObjectIdentifier($0.image) }) { _, _ in
-            guard let preview = model.completedEditPreview else { return }
-            photoPreviews.accept(record: preview.record, image: preview.image)
-        }
+        .modifier(CompletedEditPreviewObserver(model: model, previews: photoPreviews))
         .onChange(of: model.sourceRevision) { _, _ in
             queuedQuickPreset = nil
             viewing.sourceChanged()
