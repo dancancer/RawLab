@@ -207,7 +207,7 @@ public sealed partial class PhotoCanvas
             ? localMaskStack.Layers[selectedMaskLayerIndex].Components[selectedMaskComponentIndex]
             : null;
 
-    private bool HandleLocalDown(Point point)
+    internal bool HandleLocalDown(Point point)
     {
         if (GeometryEditing || ComparisonEnabled || ImageBounds.IsEmpty)
             return false;
@@ -368,7 +368,7 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalMove(Point point)
+    internal bool HandleLocalMove(Point point)
     {
         localHoverCanvasPoint = ImageBounds.Contains(point) ? point : null;
 
@@ -456,7 +456,7 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalUp(Point point)
+    internal bool HandleLocalUp(Point point)
     {
         if (localDragKind == LocalDragKind.None)
             return false;
