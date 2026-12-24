@@ -70,16 +70,16 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
     } while (!turn.try_lock_for(std::chrono::milliseconds(50)));
 
     if (!runtime.gpuAvailable()) return finish(Outcome::Unsupported, request.level);
-    std::array<std::string, kLevelCount> paths;
-    LevelSet installed{};
-    for (size_t i = 0; i < paths.size(); ++i) {
-        paths[i] = runtime.modelPath(request.modelDirectories[i], kLevels[i].inputSize);
-        installed[i] = !paths[i].empty();
-    }
-
     const Crop crop = cropFor(request.picture.width, request.picture.height, request.box);
     std::string failures;
     for (Level highest = request.level;; highest = static_cast<Level>(static_cast<int>(highest) - 1)) {
+        // 上一档可能跑了几秒，期间模型会被用户删掉，所以每次都重新找。
+        std::array<std::string, kLevelCount> paths;
+        LevelSet installed{};
+        for (size_t i = 0; i < paths.size(); ++i) {
+            paths[i] = runtime.modelPath(request.modelDirectories[i], kLevels[i].inputSize);
+            installed[i] = !paths[i].empty();
+        }
         // 手机上 availableBytes 是应用上次登记的系统提示，可能还停在早已过去的内存警告，或上一档占满内存的时候。
         const auto live = runtime.liveAvailableBytes();
         const LevelChoice choice = chooseLevel(highest, installed, live ? live : runtime.availableBytes());

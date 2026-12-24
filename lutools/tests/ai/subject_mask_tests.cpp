@@ -331,6 +331,13 @@ void testGpuFailuresStepDown() {
     const auto missing = detect(onlyFine, fineFails.runtime());
     CHECK(missing.outcome == Outcome::ModelMissing && missing.level == Level::Balanced, "names the level to download");
     CHECK(missing.message.find("1024: ") == 0, "and says why the requested one did not do");
+
+    auto removedMeanwhile = failingAbove(768, kInvalidBufferOnRead);
+    auto removed = removedMeanwhile.runtime();
+    removed.modelPath = [&](const std::string& directory, int) { return removedMeanwhile.sizes.empty() ? directory : ""; };
+    const auto gone = detect(requestFor(picture, Level::Fine), removed);
+    CHECK(gone.outcome == Outcome::ModelMissing && gone.level == Level::Balanced && removedMeanwhile.sizes.size() == 1,
+          "a model removed during the first attempt has to be downloaded again");
 }
 
 void testStaleMemoryHint() {
