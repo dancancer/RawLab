@@ -42,6 +42,7 @@ public:
     );
     void finalizeMutation(const DarkroomState& afterState);
     bool endGesture(const QString& gestureKey, const DarkroomState& currentState);
+    bool cancelGesture(DarkroomState& inOutState);
     void breakGesture() noexcept { activeGestureKey_.clear(); }
     void clear() noexcept;
 
@@ -59,6 +60,7 @@ public:
 private:
     std::deque<Entry> undoStack_;
     std::deque<Entry> redoStack_;
+    std::deque<Entry> gestureRedo_;  // 手势开始时清掉的重做步骤，放弃手势时还回去
     QString activeGestureKey_;
 };
 

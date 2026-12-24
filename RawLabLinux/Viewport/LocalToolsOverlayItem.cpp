@@ -49,6 +49,7 @@ LocalToolsOverlayItem::LocalToolsOverlayItem(QQuickItem* parent) : QQuickPainted
 
 void LocalToolsOverlayItem::setController(DevelopController* controller) {
     if (controller_.data() == controller) return;
+    cancelActiveDrag();
     if (controller_) {
         disconnect(controller_, nullptr, this, nullptr);
         if (auto* lt = controller_->localTools()) {
@@ -56,7 +57,6 @@ void LocalToolsOverlayItem::setController(DevelopController* controller) {
         }
     }
     controller_ = controller;
-    cancelActiveDrag();
     if (controller_) {
         connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
         connect(controller_, &DevelopController::comparingBeforeChanged, this, [this] {
@@ -464,6 +464,7 @@ void LocalToolsOverlayItem::beginDrag(DragKind kind, const QPointF& pos) {
     dragMoved_ = false;
     dragStartCanvasPos_ = pos;
     dragStartSourceNorm_ = canvasToSourceNorm(pos);
+    controller_->localTools()->beginCanvasDrag();
 }
 
 void LocalToolsOverlayItem::applyHandleDrag(const QPointF& pos, bool interactive) {
@@ -520,14 +521,19 @@ void LocalToolsOverlayItem::applyHandleDrag(const QPointF& pos, bool interactive
     }
 }
 
-void LocalToolsOverlayItem::cancelActiveDrag() {
-    if (dragKind_ == DragKind::None) return;
+bool LocalToolsOverlayItem::cancelActiveDrag() {
+    if (dragKind_ == DragKind::None) return false;
     dragKind_ = DragKind::None;
     dragLayerIdx_ = -1;
     dragCompIdx_ = -1;
     dragSpotIdx_ = -1;
+    if (controller_) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        controller_->localTools()->cancelCanvasDrag();
+    }
     setCursor(Qt::ArrowCursor);
     update();
+    return true;
 }
 
 void LocalToolsOverlayItem::finalizeActiveDrag() {
@@ -623,7 +629,7 @@ void LocalToolsOverlayItem::mousePressEvent(QMouseEvent* event) {
     if (lt->spotHealToolActive()) {
         if (event->button() == Qt::RightButton ||
             (event->button() == Qt::LeftButton && (event->modifiers() & Qt::AltModifier))) {
-            if (lt->selectedSpotIndex() >= 0 && imageBounds_.contains(pos)) {
+            if (dragKind_ == DragKind::None && lt->selectedSpotIndex() >= 0 && imageBounds_.contains(pos)) {
                 const ProjectedPoint sp = canvasToSourceNorm(pos);
                 const QScopedValueRollback<bool> guard(selfMutating_, true);
                 lt->moveSpotSource(lt->selectedSpotIndex(), sp.x, sp.y, false);
@@ -655,14 +661,15 @@ void LocalToolsOverlayItem::mousePressEvent(QMouseEvent* event) {
 }
 
 void LocalToolsOverlayItem::mouseMoveEvent(QMouseEvent* event) {
+    const QPointF pos = event->position();
+    hoverPos_ = pos;
+    hoverInside_ = true;
+    update();
     if (!overlayInteractive() || dragKind_ == DragKind::None) {
         event->ignore();
         return;
     }
     auto* lt = controller_->localTools();
-    const QPointF pos = event->position();
-    hoverPos_ = pos;
-    hoverInside_ = true;
 
     if (dragKind_ == DragKind::BrushStroke) {
         const ProjectedPoint sp = canvasToSourceNorm(pos);
@@ -683,7 +690,6 @@ void LocalToolsOverlayItem::mouseMoveEvent(QMouseEvent* event) {
     } else {
         applyHandleDrag(pos, true);
     }
-    update();
     event->accept();
 }
 

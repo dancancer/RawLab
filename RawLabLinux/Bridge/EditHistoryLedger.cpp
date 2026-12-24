@@ -1,6 +1,7 @@
 #include "EditHistoryLedger.h"
 
 #include <cmath>
+#include <utility>
 
 namespace rawlab {
 
@@ -68,7 +69,7 @@ void EditHistoryLedger::recordBeforeMutation(
     while (undoStack_.size() > kMaxSteps) {
         undoStack_.pop_front();
     }
-    redoStack_.clear();
+    gestureRedo_ = std::exchange(redoStack_, {});
     activeGestureKey_ = (interactive && !gestureKey.isEmpty()) ? gestureKey : QString();
 }
 
@@ -96,9 +97,21 @@ bool EditHistoryLedger::endGesture(const QString& gestureKey, const DarkroomStat
     return false;
 }
 
+bool EditHistoryLedger::cancelGesture(DarkroomState& inOutState) {
+    if (activeGestureKey_.isEmpty() || undoStack_.empty()) {
+        return false;
+    }
+    activeGestureKey_.clear();
+    undoStack_.back().snapshot.applyToState(inOutState);
+    undoStack_.pop_back();
+    redoStack_ = std::exchange(gestureRedo_, {});
+    return true;
+}
+
 void EditHistoryLedger::clear() noexcept {
     undoStack_.clear();
     redoStack_.clear();
+    gestureRedo_.clear();
     activeGestureKey_.clear();
 }
 

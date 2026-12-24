@@ -30,6 +30,8 @@ public:
     bool spacePanActive() const noexcept { return spacePanActive_; }
     void setSpacePanActive(bool active);
 
+    Q_INVOKABLE bool cancelActiveDrag();
+
     void paint(QPainter* painter) override;
 
 signals:
@@ -81,7 +83,6 @@ private:
     void beginDrag(DragKind kind, const QPointF& pos);
     void applyHandleDrag(const QPointF& pos, bool interactive);
     void finalizeActiveDrag();
-    void cancelActiveDrag();
     void updateHoverCursor(const QPointF& pos);
 
     QPointer<DevelopController> controller_;

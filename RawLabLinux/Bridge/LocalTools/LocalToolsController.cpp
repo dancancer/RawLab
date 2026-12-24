@@ -617,6 +617,33 @@ void LocalToolsController::endBrushStroke() {
     }
 }
 
+// 上一步编辑还在等自动保存时先存掉，免得计时器在拖动中途把拖了一半的样子写进去。
+void LocalToolsController::beginCanvasDrag() {
+    if (owner_->saveTimer_.isActive()) owner_->enqueueAsyncSaveCurrent();
+    generationBeforeDrag_ = owner_->editGeneration_;
+    spotBeforeDrag_ = selectedSpotIndex_;
+}
+
+// 放弃进行中的拖动，编辑、撤销历史和画面都回到拖动之前。
+// 拖动已经被撤销或别的编辑打断时没有手势可退，只清掉没画完的笔触。
+void LocalToolsController::cancelCanvasDrag() {
+    brushStrokeActive_ = false;
+    spotStrokeActive_ = false;
+    if (!owner_->history_.cancelGesture(owner_->state_)) return;
+    selectedSpotIndex_ = spotBeforeDrag_;
+    // 拖动前的编辑已经写盘，就没有要保存的；没写完，或拖动中途被写过，则照常保存。
+    owner_->dirtySave_ = owner_->lastCommittedGeneration_ != generationBeforeDrag_;
+    if (!owner_->dirtySave_) owner_->lastCommittedGeneration_ = owner_->editGeneration_;
+    owner_->finishHistoryGesture({});
+    emit owner_->adjustmentsChanged();
+    emit owner_->historyChanged();
+    onExternalStateReplaced();
+    if (activeTool_ == ToolLocalMasks) scheduleRenderForMaskChange(false);
+    else owner_->scheduleRender(false);
+    // 拖动期间别的程序改了这份编辑。手里已经没有未保存的改动，照平常那样直接采用。
+    if (!owner_->dirtySave_ && owner_->externalReloadBannerVisible_) owner_->evaluateExternalEditsChange();
+}
+
 void LocalToolsController::onPhotoReset() {
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
