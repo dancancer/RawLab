@@ -257,7 +257,7 @@ For high-ISO scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs (DirectML/
 
 1. Open **Detail → Denoise** (or **Settings → Performance & AI**).
 2. Click **Download Model** on first use (**~124 MB** on macOS, **~249 MB** on Windows) and wait for SHA-256 verification. For slow/offline networks or mirror installation, see the [AI Model Installation Guide](ai-model-installation.md).
-3. Pick **`Fast`** (Ansel) for speed/lower VRAM or **`Quality`** (DualDn RAW + NAFNet) for maximum detail recovery, and blend from **0–100%**.
+3. Pick **`Fast`** (Ansel) for speed/lower VRAM or **`Quality`** (DualDn RAW + NAFNet) for maximum detail recovery, and blend from **0–100%**. Photos with very little noise (roughly below ISO 1400 on a full-frame camera) use the `Fast` model in both modes, because the `Quality` model discolours smooth areas such as sky when there is almost no noise.
 
 ![RawLab for Mac Detail Denoise panel with Hardware GPU AI Denoise and Linear-Light Wavelet controls](../images/manual/mac-denoise-en.jpg)
 *Figure 7-3: Detail Denoise panel integrating on-demand hardware GPU AI Denoise v2 alongside linear-light wavelet controls.*

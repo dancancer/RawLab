@@ -196,7 +196,9 @@ void ExternalStoreWatcher::recordSelfPresetWriteStamp(
         hasObserved_ = true;
         return;
     }
-    const uint64_t step = expectedMaxStep > 0u ? expectedMaxStep : 1u;
+    // 序号从 0 到 1 总是创建数据库本身。还没见过数据库时多放行一格，否则首次保存会被当成外部修改。
+    const uint64_t creationStep = lastObserved_.presetsNotifySeq == 0u ? 1u : 0u;
+    const uint64_t step = (expectedMaxStep > 0u ? expectedMaxStep : 1u) + creationStep;
     const bool seqUninterrupted =
         (current.presetsNotifySeq == selfPresetsSeq) &&
         (selfPresetsSeq <= lastObserved_.presetsNotifySeq + step);

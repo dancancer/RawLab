@@ -21,9 +21,29 @@ void notify(const JobProgress& progress, Phase phase, size_t done, size_t total)
 std::string producers(const std::string& raw, const std::string& rgb) {
     return "RAW=" + (raw.empty() ? "unknown" : raw) + "; RGB=" + (rgb.empty() ? "unknown" : rgb);
 }
-std::string v2EngineTag(Mode mode, bool isXTrans) {
-    if (isXTrans) return "ansel-xtrans";
-    return mode == Mode::Quality ? "dualdn-raw" : "ansel-bayer";
+struct V2Engine {
+    const char* name;
+    const char* cacheTag;
+    const char* route;
+    bool dualDn;
+};
+constexpr V2Engine kAnselBayer{"ansel-bayer", "ansel-bayer", "AnselBayer", false};
+constexpr V2Engine kAnselXTrans{"ansel-xtrans", "ansel-xtrans", "AnselXTrans", false};
+// The tag leaves behind results cached before clean photos were routed to Ansel.
+constexpr V2Engine kDualDnRaw{"dualdn-raw", "dualdn-raw-v2", "DualDnRaw", true};
+// Cached apart from kAnselBayer, so a Fast result never stands in for an unprepared Quality one.
+constexpr V2Engine kQualityLowNoise{"ansel-bayer", "quality-low-noise", "AnselBayer", false};
+
+V2Engine selectV2Engine(Mode mode, bool isXTrans, const NoiseParameters& noise) {
+    if (isXTrans) return kAnselXTrans;
+    if (mode == Mode::Fast) return kAnselBayer;
+    return dualDnCoversNoise(noise) ? kDualDnRaw : kQualityLowNoise;
+}
+// Engines whose cached result may serve this photo while its noise is still unknown.
+std::vector<V2Engine> cachedV2Engines(Mode mode, bool isXTrans) {
+    if (isXTrans) return {kAnselXTrans};
+    if (mode == Mode::Fast) return {kAnselBayer};
+    return {kDualDnRaw, kQualityLowNoise};
 }
 bool isValidHdrBayerProducer(const std::string& producer) noexcept {
 #ifdef _WIN32
@@ -170,7 +190,7 @@ std::string AISession::renderKey(const std::string& path, const RAWProcessOption
     ensureRuntimeIdentity();
     const auto id = sourceIdentity.empty() ? sourceIdentityKey(path) : sourceIdentity;
     if (package_->isV2()) {
-        const std::string modeTag = mode_ == Mode::Quality ? "quality" : "fast";
+        const std::string modeTag = mode_ == Mode::Quality ? "quality-v2" : "fast";
         const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, modeTag);
         const auto sceneBase = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, "scene");
         return rawKey + ":" + sceneRGBCacheKey(sceneBase, options);
@@ -223,9 +243,14 @@ PreparedDenoise AISession::loadPreparedResult(const std::string& path, const RAW
                 lastBackend = "SceneRGB=" + rgbProducer;
                 return loaded;
             }
-            const std::string engine = metadata ? v2EngineTag(mode_, metadata->isXTrans()) : std::string();
-            const auto v2RawKey = metadata ? rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine) : std::string();
-            auto raw = metadata ? cache.load(v2RawKey, CacheKind::Raw, metadata->width, metadata->height, {}, &rawProducer) : std::optional<Tensor>{};
+            std::optional<Tensor> raw;
+            const char* engineName = "";
+            if (metadata) for (const auto& engine : cachedV2Engines(mode_, metadata->isXTrans())) {
+                const auto v2RawKey = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine.cacheTag);
+                raw = cache.load(v2RawKey, CacheKind::Raw, metadata->width, metadata->height, {}, &rawProducer);
+                engineName = engine.name;
+                if (raw) break;
+            }
             if (!raw) {
                 const auto runtime = package_->digest + ":" + runtimeVersion(true);
                 const auto current = sha256Bytes(runtime.data(), runtime.size());
@@ -237,7 +262,7 @@ PreparedDenoise AISession::loadPreparedResult(const std::string& path, const RAW
             loaded.bayer = RAWBayerOverride{metadata->width, metadata->height, std::move(raw->values), {}, true, 1.0f};
             resolvedKey = key;
             lastError.clear();
-            lastBackend = engine + "=" + rawProducer;
+            lastBackend = std::string(engineName) + "=" + rawProducer;
             return loaded;
         }
         const auto rawKey = rawCacheKeyFromIdentity(identity, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop);
@@ -326,15 +351,13 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     bool useCfa = isV2 ? processor->getCfaMetadata(source) : processor->getBayerMetadata(source);
     report.routeReason = isV2 ? "non-CFA or unsupported sensor geometry" : "non-Bayer or unsupported sensor geometry";
     if (useCfa && isV2) {
-        const bool isXTrans = source.isXTrans();
-        const bool useDualDnRaw = (mode_ == Mode::Quality && !isXTrans);
-        const std::string engine = v2EngineTag(mode_, isXTrans);
-        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine);
-        if (cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) {
+        for (const auto& engine : cachedV2Engines(mode_, source.isXTrans())) {
+            const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine.cacheTag);
+            if (!cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) continue;
             processor.reset();
             source = {};
             notify(progress, Phase::Loading, 1, 1);
-            report.route = useDualDnRaw ? "DualDnRaw" : (isXTrans ? "AnselXTrans" : "AnselBayer");
+            report.route = engine.route;
             report.routeReason.clear();
             report.rawCacheHit = true;
             notify(progress, Phase::Raw, 1, 1);
@@ -344,7 +367,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             catch (const std::filesystem::filesystem_error&) {}
             releaseResult();
             lastError.clear();
-            lastBackend = engine + "=" + report.raw.backend;
+            lastBackend = std::string(engine.name) + "=" + report.raw.backend;
             return report;
         }
     }
@@ -400,10 +423,9 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
     }
     processor.reset();
     if (isV2) {
-        const bool useDualDnRaw = (mode_ == Mode::Quality && !source.isXTrans());
-        const std::string engine = v2EngineTag(mode_, source.isXTrans());
-        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine);
-        report.route = useDualDnRaw ? "DualDnRaw" : (source.isXTrans() ? "AnselXTrans" : "AnselBayer");
+        const auto engine = selectV2Engine(mode_, source.isXTrans(), noise);
+        const auto v2RawKey = rawCacheKeyFromIdentity(sourceId, runtimeDigest_, static_cast<int>(backend_), options.legacySonyCrop, engine.cacheTag);
+        report.route = engine.route;
         report.routeReason.clear();
         report.noise = noise;
         if (cache.verify(v2RawKey, CacheKind::Raw, source.width, source.height, {}, &report.raw.backend)) {
@@ -414,7 +436,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
             notify(progress, Phase::Saving, 1, 1);
         } else {
             RAWBayerOverride denoised;
-            if (useDualDnRaw) {
+            if (engine.dualDn) {
 #ifdef __APPLE__
                 if (backend_ == Backend::Auto || backend_ == Backend::CoreML) {
                     CoreMLGraph::verifyGPUPlacement(package_->coreMLPaths[0], GraphKind::Raw);
@@ -445,7 +467,7 @@ PrepareReport AISession::prepare(const std::string& path, const RAWProcessOption
         try { cache.prune(uint64_t(8) * 1024 * 1024 * 1024, {v2RawKey}); }
         catch (const std::filesystem::filesystem_error&) {}
         releaseResult(); lastError.clear();
-        lastBackend = engine + "=" + report.raw.backend;
+        lastBackend = std::string(engine.name) + "=" + report.raw.backend;
         return report;
     }
     report.route = "Bayer"; report.routeReason.clear(); report.noise = noise;
@@ -522,7 +544,8 @@ std::string AISession::hdrBayerKey(const std::string& path, bool legacySonyCrop,
     ensureRuntimeIdentity();
     const auto id = sourceIdentity.empty() ? sourceIdentityKey(path, checkProcessingCancellation) : sourceIdentity;
     if (package_->isV2()) {
-        const std::string engine = v2EngineTag(mode_, false);
+        // The key is handed out before the noise is known, so it names the mode and not the network.
+        const std::string engine = mode_ == Mode::Quality ? "quality-v2" : kAnselBayer.cacheTag;
         const auto rawKey = rawCacheKeyFromIdentity(id, runtimeDigest_, static_cast<int>(backend_), legacySonyCrop, engine);
         const auto hdrKey = "rawlab-hdr-bayer-v2:" + engine + ":" + rawKey;
         return sha256Bytes(hdrKey.data(), hdrKey.size());
@@ -558,7 +581,7 @@ void AISession::prepareHDRBayer(const std::string& path, const std::string& iden
         lastBackend = producer;
     } else {
         const auto noise = selectNoiseProfile(source);
-        const bool useAnsel = package_->isV2() && mode_ == Mode::Fast;
+        const bool useAnsel = package_->isV2() && !selectV2Engine(mode_, false, noise).dualDn;
 #ifdef __APPLE__
         if (useAnsel) {
             CoreMLGraph::verifyGPUPlacement(package_->anselCoarseBayerCoreMLPath, GraphKind::AnselCoarseBayer);
