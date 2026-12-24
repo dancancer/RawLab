@@ -7,6 +7,7 @@
 #include "pipeline/sdr/pipeline_state.h"
 #include "pipeline/sdr/pipeline_viewport_cache.h"
 #include "codecs/hdr/hdr_image.h"
+#include "codecs/raw/x3f_processor.h"
 #include "backends/gpu/common/compute_denoise.h"
 #include "backends/gpu/common/denoise.h"
 #include "backends/gpu/common/filter_render_scope.h"
@@ -25,11 +26,26 @@
 #include <utility>
 
 namespace sony2fuji {
-#if defined(SONY2FUJI_ENABLE_GLES)
 namespace {
+#if defined(SONY2FUJI_ENABLE_GLES)
 constexpr bool kGlesGeometrySupported = true;
-}
 #endif
+void recordUnhandledX3fException(
+    const RenderParams& params,
+    X3fMode x3fMode,
+    const char* detail,
+    std::string& outX3fError
+) noexcept {
+    if (params.inputType != RenderInputType::Raw || !outX3fError.empty() || !detail || !*detail) return;
+    try {
+        if (Pipeline::isNormalX3f(params.inputPath.c_str(), x3fMode) ||
+            hasX3fSignature(params.inputPath) || hasX3fExtension(params.inputPath)) {
+            outX3fError = detail;
+        }
+    } catch (...) {
+    }
+}
+}
 
 RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* outBuffer) {
     try {
@@ -53,8 +69,10 @@ RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* out
         return recordAiError(RenderStatus::Unsupported, error.what());
 #endif
     } catch (const std::exception& error) {
+        recordUnhandledX3fException(params, state_->x3fMode, error.what(), fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, error.what());
     } catch (...) {
+        recordUnhandledX3fException(params, state_->x3fMode, "Unknown native processing failure", fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
     }
 }
@@ -82,8 +100,10 @@ RenderStatus Pipeline::processToImageData(const RenderParams& params, ImageData&
         return recordAiError(RenderStatus::Unsupported, error.what());
 #endif
     } catch (const std::exception& error) {
+        recordUnhandledX3fException(params, state_->x3fMode, error.what(), fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, error.what());
     } catch (...) {
+        recordUnhandledX3fException(params, state_->x3fMode, "Unknown native processing failure", fieldCaches_->x3fError);
         return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
     }
 }

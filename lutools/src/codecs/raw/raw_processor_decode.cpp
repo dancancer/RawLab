@@ -721,8 +721,10 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     if (processed != LIBRAW_SUCCESS) {
         // Fatal LibRaw processing errors may recycle unpacked data internally.
         // Require a fresh load rather than advertising a reusable source.
+        const char* reason = libraw_strerror(processed);
         invalidateState();
         if (processed == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
+        lastError_ = std::string("LibRaw process failed: ") + (reason && *reason ? reason : "unknown error");
         if (processed == LIBRAW_UNSUFFICIENT_MEMORY || processed == LIBRAW_MEMPOOL_OVERFLOW)
             return ErrorCode::OutOfMemory;
         return ErrorCode::ProcessingError;
