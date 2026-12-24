@@ -3,7 +3,7 @@
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
-#include "pipeline/sdr/pipeline_mask_overlay.h"
+#include "pipeline/sdr/masks/pipeline_mask_overlay.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "base/hdr_sdr_bridge.h"
 #include "pipeline/sdr/pipeline_state.h"

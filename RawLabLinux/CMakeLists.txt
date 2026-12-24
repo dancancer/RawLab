@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 后经 CMAKE_PREFIX_PATH 传入。
-find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Qml Quick QuickControls2 Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Test)
 find_package(ZLIB REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -50,6 +50,9 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Camera/CameraWorkspaceController.h
     Bridge/Camera/CameraWorkspaceController.cpp
     Bridge/DesktopChromeStrings.h
+    Bridge/SystemProxyFactory.h
+    Bridge/Updates/UpdateController.h
+    Bridge/Updates/UpdateController.cpp
     Bridge/LocalizedText.h
     Bridge/LocalizedText.cpp
     Bridge/CurveColorTypes.h
@@ -279,6 +282,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
 )
@@ -289,9 +293,9 @@ target_compile_options(rawlab_linux_core PRIVATE -Wall -Wextra)
 target_link_libraries(rawlab_linux_core PUBLIC
     Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick ZLIB::ZLIB rawlab_sony2fuji ${CMAKE_DL_LIBS})
 
-qt_add_executable(rawlab App/main.cpp)
+qt_add_executable(rawlab App/main.cpp App/PortalProbe.h)
 target_compile_options(rawlab PRIVATE -Wall -Wextra)
-target_link_libraries(rawlab PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2)
+target_link_libraries(rawlab PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::DBus Qt6::QuickControls2)
 qt_add_resources(rawlab rawlab_app_icon PREFIX "/rawlab" BASE "${CMAKE_CURRENT_SOURCE_DIR}/Packaging"
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/io.raw_lab.RawLab.png")
 
@@ -501,6 +505,26 @@ if(RAWLAB_VIRTUAL_CAMERA_PREFIX)
     target_compile_definitions(camera_ui_tests PRIVATE
         RAWLAB_VIRTUAL_GPHOTO2="${RAWLAB_VIRTUAL_CAMERA_PREFIX}/lib/libgphoto2.so.6")
 endif()
+
+qt_add_executable(portal_probe_tests tests/startup/portal_probe_tests.cpp)
+target_compile_options(portal_probe_tests PRIVATE -Wall -Wextra)
+target_include_directories(portal_probe_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(portal_probe_tests PRIVATE Qt6::DBus Qt6::Test)
+add_test(NAME portal_probe_tests COMMAND portal_probe_tests)
+
+add_library(slow_dns MODULE tests/startup/slow_dns.cpp)
+target_compile_options(slow_dns PRIVATE -Wall -Wextra)
+target_link_libraries(slow_dns PRIVATE Qt6::Core)
+qt_add_executable(update_tests tests/startup/update_tests.cpp)
+target_compile_options(update_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(update_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_APP="$<TARGET_FILE:rawlab>"
+    RAWLAB_SLOW_DNS="$<TARGET_FILE:slow_dns>"
+)
+target_link_libraries(update_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_dependencies(update_tests rawlab slow_dns)
+add_test(NAME update_tests COMMAND update_tests)
 
 # 用真实 sshd 核对系统 ssh 客户端的行为，没装 openssh-server 的机器上不注册。
 find_program(RAWLAB_SSHD sshd PATHS /usr/sbin)
