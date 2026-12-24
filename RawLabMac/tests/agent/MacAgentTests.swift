@@ -1230,6 +1230,9 @@ struct MacAgentTests {
             ("empty component list and a shape", [["id": "a", "components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.5]]],
              "a/Mask 1[a:radial_gradient] 0.5,0.0,0.0"),
             ("unknown kind", [["id": "a", "kind": "subject"]], "a/Mask 1[a:radial_gradient] 0.0,0.0,0.0"),
+            ("position already named", [["id": "mask-2", "kind": "radial"], ["kind": "linear"], ["kind": "radial"]],
+             "mask-2/Mask 1[mask-2:radial_gradient] 0.0,0.0,0.0; mask-4/Mask 2[mask-4-c1:linear_gradient] 0.0,0.0,0.0; mask-3/Mask 3[mask-3-c1:radial_gradient] 0.0,0.0,0.0"),
+            ("position named further down", [["components": [radial, radial.merging(["id": "mask-1-c1"]) { $1 }]]], "mask-1/[mask-1-c3:radial_gradient mask-1-c1:radial_gradient] 0.0,0.0,0.0"),
             ("empty list", [Any](), ""),
             ("null", NSNull(), nil),
             ("text", "x", nil),
@@ -1414,10 +1417,71 @@ struct MacAgentTests {
                     && model.settings.localMaskSettings == original, "\(mode): a damaged image mask is reported and other fields still apply")
         }
 
+        // 一次修改给了两份蒙版列表：哪一份都不能应用，否则后一份会顶替图像蒙版。字典顺序是随机的，多试几次。
+        let shape: [[String: Any]] = [["id": "z", "kind": "radial"]]
+        for (name, second) in [("damaged", edited(0, 0, raster { $0["data"] = "AAAA" })), ("listed", listed)] {
+            for attempt in 1...8 {
+                let two = try await call("apply_edits", [
+                    "session_id": "masks", "changes": ["masks": shape, "local_masks": second, "light.contrast": 2],
+                    "provenance": ["source_kind": "agent_mcp", "source_note": "Two lists"],
+                ])
+                check(two.result?["applied_fields"] as? [String] == ["light.contrast"] && two.result?["clamped_fields"] as? [String] == ["local.masks"]
+                        && model.settings.localMaskSettings == original, "two mask lists, one \(name), attempt \(attempt): both are refused and reported")
+            }
+            let both = try await apply(shape, changes: ["local.masks": second, "light.contrast": 2])
+            check(both.result?["applied_fields"] as? [String] == ["light.contrast"] && both.result?["clamped_fields"] as? [String] == ["local.masks"]
+                    && model.settings.localMaskSettings == original, "a \(name) list in changes next to mask_stack: both are refused and reported")
+            let bothPreview = try await call("render_preview", ["adjustments_override": ["changes": ["local.masks": second], "mask_stack": shape]])
+            check(bothPreview.error?.contains("more than one mask list") == true, "render_preview refuses a \(name) list in changes next to mask_stack")
+        }
+
+        // 新图层和组件拿到空着的 id，按 id 删除时只少它自己。
+        let longID = String(repeating: "x", count: 64)
+        let ring: [String: Any] = ["kind": "radial_gradient", "op": "add", "radial": ["center": ["x": 0.2, "y": 0.3], "radius_x": 0.1, "radius_y": 0.1]]
+        let numbered: [[String: Any]] = [
+            ["id": "mask-2", "components": [component("mask-2-c2", 0), ring]], ["components": [ring]],
+            ["id": longID, "components": [component("person", 1), ring, ring]],
+        ]
+        _ = try await apply(numbered)
+        let stored = model.settings.localMaskSettings
+        let shortened = String(repeating: "x", count: 61)
+        check(stored.layers.map(\.id) == ["mask-2", "mask-4", longID]
+                && stored.layers.map { $0.components.map(\.id) } == [["mask-2-c2", "mask-2-c3"], ["mask-4-c1"], ["person", "\(shortened)-c2", "\(shortened)-c3"]],
+              "new layers and components get ids nobody has: \(describeMasks(stored.layers))")
+        for (index, layer) in stored.layers.enumerated() {
+            model.deleteMaskLayer(id: layer.id)
+            var left = stored
+            left.layers.remove(at: index)
+            check(model.settings.localMaskSettings == left, "deleting \(layer.id) removes only that layer")
+            for (number, part) in layer.components.enumerated() {
+                model.settings.localMaskSettings = stored
+                model.deleteMaskComponent(layerID: layer.id, componentID: part.id)
+                left = stored
+                left.layers[index].components.remove(at: number)
+                check(model.settings.localMaskSettings == left, "deleting \(part.id) removes only that component")
+            }
+            model.settings.localMaskSettings = stored
+        }
+        model.settings.localMaskSettings = original
+        _ = model.saveEdits()
+        for (name, layers) in [
+            ("layers", listed + [["id": "subject", "kind": "radial"]]),
+            ("components", edited(1) { $0["components"] = ($0["components"] as! [[String: Any]]) + [ring.merging(["id": "person"]) { $1 }] }),
+        ] {
+            let reply = try await apply(layers)
+            check(reply.error?.contains("Give each one its own id") == true && model.settings.localMaskSettings == original,
+                  "two \(name) with one id next to image masks: refused with a clear error (\(reply.error ?? "no error"))")
+        }
+
         let preview = try await call("render_preview", ["max_edge_px": 64, "adjustments_override": ["changes": [String: Any](), "mask_stack": listed]])
         check(preview.error == nil && !carriesData(preview.text), "render_preview accepts the listed masks (\(preview.error ?? ""))")
         let wrongPreview = try await call("render_preview", ["adjustments_override": ["mask_stack": edited(0) { $0["id"] = "other" }]])
         check(wrongPreview.error?.contains("Image mask not found") == true, "render_preview refuses an unknown image mask")
+        for (name, masks) in [("damaged", edited(0, 0, raster { $0["data"] = "AAAA" }) as Any), ("null", NSNull()), ("text", "x")] {
+            let reply = try await call("render_preview", ["adjustments_override": ["changes": ["light.contrast": 3], "mask_stack": masks]])
+            check(reply.result == nil && reply.error?.contains("Image masks were left unchanged") == true,
+                  "render_preview reports a \(name) mask list instead of showing the photo without it (\(reply.error ?? "no error"))")
+        }
 
         _ = try await apply(edited(1) { $0["components"] = [Any](); $0["adjustments"] = ["light.exposure": 0.3] })
         check(model.settings.localMaskSettings.layers[1].components.isEmpty && model.settings.localMaskSettings.layers[0] == original.layers[0],

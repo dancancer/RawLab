@@ -418,6 +418,7 @@ private slots:
     void testRasterMaskEditsUndoCopyPasteAndBudget();
     void testDamagedRasterMaskIsRejectedOrKeptVerbatim();
     void testAgentsEditImageMasksWithoutTheirData();
+    void testAgentMaskIdsAndListsNextToImageMasks();
     void testAgentEditsWithoutImageMasksStayAsTheyWere();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
 };
@@ -1471,6 +1472,72 @@ void LocalMasksSpotHealTests::testAgentsEditImageMasksWithoutTheirData() {
     QVERIFY_THROWS_EXCEPTION(rawlab::AgentRpcException, apply(listed));
     apply(QJsonArray{listed.at(0)});
     QCOMPARE(stored(), QJsonArray{original.at(0)});
+}
+
+// 新图层和组件拿到空着的 id，按 id 删除时只少它自己；重复的 id 和两份蒙版列表整次拒绝。
+void LocalMasksSpotHealTests::testAgentMaskIdsAndListsNextToImageMasks() {
+    const QString shape = QStringLiteral(R"({"kind":"radial_gradient","op":"add")");
+    const auto image = [](const QString& id) {
+        return QStringLiteral(R"({"id":"%1","kind":"raster","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA"}})").arg(id);
+    };
+    const auto layer = [](const QString& id, const QStringList& components) {
+        return QStringLiteral(R"({"id":"%1","components":[%2]})").arg(id, components.join(QLatin1Char(',')));
+    };
+    rawlab::CatalogRepository catalog;
+    rawlab::DarkroomState state{};
+    state.params.rasterInput = true;
+    const auto edit = [&](const QString& changes) {
+        const QJsonDocument json = QJsonDocument::fromJson(changes.toUtf8());
+        QVERIFY2(json.isObject(), qPrintable(changes));
+        (void)rawlab::AgentParameterMapper::applyChanges(json.object(), state, catalog, QStringLiteral("diff"),
+            QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    };
+    const auto ids = [&](const QStringList& layers) {
+        edit(QStringLiteral(R"({"mask_stack":[%1]})").arg(layers.join(QLatin1Char(','))));
+        QStringList stored;
+        for (const auto& item : state.params.localMasks.layers) {
+            QStringList components;
+            for (const auto& component : item.components) components << QString::fromStdString(component.id);
+            stored << QString::fromStdString(item.id) + QLatin1Char('[') + components.join(QLatin1Char(' ')) + QLatin1Char(']');
+        }
+        return stored.join(QLatin1Char(' '));
+    };
+    const QString bare = shape + QLatin1Char('}');
+    const auto named = [&](const QString& id) { return shape + QStringLiteral(R"(,"id":"%1"})").arg(id); };
+
+    QCOMPARE(ids({layer("subject", {image("person")}), layer("", {bare, bare})}), QStringLiteral("subject[person] mask-2[mask-2-c1 mask-2-c2]"));
+    QCOMPARE(ids({layer("mask-2", {image("person")}), layer("", {bare}), layer("", {}), layer("mask-5", {bare, named("mask-5-c1"), named("mask-5-c4"), bare})}),
+             QStringLiteral("mask-2[person] mask-6[mask-6-c1] mask-3[] mask-5[mask-5-c5 mask-5-c1 mask-5-c4 mask-5-c6]"));
+    const QString head(61, QLatin1Char('x'));
+    for (const QString& tail : {QString(), QStringLiteral("x"), QStringLiteral("xx"), QStringLiteral("xxx")}) {
+        QCOMPARE(ids({layer(head + tail, {image("person"), bare, bare})}), head + tail + QStringLiteral("[person %1-c2 %1-c3]").arg(head));
+    }
+    const QString wide(21, QChar(0x8499));
+    QCOMPARE(ids({layer(wide, {bare, image("person")})}), wide + QStringLiteral("[%1-c1 person]").arg(wide.left(20)));
+
+    const QString start = layer("subject", {image("person")});
+    QCOMPARE(ids({start}), QStringLiteral("subject[person]"));
+    const rawlab::DarkroomState before = state;
+    const QString listed = QStringLiteral(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]}])");
+    const QString other = QStringLiteral(R"([{"id":"z","components":[]}])");
+    const std::pair<QString, QString> refused[] = {
+        {QStringLiteral(R"({"mask_stack":[%1,%2]})").arg(start, layer("subject", {bare})), QStringLiteral("Give each one its own id")},
+        {QStringLiteral(R"({"mask_stack":[%1]})").arg(layer("a", {image("b"), named("b")})), QStringLiteral("Give each one its own id")},
+        {QStringLiteral(R"({"mask_stack":[%1,%2]})").arg(layer(head + "xxxa", {image("b")}), layer(head + "xxxb", {})), QStringLiteral("Give each one its own id")},
+        {QStringLiteral(R"({"local_masks":%1,"mask_stack":%2})").arg(listed, other), QStringLiteral("more than one mask list")},
+        {QStringLiteral(R"({"local_masks":%1,"mask_stack":%2,"light.exposure":0.5})").arg(other, listed), QStringLiteral("more than one mask list")},
+        {QStringLiteral(R"({"local.masks":null,"mask_stack":%1})").arg(other), QStringLiteral("more than one mask list")},
+        {QStringLiteral(R"({"local.masks":null})"), QStringLiteral("must be an array or object")},
+    };
+    for (const auto& [changes, message] : refused) {
+        try {
+            edit(changes);
+            QFAIL(qPrintable(QStringLiteral("must be refused: ") + changes));
+        } catch (const rawlab::AgentRpcException& error) {
+            QVERIFY2(QString::fromUtf8(error.what()).contains(message), error.what());
+        }
+        QVERIFY2(state.params == before.params, qPrintable(changes));
+    }
 }
 
 // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本：不补 id，也不认写在图层上的形状。

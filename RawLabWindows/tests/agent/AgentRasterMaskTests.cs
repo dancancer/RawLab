@@ -151,6 +151,9 @@ public sealed class AgentRasterMaskTests
     [InlineData("""[{"id":"a","components":[{"kind":"brush","op":"add","brush":{"strokes":[]}}]}]""", "a/Mask 1[a-c1:RadialGradient] 0,0,0")]
     [InlineData("""[{"id":"a","id":"b","kind":"radial"}]""", "b/Mask 1[b:RadialGradient] 0,0,0")]
     [InlineData("""[{"id":"a","kind":"subject"}]""", "a/Mask 1[a:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"mask-2","kind":"radial"},{"kind":"linear"},{"kind":"radial"}]""",
+        "mask-2/Mask 1[mask-2:RadialGradient] 0,0,0; mask-4/Mask 2[mask-4-c1:LinearGradient] 0,0,0; mask-3/Mask 3[mask-3-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"components":[{"kind":"radial"},{"id":"mask-1-c1","kind":"linear"}]}]""", "mask-1/Mask 1[mask-1-c3:RadialGradient mask-1-c1:LinearGradient] 0,0,0")]
     [InlineData("[]", "")]
     [InlineData("null", "")]
     [InlineData("\"x\"", null)]
@@ -178,6 +181,61 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(TwoImageLayers().Layers, edited.Layers.Take(2));
         Assert.Equal("a/Mask 3[a-c1:RadialGradient] 0.5,1,1; mask-4/Mask 4[mask-4-c1:RadialGradient] 0.3,0,0", Describe(edited.Layers.Skip(2)));
         Assert.Throws<AgentRpcException>(() => Edit(layers => layers.Add(JsonNode.Parse("""{"id":"new","components":[{"id":"x"}]}"""))));
+    }
+
+    // 按 id 删除时只能少掉那一项，所以补的 id 不能和列表里任何一个相同，包括排在后面的。
+    [Fact]
+    public void NewLayersAndComponentsNextToImageMasksGetFreeIds()
+    {
+        var longId = new string('x', LocalMaskLimits.MaxIdUtf8Bytes);
+        var head = longId[..^3];
+        var settings = new Adjustments { LocalMasks = new([
+            new LocalMaskLayer(id: "mask-2", components: [Mask("mask-2-c2", 0)]), new LocalMaskLayer(id: longId, components: [Mask("person", 1)])]) };
+        var layers = JsonSerializer.SerializeToNode(LocalMaskRasterParams.WithoutData(
+            AgentV25ParameterMapper.SnapshotUIState(settings, null)["local.masks"]))!["layers"]!.AsArray();
+        layers[0]!["components"]!.AsArray().Add(JsonNode.Parse(Radial));
+        layers[1]!["components"]!.AsArray().Add(JsonNode.Parse(Radial));
+        layers[1]!["components"]!.AsArray().Add(JsonNode.Parse("""{"kind":"linear"}"""));
+        layers.Insert(1, JsonNode.Parse("""{"kind":"radial"}"""));
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["mask_stack"] = JsonSerializer.SerializeToElement(layers) }, settings, ref film);
+        Assert.Equal(["mask-2", "mask-4", longId], settings.LocalMasks.Layers.Select(l => l.Id));
+        Assert.Equal(["mask-2-c2", "mask-2-c3", "mask-4-c1", "person", head + "-c2", head + "-c3"],
+            settings.LocalMasks.Layers.SelectMany(l => l.Components).Select(c => c.Id));
+        Assert.Equal(Blobs, settings.LocalMasks.Layers.SelectMany(l => l.Components).Where(c => c.Raster != null).Select(c => c.Raster!.Data));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"sky","kind":"radial"}""", -1)]
+    [InlineData("""{"id":"person","kind":"radial"}""", 0)]
+    public void TwoItemsWithOneIdNextToImageMasksAreRefused(string item, int layer) =>
+        Assert.Contains("Give each one its own id", Assert.Throws<AgentRpcException>(() => Edit(layers =>
+            (layer < 0 ? layers : layers[layer]!["components"]!.AsArray()).Add(JsonNode.Parse(item)))).Message);
+
+    // 两份蒙版列表里有一份不能应用时，另一份会顶替图像蒙版；null 会清空它。两种都保持原样并报告。
+    [Theory]
+    [InlineData("""{"local_masks":"LISTED","masks":[{"id":"z","kind":"radial"}]}""")]
+    [InlineData("""{"local_masks":"DAMAGED","masks":[{"id":"z","kind":"radial"}]}""")]
+    [InlineData("""{"local_masks":[{"id":"z","kind":"radial"}],"masks":"LISTED"}""")]
+    [InlineData("""{"local_masks":[{"id":"z","kind":"radial"}],"masks":null}""")]
+    [InlineData("""{"local_masks":null}""")]
+    public void TwoMaskListsOrNullLeaveImageMasksAndAreReported(string edit)
+    {
+        var listed = Listed().ToJsonString();
+        using var json = JsonDocument.Parse(edit.Replace("\"LISTED\"", listed).Replace("\"DAMAGED\"", listed.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")));
+        foreach (var mode in new[] { "diff", "replace" })
+        foreach (var plainNull in new[] { false, true })
+        {
+            var changes = json.RootElement.EnumerateObject().ToDictionary(
+                p => p.Name, p => plainNull && p.Value.ValueKind == JsonValueKind.Null ? null : (object?)p.Value);
+            changes["light.contrast"] = 2.0;
+            Assert.Equal(["light.contrast"], AgentV25ParameterMapper.ResolveImageMasks(changes, TwoImageLayers(), false, out var refused).Keys);
+            Assert.True(refused);
+            var settings = new Adjustments { LocalMasks = TwoImageLayers() };
+            string? film = null;
+            Assert.Equal(["light.contrast"], AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, mode: mode));
+            Assert.Equal(TwoImageLayers(), settings.LocalMasks);
+        }
     }
 
     [Theory]

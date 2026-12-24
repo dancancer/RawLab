@@ -1,7 +1,10 @@
 #include "domain/store/edit_store_sqlite_internal.h"
 
+#include "domain/effects/photo_local_masks.h"
+
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -19,15 +22,17 @@ const Json* arrayAt(const Json& node, const char* key) {
     return it != node.end() && it->is_array() ? &*it : nullptr;
 }
 
+Json* objectAt(Json* node, const char* key, const char* otherKey) {
+    if (!node || !node->is_object()) return nullptr;
+    auto it = node->find(key);
+    if (it == node->end()) it = node->find(otherKey);
+    return it != node->end() && it->is_object() ? &*it : nullptr;
+}
+
 std::string labelAt(const Json& node, const char* key) {
     if (!node.is_object()) return {};
     const auto it = node.find(key);
     return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
-}
-
-bool mentionsRaster(const Json& node) {
-    if (node.is_object() && (node.contains("raster") || labelAt(node, "kind") == "raster")) return true;
-    return node.is_structured() && std::any_of(node.begin(), node.end(), mentionsRaster);
 }
 
 bool isRasterWithoutData(const Json& component) {
@@ -51,17 +56,46 @@ std::vector<const Json*> rastersInLayer(const Json* layers, const std::string& l
     return rasters;
 }
 
+// 没有 id 的图层和组件，代理以后没法指明改哪一个，这里补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，
+// 超过长度上限时截短 prefix。两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
+void giveFreeIds(Json& items, const std::string& prefix, const std::string& marker) {
+    std::set<std::string> taken;
+    for (const Json& item : items) {
+        const std::string id = labelAt(item, "id");
+        if (id.empty() || taken.insert(id).second) continue;
+        throw StoreError(2, "invalid_argument", "Two mask layers or components have the id \"" + id + "\". Give each one its own id");
+    }
+    size_t position = 0;
+    for (Json& item : items) {
+        size_t number = ++position;
+        if (!item.is_object() || (item.contains("id") && !item.at("id").is_null() && item.at("id") != "")) continue;
+        std::string id;
+        do {
+            const std::string suffix = marker + std::to_string(number);
+            size_t length = std::min(prefix.size(), kLocalMaskMaxIdBytes - suffix.size());
+            while (length < prefix.size() && (static_cast<unsigned char>(prefix[length]) & 0xC0u) == 0x80u) --length;
+            id = prefix.substr(0, length) + suffix;
+            number = std::max(number, items.size()) + 1;
+        } while (!taken.insert(id).second);
+        item["id"] = id;
+    }
+}
+
+}
+
+bool mentionsRaster(const Json& node) {
+    if (node.is_object() && (node.contains("raster") || labelAt(node, "kind") == "raster")) return true;
+    return node.is_structured() && std::any_of(node.begin(), node.end(), mentionsRaster);
+}
+
+Json* settingsInEdit(Json& edit) {
+    if (Json* windows = objectAt(&edit, "Settings", "Settings")) return windows;
+    Json* state = objectAt(&edit, "state", "State");
+    return objectAt(state ? state : &edit, "settings", "Settings");
 }
 
 Json* localMasksInEdit(Json& edit) {
-    const auto objectAt = [](Json* node, const char* key, const char* windowsKey) -> Json* {
-        if (!node || !node->is_object()) return nullptr;
-        auto it = node->find(key);
-        if (it == node->end()) it = node->find(windowsKey);
-        return it != node->end() && it->is_object() ? &*it : nullptr;
-    };
-    Json* state = objectAt(&edit, "state", "State");
-    return objectAt(objectAt(state ? state : &edit, "settings", "Settings"), "localMasks", "LocalMasks");
+    return objectAt(settingsInEdit(edit), "localMasks", "LocalMasks");
 }
 
 bool lacksRasterData(const Json& localMasks) {
@@ -78,14 +112,9 @@ bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
     if (!mentionsRaster(localMasks) && !(stored && mentionsRaster(*stored))) return false;
     if (!arrayAt(localMasks, "layers")) return true;
     const Json* storedLayers = stored ? arrayAt(*stored, "layers") : nullptr;
-    // 没有 id 的图层和组件，代理以后没法指明改哪一个。
-    const auto nameIfMissing = [](Json& node, const std::string& id) {
-        if (node.is_object() && (!node.contains("id") || node.at("id") == "")) node["id"] = id;
-    };
-    size_t layerNumber = 0;
-    for (Json& layer : localMasks["layers"]) {
+    Json& layers = localMasks["layers"];
+    for (Json& layer : layers) {
         const std::string layerId = labelAt(layer, "id");
-        nameIfMissing(layer, "mask-" + std::to_string(++layerNumber));
         const auto reject = [&](const std::string& componentId) {
             throw StoreError(2, "invalid_argument", "Image mask not found: layer \"" + layerId + "\", component \"" +
                 componentId + "\". Send it back as listed, with the same ids, size and source");
@@ -95,10 +124,8 @@ bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
             if (!rasters.empty()) reject(labelAt(*rasters.front(), "id"));
             continue;
         }
-        size_t componentNumber = 0;
         for (Json& component : layer["components"]) {
             const std::string id = labelAt(component, "id");
-            nameIfMissing(component, labelAt(layer, "id") + "-c" + std::to_string(++componentNumber));
             if (!isRasterWithoutData(component)) continue;
             const Json given = component.value("raster", Json::object());
             const Json* match = nullptr;
@@ -114,6 +141,10 @@ bool fillRasterMaskData(Json& localMasks, const std::string& storedEdit) {
             component["kind"] = "raster";
             component["raster"] = *match;
         }
+    }
+    giveFreeIds(layers, "mask", "-");
+    for (Json& layer : layers) {
+        if (arrayAt(layer, "components")) giveFreeIds(layer["components"], labelAt(layer, "id"), "-c");
     }
     return true;
 }

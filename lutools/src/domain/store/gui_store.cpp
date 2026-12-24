@@ -339,19 +339,25 @@ GuiStoreResult completeSnapshotImageMasks(const std::string& requestJson, const 
         Json payload = request.is_object() ? request.value(isText ? "payload_json" : "payload", Json()) : Json();
         // 格式不对的请求原样交回，由创建快照的一步报错。
         if (isText) payload = payload.is_string() ? Json::parse(payload.get<std::string>(), nullptr, false) : Json();
-        bool changed = false;
-        const std::function<void(Json&)> complete = [&](Json& node) {
-            for (auto& field : node.items()) {
-                if (field.key() != "localMasks" && field.key() != "LocalMasks") {
-                    if (field.value().is_object()) complete(field.value());
-                } else if (store::fillRasterMaskData(field.value(), currentEditJson)) {
-                    (void)parseAndValidateAdjustments(Json{{"local_masks", field.value()}}, false, "", std::nullopt);
-                    changed = true;
-                }
-            }
-        };
-        if (payload.is_object()) complete(payload);
-        if (!changed) return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", requestJson};
+        Json* settings = store::settingsInEdit(payload);
+        std::vector<Json> lists;
+        for (const char* key : {"localMasks", "LocalMasks", "local_masks"}) {
+            if (!settings || !settings->contains(key)) continue;
+            lists.push_back(std::move(settings->at(key)));
+            settings->erase(key);
+        }
+        const bool strayRaster = store::mentionsRaster(payload);
+        bool hasImageMask = strayRaster;
+        for (Json& masks : lists) hasImageMask = store::fillRasterMaskData(masks, currentEditJson) || hasImageMask;
+        if (!hasImageMask) return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", requestJson};
+        // 恢复快照时只读设置里的一份蒙版列表，写在别处或另有一份的恢复不出来。
+        if (strayRaster || lists.size() != 1) {
+            throw StoreError(2, "invalid_argument", "Snapshot payload must hold its image masks in one list, settings.localMasks");
+        }
+        (void)parseAndValidateAdjustments(Json{{"local_masks", lists.front()}}, false, "", std::nullopt);
+        // 只有这一种写法恢复得出来：Windows 的设置读 LocalMasks，其他的读 localMasks。
+        const bool isWindows = payload.contains("Settings") || settings->contains("SettingsVersion") || settings->contains("Values");
+        (*settings)[isWindows ? "LocalMasks" : "localMasks"] = std::move(lists.front());
         if (isText) (void)store::parseStrictJsonObject(request.at("payload_json").get<std::string>(), 2, "invalid_argument");
         request[isText ? "payload_json" : "payload"] = isText ? Json(dumpCompactJson(payload)) : payload;
         return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(request)};
