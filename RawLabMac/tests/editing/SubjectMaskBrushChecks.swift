@@ -79,6 +79,7 @@ extension SubjectMaskChecks {
 
         try check(model.saveEdits(), "inverted strokes save")
         try limitChecks(model, photoChanged: { try changed($0, by: $1) })
+        try sharedStrokeChecks(model)
         let count = model.settings.localMaskSettings.layers[0].components.count
         guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.9, y: 0.9)) else { throw NSError(domain: "stroke did not start", code: 1) }
         model.cancelMaskBrushStroke(); try rendered(model)
@@ -126,6 +127,57 @@ extension SubjectMaskChecks {
 
         model.resetAllLocalMasks(); model.settings.contrast = 1
         try check(model.saveEdits(), "overlay fixture resets"); try rendered(model)
+    }
+
+    /// 逐笔回放 Android 也在用的共享用例，两边写进蒙版的笔画必须相同。
+    private static func sharedStrokeChecks(_ model: EditorModel) throws {
+        struct Brush: Decodable, Equatable { var op: String; var opacity: Double?; var enabled, inverted: Bool?; var strokes: [[Int]] }
+        struct Step: Decodable { var erase: Bool; var points: Int; var brushes: [Brush]?; var full: Bool? }
+        struct Case: Decodable { var id: String; var inverted: Bool?; var brushes: [Brush]?; var steps: [Step] }
+        struct Fixture: Decodable { var cases: [Case] }
+        func component(_ brush: Brush) -> LocalMaskComponent {
+            let strokes = brush.strokes.flatMap { entry in
+                Array(repeating: LocalMaskBrushStroke(erase: entry[1] < 0, points: Array(repeating: LocalMaskPoint(x: 0.5, y: 0.5),
+                                                                                          count: abs(entry[1]))), count: entry[0])
+            }
+            return LocalMaskComponent(id: EditorModel.makeLocalID(), op: LocalMaskBooleanOp(rawValue: brush.op)!, enabled: brush.enabled ?? true,
+                                      inverted: brush.inverted ?? false, opacity: brush.opacity ?? 100,
+                                      payload: .brush(LocalMaskBrush(strokes: strokes)))
+        }
+        func summary(_ components: some Sequence<LocalMaskComponent>) -> [String] {
+            components.map { "\($0.kind) \($0.op) \($0.enabled) \($0.inverted) \($0.opacity) \($0.brush.strokes.map { $0.erase ? -$0.points.count : $0.points.count })" }
+        }
+        let entry = model.settings.localMaskSettings, radius = model.maskBrushRadius
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../Shared/fixtures/image-mask-strokes-v1.json").standardizedFileURL
+        model.maskBrushRadius = 0.01
+        for test in try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file)).cases {
+            var stack = entry
+            stack.layers[0].enabled = false
+            stack.layers[0].inverted = test.inverted ?? false
+            stack.layers[0].components = [entry.layers[0].components[0]] + (test.brushes ?? []).map(component)
+            model.settings.localMaskSettings = stack
+            for (index, step) in test.steps.enumerated() {
+                let label = "shared strokes: \(test.id), step \(index)", before = model.settings.localMaskSettings
+                model.maskBrushErase = step.erase
+                let points = (0..<step.points).map { LocalMaskPoint(x: $0 % 2 == 0 ? 0.2 : 0.6, y: 0.2 + Double($0) / 6000) }
+                let started = model.beginMaskBrushStroke(at: points[0])
+                if started {
+                    points.dropFirst().forEach(model.appendMaskBrushPoint)
+                    model.endMaskBrushStroke()
+                }
+                let after = model.settings.localMaskSettings.layers[0].components
+                guard step.full != true else {
+                    try check(!started && model.settings.localMaskSettings == before, label)
+                    continue
+                }
+                try check(started && after[0] == entry.layers[0].components[0]
+                    && summary(after.dropFirst()) == summary((step.brushes ?? []).map(component)), label)
+            }
+        }
+        model.maskBrushRadius = radius; model.maskBrushErase = false
+        model.settings.localMaskSettings = entry
+        try check(model.saveEdits(), "shared strokes restore"); try rendered(model)
     }
 
     /// 笔画数和点数到上限时，要么照常生效，要么不开始画；绝不能留下无效的蒙版。

@@ -172,6 +172,7 @@ void Pipeline::releaseCaches() noexcept {
     if (rawCache_) {
         std::lock_guard<std::mutex> lock(stateMutex_);
         rawCache_->resetFocusLensCache();
+        rawCache_->maskOverlayReduced = {};
         if (rawCache_->rawProcessor) {
             rawCache_->rawProcessor->releaseCaptureSharpeningCache();
         }
@@ -388,15 +389,17 @@ bool PipelineRenderEngine::computeWbShortcutMatrix(bool& hasMatrix, ColorConvert
     return true;
 }
 
-bool PipelineRenderEngine::probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const {
-    const auto& state = *pipeline_.state_;
-    auto& rawCache = *pipeline_.rawCache_;
+bool Pipeline::probeRawNativeSize(
+    const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH
+) {
+    const auto& state = *state_;
+    auto& rawCache = *rawCache_;
     const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state.processingVersion);
     const std::string probeKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state.x3fMode));
     if (rawCache.probedHeaderKey != probeKey) {
         uint32_t probedW = 0, probedH = 0;
         const auto probeRes = probeInputHeaderSize(
-            local_.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
+            params.inputPath.c_str(), legacySonyCrop, state.x3fMode, probedW, probedH);
         if (probeRes != ProbeSizeResult::OpenFailed) {
             rawCache.probedHeaderKey = probeKey;
             rawCache.probedHeaderResult = probeRes;
@@ -438,7 +441,7 @@ bool PipelineRenderEngine::canUseColdInteractiveHalfSizeRaw() const {
         return false;
     }
     int knownW = 0, knownH = 0;
-    if (!probeKnownRawNativeSize(baseSourceKey, knownW, knownH)) {
+    if (!pipeline_.probeRawNativeSize(local_, baseSourceKey, knownW, knownH)) {
         return false;
     }
     int reqW = 0, reqH = 0;
@@ -468,7 +471,7 @@ bool PipelineRenderEngine::canUseViewportHalfSizeRaw() const {
         knownW = rawCache.rawNativeSize.first;
         knownH = rawCache.rawNativeSize.second;
     } else if (keysOk) {
-        probeKnownRawNativeSize(baseSourceKey, knownW, knownH);
+        pipeline_.probeRawNativeSize(local_, baseSourceKey, knownW, knownH);
     }
     if (knownW <= 0 || knownH <= 0) {
         return false;

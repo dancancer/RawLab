@@ -499,6 +499,30 @@ private:
         std::string& outWbBaseKey,
         std::string& outPreviewExposureKey
     );
+    // 只读文件头得到解码后的尺寸；有些格式要解码才知道，返回 false。
+    bool probeRawNativeSize(
+        const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH);
+    struct MaskOverlaySource;
+    bool useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const;
+    RenderStatus decodeRawForMaskOverlay(const RenderParams& local, X3fMode x3fMode, MaskOverlaySource& source);
+    // allowReduced：可以返回上次解码后缩小的图，它的像素只够 maskOverlayWorkImage 用。
+    RenderStatus loadMaskOverlaySource(
+        const RenderParams& local,
+        const PipelineEditState& state,
+        const MaskOverlayOptions& overlay,
+        bool allowReduced,
+        MaskOverlaySource& source
+    );
+    RenderStatus maskOverlayWorkImage(
+        const RenderParams& local,
+        const PipelineEditState& state,
+        const MaskOverlayOptions& overlay,
+        bool interactive,
+        uint32_t width,
+        uint32_t height,
+        MaskOverlaySource& source,
+        ImageData& image
+    );
     RenderStatus loadRawImage(
         const RenderParams& params,
         ImageData& image,

@@ -557,8 +557,12 @@
     <string name="mask_brush_auto_mask">"Máscara automática"</string>
     <string name="mask_brush_density">"Densidad"</string>
     <string name="mask_brush_erase">"Borrar"</string>
+    <string name="mask_brush_erase_hint">"Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen."</string>
     <string name="mask_brush_flow">"Flujo"</string>
+    <string name="mask_brush_paint">"Pintar"</string>
     <string name="mask_brush_size">"Tamaño"</string>
+    <string name="mask_component_disable">"Desactivar este componente"</string>
+    <string name="mask_component_enable">"Activar este componente"</string>
     <string name="mask_components">"Componentes"</string>
     <string name="mask_delete">"Eliminar"</string>
     <string name="mask_empty_hint">"Toca + para añadir una capa de máscara y elige Lineal, Radial, Pincel o Rango."</string>
@@ -573,6 +577,10 @@
     <string name="mask_kind_raster">"Máscara de imagen"</string>
     <string name="mask_layer_count">"%1$d capas"</string>
     <string name="mask_layer_default_name">"Máscara %1$d"</string>
+    <string name="mask_layer_disable">"Desactivar los ajustes de esta capa"</string>
+    <string name="mask_layer_disabled_enable">"Activar"</string>
+    <string name="mask_layer_disabled_notice">"Esta capa está desactivada; sus ajustes no tienen efecto."</string>
+    <string name="mask_layer_enable">"Activar los ajustes de esta capa"</string>
     <string name="mask_low_sat_strength">"Intensidad de protección"</string>
     <string name="mask_midpoint">"Punto medio"</string>
     <string name="mask_move_down">"Bajar"</string>
@@ -581,14 +589,18 @@
     <string name="mask_op_intersect">"Intersecar"</string>
     <string name="mask_op_subtract">"Restar"</string>
     <string name="mask_opacity">"Opacidad"</string>
+    <string name="mask_overlay_action">"Mostrar u ocultar la zona de la máscara"</string>
     <string name="mask_overlay_toggle">"Superposición de máscara"</string>
     <string name="mask_range_high">"Alto"</string>
     <string name="mask_range_high_feather">"Calado superior"</string>
     <string name="mask_range_low">"Bajo"</string>
     <string name="mask_range_low_feather">"Calado inferior"</string>
+    <string name="mask_raster_brush_full">"No caben más pinceladas. Elimina primero los componentes de pincel que no necesites."</string>
+    <string name="mask_raster_edit_hint">"Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita."</string>
+    <string name="mask_raster_edit_title">"Editar la selección a mano"</string>
+    <string name="mask_raster_feather">"Suavizado del borde"</string>
     <string name="mask_rename">"Renombrar"</string>
     <string name="mask_rotation">"Rotación"</string>
-    <string name="mask_show_hide">"Mostrar / Ocultar"</string>
     <string name="output_destination">"Ubicación de guardado"</string>
     <string name="overlay_gray_50" formatted="false">"Gris neutro 50 %"</string>
     <string name="overlay_none">"Sin capa"</string>

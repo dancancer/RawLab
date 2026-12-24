@@ -6004,16 +6004,40 @@
       "source": "擦除",
       "types": []
     },
+    "mask_brush_erase_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。",
+      "types": []
+    },
     "mask_brush_flow": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "流量",
       "types": []
     },
+    "mask_brush_paint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绘制",
+      "types": []
+    },
     "mask_brush_size": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "大小",
+      "types": []
+    },
+    "mask_component_disable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "停用此组件",
+      "types": []
+    },
+    "mask_component_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用此组件",
       "types": []
     },
     "mask_components": {
@@ -6108,6 +6132,30 @@
         "d"
       ]
     },
+    "mask_layer_disable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "停用此图层的调整",
+      "types": []
+    },
+    "mask_layer_disabled_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用",
+      "types": []
+    },
+    "mask_layer_disabled_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "此图层已停用，调整不会生效。",
+      "types": []
+    },
+    "mask_layer_enable": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用此图层的调整",
+      "types": []
+    },
     "mask_low_sat_strength": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6156,6 +6204,12 @@
       "source": "不透明度",
       "types": []
     },
+    "mask_overlay_action": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示或隐藏蒙版区域",
+      "types": []
+    },
     "mask_overlay_toggle": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6186,6 +6240,30 @@
       "source": "低端羽化",
       "types": []
     },
+    "mask_raster_brush_full": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动笔画已达上限。请先删除不需要的画笔组件。",
+      "types": []
+    },
+    "mask_raster_edit_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。",
+      "types": []
+    },
+    "mask_raster_edit_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动修改选区",
+      "types": []
+    },
+    "mask_raster_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘羽化",
+      "types": []
+    },
     "mask_rename": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -6196,12 +6274,6 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "旋转",
-      "types": []
-    },
-    "mask_show_hide": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "显示/隐藏",
       "types": []
     },
     "master_recipes": {
@@ -10815,6 +10887,14 @@
       "fr": "Afficher {0} photos",
       "ja": "{0} 枚の写真を表示",
       "zh-Hans": "显示 {0} 张照片"
+    },
+    "显示或隐藏蒙版区域": {
+      "de": "Maskenbereich ein- oder ausblenden",
+      "en": "Show or hide the mask area",
+      "es": "Mostrar u ocultar la zona de la máscara",
+      "fr": "Afficher ou masquer la zone du masque",
+      "ja": "マスク範囲を表示または非表示",
+      "zh-Hans": "显示或隐藏蒙版区域"
     },
     "显示照片信息": {
       "de": "Fotoinformationen anzeigen",

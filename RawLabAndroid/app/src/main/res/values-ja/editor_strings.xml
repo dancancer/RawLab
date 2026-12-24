@@ -557,8 +557,12 @@
     <string name="mask_brush_auto_mask">"自動マスク"</string>
     <string name="mask_brush_density">"密度"</string>
     <string name="mask_brush_erase">"消去"</string>
+    <string name="mask_brush_erase_hint">"ここではこのブラシで塗った範囲だけを消去します。自動選択を消去するには、先に画像マスクを選択してください。"</string>
     <string name="mask_brush_flow">"流量"</string>
+    <string name="mask_brush_paint">"描画"</string>
     <string name="mask_brush_size">"サイズ"</string>
+    <string name="mask_component_disable">"このコンポーネントを無効にする"</string>
+    <string name="mask_component_enable">"このコンポーネントを有効にする"</string>
     <string name="mask_components">"コンポーネント"</string>
     <string name="mask_delete">"削除"</string>
     <string name="mask_empty_hint">"＋ をタップしてマスクレイヤーを追加し、線形、円形、ブラシ、または範囲を選択します。"</string>
@@ -573,6 +577,10 @@
     <string name="mask_kind_raster">"画像マスク"</string>
     <string name="mask_layer_count">"%1$d レイヤー"</string>
     <string name="mask_layer_default_name">"マスク %1$d"</string>
+    <string name="mask_layer_disable">"このレイヤーの調整を無効にする"</string>
+    <string name="mask_layer_disabled_enable">"有効"</string>
+    <string name="mask_layer_disabled_notice">"このレイヤーは無効のため、調整は反映されません。"</string>
+    <string name="mask_layer_enable">"このレイヤーの調整を有効にする"</string>
     <string name="mask_low_sat_strength">"保護強度"</string>
     <string name="mask_midpoint">"中間点"</string>
     <string name="mask_move_down">"下へ"</string>
@@ -581,14 +589,18 @@
     <string name="mask_op_intersect">"交差"</string>
     <string name="mask_op_subtract">"減算"</string>
     <string name="mask_opacity">"不透明度"</string>
+    <string name="mask_overlay_action">"マスク範囲を表示または非表示"</string>
     <string name="mask_overlay_toggle">"マスクオーバーレイ"</string>
     <string name="mask_range_high">"強"</string>
     <string name="mask_range_high_feather">"上限ぼかし"</string>
     <string name="mask_range_low">"弱"</string>
     <string name="mask_range_low_feather">"下限ぼかし"</string>
+    <string name="mask_raster_brush_full">"ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。"</string>
+    <string name="mask_raster_edit_hint">"写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。"</string>
+    <string name="mask_raster_edit_title">"選択範囲を手動で修正"</string>
+    <string name="mask_raster_feather">"エッジのぼかし"</string>
     <string name="mask_rename">"名前を変更"</string>
     <string name="mask_rotation">"回転"</string>
-    <string name="mask_show_hide">"表示/非表示"</string>
     <string name="output_destination">"保存先"</string>
     <string name="overlay_gray_50" formatted="false">"50% ニュートラルグレー"</string>
     <string name="overlay_none">"オーバーレイオフ"</string>
