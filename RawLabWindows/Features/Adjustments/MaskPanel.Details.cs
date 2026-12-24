@@ -224,6 +224,7 @@ public sealed partial class MaskPanel
     private void CreateLayerWithComponent(LocalMaskComponentKind kind)
     {
         if (isHdr || stack.Layers.Count >= LocalMaskLimits.MaxLayers) return;
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         var comp = LocalMaskComponent.CreateDefault(kind);
         var layer = new LocalMaskLayer(
@@ -240,6 +241,7 @@ public sealed partial class MaskPanel
     private void AddComponentToCurrentLayer(LocalMaskComponentKind kind)
     {
         if (isHdr || CurrentLayer == null || CurrentLayer.Components.Count >= LocalMaskLimits.MaxComponentsPerLayer) return;
+        SelectionChanging?.Invoke();
         var comp = LocalMaskComponent.CreateDefault(kind);
         var nextComps = CurrentLayer.Components.Concat([comp]).ToList();
         selectedComponentIndex = nextComps.Count - 1;
@@ -250,6 +252,7 @@ public sealed partial class MaskPanel
     private void MoveLayer(int from, int to)
     {
         if (isHdr || from < 0 || from >= stack.Layers.Count || to < 0 || to >= stack.Layers.Count || from == to) return;
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         var moved = layers[from];
         layers.RemoveAt(from);
@@ -262,6 +265,7 @@ public sealed partial class MaskPanel
     private void DeleteLayer(int index)
     {
         if (isHdr || index < 0 || index >= stack.Layers.Count) return;
+        SelectionChanging?.Invoke();
         var layers = stack.Layers.ToList();
         layers.RemoveAt(index);
         selectedLayerIndex = layers.Count == 0 ? -1 : Math.Clamp(index, 0, layers.Count - 1);
@@ -273,6 +277,7 @@ public sealed partial class MaskPanel
     private void DeleteComponent(int compIndex)
     {
         if (isHdr || CurrentLayer == null || compIndex < 0 || compIndex >= CurrentLayer.Components.Count) return;
+        SelectionChanging?.Invoke();
         var comps = CurrentLayer.Components.ToList();
         comps.RemoveAt(compIndex);
         selectedComponentIndex = comps.Count == 0 ? -1 : Math.Clamp(compIndex, 0, comps.Count - 1);

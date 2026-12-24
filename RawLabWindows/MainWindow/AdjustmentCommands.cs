@@ -203,7 +203,8 @@ public partial class MainWindow
 
     private void RunPhotoHistory(bool undo)
     {
-        if (!PrepareAdjustmentCommand() || TransferSession.PhotoHistoryID(documentController.File!, undo) is not { } id) return;
+        // 和 Mac 一样，蒙版或污点没松手时不撤销，否则拖动会接着改撤销前的样子。
+        if (ResultCanvas.LocalDragActive || !PrepareAdjustmentCommand() || TransferSession.PhotoHistoryID(documentController.File!, undo) is not { } id) return;
         RunAdjustmentHistory(id, documentController.File, undo, this);
     }
 

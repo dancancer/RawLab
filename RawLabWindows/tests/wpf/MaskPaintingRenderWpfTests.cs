@@ -111,11 +111,27 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
             return At(1);
         }
 
-        internal void PressEscape()
+        internal void PressEscape() => PressKey(Key.Escape);
+
+        internal void PressKey(Key key, ModifierKeys modifiers = ModifierKeys.None)
         {
             var canvas = Window.ResultCanvas;
-            canvas.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(canvas)!, Environment.TickCount, Key.Escape)
+            Window.ModifierKeysOverrideForTests = modifiers;
+            canvas.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(canvas)!, Environment.TickCount, key)
             { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Window.ModifierKeysOverrideForTests = null;
+        }
+
+        internal Guid? LastStep => Window.TransferSessionForTests.PhotoHistoryID(Photo, undo: true);
+
+        // 没有未完的操作，设置、画布和已保存的调整都是这一份。
+        internal void AssertSaved(LocalMaskStackSettings masks, SpotHealSettings spots, string step)
+        {
+            Assert.True(Window.EditGestureInstance == null && !Window.Interacting && !Window.ResultCanvas.LocalDragActive, step);
+            Assert.True(masks.Equals(Window.Settings.LocalMasks) && spots.Equals(Window.Settings.SpotHeal), step);
+            Assert.True(Window.SaveEditsForTests(), step);
+            var stored = Window.EditStoreInstance!.ReadState(Photo).Edit!.Settings;
+            Assert.True(masks.Equals(stored.LocalMasks) && spots.Equals(stored.SpotHeal ?? new()), step);
         }
 
         // 画布上红色蒙版区域在 (x, y) 处的不透明度；没有显示时为空。
@@ -376,6 +392,126 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
             .Single(box => AutomationProperties.GetAutomationId(box) == "spotHeal.sourceMode").SelectedIndex = (int)SpotHealSourceMode.Manual;
         var source = window.Settings.SpotHeal.Items[0].Source!.Value;
         AssertCancelled("spot source", source.X, source.Y, 0.7, 0.2);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void ChangingTheToolOrTheSelectionDuringADragEndsItLikeEscape() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.OpenFile(editor.Photo);
+        editor.Settle();
+        var masks = new LocalMaskStackSettings([
+            new LocalMaskLayer("sky", components: [new(LocalMaskComponentKind.LinearGradient, id: "linear"), new(LocalMaskComponentKind.RadialGradient, id: "radial")]),
+            new LocalMaskLayer("face", components: [new(LocalMaskComponentKind.Brush, id: "brush")])]);
+        var spots = new SpotHealSettings([new SpotHealItem(id: "first", target: new(0.3, 0.3)), new SpotHealItem(id: "second", target: new(0.7, 0.7))]);
+        void AssertEnds(string name, EditorToolMode tool, int layer, int component, Point from, Point to, Action change)
+        {
+            window.SetInspectorExpansionModeForTests(InspectorExpansionMode.Exclusive);
+            if (window.ToolMode != tool) editor.PressKey(tool == EditorToolMode.SpotHeal ? Key.Q : Key.K);
+            Assert.Equal(tool, window.ToolMode);
+            window.ApplyMaskStackEditForTests(masks, commit: true);
+            window.ApplySpotHealEditForTests(spots, commit: true);
+            if (tool == EditorToolMode.LocalMasks) window.MaskEditor.SelectLayerAndComponent(layer, component);
+            editor.AssertSaved(masks, spots, name);
+            var step = editor.LastStep;
+            var end = editor.PressAndMove(from, to);
+            change();
+            window.ResultCanvas.HandleLocalMove(end);
+            Assert.False(window.ResultCanvas.HandleLocalUp(end), name);
+            editor.AssertSaved(masks, spots, name);
+            Assert.True(step == editor.LastStep, name);
+        }
+
+        void ShiftM() => editor.PressKey(Key.M, ModifierKeys.Shift);
+        foreach (var (name, change) in new (string, Action)[]
+        {
+            ("K", () => editor.PressKey(Key.K)), ("Shift+M", ShiftM), ("W", () => editor.PressKey(Key.W)), ("Q", () => editor.PressKey(Key.Q)),
+            ("component", () => window.MaskEditor.SelectLayerAndComponent(0, 1)), ("layer", () => window.MaskEditor.SelectLayerAndComponent(1, 0)),
+            ("quick presets", () => { window.ShowQuickPresets(); window.CloseQuickPresets(); }),
+        })
+        {
+            AssertEnds("gradient, " + name, EditorToolMode.LocalMasks, 0, 0, new(0.75, 0.5), new(0.8, 0.8), change);
+            AssertEnds("new gradient, " + name, EditorToolMode.LocalMasks, 0, 0, new(0.1, 0.1), new(0.4, 0.2), change);
+        }
+        AssertEnds("radial, M", EditorToolMode.LocalMasks, 0, 1, new(0.5, 0.5), new(0.6, 0.6), () => editor.PressKey(Key.M));
+        AssertEnds("stroke, M", EditorToolMode.LocalMasks, 1, 0, new(0.2, 0.5), new(0.6, 0.5), () => editor.PressKey(Key.M));
+        AssertEnds("stroke, W", EditorToolMode.LocalMasks, 1, 0, new(0.2, 0.5), new(0.6, 0.5), () => editor.PressKey(Key.W));
+        foreach (var from in new[] { new Point(0.3, 0.3), new Point(0.2, 0.8) })
+        {
+            AssertEnds("spot, W", EditorToolMode.SpotHeal, 0, 0, from, new(0.5, 0.4), () => editor.PressKey(Key.W));
+            AssertEnds("spot, K", EditorToolMode.SpotHeal, 0, 0, from, new(0.5, 0.4), () => editor.PressKey(Key.K));
+        }
+        AssertEnds("spot, other spot", EditorToolMode.SpotHeal, 0, 0, new(0.3, 0.3), new(0.5, 0.4), () => window.SpotHealEditor.SelectItem(1));
+
+        // 快捷键没找到这种组件就新建图层；新图层照常保存，渐变退回原处，不能带着拖到一半的样子一起保存。
+        editor.PressKey(Key.K);
+        var linear = new LocalMaskStackSettings([new LocalMaskLayer("sky", components: [new(LocalMaskComponentKind.LinearGradient, id: "linear")])]);
+        window.ApplyMaskStackEditForTests(linear, commit: true);
+        var last = editor.PressAndMove(new(0.75, 0.5), new(0.8, 0.8));
+        ShiftM();
+        Assert.False(window.ResultCanvas.HandleLocalUp(last));
+        Assert.Equal(2, window.Settings.LocalMasks.Layers.Count);
+        Assert.Equal(LocalMaskComponentKind.RadialGradient, window.MaskEditor.SelectedComponentKind);
+        editor.AssertSaved(new([linear.Layers[0], window.Settings.LocalMasks.Layers[1]]), spots, "new layer");
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void UndoOrAnotherEditDuringADragNeverSplitsItOrMovesItToAnotherLayer() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var canvas = window.ResultCanvas;
+        editor.OpenWithBrushLayer();
+        var one = window.Settings.LocalMasks;
+        var two = new LocalMaskStackSettings([one.Layers[0], new LocalMaskLayer("added", components: [new(LocalMaskComponentKind.Brush, id: "added")])]);
+        Assert.True(window.SaveEditsForTests());
+        window.ApplyMaskStackEditForTests(two, commit: true);
+        window.MaskEditor.SelectLayerAndComponent(1, 0);
+        Assert.True(window.SaveEditsForTests());
+
+        // 和 Mac 一样，没松手时不能撤销；笔触留在起笔的图层上。
+        var end = editor.PressAndMove(new(0.2, 0.5), new(0.6, 0.5));
+        editor.PressKey(Key.Z, ModifierKeys.Control);
+        Assert.True(canvas.HandleLocalUp(end));
+        Assert.Equal([0, 1], window.Settings.LocalMasks.Layers.Select(layer => layer.Components[0].Brush?.Strokes.Count ?? 0));
+        Assert.True(window.SaveEditsForTests());
+        editor.PressKey(Key.Z, ModifierKeys.Control);
+        editor.AssertSaved(two, new(), "undo after the stroke");
+
+        // 外部更新拿走了正在画的图层，这一笔作废，不能落到剩下的图层上。
+        window.MaskEditor.SelectLayerAndComponent(1, 0);
+        end = editor.PressAndMove(new(0.2, 0.5), new(0.6, 0.5));
+        editor.SaveOutside(one);
+        Assert.False(canvas.HandleLocalUp(end));
+        editor.AssertSaved(one, new(), "layer removed outside");
+
+        // 拖动污点时按 ]：半径和位置一起保存成一步，按 Esc 一起撤回。
+        editor.PressKey(Key.Q);
+        editor.Drag(0.3, 0.3, 0.3);
+        Assert.True(window.SaveEditsForTests());
+        var spots = window.Settings.SpotHeal;
+        var step = editor.LastStep;
+        end = editor.PressAndMove(new(0.3, 0.3), new(0.5, 0.6));
+        editor.PressKey(Key.OemCloseBrackets);
+        Assert.NotEqual(spots.Items[0].Radius, window.Settings.SpotHeal.Items[0].Radius);
+        editor.PressEscape();
+        Assert.False(canvas.HandleLocalUp(end));
+        editor.AssertSaved(one, spots, "bracket, then Escape");
+        Assert.Equal(step, editor.LastStep);
+
+        end = editor.PressAndMove(new(0.3, 0.3), new(0.5, 0.6));
+        editor.PressKey(Key.OemCloseBrackets);
+        Assert.True(canvas.HandleLocalUp(end));
+        Assert.Equal(0.5, window.Settings.SpotHeal.Items[0].Target.X, 2);
+        Assert.NotEqual(spots.Items[0].Radius, window.Settings.SpotHeal.Items[0].Radius);
+        editor.AssertSaved(one, window.Settings.SpotHeal, "bracket, then release");
+        editor.PressKey(Key.Z, ModifierKeys.Control);
+        editor.AssertSaved(one, spots, "undo takes back both");
     });
 
     [StaFact]
