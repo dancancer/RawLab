@@ -10,7 +10,7 @@ Popup {
     required property var controller
 
     width: Math.min(720, parent ? parent.width - 48 : 720)
-    height: Math.min(540, parent ? parent.height - 64 : 540)
+    height: Math.min(750, parent ? parent.height - 64 : 750)
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -138,16 +138,22 @@ Popup {
                 ShortcutSection {
                     titleText: root.controller.trKey("视图与看图")
                     items: [
-                        { label: "分屏对比", keys: "Y" },
+                        { label: "编辑", keys: "D" },
+                        { label: "选片", keys: "G" },
+                        { label: "纯预览", keys: "F" },
+                        { label: "上一张", keys: "←" },
+                        { label: "下一张", keys: "→" },
+                        { label: "分屏对比", keys: "Y / Shift+Y" },
                         { label: "按住查看调整前", keys: "\\" },
                         { label: "溢出警告", keys: "J" },
                         { label: "软打样", keys: "S" },
                         { label: "照片信息", keys: "I" },
-                        { label: "显示对焦点", keys: "F" },
+                        { label: "显示对焦点", keys: "Shift+F" },
                         { label: "适合窗口", keys: "Z / Ctrl+0" },
-                        { label: "实际像素 · 100%", keys: "Ctrl+1" },
-                        { label: "放大", keys: "Ctrl++" },
-                        { label: "缩小", keys: "Ctrl+-" },
+                        { label: "实际像素 · 100%", keys: "1 / Ctrl+1" },
+                        { label: "放大", keys: "+ / Ctrl++" },
+                        { label: "缩小", keys: "- / Ctrl+-" },
+                        { label: "显示或收起两侧栏", keys: "Tab" },
                         { label: "文件树", keys: "Ctrl+Alt+L" },
                         { label: "调整栏", keys: "Ctrl+Alt+A" },
                         { label: "显示快捷键", keys: "? / Ctrl+/" }
@@ -163,9 +169,12 @@ Popup {
                         titleText: root.controller.trKey("编辑与工具")
                         items: [
                             { label: "撤销", keys: "Ctrl+Z" },
-                            { label: "重做", keys: "Ctrl+Shift+Z" },
-                            { label: "裁切与几何", keys: "C" },
-                            { label: "局部蒙版", keys: "M" },
+                            { label: "重做", keys: "Ctrl+Shift+Z / Ctrl+Y" },
+                            { label: "重置全部调整", keys: "Ctrl+Shift+R" },
+                            { label: "裁切与几何", keys: "R" },
+                            { label: "笔刷蒙版", keys: "K" },
+                            { label: "线性渐变", keys: "M" },
+                            { label: "径向渐变", keys: "Shift+M" },
                             { label: "污点修复", keys: "Q" },
                             { label: "蒙版叠加显示", keys: "O" },
                             { label: "调整画笔大小 / 羽化", keys: "[ ] / { }" },
@@ -177,7 +186,7 @@ Popup {
                     ShortcutSection {
                         titleText: root.controller.trKey("选片与筛选")
                         items: [
-                            { label: "星级评分 (0-5)", keys: "0 – 5" },
+                            { label: "星级评分 (0-5)", keys: "Alt+0 – Alt+5" },
                             { label: "留用 / 淘汰 / 清除标记", keys: "P / X / U" },
                             { label: "颜色标签 (红/黄/绿/蓝)", keys: "6 – 9" },
                             { label: "全选可见照片", keys: "Ctrl+A" }
@@ -187,8 +196,8 @@ Popup {
                     ShortcutSection {
                         titleText: root.controller.trKey("文件与导出")
                         items: [
-                            { label: "打开文件夹", keys: "Ctrl+O" },
-                            { label: "打开照片", keys: "Ctrl+Shift+O" },
+                            { label: "打开照片", keys: "Ctrl+O" },
+                            { label: "打开文件夹", keys: "Ctrl+Shift+O" },
                             { label: "从相机导入", keys: "Ctrl+Shift+I" },
                             { label: "导出照片", keys: "Ctrl+Shift+E" },
                             { label: "批量导出", keys: "Ctrl+Alt+E" },

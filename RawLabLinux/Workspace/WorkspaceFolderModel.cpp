@@ -46,10 +46,19 @@ QString realpathOrClean(const QString& path) {
     return QDir::cleanPath(fi.absoluteFilePath());
 }
 
+void applyMarks(WorkspacePhotoEntry& entry, const PhotoMarks& marks) {
+    entry.rating = marks.cull.rating;
+    entry.pickFlag = marks.cull.pickFlag;
+    entry.colorLabel = marks.cull.colorLabel;
+    entry.hasSidecar = marks.hasSidecar;
+}
+
 }  // namespace
 
 WorkspaceFolderModel::WorkspaceFolderModel()
-    : dataDir_(EditStoreBridge::defaultXdgDataDir()) {}
+    : dataDir_(EditStoreBridge::defaultXdgDataDir()) {
+    markStore_.setDataDir(dataDir_);
+}
 
 QString WorkspaceFolderModel::canonicalizePath(const QString& path) {
     return realpathOrClean(path);
@@ -74,6 +83,7 @@ void WorkspaceFolderModel::setDataDir(const QString& dataDir) {
     dataDir_ = trimmed.isEmpty()
         ? EditStoreBridge::defaultXdgDataDir()
         : QDir(trimmed).absolutePath();
+    markStore_.setDataDir(dataDir_);
     editedKeys_ = queryEditedCanonicalKeys();
     for (auto& entry : entries_) {
         entry.isEdited = editedKeys_.contains(entry.canonicalPath);
@@ -316,28 +326,17 @@ bool WorkspaceFolderModel::bumpPhotoRevision(const QString& photoPath) {
     return matched;
 }
 
-bool WorkspaceFolderModel::updatePhotoCullMetadata(
-    const QString& photoPath,
-    const PhotoCullMetadata& metaIn,
-    bool hasSidecar
+bool WorkspaceFolderModel::changePhotoMarks(
+    const QStringList& photoPaths,
+    const std::function<void(PhotoCullMetadata&)>& change,
+    QString& errorOut
 ) {
-    const QString canon = canonicalizePath(photoPath);
-    if (canon.isEmpty()) return false;
-    const PhotoCullMetadata meta = metaIn.normalized();
+    const QHash<QString, PhotoMarks> saved = markStore_.update(photoPaths, change, errorOut);
     for (auto& entry : entries_) {
-        if (entry.canonicalPath == canon) {
-            const bool changed = (entry.rating != meta.rating ||
-                                  entry.pickFlag != meta.pickFlag ||
-                                  entry.colorLabel != meta.colorLabel ||
-                                  entry.hasSidecar != hasSidecar);
-            entry.rating = meta.rating;
-            entry.pickFlag = meta.pickFlag;
-            entry.colorLabel = meta.colorLabel;
-            entry.hasSidecar = hasSidecar;
-            return changed;
-        }
+        const auto it = saved.constFind(entry.canonicalPath);
+        if (it != saved.constEnd()) applyMarks(entry, *it);
     }
-    return false;
+    return !saved.isEmpty();
 }
 
 PhotoCullMetadata WorkspaceFolderModel::photoCullMetadata(const QString& photoPath) const {
@@ -347,7 +346,8 @@ PhotoCullMetadata WorkspaceFolderModel::photoCullMetadata(const QString& photoPa
             return PhotoCullMetadata{entry.rating, entry.pickFlag, entry.colorLabel};
         }
     }
-    return XmpSidecarMetadata::readSidecar(photoPath);
+    PhotoMarkStore::ReadCache cache;
+    return markStore_.read(photoPath, canon, cache).cull;
 }
 
 void WorkspaceFolderModel::setFilterSpec(const LibraryFilterSpec& spec) {
@@ -401,16 +401,14 @@ void WorkspaceFolderModel::rescanActiveFolder() {
     entries_.reserve(files.size());
     photoPaths_.reserve(files.size());
     photoNames_.reserve(files.size());
+    PhotoMarkStore::ReadCache markCache;
     for (const QFileInfo& fi : files) {
         WorkspacePhotoEntry e;
         e.path = QDir::cleanPath(fi.absoluteFilePath());
         e.canonicalPath = canonicalizePath(e.path);
         e.name = fi.fileName();
         e.isEdited = editedKeys_.contains(e.canonicalPath);
-        const PhotoCullMetadata cull = XmpSidecarMetadata::readSidecar(e.path, &e.hasSidecar);
-        e.rating = cull.rating;
-        e.pickFlag = cull.pickFlag;
-        e.colorLabel = cull.colorLabel;
+        applyMarks(e, markStore_.read(e.path, e.canonicalPath, markCache));
         e.editRevision = revisions_.value(e.canonicalPath, e.isEdited ? 1 : 0);
         photoPaths_.push_back(e.path);
         photoNames_.push_back(e.name);

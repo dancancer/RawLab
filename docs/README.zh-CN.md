@@ -198,9 +198,10 @@ bash RawLabMac/build.sh                             # macOS
 (cd RawLabAndroid && ./gradlew :app:assembleDebug)  # Android
 bash lutools/build.sh ios                           # iOS 核心框架，随后用 Xcode 打开 RawLab/RawLab.xcodeproj
 ./RawLabWindows/build.ps1 -Test                     # Windows (PowerShell)
+bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux（开发中）
 ```
 
-各端文档：[macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS 核心](../lutools/platform/ios/README.md) · [共享核心与 CLI](../lutools/README.md)。
+各端文档：[macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS 核心](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) · [共享核心与 CLI](../lutools/README.md)。Linux 桌面版还在开发，目前没有公开的安装包。
 
 ## 相关文档与架构资料
 

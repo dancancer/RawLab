@@ -61,7 +61,7 @@ class LoupeController : public QObject {
     Q_PROPERTY(QString fileFormatBadge READ fileFormatBadge NOTIFY metadataChanged)
     Q_PROPERTY(QString fileSizeText READ fileSizeText NOTIFY metadataChanged)
 
-    // AF Focus Point Overlay (F)
+    // AF Focus Point Overlay (Shift+F)
     Q_PROPERTY(bool focusOverlayEnabled READ focusOverlayEnabled NOTIFY focusPointChanged)
     Q_PROPERTY(bool focusPointAvailable READ focusPointAvailable NOTIFY focusPointChanged)
     Q_PROPERTY(bool focusPointVisible READ focusPointVisible NOTIFY focusPointChanged)
@@ -85,7 +85,7 @@ public:
     void onSplitBeforeFrameReady(const std::shared_ptr<const RenderedFrame>& frame);
     void onClippingMaskReady(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, const QImage& mask);
     void syncViewportState();
-    bool handleEscape();
+    Q_INVOKABLE bool handleEscape();
     uint64_t nextSplitCompareToken() noexcept { return ++splitCompareToken_; }
     uint64_t currentSplitCompareToken() const noexcept { return splitCompareToken_; }
 

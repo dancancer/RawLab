@@ -75,6 +75,15 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 | Sony Wi-Fi import & live tethering | Experimental CLI | Experimental CLI | Not included | **Supported** | **Preview** |
 | In-app automatic updates | Sparkle (EdDSA) | Sparkle (EdDSA) | Velopack Setup (P-256) | Manual APK | Manual re-signed IPA |
 
+### Linux (Test Build)
+
+Linux is in development and has no public download yet. The tables in this manual do not cover it. You can build it yourself with the [Linux build guide](../../RawLabLinux/README.md) (in Chinese).
+
+- **Not available yet**: opening, editing, or exporting HDR photos; White Balance eyedropper, Auto Exposure, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging on the photo to adjust HSL or the tone curve; DCP camera profiles; Pro Scopes, color sampling, Side-by-Side, Reference Split View, and the five visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; importing or exporting adjustment JSON; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
+- **Star ratings**: Press `Alt+0` to `Alt+5`. `1` zooms to 100%, as on macOS and Windows. Press `?` to see all shortcuts.
+- **Where your data is**: Edits, presets, and marks (stars, pick/reject flags, and color labels) are in `~/.local/share/RawLab/`, or in `$XDG_DATA_HOME/RawLab/` if `XDG_DATA_HOME` is set. Marks are in its `Marks` folder.
+- **`.xmp` files**: Marks are not written next to your photos by default, but marks in existing `.xmp` files are read. To write new marks to `.xmp` files too, turn on **File → Also Save New Ratings and Labels to .xmp**.
+
 ---
 
 ## 3. Download, Installation & First-Launch Approval

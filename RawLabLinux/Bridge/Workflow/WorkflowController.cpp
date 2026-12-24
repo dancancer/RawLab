@@ -75,6 +75,7 @@ void WorkflowController::shutdown() {
 void WorkflowController::setDataDir(const QString& dirPath) {
     presetStore_.setDataDir(dirPath);
     reloadPresets();
+    emit marksWriteXmpChanged();
 }
 
 void WorkflowController::onFolderChanged() {
@@ -613,7 +614,7 @@ void WorkflowController::clearSelection() {
     emit batchTargetsChanged();
 }
 
-// --- Star Rating, Pick/Reject Flag, Color Label (XMP Sidecars) ---
+// --- Star Rating, Pick/Reject Flag, Color Label ---
 
 int WorkflowController::currentPhotoRating() const {
     if (!owner_->hasPhoto()) return 0;
@@ -653,119 +654,71 @@ QStringList WorkflowController::resolveCullTargets(bool applyToSelection) const 
     return {};
 }
 
-bool WorkflowController::setRating(int rating, bool applyToSelection) {
+bool WorkflowController::changeMarks(const QStringList& targets, const std::function<void(PhotoCullMetadata&)>& change) {
     if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
-    const QStringList targets = resolveCullTargets(applyToSelection);
     if (targets.isEmpty()) return false;
-    const int clamped = std::clamp(rating, 0, 5);
-    bool anyOk = false;
-    for (const QString& p : targets) {
-        PhotoCullMetadata meta = owner_->workspaceModel_.photoCullMetadata(p);
-        meta.rating = clamped;
-        if (XmpSidecarMetadata::writeSidecar(p, meta)) {
-            const bool hasSidecar = !XmpSidecarMetadata::findExistingSidecar(p).isEmpty();
-            (void)owner_->workspaceModel_.updatePhotoCullMetadata(p, meta, hasSidecar);
-            anyOk = true;
-        }
-    }
-    if (anyOk) {
+    QString error;
+    if (owner_->workspaceModel_.changePhotoMarks(targets, change, error)) {
         onFolderChanged();
         emit owner_->folderChanged();
         emit cullChanged();
     }
-    return anyOk;
+    reportMarkError(error);
+    return error.isEmpty();
+}
+
+// 和编辑保存失败用同一个位置：状态栏，所有工作区都看得到。
+void WorkflowController::reportMarkError(const QString& error) {
+    if (error.isEmpty() && (markError_.isEmpty() || owner_->saveStatusText_ != markError_)) return;
+    markError_ = error;
+    owner_->saveStatusText_ = error;
+    if (!error.isEmpty() && !owner_->exporting_ && !owner_->exportStatusMessage_.isEmpty()) {
+        owner_->exportStatusMessage_.clear();
+        emit owner_->exportStateChanged();
+    }
+    emit owner_->persistenceChanged();
+}
+
+PhotoCullMetadata WorkflowController::firstTargetMarks(const QStringList& targets) const {
+    return targets.isEmpty() ? PhotoCullMetadata{} : owner_->workspaceModel_.photoCullMetadata(targets.constFirst());
+}
+
+bool WorkflowController::setRating(int rating, bool applyToSelection) {
+    const int next = std::clamp(rating, 0, 5);
+    return changeMarks(resolveCullTargets(applyToSelection), [next](PhotoCullMetadata& m) { m.rating = next; });
 }
 
 bool WorkflowController::togglePickFlag(bool applyToSelection) {
-    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
-    if (targets.isEmpty()) return false;
-    const int nextFlag = (owner_->workspaceModel_.photoCullMetadata(targets.first()).pickFlag == 1) ? 0 : 1;
-    bool anyOk = false;
-    for (const QString& p : targets) {
-        PhotoCullMetadata meta = owner_->workspaceModel_.photoCullMetadata(p);
-        meta.pickFlag = nextFlag;
-        if (XmpSidecarMetadata::writeSidecar(p, meta)) {
-            const bool hasSidecar = !XmpSidecarMetadata::findExistingSidecar(p).isEmpty();
-            (void)owner_->workspaceModel_.updatePhotoCullMetadata(p, meta, hasSidecar);
-            anyOk = true;
-        }
-    }
-    if (anyOk) {
-        onFolderChanged();
-        emit owner_->folderChanged();
-        emit cullChanged();
-    }
-    return anyOk;
+    const int next = firstTargetMarks(targets).pickFlag == 1 ? 0 : 1;
+    return changeMarks(targets, [next](PhotoCullMetadata& m) { m.pickFlag = next; });
 }
 
 bool WorkflowController::toggleRejectFlag(bool applyToSelection) {
-    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
-    if (targets.isEmpty()) return false;
-    const int nextFlag = (owner_->workspaceModel_.photoCullMetadata(targets.first()).pickFlag == -1) ? 0 : -1;
-    bool anyOk = false;
-    for (const QString& p : targets) {
-        PhotoCullMetadata meta = owner_->workspaceModel_.photoCullMetadata(p);
-        meta.pickFlag = nextFlag;
-        if (XmpSidecarMetadata::writeSidecar(p, meta)) {
-            const bool hasSidecar = !XmpSidecarMetadata::findExistingSidecar(p).isEmpty();
-            (void)owner_->workspaceModel_.updatePhotoCullMetadata(p, meta, hasSidecar);
-            anyOk = true;
-        }
-    }
-    if (anyOk) {
-        onFolderChanged();
-        emit owner_->folderChanged();
-        emit cullChanged();
-    }
-    return anyOk;
+    const int next = firstTargetMarks(targets).pickFlag == -1 ? 0 : -1;
+    return changeMarks(targets, [next](PhotoCullMetadata& m) { m.pickFlag = next; });
 }
 
 bool WorkflowController::clearPickFlag(bool applyToSelection) {
-    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
-    const QStringList targets = resolveCullTargets(applyToSelection);
-    if (targets.isEmpty()) return false;
-    bool anyOk = false;
-    for (const QString& p : targets) {
-        PhotoCullMetadata meta = owner_->workspaceModel_.photoCullMetadata(p);
-        meta.pickFlag = 0;
-        if (XmpSidecarMetadata::writeSidecar(p, meta)) {
-            const bool hasSidecar = !XmpSidecarMetadata::findExistingSidecar(p).isEmpty();
-            (void)owner_->workspaceModel_.updatePhotoCullMetadata(p, meta, hasSidecar);
-            anyOk = true;
-        }
-    }
-    if (anyOk) {
-        onFolderChanged();
-        emit owner_->folderChanged();
-        emit cullChanged();
-    }
-    return anyOk;
+    return changeMarks(resolveCullTargets(applyToSelection), [](PhotoCullMetadata& m) { m.pickFlag = 0; });
 }
 
 bool WorkflowController::toggleColorLabel(const QString& color, bool applyToSelection) {
-    if (owner_->agent() && owner_->agent()->takeoverLocked()) return false;
     const QStringList targets = resolveCullTargets(applyToSelection);
-    if (targets.isEmpty()) return false;
     const QString norm = XmpSidecarMetadata::normalizeColorLabel(color);
-    const QString nextColor = (owner_->workspaceModel_.photoCullMetadata(targets.first()).colorLabel == norm) ? QString() : norm;
-    bool anyOk = false;
-    for (const QString& p : targets) {
-        PhotoCullMetadata meta = owner_->workspaceModel_.photoCullMetadata(p);
-        meta.colorLabel = nextColor;
-        if (XmpSidecarMetadata::writeSidecar(p, meta)) {
-            const bool hasSidecar = !XmpSidecarMetadata::findExistingSidecar(p).isEmpty();
-            (void)owner_->workspaceModel_.updatePhotoCullMetadata(p, meta, hasSidecar);
-            anyOk = true;
-        }
+    const QString next = firstTargetMarks(targets).colorLabel == norm ? QString() : norm;
+    return changeMarks(targets, [next](PhotoCullMetadata& m) { m.colorLabel = next; });
+}
+
+bool WorkflowController::marksWriteXmp() const noexcept { return owner_->workspaceModel_.markStore().writesXmp(); }
+
+void WorkflowController::setMarksWriteXmp(bool enabled) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return;
+    if (!owner_->workspaceModel_.markStore().setWritesXmp(enabled)) {
+        reportMarkError(owner_->trKey(QStringLiteral("无法读取或写入文件，请检查路径和访问权限。")));
     }
-    if (anyOk) {
-        onFolderChanged();
-        emit owner_->folderChanged();
-        emit cullChanged();
-    }
-    return anyOk;
+    emit marksWriteXmpChanged();
 }
 
 }  // namespace rawlab

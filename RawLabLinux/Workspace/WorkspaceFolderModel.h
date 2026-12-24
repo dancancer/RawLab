@@ -1,6 +1,6 @@
 #pragma once
 
-#include "XmpSidecarMetadata.h"
+#include "PhotoMarkStore.h"
 
 #include <QHash>
 #include <QSet>
@@ -57,8 +57,11 @@ public:
 
     bool refreshEditedState();
     bool bumpPhotoRevision(const QString& photoPath);
-    bool updatePhotoCullMetadata(const QString& photoPath, const PhotoCullMetadata& meta, bool hasSidecar);
+    // 返回是否有照片保存成功；errorOut 见 PhotoMarkStore::update。
+    bool changePhotoMarks(const QStringList& photoPaths, const std::function<void(PhotoCullMetadata&)>& change, QString& errorOut);
     PhotoCullMetadata photoCullMetadata(const QString& photoPath) const;
+    PhotoMarkStore& markStore() noexcept { return markStore_; }
+    const PhotoMarkStore& markStore() const noexcept { return markStore_; }
     void setFilterSpec(const LibraryFilterSpec& spec);
     const LibraryFilterSpec& filterSpec() const noexcept { return filter_; }
     void rescanActiveFolder();
@@ -88,6 +91,7 @@ private:
     bool matchesFilter(const WorkspacePhotoEntry& entry) const;
 
     QString dataDir_;
+    PhotoMarkStore markStore_;
     QStringList rootFolders_;
     QSet<QString> expandedPaths_;
     QString selectedFolderPath_;
