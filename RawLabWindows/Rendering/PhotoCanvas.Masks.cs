@@ -18,6 +18,7 @@ public sealed partial class PhotoCanvas
     private readonly DrawingVisual localOverlayVisual = new();
 
     private BitmapSource? maskOverlayBitmap;
+    internal BitmapSource? MaskOverlayBitmapForTests => maskOverlayBitmap;
     private LocalCanvasEditMode localEditMode = LocalCanvasEditMode.None;
     private bool showMaskOverlay;
     private bool maskRangeEyedropperEnabled;

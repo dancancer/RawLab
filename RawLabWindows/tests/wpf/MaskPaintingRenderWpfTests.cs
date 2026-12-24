@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -80,17 +81,37 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
             Assert.Single(Window.Settings.LocalMasks.Layers);
         }
 
-        internal void Paint(double y)
+        internal void Paint(double y) => Drag(0.2, 0.6, y);
+
+        internal void Drag(double from, double to, double y)
         {
             var bounds = Window.ResultCanvas.ImageBounds;
             Point At(double x) => new(bounds.X + bounds.Width * x, bounds.Y + bounds.Height * y);
-            Assert.True(Window.ResultCanvas.HandleLocalDown(At(0.2)));
+            Assert.True(Window.ResultCanvas.HandleLocalDown(At(from)));
             for (var i = 1; i <= 8; i++)
             {
-                Window.ResultCanvas.HandleLocalMove(At(0.2 + 0.05 * i));
+                Window.ResultCanvas.HandleLocalMove(At(from + (to - from) / 8 * i));
                 Pump(5);
             }
-            Assert.True(Window.ResultCanvas.HandleLocalUp(At(0.6)));
+            Assert.True(Window.ResultCanvas.HandleLocalUp(At(to)));
+        }
+
+        // 画布上红色蒙版区域在 (x, y) 处的不透明度；没有显示时为空。
+        internal int? MaskAreaAt(double x, double y)
+        {
+            if (Window.ResultCanvas.MaskOverlayBitmapForTests is not { } area) return null;
+            var pixel = new byte[4];
+            new FormatConvertedBitmap(area, PixelFormats.Bgra32, null, 0).CopyPixels(
+                new Int32Rect((int)(x * area.PixelWidth), (int)(y * area.PixelHeight), 1, 1), pixel, 4, 0);
+            return pixel[3];
+        }
+
+        internal void SaveOutside(LocalMaskStackSettings masks)
+        {
+            var saved = Window.CurrentEditRecord!;
+            new EditStore(Window.Paths.EditsDirectory).SaveState(saved.Identity,
+                saved.Edit! with { Settings = saved.Edit.Settings with { LocalMasks = masks } });
+            Window.HandleExternalEditsFileChangeForTests();
         }
 
         internal int Strokes => Window.Settings.LocalMasks.Layers.Sum(l => l.Components.Sum(c => c.Brush?.Strokes.Count ?? 0));
@@ -192,6 +213,58 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
             window.ApplyMaskStackEditForTests(editor.Exposed(0), commit: false);
             window.ApplyMaskStackEditForTests(editor.Exposed(0), commit: true);
         }));
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void MaskAreaShowsTheCurrentMasksWhenThePhotoIsNotRenderedAgain() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        editor.OpenWithBrushLayer();
+        // 每次改动都会先清掉旧的区域，所以等到的一定是按改动后的蒙版画的。
+        void AssertShown(string edit, Action change, Func<bool> shown)
+        {
+            var renders = editor.RendersDuring(change).Length;
+            var clock = Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => shown() || clock.ElapsedMilliseconds > 5000);
+            output.WriteLine($"{edit}: photo renders {renders}, mask area {(shown() ? "shown" : "missing")} after {clock.ElapsedMilliseconds} ms");
+            Assert.True(renders == 0, edit);
+            Assert.True(shown(), edit);
+            Assert.True(window.SaveEditsForTests());
+        }
+        bool Painted(params double[] rows) => new[] { 0.3, 0.5, 0.7 }.All(y => editor.MaskAreaAt(0.4, y) is { } alpha && alpha > 0 == rows.Contains(y));
+
+        AssertShown("first stroke", () => editor.Paint(0.3), () => Painted(0.3));
+        var full = editor.MaskAreaAt(0.4, 0.3);
+        AssertShown("second stroke", () => editor.Paint(0.7), () => Painted(0.3, 0.7));
+        AssertShown("opacity", () =>
+        {
+            var opacity = WpfTestHost.Descendants<ParameterRow>(window.MaskEditor)
+                .Single(row => AutomationProperties.GetAutomationId(row) == "mask.component.opacity");
+            opacity.Number.Text = "50";
+            Assert.True(opacity.Commit());
+        }, () => Painted(0.3, 0.7) && editor.MaskAreaAt(0.4, 0.3) < full);
+        AssertShown("rename", () => window.ApplyMaskStackEditForTests(editor.WithLayer(l => l.With(name: "Sky")), commit: true), () => Painted(0.3, 0.7));
+        AssertShown("undo", () => { for (var i = 0; i < 3; i++) window.RunPhotoHistoryForTests(undo: true); }, () => Painted(0.3));
+        AssertShown("redo", () => window.RunPhotoHistoryForTests(undo: false), () => Painted(0.3, 0.7));
+        AssertShown("outside change", () => editor.SaveOutside(editor.WithLayer(l => l.With(components: [
+            l.Components[0].With(brush: new LocalMaskBrushParams([
+                new LocalMaskBrushStroke([new LocalMaskPoint(0.2, 0.5), new LocalMaskPoint(0.6, 0.5)], radius: 0.05)
+            ]))
+        ]))), () => Painted(0.5));
+
+        // 撤销和重做增减了图层，选中的图层跟着换，区域和画笔都要落在新选中的图层上。
+        AssertShown("new gradient layer", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient), () => editor.MaskAreaAt(0.4, 0.5) != null);
+        Assert.Equal(2, window.Settings.LocalMasks.Layers.Count);
+        AssertShown("gradient drag", () => editor.Drag(0.1, 0.9, 0.5), () => editor.MaskAreaAt(0.05, 0.5) > editor.MaskAreaAt(0.95, 0.5));
+        AssertShown("undo the new layer", () => { for (var i = 0; i < 2; i++) window.RunPhotoHistoryForTests(undo: true); }, () => Painted(0.5));
+        AssertShown("stroke after undo", () => editor.Paint(0.3), () => Painted(0.3, 0.5));
+        while (window.Settings.LocalMasks.Layers.Count > 0) window.RunPhotoHistoryForTests(undo: true);
+        Assert.Null(window.ResultCanvas.MaskOverlayBitmapForTests);
+        AssertShown("redo the first layer", () => { for (var i = 0; i < 2; i++) window.RunPhotoHistoryForTests(undo: false); }, () => Painted(0.3));
+        AssertShown("stroke after redo", () => editor.Paint(0.7), () => Painted(0.3, 0.7));
     });
 
     [StaFact]

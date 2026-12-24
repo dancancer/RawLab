@@ -213,10 +213,10 @@ public partial class MainWindow
 
         documentController.Settings.LocalMasks = nextStack;
         InvalidateMaskOverlayCache();
-        RefreshControls();
+        // 先换编辑版本再刷新：RefreshControls 请求的蒙版区域只认当时的版本，照片不重新渲染时也没有第二次请求。
         MarkEdited();
-        if (previewController.CoversMaskChange(PreviewHost)) UpdateBusy();
-        else Schedule();
+        RefreshControls();
+        if (!previewController.CoversMaskChange(PreviewHost)) Schedule();
     }
 
     private void ApplySpotHealEdit(SpotHealSettings nextHeal, bool commit)

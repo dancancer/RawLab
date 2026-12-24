@@ -198,6 +198,7 @@ public sealed partial class MaskPanel : StackPanel
 
     public void Refresh(LocalMaskStackSettings nextStack, object? identity, bool hdrEditing)
     {
+        var selection = (selectedLayerIndex, selectedComponentIndex);
         refreshing = true;
         try
         {
@@ -240,6 +241,9 @@ public sealed partial class MaskPanel : StackPanel
         {
             refreshing = false;
         }
+        // 撤销、重做或外部更新增减图层后，原来的选择可能被改正；画布还拿着旧选择，照片又不一定重新渲染，必须通知。
+        if (selection != (selectedLayerIndex, selectedComponentIndex))
+            SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
     }
 
     public LocalMaskComponentKind? SelectedComponentKind => CurrentComponent?.Kind;
