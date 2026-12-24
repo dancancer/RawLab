@@ -118,6 +118,9 @@ class EditorViewModel internal constructor(
     private var maskOverlayEpoch = 0L
     private var maskOverlayJob: Job? = null
     private var maskOverlayRendered: Pair<MaskOverlayRenderKey, Boolean>? = null
+    /** 拖动中的蒙版区域一次只画一张，画的过程中又有变化就记在后一项里，画完再补。 */
+    private var maskOverlayDragging = false
+    private var maskOverlayStale = false
     @OptIn(ExperimentalCoroutinesApi::class)
     private val maskWorkerDispatcher = Dispatchers.Default.limitedParallelism(1)
     private var maskNativeProcessor: NativeProcessor? = null
@@ -570,6 +573,7 @@ class EditorViewModel internal constructor(
     fun clearLocalMaskOverlayCache(releaseProcessor: Boolean = false) {
         maskOverlayEpoch += 1L; maskOverlayJob?.cancel(); maskOverlayJob = null
         maskOverlayRendered = null; maskNativeProcessor?.cancelPreview()
+        maskOverlayDragging = false; maskOverlayStale = false
         _localMaskOverlay.value = null
         if (releaseProcessor) {
             val stale = maskNativeProcessor; maskNativeProcessor = null
@@ -599,8 +603,11 @@ class EditorViewModel internal constructor(
         val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
         val interactive = draft.interacting
         if (maskOverlayRendered?.let { it.first == key && (!it.second || interactive) } == true) return
+        // 手指移动比画一张蒙版区域快，每次都取消重来的话，停下之前什么也看不到。
+        if (interactive && maskOverlayDragging) { maskOverlayStale = true; return }
         val epoch = ++maskOverlayEpoch
         maskOverlayJob?.cancel(); maskNativeProcessor?.cancelPreview()
+        maskOverlayDragging = interactive; maskOverlayStale = false
         maskOverlayJob = scope.launch {
             val overlay = withContext(maskWorkerDispatcher) {
                 runCatching {
@@ -621,6 +628,10 @@ class EditorViewModel internal constructor(
             ) {
                 if (overlay != null) maskOverlayRendered = key to interactive
                 _localMaskOverlay.value = overlay
+            }
+            if (maskOverlayEpoch == epoch) {
+                maskOverlayDragging = false
+                if (maskOverlayStale) refreshLocalMaskOverlayIfNeeded()
             }
         }
     }

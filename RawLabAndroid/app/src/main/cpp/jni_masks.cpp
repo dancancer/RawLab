@@ -7,6 +7,18 @@
 namespace rawlab::jni {
 namespace {
 
+// lutools 输出直通 alpha，Android Bitmap 按预乘 alpha 绘制；不换算的话，未选中的地方也会染上蒙版颜色。
+void premultiplyAlpha(sony2fuji_buffer& buffer) {
+    auto* row = static_cast<uint8_t*>(buffer.data);
+    for (uint32_t y = 0; y < buffer.height; ++y, row += buffer.stride_bytes) {
+        for (uint8_t* pixel = row; pixel < row + static_cast<size_t>(buffer.width) * 4; pixel += 4) {
+            for (int channel = 0; channel < 3; ++channel) {
+                pixel[channel] = static_cast<uint8_t>((pixel[channel] * pixel[3] + 127) / 255);
+            }
+        }
+    }
+}
+
 sony2fuji_status renderMaskOverlayImpl(
     JNIEnv* env,
     sony2fuji_session* session,
@@ -59,6 +71,7 @@ sony2fuji_status renderMaskOverlayImpl(
     if (cancellation.isCancelled()) {
         return SONY2FUJI_STATUS_CANCELLED;
     }
+    if (buffer.value.pixel_format == SONY2FUJI_PIXEL_RGBA8 && buffer.value.data) premultiplyAlpha(buffer.value);
     *outBitmap = writeRgba8Bitmap(env, buffer.value, reusableBitmap, &cancellation);
     return SONY2FUJI_STATUS_OK;
 }
