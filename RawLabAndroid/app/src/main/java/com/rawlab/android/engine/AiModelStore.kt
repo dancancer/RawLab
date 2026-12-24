@@ -70,7 +70,15 @@ class AiModelStore internal constructor(
     suspend fun download(onProgress: (completedBytes: Long) -> Unit = {}) = installing.withLock {
         withContext(Dispatchers.IO) {
             // 排队时别处可能已经装好。再装一次要换掉目录，会打断正在读它的识别。
-            if (verifiedDirectory(verifyHashes = true) != null) return@withContext
+            if (verifiedDirectory(verifyHashes = true) != null) {
+                // 上次刚装好就被杀的话，旧包和临时文件还占着空间；清不掉也不影响使用。
+                try {
+                    DomainNative.nativeAiModelCleanupStaleTemp(root.path)
+                    discardOtherVersions()
+                } catch (_: IOException) {
+                }
+                return@withContext
+            }
             wrapping(AiModelFailure.FILE_SYSTEM) { prepareRoot() }
             val archive = temporary(".download-")
             val staging = temporary(".staging-")
@@ -200,9 +208,11 @@ class AiModelStore internal constructor(
         val destination = packageDirectory()
         if (destination.exists()) discard(destination)
         if (!staging.renameTo(destination)) throw AiModelException(AiModelFailure.FILE_SYSTEM, "Unable to publish $destination")
-        // 旧版本的包不再使用，新包生效后才删。
-        packageDirectories().filter { it != destination }.forEach(::discard)
+        // 新包生效后才删。
+        discardOtherVersions()
     }
+
+    private fun discardOtherVersions() = packageDirectories().filter { it != packageDirectory() }.forEach(::discard)
 
     // 先改名再删：删到一半失败时，剩下的目录不会被当成可用模型。
     private fun discard(directory: File) {

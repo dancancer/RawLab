@@ -212,6 +212,17 @@ class AiModelStoreTest {
     }
 
     @Test
+    fun downloadingAgainFinishesAnUpgradeThatWasKilled() = runBlocking {
+        val archive = archive(1)
+        val store = store(archive, Server(archive.bytes))
+        store.download()
+        val root = File(folder.root, "models")
+        for (name in listOf("0".repeat(64), ".removing-dead")) File(root, name).apply { mkdirs() }.resolve("model.onnx").writeBytes(ByteArray(1000))
+        store.download()
+        assertEquals("only the current package stays", listOf(store.installedDirectory()!!.name), root.list()!!.toList())
+    }
+
+    @Test
     fun downloadingAgainRepairsADamagedPackage() = runBlocking {
         val archive = archive(1)
         val store = store(archive, Server(archive.bytes))
