@@ -36,9 +36,10 @@ python3 "$ROOT/RawLabLinux/Packaging/make_appdir.py" \
     ${RAWLAB_ONNXRUNTIME_ROOT:+--ai-runtime "$RAWLAB_ONNXRUNTIME_ROOT"} \
     --patchelf "uvx --from patchelf==$PATCHELF_VERSION patchelf"
 
-# AppImage 就是运行头后面接一个 squashfs。
+# AppImage 就是运行头后面接一个 squashfs。运行头自带的许可按版本存放，换版本时这里会因缺文件而停下。
+install -m 644 "$ROOT/RawLabLinux/Packaging/licenses/appimage-runtime-$RUNTIME_TAG.txt" "$WORK/AppDir/usr/share/doc/rawlab/licenses/"
 mksquashfs "$WORK/AppDir" "$WORK/app.squashfs" -root-owned -noappend -no-progress -quiet -comp zstd -Xcompression-level 19
-package="$OUT/RawLab-$VERSION-x86_64.AppImage"
+package="$OUT/RawLab-Linux-$VERSION-x86_64.AppImage"
 cat "$runtime" "$WORK/app.squashfs" > "$WORK/package"
 chmod +x "$WORK/package"
 # 打开一次主窗口再交付：漏带的库或界面组件在这里就会报错。解包目录也放在 $WORK，否则会留在 /tmp。
