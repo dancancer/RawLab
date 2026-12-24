@@ -83,11 +83,9 @@ bool subjectGpuAvailable() noexcept {
 std::optional<uint64_t> subjectAvailableBytes() noexcept {
     try {
 #if defined(__ANDROID__)
-        // 应用登记的系统提示可能是几秒前的，实时值也要够。
         const auto hinted = currentAndroidMemoryHeadroom();
-        const auto live = subjectLiveAvailableBytes();
-        if (hinted.source == GpuBudgetSource::Unknown) return live;
-        return live ? std::min(hinted.headroomBytes, *live) : hinted.headroomBytes;
+        if (hinted.source == GpuBudgetSource::Unknown) return std::nullopt;
+        return hinted.headroomBytes;
 #else
         const auto adapter = kBackend == Backend::DirectML ? findDirectMLAdapter() : findLinuxAiAdapter();
         if (adapter.memoryBudget > 0u)

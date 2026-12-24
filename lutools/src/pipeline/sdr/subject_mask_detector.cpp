@@ -80,7 +80,9 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
     const Crop crop = cropFor(request.picture.width, request.picture.height, request.box);
     std::string failures;
     for (Level highest = request.level;; highest = static_cast<Level>(static_cast<int>(highest) - 1)) {
-        const LevelChoice choice = chooseLevel(highest, installed, runtime.availableBytes());
+        // 手机上 availableBytes 是应用上次登记的系统提示，可能还停在早已过去的内存警告，或上一档占满内存的时候。
+        const auto live = runtime.liveAvailableBytes();
+        const LevelChoice choice = chooseLevel(highest, installed, live ? live : runtime.availableBytes());
         if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level, failures);
         if (choice.kind == LevelChoice::Kind::OutOfMemory)
             return finish(Outcome::OutOfMemory, highest, failures.empty() ? "Not enough memory for any level" : failures);

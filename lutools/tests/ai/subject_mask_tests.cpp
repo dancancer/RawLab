@@ -333,6 +333,30 @@ void testGpuFailuresStepDown() {
     CHECK(missing.message.find("1024: ") == 0, "and says why the requested one did not do");
 }
 
+void testStaleMemoryHint() {
+    TestPicture picture(300, 200);
+    picture.fill(0, 0, 150, 200, 0);
+    // 应用登记的提示停在过去的内存警告（剩 0），而整机此刻有 4.5 GB。
+    FakeHardware hardware;
+    auto runtime = hardware.runtime();
+    runtime.availableBytes = [] { return std::optional<uint64_t>(0); };
+    runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(4500 * kMiB); };
+    const auto fine = detect(requestFor(picture, Level::Fine), runtime);
+    CHECK(fine.outcome == Outcome::Ok && fine.level == Level::Fine, "an old warning does not lower the level");
+
+    // 高一档自己占满内存时，系统也会发警告；它释放之后不能再按那条警告选档位。
+    auto fineFails = failingAbove(768, "Out of memory");
+    runtime.run = fineFails.runtime().run;
+    const auto balanced = detect(requestFor(picture, Level::Fine), runtime);
+    CHECK(balanced.outcome == Outcome::Ok && balanced.level == Level::Balanced, "nor does a warning caused by the level above");
+
+    runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(2000 * kMiB); };
+    CHECK(detect(requestFor(picture, Level::Fine), runtime).level == Level::Fast, "memory that is really short still does");
+    runtime.liveAvailableBytes = [] { return std::optional<uint64_t>(); };
+    CHECK(detect(requestFor(picture, Level::Fine), runtime).outcome == Outcome::OutOfMemory,
+          "without a live value the reported one counts");
+}
+
 void testClearFailures() {
     TestPicture picture(300, 200);
     FakeHardware hardware;
@@ -467,6 +491,7 @@ int main() {
         testComplexMaskShrinks();
         testStepsDownWhenMemoryRunsOut();
         testGpuFailuresStepDown();
+        testStaleMemoryHint();
         testClearFailures();
         testCancel();
         testCInterface();
