@@ -92,6 +92,8 @@ extension SubjectMaskChecks {
     /// 图层还没有调整时，怎么涂都不会改变照片，不应重新显影，也不应闪出“正在显影…”。
     private static func idleStrokeChecks(_ model: EditorModel) throws {
         let entry = model.settings.localMaskSettings
+        // 系统内存紧张时会清掉完整画面的缓存，下一次编辑要重算一次；先补齐，下面只看涂抹本身。
+        model.schedule(forceExact: true); try rendered(model)
         let photo = model.result!.image
         var developed = false, flashed = false
         func watch(_ seconds: TimeInterval = 0.4) {
