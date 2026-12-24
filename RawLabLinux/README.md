@@ -40,6 +40,7 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
 bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
 bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测试
+bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
 输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
@@ -60,7 +61,7 @@ bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测�
 - 模型用 `Shared/ai-models/catalog.json` 里的 `windows-x64` ONNX 包，装在 `<数据目录>/AI/DualDn/<清单摘要>/`；处理结果缓存在 `~/.cache/RawLab/DualDn/`，所选显卡记在 `<数据目录>/ai-denoise.json`。
 - `RAWLAB_AI_MODEL_OVERRIDE` 指向本地模型目录时直接使用该目录，不校验也不下载。
 - 启动时若没有设置 `VK_LOADER_DRIVERS_DISABLE`，应用会设为 `*lvp*`，让 Vulkan 忽略软件驱动 lavapipe；用户自己的设置优先。
-- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`；这种电脑还没有实测过。
+- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`；这种电脑还没有实测过。这个变量只能按驱动选，两块显卡用同一个驱动时（例如都是 AMD）仍然不能用 AI。
 
 `RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
 
