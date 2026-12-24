@@ -437,7 +437,10 @@ public sealed partial class PhotoCanvas
             case LocalDragKind.SpotTarget when dragSpotItemIndex >= 0 && dragSpotItemIndex < spotHealSettings.Items.Count:
             {
                 var target = new SpotHealPoint(Math.Clamp(src.SrcX, 0, 1), Math.Clamp(src.SrcY, 0, 1));
-                ApplySpotItemUpdate(dragSpotItemIndex, it => it.With(target: target), commit: false);
+                // 修复范围按笔迹算，不看手柄位置；笔迹跟着手柄走，和 Mac 一样逐点停在照片边上。
+                ApplySpotItemUpdate(dragSpotItemIndex, it => it.With(target: target, points: it.Points?.Select(p => new SpotHealPoint(
+                    Math.Clamp(p.X + target.X - it.Target.X, 0, 1),
+                    Math.Clamp(p.Y + target.Y - it.Target.Y, 0, 1)))), commit: false);
                 break;
             }
             case LocalDragKind.SpotSource when dragSpotItemIndex >= 0 && dragSpotItemIndex < spotHealSettings.Items.Count:

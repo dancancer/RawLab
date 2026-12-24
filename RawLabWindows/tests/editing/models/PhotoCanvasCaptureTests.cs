@@ -134,4 +134,28 @@ public sealed class PhotoCanvasCaptureTests
         Press(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), 0.75, 0.5, 1);
         Assert.Equal(0.75 + 1.0 / 400, masks[1].Linear!.End.X, 4);
     }
+
+    [StaFact]
+    [Trait("Category", "Model")]
+    public void MovingADrawnSpotMovesTheHealedStroke()
+    {
+        static SpotHealSettings Drawn() => new([new SpotHealItem(id: "spot", shape: SpotHealShape.Stroke, target: new(0.3, 0.4),
+            points: [new(0.3, 0.4), new(0.5, 0.3), new(0.7, 0.4)])]);
+        void AssertMoved(Point to, params SpotHealPoint[] expected)
+        {
+            Assert.True(Drag(Canvas(heal: Drawn()), new(0.3, 0.4), to));
+            var item = Assert.Single(spots[^1].Items);
+            Assert.Equal(to.X, item.Target.X, 3);
+            Assert.Equal(to.Y, item.Target.Y, 3);
+            Assert.Equal(expected.Length, item.Points!.Count);
+            for (var i = 0; i < expected.Length; i++)
+            {
+                Assert.Equal(expected[i].X, item.Points[i].X, 3);
+                Assert.Equal(expected[i].Y, item.Points[i].Y, 3);
+            }
+        }
+
+        AssertMoved(new(0.5, 0.7), new(0.5, 0.7), new(0.7, 0.6), new(0.9, 0.7));
+        AssertMoved(new(0.6, 0.1), new(0.6, 0.1), new(0.8, 0), new(1, 0.1));
+    }
 }
