@@ -441,6 +441,7 @@ bool Pipeline::buildRawCacheWbKeys(
 
 void Pipeline::invalidateRawDerivedCaches() {
     clearViewportRawCache();
+    rawCache_->maskOverlayReduced = {};
     if (fieldCaches_) {
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->localMaskCache.reset();
@@ -640,10 +641,8 @@ RenderStatus Pipeline::loadRawImage(
         if (preserveExistingOnAbort) invalidateRawDerivedCaches();
         rawCache_->rawNativeSize = actualHalfDecode ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
         if (rawCache_->rawNativeSize.first > 0 && rawCache_->rawNativeSize.second > 0) {
-            rawCache_->probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state_->x3fMode));
-            rawCache_->probedHeaderResult = ProbeSizeResult::Probed;
-            rawCache_->probedHeaderWidth = static_cast<uint32_t>(rawCache_->rawNativeSize.first);
-            rawCache_->probedHeaderHeight = static_cast<uint32_t>(rawCache_->rawNativeSize.second);
+            rawCache_->rememberNativeSize(baseSourceKey, state_->x3fMode,
+                rawCache_->rawNativeSize.first, rawCache_->rawNativeSize.second);
         }
         try {
             admitSdrMemory(sdrFrameBytes(

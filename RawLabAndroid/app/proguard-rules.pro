@@ -24,6 +24,8 @@
     <init>(int, java.lang.String);
     <fields>;
 }
+-keep class com.rawlab.android.engine.SubjectMaskNative { *; }
+-keep class com.rawlab.android.engine.SubjectMaskNativeResult { <init>(int, int, int, int, java.lang.String, java.lang.String, java.lang.String); }
 -keep class com.rawlab.android.engine.DomainNativeException {
     <init>(int, java.lang.String);
     <fields>;

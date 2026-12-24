@@ -1,4 +1,7 @@
 #include "../Bridge/DevelopController.h"
+#include "../Bridge/LocalTools/LocalToolsController.h"
+#include "../Bridge/Loupe/LoupeController.h"
+#include "../Bridge/Workflow/WorkflowController.h"
 #include "../Generated/Strings.g.h"
 #include "../Viewport/RawViewportItem.h"
 #include "sony2fuji_c.h"
@@ -6,8 +9,12 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QHash>
+#include <QImage>
+#include <QKeySequence>
 #include <QLocale>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
@@ -19,6 +26,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -40,6 +48,86 @@ bool containsCjk(const QString& text) {
     }
     return false;
 }
+
+// 先摆好状态（reset 之后再执行），按键之后 observe 要变成 expected；摆好时还不是，说明确实是按键起的作用。
+struct KeyEffect {
+    std::function<QVariant()> observe;
+    QVariant expected;
+    std::function<void()> prepare = {};
+};
+
+// 打开三张照片的真实主窗口。
+struct KeyWindow {
+    explicit KeyWindow(const QString& locale = QStringLiteral("zh_CN")) {
+        QLocale::setDefault(QLocale(locale));
+        QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine, [this](const QList<QQmlError>& list) { warnings += list; });
+        engine.loadFromModule("RawLabLinux", "Main");
+        window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        if (!window) return;
+        photo = window->property("controller").value<rawlab::DevelopController*>();
+        photo->setGpuMode(SONY2FUJI_GPU_OFF);
+        photo->setPreviewLongEdge(256);
+        photo->setAutoSaveTimerEnabled(false);
+        for (const char* name : {"a.png", "b.png", "c.png"}) {
+            QImage image(160, 120, QImage::Format_RGB32);
+            image.fill(QColor(120, 90, 70));
+            image.save(folder.filePath(QString::fromLatin1(name)), "PNG");
+        }
+        photo->openDirectory(folder.path());
+        window->requestActivate();
+        ready = QTest::qWaitForWindowActive(window) && QTest::qWaitFor([this] { return photo->settledEpoch() > 0u; }, 15000);
+    }
+    ~KeyWindow() { QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China)); }
+
+    QObject* dialog(const char* name) const { return window->property(name).value<QObject*>(); }
+    void mode(const char* name) const { QMetaObject::invokeMethod(window, "setWorkspaceMode", Q_ARG(QVariant, QString::fromLatin1(name))); }
+    QString mode() const { return window->property("workspaceMode").toString(); }
+    void close(QObject* popup) const {
+        QMetaObject::invokeMethod(popup, "close");
+        QTRY_VERIFY(!popup->property("visible").toBool());
+    }
+    // 每个快捷键都从同一个状态开始：编辑模式、中间那张照片、没有调整、没有打开的工具和弹窗。
+    void reset() const {
+        for (const char* name : {"shortcutsDialog", "exportDialog", "batchExportDialog", "copyPasteScopeDialog"}) close(dialog(name));
+        photo->setCropToolActive(false);
+        photo->localTools()->deactivateTools();
+        photo->localTools()->clearAllLocalMasks();
+        photo->localTools()->setShowMaskOverlay(true);
+        photo->resetAdjustments();
+        photo->loupe()->setSplitCompareActive(false);
+        photo->loupe()->setClippingWarningsEnabled(false);
+        photo->loupe()->setFocusOverlayEnabled(false);
+        photo->loupe()->setSoftProofEnabled(false);
+        photo->workflow()->clearSelection();
+        if (photo->currentFolderIndex() != 1) photo->openFolderPhoto(1);
+        if (!photo->fitMode()) photo->toggleFitActual();
+        mode("editing");
+        window->setProperty("libraryDocked", true);
+        window->setProperty("inspectorVisible", true);
+        window->setProperty("infoVisible", false);
+        QTRY_VERIFY_WITH_TIMEOUT(photo->settledEpoch() > 0u, 15000);
+    }
+
+    static void collectSections(QQuickItem* item, QVariantList& rows) {
+        if (item->property("items").isValid() && item->property("titleText").isValid()) rows += item->property("items").toList();
+        for (QQuickItem* child : item->childItems()) collectSections(child, rows);
+    }
+    // 快捷键窗口里的每一行：名称和按键。
+    QList<std::pair<QString, QString>> rows() const {
+        QVariantList items;
+        collectSections(dialog("shortcutsDialog")->property("contentItem").value<QQuickItem*>(), items);
+        QList<std::pair<QString, QString>> out;
+        for (const QVariant& item : items) out.append({item.toMap().value(QStringLiteral("label")).toString(), item.toMap().value(QStringLiteral("keys")).toString()});
+        return out;
+    }
+
+    QQmlApplicationEngine engine;
+    QTemporaryDir folder;
+    QList<QQmlError> warnings;
+    QQuickWindow* window = nullptr;
+    rawlab::DevelopController* photo = nullptr;
+    bool ready = false;
+};
 
 }  // namespace
 
@@ -330,6 +418,334 @@ private slots:
 
         QVERIFY2(qmlWarnings.isEmpty(),
                  qPrintable(qmlWarnings.isEmpty() ? QString() : qmlWarnings.first().toString()));
+    }
+
+    // 把快捷键窗口里写的每个按键真的按一遍，看做的是不是写的那件事。新增一行却没写检查也算失败。
+    void everyListedShortcutDoesWhatItSays() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        QObject::disconnect(&w.engine, &QQmlEngine::quit, nullptr, nullptr);
+        QSignalSpy quit(&w.engine, &QQmlEngine::quit);
+        QHash<QString, KeyEffect> effects = viewEffects(w);
+        effects.insert(editEffects(w));
+        effects.insert(QStringLiteral("退出"), {[&] { return quit.size() > 0; }, true, [&] { quit.clear(); }});
+        int pressed = 0;
+        for (const auto& [label, keys] : w.rows()) {
+            // 一行写了好几个动作的单独检查。
+            if (QStringList{QStringLiteral("[ ] / { }"), QStringLiteral("Alt+0 – Alt+5"), QStringLiteral("P / X / U"), QStringLiteral("6 – 9")}.contains(keys)) continue;
+            QVERIFY2(effects.contains(label), qPrintable(label));
+            const KeyEffect effect = effects.value(label);
+            for (const QString& key : keys.split(QStringLiteral(" / "))) {
+                const QByteArray where = (label + QStringLiteral(": ") + key).toUtf8();
+                w.reset();
+                if (effect.prepare) effect.prepare();
+                QVERIFY2(effect.observe() != effect.expected, where.constData());
+                send(w.window, key);
+                QTRY_VERIFY2(effect.observe() == effect.expected, where.constData());
+                ++pressed;
+            }
+        }
+        QVERIFY(pressed >= 40);
+        w.reset();
+        if (QObject* camera = w.window->findChild<QObject*>(QStringLiteral("cameraWorkspace"))) w.close(camera);
+        QVERIFY2(w.warnings.isEmpty(), w.warnings.isEmpty() ? "" : qPrintable(w.warnings.first().toString()));
+    }
+
+    // 菜单、工具栏提示里的按键要和快捷键窗口一致。
+    void menusAndTooltipsShowTheSameKeys() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        QHash<QString, QString> labelOfKey;
+        for (const auto& [label, keys] : w.rows()) {
+            for (const QString& key : keys.split(QStringLiteral(" / "))) labelOfKey.insert(key, label);
+        }
+        int checked = 0;
+        const auto check = [&](const QString& text, const QString& key) {
+            const QString label = labelOfKey.value(key);
+            QVERIFY2(!label.isEmpty() && (text.contains(label) || label.contains(text)), qPrintable(text + QStringLiteral(": ") + key));
+            ++checked;
+        };
+        for (const QObject* object : w.window->findChildren<QObject*>()) {
+            const QString hint = object->property("shortcutHint").toString();
+            if (!hint.isEmpty() && object->objectName() != QLatin1String("shortcutsMenuItem")) {
+                check(object->property("text").toString().remove(QStringLiteral("…")), hint);
+            }
+            for (const char* name : {"tooltipText", "text"}) {
+                static const QRegularExpression shown(QStringLiteral("^(?:✓ )?(.+?)…? \\(((?:[A-Z][a-z]+\\+)+(?:[A-Z]|[^\\w\\s]|\\d)|[A-Z]|\\\\)\\)$"));
+                const QRegularExpressionMatch match = shown.match(object->property(name).toString());
+                if (match.hasMatch()) check(match.captured(1), match.captured(2));
+            }
+        }
+        QVERIFY2(checked >= 45, qPrintable(QString::number(checked)));
+    }
+
+    void ratingKeysNeedAltAndLeaveDigitsAlone() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        rawlab::WorkflowController& marks = *w.photo->workflow();
+        for (const char* mode : {"editing", "selection"}) {
+            w.reset();
+            w.mode(mode);
+            for (int stars = 5; stars >= 0; --stars) {
+                QTest::keyClick(w.window, static_cast<Qt::Key>(Qt::Key_0 + stars), Qt::AltModifier);
+                QCOMPARE(marks.currentPhotoRating(), stars);
+            }
+            for (int digit = 0; digit <= 5; ++digit) {
+                QTest::keyClick(w.window, static_cast<Qt::Key>(Qt::Key_0 + digit));
+                QTest::keyClick(w.window, static_cast<Qt::Key>(Qt::Key_0 + digit), Qt::ControlModifier);
+                QCOMPARE(marks.currentPhotoRating(), 0);
+            }
+        }
+        const QStringList colors = {QStringLiteral("red"), QStringLiteral("yellow"), QStringLiteral("green"), QStringLiteral("blue")};
+        for (const Qt::KeyboardModifier held : {Qt::NoModifier, Qt::ShiftModifier}) {  // 法语键盘打数字要按住 Shift
+            for (int i = 0; i < colors.size(); ++i) {
+                QTest::keyClick(w.window, static_cast<Qt::Key>(Qt::Key_6 + i), held);
+                QCOMPARE(marks.currentPhotoColorLabel(), colors.at(i));
+            }
+        }
+        QTest::keyClick(w.window, Qt::Key_P, Qt::ShiftModifier);
+        QCOMPARE(marks.currentPhotoPickFlag(), 0);
+        for (const auto& [key, flag] : {std::pair{Qt::Key_P, 1}, std::pair{Qt::Key_X, -1}, std::pair{Qt::Key_U, 0}}) {
+            QTest::keyClick(w.window, key);
+            QCOMPARE(marks.currentPhotoPickFlag(), flag);
+        }
+    }
+
+    void typingNeverTriggersShortcuts() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        w.reset();
+        // 编辑模式里没有一直显示的输入框，放一个进去，走的是同一条判断。
+        QQmlComponent component(&w.engine);
+        component.setData("import QtQuick\nTextInput { width: 300; activeFocusOnTab: true }", QUrl());
+        const std::unique_ptr<QObject> created(component.create());
+        auto* field = qobject_cast<QQuickItem*>(created.get());
+        QVERIFY(field);
+        field->setParentItem(w.window->findChild<QQuickItem*>(QStringLiteral("editorCanvasArea")));
+        field->forceActiveFocus();
+        const auto state = [&] {
+            return QVariantList{w.mode(), w.photo->currentFolderIndex(), w.photo->fitMode(), w.photo->cropToolActive(), w.photo->localTools()->activeTool(),
+                                w.photo->loupe()->splitCompareActive(), w.window->property("infoVisible"), w.window->property("libraryVisible"),
+                                w.window->property("showInspectorDock"), w.window->property("modalOpen"), w.photo->workflow()->currentPhotoRating(),
+                                w.photo->exposureEv(), w.photo->workflow()->currentPhotoPickFlag()};
+        };
+        w.photo->setExposureEv(1.0, false);
+        const QVariantList before = state();
+        const QString typed = QStringLiteral("gdfrkmqyzjsixpu0123456789+-=");
+        for (const QChar c : typed) QTest::keyClick(w.window, c.toLatin1());
+        QCOMPARE(field->property("text").toString(), typed);
+        QCOMPARE(state(), before);
+        QTest::keyClick(w.window, Qt::Key_Right);  // 光标已在末尾，输入框自己不用这个键
+        for (const char* key : {"Ctrl+O", "Ctrl+Shift+E", "Ctrl+Shift+R", "Ctrl+Shift+C", "Ctrl+1", "Alt+5"}) send(w.window, QString::fromLatin1(key));
+        QCOMPARE(state(), before);
+        QTest::keyClick(w.window, Qt::Key_Tab);
+        QCOMPARE(state(), before);
+    }
+
+    void escapeLeavesCompareDrawerAndPreview() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        w.reset();
+        send(w.window, QStringLiteral("Y"));
+        QVERIFY(w.photo->loupe()->splitCompareActive());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(!w.photo->loupe()->splitCompareActive());
+
+        w.window->resize(1100, 800);
+        QTRY_VERIFY(w.window->property("compactLayout").toBool());
+        send(w.window, QStringLiteral("Ctrl+Alt+L"));
+        QVERIFY(w.window->property("libraryDrawerOpen").toBool());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QVERIFY(!w.window->property("libraryDrawerOpen").toBool());
+
+        send(w.window, QStringLiteral("F"));
+        QCOMPARE(w.mode(), QStringLiteral("preview"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QCOMPARE(w.mode(), QStringLiteral("editing"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.isEmpty() ? QString() : w.warnings.constFirst().toString()));
+    }
+
+    // 没有系统对话框时用的是 Qt 自带的，它和主窗口在同一个进程里，在里面打字不能动到后面的照片。
+    void openDialogsBlockShortcuts() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        auto* library = w.window->findChild<QObject*>(QStringLiteral("libraryDock"));
+        const std::function<void()> dialogs[] = {
+            [&] { send(w.window, QStringLiteral("Ctrl+O")); },
+            [&] { send(w.window, QStringLiteral("Ctrl+Shift+O")); },
+            [&] { QMetaObject::invokeMethod(library, "addFolderRequested"); },
+        };
+        const auto focused = [] { return qobject_cast<QQuickWindow*>(QGuiApplication::focusWindow()); };
+        for (const auto& open : dialogs) {
+            w.reset();
+            w.photo->setExposureEv(1.0, false);
+            open();
+            QTRY_VERIFY(focused() && focused() != w.window);
+            for (const char* key : {"Ctrl+Shift+R", "I", "R", "K", "G"}) send(focused(), QString::fromLatin1(key));
+            QCOMPARE(w.photo->localTools()->layerCount(), 0);
+            QVERIFY(!w.photo->cropToolActive());
+            QVERIFY(!w.window->property("infoVisible").toBool());
+            QCOMPARE(w.photo->exposureEv(), 1.0);
+            QCOMPARE(w.mode(), QStringLiteral("editing"));
+            QTest::keyClick(focused(), Qt::Key_Escape);
+            QTRY_VERIFY(!w.window->property("modalOpen").toBool());
+            w.window->requestActivate();  // offscreen 平台没有窗口管理器，不会自己把焦点交还
+            QTRY_COMPARE(focused(), w.window);
+            send(w.window, QStringLiteral("→"));
+            QCOMPARE(w.photo->currentFolderIndex(), 2);
+        }
+    }
+
+    // 反复按蒙版键只在第一次新建图层；箭头按筛选后的顺序走，裁切时不换照片。
+    void maskKeysReuseLayersAndArrowsFollowTheFilter() {
+        KeyWindow w;
+        QVERIFY(w.window && w.ready);
+        w.reset();
+        rawlab::LocalToolsController& tools = *w.photo->localTools();
+        for (const char* key : {"K", "M", "K", "K", "K", "Shift+M", "M"}) send(w.window, QString::fromLatin1(key));
+        QCOMPARE(tools.layerCount(), 3);
+        QVERIFY(tools.localMasksToolActive());
+        QCOMPARE(tools.selectedComponent().value(QStringLiteral("kind")).toInt(), 0);
+        send(w.window, QStringLiteral("M"));
+        QVERIFY(!tools.localMasksToolActive());
+        QCOMPARE(tools.layerCount(), 3);
+
+        w.reset();
+        w.photo->openFolderPhoto(0);
+        QVERIFY(w.photo->workflow()->setRating(3));
+        w.photo->openFolderPhoto(2);
+        QVERIFY(w.photo->workflow()->setRating(3));
+        w.photo->workflow()->setFilterMinRating(3);
+        send(w.window, QStringLiteral("←"));
+        QCOMPARE(w.photo->currentFolderIndex(), 0);
+        send(w.window, QStringLiteral("←"));
+        QCOMPARE(w.photo->currentFolderIndex(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(w.photo->settledEpoch() > 0u, 15000);
+        send(w.window, QStringLiteral("R"));
+        QVERIFY(w.photo->cropToolActive());
+        send(w.window, QStringLiteral("→"));
+        QCOMPARE(w.photo->currentFolderIndex(), 0);
+        send(w.window, QStringLiteral("R"));
+        send(w.window, QStringLiteral("→"));
+        QCOMPARE(w.photo->currentFolderIndex(), 2);
+    }
+
+    void shortcutsWindowFitsInEveryLanguage_data() {
+        QTest::addColumn<QString>("locale");
+        for (const char* name : {"zh_CN", "en_US", "de_DE", "fr_FR", "ja_JP", "es_ES"}) QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    // 设置 RAWLAB_MARKS_SCREENSHOT_DIR 时顺带保存截图供人工查看。
+    void shortcutsWindowFitsInEveryLanguage() {
+        QFETCH(QString, locale);
+        KeyWindow w(locale);
+        QVERIFY(w.window && w.ready);
+        QObject* dialog = w.dialog("shortcutsDialog");
+        send(w.window, QStringLiteral("?"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::qWait(300);
+        const QString shots = qEnvironmentVariable("RAWLAB_MARKS_SCREENSHOT_DIR");
+        const QImage image = w.window->grabWindow();
+        if (!shots.isEmpty()) QVERIFY(image.save(QStringLiteral("%1/shortcuts-%2.png").arg(shots, locale.left(2))));
+        auto* area = dialog->property("contentItem").value<QQuickItem*>();
+        QList<QQuickItem*> pending = {area};
+        int texts = 0;
+        while (!pending.isEmpty()) {
+            const QQuickItem* item = pending.takeLast();
+            pending += item->childItems();
+            const QString text = item->property("text").toString();
+            if (text.isEmpty() || !item->property("truncated").isValid()) continue;
+            ++texts;
+            QVERIFY2(!item->property("truncated").toBool(), qPrintable(text));
+            QVERIFY2(item->mapToItem(area, QPointF(0, item->height())).y() <= area->height(), qPrintable(text));  // 默认窗口下不用滚动
+            if (!locale.startsWith(QLatin1String("zh")) && !locale.startsWith(QLatin1String("ja"))) QVERIFY2(!containsCjk(text), qPrintable(text));
+        }
+        QVERIFY(texts > 70);
+    }
+
+private:
+    // 按键写法和快捷键窗口一致，例如 "Ctrl+Shift+Z"、"←"、"\\"。按下时就要生效，松开后不检查。
+    static void send(QQuickWindow* window, const QString& text) {
+        static const QHash<QString, QKeySequence> arrows = {{QStringLiteral("←"), Qt::Key_Left}, {QStringLiteral("→"), Qt::Key_Right}};
+        const QKeySequence sequence = arrows.value(text, QKeySequence(text));
+        QVERIFY2(sequence.count() == 1, qPrintable(text));
+        QTest::keyPress(window, sequence[0].key(), sequence[0].keyboardModifiers());
+        if (text != QLatin1String("\\")) QTest::keyRelease(window, sequence[0].key(), sequence[0].keyboardModifiers());
+    }
+
+    static std::function<QVariant()> prop(const QObject* object, const char* name) {
+        return [object, name] { return object->property(name); };
+    }
+
+    static QHash<QString, KeyEffect> viewEffects(KeyWindow& w) {
+        auto* loupe = w.photo->loupe();
+        const auto mode = [&w] { return QVariant(w.mode()); };
+        const auto index = [&w] { return QVariant(w.photo->currentFolderIndex()); };
+        const auto actual = [&w] { w.photo->setActualSize(); };
+        const auto zoom = [&w] { return QVariant(w.photo->fitMode() ? 0 : qRound(w.photo->zoomScale() * 100)); };
+        return {
+            {QStringLiteral("编辑"), {mode, QStringLiteral("editing"), [&w] { w.mode("selection"); }}},
+            {QStringLiteral("选片"), {mode, QStringLiteral("selection")}},
+            {QStringLiteral("纯预览"), {mode, QStringLiteral("preview")}},
+            {QStringLiteral("上一张"), {index, 0}},
+            {QStringLiteral("下一张"), {index, 2}},
+            {QStringLiteral("分屏对比"), {[loupe] { return loupe->splitCompareActive(); }, true}},
+            {QStringLiteral("按住查看调整前"), {[&w] { return w.photo->comparingBefore(); }, true, [&w] { w.photo->setComparingBefore(false); }}},
+            {QStringLiteral("溢出警告"), {[loupe] { return loupe->clippingWarningsEnabled(); }, true}},
+            {QStringLiteral("软打样"), {[loupe] { return loupe->softProofEnabled(); }, true}},
+            {QStringLiteral("照片信息"), {prop(w.window, "infoVisible"), true}},
+            {QStringLiteral("显示对焦点"), {[loupe] { return loupe->focusOverlayEnabled(); }, true}},
+            {QStringLiteral("适合窗口"), {zoom, 0, actual}},
+            {QStringLiteral("实际像素 · 100%"), {zoom, 100}},
+            {QStringLiteral("放大"), {zoom, 125, actual}},
+            {QStringLiteral("缩小"), {zoom, 80, actual}},
+            {QStringLiteral("显示或收起两侧栏"), {[&w] { return w.window->property("libraryVisible").toBool() || w.window->property("showInspectorDock").toBool(); }, false}},
+            {QStringLiteral("文件树"), {prop(w.window, "libraryVisible"), false}},
+            {QStringLiteral("调整栏"), {prop(w.window, "showInspectorDock"), false}},
+            {QStringLiteral("显示快捷键"), {prop(w.dialog("shortcutsDialog"), "opened"), true}},
+        };
+    }
+
+    static QHash<QString, KeyEffect> editEffects(KeyWindow& w) {
+        auto* tools = w.photo->localTools();
+        const auto exposure = [&w] { return QVariant(w.photo->exposureEv()); };
+        const auto brighten = [&w] { w.photo->setExposureEv(1.0, false); };
+        const auto maskKind = [tools] { return QVariant(tools->localMasksToolActive() ? tools->selectedComponent().value(QStringLiteral("kind")).toInt() : -1); };
+        // 文件对话框没有名字，按能选什么区分。
+        const auto fileDialog = [&w](const char* selects, const char* title) {
+            for (const QObject* object : w.window->findChildren<QObject*>()) {
+                if (object->property(selects).isValid() && object->property("title").toString() == QString::fromUtf8(title)) return object;
+            }
+            return static_cast<const QObject*>(w.window);
+        };
+        const QObject* openFile = fileDialog("selectedFile", "打开照片");
+        const QObject* openFolder = fileDialog("selectedFolder", "打开文件夹");
+        const auto closeFiles = [openFile, openFolder] {
+            for (const QObject* object : {openFile, openFolder}) QMetaObject::invokeMethod(const_cast<QObject*>(object), "close");
+        };
+        return {
+            {QStringLiteral("撤销"), {exposure, 0.0, brighten}},
+            {QStringLiteral("重做"), {exposure, 1.0, [&w, brighten] { brighten(); w.photo->undo(); }}},
+            {QStringLiteral("重置全部调整"), {[&w] { return w.photo->hasModifiedAdjustments(); }, false, [&w, brighten] { brighten(); w.photo->setContrast(0.4, false); }}},
+            {QStringLiteral("裁切与几何"), {[&w] { return w.photo->cropToolActive(); }, true}},
+            {QStringLiteral("笔刷蒙版"), {maskKind, 2}},
+            {QStringLiteral("线性渐变"), {maskKind, 0}},
+            {QStringLiteral("径向渐变"), {maskKind, 1}},
+            {QStringLiteral("污点修复"), {[tools] { return tools->spotHealToolActive(); }, true}},
+            {QStringLiteral("蒙版叠加显示"), {[tools] { return tools->showMaskOverlay(); }, false, [tools] { tools->setActiveTool(1); }}},
+            {QStringLiteral("复制调整参数"), {prop(w.dialog("copyPasteScopeDialog"), "opened"), true}},
+            {QStringLiteral("粘贴调整参数"), {exposure, 1.0, [&w, brighten] { brighten(); QVERIFY(w.photo->workflow()->copyCurrentAdjustments({})); w.photo->undo(); }}},
+            {QStringLiteral("全选可见照片"), {[&w] { return w.photo->workflow()->selectedPhotoCount(); }, 3, [&w] { w.mode("selection"); }}},
+            {QStringLiteral("打开照片"), {prop(openFile, "visible"), true, closeFiles}},
+            {QStringLiteral("打开文件夹"), {prop(openFolder, "visible"), true, closeFiles}},
+            {QStringLiteral("从相机导入"), {[&w] { return w.window->property("modalOpen"); }, true, closeFiles}},
+            {QStringLiteral("导出照片"), {prop(w.dialog("exportDialog"), "opened"), true, [&w] { closeCamera(w); }}},
+            {QStringLiteral("批量导出"), {prop(w.dialog("batchExportDialog"), "opened"), true}},
+        };
+    }
+    static void closeCamera(const KeyWindow& w) {
+        const QObject* layer = w.window->findChild<QObject*>(QStringLiteral("cameraLayer"));
+        QVERIFY(layer);
+        if (auto* camera = layer->findChild<QObject*>(QStringLiteral("cameraWorkspace"))) w.close(camera);
     }
 };
 

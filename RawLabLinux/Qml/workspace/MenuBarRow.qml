@@ -8,6 +8,7 @@ Rectangle {
     objectName: "menuBarRow"
 
     required property var controller
+    required property UpdateController updates
     property bool selectionMode: false
     property bool libraryVisible: true
     property bool inspectorVisible: true
@@ -37,6 +38,7 @@ Rectangle {
     signal openAgentSettingsRequested()
     signal openAiModelRequested()
     signal aboutRequested()
+    signal releasePageRequested()
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     implicitHeight: 28
@@ -97,6 +99,7 @@ Rectangle {
     component MenuTrigger: Button {
         id: trigger
         property Menu targetMenu: null
+        property color ink: "#eeeef2"
         implicitHeight: 24
         leftPadding: 8
         rightPadding: 8
@@ -109,7 +112,7 @@ Rectangle {
         }
         contentItem: Text {
             text: trigger.text
-            color: "#eeeef2"
+            color: trigger.ink
             font.pixelSize: 12
             verticalAlignment: Text.AlignVCenter
         }
@@ -143,17 +146,30 @@ Rectangle {
         }
     }
 
+    MenuTrigger {
+        objectName: "updateNotice"
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right
+        anchors.rightMargin: 8
+        visible: root.updates.availableVersion.length > 0
+        text: root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion)
+        ink: hovered ? "#eeeef2" : "#b1b1bc"
+        onClicked: root.releasePageRequested()
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+    }
+
     DarkMenu {
         id: fileMenu
+        width: 392  // 德、法、西语的 .xmp 选项在默认宽度下放不下
         DarkMenuItem {
             text: root.controller.trKey("打开文件夹") + "…"
-            shortcutHint: "Ctrl+O"
+            shortcutHint: "Ctrl+Shift+O"
             enabled: !root.takeoverLocked
             onTriggered: root.openFolderRequested()
         }
         DarkMenuItem {
             text: root.controller.trKey("打开照片") + "…"
-            shortcutHint: "Ctrl+Shift+O"
+            shortcutHint: "Ctrl+O"
             enabled: !root.takeoverLocked
             onTriggered: root.openFileRequested()
         }
@@ -163,6 +179,13 @@ Rectangle {
             shortcutHint: "Ctrl+Shift+I"
             enabled: !root.takeoverLocked
             onTriggered: root.openCameraRequested()
+        }
+        DarkMenuItem {
+            objectName: "marksWriteXmpMenuItem"
+            text: root.controller.trKey("新的星级和标记也写入 .xmp 文件")
+            checkedState: root.controller.workflow && root.controller.workflow.marksWriteXmp
+            enabled: !root.takeoverLocked
+            onTriggered: root.controller.workflow.setMarksWriteXmp(!root.controller.workflow.marksWriteXmp)
         }
         DarkSeparator {}
         DarkMenuItem {
@@ -229,6 +252,7 @@ Rectangle {
         DarkSeparator {}
         DarkMenuItem {
             text: root.controller.trKey("重置全部调整")
+            shortcutHint: "Ctrl+Shift+R"
             enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments && !root.takeoverLocked
             onTriggered: root.controller.resetAdjustments()
         }
@@ -259,7 +283,7 @@ Rectangle {
         DarkMenuItem {
             objectName: "cropMenuItem"
             text: root.controller.trKey("裁切与几何")
-            shortcutHint: "C"
+            shortcutHint: "R"
             checkedState: root.controller.cropToolActive
             enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.toggleCropRequested()
@@ -267,7 +291,6 @@ Rectangle {
         DarkMenuItem {
             objectName: "masksMenuItem"
             text: root.controller.trKey("局部蒙版")
-            shortcutHint: "M"
             checkedState: root.controller.localTools && root.controller.localTools.localMasksToolActive
             enabled: root.controller.hasPhoto && !root.takeoverLocked
             onTriggered: root.toggleMasksRequested()
@@ -306,7 +329,7 @@ Rectangle {
         DarkMenuItem {
             objectName: "focusPointMenuItem"
             text: root.controller.trKey("显示对焦点")
-            shortcutHint: "F"
+            shortcutHint: "Shift+F"
             checkedState: root.controller.loupe && root.controller.loupe.focusOverlayEnabled
             enabled: root.controller.hasPhoto
             onTriggered: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()

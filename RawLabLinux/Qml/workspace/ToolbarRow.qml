@@ -56,7 +56,7 @@ Rectangle {
                     iconKind: "Folder"
                     iconSize: 21
                     enabled: !root.takeoverLocked
-                    tooltipText: root.controller.trKey("打开文件夹") + " (Ctrl+O)"
+                    tooltipText: root.controller.trKey("打开文件夹") + " (Ctrl+Shift+O)"
                     onClicked: root.openFolderRequested()
                 }
 
@@ -81,6 +81,7 @@ Rectangle {
                 objectName: "modeEditingButton"
                 iconKind: "Adjust"
                 text: root.controller.trKey("编辑")
+                tooltipText: text + " (D)"
                 active: root.workspaceMode === "editing"
                 onClicked: root.modeSelected("editing")
             }
@@ -89,6 +90,7 @@ Rectangle {
                 objectName: "modeSelectionButton"
                 iconKind: "ContactSheet"
                 text: root.controller.trKey("选片")
+                tooltipText: text + " (G)"
                 active: root.workspaceMode === "selection"
                 onClicked: root.modeSelected("selection")
             }
@@ -97,6 +99,7 @@ Rectangle {
                 objectName: "modePreviewButton"
                 iconKind: "Preview"
                 text: root.controller.trKey("纯预览")
+                tooltipText: text + " (F)"
                 active: root.workspaceMode === "preview"
                 onClicked: root.modeSelected("preview")
             }
@@ -141,7 +144,7 @@ Rectangle {
                     iconSize: 20
                     enabled: root.controller.hasPhoto && !root.takeoverLocked
                     active: root.controller.cropToolActive
-                    tooltipText: root.controller.trKey("裁切与几何") + " (C)"
+                    tooltipText: root.controller.trKey("裁切与几何") + " (R)"
                     onClicked: root.toggleCropRequested()
                 }
 
@@ -151,7 +154,7 @@ Rectangle {
                     iconSize: 20
                     enabled: root.controller.hasPhoto && !root.takeoverLocked
                     active: root.controller.localTools && root.controller.localTools.localMasksToolActive
-                    tooltipText: root.controller.trKey("局部蒙版") + " (M)"
+                    tooltipText: root.controller.trKey("局部蒙版")
                     onClicked: root.toggleMasksRequested()
                 }
 
@@ -205,7 +208,7 @@ Rectangle {
                     iconSize: 19
                     enabled: root.controller.hasPhoto
                     active: root.controller.loupe && root.controller.loupe.focusOverlayEnabled
-                    tooltipText: root.controller.trKey("显示对焦点") + " (F)"
+                    tooltipText: root.controller.trKey("显示对焦点") + " (Shift+F)"
                     onClicked: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
                 }
 
@@ -384,7 +387,7 @@ Rectangle {
         }
         MenuItem {
             enabled: root.controller.hasPhoto
-            text: (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "✓ " : "") + root.controller.trKey("显示对焦点") + " (F)"
+            text: (root.controller.loupe && root.controller.loupe.focusOverlayEnabled ? "✓ " : "") + root.controller.trKey("显示对焦点") + " (Shift+F)"
             onTriggered: if (root.controller.loupe) root.controller.loupe.toggleFocusOverlay()
             contentItem: Text {
                 text: parent.text

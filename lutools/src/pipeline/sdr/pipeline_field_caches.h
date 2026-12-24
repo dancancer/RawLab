@@ -184,7 +184,6 @@ private:
     RenderStatus prepareWorkingPixelsAndFieldCaches();
     bool computeRequiredViewportSourceSize(int nativeW, int nativeH, int& reqW, int& reqH) const;
     bool computeWbShortcutMatrix(bool& hasMatrix, ColorConverter::Matrix3x3& outMatrix) const;
-    bool probeKnownRawNativeSize(const std::string& baseSourceKey, int& knownW, int& knownH) const;
     bool canUseColdInteractiveHalfSizeRaw() const;
     bool canUseViewportHalfSizeRaw() const;
     void ensureCpuBasicToneField();

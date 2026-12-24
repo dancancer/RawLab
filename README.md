@@ -198,9 +198,10 @@ bash RawLabMac/build.sh                    # macOS
 (cd RawLabAndroid && ./gradlew :app:assembleDebug)  # Android
 bash lutools/build.sh ios                  # iOS core framework, then open RawLab/RawLab.xcodeproj
 ./RawLabWindows/build.ps1 -Test            # Windows (PowerShell)
+bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux (in development)
 ```
 
-Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [core & CLI](lutools/README.md).
+Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [Linux](RawLabLinux/README.md) (in Chinese) · [core & CLI](lutools/README.md). The Linux desktop client is in development and has no public package yet.
 
 ## Documentation
 
@@ -215,7 +216,7 @@ Branch from `development` and open PRs against `development` (Gitflow). Read [re
 
 ## Privacy
 
-All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)).
+All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)). Clients with automatic update checks ask GitHub for the latest release about once a day; this is on by default and can be turned off. GitHub sees your IP address, but no photos, edits, filenames, or paths are sent.
 
 ## License
 

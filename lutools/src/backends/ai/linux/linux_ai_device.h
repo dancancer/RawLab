@@ -68,6 +68,9 @@ struct LinuxVulkanDeviceInfo {
     bool discrete = false;
 };
 
+// Asks the system Vulkan loader (Linux and Android). Empty without a loader, and on other platforms.
+std::vector<LinuxVulkanDeviceInfo> probeVulkanDevices();
+
 // Pure cross-platform policy APIs (compiled into rawlab_dualdn_core and tested on macOS/Windows/Linux).
 bool isHardwareLinuxGpu(
     uint32_t vendorId,

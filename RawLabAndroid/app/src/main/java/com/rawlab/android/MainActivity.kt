@@ -367,6 +367,7 @@ private fun RawLabApp(
             onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
             onPickMaskColorRange = model::sampleMaskColorRange,
+            onMaskBrushFull = model::reportMaskBrushFull,
             masterRecipePreviews = masterRecipePreviews,
             onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
             snapshotLibrary = snapshotLibrary,

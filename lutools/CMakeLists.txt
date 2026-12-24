@@ -155,6 +155,7 @@ set(CORE_SOURCES
     src/domain/effects/photo_local_masks.cpp
     src/domain/effects/raster_mask_codec.cpp
     src/domain/effects/raster_mask_feather.cpp
+    src/domain/effects/subject_mask_plan.cpp
     src/domain/effects/photo_spot_heal.cpp
     src/domain/tone/photo_tone_curve.cpp
     src/codecs/raw/white_balance.cpp
@@ -211,12 +212,14 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
     src/pipeline/sdr/pipeline_probes.cpp
+    src/pipeline/sdr/masks/pipeline_mask_overlay.cpp
     src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp
     src/pipeline/sdr/pipeline_ai.cpp
     src/pipeline/sdr/pipeline_x3f.cpp
     src/pipeline/sdr/pipeline_geometry.cpp
     src/pipeline/sdr/pipeline_io.cpp
+    src/pipeline/sdr/subject_mask_detector.cpp
     src/domain/geometry/viewport_pyramid.cpp
     src/pipeline/tether/sony_ptpip.cpp
     src/pipeline/tether/sony_ptpip_session.cpp
@@ -253,6 +256,7 @@ set(CORE_SOURCES
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/ffi/raster_mask_ffi.cpp
+    src/ffi/subject_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
     src/backends/gpu/common/denoise.cpp

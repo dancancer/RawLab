@@ -76,4 +76,10 @@ internal object DomainNative {
         reportIdOverride: String?,
         createdAtIso: String?,
     ): String
+
+    @JvmStatic external fun nativeAiModelDescriptorJson(catalogJson: String, platform: String, allowLoopbackHttp: Boolean): String
+    @JvmStatic external fun nativeAiModelVerifyArchive(archivePath: String, descriptorJson: String)
+    @JvmStatic external fun nativeAiModelVerifyPackage(packageDirectory: String, descriptorJson: String, verifyHashes: Boolean)
+    @JvmStatic external fun nativeAiModelMissingDiskSpace(storageRoot: String, descriptorJson: String, marginBytes: Long): Long
+    @JvmStatic external fun nativeAiModelCleanupStaleTemp(storageRoot: String)
 }

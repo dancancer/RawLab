@@ -338,6 +338,27 @@ int LocalToolsController::addLayerWithComponent(int kindInt) {
     return selectedLayerIndex_;
 }
 
+// 快捷键用：先选已有的同类组件（当前图层优先），一个都没有才新建图层，反复按不会越加越多。
+void LocalToolsController::activateComponentKind(int kindInt) {
+    setActiveTool(ToolLocalMasks);
+    if (activeTool_ != ToolLocalMasks) return;
+    const auto kind = static_cast<MaskComponentKind>(std::clamp(kindInt, 0, 5));
+    const auto& layers = maskStack().layers;
+    if (ensureValidComponent(selectedLayerIndex_, selectedComponentIndex_) &&
+        layers[static_cast<size_t>(selectedLayerIndex_)].components[static_cast<size_t>(selectedComponentIndex_)].kind == kind) return;
+    for (int i = -1; i < layerCount(); ++i) {
+        const int layer = i < 0 ? selectedLayerIndex_ : i;
+        if (!ensureValidLayer(layer)) continue;
+        const auto& comps = layers[static_cast<size_t>(layer)].components;
+        const auto found = std::find_if(comps.begin(), comps.end(), [kind](const MaskComponentState& c) { return c.kind == kind; });
+        if (found == comps.end()) continue;
+        setSelectedLayerIndex(layer);
+        setSelectedComponentIndex(static_cast<int>(found - comps.begin()));
+        return;
+    }
+    (void)addLayerWithComponent(kindInt);
+}
+
 int LocalToolsController::addComponentToSelectedLayer(int kindInt, int opInt) {
     if (!ensureValidLayer(selectedLayerIndex_)) return -1;
     auto& comps = mutableMaskStack().layers[static_cast<size_t>(selectedLayerIndex_)].components;

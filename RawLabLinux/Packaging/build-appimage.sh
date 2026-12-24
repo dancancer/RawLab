@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 把已构建好的 RawLabLinux 打成单文件 AppImage。先运行 build.sh，外观文件由 scripts/assets/prepare.py 准备。
-# 用法：build-appimage.sh <输出目录>。环境变量与 build.sh 相同。
+# 用法：build-appimage.sh <输出目录>。环境变量与 build.sh 相同；核心带 AI 降噪时另设 RAWLAB_ONNXRUNTIME_ROOT。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -33,16 +33,23 @@ fi
 python3 "$ROOT/RawLabLinux/Packaging/make_appdir.py" \
     --app "$BUILD_DIR/rawlab" --core "$LUTOOLS_BUILD_DIR" --qt "$QT_ROOT/$QT_VERSION/gcc_64" \
     --gphoto "${RAWLAB_GPHOTO2_LIBDIR:-/usr/lib/x86_64-linux-gnu}" --appdir "$WORK/AppDir" \
+    ${RAWLAB_ONNXRUNTIME_ROOT:+--ai-runtime "$RAWLAB_ONNXRUNTIME_ROOT"} \
     --patchelf "uvx --from patchelf==$PATCHELF_VERSION patchelf"
 
-# AppImage 就是运行头后面接一个 squashfs。
+# AppImage 就是运行头后面接一个 squashfs。运行头自带的许可按版本存放，换版本时这里会因缺文件而停下。
+install -m 644 "$ROOT/RawLabLinux/Packaging/licenses/appimage-runtime-$RUNTIME_TAG.txt" "$WORK/AppDir/usr/share/doc/rawlab/licenses/"
 mksquashfs "$WORK/AppDir" "$WORK/app.squashfs" -root-owned -noappend -no-progress -quiet -comp zstd -Xcompression-level 19
-package="$OUT/RawLab-$VERSION-x86_64.AppImage"
+package="$OUT/RawLab-Linux-$VERSION-x86_64.AppImage"
 cat "$runtime" "$WORK/app.squashfs" > "$WORK/package"
 chmod +x "$WORK/package"
 # 打开一次主窗口再交付：漏带的库或界面组件在这里就会报错。解包目录也放在 $WORK，否则会留在 /tmp。
 check=(timeout 120 env TMPDIR="$WORK" RAWLAB_DATA_DIR="$WORK/data" QT_QPA_PLATFORM=offscreen "$WORK/package" --appimage-extract-and-run)
 "${check[@]}" --cli --version
+"${check[@]}" --cli --capabilities --json | python3 -c '
+import json, sys
+features = json.load(sys.stdin)["result"]["optional_features"]
+missing = [name for name, built in features.items() if not built]
+sys.exit("the core was built without: " + ", ".join(missing) if missing else 0)'
 "${check[@]}" --smoke "$WORK/smoke.png" > "$WORK/smoke.log" 2>&1 || { cat "$WORK/smoke.log" >&2; exit 1; }
 [[ -s "$WORK/smoke.png" ]] || { echo "the packaged app drew no window" >&2; exit 1; }
 mv "$WORK/package" "$package"

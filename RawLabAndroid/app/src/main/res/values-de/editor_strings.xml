@@ -557,8 +557,12 @@
     <string name="mask_brush_auto_mask">"Automatisch maskieren"</string>
     <string name="mask_brush_density">"Dichte"</string>
     <string name="mask_brush_erase">"Radieren"</string>
+    <string name="mask_brush_erase_hint">"Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske."</string>
     <string name="mask_brush_flow">"Fluss"</string>
+    <string name="mask_brush_paint">"Malen"</string>
     <string name="mask_brush_size">"Größe"</string>
+    <string name="mask_component_disable">"Diese Komponente deaktivieren"</string>
+    <string name="mask_component_enable">"Diese Komponente aktivieren"</string>
     <string name="mask_components">"Komponenten"</string>
     <string name="mask_delete">"Löschen"</string>
     <string name="mask_empty_hint">"Tippe auf +, um eine Maskenebene hinzuzufügen, und wähle Linear, Radial, Pinsel oder Bereich."</string>
@@ -573,6 +577,10 @@
     <string name="mask_kind_raster">"Bildmaske"</string>
     <string name="mask_layer_count">"%1$d Ebenen"</string>
     <string name="mask_layer_default_name">"Maske %1$d"</string>
+    <string name="mask_layer_disable">"Anpassungen dieser Ebene deaktivieren"</string>
+    <string name="mask_layer_disabled_enable">"Aktivieren"</string>
+    <string name="mask_layer_disabled_notice">"Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung."</string>
+    <string name="mask_layer_enable">"Anpassungen dieser Ebene aktivieren"</string>
     <string name="mask_low_sat_strength">"Schutzstärke"</string>
     <string name="mask_midpoint">"Mittelpunkt"</string>
     <string name="mask_move_down">"Nach unten"</string>
@@ -581,14 +589,18 @@
     <string name="mask_op_intersect">"Schnittmenge"</string>
     <string name="mask_op_subtract">"Subtrahieren"</string>
     <string name="mask_opacity">"Deckkraft"</string>
+    <string name="mask_overlay_action">"Maskenbereich ein- oder ausblenden"</string>
     <string name="mask_overlay_toggle">"Maskenüberlagerung"</string>
     <string name="mask_range_high">"Hoch"</string>
     <string name="mask_range_high_feather">"Obere weiche Kante"</string>
     <string name="mask_range_low">"Niedrig"</string>
     <string name="mask_range_low_feather">"Untere weiche Kante"</string>
+    <string name="mask_raster_brush_full">"Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten."</string>
+    <string name="mask_raster_edit_hint">"Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt."</string>
+    <string name="mask_raster_edit_title">"Auswahl von Hand ändern"</string>
+    <string name="mask_raster_feather">"Kantenweichheit"</string>
     <string name="mask_rename">"Umbenennen"</string>
     <string name="mask_rotation">"Drehung"</string>
-    <string name="mask_show_hide">"Ein- / Ausblenden"</string>
     <string name="output_destination">"Speicherort"</string>
     <string name="overlay_gray_50" formatted="false">"50 % Neutralgrau"</string>
     <string name="overlay_none">"Kontrollansicht aus"</string>

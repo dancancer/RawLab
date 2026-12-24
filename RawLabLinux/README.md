@@ -34,26 +34,77 @@ RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
 bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-输出 `.cache/tmp/appimage/RawLab-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据，不含 AI 运行库。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+要带 AI 降噪，先取运行库，再让核心和打包都用它：
+
+```bash
+export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
+bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
+bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测试
+bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
+```
+
+输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
 - AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
-  1. 运行 `./RawLab-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
+  1. 运行 `./RawLab-Linux-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
   2. 把其中的 `.desktop` 放进 `~/.local/share/applications/`，把 `Exec=` 后的 `rawlab` 改成 AppImage 的完整路径，路径含空格时加英文双引号。
   3. 把 `.png` 放进 `~/.local/share/icons/hicolor/256x256/apps/`，再重新登录。
 - 提示缺少 FUSE 时，在命令后加 `--appimage-extract-and-run`。
-- 启动约 25 秒没有窗口，多半是桌面的 portal 服务没有响应，可用 `QT_QPA_PLATFORMTHEME=none` 启动，此时文件对话框改用 Qt 自带的。
-- 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库；缺库时脚本会列出名字，也可以把它们放进 `LD_LIBRARY_PATH` 指定的目录。
+- 桌面的 portal 服务没有响应时，启动最多多等 3 秒，这次运行改用 Qt 自带的文件对话框，并在终端输出一行说明。自己设了 `QT_QPA_PLATFORMTHEME` 就不做这项检查。
+- 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库（例如 `libwayland-cursor0`、`libwayland-egl1`）；缺库时脚本会列出名字。
+- 包内 `usr/share/doc/rawlab/licenses/` 收齐了每个程序和库的许可，`SOURCES.txt` 写明 Ubuntu 库的软件包、版本和源码地址。查不到许可的文件会让打包停下并列出名字，所以系统库要用 `apt` 安装，不能用手工解包的。
+- 升级 Qt 后运行 `Packaging/collect_qt_notices.py <Qt 版本> <Qt 自带的 ICU 版本>` 重新生成 `Packaging/licenses/qt-<版本>/` 并提交；升级 AppImage 运行头时同样要更新 `Packaging/licenses/appimage-runtime-<版本>.txt`。
 - 显卡驱动、X11、Wayland 和字体相关的库一律用系统自带的，清单在 `make_appdir.py` 的 `SYSTEM_LIBS`。
+
+## 检查更新
+
+应用启动后向 GitHub 查询最新的正式版本，24 小时内最多自动查询一次，也可以在“关于 RawLab”里手动查询。GitHub 会看到你的 IP 地址；请求里没有照片、编辑或文件名。默认开启，可在同一窗口关闭。
+
+- 有新版本时菜单栏右侧出现提示，点击打开 GitHub 发布页；应用不会自己下载或替换文件。
+- 只认附有 `RawLab-Linux-<版本>-x86_64.AppImage` 的正式发布，草稿和预发布不会提示。
+- 开关、上次查询的时间和已知的新版本记在 `<数据目录>/updates.json`。`--smoke` 不会联网。
+
+`RAWLAB_UPDATE_SCREENSHOT_DIR=<目录> ./update_tests` 会顺带保存六种语言下各状态的截图。
 
 ## AI 降噪
 
-核心库默认不带 AI，此时面板只说明“此版本未包含 AI 降噪功能”，不提供下载。用 `-DSONY2FUJI_ENABLE_AI_DENOISE=ON` 构建的核心可以直接替换，应用不必重编。
+核心库默认不带 AI，此时面板只说明“此版本未包含 AI 降噪功能”，不提供下载。构建核心时设 `RAWLAB_ONNXRUNTIME_ROOT`（见“打包”）就会带上，应用不必重编。
 
 - 模型用 `Shared/ai-models/catalog.json` 里的 `windows-x64` ONNX 包，装在 `<数据目录>/AI/DualDn/<清单摘要>/`；处理结果缓存在 `~/.cache/RawLab/DualDn/`，所选显卡记在 `<数据目录>/ai-denoise.json`。
 - `RAWLAB_AI_MODEL_OVERRIDE` 指向本地模型目录时直接使用该目录，不校验也不下载。
 - 启动时若没有设置 `VK_LOADER_DRIVERS_DISABLE`，应用会设为 `*lvp*`，让 Vulkan 忽略软件驱动 lavapipe；用户自己的设置优先。
+- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`；这种电脑还没有实测过。这个变量只能按驱动选，两块显卡用同一个驱动时（例如都是 AMD）仍然不能用 AI。
 
 `RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
+
+## 星级、留用和颜色标签
+
+标记存在 `<数据目录>/Marks/`，每个照片文件夹一个 JSON，照片身份的判断和编辑记录相同（真实路径、大小和修改时间）；默认不往照片文件夹里写东西。照片旁已有的 `.xmp` 仍会读取：它比 RawLab 里的标记新时，以它写了的那几项为准。文件菜单里可以打开“新的星级和标记也写入 .xmp 文件”，只影响之后做的标记。
+
+## 与其他客户端的差异
+
+Linux 上还没有这些功能：
+
+- HDR：不能编辑或导出。带增益图的手机 HDR 照片、PQ 或 HLG 格式的 HEIF 会直接报错，打不开。
+- 调色：白平衡吸管、自动曝光、相机校准、点颜色、可选颜色、黑白混合器、DCP 相机输入配置；不能在照片上拖动来调整 HSL 和色调曲线。
+- 蒙版：不能新建图像蒙版（没有“选择主体”），已有的会照常显示。
+- 看图：波形图、RGB 分量图、矢量示波器、取色探针、并排对比、参考照片对照，以及中性灰等检视层。
+- 导入和导出：不能导入 `.cube`、`.rlook`、`.dcp`、`.xmp` 外观或预设，不能导入或导出调整 JSON，不能导出 PNG 和 DNG；批量导出中断后要重新开始，也没有单张重试。
+- 其他：命名快照、操作历史列表、暗房助手、使用统计、诊断日志。没有设置窗口：语言跟随系统，渲染方式在状态栏里选。
+
+快捷键与 macOS、Windows 基本相同（`Cmd` 换成 `Ctrl`），完整列表在“帮助 → 快捷键参考”。主要的不同：
+
+| 操作 | Linux | macOS、Windows |
+| --- | --- | --- |
+| 适合窗口 ↔ 100% | 双击画布或 `Z` | 单击画布或 `Z` |
+| 调整前后对比 | `Y` 和 `Shift+Y` 都是分割线对比 | `Y` 并排，`Shift+Y` 分割线 |
+| 照片信息 `I` | 显示或隐藏 | 在隐藏、文件信息和拍摄参数之间切换 |
+| 星级；留用、淘汰、清除；颜色标签 | `Alt+0`–`Alt+5`；`P`、`X`、`U`；`6`–`9` | 没有这些标记 |
+| 显示对焦点 | `Shift+F` | 在菜单里，没有快捷键 |
+| 软打样 | `S` | 没有这项功能 |
+| 白平衡吸管、自动曝光、中性灰、设置 | 没有 | `W`、`Ctrl+U`、`Shift+G`、`Ctrl+,` |
+
+`<数据目录>` 默认是 `~/.local/share/RawLab`；设了 `XDG_DATA_HOME` 时是 `$XDG_DATA_HOME/RawLab`，设了 `RAWLAB_DATA_DIR` 时以它为准。
 
 ## 无头冒烟
 
