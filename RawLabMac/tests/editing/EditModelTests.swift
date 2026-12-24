@@ -1619,6 +1619,17 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(!MacWarmPhotoSessionCache.hasHeadroom(forPrefetch: false, footprintBytes: 3200 * 1024 * 1024, physicalMemoryBytes: 7 * gib),
                   "standby warm session parking releases when headroom drops below 512 MiB")
 
+        var normalX3fSettings = Adjustments()
+        normalX3fSettings.x3fMode = .normal
+        try check(EditorModel.shouldSkipAdjacentPrefetch(isX3f: true, settings: normalX3fSettings),
+                  "adjacent prefetch skips Normal X3F (heavy CPU Foveon decode)")
+        var legacyX3fSettings = Adjustments()
+        legacyX3fSettings.x3fMode = .legacy
+        try check(!EditorModel.shouldSkipAdjacentPrefetch(isX3f: true, settings: legacyX3fSettings),
+                  "adjacent prefetch allows Legacy X3F")
+        try check(!EditorModel.shouldSkipAdjacentPrefetch(isX3f: false, settings: normalX3fSettings),
+                  "adjacent prefetch allows standard RAW")
+
         // 7. H4: MacWarmPhotoSession.normalizedSettings preserves raster relative WB edits while normalizing RAW as-shot WB.
         var rasterWarmA = Adjustments()
         rasterWarmA.temperature = 7600

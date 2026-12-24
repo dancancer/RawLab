@@ -105,7 +105,8 @@ public partial class MainWindow
                 },
                 level: fellBack ? "warn" : "info");
         },
-        RecordPreviewError: failure => documentController.DiagnosticSession.RecordError("preview", "renderPreview", failure),
+        RecordPreviewError: failure => documentController.DiagnosticSession.RecordError(
+            "preview", "renderPreview", failure, BuildPreviewErrorContext(failure)),
         ClearAiNotReady: () =>
         {
             workspaceController.AiNotReadyIdentity = null;
@@ -328,11 +329,15 @@ public partial class MainWindow
             var record = documentController.EditStore?.ReadState(identity);
             if (record?.Edit is { } saved)
             {
-                if (PhotoInput.IsX3f(path) && saved.Settings.X3fMode == X3fMode.Normal)
+                var restored = saved.Settings.Restore();
+                if (PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch(path, restored))
                     return null;
-                return (saved.Settings.Restore(), documentController.ResolveLook(saved, inspectorController.LookLibrary));
+                return (restored, documentController.ResolveLook(saved, inspectorController.LookLibrary));
             }
-            return (PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults), null);
+            var defaults = PhotoInput.PrepareDefaultSettings(path, documentController.CaptureSharpeningDefaults);
+            if (PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch(path, defaults))
+                return null;
+            return (defaults, null);
         }
         catch
         {
@@ -355,6 +360,22 @@ public partial class MainWindow
 
     private void ResetAllClicked(object sender, RoutedEventArgs e) =>
         RequestReset(new(EditorResetKind.All));
+
+    private Dictionary<string, string> BuildPreviewErrorContext(Exception failure)
+    {
+        var context = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["x3fMode"] = documentController.Settings.X3fMode.ToString(),
+            ["gpuMode"] = RequestedGpuMode.ToString(),
+        };
+        if (documentController.File is { Length: > 0 } currentPath)
+        {
+            var ext = Path.GetExtension(currentPath);
+            if (!string.IsNullOrEmpty(ext)) context["extension"] = ext;
+        }
+        Native.CopyErrorContext(failure, context);
+        return context;
+    }
 
     private int RequestedGpuMode => WorkspaceLibraryController.RequestedGpuModeForGpuIndex(GpuMode.SelectedIndex);
 
