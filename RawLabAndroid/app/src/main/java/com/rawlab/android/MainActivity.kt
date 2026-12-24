@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import com.rawlab.android.about.AboutDialog
 import com.rawlab.android.about.SettingsDialog
+import com.rawlab.android.about.SubjectModelsStorageRow
 import com.rawlab.android.about.UpdateViewModel
 import com.rawlab.android.album.AlbumScreen
 import com.rawlab.android.analytics.UsageAnalytics
@@ -694,6 +695,7 @@ private fun RawLabApp(
             cameraOriginalsInspect = camera::inspectOriginals,
             cameraOriginalsPending = camera::pendingOriginalsCleanup,
             cameraOriginalsPrune = camera::pruneOriginals,
+            subjectModels = { SubjectModelsStorageRow(model.subjectMask.state.collectAsStateWithLifecycle().value.busy, model.subjectMask::modelBytes, model.subjectMask::removeModels) },
             usageState = usageState,
             onUsage = usage::setEnabled,
             diagnosticState = diagnosticState,
