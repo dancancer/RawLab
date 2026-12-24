@@ -42,6 +42,7 @@ import com.rawlab.android.editor.ui.EditorCanvas
 import com.rawlab.android.settings.*
 import com.rawlab.android.testing.ForegroundTestRule
 import com.rawlab.android.testing.LanguageTestRule
+import com.rawlab.android.testing.setChineseContent
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -64,7 +65,7 @@ class ImageMaskUiTest {
     @Test fun aFingerPaintsAndASecondFingerTakesTheStrokeBack() {
         fun pair() = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).let { PreviewPair(it, it, 5500f, 0f) }
         var pair by mutableStateOf(pair())
-        compose.setContent {
+        compose.setChineseContent {
             val canvas = remember { PhotoCanvasState() }
             RawLabTheme {
                 Box(Modifier.size(with(LocalDensity.current) { 600.toDp() })) {
@@ -99,7 +100,7 @@ class ImageMaskUiTest {
         var state by mutableStateOf(EditorState(preview = pair, exact = true, draft = draft))
         var renderingText = ""
         compose.mainClock.autoAdvance = false
-        compose.setContent {
+        compose.setChineseContent {
             renderingText = stringResource(R.string.rendering)
             RawLabTheme {
                 EditorCanvas(state, compare = false, remember { PhotoCanvasState() }, photoInfo = null, infoMode = 0, onInfoClick = {},
@@ -130,7 +131,7 @@ class ImageMaskUiTest {
     }
 
     @Test fun theEyeOnlyHidesTheAreaAndTheCheckMarkSwitchesTheLayer() {
-        compose.setContent {
+        compose.setChineseContent {
             val density = LocalDensity.current
             // 小屏手机、最大字号，加上较长的德语文案。
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
@@ -176,7 +177,7 @@ class ImageMaskUiTest {
             draft = draft.update(draft.value.copy(localMasks = masks))
                 .withMaskSelection(layerId = "layer", componentId = component).withMaskBrushWorkspace(erase = erase)
         }
-        compose.setContent {
+        compose.setChineseContent {
             RawLabTheme {
                 Box(Modifier.size(320.dp, 640.dp).verticalScroll(rememberScrollState())) {
                     LocalMasksControls(draft, enabled = true, colorEyedropperEnabled = false, onToggleColorEyedropper = {}) { next, _ -> draft = next }
