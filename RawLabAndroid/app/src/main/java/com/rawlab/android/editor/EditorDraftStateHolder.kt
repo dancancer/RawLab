@@ -10,6 +10,7 @@ import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.rendersSamePhotoAs
 import com.rawlab.android.settings.synchronizeHDR
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,6 +34,7 @@ internal class EditorDraftStateHolder(
     var failedDraftSave: Boolean = false
         private set
     private var draftSaveBaseline: Pair<EditSaveState, String?>? = null
+    private var draftRenderInteractive = false
     private var durablePreview: EditorDurablePreview? = null
     private var navigationPreview: EditorDurablePreview? = null
     var requestedPreviewLongEdge: Int = 1600
@@ -167,7 +169,11 @@ internal class EditorDraftStateHolder(
         val next = current.copy(draft = if (interactive) draft else fitGeometryDraft(draft, current.preview))
         draftRevision += 1
         mutable.value = next
-        if (draft.group != AdjustmentGroup.GEOMETRY || current.draftRenderEdits() != next.draftRenderEdits()) {
+        // 停手时照片没有变，但屏幕上还是拖动中的低清画面，也要补一张清楚的；已经在画清楚的就不打断它。
+        val needsFinal = !interactive && !current.exact && (!current.rendering || draftRenderInteractive)
+        if (!current.draftRenderEdits().rendersSamePhotoAs(next.draftRenderEdits()) ||
+            (needsFinal && draft.group != AdjustmentGroup.GEOMETRY)
+        ) {
             renderDraft(interactive)
         }
     }
@@ -185,6 +191,7 @@ internal class EditorDraftStateHolder(
         val current = mutable.value
         val photo = current.photo ?: return
         if (current.draft == null) return
+        draftRenderInteractive = interactive
         val edits = current.draftRenderEdits()
         val retainDegraded = current.lookDegraded && !edits.isHDREditing &&
             edits.film == current.edits.film && edits.recipeID == current.edits.recipeID

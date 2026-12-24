@@ -66,7 +66,9 @@ internal fun resolveEditorLoadingPresentation(
 ): EditorLoadingPresentation {
     val activeOperation = state.operation != Operation.NONE && state.operation != Operation.PICK_EXPORT
     val isRendering = state.rendering || state.previewResizePending
-    val showsTopProgressLine = isRendering || activeOperation || state.matchingProcessing ||
+    // 拖动时每动一下都会重画照片，提示跟着闪；这时不提示，停手后画得久才提示。
+    val interacting = isAdjustingSlider || state.draft?.interacting == true
+    val showsTopProgressLine = (isRendering && state.preview == null) || activeOperation || state.matchingProcessing ||
         state.importingHDRCameraProfile || state.lookImportPreparing || state.committingAdjustments
     val showsEmptyCanvasLoading = state.preview == null &&
         (state.operation == Operation.IMPORT || (state.rendering && state.photo != null))
@@ -85,7 +87,7 @@ internal fun resolveEditorLoadingPresentation(
         state.operation != Operation.EXPORT &&
         !showsEmptyCanvasLoading &&
         isRendering &&
-        !isAdjustingSlider
+        !interacting
     ) {
         R.string.rendering
     } else {
@@ -98,6 +100,20 @@ internal fun resolveEditorLoadingPresentation(
         immediateBannerRes = immediateBannerRes,
         delayedBannerRes = delayedBannerRes,
     )
+}
+
+/** 照片画了一阵还没画完才为真，很快就能画完的不用提示。 */
+@Composable
+private fun rememberSlowRendering(loading: EditorLoadingPresentation): Boolean {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(loading.delayedBannerRes) {
+        slow = false
+        if (loading.delayedBannerRes != null) {
+            delay(350)
+            slow = true
+        }
+    }
+    return slow && loading.delayedBannerRes != null
 }
 
 @Composable
@@ -132,14 +148,8 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
         MaterialTheme.typography.labelSmall.lineHeight.toDp() + controlsBaseInset + if (workspaceControls) 20.dp else 24.dp
     } else controlsBaseInset
     val loading = resolveEditorLoadingPresentation(state, isAdjustingSlider)
-    var delayedBannerVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(loading.delayedBannerRes) {
-        delayedBannerVisible = false
-        if (loading.delayedBannerRes != null) {
-            delay(350)
-            delayedBannerVisible = true
-        }
-    }
+    val slowRendering = rememberSlowRendering(loading)
+    val showsProgressLine = loading.showsTopProgressLine || slowRendering
     val context = LocalContext.current
     val reduceMotion = android.provider.Settings.Global.getFloat(context.contentResolver,
         android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -203,14 +213,14 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                 R.string.look_importing
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching
-            loading.showsTopProgressLine -> R.string.rendering
+            showsProgressLine -> R.string.rendering
             state.hasBlockingError -> R.string.editor_preview_outdated
             else -> R.string.editor_preview_updated
         })
-        if (state.preview != null || loading.showsTopProgressLine) {
+        if (state.preview != null || showsProgressLine) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp)
                 .testTag("preview-progress").semantics { stateDescription = previewStatus; liveRegion = LiveRegionMode.Polite }) {
-                if (loading.showsTopProgressLine) {
+                if (showsProgressLine) {
                     if (reduceMotion) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary))
                     else LinearProgressIndicator(
                         modifier = Modifier.fillMaxSize(),
@@ -266,7 +276,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             } else {
-                val bannerRes = loading.immediateBannerRes ?: loading.delayedBannerRes?.takeIf { delayedBannerVisible }
+                val bannerRes = loading.immediateBannerRes ?: loading.delayedBannerRes?.takeIf { slowRendering }
                 bannerRes?.let {
                     Row(
                         Modifier.align(Alignment.TopStart).padding(12.dp)
