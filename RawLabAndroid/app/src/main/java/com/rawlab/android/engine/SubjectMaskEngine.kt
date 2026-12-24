@@ -48,6 +48,12 @@ class SubjectMaskEngine internal constructor(
 
     fun model(level: SubjectLevel): AiModelStore = stores[level.ordinal]
 
+    /** 所有档位的模型一共占用的空间，没有时为 0。 */
+    suspend fun modelBytes(): Long = withContext(Dispatchers.IO) { stores.sumOf(AiModelStore::usedBytes) }
+
+    /** 删除所有档位的模型。正在下载的那一档要等下载结束；不检查是否正在识别，由调用方避开。 */
+    suspend fun removeModels() = stores.forEach { it.remove() }
+
     /**
      * [picture] 是蒙版坐标系里的 sRGB 图（镜头校正之后，裁剪旋转透视之前），`ARGB_8888`，长边不超过 [MAX_LONG_EDGE]。
      * [level] 是最多用到的档位，内存不够时自动降档。取消协程会中断识别，返回前不要回收 [picture]。

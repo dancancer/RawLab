@@ -207,8 +207,10 @@ class AiModelStoreTest {
         val root = File(folder.root, "models")
         File(root, ".download-dead").writeBytes(ByteArray(1000))
         File(root, ".staging-dead").apply { mkdirs() }.resolve("model.onnx").writeBytes(ByteArray(1000))
+        assertEquals("leftovers take space too", archive.files.values.sumOf { it.size } + 2000L, store.usedBytes())
         store.remove()
         assertEquals(emptyList<String>(), root.list()!!.toList())
+        assertEquals(0L, store.usedBytes())
     }
 
     @Test
