@@ -1,4 +1,4 @@
-#include "pipeline/sdr/pipeline_mask_overlay.h"
+#include "pipeline/sdr/masks/pipeline_mask_overlay.h"
 
 #include "domain/geometry/display_lens_correction.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
