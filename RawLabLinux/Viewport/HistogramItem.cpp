@@ -167,7 +167,8 @@ void HistogramItem::paint(QPainter* painter) {
         return;
     }
 
-    const qreal dpr = painter->device()->devicePixelRatioF();
+    // Qt scales the painter for HiDPI and leaves the device ratio at 1.
+    const qreal dpr = std::max<qreal>(1.0, painter->deviceTransform().m11());
     QImage curves = renderCurves(rgbBins_, peak, plotW, plotH, dpr);
     curves.setDevicePixelRatio(dpr);
     painter->setCompositionMode(QPainter::CompositionMode_Plus);
