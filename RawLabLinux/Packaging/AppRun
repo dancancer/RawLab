@@ -10,7 +10,8 @@ fi
 # libgphoto2 按绝对路径找相机驱动，默认是打包机上的目录。
 export CAMLIBS="$here/usr/lib/libgphoto2" IOLIBS="$here/usr/lib/libgphoto2_port"
 # 包内没有 fcitx 插件；fcitx 也提供 ibus 接口，指过去才能在 X11 下输入中文。
+# 不设 IBUS_USE_PORTAL 的话，系统没装 ibus-daemon 时 Qt 会放弃这条路。
 case "${QT_IM_MODULES:-};${QT_IM_MODULE:-}" in
-    *fcitx*) export QT_IM_MODULES="wayland;ibus" ;;
+    *fcitx*) export QT_IM_MODULES="wayland;ibus" IBUS_USE_PORTAL=1 ;;
 esac
 exec "$here/usr/bin/rawlab" "$@"
