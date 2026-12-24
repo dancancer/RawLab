@@ -1,0 +1,110 @@
+#include "pipeline/sdr/subject_mask_detector.h"
+
+#include "domain/effects/raster_mask_codec.h"
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+
+namespace sony2fuji::subject {
+namespace {
+
+// 与 Apple 端相同：先用 1536；轮廓太碎、编码超过长度上限时再逐级缩小。
+constexpr uint32_t kMaskLongEdges[] = {1536, 1024, 512};
+
+DetectResult encodeMask(const DetectRequest& request, const Crop& crop, Level level, const std::vector<float>& network) {
+    DetectResult result;
+    result.level = level;
+    for (const uint32_t longEdge : kMaskLongEdges) {
+        const MaskPixels mask = maskFromNetwork(network.data(), spec(level).inputSize, request.picture.width,
+                                                request.picture.height, crop, request.box, longEdge);
+        // 只在最大的一份上判断：缩小会抹淡细小的主体。
+        if (longEdge == kMaskLongEdges[0] && !hasSubject(mask)) {
+            result.outcome = Outcome::NoSubject;
+            return result;
+        }
+        switch (encodeRasterMask(mask.values.data(), mask.width, mask.height, mask.width, result.data)) {
+            case RasterMaskEncodeStatus::Ok:
+                result.outcome = Outcome::Ok;
+                result.width = mask.width;
+                result.height = mask.height;
+                return result;
+            case RasterMaskEncodeStatus::TooLarge: continue;
+            default:
+                result.message = "Cannot encode the mask";
+                return result;
+        }
+    }
+    result.outcome = Outcome::MaskTooLarge;
+    return result;
+}
+
+}
+
+Runtime hardwareRuntime() {
+#ifdef SONY2FUJI_ENABLE_SUBJECT_MASK
+    return {ai::subjectGpuAvailable, ai::subjectAvailableBytes, ai::subjectLiveAvailableBytes, ai::subjectModelPath,
+            ai::runSubjectNetwork};
+#else
+    Runtime none;
+    none.gpuAvailable = [] { return false; };
+    return none;
+#endif
+}
+
+DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
+    const auto cancelled = [&request] { return request.cancelled && request.cancelled(); };
+    const auto finish = [](Outcome outcome, Level level, std::string message = {}) {
+        DetectResult result;
+        result.outcome = outcome;
+        result.level = level;
+        result.message = std::move(message);
+        return result;
+    };
+
+    // 两张图同时识别会占两份内存，所以排队；排队时也能取消。
+    static std::timed_mutex queue;
+    std::unique_lock<std::timed_mutex> turn(queue, std::defer_lock);
+    do {
+        if (cancelled()) return finish(Outcome::Cancelled, request.level);
+    } while (!turn.try_lock_for(std::chrono::milliseconds(50)));
+
+    if (!runtime.gpuAvailable()) return finish(Outcome::Unsupported, request.level);
+    std::array<std::string, kLevelCount> paths;
+    LevelSet installed{};
+    for (size_t i = 0; i < paths.size(); ++i) {
+        paths[i] = runtime.modelPath(request.modelDirectories[i], kLevels[i].inputSize);
+        installed[i] = !paths[i].empty();
+    }
+
+    const Crop crop = cropFor(request.picture.width, request.picture.height, request.box);
+    std::string lastFailure;
+    for (Level highest = request.level;; highest = static_cast<Level>(static_cast<int>(highest) - 1)) {
+        const LevelChoice choice = chooseLevel(highest, installed, runtime.availableBytes());
+        if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level);
+        if (choice.kind == LevelChoice::Kind::OutOfMemory)
+            return finish(Outcome::OutOfMemory, highest, lastFailure.empty() ? "Not enough memory for any level" : lastFailure);
+
+        const int size = spec(choice.level).inputSize;
+        std::atomic<bool> memoryShort{false};
+        const ai::SubjectRun run = runtime.run(
+            paths[static_cast<size_t>(choice.level)], size,
+            [&](float* input) { fillNetworkInput(request.picture, crop, size, input); },
+            [&] {
+                if (cancelled()) return true;
+                const auto live = runtime.liveAvailableBytes();
+                if (live && *live < kRunFloorBytes) memoryShort = true;
+                return memoryShort.load();
+            });
+        if (cancelled()) return finish(Outcome::Cancelled, choice.level);
+        if (run.status == ai::SubjectRunStatus::Ok) return encodeMask(request, crop, choice.level, run.mask);
+        if (run.status == ai::SubjectRunStatus::Unsupported) return finish(Outcome::Unsupported, choice.level, run.message);
+        if (run.status == ai::SubjectRunStatus::Failed) return finish(Outcome::Failed, choice.level, run.message);
+        // 内存不够：低一档再来，会话已经释放。
+        lastFailure = memoryShort ? "Stopped before the system ran out of memory" : run.message;
+        if (choice.level == Level::Fast) return finish(Outcome::OutOfMemory, choice.level, lastFailure);
+        highest = choice.level;
+    }
+}
+
+}
