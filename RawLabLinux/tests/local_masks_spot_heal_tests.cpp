@@ -547,6 +547,8 @@ private slots:
     void testIdleMaskEditsRetryAPhotoThatFailedToRender();
     void testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue();
     void testBeforeViewDoesNotStandInForTheEditedPhoto();
+    void testClickingAHandleChangesNothing_data();
+    void testClickingAHandleChangesNothing();
     void testMaskAmountChangesTheMaskArea();
 };
 
@@ -2209,6 +2211,47 @@ void LocalMasksSpotHealTests::testBeforeViewDoesNotStandInForTheEditedPhoto() {
     resume.release();
     QVERIFY(waitForSettledPhoto(ctrl));
     QCOMPARE(ctrl.currentParamEpoch(), scheduled);
+}
+
+void LocalMasksSpotHealTests::testClickingAHandleChangesNothing_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QList<QPointF>>("handles");
+    QTest::newRow("linear") << 0 << QList<QPointF>{{0.5, 0.25}, {0.5, 0.75}, {0.5, 0.5}};
+    QTest::newRow("radial") << 1 << QList<QPointF>{{0.5, 0.5}, {0.75, 0.5}, {0.25, 0.5}, {0.5, 0.75}, {0.5, 0.25}, {0.5, 0.205}};
+    QTest::newRow("spot") << -1 << QList<QPointF>{{0.75, 0.5}, {0.6, 0.2}};
+}
+
+void LocalMasksSpotHealTests::testClickingAHandleChangesNothing() {
+    QFETCH(int, kind);
+    QFETCH(QList<QPointF>, handles);
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(kind);
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    const int undos = w.ctrl->undoCount();
+    QSignalSpy saves(w.ctrl, &rawlab::DevelopController::persistenceChanged);
+    for (const QPointF& handle : handles) {
+        const QPoint edge = w.at(handle) + QPoint(6, 4);
+        w.press(edge);
+        w.release(edge);
+        QCOMPARE(w.edit(), edit);
+        QCOMPARE(w.ctrl->undoCount(), undos);
+    }
+    QTest::qWait(400);
+    QCOMPARE(saves.count(), 0);
+
+    // 挪动一个像素就算拖动。
+    for (const QPointF& handle : handles) {
+        const QPoint edge = w.at(handle) + QPoint(6, 4);
+        w.press(edge);
+        QTest::mouseMove(w.window, edge + QPoint(1, 1));
+        w.release(edge + QPoint(1, 1));
+        QVERIFY(w.edit() != edit);
+        QCOMPARE(w.ctrl->undoCount(), undos + 1);
+        w.ctrl->undo();
+        QCOMPARE(w.edit(), edit);
+    }
 }
 
 void LocalMasksSpotHealTests::testMaskAmountChangesTheMaskArea() {
