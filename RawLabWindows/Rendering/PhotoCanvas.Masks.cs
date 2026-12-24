@@ -68,6 +68,7 @@ public sealed partial class PhotoCanvas
     private readonly List<LocalMaskPoint> activeBrushPoints = [];
     private readonly List<SpotHealPoint> activeSpotPoints = [];
     private int dragSpotItemIndex = -1;
+    internal Action? ReleaseMouseCaptureOverride { get; set; }
 
     internal event Action<LocalMaskStackSettings, bool>? MaskStackChangedFromCanvas;
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
@@ -464,7 +465,9 @@ public sealed partial class PhotoCanvas
 
         var kind = localDragKind;
         var src = CanvasToSourceNorm(point);
-        if (IsMouseCaptured) ReleaseMouseCapture();
+        // 释放捕获时 WPF 会同步触发 LostMouseCapture；先结束拖动，待提交的笔触和起点才不会被当成中断的拖动清掉。
+        localDragKind = LocalDragKind.None;
+        ReleasePointerCapture();
 
         switch (kind)
         {
@@ -512,6 +515,12 @@ public sealed partial class PhotoCanvas
         CancelLocalDrag();
         DrawLocalOverlay();
         return true;
+    }
+
+    private void ReleasePointerCapture()
+    {
+        if (ReleaseMouseCaptureOverride != null) ReleaseMouseCaptureOverride();
+        else if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
     private void CancelLocalDrag()

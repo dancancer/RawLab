@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -44,6 +45,9 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
                 if (RenderFails) throw new InvalidOperationException("render failed");
                 return new PreviewFrame(rendered, rendered);
             };
+            // 真实鼠标松开时会同步触发 LostMouseCapture；测试里没有真正的捕获，按同样的顺序触发。
+            Window.ResultCanvas.ReleaseMouseCaptureOverride = () =>
+                Window.ResultCanvas.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.LostMouseCaptureEvent });
             Window.Show();
         }
 
