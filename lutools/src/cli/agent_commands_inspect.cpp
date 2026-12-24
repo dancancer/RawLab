@@ -1,12 +1,12 @@
 #include "agent_commands_internal.h"
 #include "bsh_cli_report.h"
-#include "domain/recipe/edit_recipe_params.h"
 #include "raw_info.h"
 #include "sony2fuji/pixel_limits.h"
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -456,9 +456,8 @@ int loadAndResolveRecipeFile(
     recipeDiskPath = std::filesystem::u8path(opts.recipeFile);
     std::ifstream file(recipeDiskPath, std::ios::binary);
     if (!file) return failCommand(opts, "io_error", "Cannot read recipe: " + opts.recipeFile, SONY2FUJI_STATUS_IO_ERROR);
-    std::string document(kMaxEditRecipeBytes + 1, '\0');
-    file.read(document.data(), static_cast<std::streamsize>(document.size()));
-    document.resize(static_cast<size_t>(file.gcount()));
+    // 整个读进来，长度上限由 parseEditRecipe 判断；这里另设一个会把合法的长文档截断。
+    const std::string document{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     if (file.bad()) return failCommand(opts, "io_error", "Cannot read recipe: " + opts.recipeFile, SONY2FUJI_STATUS_IO_ERROR);
     std::string error;
     if (!parseEditRecipe(document, recipe, error)) return failCommand(opts, "invalid_recipe", error);
