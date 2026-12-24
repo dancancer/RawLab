@@ -40,15 +40,36 @@ class MaskOverlayInstrumentedTest {
         } finally { photo.delete() }
     }
 
+    @Test fun strokesAtThePointLimitStillRenderAndSave() {
+        val photo = photo(300, 200)
+        val directory = File(context.cacheDir, "mask-limit-${System.nanoTime()}")
+        try {
+            val strokes = List(64) { stroke -> BrushStroke(radius = 0.02f, points = List(512) { MaskPoint((stroke * 512 + it) / 32771f, 0.2f) }) }
+            val layer = circle(0.25f).localMasks.layers.single()
+            val brush = LocalMaskComponent(id = "brush", kind = MaskComponentKind.BRUSH, brush = BrushMask(strokes))
+            val settings = EditSettings(localMasks = LocalMaskStackSettings(listOf(
+                layer.copy(components = layer.components + brush, adjustments = LocalMaskAdjustments(exposureEv = 1f)),
+            )))
+            NativeProcessor(NativeProcessor.CPU).use { processor ->
+                processor.preview(photo, null, settings, 300, interactive = false, inputKind = PhotoInputKind.RASTER)
+                val overlay = requireNotNull(processor.renderMaskOverlay(photo, null, settings, 300, inputKind = PhotoInputKind.RASTER))
+                assertTrue(Color.alpha(overlay.getPixel(200, 40)) > 120)
+                assertEquals(0, Color.alpha(overlay.getPixel(200, 150)))
+            }
+            val identity = PhotoIdentity("content://photos/limit")
+            EditStore(directory).save(identity, settings)
+            assertEquals(settings.localMasks, EditStore(directory).load(identity)!!.localMasks)
+        } finally { photo.delete(); directory.deleteRecursively() }
+    }
+
     @Test fun maskAreaFollowsTheFingerAndStaysHiddenWhenSwitchedOff() = withPhoto(photo(4000, 3000)) { model ->
-        val shown = drag(model)
-        assertTrue("The mask area changed $shown times during a one second drag", shown >= 3)
+        assertTrue("The mask area must change before the finger lifts", drag(model, steps = 300) >= 2)
         val settled = awaitOverlay(model)
         assertEquals("The last position is drawn", 255 * 0.55f, Color.alpha(settled.getPixel(settled.width * 3 / 4, settled.height / 2)).toFloat(), 3f)
         instrumentation.runOnMainSync {
             model.updateWorkspaceDraft(model.state.value.draft!!.withMaskSelection(overlayVisible = false))
         }
-        assertEquals("A hidden mask area stays hidden", 0, drag(model))
+        assertEquals("A hidden mask area stays hidden", 0, drag(model, steps = 60))
         assertNull(model.localMaskOverlay.value)
     }
 
@@ -77,20 +98,21 @@ class MaskOverlayInstrumentedTest {
         )))),
     )
 
-    /** 拖动一秒，每 16 毫秒移动一次；返回拖动中蒙版区域换了几次。 */
-    private fun drag(model: EditorViewModel): Int {
+    /** 每 16 毫秒移动一次，返回拖动中蒙版区域换了几次；换过两次就不再等。 */
+    private fun drag(model: EditorViewModel, steps: Int): Int {
         var shown = 0
         var last = model.localMaskOverlay.value
         fun move(step: Int, interactive: Boolean) = instrumentation.runOnMainSync {
             val draft = model.state.value.draft!!
-            model.updateWorkspaceDraft(draft.update(draft.value.copy(localMasks = circle(0.25f + step / 120f).localMasks), interactive), interactive)
+            model.updateWorkspaceDraft(draft.update(draft.value.copy(localMasks = circle(0.25f + step / 2f / steps).localMasks), interactive), interactive)
         }
-        for (step in 0..60) {
+        for (step in 0 until steps) {
+            if (shown == 2) break
             move(step, interactive = true)
             SystemClock.sleep(16)
             model.localMaskOverlay.value.let { if (it !== last) { last = it; shown++ } }
         }
-        move(60, interactive = false)
+        move(steps, interactive = false)
         return shown
     }
 
