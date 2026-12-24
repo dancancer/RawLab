@@ -130,5 +130,16 @@ final class MaskBrushTargetTests: XCTestCase {
         adjusted.localMaskSettings.layers[0].enabled = false
         XCTAssertTrue(adjusted.rendersSamePixels(as: try painted(adjusted)))
         XCTAssertTrue(adjusted.rendersSamePixels(as: before))
+
+        // 核心会因为任何一层的图像蒙版损坏而拒绝整张照片，停用的图层也算。
+        func raster(_ data: String, feather: Double = 0) throws -> LocalMaskComponent {
+            LocalMaskComponent(id: "other", payload: .raster(try XCTUnwrap(LocalMaskRaster(width: 4, height: 4, data: data, feather: feather))))
+        }
+        var damaged = adjusted
+        damaged.localMaskSettings.layers[0].components.append(try raster("AAAAAAAA"))
+        XCTAssertFalse(damaged.rendersSamePixels(as: adjusted))
+        var feathered = damaged
+        feathered.localMaskSettings.layers[0].components[feathered.localMaskSettings.layers[0].components.count - 1] = try raster("AAAAAAAA", feather: 20)
+        XCTAssertTrue(feathered.rendersSamePixels(as: damaged))
     }
 }

@@ -11,8 +11,11 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
     public var isDefault: Bool { layers.isEmpty }
 
     /// 画面只取决于起作用的图层；停用、强度为 0 或还没有调整的图层怎么改，照片都不变。
+    /// 图像蒙版例外：任何一层的数据损坏，核心都会拒绝整张照片，所以它们也要相同。羽化总是合法的，不用比。
     func rendersSamePixels(as other: Self) -> Bool {
-        layers.filter(\.isActive) == other.layers.filter(\.isActive)
+        layers.filter(\.isActive) == other.layers.filter(\.isActive) && rasters.elementsEqual(other.rasters) {
+            $0.width == $1.width && $0.height == $1.height && $0.data == $1.data
+        }
     }
 
     public var totalBrushPoints: Int {
