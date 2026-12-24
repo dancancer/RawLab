@@ -8,6 +8,7 @@ release notes include assets, installation requirements and validation limits.
 ### Fixed
 
 - **Broken AI Denoise Results on Windows (`#1082`)**: AI denoise on Windows could return a grid pattern or an almost black photo, because the GPU received empty image data. Results already saved in the cache are discarded and processed again.
+- **Coloured Squares in Quality Mode (`#1085`)**: AI denoise in `Quality` mode could discolour square areas of low ISO photos on macOS and Windows. Photos with less noise than the quality model was trained on now use the `Fast` model.
 - **Crash When Switching Photos During RAW Decoding (`#1077`)**: Cancelling a RAW decode, for example by opening the next photo while the previous one was still loading, could terminate the app on every platform. The shared CPU executor now keeps the cancellation inside until every worker has stopped, then hands it to the caller.
 
 ## [0.18.3]
