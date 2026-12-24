@@ -616,6 +616,33 @@ void AgentTakeoverTests::testZeroWritePreviewAndSingleSourceScopesFixtures() {
     ).value(QStringLiteral("result")).toObject();
     QCOMPARE(aiScopes.value(QStringLiteral("histogram")).toArray().size(), 256);
     QCOMPARE(aiScopes.value(QStringLiteral("ai_denoise_applied")), QJsonValue(false));
+
+    // 照片有图像蒙版时，预览接受列出来的蒙版；接受不了的要报错，不能回一张没改过的画面。
+    rawlab::DarkroomState withMask;
+    withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",
+        "components":[{"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA"}}],
+        "adjustments":{"exposure_ev":0.5}}]})").object());
+    rawlab::EditStoreBridge maskStore;
+    maskStore.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data-mask")));
+    QVERIFY(maskStore.savePhotoEdit(fixtureDngPath(), withMask, false));
+    rawlab::DevelopController maskCtrl;
+    maskCtrl.setDataDir(maskStore.dataDir());
+    maskCtrl.openFile(fixtureDngPath());
+    QTRY_VERIFY_WITH_TIMEOUT(maskCtrl.settledEpoch() > 0u, 8000);
+    QVERIFY(maskCtrl.agent()->startIpcServer(QDir(tmp.path()).filePath(QStringLiteral("ipc-mask")), QStringLiteral("win-mask")));
+    int requestId = 33;
+    const auto preview = [&](const char* component) {
+        const QJsonArray masks = QJsonDocument::fromJson(
+            QByteArray(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]},{"id":"a","components":[)") + component + "]}]").array();
+        return callRpcPumpingEvents(maskCtrl.agent()->endpointPath(), maskCtrl.agent()->bearerToken(), QStringLiteral("render_preview"), QJsonObject{
+            {QStringLiteral("max_edge_px"), 128}, {QStringLiteral("adjustments_override"), QJsonObject{{QStringLiteral("mask_stack"), masks}}}
+        }, requestId++);
+    };
+    const QJsonObject shown = preview(R"({"kind":"radial_gradient"})");
+    QVERIFY2(!shown.value(QStringLiteral("result"))[QStringLiteral("image_base64")].toString().isEmpty(), QJsonDocument(shown).toJson().left(300).constData());
+    const QJsonObject refusedPreview = preview(R"({"id":"cat","kind":"raster"})");
+    QVERIFY(!refusedPreview.contains(QStringLiteral("result")));
+    QVERIFY(refusedPreview.value(QStringLiteral("error"))[QStringLiteral("message")].toString().contains(QStringLiteral("Image mask not found")));
 }
 
 void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n() {

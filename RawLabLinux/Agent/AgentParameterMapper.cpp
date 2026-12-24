@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -90,8 +92,6 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
         QJsonObject layer = layers.at(li).toObject();
         const QString layerId = layer.value(QStringLiteral("id")).toString();
         const std::vector<QJsonObject> rasters = rastersInLayer(stored, layerId);
-        // 没有 id 的图层和组件，代理以后没法指明改哪一个。
-        if (layerId.isEmpty()) layer.insert(QStringLiteral("id"), QStringLiteral("mask-%1").arg(li + 1));
         const auto notFound = [&](const QString& componentId) {
             return AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral(
                 "Image mask not found: layer \"%1\", component \"%2\". Send it back as listed, with the same ids, size and source")
@@ -113,9 +113,6 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
         for (qsizetype ci = 0; ci < components.size(); ++ci) {
             QJsonObject component = components.at(ci).toObject();
             const QString id = component.value(QStringLiteral("id")).toString();
-            if (id.isEmpty()) {
-                component.insert(QStringLiteral("id"), QStringLiteral("%1-c%2").arg(layer.value(QStringLiteral("id")).toString()).arg(ci + 1));
-            }
             const auto hasId = [&](const QJsonObject& raster) { return raster.value(QStringLiteral("id")).toString() == id; };
             const bool hasRaster = component.value(QStringLiteral("raster")).isObject();
             if (component.value(QStringLiteral("kind")).toString().isEmpty() && hasRaster) {
@@ -155,6 +152,28 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
     return layers;
 }
 
+// 没有 id 的图层和组件，代理以后没法指明改哪一个，这里补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，
+// 超过长度上限时截短 prefix。两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
+template <typename Items>
+void giveFreeIds(Items& items, const std::string& prefix, const std::string& marker) {
+    std::set<std::string> taken;
+    for (const auto& item : items) {
+        if (item.id.empty() || taken.insert(item.id).second) continue;
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral(
+            "Two mask layers or components have the id \"%1\". Give each one its own id").arg(QString::fromStdString(item.id)));
+    }
+    size_t position = 0u;
+    for (auto& item : items) {
+        size_t number = ++position;
+        while (item.id.empty()) {
+            const std::string suffix = marker + std::to_string(number);
+            const std::string id = sanitizeLocalEditUtf8(prefix, kLocalMaskMaxIdBytes - suffix.size()) + suffix;
+            if (taken.insert(id).second) item.id = id;
+            number = std::max(number, items.size()) + 1u;
+        }
+    }
+}
+
 LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStackState& storedMasks) {
     if (!value.isArray() && !value.isObject()) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
@@ -180,6 +199,8 @@ LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStack
         kept += std::count_if(layer.components.begin(), layer.components.end(),
                               [](const auto& component) { return component.kind == MaskComponentKind::Raster; });
     }
+    giveFreeIds(masks.layers, "mask", "-");
+    for (auto& layer : masks.layers) giveFreeIds(layer.components, layer.id, "-c");
     // 不合规、解不开或因超出图层数量被截掉的图像蒙版，写进照片后无法还原，整次修改都不接受。
     if (kept != sent || !masks.rastersValid() || !rasterDataDecodes(masks)) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
@@ -699,6 +720,16 @@ AgentApplyResult AgentParameterMapper::applyChanges(
 
     QStringList applied;
     QStringList clamped;
+
+    QJsonArray maskLists;
+    for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
+        if (normalizeFieldAlias(it.key()) == QStringLiteral("local.masks")) maskLists.append(it.value());
+    }
+    // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
+    if (maskLists.size() > 1 && (inOutState.params.localMasks.hasRaster() || mentionsRaster(maskLists))) {
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams,
+            QStringLiteral("Image masks were left unchanged: the edit has more than one mask list"));
+    }
 
     for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
         const QString key = normalizeFieldAlias(it.key());
