@@ -397,8 +397,11 @@ void DevelopWorker::processDetailRoiJob(const DevelopJob& job) {
     if (img.isNull()) {
         return;
     }
-    if (job.colorPipeline.requiresPreviewSrgbTransform()) {
+    // 核心按提交的色域渲染局部画面，和定稿画面相同；没有走局部路径时才是 Preview 固定的 sRGB。
+    if (roiRes.active == 0u) {
         img = job.colorPipeline.transformPreviewSrgbToDisplay(std::move(img));
+    } else if (job.colorPipeline.requiresGamutBackup()) {
+        img = job.colorPipeline.transformToDisplay(std::move(img));
     }
 
     auto out = std::make_shared<DetailRoiFrame>();

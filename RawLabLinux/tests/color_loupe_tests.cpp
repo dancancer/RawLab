@@ -27,6 +27,8 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <memory>
+#include <mutex>
 
 namespace {
 
@@ -132,7 +134,7 @@ private slots:
         QVERIFY2(mappedPx.red() < 245 && mappedPx.green() > 30,
                  qPrintable(QStringLiteral("Expected sRGB->P3 primary shift, got rgb(%1,%2,%3)")
                                 .arg(mappedPx.red()).arg(mappedPx.green()).arg(mappedPx.blue())));
-        // Preview sRGB helper must produce the same display conversion for Preview-intent buffers (DetailRoi/Interactive)
+        // Preview sRGB helper must produce the same display conversion for Preview-intent buffers
         const QImage previewMapped = srgbToP3.transformPreviewSrgbToDisplay(satRed);
         QCOMPARE(previewMapped.pixelColor(2, 2), mappedPx);
 
@@ -184,6 +186,72 @@ private slots:
         QVERIFY(!ctrl.hasModifiedAdjustments());
         QVERIFY(ctrl.loupe()->statusBarColorLabel().contains(QStringLiteral("Adobe RGB")));
         QVERIFY(ctrl.loupe()->softProofBannerText().contains(QStringLiteral("Adobe RGB")));
+    }
+
+    // 放大到 100% 时的局部画面必须和适合窗口时的画面同色，不论显示器配置和软打样怎么选。
+    void detailTileHasTheColorsOfTheSettledFrame() {
+        using namespace rawlab;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString photo = createTestPng(dir.filePath(QStringLiteral("red.png")), QColor(220, 40, 30));
+        const QString adobeIcc = dir.filePath(QStringLiteral("adobe_rgb.icc"));
+        QVERIFY(writeIccFile(adobeIcc, QColorSpace::AdobeRgb));
+
+        std::mutex mutex;
+        QImage settled;
+        QImage tile;
+        DevelopWorker worker(
+            [&](std::shared_ptr<const RenderedFrame> frame) {
+                std::lock_guard<std::mutex> lock(mutex);
+                settled = frame->image;
+            },
+            [](uint64_t, uint64_t, const QString&) {}, {}, {},
+            [&](std::shared_ptr<const DetailRoiFrame> roi) {
+                std::lock_guard<std::mutex> lock(mutex);
+                tile = roi->image;
+            });
+
+        struct Case { const char* name; DisplayProfileMode display; bool proof; SoftProofGamut gamut; };
+        uint64_t epoch = 0u;
+        for (const Case& c : {Case{"sRGB", DisplayProfileMode::StandardSRgb, false, SoftProofGamut::SRgb},
+                              Case{"Display P3", DisplayProfileMode::DisplayP3, false, SoftProofGamut::SRgb},
+                              Case{"custom ICC", DisplayProfileMode::CustomIcc, false, SoftProofGamut::SRgb},
+                              Case{"Adobe RGB proof", DisplayProfileMode::StandardSRgb, true, SoftProofGamut::AdobeRgb}}) {
+            LinuxColorMonitor monitor;
+            QVERIFY(monitor.loadCustomDisplayIcc(adobeIcc));
+            monitor.setDisplayMode(c.display);
+            monitor.setSoftProofGamut(c.gamut);
+            monitor.setSoftProofEnabled(c.proof);
+
+            DevelopJob job{};
+            job.photoEpoch = 1u;
+            job.paramEpoch = ++epoch;
+            job.photoPath = photo.toStdString();
+            job.gpuMode = SONY2FUJI_GPU_OFF;
+            job.previewLongEdge = 512u;
+            job.params.rasterInput = true;
+            job.colorPipeline = monitor.buildPipelineConfig();
+            job.params.exportColorSpace = job.colorPipeline.lutoolsExportColorSpace;
+            DevelopJob roi = job;
+            roi.type = DevelopJob::Type::DetailRoi;
+            roi.roiNormX0 = 0.25;
+            roi.roiNormY0 = 0.25;
+            roi.roiNormX1 = 0.75;
+            roi.roiNormY1 = 0.75;
+            roi.roiMaxLongEdge = 256u;
+
+            settled = tile = QImage();
+            worker.enqueueRender(job);
+            QVERIFY(worker.waitForIdle(15000));
+            worker.enqueueDetailRoi(roi);
+            QVERIFY(worker.waitForIdle(15000));
+            QVERIFY2(!settled.isNull() && !tile.isNull(), c.name);
+            const QColor want = settled.pixelColor(settled.width() / 2, settled.height() / 2);
+            const QColor got = tile.pixelColor(tile.width() / 2, tile.height() / 2);
+            const QByteArray text = QStringLiteral("%1: tile %2, settled %3").arg(QLatin1String(c.name), got.name(), want.name()).toUtf8();
+            QVERIFY2(std::abs(got.red() - want.red()) <= 2 && std::abs(got.green() - want.green()) <= 2 &&
+                         std::abs(got.blue() - want.blue()) <= 2, text.constData());
+        }
     }
 
     void testClippingWarningsAndAnalysis() {
