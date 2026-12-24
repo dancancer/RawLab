@@ -350,7 +350,7 @@ void malformedAndUnicode() {
     check(sameRecipe(parse(sony2fuji::serializeEditRecipe(value)), value), "Unicode paths round trip");
     const auto escaped = parse(replaceOnce(minimal, "in.ARW", R"(folder\\a\"b.ARW)"));
     check(escaped.inputPath == "folder\\a\"b.ARW", "backslashes and quotes in paths decode exactly");
-    reject(std::string(1024 * 1024 + 1, ' '), "oversized document", "1 MiB");
+    reject(std::string(8 * 1024 * 1024 + 1, ' '), "oversized document", "8 MiB");
 }
 
 void atmosphereCompatibility() {

@@ -119,6 +119,8 @@ extension RawEditorViewModel {
         let request = PreviewRequest(settings: settings, quality: quality,
                                      includeHistogram: includeHistogram, longEdge: maxDimension)
         if request == lastPreviewRequest, !previewRendering, !previewFailed, !comparisonChanged { return }
+        // 正在算的那一帧也算数，算完就是现在要的画面；取消重来会让它一直出不来。
+        if lastPreviewRequest?.covers(request) == true, !previewFailed, !comparisonChanged { return }
         previewWorkItem?.cancel()
         previewWorkItem = nil
         let sourceRevision = self.sourceRevision

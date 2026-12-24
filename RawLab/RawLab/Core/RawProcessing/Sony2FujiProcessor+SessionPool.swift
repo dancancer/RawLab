@@ -59,6 +59,8 @@ extension Sony2FujiProcessor {
             do { return try body(activeSession, paramChannel) }
             catch {
                 paramChannel.invalidate()
+                // 取消不是故障，会话还能接着用。销毁它会丢掉已解码的 RAW，下一张画面又要多等几秒。
+                if error is CancellationError { throw error }
                 let old = handleLock.withLock { () -> OpaquePointer? in
                     let s = session
                     session = nil

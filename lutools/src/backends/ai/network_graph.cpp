@@ -26,6 +26,7 @@ int tileSizeFor(const ModelPackage& package, GraphKind kind) {
     case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerSize;
     case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransSize;
     case GraphKind::AnselFine: return package.anselTileSize;
+    case GraphKind::SubjectMask: break;
     }
     throw std::invalid_argument("invalid AI graph kind");
 }
@@ -39,6 +40,7 @@ const std::string& onnxPathFor(const ModelPackage& package, GraphKind kind) {
     case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerPath;
     case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransPath;
     case GraphKind::AnselFine: return package.anselFinePath;
+    case GraphKind::SubjectMask: break;
     }
     throw std::invalid_argument("invalid AI graph kind");
 }
@@ -51,7 +53,8 @@ const std::string& coreMLPathFor(const ModelPackage& package, GraphKind kind) {
     case GraphKind::AnselCoarseBayer: return package.anselCoarseBayerCoreMLPath;
     case GraphKind::AnselCoarseXTrans: return package.anselCoarseXTransCoreMLPath;
     case GraphKind::AnselFine: return package.anselFineCoreMLPath;
-    case GraphKind::ISP: break;
+    case GraphKind::ISP:
+    case GraphKind::SubjectMask: break;
     }
     throw std::invalid_argument("invalid Core ML graph kind");
 }

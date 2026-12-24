@@ -13,9 +13,10 @@ struct Env;
 
 namespace sony2fuji::ai {
 
-enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3, LinuxGpu = 4 };
+// WebGpu 是编进 Android 运行库的提供者；Linux 的 WebGPU 是插件，走 LinuxGpu。
+enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3, LinuxGpu = 4, WebGpu = 5 };
 Ort::Env& sharedOrtEnvironment();
-enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine };
+enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine, SubjectMask };
 struct GraphSignature {
     std::vector<std::string> inputNames;
     std::string outputName;
@@ -36,6 +37,8 @@ public:
     float* inputSlotData(int slot, size_t inputIndex);
     const float* runSlot(int slot, const std::vector<const float*>& externalInputs = {});
     void runInto(const std::vector<const float*>& externalInputs, float* output, int slot = 0);
+    // 可在其他线程调用：正在跑的和之后的 run 都会尽快以异常结束。
+    void terminate() noexcept;
     size_t outputElementCount() const noexcept;
     std::string backend() const;
     static std::string runtimeVersion();

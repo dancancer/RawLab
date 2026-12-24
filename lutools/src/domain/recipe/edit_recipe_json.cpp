@@ -1762,7 +1762,7 @@ bool parseCanonicalEditState(
     const EditStateParseOptions& options
 ) {
     try {
-        if (document.size() > 1024 * 1024) throw std::invalid_argument("Recipe exceeds 1 MiB");
+        if (document.size() > kMaxEditRecipeBytes) throw std::invalid_argument("Recipe exceeds 8 MiB");
         if (document.find('\0') != std::string::npos) throw std::invalid_argument("Recipe contains a literal NUL");
         std::vector<std::set<std::string>> objectKeys;
         auto checkKeys = [&](int depth, Json::parse_event_t event, Json& value) {

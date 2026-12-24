@@ -455,9 +455,13 @@ int loadAndResolveRecipeFile(
     recipeDiskPath = std::filesystem::u8path(opts.recipeFile);
     std::ifstream file(recipeDiskPath, std::ios::binary);
     if (!file) return failCommand(opts, "io_error", "Cannot read recipe: " + opts.recipeFile, SONY2FUJI_STATUS_IO_ERROR);
-    std::string document(1024 * 1024 + 1, '\0');
-    file.read(document.data(), static_cast<std::streamsize>(document.size()));
-    document.resize(static_cast<size_t>(file.gcount()));
+    // 真正的长度上限由 parseEditRecipe 判断。这里只防止读进巨大的文件，要比它宽，否则合法的长文档会被截断。
+    constexpr size_t kReadLimit = 64u * 1024u * 1024u;
+    std::string document;
+    std::vector<char> block(1024u * 1024u);
+    while (document.size() < kReadLimit && (file.read(block.data(), static_cast<std::streamsize>(block.size())), file.gcount() > 0)) {
+        document.append(block.data(), static_cast<size_t>(file.gcount()));
+    }
     if (file.bad()) return failCommand(opts, "io_error", "Cannot read recipe: " + opts.recipeFile, SONY2FUJI_STATUS_IO_ERROR);
     std::string error;
     if (!parseEditRecipe(document, recipe, error)) return failCommand(opts, "invalid_recipe", error);

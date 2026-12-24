@@ -41,7 +41,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
 }
 
 @MainActor
-private final class MockCoordinatorBackend: EditorCoordinatorBackend {
+final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var hasImage = true
     var isBusy = false
     var isLoadingLUTs = false
@@ -60,6 +60,9 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var isRawSource = true
     var isRasterSource = false
     var isX3fSource = false
+    var sourceIsHDR = false
+    /// 识别何时返回、返回什么由测试决定。
+    var detections: [(settings: RawSettings, request: SubjectMaskRequest, finish: CheckedContinuation<LocalMaskRaster, Error>)] = []
     var rawSourceSupportsDetail = true
     var isCameraRawHDR = false
     var defaultCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
@@ -102,6 +105,10 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var lookAvailable = true
 
     func isLookAvailable(for settings: RawSettings) -> Bool { lookAvailable }
+
+    func detectSubject(settings: RawSettings, request: SubjectMaskRequest) async throws -> LocalMaskRaster {
+        try await withCheckedThrowingContinuation { detections.append((settings, request, $0)) }
+    }
 
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {
         guard saveShouldSucceed else { return false }
@@ -280,7 +287,7 @@ private final class MockBatchHandle: EditorBatchExportHandle {
 }
 
 @MainActor
-private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else {
         fputs("FAIL: \(message)\n", stderr)
         exit(1)
@@ -302,6 +309,7 @@ struct EditorCoordinatorTests {
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
         testLocalMasksAndSpotHealWorkspaces()
+        ImageMaskChecks.run()
         testProcessingVersionPickerAndRawDetailToggle()
         testCameraInputProfileControls()
         testInteractiveSliderSchedulingUsesZeroDelay()
@@ -759,11 +767,14 @@ struct EditorCoordinatorTests {
               "opening second RAW shows immediate importing pill and top bar")
 
         let scrubbing = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: true)
-        check(scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
-              "active slider scrubbing suppresses banner popup while keeping top progress bar")
+        check(!scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
+              "dragging a slider or painting shows neither the banner nor a flickering progress bar")
+        let scrubbingWhileSaving = resolveLoading(hasImage: true, isSaving: true, previewRendering: true, isAdjustingSlider: true)
+        check(scrubbingWhileSaving.showsTopProgressLine && !scrubbingWhileSaving.delaysTopProgressLine,
+              "a longer task still shows its progress bar at once")
 
         let slowRender = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: false)
-        check(slowRender.showsTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
+        check(slowRender.showsTopProgressLine && slowRender.delaysTopProgressLine && slowRender.topBannerMessageKey == "正在显影…" &&
               !slowRender.showsTopBannerImmediately && slowRender.delayedBannerKey == "正在显影…",
               "non-scrubbing preview render schedules delayed rendering banner")
 

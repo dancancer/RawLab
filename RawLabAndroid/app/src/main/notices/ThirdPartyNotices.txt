@@ -135,6 +135,19 @@ A1 II, EOS R50 V and PowerShot V1 metadata come from upstream PRs 775/846,
 784 and 856 under the original LibRaw LGPL/CDDL terms. Pinned sources and
 format boundaries: docs/reference/raw-format-support.md.
 
+Builds with subject selection include ONNX Runtime 1.31.1 with its WebGPU provider
+(MIT, https://github.com/microsoft/onnxruntime/tree/v1.31.1) as libonnxruntime.so,
+arm64 only, built from unmodified source by scripts/build-onnxruntime.sh. It contains
+Dawn (BSD 3-Clause, https://dawn.googlesource.com/dawn) and the libraries listed in
+ONNX-Runtime-ThirdPartyNotices.txt. The notices are in licenses/onnxruntime/; builds
+without that directory do not include the runtime.
+
+The subject selection models are not part of the app. They are downloaded on request
+and are ONNX conversions of BiRefNet_lite by ZhengPeng (MIT,
+https://huggingface.co/ZhengPeng7/BiRefNet_lite). Each download contains the licence
+and BiRefNet-NOTICE.txt, which records that part of the training data (DIS5K, ImageNet)
+is limited to non-commercial use.
+
 JSch 2.28.0 (com.github.mwiede:jsch, https://github.com/mwiede/jsch) is
 licensed under BSD-3-Clause (with bundled JZlib and jBCrypt notices).
 See jsch-LICENSE.txt for the full license text.
