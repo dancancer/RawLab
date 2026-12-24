@@ -912,16 +912,9 @@ public enum AgentV25ParameterMapper {
     }
 
     public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        guard var stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
+        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
               (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
-        // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
-        for index in stack.layers.indices {
-            if stack.layers[index].id.isEmpty { stack.layers[index].id = "mask-\(index + 1)" }
-            for number in stack.layers[index].components.indices where stack.layers[index].components[number].id.isEmpty {
-                stack.layers[index].components[number].id = "\(stack.layers[index].id)-c\(number + 1)"
-            }
-        }
-        return stack.canonicalClamped()
+        return AgentV25AdvancedMapper.givingFreeIDs(to: stack)
     }
 
     public static func numericValue(_ value: Any) -> Double? {

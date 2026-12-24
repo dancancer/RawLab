@@ -169,8 +169,11 @@ extension EditorModel: AgentWindowRpcHandler {
         let currentFilms = films
         let asShot = settings.asShotWhiteBalance
 
+        // 预览没有 clamped_fields，蒙版没被接受时只能报错，否则代理会把没改过的画面当成结果。
+        let masks = try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing)
+        if let refusal = masks.refusal { throw AgentRpcError(code: .invalidParams, message: refusal) }
         try AgentV25ParameterMapper.applyChanges(
-            changes,
+            masks.changes,
             to: &candidateSettings,
             filmID: &candidateFilmID,
             films: currentFilms,

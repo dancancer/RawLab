@@ -362,17 +362,16 @@ public enum AgentV25AdvancedMapper {
         in changes: [String: Any], from stored: LocalMaskStackSettings, isHDREditing: Bool
     ) throws -> (changes: [String: Any], refusal: String?) {
         let masks = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
-        guard !masks.isEmpty, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil) }
-        var resolved = changes
-        for (key, value) in masks {
-            resolved[key] = nil
-            guard !isHDREditing else { return (resolved, "Image masks cannot be edited in HDR mode") }
-            guard let stack = try decodeImageMaskStack(value, from: stored).flatMap(AgentV25ParameterMapper.localMasksJSON),
-                  let masks = AgentV25ParameterMapper.sanitizeLocalMasksJSON(stack.foundationObject) else {
-                return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit")
-            }
-            resolved[key] = masks.foundationObject
+        guard let (key, value) = masks.first, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil) }
+        var resolved = changes.filter { masks[$0.key] == nil }
+        guard !isHDREditing else { return (resolved, "Image masks cannot be edited in HDR mode") }
+        // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
+        guard masks.count == 1 else { return (resolved, "Image masks were left unchanged: the edit has more than one mask list") }
+        guard let stack = try decodeImageMaskStack(value, from: stored).flatMap(AgentV25ParameterMapper.localMasksJSON),
+              let list = AgentV25ParameterMapper.sanitizeLocalMasksJSON(stack.foundationObject) else {
+            return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit")
         }
+        resolved[key] = list.foundationObject
         return (resolved, nil)
     }
 
@@ -392,7 +391,43 @@ public enum AgentV25AdvancedMapper {
             if item["name"] == nil, stored.layers.contains(where: { $0.id == layer.id && $0.name.isEmpty }) { layer.name = "" }
             stack.layers.append(layer)
         }
-        return stack.isValid ? stack : nil
+        guard stack.isValid else { return nil }
+        // 两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
+        for ids in [stack.layers.map(\.id)] + stack.layers.map({ $0.components.map(\.id) }) {
+            var seen = Set<String>()
+            for id in ids where !id.isEmpty && !seen.insert(id).inserted {
+                throw AgentRpcError(code: .invalidParams, message: "Two mask layers or components have the id \"\(id)\". Give each one its own id")
+            }
+        }
+        return givingFreeIDs(to: stack)
+    }
+
+    /// 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
+    static func givingFreeIDs(to stack: LocalMaskStackSettings) -> LocalMaskStackSettings {
+        var stack = stack
+        let layerIDs = freeIDs(for: stack.layers.map(\.id), prefix: "mask", marker: "-")
+        for (index, layerID) in layerIDs.enumerated() {
+            stack.layers[index].id = layerID
+            let componentIDs = freeIDs(for: stack.layers[index].components.map(\.id), prefix: layerID, marker: "-c")
+            for (number, id) in componentIDs.enumerated() { stack.layers[index].components[number].id = id }
+        }
+        return stack
+    }
+
+    /// 空的 id 补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，超过长度上限时截短 prefix。
+    private static func freeIDs(for ids: [String], prefix: String, marker: String) -> [String] {
+        var taken = Set(ids)
+        return ids.enumerated().map { index, id in
+            guard id.isEmpty else { return id }
+            var number = index + 1
+            while true {
+                let suffix = "\(marker)\(number)"
+                var head = prefix
+                while head.utf8.count + suffix.utf8.count > LocalMaskLimits.maxIDBytes { head.removeLast() }
+                if taken.insert(head + suffix).inserted { return head + suffix }
+                number = max(number, ids.count) + 1
+            }
+        }
     }
 
     /// 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
@@ -401,9 +436,8 @@ public enum AgentV25AdvancedMapper {
         guard !isAbsent(dict["components"]) else { return keepsKind(dict, layer.components[0]) ? layer : nil }
         guard let items = dict["components"] as? [[String: Any]], items.count <= LocalMaskLimits.maxComponentsPerLayer else { return nil }
         layer.components = []
-        for (number, item) in items.enumerated() {
-            let fallbackID = "\(layer.id)-c\(number + 1)"
-            guard let component = decodeStrict(LocalMaskComponent.self, from: item) ?? buildComponent(from: item, fallbackID: fallbackID),
+        for item in items {
+            guard let component = decodeStrict(LocalMaskComponent.self, from: item) ?? buildComponent(from: item),
                   keepsKind(item, component) else { return nil }
             layer.components.append(component)
         }
@@ -508,31 +542,32 @@ public enum AgentV25AdvancedMapper {
         return stack.isValid ? stack : nil
     }
 
+    /// 没写 id 的图层和组件先留空，读完整个列表后由 givingFreeIDs 统一补。
     private static func shorthandLayer(_ layerDict: [String: Any], index: Int) -> LocalMaskLayer? {
-        let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(index + 1)"
+        let id = layerDict["id"] as? String ?? ""
         let name = (layerDict["name"] as? String) ?? "Mask \(index + 1)"
         let enabled = (layerDict["enabled"] as? Bool) ?? true
         let inverted = (layerDict["inverted"] as? Bool) ?? false
         let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? 100.0, 0, 100)
         // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
-        guard let components = parseShorthandComponents(layerDict, layerID: id) else { return nil }
+        guard let components = parseShorthandComponents(layerDict) else { return nil }
         let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any])
         return LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj)
     }
 
-    private static func parseShorthandComponents(_ layerDict: [String: Any], layerID: String) -> [LocalMaskComponent]? {
+    private static func parseShorthandComponents(_ layerDict: [String: Any]) -> [LocalMaskComponent]? {
         var rawComps = layerDict["components"] as? [[String: Any]] ?? []
         if rawComps.isEmpty { rawComps = [layerDict] }
         var components: [LocalMaskComponent] = []
-        for (idx, cDict) in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer).enumerated() {
-            guard let component = buildComponent(from: cDict, fallbackID: "\(layerID)-c\(idx + 1)") else { return nil }
+        for cDict in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer) {
+            guard let component = buildComponent(from: cDict) else { return nil }
             components.append(component)
         }
         return components
     }
 
-    private static func buildComponent(from dict: [String: Any], fallbackID: String) -> LocalMaskComponent? {
-        let id = (dict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackID
+    private static func buildComponent(from dict: [String: Any]) -> LocalMaskComponent? {
+        let id = dict["id"] as? String ?? ""
         let op = LocalMaskBooleanOp(rawValue: (dict["op"] as? String) ?? "add") ?? .add
         let enabled = (dict["enabled"] as? Bool) ?? true
         let inverted = (dict["inverted"] as? Bool) ?? false
