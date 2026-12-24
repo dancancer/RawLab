@@ -121,7 +121,7 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ## 4. Complete File-by-File Bijection Table (533 Files)
 
-Every file under `lutools/src/` (540 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 541 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (541 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 542 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -140,6 +140,7 @@ Every file under `lutools/src/` (540 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/analog/gpu/metal_analog.mm` | `lutools/src/analog/gpu/metal_analog.mm` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/gpu/metal_analog_shaders.h` | `lutools/src/analog/gpu/metal_analog_shaders.h` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/platform/apple_bundle_assets.mm` | `lutools/src/analog/platform/apple_bundle_assets.mm` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
+| `lutools/src/analog/platform/linux_assets.cpp` | `lutools/src/analog/platform/linux_assets.cpp` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/platform/windows_assets.cpp` | `lutools/src/analog/platform/windows_assets.cpp` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/roi_halo.cpp` | `lutools/src/analog/roi_halo.cpp` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/backends/ai/ai_diagnostics.cpp` | `lutools/src/backends/ai/ai_diagnostics.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |

@@ -21,6 +21,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QProcess>
 
 #include <cmath>
 #include <cstring>
@@ -500,6 +501,162 @@ private slots:
         QCOMPARE(controller.processingSummaryText(), QStringLiteral("RawLab v3"));
     }
 
+    // 不注册替身，走仓库自带的胶片数据：面板靠 analogAvailable 决定是否出现。
+    void bundledFilmDataIsFoundAndChangesTheFrame() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(128);
+        QVERIFY(controller.analogAvailable());
+        const QVariantList stocks = controller.analogCatalog().value(QStringLiteral("stocks")).toList();
+        QVERIFY(!stocks.isEmpty());
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const auto before = controller.latestFrame();
+        QVERIFY(before != nullptr);
+
+        frameSpy.clear();
+        controller.updateAnalogFilmEmulsion(
+            QVariantMap{
+                {QStringLiteral("enabled"), true},
+                {QStringLiteral("stock"), stocks.constFirst().toMap().value(QStringLiteral("name"))}
+            },
+            false
+        );
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        const auto after = controller.latestFrame();
+        QVERIFY(after != nullptr);
+        QVERIFY(before->rgbBins != after->rgbBins);
+    }
+
+    // 安装后命令行工具要自己找到胶片数据：<前缀>/bin/sony2fuji 旁边是 <前缀>/Shared/AnalogAssets。
+    void installedCliFindsFilmData() {
+        QDir coreDir(QStringLiteral(RAWLAB_LUTOOLS_BUILD_DIR));
+        QString cli = coreDir.filePath(QStringLiteral("bin/sony2fuji"));
+        if (!QFileInfo::exists(cli)) cli = coreDir.filePath(QStringLiteral("sony2fuji"));
+        QTemporaryDir tempDir;
+        const QDir root(tempDir.path());
+        QVERIFY(root.mkpath(QStringLiteral("app/bin")) && root.mkpath(QStringLiteral("app/Shared")));
+        const QString installed = root.filePath(QStringLiteral("app/bin/sony2fuji"));
+        QVERIFY2(QFile::copy(cli, installed), qPrintable(cli));
+
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("RAWLAB_ANALOG_ASSETS_DIR"));
+        rawlab::AnalogFilmState film{};
+        film.enabled = true;
+        const auto render = [&](const QString& name) {
+            const QString out = root.filePath(name);
+            const QJsonObject recipe{
+                {QStringLiteral("schema_version"), 28},
+                {QStringLiteral("processing"), QJsonObject{{QStringLiteral("family"), QStringLiteral("rawlab")},
+                    {QStringLiteral("version"), 4}, {QStringLiteral("quality"), QStringLiteral("standard")}}},
+                {QStringLiteral("input"), QJsonObject{{QStringLiteral("type"), QStringLiteral("raw")},
+                    {QStringLiteral("path"), fixturePath(QStringLiteral("bayer-demosaic.dng"))}}},
+                {QStringLiteral("edits"), QJsonObject{{QStringLiteral("film_emulsion"), film.toJson(false)},
+                    {QStringLiteral("exposure"), QJsonObject{{QStringLiteral("mode"), QStringLiteral("preview")}}}}},
+                {QStringLiteral("output"), QJsonObject{{QStringLiteral("path"), out},
+                    {QStringLiteral("color_space"), QStringLiteral("srgb")}, {QStringLiteral("format"), QStringLiteral("png")}}}};
+            QFile file(root.filePath(QStringLiteral("recipe.json")));
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return QImage();
+            file.write(QJsonDocument(recipe).toJson());
+            file.close();
+            QProcess proc;
+            proc.setProcessEnvironment(env);
+            proc.start(installed, {QStringLiteral("--recipe"), file.fileName(), QStringLiteral("--json")});
+            if (!proc.waitForFinished(60000) || proc.exitCode() != 0) qWarning() << proc.readAll();
+            return QImage(out);
+        };
+        const QImage without = render(QStringLiteral("without.png"));
+        QVERIFY(QFile::link(QDir(QStringLiteral(RAWLAB_SOURCE_ROOT)).filePath(QStringLiteral("Shared/AnalogAssets")),
+                            root.filePath(QStringLiteral("app/Shared/AnalogAssets"))));
+        const QImage with = render(QStringLiteral("with.png"));
+        QVERIFY(!without.isNull() && !with.isNull());
+        QVERIFY(without != with);
+    }
+
+    // 各系列的档位名不同，“Heavy 2”只有两个系列有。面板换系列时必须连档位一起换，否则渲染失败。
+    void filmPanelSwitchesFamiliesWithoutBreakingTheRender() {
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        auto* controller = window->property("controller").value<rawlab::DevelopController*>();
+        QVERIFY(controller != nullptr);
+        QTemporaryDir tempDir;
+        controller->setDataDir(tempDir.path());
+        controller->setAutoSaveTimerEnabled(false);
+        controller->setPreviewLongEdge(128);
+        controller->openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        const auto settled = [&] {
+            return !controller->busy() && controller->settledEpoch() == controller->currentParamEpoch();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+
+        auto* families = window->findChild<QQuickItem*>(QStringLiteral("analogDiffusionFamilyCombo"));
+        auto* presets = window->findChild<QQuickItem*>(QStringLiteral("analogDiffusionPresetCombo"));
+        auto* note = window->findChild<QQuickItem*>(QStringLiteral("analogFilmTakeoverNote"));
+        QVERIFY(families != nullptr && presets != nullptr && note != nullptr);
+        const int count = families->property("count").toInt();
+        QVERIFY(count > 2);
+        for (int index = 0; index < count; ++index) {
+            controller->updateAnalogOpticalDiffusion(
+                {{QStringLiteral("enabled"), true}, {QStringLiteral("family"), QStringLiteral("Shadow-Retaining Mist")},
+                 {QStringLiteral("preset"), QStringLiteral("Heavy 2")}}, false);
+            QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+            QCOMPARE(presets->property("displayText").toString(), QStringLiteral("Heavy 2"));
+            QVERIFY(QMetaObject::invokeMethod(families, "activated", Q_ARG(int, index)));
+            QTRY_VERIFY_WITH_TIMEOUT(settled(), 15000);
+            QVERIFY2(controller->errorMessage().isEmpty(), qPrintable(controller->errorMessage()));
+            const QVariantMap state = controller->analogDiffusion();
+            QCOMPARE(presets->property("displayText").toString(), state.value(QStringLiteral("preset")).toString());
+            QCOMPARE(families->property("displayText").toString(), state.value(QStringLiteral("family")).toString());
+        }
+
+        // 再点一次已选中的系列，档位不能被重置。
+        controller->updateAnalogOpticalDiffusion(
+            {{QStringLiteral("family"), QStringLiteral("Shadow-Retaining Mist")},
+             {QStringLiteral("preset"), QStringLiteral("Heavy 2")}}, false);
+        QVERIFY(QMetaObject::invokeMethod(families, "activated", Q_ARG(int, families->property("currentIndex").toInt())));
+        QCOMPARE(controller->analogDiffusion().value(QStringLiteral("preset")).toString(), QStringLiteral("Heavy 2"));
+
+        // 长说明要折行，不能让整个面板横向滑动。
+        window->show();
+        QObject* dock = window->property("inspectorDock").value<QObject*>();
+        QVERIFY(dock != nullptr && dock->setProperty("activeGroup", QStringLiteral("looks")));
+        auto* panel = window->findChild<QQuickItem*>(QStringLiteral("analogPanel"));
+        QVERIFY(panel != nullptr);
+        QTRY_VERIFY(panel->isVisible());
+        auto* scroll = window->findChild<QQuickItem*>(QStringLiteral("inspectorAdjustmentsScroll"));
+        QVERIFY(scroll != nullptr);
+        QVERIFY(!note->isVisible());
+        controller->applyBundledLook(controller->bundledLooks().constFirst().toMap().value(QStringLiteral("id")).toString());
+        controller->updateAnalogFilmEmulsion({{QStringLiteral("enabled"), true}}, false);
+        QTRY_VERIFY(note->property("visible").toBool());
+        QTRY_VERIFY(note->height() > 0 && note->width() > 0);
+        QTest::qWait(50); // 布局在下一帧才更新
+        QVERIFY(scroll->property("contentWidth").toReal() <= scroll->property("availableWidth").toReal());
+        QVERIFY(note->property("lineCount").toInt() > 1);
+
+        // 本版本不认识的名字要原样显示，不能显示成列表里的别的项。
+        controller->updateAnalogOpticalDiffusion(
+            {{QStringLiteral("family"), QStringLiteral("Unknown Family")},
+             {QStringLiteral("preset"), QStringLiteral("Unknown Grade")}}, false);
+        QTRY_COMPARE(families->property("displayText").toString(), QStringLiteral("Unknown Family"));
+        QTRY_COMPARE(presets->property("displayText").toString(), QStringLiteral("Unknown Grade"));
+        controller->updateAnalogFilmEmulsion({{QStringLiteral("stock"), QStringLiteral("Unknown Stock")}}, false);
+        auto* stock = window->findChild<QQuickItem*>(QStringLiteral("analogFilmStockCombo"));
+        QVERIFY(stock != nullptr);
+        QTRY_COMPARE(stock->property("displayText").toString(), QStringLiteral("Unknown Stock"));
+    }
+
     void analogV26DynamicExtensionLifecycleAndNegativeScan() {
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
@@ -508,7 +665,6 @@ private slots:
         rawlab::DevelopController controller;
         controller.setDataDir(tempDir.path());
         controller.setPreviewLongEdge(128);
-        QCOMPARE(controller.analogAvailable(), false);
 
         MockAnalogState mockState{};
         rawlab_analog_v1 provider{};

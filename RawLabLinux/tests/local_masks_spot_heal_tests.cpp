@@ -267,6 +267,11 @@ bool runCoreCli(const QStringList& args, QString& outError) {
     QString cli = buildDir.filePath(QStringLiteral("bin/sony2fuji"));
     if (!QFileInfo(cli).isExecutable()) cli = buildDir.filePath(QStringLiteral("sony2fuji"));
     QProcess proc;
+    // 与应用用同一份胶片数据；构建目录里的命令行工具自己找不到它。
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("RAWLAB_ANALOG_ASSETS_DIR"),
+               QDir(QStringLiteral(RAWLAB_SOURCE_ROOT)).filePath(QStringLiteral("Shared/AnalogAssets")));
+    proc.setProcessEnvironment(env);
     proc.start(cli, args);
     if (proc.waitForFinished(60000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) return true;
     outError = proc.errorString() + QString::fromUtf8(proc.readAllStandardOutput() + proc.readAllStandardError());

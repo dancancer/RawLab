@@ -347,6 +347,7 @@ Rectangle {
                 id: inspectorScrollView
                 objectName: "inspectorAdjustmentsScroll"
                 anchors.fill: parent
+                contentWidth: availableWidth // long unwrapped text must not let the panel slide sideways
                 enabled: !root.takeoverLocked
                 opacity: root.takeoverLocked ? 0.62 : 1.0
                 clip: true

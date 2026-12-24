@@ -535,6 +535,13 @@ void CatalogRepository::loadMasterRecipes() {
 }
 
 void CatalogRepository::refreshAnalog() {
+    // 核心只认安装后的目录布局；从源码目录运行时由这里告诉它胶片数据在哪。
+    if (!assetsRoot_.isEmpty() && !qEnvironmentVariableIsSet("RAWLAB_ANALOG_ASSETS_DIR")) {
+        const QString dir = QDir(assetsRoot_).filePath(QStringLiteral("Shared/AnalogAssets"));
+        if (QFileInfo::exists(dir)) {
+            (void)sony2fuji_analog_set_assets_dir(QFile::encodeName(dir).constData());
+        }
+    }
     uint32_t caps = 0u;
     analogAvailable_ = (sony2fuji_analog_available(&caps) != 0);
     analogCaps_ = analogAvailable_ ? caps : 0u;

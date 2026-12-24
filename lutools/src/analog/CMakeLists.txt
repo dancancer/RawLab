@@ -31,6 +31,9 @@ elseif(ANDROID OR SONY2FUJI_ENABLE_GLES)
         list(APPEND RAWLAB_ANALOG_SOURCES gpu/gles_analog.cpp)
     endif()
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND RAWLAB_ANALOG_SOURCES platform/linux_assets.cpp)
+endif()
 
 add_library(rawlab_analog_objects OBJECT ${RAWLAB_ANALOG_SOURCES})
 
