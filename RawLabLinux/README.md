@@ -50,9 +50,19 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
   2. 把其中的 `.desktop` 放进 `~/.local/share/applications/`，把 `Exec=` 后的 `rawlab` 改成 AppImage 的完整路径，路径含空格时加英文双引号。
   3. 把 `.png` 放进 `~/.local/share/icons/hicolor/256x256/apps/`，再重新登录。
 - 提示缺少 FUSE 时，在命令后加 `--appimage-extract-and-run`。
-- 启动约 25 秒没有窗口，多半是桌面的 portal 服务没有响应，可用 `QT_QPA_PLATFORMTHEME=none` 启动，此时文件对话框改用 Qt 自带的。
+- 桌面的 portal 服务没有响应时，启动最多多等 3 秒，这次运行改用 Qt 自带的文件对话框，并在终端输出一行说明。自己设了 `QT_QPA_PLATFORMTHEME` 就不做这项检查。
 - 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库；缺库时脚本会列出名字，也可以把它们放进 `LD_LIBRARY_PATH` 指定的目录。
 - 显卡驱动、X11、Wayland 和字体相关的库一律用系统自带的，清单在 `make_appdir.py` 的 `SYSTEM_LIBS`。
+
+## 检查更新
+
+应用启动后向 GitHub 查询最新的正式版本，24 小时内最多自动查询一次，也可以在“关于 RawLab”里手动查询。GitHub 会看到你的 IP 地址；请求里没有照片、编辑或文件名。默认开启，可在同一窗口关闭。
+
+- 有新版本时菜单栏右侧出现提示，点击打开 GitHub 发布页；应用不会自己下载或替换文件。
+- 只认附有 `RawLab-Linux-<版本>-x86_64.AppImage` 的正式发布，草稿和预发布不会提示。
+- 开关、上次查询的时间和已知的新版本记在 `<数据目录>/updates.json`。`--smoke` 不会联网。
+
+`RAWLAB_UPDATE_SCREENSHOT_DIR=<目录> ./update_tests` 会顺带保存六种语言下各状态的截图。
 
 ## AI 降噪
 
