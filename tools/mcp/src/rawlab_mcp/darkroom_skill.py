@@ -251,13 +251,14 @@ def settle_image_masks(
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None, list[str]]:
     """After an edit that involves an image mask, report what the window refused and go on from the masks it now holds.
 
-    Any other edit comes back unchanged.
+    The user may have added the image mask during the session, so the window's reply counts too. Any other edit comes back unchanged.
     """
-    if not mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack]):
+    state_ui = apply_resp.get("state_ui")
+    held = state_ui.get("local.masks") if isinstance(state_ui, dict) else None
+    if not mentions_raster([current_ui.get("local.masks"), next_ui.get("local.masks"), mask_stack, held]):
         return next_ui, mask_stack, []
     refused = [str(fid) for fid in apply_resp.get("clamped_fields") or []]
-    if isinstance(apply_resp.get("state_ui"), dict):
-        held = apply_resp["state_ui"].get("local.masks")
+    if isinstance(state_ui, dict):
         next_ui = {key: value for key, value in next_ui.items() if key != "local.masks"} | ({"local.masks": held} if held else {})
     return next_ui, None if "local.masks" in refused else mask_stack, refused
 

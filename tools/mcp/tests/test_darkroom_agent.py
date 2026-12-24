@@ -286,6 +286,41 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused["turns"][0]["clamped_fields"], ["local.masks"])
         self.assertIsNone(refused["final_mask_stack"])
 
+    def test_an_image_mask_the_user_adds_during_a_session_is_kept(self) -> None:
+        subject = {"id": "subject", "components": [{"id": "c", "kind": "raster", "raster": {
+            "width": 8, "height": 4, "encoding": "zlib-r8"}}], "adjustments": {}}
+        sky = {"id": "sky", "components": [{"id": "sky-c1", "kind": "linear_gradient"}], "adjustments": {}}
+        case = {
+            "session_id": "added",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 9.0}}],
+        }
+
+        class Window(_ReplayMockBackend):
+            """A window whose user selects the subject while the model plans its first turn."""
+
+            layers = [subject]
+
+            def apply_edits(self, **arguments) -> dict:
+                self.layers = self.layers if arguments.get("mask_stack") is None else arguments["mask_stack"]
+                return {**super().apply_edits(**arguments), "state_ui": {"local.masks": {"layers": self.layers}}}
+
+        class AddSky(_ReplayVlmClient):
+            """Adds a sky layer to the masks it was shown, on the second turn."""
+
+            def next_turn(self, telemetry, step_index, **arguments):
+                turn = super().next_turn(telemetry, step_index, **arguments)
+                listed = (telemetry["current_ui_state"].get("local.masks") or {}).get("layers", [])
+                return {**turn, "mask_stack": [*listed, sky]} if step_index > 1 else turn
+
+        window = Window(case)
+        client = AddSky([{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}}] * 2)
+        result = DarkroomAgentOrchestrator(vlm_client=client, backend=window).run(intent="Darken the sky", session_id="added")
+        self.assertTrue(result.ok, result.error_message)
+        self.assertEqual([seen["current_ui_state"].get("local.masks") for seen in client.observed_telemetry], [None, {"layers": [subject]}])
+        self.assertEqual(window.layers, [subject, sky], "the next turn must build on the image mask the user added")
+        self.assertEqual(result.final_ui_state["local.masks"], {"layers": [subject, sky]})
+
     def test_sessions_without_image_masks_ignore_what_the_window_reports(self) -> None:
         shape = [{"id": "a", "components": [], "adjustments": {}}]
         case = {
