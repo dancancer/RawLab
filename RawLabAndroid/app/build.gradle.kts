@@ -35,6 +35,14 @@ val verifiedRumSdk = provider {
     aar
 }
 
+// 选择主体的推理运行库：-PrawlabOnnxRuntime=<scripts/build-onnxruntime.sh 的输出目录>。不传时应用不含它，功能显示为不支持。
+val onnxRuntime = providers.gradleProperty("rawlabOnnxRuntime").orNull?.let(::File)?.also { root ->
+    val pin = Properties().apply { rootDir.resolve("scripts/onnxruntime.properties").reader().use(::load) }
+    val library = root.resolve("jniLibs/arm64-v8a/libonnxruntime.so")
+    if (!library.isFile || library.sha256() != pin.getProperty("ORT_ANDROID_SHA256"))
+        throw GradleException("$library is missing or does not match scripts/onnxruntime.properties. Build it with `bash scripts/build-onnxruntime.sh`.")
+}
+
 fun VariantDimension.usageProfile(preferences: String, environment: String, defaultEnabled: Boolean) {
     buildConfigField("String", "USAGE_PREFERENCES", "\"$preferences\"")
     buildConfigField("String", "RUM_ENVIRONMENT", "\"$environment\"")
@@ -110,6 +118,7 @@ val prepareAssets by tasks.registering(Sync::class) {
         include("film_pack_v4.rfilm", "diffusion_catalog.roptics")
     }
     from(repo.resolve("Shared/master-recipes.json"))
+    from(repo.resolve("Shared/ai-models/catalog.json")) { rename { "ai-models.json" } }
     from(repo.resolve("RawLabMac/Resources/MasterRecipes")) { into("MasterRecipes"); include("*.cube") }
     from(repo.resolve("RawLabMac/Resources/MasterRecipeIcons")) { into("MasterRecipeIcons"); include("*.png") }
     from(repo.resolve("RawLabMac/Resources")) { include("AppIcon.png") }
@@ -136,6 +145,7 @@ val prepareAssets by tasks.registering(Sync::class) {
             "libjpeg-turbo-LICENSE.md", "libjpeg-turbo-README.ijg", "libspng-LICENSE.txt")
     }
     from("src/main/notices") { into("licenses") }
+    if (onnxRuntime != null) from(onnxRuntime.resolve("licenses")) { into("licenses/onnxruntime") }
     from(hdrCodecSources.map { it[0] }) { into("licenses/libultrahdr"); include("LICENSE", "LICENSE-*") }
     for ((source, name) in listOf(
         "third_party/image_io/LICENSE" to "image_io-LICENSE",
@@ -171,7 +181,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared")
+                arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared",
+                    "-DRAWLAB_ANDROID_ONNXRUNTIME=${onnxRuntime?.absolutePath.orEmpty()}")
             }
         }
         usageProfile(preferences = "usage_analytics", environment = "PROD", defaultEnabled = true)
@@ -198,6 +209,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     sourceSets["main"].assets.srcDir(generatedAssets)
+    if (onnxRuntime != null) sourceSets["main"].jniLibs.srcDir(onnxRuntime.resolve("jniLibs"))
     sourceSets["debug"].assets.srcDir(layout.buildDirectory.dir("generated/x3fNotices/Debug"))
     sourceSets["release"].assets.srcDir(layout.buildDirectory.dir("generated/x3fNotices/Release"))
     sourceSets["androidTest"].assets.srcDir(testAssets)

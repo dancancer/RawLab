@@ -340,7 +340,7 @@ extension ContentView {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
-                    if loading.showsTopProgressLine {
+                    if loading.showsTopProgressLine && (!loading.delaysTopProgressLine || delayedActivityBannerVisible) {
                         previewProgressLine
                     }
                     if viewModel.hasImage && !photoViewing.previewOnly && !workingSettings.isHDREditing && !viewModel.isLookAvailable(for: workingSettings) {

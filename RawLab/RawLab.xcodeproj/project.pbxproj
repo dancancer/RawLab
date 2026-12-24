@@ -254,6 +254,8 @@
 		F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000005 /* ContentView+MaskAndHeal.swift */; };
 		F40000010000000000000006 /* IOSLocalMasksWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */; };
 		F40000010000000000000007 /* IOSSpotHealWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */; };
+		F40000010000000000000008 /* EditorCoordinator+ImageMask.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000008 /* EditorCoordinator+ImageMask.swift */; };
+		F40000010000000000000009 /* IOSImageMaskControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000009 /* IOSImageMaskControls.swift */; };
 		E6B000010000000000000001 /* HDRCanvasRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000001 /* HDRCanvasRenderer.swift */; };
 		E6B000010000000000000002 /* HDRCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000002 /* HDRCanvasView.swift */; };
 		E6B000010000000000000003 /* HDRImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000003 /* HDRImageExport.swift */; };
@@ -623,6 +625,8 @@
 		F40000020000000000000005 /* ContentView+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView+MaskAndHeal.swift"; path = "RawLab/UI/Editor/ContentView+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSLocalMasksWorkspaceView.swift"; path = "RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift"; sourceTree = SOURCE_ROOT; };
 		F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSSpotHealWorkspaceView.swift"; path = "RawLab/UI/Panels/IOSSpotHealWorkspaceView.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000008 /* EditorCoordinator+ImageMask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EditorCoordinator+ImageMask.swift"; path = "RawLab/UI/EditorState/EditorCoordinator+ImageMask.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000009 /* IOSImageMaskControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSImageMaskControls.swift"; path = "RawLab/UI/Panels/IOSImageMaskControls.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -914,6 +918,8 @@
 				F40000020000000000000005 /* ContentView+MaskAndHeal.swift */,
 				F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */,
 				F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */,
+				F40000020000000000000008 /* EditorCoordinator+ImageMask.swift */,
+				F40000020000000000000009 /* IOSImageMaskControls.swift */,
 				D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */,
 				8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */,
 				A84500000000000000000012 /* IOSXmpPresetImportView.swift */,
@@ -1518,6 +1524,8 @@
 				F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */,
 				F40000010000000000000006 /* IOSLocalMasksWorkspaceView.swift in Sources */,
 				F40000010000000000000007 /* IOSSpotHealWorkspaceView.swift in Sources */,
+				F40000010000000000000008 /* EditorCoordinator+ImageMask.swift in Sources */,
+				F40000010000000000000009 /* IOSImageMaskControls.swift in Sources */,
 				B3D998046DAF5568B14233EF,
 				D8A16E4C92B04F35817CC001,
 				6BD98E141C695971B42798C6,

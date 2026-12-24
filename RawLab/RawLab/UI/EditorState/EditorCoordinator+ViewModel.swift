@@ -59,3 +59,18 @@ extension RawEditorViewModel: EditorCoordinatorBackend {
         }
     }
 }
+
+/// 交给 `onChange` 比较的大块设置。直接传值时，每份几 KB 的设置会留在编辑页的视图里，再被外面几十层修饰逐层复制，
+/// 能用满 iPhone 主线程 1 MB 的栈；这里只在视图里留一个引用，比较的仍是内容。
+struct ObservedValue<Value: Equatable>: Equatable {
+    private final class Box {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+    private let box: Box
+    var value: Value { box.value }
+
+    init(_ value: Value) { box = Box(value) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.box === rhs.box || lhs.value == rhs.value }
+}

@@ -1,13 +1,7 @@
 import CoreGraphics
-import CryptoKit
 import Foundation
 import RawLabKit
-
-enum SubjectMaskState {
-    case idle
-    case running(SubjectMaskRequest)
-    case failed(SubjectMaskFailure)
-}
+import RawLabNative
 
 extension EditorModel {
     private static let subjectMaskQueue = DispatchQueue(label: "rawlab.subject-mask", qos: .userInitiated)
@@ -68,8 +62,7 @@ extension EditorModel {
         subjectMaskState = .idle
     }
 
-    /// 畸变校正会移动画面内容，而冻结的蒙版不跟着动，主体边缘可能错开，要提醒用户重新选择。
-    /// 生成蒙版时的镜头设置记在它的 source 里，跟着蒙版复制、保存和撤销。没有这个记录的蒙版无从判断，不参与。
+    /// 蒙版的镜头记录与现在的镜头设置不符时提醒用户重新选择。
     func updateSubjectMaskAlignment() {
         let mark = lensMark(of: settings)
         if toolState.subjectMaskLensMark != mark {
@@ -77,29 +70,12 @@ extension EditorModel {
             // 上一次选择失败的说明针对旧的镜头设置，不能盖住或冒充下面的提醒。
             if case .failed = subjectMaskState { subjectMaskState = .idle }
         }
-        let made = settings.localMaskSettings.layers.flatMap(\.components).compactMap { component -> Substring? in
-            guard case .raster(let raster) = component.payload, let source = raster.source,
-                  let prefix = source.range(of: Self.lensMarkPrefix, options: .backwards) else { return nil }
-            // 别的工具也可能写出相似的 source，格式不完全相符的不当作记录。
-            let value = source[prefix.upperBound...]
-            let isMark = value == "off" || (value.count == 8 && value.allSatisfy { "0123456789abcdef".contains($0) })
-            return isMark ? source[prefix.lowerBound...] : nil
-        }
-        let misaligned = !made.isEmpty && !made.contains { $0 == mark }
+        let misaligned = mark.isMisaligned(with: settings.localMaskSettings)
         if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
     }
 
-    private static let lensMarkPrefix = ";lens="
-
-    /// 镜头设置里影响画面位置的部分。暗角和去紫边不移动画面；没开或用不了畸变校正时，其余几项也不起作用。
-    private func lensMark(of settings: Adjustments) -> String {
-        let lens = settings.lensSettings
-        guard canUseLensCorrection, lens.distortion else { return Self.lensMarkPrefix + "off" }
-        // 切回自动匹配后，上次手动选的配置编号还留着但不起作用，所以用核心实际采用的编号。
-        let parts = [String(lens.autoCrop), lens.coreProfileID,
-                     lens.focalLength.map { "\($0)" } ?? "", lens.cropFactor.map { "\($0)" } ?? ""]
-        let digest = SHA256.hash(data: Data(parts.joined(separator: "\n").utf8))
-        return Self.lensMarkPrefix + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    private func lensMark(of settings: Adjustments) -> SubjectMaskLensMark {
+        SubjectMaskLensMark(settings.lensSettings, correctionAvailable: canUseLensCorrection)
     }
 
     private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>, detectedWith snapshot: Adjustments) {
@@ -111,9 +87,7 @@ extension EditorModel {
         }
         let raster: LocalMaskRaster
         switch result {
-        case .success(let value):
-            raster = LocalMaskRaster(width: value.width, height: value.height, data: value.data,
-                                     source: (value.source ?? "") + lensMark(of: snapshot)) ?? value
+        case .success(let value): raster = value.marked(lensMark(of: snapshot))
         case .failure(let error): return subjectMaskState = .failed(error as? SubjectMaskFailure ?? .failed)
         }
         guard canAddSubjectMask, !scheduler.interacting else {
@@ -129,5 +103,24 @@ extension EditorModel {
             return subjectMaskState = .failed(.stackFull)
         }
         subjectMaskState = .idle
+    }
+}
+
+extension RenderEngine {
+    func maskSpaceImage(_ url: URL, settings: Adjustments, edge: Int, shouldCancel: @escaping () -> Bool) throws -> CGImage {
+        var neutral = settings.subjectMaskInputSettings()
+        let render = { [self] (settings: Adjustments) in
+            try self.render(url, settings: settings, lut: nil, edge: edge, viewportPreview: true,
+                            includeStatistics: false, includeClipping: false, shouldCancel: shouldCancel)
+        }
+        let rendered: RenderedImage?
+        do {
+            rendered = try render(neutral)
+        } catch RenderError.aiNotReady {
+            neutral.aiDenoiseEnabled = false
+            rendered = try render(neutral)
+        }
+        guard let image = rendered?.image else { throw SubjectMaskFailure.failed }
+        return image
     }
 }

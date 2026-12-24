@@ -155,6 +155,8 @@
 "中间调" = "Mitteltöne";
 "临时选择" = "Vorläufige Auswahl";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Um aktive Geräte zu zählen, speichert die App eine zufällig erzeugte Installations-ID auf diesem Gerät. Sie enthält keine personenbezogenen Daten und wird gelöscht, wenn Sie die Analyse deaktivieren.";
+"主体" = "Motiv";
+"主体轮廓太复杂，蒙版超出大小上限。" = "Der Umriss des Motivs ist zu komplex, die Maske überschreitet die maximale Größe.";
 "乡村秋日 · 古典油画" = "Ländlicher Herbst · klassisches Ölgemälde";
 "乳剂物理光晕 (Halation)" = "Emulsions-Halation";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "Cloud-Upload ist derzeit nicht verfügbar. Bitte speichern Sie das Diagnosepaket auf dem Gerät und senden Sie es manuell.";
@@ -238,6 +240,8 @@
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "Falschfarben: Blau für Schatten, Bernstein über Referenzweiß, Pink über der Displaykapazität.";
 "停止导入" = "Import stoppen";
 "停用" = "Aus";
+"停用此图层的调整" = "Anpassungen dieser Ebene deaktivieren";
+"停用此组件" = "Diese Komponente deaktivieren";
 "允许使用统计" = "Nutzungsanalyse erlauben";
 "元数据匹配" = "Metadatenübereinstimmung";
 "元数据隐私" = "Metadaten-Datenschutz";
@@ -367,7 +371,10 @@
 "同步调整" = "Anpassungen synchronisieren";
 "向右旋转 90°" = "90° nach rechts drehen";
 "向左旋转 90°" = "90° nach links drehen";
+"启用" = "Aktivieren";
 "启用捕获锐化" = "Erfassungsschärfung aktivieren";
+"启用此图层的调整" = "Anpassungen dieser Ebene aktivieren";
+"启用此组件" = "Diese Komponente aktivieren";
 "启用黑白" = "Schwarzweiß aktivieren";
 "吸管取样" = "Pipetten-Probe";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Benannte Weißabgleich-Vorgaben können nicht direkt in Kelvin/Farbton umgerechnet werden und wurden übersprungen.";
@@ -381,6 +388,7 @@
 "圆度" = "Rundheit";
 "在参考视图中对比" = "In Referenzansicht vergleichen";
 "在照片上取色并上下拖动" = "Wählen Sie eine Farbe im Foto und ziehen Sie nach oben oder unten";
+"在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Wählen Sie Einzelaufnahme und speichern Sie Originale auch auf der Speicherkarte. Livebilder und Miniaturbilder bestätigen nicht, dass Originale gespeichert wurden.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Öffnen Sie die Smartphone-Verbindung an der Kamera und prüfen Sie Wi-Fi-Name und Passwort. Sie können auch in den System-Wi-Fi-Einstellungen verbinden und dann zurückkehren.";
 "在系统 Wi-Fi 设置连接" = "In den System-Wi-Fi-Einstellungen verbinden";
@@ -524,6 +532,7 @@
 "已保存的原件缺失或已改变，无法打开。" = "Das gespeicherte Original fehlt oder wurde geändert und kann nicht geöffnet werden.";
 "已保存调色快照" = "Bearbeitungsschnappschuss gesichert";
 "已允许使用统计；可随时关闭。" = "Die Nutzungsanalyse ist erlaubt. Sie können sie jederzeit deaktivieren.";
+"已关闭" = "Aus";
 "已到上限" = "Obergrenze erreicht";
 "已到下限" = "Untergrenze erreicht";
 "已匹配镜头" = "Objektiv zugeordnet";
@@ -646,8 +655,10 @@
 "所选照片：%@" = "Ausgewähltes Foto: %@";
 "所选调整与目标不兼容，请调整范围或跳过目标。" = "Diese Anpassungen sind mit dem Foto nicht kompatibel. Ändern Sie den Umfang oder überspringen Sie es.";
 "手动" = "Manuell";
+"手动修改选区" = "Auswahl von Hand ändern";
 "手动指定等效焦距" = "35-mm-Brennweite überschreiben";
 "手动源" = "Manuelle Quelle";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.";
 "手动连接 Wi-Fi" = "Manuell mit Wi-Fi verbinden";
 "手动选片" = "Manuelle Auswahl";
 "打开" = "Öffnen";
@@ -702,6 +713,7 @@
 "撤销 %@ 张" = "Fotos rückgängig machen: %@";
 "操作已失效" = "Vorgang nicht mehr gültig";
 "操作未完成，请重试。" = "Der Vorgang ist nicht abgeschlossen. Versuchen Sie es erneut.";
+"擦除" = "Radieren";
 "收起其他方案" = "Weitere Optionen ausblenden";
 "收起直方图" = "Histogramm ausblenden";
 "改用中性外观" = "Auf neutralen Look wechseln";
@@ -826,6 +838,7 @@
 "显示图像" = "Anzeigebild";
 "显示密码" = "Passwort anzeigen";
 "显示对焦点" = "Fokuspunkt anzeigen";
+"显示或隐藏洋红色的蒙版区域，不影响调整效果" = "Maskenbereich in Magenta ein- oder ausblenden, ohne die Anpassungen zu ändern";
 "智能修图助手（v0.18 预留）" = "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)";
 "智能助手" = "Intelligenter Assistent";
 "暂不支持三光源（DNG 1.6）相机配置文件。" = "Kameraprofile mit drei Lichtarten (DNG 1.6) werden derzeit nicht unterstützt.";
@@ -925,7 +938,6 @@
 "横向色差未应用" = "Laterale chromatische Aberration nicht korrigiert";
 "横向色差标定不可用" = "Kalibrierung der lateralen chromatischen Aberration nicht verfügbar";
 "橙" = "Orange";
-"橡皮" = "Radierer";
 "正在上传…" = "Wird hochgeladen…";
 "正在保存" = "Wird gespeichert";
 "正在保存照片…" = "Fotos werden gespeichert…";
@@ -955,6 +967,7 @@
 "正在生成效果预览…" = "Vorschau wird erstellt…";
 "正在生成预览…" = "Vorschauen werden erstellt …";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Detaillierte Diagnoseprotokolle werden aufgezeichnet (wird nach 30 Minuten oder nach dem nächsten Neustart automatisch beendet). Reproduzieren Sie das Problem und speichern oder senden Sie das Paket.";
+"正在识别主体…" = "Motiv wird erkannt …";
 "正在读取镜头信息…" = "Objektivinformationen werden gelesen…";
 "正在连接相机…" = "Verbindung zur Kamera wird hergestellt …";
 "正在验证访问凭据…" = "Zugangsdaten werden geprüft…";
@@ -968,6 +981,7 @@
 "此 XMP 文件为参数预设，不含 LUT 查找表" = "Diese XMP-Datei ist ein parametrisches Preset ohne LUT-Tabelle";
 "此 XMP 文件没有可导入的调整参数。" = "Diese XMP-Datei enthält keine übertragbaren Anpassungsparameter.";
 "此像素不可取样。" = "Dieses Pixel kann nicht erfasst werden.";
+"此图层已停用，调整不会生效。" = "Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung.";
 "此外观已不在外观库中。" = "Dieser Look ist nicht mehr in der Look-Bibliothek enthalten.";
 "此外观无法读取，可能已损坏或来自不兼容版本。" = "Dieser Look kann nicht gelesen werden. Er ist möglicherweise beschädigt oder stammt aus einer inkompatiblen Version.";
 "此快照已损坏并被隔离，无法应用。" = "Dieser Schnappschuss ist beschädigt und isoliert und kann nicht angewendet werden.";
@@ -979,6 +993,7 @@
 "此照片的调整保留原处理版本。" = "Dieses Foto behält seine bisherige Verarbeitungsversion.";
 "此蓝牙连接无法完成配对，请手动连接相机 Wi-Fi。" = "Diese Bluetooth-Verbindung kann die Kopplung nicht abschließen. Verbinden Sie manuell mit dem Kamera-Wi-Fi.";
 "此设备不支持蓝牙连接，请手动连接相机 Wi-Fi。" = "Dieses Gerät unterstützt kein Bluetooth. Verbinden Sie manuell mit dem Kamera-Wi-Fi.";
+"此设备不支持选择主体。" = "„Motiv auswählen“ wird auf diesem Gerät nicht unterstützt.";
 "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。" = "Dieses Gerät unterstützt den Export von ProRAW-Fotos im HDR-Modus noch nicht.";
 "此输入不支持镜头校正" = "Objektivkorrektur für diese Eingabe nicht unterstützt";
 "此连接方式不能接收卡内原件，软件快门已停用。" = "Diese Verbindung kann keine Kartenoriginale empfangen. Der Auslöser in der App ist deaktiviert.";
@@ -1001,6 +1016,7 @@
 "没有可处理目标，请重新选择照片。" = "Keine Fotos zum Verarbeiten übrig. Wählen Sie erneut Fotos aus.";
 "没有可复制的调整，请选择其他范围。" = "Keine Anpassungen zum Kopieren. Wählen Sie einen anderen Umfang.";
 "没有可映射的调整参数。" = "Keine übertragbaren Anpassungsparameter.";
+"没有找到明显的主体。" = "Es wurde kein eindeutiges Motiv gefunden.";
 "没有找到相机。请保持相机处于等待连接画面。" = "Keine Kamera gefunden. Lassen Sie die Kamera im Bildschirm zum Warten auf eine Verbindung.";
 "没有新的照片" = "Keine neuen Fotos";
 "没有符合筛选条件的照片。" = "Keine Fotos entsprechen dem aktuellen Filter.";
@@ -1056,6 +1072,7 @@
 "照片或调整已变化，请重新确认重置。" = "Das Foto oder seine Anpassungen haben sich geändert. Bestätigen Sie das Zurücksetzen erneut.";
 "照片格式" = "Fotoformat";
 "照片缺少有效焦距，未应用校正" = "Keine gültige Brennweite; Korrektur nicht angewendet";
+"照片设置已变化，请重新选择主体。" = "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.";
 "物理柔光镜" = "Optische Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Gekoppeltes Korn (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Die verfügbaren Parameterbereiche können die Wirkung des Rezepts nicht vollständig erhalten. Brechen Sie ab oder bestätigen Sie separat das Zurücksetzen aller Anpassungen.";
@@ -1256,6 +1273,7 @@
 "蒙版叠加" = "Maskenüberlagerung";
 "蒙版名称" = "Maskenname";
 "蒙版强度" = "Maskenstärke";
+"蒙版数据已达上限，请先删除不用的蒙版。" = "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.";
 "蓝" = "Blau";
 "蓝光波长" = "Blau-Wellenlänge";
 "蓝原色" = "Blau-Primärfarbe";
@@ -1372,6 +1390,7 @@
 "输出锐化" = "Ausgabeschärfung";
 "输出颜色" = "Ausgangsfarbraum";
 "边界比例仅供观察，不能据此判定配置或风格错误。" = "Grenzwerte dienen nur zur Beobachtung; daraus lässt sich kein Fehler in Konfiguration oder Look ableiten.";
+"边缘羽化" = "Kantenweichheit";
 "边缘蒙版预览" = "Kantenmasken-Vorschau";
 "边缘边界" = "Randbehandlung";
 "过渡羽化" = "Übergangsweichzeichnung";
@@ -1381,6 +1400,7 @@
 "返回批量集合" = "Zur Stapelsammlung zurück";
 "返回调整后" = "Nachher anzeigen";
 "还没有导入记录" = "Noch kein Importverlauf";
+"这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske.";
 "进入纯预览" = "Reine Vorschau öffnen";
 "连接前准备" = "Vor dem Verbinden";
 "连接未完成。请保持相机唤醒，重新查找并连接。" = "Die Verbindung wurde nicht abgeschlossen. Lassen Sie die Kamera aktiv und suchen Sie erneut nach ihr, um eine Verbindung herzustellen.";
@@ -1397,6 +1417,8 @@
 "选区不透明度" = "Komponentendeckkraft";
 "选择" = "Auswählen";
 "选择一张照片即可比较方案；也可以展开高级设置手动配置。" = "Wählen Sie ein Foto, um die Optionen zu vergleichen, oder öffnen Sie die erweiterten Einstellungen für eine manuelle Konfiguration.";
+"选择主体" = "Motiv auswählen";
+"选择主体失败，请重试。" = "Das Motiv konnte nicht ausgewählt werden. Versuchen Sie es erneut.";
 "选择参考图" = "Referenzbild auswählen";
 "选择外部参考图像" = "Externes Referenzbild auswählen";
 "选择曲线文件…" = "Kurvendatei auswählen…";

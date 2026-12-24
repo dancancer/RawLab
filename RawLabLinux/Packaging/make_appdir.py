@@ -40,6 +40,11 @@ QT_PLUGINS = (
     "wayland-graphics-integration-client/libqt-plugin-wayland-egl.so",
     "wayland-decoration-client/libadwaita.so", "wayland-decoration-client/libbradient.so",
 )
+# Qt's TLS plugin opens these at run time, so no NEEDED entry names them. The AI model download uses HTTPS.
+RUNTIME_LIBS = ("libssl.so.3", "libcrypto.so.3")
+# RawLab only lists cameras on USB ports. lumix is Wi-Fi only; ax203, tp6801 and st2205 are picture frames on other
+# ports; docupen is a pen scanner. Without them the package loses 27 libraries, among them curl, GnuTLS and libgd.
+UNUSED_CAMERA_DRIVERS = frozenset({"lumix", "ax203", "tp6801", "st2205", "docupen"})
 # QtQuick.Controls pulls in every style; the app always selects Basic.
 UNUSED_QML = re.compile(r"^QtQuick/Controls/(Fusion|Imagine|Material|Universal|FluentWinUI3)(/|$)")
 
@@ -51,6 +56,28 @@ DATA_DIRS = (
 )
 LICENSES = ("LICENSE", "LICENSE-RAWLAB-ANALOG-EXCEPTION", "docs/reference/licensing.md",
             "RawLabLinux/ThirdPartyNotices.md")
+# Texts for code inside the core that the core build does not collect itself.
+CORE_LICENSES = {
+    "RawLabMac/Resources/Licenses/LibRaw-COPYRIGHT": "LibRaw-COPYRIGHT",
+    "RawLabMac/Resources/Licenses/LibRaw-LICENSE.LGPL": "LibRaw-LICENSE.LGPL",
+    "RawLabMac/Resources/Licenses/LibRaw-LICENSE.CDDL": "LibRaw-LICENSE.CDDL",
+    "RawLabMac/Resources/Licenses/LibRaw-X3F-BSD.txt": "LibRaw-X3F-BSD.txt",
+    "lutools/third_party/nikon_he/README.md": "nikon-he/README.md",
+    "lutools/third_party/nikon_he/LICENSE.LGPL-2.1": "nikon-he/LICENSE.LGPL-2.1",
+    "lutools/third_party/nlohmann/LICENSE.MIT": "nlohmann-JSON-MIT.txt",
+}
+# The Qt source archives that collect_qt_notices.py reads.
+QT_MODULES = ("qtbase", "qtdeclarative", "qtsvg", "qtwayland")
+
+# From fetch-ai-runtime.sh. The core loads plugins from the ort-plugins folder next to itself.
+AI_PLUGIN = "ort-plugins/libonnxruntime_providers_webgpu.so"
+AI_LICENSES = {"LICENSE": "ONNX-Runtime-LICENSE", "ThirdPartyNotices.txt": "ONNX-Runtime-ThirdPartyNotices.txt",
+               "WebGPU-LICENSE": "ONNX-Runtime-WebGPU-LICENSE",
+               "WebGPU-ThirdPartyNotices.txt": "ONNX-Runtime-WebGPU-ThirdPartyNotices.txt"}
+# Newer official ONNX Runtime builds report the CPU, a device ID and the program path to this host by default.
+TELEMETRY_HOST = b"events.data.microsoft.com"
+# RawLab itself and the AI runtime. main() copies their texts.
+OWN_FILES = ("bin/rawlab", "bin/sony2fuji", "lib/libsony2fuji.so", "lib/libonnxruntime.so.1", f"lib/{AI_PLUGIN}")
 
 
 def run(*args: str | Path, **kw) -> str:
@@ -71,7 +98,11 @@ def dynamic(path: Path) -> tuple[list[str], str]:
     return needed, runpath.group(1) if runpath else ""
 
 
+ORIGINS: dict[Path, Path] = {}  # Every installed file -> where it came from, for collect_licenses.
+
+
 def install(src: Path, dst: Path) -> None:
+    ORIGINS[dst] = src
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)  # Follows symlinks, so libfoo.so.1 arrives as a real file.
 
@@ -90,18 +121,18 @@ def copy_libraries(usr: Path, qt: Path, core: Path) -> None:
     system = ldconfig_paths()
     folders = [core, qt / "lib", *(Path(d) for d in os.environ.get("LD_LIBRARY_PATH", "").split(":") if d)]
     missing = set()
-    pending = [p for p in usr.rglob("*") if is_elf(p)]
+    pending = [*RUNTIME_LIBS, *(name for p in usr.rglob("*") if is_elf(p) for name in dynamic(p)[0])]
     while pending:
-        for name in dynamic(pending.pop())[0]:
-            target = usr / "lib" / name
-            if name in SYSTEM_LIBS or target.exists():
-                continue
-            source = next((d / name for d in folders if (d / name).exists()), system.get(name))
-            if source is None:
-                missing.add(name)
-                continue
-            install(source, target)
-            pending.append(target)
+        name = pending.pop()
+        target = usr / "lib" / name
+        if name in SYSTEM_LIBS or target.exists():
+            continue
+        source = next((d / name for d in folders if (d / name).exists()), system.get(name))
+        if source is None:
+            missing.add(name)
+            continue
+        install(source, target)
+        pending += dynamic(target)[0]
     if missing:
         sys.exit("install the packages that provide: " + " ".join(sorted(missing)))
 
@@ -113,6 +144,73 @@ def set_runpaths(usr: Path, patchelf: list[str]) -> None:
             want = "$ORIGIN" if up == "." else f"$ORIGIN/{up}"
             if dynamic(path)[1] != want:
                 subprocess.run([*patchelf, "--set-rpath", want, str(path)], check=True)
+
+
+def add_qt_licenses(qt: Path, out: Path) -> set[str]:
+    """Copy the checked-in texts for this Qt version and return the names of the Qt files they cover."""
+    version = (qt / "lib/libQt6Core.so.6").resolve().name.removeprefix("libQt6Core.so.")
+    texts = ROOT / f"RawLabLinux/Packaging/licenses/qt-{version}"
+    if not texts.is_dir():
+        sys.exit(f"no licence texts for Qt {version}: {texts} is missing, run collect_qt_notices.py")
+    shutil.copytree(texts, out / texts.name)
+    install(ROOT / "lutools/third_party/lensfun/lgpl-3.0.txt", out / texts.name / "LGPL-3.0.txt")
+    covered = {Path(file["fileName"]).name for module in QT_MODULES
+               for file in json.loads((qt / f"sbom/{module}-{version}.spdx.json").read_text())["files"]
+               if "LGPL-3.0-only" in file["licenseConcluded"]}
+    return covered | {library.name for text in texts.glob("ICU-*-LICENSE.txt")
+                      for library in (qt / "lib").glob(f"libicu*.so.{text.name.split('-')[1]}")}
+
+
+def add_ubuntu_licenses(files: dict[Path, str], out: Path) -> set[Path]:
+    """Copy the texts of the installed packages that own these files; return the files with a known licence."""
+    # Older packages list /lib/... although /lib now points to /usr/lib.
+    paths = {str(path).removeprefix(prefix): path for path in files for prefix in ("", "/usr")}
+    found = subprocess.run(["dpkg", "-S", *paths], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    packages: dict[str, list[Path]] = {}
+    for package, path in re.findall(r"^([^\s,]+): (/.+)$", found, re.MULTILINE):
+        packages.setdefault(package, []).append(paths[path])
+    known = set()
+    sources = ["Files from Ubuntu packages, and where their source code is. Packaging changes only the library search",
+               "path (RUNPATH) of these files. ThirdPartyNotices.md lists the sources of everything else.", ""]
+    for package, owned in sorted(packages.items()):
+        name = package.split(":")[0]
+        text = Path("/usr/share/doc", name, "copyright")
+        if not text.exists():
+            continue
+        known.update(owned)
+        install(text, out / f"ubuntu/{name}.txt")
+        for common in re.findall(r"/usr/share/common-licenses/([\w.+-]*\w)", text.read_text(errors="replace")):
+            install(Path("/usr/share/common-licenses", common), out / "common-licenses" / common)
+        version, source, source_version = run(
+            "dpkg-query", "-W", "-f", "${Version} ${source:Package} ${source:Version}", package).split()
+        sources += [f"{name} {version}", f"  https://launchpad.net/ubuntu/+source/{source}/{source_version}",
+                    *(f"  {files[path]}" for path in owned)]
+    (out / "SOURCES.txt").write_text("\n".join(sources) + "\n")
+    return known
+
+
+def collect_licenses(usr: Path, qt: Path, core: Path) -> None:
+    """Fill share/doc/rawlab/licenses, and stop when a bundled program or library has no known licence."""
+    out = usr / "share/doc/rawlab/licenses"
+    shutil.copytree(core / "licenses", out / "core")
+    shutil.copytree(core / "x3f-rust-licenses", out / "core/x3f-rust")
+    install(core / "x3f-licenses.txt", out / "core/X3F-Dependencies.txt")
+    for text, name in CORE_LICENSES.items():
+        install(ROOT / text, out / "core" / name)
+
+    qt = qt.resolve()
+    qt_files, system_files = {}, {}
+    for path in sorted(p for p in usr.rglob("*") if is_elf(p)):
+        name, source = str(path.relative_to(usr)), ORIGINS[path].resolve()
+        if name not in OWN_FILES:
+            (qt_files if source.is_relative_to(qt) else system_files)[source] = name
+    covered = add_qt_licenses(qt, out)
+    owned = add_ubuntu_licenses(system_files, out)
+    unknown = [f"  {name} from {source}" for source, name in qt_files.items() if source.name not in covered]
+    unknown += [f"  {name} from {source}" for source, name in system_files.items() if source not in owned]
+    if unknown:
+        sys.exit("the licence of these files is not known; system libraries must come from installed packages:\n"
+                 + "\n".join(unknown))
 
 
 def verify(appdir: Path) -> None:
@@ -131,6 +229,8 @@ def verify(appdir: Path) -> None:
                    for n in needed if n not in SYSTEM_LIBS and not (usr / "lib" / n).exists()]
         if path.name in SYSTEM_LIBS:
             errors.append(f"{rel}: system library must not be bundled")
+        if TELEMETRY_HOST in path.read_bytes():
+            errors.append(f"{rel}: uploads usage statistics to Microsoft; pin a version without it")
     # These files are not in git, so a fresh checkout silently misses them.
     looks = usr / "Shared/BundledLooks"
     bad = [look["fileName"] for look in json.loads((looks / "catalog.json").read_text())
@@ -152,6 +252,7 @@ def main() -> None:
     parser.add_argument("--core", type=Path, required=True, help="directory with libsony2fuji.so")
     parser.add_argument("--qt", type=Path, required=True, help="Qt prefix")
     parser.add_argument("--gphoto", type=Path, help="directory with libgphoto2.so.6 and its driver folders")
+    parser.add_argument("--ai-runtime", type=Path, help="folder from fetch-ai-runtime.sh, for a core with AI denoise")
     parser.add_argument("--appdir", type=Path, required=True)
     parser.add_argument("--patchelf", default="patchelf", help="patchelf command line")
     args = parser.parse_args()
@@ -180,10 +281,21 @@ def main() -> None:
         install(args.gphoto / "libgphoto2.so.6", usr / "lib/libgphoto2.so.6")
         for folder in ("libgphoto2", "libgphoto2_port"):
             for source in (args.gphoto / folder).glob("*/*.so"):
-                install(source, usr / "lib" / folder / source.name)
+                if source.stem not in UNUSED_CAMERA_DRIVERS:
+                    install(source, usr / "lib" / folder / source.name)
         for driver in ("libgphoto2/ptp2.so", "libgphoto2_port/usb1.so"):
             if not (usr / "lib" / driver).exists():
                 sys.exit(f"{driver} is not in {args.gphoto}: USB cameras would not work")
+
+    core_has_ai = "libonnxruntime.so.1" in dynamic(args.core / "libsony2fuji.so")[0]
+    if core_has_ai != bool(args.ai_runtime):
+        sys.exit("the core has AI denoise, set RAWLAB_ONNXRUNTIME_ROOT" if core_has_ai
+                 else "RAWLAB_ONNXRUNTIME_ROOT is set, but the core was built without AI denoise")
+    if args.ai_runtime:
+        install(args.ai_runtime / AI_PLUGIN, usr / "lib" / AI_PLUGIN)
+        install(args.ai_runtime / "lib/libonnxruntime.so.1", usr / "lib/libonnxruntime.so.1")
+        for source, name in AI_LICENSES.items():
+            install(args.ai_runtime / source, usr / "share/doc/rawlab" / name)
 
     for data in DATA_DIRS:
         shutil.copytree(ROOT / data, usr / data, dirs_exist_ok=True)
@@ -199,6 +311,7 @@ def main() -> None:
     install(packaging / f"{APP_ID}.png", usr / f"share/icons/hicolor/256x256/apps/{APP_ID}.png")
 
     copy_libraries(usr, args.qt, args.core)
+    collect_licenses(usr, args.qt, args.core)
     subprocess.run(["strip", "--strip-unneeded", usr / "bin/rawlab", usr / "bin/sony2fuji",
                     usr / "lib/libsony2fuji.so"], check=True)
     set_runpaths(usr, shlex.split(args.patchelf))

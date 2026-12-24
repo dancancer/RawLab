@@ -1,6 +1,7 @@
 import AppKit
 import CoreML
 import RawLabKit
+import RawLabNative
 
 /// 选择主体的流程检查。识别函数由测试注入，不依赖本机的 Vision 结果。
 enum SubjectMaskChecks {

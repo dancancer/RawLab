@@ -215,7 +215,7 @@ Branch from `development` and open PRs against `development` (Gitflow). Read [re
 
 ## Privacy
 
-All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)).
+All editing runs locally on-device. Anonymous usage statistics are opt-out and exclude photos, previews, filenames, paths, and EXIF ([RUM contract](docs/reference/rum-analytics.md)). Optional diagnostic logging is off by default, bounded to 30 minutes, redacts local paths and media filenames, and stays offline unless exported ([diagnostic logging contract](docs/reference/diagnostic-logging.md)). Clients with automatic update checks ask GitHub for the latest release about once a day; this is on by default and can be turned off. GitHub sees your IP address, but no photos, edits, filenames, or paths are sent.
 
 ## License
 

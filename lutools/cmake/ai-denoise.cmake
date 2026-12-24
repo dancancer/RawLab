@@ -1,9 +1,25 @@
 option(SONY2FUJI_ENABLE_AI_DENOISE "Build experimental native DualDn support" OFF)
 option(SONY2FUJI_ENABLE_DIRECTML "Use DirectML for Windows DualDn networks" OFF)
+option(SONY2FUJI_ENABLE_SUBJECT_MASK "Build subject selection on Android; desktop AI builds always include it" OFF)
+set(ONNXRUNTIME_ROOT "" CACHE PATH "Unpacked ONNX Runtime C/C++ distribution")
+# 核心库链接推理运行时；ARGN 是随之打开的编译宏。
+function(rawlab_link_ai_runtime runtime)
+    foreach(core_target sony2fuji_core_objects sony2fuji_core sony2fuji)
+        if(TARGET ${core_target})
+            target_compile_definitions(${core_target} PRIVATE ${ARGN})
+            if(core_target STREQUAL "sony2fuji_core_objects")
+                target_link_libraries(${core_target} PRIVATE ${runtime})
+            else()
+                target_link_libraries(${core_target} ${runtime})
+            endif()
+        endif()
+    endforeach()
+endfunction()
 if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
     add_library(rawlab_dualdn_core STATIC src/backends/ai/dualdn_geometry.cpp src/backends/ai/noise_profile.cpp src/backends/ai/raw_noise_estimate.cpp
         src/backends/ai/model_package.cpp src/backends/ai/model_sha256.cpp src/backends/ai/dualdn_bridge.cpp src/backends/ai/dualdn_cache.cpp src/backends/ai/scene_rgb_adapter.cpp
-        src/backends/ai/directml_device_policy.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/ai_diagnostics.cpp src/backends/ai/ansel_math.cpp)
+        src/backends/ai/directml_device_policy.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/ai_diagnostics.cpp src/backends/ai/ansel_math.cpp
+        src/backends/ai/subject/subject_mask_errors.cpp)
     target_include_directories(rawlab_dualdn_core PUBLIC src include PRIVATE third_party)
     target_link_libraries(rawlab_dualdn_core PUBLIC rawlab_cpu_executor)
     if(WIN32)
@@ -38,6 +54,13 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
             SOURCES tests/ai_device_abi_tests.cpp
             INCLUDES third_party
             LIBRARIES sony2fuji_core
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME subject_mask
+            SOURCES tests/ai/subject_mask_tests.cpp
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
+            LIBRARIES sony2fuji_core rawlab_dualdn_core
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
@@ -141,7 +164,6 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
     if(IOS OR ANDROID)
         message(FATAL_ERROR "DualDn is currently validated only for desktop builds")
     endif()
-    set(ONNXRUNTIME_ROOT "" CACHE PATH "Unpacked ONNX Runtime C/C++ distribution")
     find_path(RAWLAB_ORT_INCLUDE onnxruntime_cxx_api.h HINTS "${ONNXRUNTIME_ROOT}/include" NO_DEFAULT_PATH)
     find_library(RAWLAB_ORT_LIBRARY NAMES onnxruntime HINTS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH)
     if(NOT RAWLAB_ORT_INCLUDE OR NOT RAWLAB_ORT_LIBRARY)
@@ -155,7 +177,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/onnxruntime")
         file(CREATE_LINK "${RAWLAB_ORT_LIBRARY}" "${RAWLAB_ORT_LINK_LIBRARY}" SYMBOLIC)
     endif()
-    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_probe.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
+    add_library(rawlab_dualdn_runtime STATIC src/backends/ai/onnx_graph.cpp src/backends/ai/network_graph.cpp src/backends/ai/directml_device.cpp src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_probe.cpp src/backends/ai/linux/vulkan_probe.cpp src/backends/ai/subject/subject_mask_network.cpp src/backends/ai/dualdn_runtime.cpp src/backends/ai/ansel_runtime.cpp src/backends/ai/ai_session.cpp)
     if(SONY2FUJI_ENABLE_DIRECTML)
         if(NOT WIN32 OR NOT EXISTS "${RAWLAB_ORT_INCLUDE}/dml_provider_factory.h")
             message(FATAL_ERROR "DirectML requires Windows and the matching ONNX Runtime DirectML package")
@@ -178,16 +200,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
     target_include_directories(rawlab_dualdn_runtime PUBLIC src PRIVATE third_party)
     target_include_directories(rawlab_dualdn_runtime SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
     target_link_libraries(rawlab_dualdn_runtime PUBLIC rawlab_dualdn_core rawlab_cpu_executor "${RAWLAB_ORT_LINK_LIBRARY}")
-    foreach(core_target sony2fuji_core_objects sony2fuji_core sony2fuji)
-        if(TARGET ${core_target})
-            target_compile_definitions(${core_target} PRIVATE SONY2FUJI_ENABLE_AI_DENOISE)
-            if(core_target STREQUAL "sony2fuji_core_objects")
-                target_link_libraries(${core_target} PRIVATE rawlab_dualdn_runtime)
-            else()
-                target_link_libraries(${core_target} rawlab_dualdn_runtime)
-            endif()
-        endif()
-    endforeach()
+    rawlab_link_ai_runtime(rawlab_dualdn_runtime SONY2FUJI_ENABLE_AI_DENOISE SONY2FUJI_ENABLE_SUBJECT_MASK)
     if(BUILD_TESTING)
         if(TARGET core_tests)
             target_include_directories(core_tests PRIVATE third_party)
@@ -347,4 +360,19 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
             endif()
         endforeach()
     endif()
+endif()
+if(ANDROID AND SONY2FUJI_ENABLE_SUBJECT_MASK)
+    find_path(RAWLAB_ORT_INCLUDE onnxruntime_cxx_api.h HINTS "${ONNXRUNTIME_ROOT}/include" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT RAWLAB_ORT_INCLUDE)
+        message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to the ONNX Runtime built by RawLabAndroid/scripts/build-onnxruntime.sh")
+    endif()
+    # 不链接 libonnxruntime.so：由 android_ort_loader.cpp 在第一次使用时加载。
+    add_library(rawlab_subject_mask_runtime STATIC src/backends/ai/subject/subject_mask_network.cpp src/backends/ai/subject/subject_mask_errors.cpp
+        src/backends/ai/android_ort_loader.cpp src/backends/ai/onnx_graph.cpp src/backends/ai/ai_diagnostics.cpp
+        src/backends/ai/model_sha256.cpp src/backends/ai/directml_device.cpp src/backends/ai/directml_device_policy.cpp
+        src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/linux/vulkan_probe.cpp)
+    target_include_directories(rawlab_subject_mask_runtime PUBLIC src include PRIVATE third_party)
+    target_include_directories(rawlab_subject_mask_runtime SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+    target_link_libraries(rawlab_subject_mask_runtime PUBLIC rawlab_cpu_executor ${CMAKE_DL_LIBS})
+    rawlab_link_ai_runtime(rawlab_subject_mask_runtime SONY2FUJI_ENABLE_SUBJECT_MASK)
 endif()

@@ -10,6 +10,14 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
     public var isEmpty: Bool { layers.isEmpty }
     public var isDefault: Bool { layers.isEmpty }
 
+    /// 画面只取决于起作用的图层；停用、强度为 0 或还没有调整的图层怎么改，照片都不变。
+    /// 图像蒙版例外：任何一层的数据损坏，核心都会拒绝整张照片，所以它们也要相同。羽化总是合法的，不用比。
+    func rendersSamePixels(as other: Self) -> Bool {
+        layers.filter(\.isActive) == other.layers.filter(\.isActive) && rasters.elementsEqual(other.rasters) {
+            $0.width == $1.width && $0.height == $1.height && $0.data == $1.data
+        }
+    }
+
     public var totalBrushPoints: Int {
         layers.reduce(0) { $0 + $1.brushPointCount }
     }
@@ -90,5 +98,16 @@ public struct LocalMaskStackSettings: Equatable, Hashable, Codable {
         guard isValid else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid local mask stack"))
         }
+    }
+}
+
+public extension Adjustments {
+    /// 两份设置渲染出的照片是否一定相同。给还没有调整的蒙版涂抹时，用它省掉整张照片的重算。
+    func rendersSamePixels(as other: Self) -> Bool {
+        if localMaskSettings == other.localMaskSettings { return self == other }
+        guard localMaskSettings.rendersSamePixels(as: other.localMaskSettings) else { return false }
+        var same = self
+        same.localMaskSettings = other.localMaskSettings
+        return same == other
     }
 }

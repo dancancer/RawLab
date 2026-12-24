@@ -7504,22 +7504,6 @@
       "ja": "サポートされている RAW ファイルではありません",
       "zh-Hans": "不是支持的 RAW 文件"
     },
-    "主体": {
-      "de": "Motiv",
-      "en": "Subject",
-      "es": "Sujeto",
-      "fr": "Sujet",
-      "ja": "被写体",
-      "zh-Hans": "主体"
-    },
-    "主体轮廓太复杂，蒙版超出大小上限。": {
-      "de": "Der Umriss des Motivs ist zu komplex, die Maske überschreitet die maximale Größe.",
-      "en": "The subject outline is too complex and the mask exceeds the size limit.",
-      "es": "El contorno del sujeto es demasiado complejo y la máscara supera el tamaño máximo.",
-      "fr": "Le contour du sujet est trop complexe et le masque dépasse la taille maximale.",
-      "ja": "被写体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。",
-      "zh-Hans": "主体轮廓太复杂，蒙版超出大小上限。"
-    },
     "交互预览… {0} × {1} · HDR": {
       "de": "Interaktive Vorschau… {0} × {1} · HDR",
       "en": "Interactive preview… {0} × {1} · HDR",
@@ -8063,14 +8047,6 @@
       "fr": "Préréglage enregistré : {0}",
       "ja": "プリセットを保存しました: {0}",
       "zh-Hans": "已保存预设：{0}"
-    },
-    "已关闭": {
-      "de": "Aus",
-      "en": "Off",
-      "es": "Desactivado",
-      "fr": "Désactivé",
-      "ja": "オフ",
-      "zh-Hans": "已关闭"
     },
     "已匹配配置": {
       "de": "Profil zugeordnet",
@@ -8688,14 +8664,6 @@
       "ja": "別のフォルダの写真を編集中",
       "zh-Hans": "正在编辑另一目录的照片"
     },
-    "正在识别主体…": {
-      "de": "Motiv wird erkannt …",
-      "en": "Finding subject…",
-      "es": "Detectando el sujeto…",
-      "fr": "Détection du sujet…",
-      "ja": "被写体を検出中…",
-      "zh-Hans": "正在识别主体…"
-    },
     "正在预览镜头校正…": {
       "de": "Vorschau der Objektivkorrektur…",
       "en": "Previewing Lens Correction…",
@@ -8808,14 +8776,6 @@
       "ja": "一括書き出しはありません",
       "zh-Hans": "没有批量任务"
     },
-    "没有找到明显的主体。": {
-      "de": "Es wurde kein eindeutiges Motiv gefunden.",
-      "en": "No clear subject was found.",
-      "es": "No se encontró un sujeto claro.",
-      "fr": "Aucun sujet net n’a été trouvé.",
-      "ja": "はっきりした被写体が見つかりませんでした。",
-      "zh-Hans": "没有找到明显的主体。"
-    },
     "洋红蒙版叠加": {
       "de": "Magenta-Maskenüberlagerung",
       "en": "Magenta Mask Overlay",
@@ -8919,14 +8879,6 @@
       "fr": "La photo ou la balance des blancs a changé. Préparez à nouveau le débruitage IA.",
       "ja": "写真またはホワイトバランスが変更されました。AI ノイズ除去を再度準備してください。",
       "zh-Hans": "照片或白平衡已变化，请重新准备 AI 降噪。"
-    },
-    "照片设置已变化，请重新选择主体。": {
-      "de": "Die Fotoeinstellungen haben sich geändert. Wählen Sie das Motiv erneut aus.",
-      "en": "The photo settings changed. Select the subject again.",
-      "es": "Los ajustes de la foto han cambiado. Vuelve a seleccionar el sujeto.",
-      "fr": "Les réglages de la photo ont changé. Sélectionnez à nouveau le sujet.",
-      "ja": "写真の設定が変わりました。もう一度被写体を選択してください。",
-      "zh-Hans": "照片设置已变化，请重新选择主体。"
     },
     "琥珀色比例": {
       "de": "Bernstein-Anteil",
@@ -9095,14 +9047,6 @@
       "fr": "Le brouillon a été traité. Vérifiez à nouveau les réglages finaux.",
       "ja": "下書きを処理しました。最終調整をもう一度確認してください。",
       "zh-Hans": "草稿已处理，请重新检查最终调整。"
-    },
-    "蒙版数据已达上限，请先删除不用的蒙版。": {
-      "de": "Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken.",
-      "en": "Mask data has reached its limit. Delete masks you no longer need first.",
-      "es": "Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites.",
-      "fr": "Les données de masque ont atteint leur limite. Supprimez d’abord les masques inutiles.",
-      "ja": "マスクのデータが上限に達しました。先に不要なマスクを削除してください。",
-      "zh-Hans": "蒙版数据已达上限，请先删除不用的蒙版。"
     },
     "蒙版数量": {
       "de": "Stärke",
@@ -9311,22 +9255,6 @@
       "fr": "Choisissez des photos, puis synchronisez les réglages ou affinez chaque photo.",
       "ja": "写真を選び、調整を同期するか、1枚ずつ微調整できます。",
       "zh-Hans": "选择一组照片，再同步调整或逐张微调。"
-    },
-    "选择主体": {
-      "de": "Motiv auswählen",
-      "en": "Select Subject",
-      "es": "Seleccionar sujeto",
-      "fr": "Sélectionner le sujet",
-      "ja": "被写体を選択",
-      "zh-Hans": "选择主体"
-    },
-    "选择主体失败，请重试。": {
-      "de": "Das Motiv konnte nicht ausgewählt werden. Versuchen Sie es erneut.",
-      "en": "Could not select the subject. Try again.",
-      "es": "No se pudo seleccionar el sujeto. Inténtalo de nuevo.",
-      "fr": "Impossible de sélectionner le sujet. Réessayez.",
-      "ja": "被写体を選択できませんでした。もう一度お試しください。",
-      "zh-Hans": "选择主体失败，请重试。"
     },
     "选择相机 DCP 配置文件": {
       "de": "Kamera-DCP-Profil auswählen",

@@ -11,11 +11,13 @@ rawlab_ios_host_swiftc "${RAWLABKIT_SWIFTC_FLAGS[@]}" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+Preview.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+PresetsAndXMP.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+DraftLifecycle.swift" \
+    "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+ImageMask.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorCoordinator+LookLibrary.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" \
     "$ROOT/RawLab/RawLab/Core/ViewModel/EditorResetTransaction.swift" \
     "$ROOT/RawLab/RawLab/Core/Models/PhotoImportTypes.swift" \
     "$ROOT/RawLab/RawLab/UI/Preview/PhotoZoomGeometry.swift" \
     "$ROOT/RawLab/tests/editing/EditorCoordinatorTests.swift" \
+    "$ROOT/RawLab/tests/editing/ImageMaskChecks.swift" \
     -framework SwiftUI -framework PhotosUI -framework UniformTypeIdentifiers -o "$OUT/editor-coordinator-tests"
 "$OUT/editor-coordinator-tests"
