@@ -1428,6 +1428,11 @@ struct MacAgentTests {
                 check(two.result?["applied_fields"] as? [String] == ["light.contrast"] && two.result?["clamped_fields"] as? [String] == ["local.masks"]
                         && model.settings.localMaskSettings == original, "two mask lists, one \(name), attempt \(attempt): both are refused and reported")
             }
+            let both = try await apply(shape, changes: ["local.masks": second, "light.contrast": 2])
+            check(both.result?["applied_fields"] as? [String] == ["light.contrast"] && both.result?["clamped_fields"] as? [String] == ["local.masks"]
+                    && model.settings.localMaskSettings == original, "a \(name) list in changes next to mask_stack: both are refused and reported")
+            let bothPreview = try await call("render_preview", ["adjustments_override": ["changes": ["local.masks": second], "mask_stack": shape]])
+            check(bothPreview.error?.contains("more than one mask list") == true, "render_preview refuses a \(name) list in changes next to mask_stack")
         }
 
         // 新图层和组件拿到空着的 id，按 id 删除时只少它自己。

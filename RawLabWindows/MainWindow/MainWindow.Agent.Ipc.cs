@@ -131,14 +131,12 @@ public partial class MainWindow : IAgentWindowRpcHandler
             foreach (var prop in chEl.EnumerateObject())
                 changes[prop.Name] = prop.Value.Clone();
         }
-        if (parameters.TryGetProperty("mask_stack", out var msEl))
-        {
-            changes["local.masks"] = msEl.Clone();
-        }
+        JsonElement? maskStack = parameters.TryGetProperty("mask_stack", out var msEl) ? msEl.Clone() : null;
 
         var outcome = await Dispatcher.InvokeAsync(() =>
         {
             agentController.ThrowIfRevoked(sessionId);
+            if (maskStack is { } list) AgentV25ParameterMapper.AddMaskStack(changes, list, documentController.Settings.LocalMasks);
             return ApplyAgentMutation(
                 sessionId,
                 changes,
@@ -215,7 +213,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     }
                 }
                 if (ovEl.TryGetProperty("mask_stack", out var ovMsEl))
-                    ovChanges["local.masks"] = ovMsEl.Clone();
+                    AgentV25ParameterMapper.AddMaskStack(ovChanges, ovMsEl.Clone(), cloned.LocalMasks);
                 // 预览没有 clamped_fields，蒙版没被接受时只能报错，否则代理会把没改过的画面当成结果。
                 var accepted = AgentV25ParameterMapper.ResolveImageMasks(ovChanges, cloned.LocalMasks, cloned.IsHDREditing, out var masksRefused);
                 if (masksRefused)

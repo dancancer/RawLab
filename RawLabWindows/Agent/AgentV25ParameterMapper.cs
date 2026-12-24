@@ -554,6 +554,14 @@ public static partial class AgentV25ParameterMapper
         return WithFreeIds(stack);
     }
 
+    // mask_stack 参数顶替 changes 里的 local.masks；涉及图像蒙版时两份都留下，由 ResolveImageMasks 一起拒绝。
+    public static void AddMaskStack(Dictionary<string, object?> changes, JsonElement list, LocalMaskStackSettings stored)
+    {
+        var both = changes.TryGetValue("local.masks", out var other)
+            && (stored.HasRaster || MentionsRaster(list) || (other != null && MentionsRaster(ToJsonElement(other))));
+        changes[both ? "mask_stack" : "local.masks"] = list;
+    }
+
     // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
     private static LocalMaskStackSettings WithFreeIds(LocalMaskStackSettings stack) => new(
         FreeIds(stack.Layers.Select(l => l.Id).ToList(), "mask", "-").Zip(stack.Layers, (layerId, layer) => layer.With(id: layerId, components:

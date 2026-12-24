@@ -402,6 +402,12 @@ public enum AgentV25AdvancedMapper {
         return givingFreeIDs(to: stack)
     }
 
+    /// mask_stack 参数顶替 changes 里的 local.masks；涉及图像蒙版时两份都留下，由 resolvingImageMasks 一起拒绝。
+    static func addMaskStack(_ list: Any, to changes: inout [String: Any], stored: LocalMaskStackSettings) {
+        if let other = changes["local.masks"], stored.containsRaster || mentionsRaster(other) || mentionsRaster(list) { changes["local_masks"] = other }
+        changes["local.masks"] = list
+    }
+
     /// 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
     static func givingFreeIDs(to stack: LocalMaskStackSettings) -> LocalMaskStackSettings {
         var stack = stack
