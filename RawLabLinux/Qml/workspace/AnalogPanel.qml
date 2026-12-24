@@ -39,6 +39,59 @@ ColumnLayout {
         return out.length > 0 ? out : ["Shadow-Retaining Mist"]
     }
 
+    component DarkCombo: ComboBox {
+        id: combo
+        Layout.preferredHeight: 28
+        focusPolicy: Qt.NoFocus
+        contentItem: Text {
+            leftPadding: 8
+            rightPadding: 22
+            text: combo.displayText
+            color: "#eeeef2"
+            font.pixelSize: 12
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 4
+            color: "#212124"
+            border.width: 1
+            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
+        }
+        delegate: ItemDelegate {
+            width: Math.max(0, combo.width - 8)
+            height: 28
+            highlighted: combo.highlightedIndex === index
+            contentItem: Text {
+                text: modelData
+                color: highlighted ? "#f2ce48" : "#eeeef2"
+                font.pixelSize: 12
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                color: highlighted ? "#41454d" : "transparent"
+            }
+        }
+        popup: Popup {
+            y: combo.height + 2
+            width: combo.width
+            padding: 4
+            contentItem: ListView {
+                clip: true
+                implicitHeight: Math.min(contentHeight, 320)
+                model: combo.popup.visible ? combo.delegateModel : null
+                currentIndex: combo.highlightedIndex
+            }
+            background: Rectangle {
+                radius: 5
+                color: "#292c32"
+                border.width: 1
+                border.color: "#444449"
+            }
+        }
+    }
+
     Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: 1
@@ -58,10 +111,9 @@ ColumnLayout {
             font.weight: Font.DemiBold
         }
 
-        Switch {
+        DarkSwitch {
             objectName: "analogDiffusionSwitch"
-            checked: Boolean(root.diffState.enabled)
-            focusPolicy: Qt.NoFocus
+            checkedState: Boolean(root.diffState.enabled)
             onToggled: root.controller.updateAnalogOpticalDiffusion({ "enabled": checked }, false)
         }
     }
@@ -71,11 +123,9 @@ ColumnLayout {
         visible: Boolean(root.diffState.enabled)
         spacing: 8
 
-        ComboBox {
+        DarkCombo {
             id: diffFamilyCombo
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            focusPolicy: Qt.NoFocus
             model: root.diffusionFamilies()
             function syncIdx() {
                 const idx = model.indexOf(root.diffState.family || "")
@@ -123,10 +173,9 @@ ColumnLayout {
             font.weight: Font.DemiBold
         }
 
-        Switch {
+        DarkSwitch {
             objectName: "analogFilmSwitch"
-            checked: Boolean(root.filmState.enabled)
-            focusPolicy: Qt.NoFocus
+            checkedState: Boolean(root.filmState.enabled)
             onToggled: root.controller.updateAnalogFilmEmulsion({ "enabled": checked }, false)
         }
     }
@@ -136,11 +185,9 @@ ColumnLayout {
         visible: Boolean(root.filmState.enabled)
         spacing: 8
 
-        ComboBox {
+        DarkCombo {
             id: filmStockCombo
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            focusPolicy: Qt.NoFocus
             model: root.stockNames()
             function syncIdx() {
                 const idx = model.indexOf(root.filmState.stock || "")

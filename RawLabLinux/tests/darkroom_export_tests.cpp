@@ -21,6 +21,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QProcess>
 
 #include <cmath>
 #include <cstring>
@@ -500,6 +501,85 @@ private slots:
         QCOMPARE(controller.processingSummaryText(), QStringLiteral("RawLab v3"));
     }
 
+    // 不注册替身，走仓库自带的胶片数据：面板靠 analogAvailable 决定是否出现。
+    void bundledFilmDataIsFoundAndChangesTheFrame() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        rawlab::DevelopController controller;
+        controller.setDataDir(tempDir.path());
+        controller.setPreviewLongEdge(128);
+        QVERIFY(controller.analogAvailable());
+        const QVariantList stocks = controller.analogCatalog().value(QStringLiteral("stocks")).toList();
+        QVERIFY(!stocks.isEmpty());
+
+        QSignalSpy frameSpy(&controller, &rawlab::DevelopController::frameReady);
+        controller.openFile(fixturePath(QStringLiteral("bayer-demosaic.dng")));
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        const auto before = controller.latestFrame();
+        QVERIFY(before != nullptr);
+
+        frameSpy.clear();
+        controller.updateAnalogFilmEmulsion(
+            QVariantMap{
+                {QStringLiteral("enabled"), true},
+                {QStringLiteral("stock"), stocks.constFirst().toMap().value(QStringLiteral("name"))}
+            },
+            false
+        );
+        QVERIFY(frameSpy.wait(15000));
+        QVERIFY(controller.worker().waitForIdle(5000));
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        const auto after = controller.latestFrame();
+        QVERIFY(after != nullptr);
+        QVERIFY(before->rgbBins != after->rgbBins);
+    }
+
+    // 安装后命令行工具要自己找到胶片数据：<前缀>/bin/sony2fuji 旁边是 <前缀>/Shared/AnalogAssets。
+    void installedCliFindsFilmData() {
+        QDir coreDir(QStringLiteral(RAWLAB_LUTOOLS_BUILD_DIR));
+        QString cli = coreDir.filePath(QStringLiteral("bin/sony2fuji"));
+        if (!QFileInfo::exists(cli)) cli = coreDir.filePath(QStringLiteral("sony2fuji"));
+        QTemporaryDir tempDir;
+        const QDir root(tempDir.path());
+        QVERIFY(root.mkpath(QStringLiteral("app/bin")) && root.mkpath(QStringLiteral("app/Shared")));
+        const QString installed = root.filePath(QStringLiteral("app/bin/sony2fuji"));
+        QVERIFY2(QFile::copy(cli, installed), qPrintable(cli));
+
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("RAWLAB_ANALOG_ASSETS_DIR"));
+        rawlab::AnalogFilmState film{};
+        film.enabled = true;
+        const auto render = [&](const QString& name) {
+            const QString out = root.filePath(name);
+            const QJsonObject recipe{
+                {QStringLiteral("schema_version"), 28},
+                {QStringLiteral("processing"), QJsonObject{{QStringLiteral("family"), QStringLiteral("rawlab")},
+                    {QStringLiteral("version"), 4}, {QStringLiteral("quality"), QStringLiteral("standard")}}},
+                {QStringLiteral("input"), QJsonObject{{QStringLiteral("type"), QStringLiteral("raw")},
+                    {QStringLiteral("path"), fixturePath(QStringLiteral("bayer-demosaic.dng"))}}},
+                {QStringLiteral("edits"), QJsonObject{{QStringLiteral("film_emulsion"), film.toJson(false)},
+                    {QStringLiteral("exposure"), QJsonObject{{QStringLiteral("mode"), QStringLiteral("preview")}}}}},
+                {QStringLiteral("output"), QJsonObject{{QStringLiteral("path"), out},
+                    {QStringLiteral("color_space"), QStringLiteral("srgb")}, {QStringLiteral("format"), QStringLiteral("png")}}}};
+            QFile file(root.filePath(QStringLiteral("recipe.json")));
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return QImage();
+            file.write(QJsonDocument(recipe).toJson());
+            file.close();
+            QProcess proc;
+            proc.setProcessEnvironment(env);
+            proc.start(installed, {QStringLiteral("--recipe"), file.fileName(), QStringLiteral("--json")});
+            if (!proc.waitForFinished(60000) || proc.exitCode() != 0) qWarning() << proc.readAll();
+            return QImage(out);
+        };
+        const QImage without = render(QStringLiteral("without.png"));
+        QVERIFY(QFile::link(QDir(QStringLiteral(RAWLAB_SOURCE_ROOT)).filePath(QStringLiteral("Shared/AnalogAssets")),
+                            root.filePath(QStringLiteral("app/Shared/AnalogAssets"))));
+        const QImage with = render(QStringLiteral("with.png"));
+        QVERIFY(!without.isNull() && !with.isNull());
+        QVERIFY(without != with);
+    }
+
     void analogV26DynamicExtensionLifecycleAndNegativeScan() {
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
@@ -508,7 +588,6 @@ private slots:
         rawlab::DevelopController controller;
         controller.setDataDir(tempDir.path());
         controller.setPreviewLongEdge(128);
-        QCOMPARE(controller.analogAvailable(), false);
 
         MockAnalogState mockState{};
         rawlab_analog_v1 provider{};
