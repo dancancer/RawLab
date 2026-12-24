@@ -156,6 +156,22 @@ def check_photo_region(
     return 0
 
 
+def check_histogram(width: int, channels: int, pixels: bytes) -> int:
+    # The histogram sits at the top of the right-hand panel. Qt 6.10.3 once painted it as a grey
+    # triangle while its data and signals were fine, so only the pixels on screen can prove it.
+    coloured = 0
+    for y in range(140, 210):
+        for x in range(width - 294, width - 10):
+            idx = (y * width + x) * channels
+            rgb = pixels[idx:idx + 3]
+            coloured += max(rgb) - min(rgb) > 30
+    print(f"histogram: {coloured} coloured pixels")
+    if coloured < 300:
+        print(f"expected the RGB histogram curves, got {coloured} coloured pixels", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("png")
@@ -171,7 +187,8 @@ def main() -> int:
     parser.add_argument(
         "--expect-photo",
         action="store_true",
-        help="verify the central viewport contains non-uniform opaque photo pixels distinct from --background",
+        help="verify the central viewport contains non-uniform opaque photo pixels distinct from --background "
+             "and the histogram is drawn",
     )
     args = parser.parse_args()
 
@@ -183,7 +200,8 @@ def main() -> int:
     tol = args.tolerance
 
     if args.expect_photo:
-        return check_photo_region(width, height, channels, pixels, expected, tol)
+        return (check_photo_region(width, height, channels, pixels, expected, tol)
+                or check_histogram(width, channels, pixels))
 
     matching = 0
     bright = 0

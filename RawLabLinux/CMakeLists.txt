@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 6.8 LTS 后经 CMAKE_PREFIX_PATH 传入。
+# Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 后经 CMAKE_PREFIX_PATH 传入。
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Network Qml Quick QuickControls2 Test)
 find_package(ZLIB REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)

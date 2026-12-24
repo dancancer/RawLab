@@ -38,7 +38,7 @@ Popup {
         }
         Text {
             Layout.fillWidth: true
-            text: "Qt 6.8 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
+            text: "Qt 6.11 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
             color: "#b1b1bc"
             font.pixelSize: 11
             wrapMode: Text.WordWrap
