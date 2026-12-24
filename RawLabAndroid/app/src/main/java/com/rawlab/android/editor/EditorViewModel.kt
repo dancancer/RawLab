@@ -599,9 +599,11 @@ class EditorViewModel internal constructor(
         val editsSnapshot = current.visibleEdits
         val layerId = draft.activeMaskLayerId ?: draft.value.localMasks.layers.firstOrNull()?.id
         val layerIdx = layerId?.let { id -> editsSnapshot.localMasks.layers.indexOfFirst { it.id == id } } ?: -1
-        val edge = minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
-        val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
         val interactive = draft.interacting
+        // 拖动时画小图，跟得上手指；停下后补一张清楚的。
+        val edge = if (interactive) 512 else
+            minOf(1600, maxOf(current.preview?.nativeWidth ?: 1200, current.preview?.nativeHeight ?: 1200)).coerceAtLeast(256)
+        val key = MaskOverlayRenderKey.from(expectedSource, photo.file.absolutePath, photo.inputKind, editsSnapshot, edge, layerId, layerIdx)
         if (maskOverlayRendered?.let { it.first == key && (!it.second || interactive) } == true) return
         // 手指移动比画一张蒙版区域快，每次都取消重来的话，停下之前什么也看不到。
         if (interactive && maskOverlayDragging) { maskOverlayStale = true; return }
