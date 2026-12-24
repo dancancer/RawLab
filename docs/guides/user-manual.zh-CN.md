@@ -257,7 +257,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 
 1. 展开 **细节 → 降噪**（或 **设置 → 性能与 AI**）。
 2. 首次使用时点击 **下载模型**（macOS 约 **124 MB**，Windows 约 **249 MB**），等待 SHA-256 校验。若直连 GitHub 较慢或需离线安装，参见 [AI 模型手动下载与国内镜像一键安装指南](ai-model-installation.zh-CN.md)。
-3. 选择 **`Fast`**（Ansel，高速低显存）或 **`Quality`**（DualDn RAW + NAFNet，极致细节），调节 **0–100%** 混合强度。
+3. 选择 **`Fast`**（Ansel，高速低显存）或 **`Quality`**（DualDn RAW + NAFNet，极致细节），调节 **0–100%** 混合强度。噪声很低的照片（全画幅相机大约在 ISO 1400 以下）在两种模式下都使用 `Fast` 模型，因为几乎没有噪声时，`Quality` 模型会让天空等平滑区域变色。
 
 ![RawLab for Mac 细节降噪面板：硬件 GPU AI 降噪与线性光域小波降噪](../images/manual/mac-denoise-zh.jpg)
 *图 7-3：细节降噪面板集成按需下载的硬件 GPU AI 降噪 v2 与线性光域小波降噪。*
