@@ -26,13 +26,20 @@
 
 namespace sony2fuji::ai {
 Ort::Env& sharedOrtEnvironment() {
-    static Ort::Env value = []() {
+    const auto create = []() {
         Ort::ThreadingOptions threadingOptions;
         const int threads = CpuExecutor::aiIntraOpThreads();
         threadingOptions.SetGlobalIntraOpNumThreads(threads);
         threadingOptions.SetGlobalInterOpNumThreads(1);
         return Ort::Env{threadingOptions, ORT_LOGGING_LEVEL_WARNING, "rawlab-dualdn"};
-    }();
+    };
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Never destroyed: at process exit the Vulkan driver is already unloaded when the environment would release its
+    // GPU plugins, and their cleanup crashes in it.
+    static Ort::Env& value = *new Ort::Env(create());
+#else
+    static Ort::Env value = create();
+#endif
     return value;
 }
 
@@ -393,6 +400,12 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
+        if (isLinuxGpuProducerName(impl_->backend)) {
+            // These providers copy an input to the GPU when it is bound, not when the graph runs.
+            for (size_t i = 0; i < slot.inputTensors.size(); ++i) {
+                slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
+            }
+        }
         slot.ioBinding.SynchronizeInputs();
         impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
         slot.ioBinding.SynchronizeOutputs();

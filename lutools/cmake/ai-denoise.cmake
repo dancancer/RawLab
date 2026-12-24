@@ -279,6 +279,17 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
                 SKIP_RETURN_CODE 77
                 LABELS ${_rawlab_ai_coreml_hw_labels}
             )
+            if(UNIX AND NOT APPLE AND NOT ANDROID)
+                rawlab_add_test(
+                    NAME linux_ai_gpu
+                    SOURCES tests/ai/linux_ai_gpu_tests.cpp
+                    LIBRARIES rawlab_dualdn_runtime
+                    ARGS "${RAWLAB_DUALDN_TEST_PACKAGE}"
+                    SKIP_RETURN_CODE 77
+                    LABELS ai hw_gpu
+                )
+                target_include_directories(linux_ai_gpu_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+            endif()
             rawlab_add_test(
                 NAME dualdn_directml
                 COMMAND dualdn_directml_tests "${RAWLAB_DUALDN_TEST_PACKAGE}"
