@@ -102,6 +102,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         Action UpdateBusy,
         Action<Exception> Report,
         Action<Func<string>, bool> SetStatus,
+        Action RenderScheduled,
         Func<long, long, bool, Func<string>, Func<string>> DeliverRenderNotices,
         Action AfterRenderFailure,
         Action ClearPendingAllReset,
@@ -908,7 +909,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             BaselineCaptureSharpening: baselineCs));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
-        if (!quiet) host.SetStatus(() => host.IsInteracting() ? Loc.Text("正在生成交互预览…") : Loc.Text("正在显影…"), false);
+        if (!quiet) host.RenderScheduled();
         host.UpdateBusy();
         Pump(host);
     }

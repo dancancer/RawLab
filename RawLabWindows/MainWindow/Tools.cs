@@ -1471,12 +1471,10 @@ public partial class MainWindow
         DiagnosticsScroller.IsEnabled = true;
         if (ScopesPanelHost != null) ScopesPanelHost.IsEnabled = true;
         GpuMode.IsEnabled = !exporting && !IsAgentTakeoverLocked;
-        var busy = (schedulerBusy && previewController.Scheduler.Revision != previewController.QuietViewportRevision) ||
-            previewResize.IsEnabled || workspaceController.AiJob.State.IsRunning || documentController.ProcessingMigrationBusy;
-        BusyIndicator.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        RefreshRenderIndicator();
         BusyAnimation.Visibility = SystemParameters.ClientAreaAnimation ? Visibility.Visible : Visibility.Collapsed;
         BusyStill.Visibility = SystemParameters.ClientAreaAnimation ? Visibility.Collapsed : Visibility.Visible;
-        AutomationProperties.SetItemStatus(BusyIndicator, Loc.Text(busy ? "正在显影…" : renderFailed ? "预览未更新" : "预览已更新"));
+        AutomationProperties.SetItemStatus(BusyIndicator, Loc.Text(RenderBusy ? "正在显影…" : renderFailed ? "预览未更新" : "预览已更新"));
         RetryButton.Visibility = renderFailed && !schedulerBusy && !exporting ? Visibility.Visible : Visibility.Collapsed;
         var showStaleBanner = file != null && renderFailed && result != null && !schedulerBusy && !exporting && ShowsPhotoWorkspace;
         CanvasErrorBanner.Visibility = showStaleBanner ? Visibility.Visible : Visibility.Collapsed;
