@@ -24,6 +24,12 @@ extension EditorCoordinator {
         restoreDraftControls()
     }
 
+    /// 放弃一次没做完的画布操作。双指缩放常先落下一指画出半笔，撤掉时不能留下可以重做的一步。
+    func discardCanvasInteraction(restoring before: RawSettings) {
+        workspaceDraft?.update(before)
+        isAdjustingSlider = false
+    }
+
     func restoreDraftControls() {
         guard let draft = workspaceDraft else { return }
         if geometrySelected { geometryDraft = draft.value.geometrySettings }
@@ -608,6 +614,7 @@ extension EditorCoordinator {
             _ = backend?.saveCurrentSettings(settings)
         }
         if phase == .background {
+            cancelSubjectMask()
             batchExportHandle?.cancel(forBackground: true)
             backend?.cancelHDRExport()
         }
