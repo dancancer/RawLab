@@ -106,7 +106,7 @@ public partial class MainWindow
                 level: fellBack ? "warn" : "info");
         },
         RecordPreviewError: failure => documentController.DiagnosticSession.RecordError(
-            "preview", "renderPreview", failure, BuildPreviewErrorContext(failure)),
+            "preview", "renderPreview", failure, BuildPreviewErrorContext()),
         ClearAiNotReady: () =>
         {
             workspaceController.AiNotReadyIdentity = null;
@@ -361,7 +361,7 @@ public partial class MainWindow
     private void ResetAllClicked(object sender, RoutedEventArgs e) =>
         RequestReset(new(EditorResetKind.All));
 
-    private Dictionary<string, string> BuildPreviewErrorContext(Exception failure)
+    private Dictionary<string, string> BuildPreviewErrorContext()
     {
         var context = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -373,7 +373,6 @@ public partial class MainWindow
             var ext = Path.GetExtension(currentPath);
             if (!string.IsNullOrEmpty(ext)) context["extension"] = ext;
         }
-        Native.CopyErrorContext(failure, context);
         return context;
     }
 

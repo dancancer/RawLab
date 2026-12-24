@@ -152,8 +152,9 @@ public sealed class DiagnosticSessionStoreTests
                 ["x3fMode"] = "Normal",
                 ["gpuMode"] = "0",
             };
-            Native.CopyErrorContext(nativeFailure, ctx);
             store.RecordError("preview", "renderPreview", nativeFailure, ctx);
+            var ioFailure = Native.CreateNativeException(status: 3, x3fDetail: null);
+            store.RecordError("editor", "report", ioFailure);
             store.FlushPendingWrites();
 
             var errorsPath = Path.Combine(root, "errors.json");
@@ -166,6 +167,10 @@ public sealed class DiagnosticSessionStoreTests
             Assert.Equal("Normal", (string?)savedCtx["x3fMode"]);
             Assert.Equal("0", (string?)savedCtx["gpuMode"]);
             Assert.Equal("x3f", (string?)savedCtx["extension"]);
+
+            var reportEvt = rootNode["events"]![1]!.AsObject();
+            var reportCtx = reportEvt["context"]!.AsObject();
+            Assert.Equal("3", (string?)reportCtx["nativeStatus"]);
         }
         finally
         {

@@ -714,10 +714,12 @@ internal static partial class Native
         ex.Data[NativeErrorContextKey] = ctx;
         return ex;
     }
-    internal static void CopyErrorContext(Exception error, Dictionary<string, string> target)
+    internal static Dictionary<string, string>? WithErrorContext(Exception error, Dictionary<string, string>? baseContext = null)
     {
-        if (error.Data[NativeErrorContextKey] is not IReadOnlyDictionary<string, string> ctx) return;
-        foreach (var pair in ctx) target[pair.Key] = pair.Value;
+        if (error.Data[NativeErrorContextKey] is not IReadOnlyDictionary<string, string> ctx) return baseContext;
+        var merged = baseContext == null ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(baseContext, StringComparer.Ordinal);
+        foreach (var pair in ctx) merged[pair.Key] = pair.Value;
+        return merged;
     }
     internal static void Check(int status, Session session)
     {
@@ -736,7 +738,6 @@ internal static partial class Native
             Trace.WriteLine($"Native GPU failure status={status} unsupported={unsupportedReason} fallback={fallbackReason} detail={gpuError}");
         throw CreateNativeException(status, detail, unsupportedReason, fallbackReason, gpuError);
     }
-
     internal static void CheckWithoutSession(int status)
     {
         if (status == 0) return;
