@@ -6,13 +6,14 @@
 
 ## 1. 总体分层与仓库拓扑
 
-RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LICENSE-ALIYUN-RUM-EXCEPTION` / `LICENSE-RAWLAB-ANALOG-EXCEPTION`）。所有色彩科学、几何坐标映射、显影算子与持久化存储收敛在共享 C++17 核心 `lutools` 中，由四端原生客户端与 CLI / MCP 薄壳复用：
+RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LICENSE-ALIYUN-RUM-EXCEPTION` / `LICENSE-RAWLAB-ANALOG-EXCEPTION`）。所有色彩科学、几何坐标映射、显影算子与持久化存储收敛在共享 C++17 核心 `lutools` 中，由四端原生客户端、开发中的 Linux 桌面客户端与 CLI / MCP 薄壳复用：
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Native Clients & Automation Shells                                        │
 │  iOS (RawLab) · macOS (RawLabMac) · Android (RawLabAndroid) ·              │
-│  Windows WPF (RawLabWindows) · CLI (sony2fuji) · MCP (tools/mcp)           │
+│  Windows WPF (RawLabWindows) · Linux Qt (RawLabLinux, in development) ·    │
+│  CLI (sony2fuji) · MCP (tools/mcp)                                         │
 ├───────────────────────────────────┬────────────────────────────────────────┤
 │  Apple Shared SwiftPM             │  Single-Source Specs & Generators      │
 │  Shared/RawLabKit (80) ·          │  Shared/specs/ · Shared/fixtures/      │
@@ -42,6 +43,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
 | 规格、外观与洁净胶片数据 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json)、[Shared/AnalogAssets](../../Shared/AnalogAssets/) | 调整字段契约（`total_fields: 120` / `transfer_fields: 117` / `local_only_fields: 3` / `divergent_fields: 60`）、大师配方（[Shared/master-recipes.json](../../Shared/master-recipes.json)，14 款 v5 白盒）、内置外观（[Shared/BundledLooks/catalog.json](../../Shared/BundledLooks/catalog.json)，24 款 SDR + HDR Silver）、洁净室 Analog 资产（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`，由 [tools/film-data/README.md](../../tools/film-data/README.md) 生成）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
 | Apple 共享层 | [Package.swift](../../Package.swift)、`Shared/RawLabAppleUI/` | Swift 6.0 静态库（`macOS 14+` / `iOS 18+`）：`RawLabKit`、`RawLabNativeTypes`、`RawLabInspectionNative`、`RawLabNative`，以及独立的跨端 Apple 视图层 `Shared/RawLabAppleUI` |
 | 四端原生壳 | [macOS](../../RawLabMac/README.md)、[iOS](../../lutools/platform/ios/README.md)、[Android](../../RawLabAndroid/README.md)、[Windows](../../RawLabWindows/README.md) | macOS（`RawLabMac/{Sources,Resources,scripts,tests}`）、iOS/iPadOS（`RawLab/`）、Android（Kotlin + Compose，[build.gradle.kts](../../RawLabAndroid/app/build.gradle.kts)）、Windows x64（`.NET 8` + WPF + Velopack，`RawLabWindows/{App,Features,MainWindow,Rendering,Core/*}`，[RawLabWindows.csproj](../../RawLabWindows/RawLabWindows.csproj)） |
+| Linux 桌面壳（开发中，尚未公开发布） | [RawLabLinux](../../RawLabLinux/README.md) | Qt 6.11 Quick + C++17，只经冻结 C ABI 调用核心；用 OpenGL ES 3.1 显影，画面经 DMA-BUF 零拷贝上屏，不可用时改走内存拷贝 |
 | MCP 与无线传图工具 | [tools/mcp/README.md](../../tools/mcp/README.md)、[tools/camera-transfer/README.md](../../tools/camera-transfer/README.md) | Python stdio MCP 适配器（`rawlab_mcp`，支持只读诊断、`--enable-gui-sync` 持久化与 `--enable-takeover` 桌面接管）；Go 实验性 Sony Wi-Fi 传图验证工具 |
 | E2E 与性能基准 | [tests/e2e_perf/TEST_INFRA.md](../../tests/e2e_perf/TEST_INFRA.md) | 236 个黑盒 E2E 用例（Tier 1–4）与四端/CLI/MCP 基准回归套件（含 `R-PERF-1` / `R-PERF-2`） |
 
@@ -67,20 +69,20 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
   - 手机增益图 HDR JPEG/HEIF、相机 RAW 与 Apple ProRAW 采用独立 HDR/SDR 编辑态；单流伪增益图 JPEG 按普通 SDR 解码；详见 [hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)。
 - **GPU 全驻留与零拷贝显示（[lut_gpu.h](../../lutools/include/sony2fuji/gpu/lut_gpu.h)）**：
   - 后端实现按驱动拆分在 `lutools/src/backends/gpu/{common,metal,gles,d3d11}/`，覆盖 Metal（嵌入式 `.metallib`）、Direct3D 11 与 OpenGL ES 3.1，支持 SDR 全驻留、`DisplayBuffer`、1:1 `ViewportROI`、局部蒙版/修瑕多 Pass 与 HDR GPU 加速。
-  - 零拷贝显示表面经 `sony2fuji_gpu_query_surface_caps` / `sony2fuji_session_render_surface*` / `sony2fuji_hdr_display_surface` 对接 `METAL_IOSURFACE`、`D3D11_SHARED_HANDLE` 与 `ANDROID_HARDWARE_BUFFER`。
+  - 零拷贝显示表面经 `sony2fuji_gpu_query_surface_caps` / `sony2fuji_session_render_surface*` / `sony2fuji_hdr_display_surface` 对接 `METAL_IOSURFACE`、`D3D11_SHARED_HANDLE`、`ANDROID_HARDWARE_BUFFER` 与 `LINUX_DMABUF`。
   - **不变量**：GPU `Auto` 保留 CPU 回退，`Force` 失败即报错不伪装成功；Sigma X3F 普通模式严格走 CPU 路径。
 - **CPU SIMD 与并行执行**：
   - `lutools/src/backends/cpu_hwy/` 基于 **Google Highway** 提供动态派发 SIMD 核（经 `lutools/src/base/{simd_ops,hdr_simd_ops}.h` 解耦），空间滤波采用 64 行滚动环形缓冲分条控制峰值内存。
   - [cpu_executor.h](../../lutools/src/base/cpu_executor.h) 提供统一线程池，配合 `libspng` 与 `libtiff` 执行并发批导与 `16-bit` 无损导出。
 - **AI 降噪（硬件 GPU 专用例外）**：
-  - `rawlab-ai-denoise-v2`（Fast Ansel / Quality DualDn + Restormer RGB，实现于 `lutools/src/backends/ai/`）**仅在硬件 GPU 后端运行**（Apple Silicon macOS Core ML、Windows x64 DirectML），不可用时显式报错，**绝不回退到 CPU 神经网络推理**；模型按需下载并保留独立非商用许可。
+  - `rawlab-ai-denoise-v2`（Fast Ansel / Quality DualDn + Restormer RGB，实现于 `lutools/src/backends/ai/`）**仅在硬件 GPU 后端运行**（Apple Silicon macOS Core ML、Windows x64 DirectML；Linux 可选构建，经 ONNX Runtime WebGPU 插件使用 Vulkan），不可用时显式报错，**绝不回退到 CPU 神经网络推理**；模型按需下载并保留独立非商用许可。
 
 ## 4. 持久化、热重载与 MCP / Agent IPC 协议
 
 - **统一 SQLite WAL 存储（[edit_store_sqlite.h](../../lutools/src/domain/store/edit_store_sqlite.h)）**：
   - 内置 `SQLite 3.54.1`，统一管理 `Edits/edits.db`（`schema_version = 2`，含 `edit_records` 与 `edit_snapshots`）与 `Presets/presets.db`（WAL 模式），通过 `sony2fuji_store_migrate_legacy` 支持从旧版 JSON 无损迁移（四端原生壳已全部接入原生 store C ABI，见 [CoreEditStoreBackend.swift](../../Shared/RawLabNative/CoreEditStoreBackend.swift)）。
   - 兼容桥接在单次 `ScopedFileLock`（`.lock`）内校验外部 JSON SHA-256 变更、更新 SQLite WAL + `notify_seq` + `.notify` 标记，并回投兼容 JSON 快照，严格执行「读取-增量合并-保留未知与正交字段」契约。
-- **桌面热重载**：Apple 由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/Store/ExternalStoreFileWatcher.swift)、Windows 由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/Store/ExternalStoreWatcher.cs) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。
+- **桌面热重载**：Apple 由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/Store/ExternalStoreFileWatcher.swift)、Windows 由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/Store/ExternalStoreWatcher.cs)、Linux 由 [ExternalStoreWatcher.cpp](../../RawLabLinux/Workspace/ExternalStoreWatcher.cpp) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。
 - **MCP 协议与窗口接管（[adapter.py](../../tools/mcp/src/rawlab_mcp/adapter.py) / [server.py](../../tools/mcp/src/rawlab_mcp/server.py)）**：
   - 统一 `protocol_version: 1` envelope（`{protocol_version, command, ok, result, error}`），支持 `sony2fuji --worker` 常驻进程复用解码与 GPU 缓存；默认提供 10 个只读工具，按 `--enable-gui-sync`（+8 工具）和 `--enable-takeover`（+8 工具，经 UDS/Named Pipe JSON-RPC 2.0 `agent-ipc-v1` 接管桌面窗口）按需激活。
 
