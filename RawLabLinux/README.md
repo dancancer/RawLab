@@ -65,6 +65,10 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 
 `RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
 
+## 星级、留用和颜色标签
+
+标记存在 `<数据目录>/Marks/`，每个照片文件夹一个 JSON，照片身份的判断和编辑记录相同（真实路径、大小和修改时间）；默认不往照片文件夹里写东西。照片旁已有的 `.xmp` 仍会读取：它比 RawLab 里的标记新时，以它写了的那几项为准。文件菜单里可以打开“新的星级和标记也写入 .xmp 文件”，只影响之后做的标记。
+
 ## 无头冒烟
 
 ```bash

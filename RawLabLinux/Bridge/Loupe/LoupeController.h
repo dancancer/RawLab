@@ -61,7 +61,7 @@ class LoupeController : public QObject {
     Q_PROPERTY(QString fileFormatBadge READ fileFormatBadge NOTIFY metadataChanged)
     Q_PROPERTY(QString fileSizeText READ fileSizeText NOTIFY metadataChanged)
 
-    // AF Focus Point Overlay (F)
+    // AF Focus Point Overlay (Shift+F)
     Q_PROPERTY(bool focusOverlayEnabled READ focusOverlayEnabled NOTIFY focusPointChanged)
     Q_PROPERTY(bool focusPointAvailable READ focusPointAvailable NOTIFY focusPointChanged)
     Q_PROPERTY(bool focusPointVisible READ focusPointVisible NOTIFY focusPointChanged)

@@ -970,17 +970,17 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QCoreApplication::processEvents();
         QVERIFY(!window->property("textInputFocused").toBool());
-        QTest::keyClick(window, Qt::Key_5);
+        QTest::keyClick(window, Qt::Key_5, Qt::AltModifier);
         QCoreApplication::processEvents();
         QCOMPARE(ctrl->workflow()->currentPhotoRating(), 0);
 
         // Clearing filter restores visible photo and cull shortcuts work cleanly
         ctrl->workflow()->clearFilters();
         QCoreApplication::processEvents();
-        QTest::keyClick(window, Qt::Key_5);
+        QTest::keyClick(window, Qt::Key_5, Qt::AltModifier);
         QCoreApplication::processEvents();
         QCOMPARE(ctrl->workflow()->currentPhotoRating(), 5);
-        QTest::keyClick(window, Qt::Key_4);
+        QTest::keyClick(window, Qt::Key_4, Qt::AltModifier);
         QCoreApplication::processEvents();
         QCOMPARE(ctrl->workflow()->currentPhotoRating(), 4);
         QTest::keyClick(window, Qt::Key_P);

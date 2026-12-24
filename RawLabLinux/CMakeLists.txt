@@ -190,6 +190,9 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/ToneCurveCanvasItem.cpp
     Workspace/WorkspaceFolderModel.h
     Workspace/WorkspaceFolderModel.cpp
+    Workspace/PhotoFileIdentity.h
+    Workspace/PhotoMarkStore.h
+    Workspace/PhotoMarkStore.cpp
     Workspace/XmpSidecarMetadata.h
     Workspace/XmpSidecarMetadata.cpp
     Workspace/ThumbnailCache.h
@@ -480,6 +483,11 @@ target_compile_options(photo_switch_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(photo_switch_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(photo_switch_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME photo_switch_tests COMMAND photo_switch_tests)
+
+qt_add_executable(photo_marks_tests tests/photo_marks_tests.cpp)
+target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)
+target_link_libraries(photo_marks_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME photo_marks_tests COMMAND photo_marks_tests)
 
 qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
 target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)

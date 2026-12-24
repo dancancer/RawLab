@@ -29,22 +29,23 @@ bool isRasterExtension(const QString& photoPath) {
            ext == QStringLiteral("avif") || ext == QStringLiteral("webp");
 }
 
-bool hasSiblingPhotoWithSameBaseName(const QString& photoPath) {
+// 同一目录里主文件名相同的其他照片。
+QStringList siblingPhotosWithSameBaseName(const QString& photoPath, SiblingPhotoCache* siblings) {
+    SiblingPhotoCache local;
+    SiblingPhotoCache& cache = siblings ? *siblings : local;
     const QFileInfo fi(photoPath);
     const QDir dir = fi.absoluteDir();
-    const QString targetBase = fi.completeBaseName();
-    const QString selfCanon = WorkspaceFolderModel::canonicalizePath(photoPath);
-    const QFileInfoList files = dir.entryInfoList(
-        WorkspaceFolderModel::supportedPhotoFilters(),
-        QDir::Files | QDir::Readable
-    );
-    for (const QFileInfo& cand : files) {
-        if (cand.completeBaseName().compare(targetBase, Qt::CaseInsensitive) == 0 &&
-            WorkspaceFolderModel::canonicalizePath(cand.absoluteFilePath()) != selfCanon) {
-            return true;
-        }
+    auto it = cache.find(dir.path());
+    if (it == cache.end()) {
+        it = cache.insert(dir.path(), {});
+        const QStringList names = dir.entryList(WorkspaceFolderModel::supportedPhotoFilters(), QDir::Files | QDir::Readable);
+        for (const QString& name : names) it->insert(QFileInfo(name).completeBaseName().toCaseFolded(), name);
     }
-    return false;
+    QStringList out;
+    for (const QString& name : it->values(fi.completeBaseName().toCaseFolded())) {
+        if (name != fi.fileName()) out << dir.filePath(name);
+    }
+    return out;
 }
 
 bool readFileUtf8Safe(const QString& path, QString& outText) {
@@ -62,10 +63,11 @@ bool readFileUtf8Safe(const QString& path, QString& outText) {
 
 bool parseCullXmlContent(
     const QString& xmlText,
-    PhotoCullMetadata& outMeta,
+    SidecarCull& out,
     bool& outHasThirdParty,
     QString& outPreservedCustomLabel
 ) {
+    PhotoCullMetadata& outMeta = out.cull;
     outMeta = PhotoCullMetadata{};
     outHasThirdParty = false;
     outPreservedCustomLabel.clear();
@@ -95,6 +97,7 @@ bool parseCullXmlContent(
             bool ok = false;
             const int r = trimmed.toInt(&ok);
             if (ok) {
+                out.hasRating = true;
                 if (r < 0) {
                     ratingWasNegOne = true;
                     outMeta.rating = 0;
@@ -104,6 +107,7 @@ bool parseCullXmlContent(
             }
         } else if (ns == QLatin1String(kXmpNs) && local == QLatin1String("Label")) {
             const QString norm = XmpSidecarMetadata::normalizeColorLabel(trimmed);
+            out.hasColorLabel = !norm.isEmpty() || trimmed.isEmpty();
             if (!norm.isEmpty()) {
                 outMeta.colorLabel = norm;
             } else if (!trimmed.isEmpty()) {
@@ -178,6 +182,7 @@ bool parseCullXmlContent(
     } else if (ratingWasNegOne) {
         outMeta.pickFlag = -1;
     }
+    out.hasPickFlag = hasExplicitFlag || hasXmpDmGood || ratingWasNegOne;
     outMeta = outMeta.normalized();
     return true;
 }
@@ -559,68 +564,72 @@ QString XmpSidecarMetadata::canonicalXmpLabel(const QString& normalizedColor) {
     return {};
 }
 
-QString XmpSidecarMetadata::findExistingSidecar(const QString& photoPath) {
+QString XmpSidecarMetadata::findExistingSidecar(const QString& photoPath, SiblingPhotoCache* siblings) {
     if (photoPath.trimmed().isEmpty()) return {};
+    const auto firstFile = [](const QStringList& candidates) -> QString {
+        for (const QString& c : candidates) {
+            const QFileInfo cfi(c);
+            if (cfi.exists() && cfi.isFile() && !cfi.isSymLink()) return c;
+        }
+        return {};
+    };
+    const QString own = firstFile({photoPath + QStringLiteral(".xmp"), photoPath + QStringLiteral(".XMP")});
+    if (!own.isEmpty()) return own;
     const QFileInfo fi(photoPath);
     const QDir dir = fi.absoluteDir();
-    QStringList candidates = {
-        photoPath + QStringLiteral(".xmp"),
-        photoPath + QStringLiteral(".XMP"),
-    };
+    const QString shared = firstFile({dir.filePath(fi.completeBaseName() + QStringLiteral(".xmp")),
+                                      dir.filePath(fi.completeBaseName() + QStringLiteral(".XMP"))});
     // Per Adobe/Lightroom convention, shared basename.xmp belongs to the RAW sibling, never a Raster sibling.
-    if (!hasSiblingPhotoWithSameBaseName(photoPath) || !isRasterExtension(photoPath)) {
-        candidates << dir.filePath(fi.completeBaseName() + QStringLiteral(".xmp"))
-                   << dir.filePath(fi.completeBaseName() + QStringLiteral(".XMP"));
-    }
-    for (const QString& c : candidates) {
-        const QFileInfo cfi(c);
-        if (cfi.exists() && cfi.isFile() && !cfi.isSymLink()) {
-            return c;
-        }
-    }
-    return {};
+    // 先确认文件存在再查同名照片：查同名要列目录，大多数照片用不着。
+    if (!shared.isEmpty() && isRasterExtension(photoPath) && !siblingPhotosWithSameBaseName(photoPath, siblings).isEmpty()) return {};
+    return shared;
 }
 
-QString XmpSidecarMetadata::resolveWriteSidecarPath(const QString& photoPath) {
-    const QString existing = findExistingSidecar(photoPath);
+QString XmpSidecarMetadata::resolveWriteSidecarPath(const QString& photoPath, SiblingPhotoCache* siblings) {
+    const QString existing = findExistingSidecar(photoPath, siblings);
     if (!existing.isEmpty()) {
         return existing;
     }
     const QFileInfo fi(photoPath);
-    if (hasSiblingPhotoWithSameBaseName(photoPath)) {
+    if (!siblingPhotosWithSameBaseName(photoPath, siblings).isEmpty()) {
         return photoPath + QStringLiteral(".xmp");
     }
     return fi.absoluteDir().filePath(fi.completeBaseName() + QStringLiteral(".xmp"));
 }
 
-PhotoCullMetadata XmpSidecarMetadata::readSidecar(const QString& photoPath, bool* outHasSidecar) {
-    if (outHasSidecar) *outHasSidecar = false;
-    const QString sidecarPath = findExistingSidecar(photoPath);
-    if (sidecarPath.isEmpty()) {
-        return {};
+QStringList XmpSidecarMetadata::photosSharingSidecar(const QString& photoPath, SiblingPhotoCache* siblings) {
+    QStringList out;
+    const QString sidecar = findExistingSidecar(photoPath, siblings);
+    if (sidecar.isEmpty()) return out;
+    for (const QString& other : siblingPhotosWithSameBaseName(photoPath, siblings)) {
+        if (findExistingSidecar(other, siblings) == sidecar) out << other;
     }
-    if (outHasSidecar) *outHasSidecar = true;
+    return out;
+}
+
+SidecarCull XmpSidecarMetadata::readSidecarCull(const QString& photoPath, SiblingPhotoCache* siblings) {
+    SidecarCull out;
+    const QString sidecarPath = findExistingSidecar(photoPath, siblings);
+    if (sidecarPath.isEmpty()) return out;
+    out.exists = true;
+    out.modifiedMs = QFileInfo(sidecarPath).lastModified().toMSecsSinceEpoch();
     QString xmlText;
-    if (!readFileUtf8Safe(sidecarPath, xmlText)) {
-        return {};
-    }
-    PhotoCullMetadata meta{};
+    SidecarCull parsed = out;
     bool hasThirdParty = false;
     QString customLabel;
-    if (!parseCullXmlContent(xmlText, meta, hasThirdParty, customLabel)) {
-        return {};
-    }
-    return meta;
+    if (readFileUtf8Safe(sidecarPath, xmlText) && parseCullXmlContent(xmlText, parsed, hasThirdParty, customLabel)) return parsed;
+    return out;
 }
 
 bool XmpSidecarMetadata::writeSidecar(
     const QString& photoPath,
     const PhotoCullMetadata& metaIn,
-    QString* errorOut
+    QString* errorOut,
+    SiblingPhotoCache* siblings
 ) {
     const PhotoCullMetadata meta = metaIn.normalized();
-    const QString existing = findExistingSidecar(photoPath);
-    const QString targetPath = existing.isEmpty() ? resolveWriteSidecarPath(photoPath) : existing;
+    const QString existing = findExistingSidecar(photoPath, siblings);
+    const QString targetPath = existing.isEmpty() ? resolveWriteSidecarPath(photoPath, siblings) : existing;
     if (targetPath.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("Invalid photo path for XMP sidecar");
         return false;
@@ -639,7 +648,7 @@ bool XmpSidecarMetadata::writeSidecar(
             if (errorOut) *errorOut = QStringLiteral("Failed to read existing XMP sidecar");
             return false;
         }
-        PhotoCullMetadata ignored{};
+        SidecarCull ignored;
         if (!parseCullXmlContent(existingXml, ignored, hasThirdParty, preservedCustomLabel)) {
             if (errorOut) *errorOut = QStringLiteral("Refusing to modify malformed XMP sidecar");
             return false;

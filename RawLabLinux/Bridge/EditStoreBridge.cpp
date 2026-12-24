@@ -1,4 +1,5 @@
 #include "EditStoreBridge.h"
+#include "../Workspace/PhotoFileIdentity.h"
 #include "sony2fuji_c.h"
 
 #include <QCryptographicHash>
@@ -16,8 +17,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <limits.h>
-#include <sys/stat.h>
 
 namespace rawlab {
 
@@ -43,52 +42,7 @@ void writeLocalToolsToSettings(const DarkroomState& state, QJsonObject& settings
 
 namespace {
 
-inline constexpr int64_t kAppleReferenceEpochOffset = 978307200LL;
 inline constexpr int kJsonMirrorMaxRecords = 128;
-
-struct PosixFileIdentity {
-    QString path;
-    qint64 size = 0;
-    double modifiedCf = 0.0;
-    quint64 fileNumber = 0u;
-    bool valid = false;
-};
-
-PosixFileIdentity readPosixFileIdentity(const QString& rawPath) {
-    PosixFileIdentity out;
-    const QByteArray utf8 = rawPath.toUtf8();
-    char resolved[PATH_MAX];
-    if (::realpath(utf8.constData(), resolved) == nullptr) return out;
-    struct stat st {};
-    if (::stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) return out;
-    out.path = QString::fromUtf8(resolved);
-    out.size = static_cast<qint64>(st.st_size);
-    out.modifiedCf = static_cast<double>(static_cast<int64_t>(st.st_mtim.tv_sec) - kAppleReferenceEpochOffset) +
-                     (static_cast<double>(st.st_mtim.tv_nsec) / 1e9);
-    out.fileNumber = static_cast<quint64>(st.st_ino);
-    out.valid = true;
-    return out;
-}
-
-QJsonObject identityToJson(const PosixFileIdentity& id) {
-    QJsonObject obj;
-    obj.insert(QStringLiteral("fileNumber"), static_cast<qint64>(id.fileNumber));
-    obj.insert(QStringLiteral("modified"), id.modifiedCf);
-    obj.insert(QStringLiteral("path"), id.path);
-    obj.insert(QStringLiteral("size"), id.size);
-    return obj;
-}
-
-bool sameFileIdentity(const QJsonObject& stored, const PosixFileIdentity& current) {
-    if (!current.valid || stored.isEmpty()) return true;
-    if (stored.contains(QStringLiteral("size")) &&
-        stored.value(QStringLiteral("size")).toVariant().toLongLong() != current.size) return false;
-    if (stored.contains(QStringLiteral("fileNumber")) &&
-        stored.value(QStringLiteral("fileNumber")).toVariant().toULongLong() != current.fileNumber) return false;
-    if (stored.contains(QStringLiteral("modified")) &&
-        std::abs(stored.value(QStringLiteral("modified")).toDouble(current.modifiedCf) - current.modifiedCf) > 1.0) return false;
-    return true;
-}
 
 QString exposureModeToCn(uint32_t mode) {
     switch (static_cast<sony2fuji_raw_exposure_mode>(mode)) {

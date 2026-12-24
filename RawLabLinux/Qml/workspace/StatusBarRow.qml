@@ -101,6 +101,10 @@ Rectangle {
             elide: Text.ElideRight
             Layout.maximumWidth: 260
             verticalAlignment: Text.AlignVCenter
+            // 出错原因里常带文件路径，放不下时悬停看全文
+            HoverHandler { id: statusHover }
+            ToolTip.visible: statusHover.hovered && truncated
+            ToolTip.text: text
         }
 
         Button {

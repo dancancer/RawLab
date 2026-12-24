@@ -38,6 +38,10 @@ Window {
     readonly property bool dialogOpen: aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool modalOpen: dialogOpen || cameraLayer.opened
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
+    // 快捷键的共同前提：没有弹窗，也没在输入框里打字；改照片的还要求没被 Agent 接管，看照片的要求照片在画面上。
+    readonly property bool keysEnabled: !modalOpen && !textInputFocused
+    readonly property bool editKeysEnabled: keysEnabled && !takeoverLocked
+    readonly property bool viewKeysEnabled: keysEnabled && developController.hasPhoto && workspaceMode !== "selection"
 
     property bool libraryDocked: true
     property bool libraryDrawerOpen: false
@@ -73,6 +77,25 @@ Window {
         else libraryDocked = !libraryDocked
     }
 
+    // 有一侧开着就都收起，都收起了才一起展开；选片时只有文件树。
+    function toggleBothSidebars() {
+        if (workspaceMode === "preview") return
+        const show = !libraryVisible && !showInspectorDock
+        if (workspaceMode === "selection" || libraryVisible || (show && !(compactLayout && developController.hasPhoto))) toggleLibrary()
+        if (workspaceMode === "editing") inspectorVisible = show
+    }
+
+    // 按筛选后的顺序看上一张、下一张，和点缩略图一样。
+    function stepPhoto(delta) {
+        if (!viewKeysEnabled || takeoverLocked || developController.cropToolActive ||
+            developController.loupe.splitCompareActive || developController.localTools.rangeEyedropperActive) return false
+        const photos = developController.folderPhotos, current = developController.currentFolderIndex
+        const next = delta > 0 ? photos.find(p => p.index > current) : photos.filter(p => p.index < current).pop()
+        if (next === undefined) return false
+        developController.openFolderPhoto(next.index)
+        return true
+    }
+
     function setWorkspaceMode(mode) {
         if (mode === workspaceMode) {
             return
@@ -99,30 +122,42 @@ Window {
         keyScope.forceActiveFocus()
     }
 
+    function toggleInspector() {
+        if (workspaceMode === "editing" && developController.hasPhoto) inspectorVisible = !inspectorVisible
+    }
+
+    function showInspectorGroup(group) {
+        setWorkspaceMode("editing")
+        inspectorVisible = true
+        inspectorDock.activeGroup = group
+    }
+
     function toggleCropMode() {
         if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.cropToolActive) { developController.setCropToolActive(false); return }
-        setWorkspaceMode("editing")
-        inspectorVisible = true
-        inspectorDock.activeGroup = "geometry"
+        showInspectorGroup("geometry")
         developController.setCropToolActive(true)
     }
 
     function toggleLocalMasksMode() {
         if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.localTools.localMasksToolActive) { developController.localTools.deactivateTools(); return }
-        setWorkspaceMode("editing")
-        inspectorVisible = true
-        inspectorDock.activeGroup = "masks"
+        showInspectorGroup("masks")
         developController.localTools.setActiveTool(1)
+    }
+
+    // kind：0 线性渐变，1 径向渐变，2 笔刷。再按一次同一个键退出蒙版工具。
+    function toggleMaskKind(kind) {
+        const tools = developController.localTools
+        if (tools.localMasksToolActive && tools.selectedComponent.kind === kind) { tools.deactivateTools(); return }
+        showInspectorGroup("masks")
+        tools.activateComponentKind(kind)
     }
 
     function toggleSpotHealMode() {
         if (!developController.hasPhoto || root.takeoverLocked) return
         if (developController.localTools.spotHealToolActive) { developController.localTools.deactivateTools(); return }
-        setWorkspaceMode("editing")
-        inspectorVisible = true
-        inspectorDock.activeGroup = "heal"
+        showInspectorGroup("heal")
         developController.localTools.setActiveTool(2)
     }
 
@@ -160,40 +195,43 @@ Window {
         onAccepted: developController.openUrl(selectedFile)
     }
 
-    Shortcut { sequence: "Ctrl+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFolderDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+O"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: openFileDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+I"; enabled: !root.modalOpen && !root.takeoverLocked; onActivated: cameraLayer.open() }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
-    Shortcut { sequence: "Ctrl+Alt+E"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+C"; enabled: !root.modalOpen && !root.takeoverLocked && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
-    Shortcut { sequence: "Ctrl+Shift+V"; enabled: !root.modalOpen && !root.takeoverLocked && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
-    Shortcut { sequence: "Ctrl+A"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
-    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
-    Shortcut { sequence: "Ctrl+Y"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
-    Shortcut { sequence: "Ctrl+Alt+L"; enabled: !root.modalOpen && root.workspaceMode !== "preview"; onActivated: root.toggleLibrary() }
-    Shortcut { sequence: "Ctrl+Alt+A"; enabled: !root.modalOpen && root.workspaceMode === "editing" && developController.hasPhoto; onActivated: root.inspectorVisible = !root.inspectorVisible }
-    Shortcut { sequence: "Ctrl+0"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (!developController.fitMode) developController.toggleFitActual() } }
-    Shortcut { sequence: "Ctrl+1"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.setActualSize() } }
-    Shortcut { sequence: "Z"; enabled: !root.modalOpen && !root.textInputFocused && !developController.cropToolActive; onActivated: { if (developController.hasPhoto) developController.toggleFitActual() } }
-    Shortcut { sequence: "Ctrl++"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
-    Shortcut { sequence: "Ctrl+="; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
-    Shortcut { sequence: "Ctrl+-"; enabled: !root.modalOpen && !developController.cropToolActive; onActivated: root.zoomByStep(0.8) }
-    Shortcut { sequence: "C"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleCropMode() }
-    Shortcut { sequence: "M"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleLocalMasksMode() }
-    Shortcut { sequence: "Q"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
-    Shortcut { sequence: "O"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
-    Shortcut { sequence: "["; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
-    Shortcut { sequence: "]"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
-    Shortcut { sequence: "{"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
-    Shortcut { sequence: "}"; enabled: !root.modalOpen && !root.textInputFocused && !root.takeoverLocked && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
-    Shortcut { sequence: "I"; enabled: !root.modalOpen && !root.textInputFocused; onActivated: { if (developController.hasPhoto) root.infoVisible = !root.infoVisible } }
-    Shortcut { sequence: "Y"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleSplitCompare() }
-    Shortcut { sequence: "J"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleClippingWarnings() }
-    Shortcut { sequence: "F"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleFocusOverlay() }
-    Shortcut { sequence: "S"; enabled: !root.modalOpen && !root.textInputFocused && developController.hasPhoto && root.workspaceMode !== "selection"; onActivated: developController.loupe.toggleSoftProof() }
-    Shortcut { sequence: "?"; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
-    Shortcut { sequence: "Ctrl+/"; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
+    Shortcut { sequence: "Ctrl+O"; enabled: root.editKeysEnabled; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+O"; enabled: root.editKeysEnabled; onActivated: openFolderDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: root.editKeysEnabled; onActivated: cameraLayer.open() }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: root.editKeysEnabled && developController.hasPhoto && !developController.exporting; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Alt+E"; enabled: root.editKeysEnabled && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+C"; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: root.editKeysEnabled && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
+    Shortcut { sequence: "Ctrl+Shift+R"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.hasModifiedAdjustments; onActivated: developController.resetAdjustments() }
+    Shortcut { sequence: "Ctrl+A"; enabled: root.editKeysEnabled && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.canUndo; onActivated: developController.undo() }
+    Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: root.editKeysEnabled && developController.hasPhoto && developController.canRedo; onActivated: developController.redo() }
+    Shortcut { sequence: "G"; enabled: root.keysEnabled; onActivated: root.setWorkspaceMode("selection") }
+    Shortcut { sequence: "D"; enabled: root.keysEnabled; onActivated: root.setWorkspaceMode("editing") }
+    Shortcut { sequence: "F"; autoRepeat: false; enabled: root.keysEnabled && (developController.hasPhoto || root.workspaceMode === "preview"); onActivated: root.setWorkspaceMode(root.workspaceMode === "preview" ? "editing" : "preview") }
+    Shortcut { sequence: "Ctrl+Alt+L"; enabled: root.keysEnabled && root.workspaceMode !== "preview"; onActivated: root.toggleLibrary() }
+    Shortcut { sequence: "Ctrl+Alt+A"; enabled: root.keysEnabled; onActivated: root.toggleInspector() }
+    Shortcut { sequence: "Ctrl+0"; enabled: root.viewKeysEnabled && !developController.cropToolActive; onActivated: if (!developController.fitMode) developController.toggleFitActual() }
+    Shortcut { sequences: ["1", "Ctrl+1"]; enabled: root.viewKeysEnabled && !developController.cropToolActive; onActivated: developController.setActualSize() }
+    Shortcut { sequence: "Z"; enabled: root.viewKeysEnabled && !developController.cropToolActive; onActivated: developController.toggleFitActual() }
+    Shortcut { sequences: ["+", "=", "Ctrl++", "Ctrl+="]; enabled: root.viewKeysEnabled && !developController.cropToolActive; onActivated: root.zoomByStep(1.25) }
+    Shortcut { sequences: ["-", "Ctrl+-"]; enabled: root.viewKeysEnabled && !developController.cropToolActive; onActivated: root.zoomByStep(0.8) }
+    Shortcut { sequence: "R"; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: root.toggleCropMode() }
+    Shortcut { sequence: "Q"; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: root.toggleSpotHealMode() }
+    Shortcut { sequence: "M"; autoRepeat: false; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: root.toggleMaskKind(0) }
+    Shortcut { sequence: "Shift+M"; autoRepeat: false; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: root.toggleMaskKind(1) }
+    Shortcut { sequence: "K"; autoRepeat: false; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: root.toggleMaskKind(2) }
+    Shortcut { sequence: "O"; enabled: root.editKeysEnabled && developController.localTools.localMasksToolActive; onActivated: developController.localTools.toggleMaskOverlay() }
+    Shortcut { sequence: "["; enabled: root.editKeysEnabled && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(false) }
+    Shortcut { sequence: "]"; enabled: root.editKeysEnabled && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolRadius(true) }
+    Shortcut { sequence: "{"; enabled: root.editKeysEnabled && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(false) }
+    Shortcut { sequence: "}"; enabled: root.editKeysEnabled && developController.localTools.activeTool !== 0; onActivated: developController.localTools.stepActiveToolFeather(true) }
+    Shortcut { sequence: "I"; enabled: root.viewKeysEnabled; onActivated: root.infoVisible = !root.infoVisible }
+    Shortcut { sequences: ["Y", "Shift+Y"]; enabled: root.viewKeysEnabled; onActivated: developController.loupe.toggleSplitCompare() }
+    Shortcut { sequence: "J"; enabled: root.viewKeysEnabled; onActivated: developController.loupe.toggleClippingWarnings() }
+    Shortcut { sequence: "Shift+F"; enabled: root.viewKeysEnabled; onActivated: developController.loupe.toggleFocusOverlay() }
+    Shortcut { sequence: "S"; enabled: root.viewKeysEnabled; onActivated: developController.loupe.toggleSoftProof() }
+    Shortcut { sequences: ["?", "Ctrl+/"]; enabled: !root.textInputFocused && (!root.modalOpen || shortcutsDialog.opened); onActivated: shortcutsDialog.opened ? shortcutsDialog.close() : shortcutsDialog.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
     Item {
@@ -240,26 +278,22 @@ Window {
             } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && developController.cropToolActive) {
                 developController.setCropToolActive(false)
                 event.accepted = true
-            } else if (event.modifiers === Qt.NoModifier && !event.isAutoRepeat && !root.textInputFocused && !root.takeoverLocked) {
+            } else if (event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier && root.keysEnabled) {
+                if (!event.isAutoRepeat) root.toggleBothSidebars()
+                event.accepted = true
+            } else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && event.modifiers === Qt.NoModifier) {
+                event.accepted = root.stepPhoto(event.key === Qt.Key_Left ? -1 : 1)
+            } else if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5 && (event.modifiers & ~Qt.ShiftModifier) === Qt.AltModifier) {
+                // 法语键盘的数字要按住 Shift 才能打出来
+                if (!event.isAutoRepeat && root.editKeysEnabled) event.accepted = developController.workflow.setRating(event.key - Qt.Key_0, root.workspaceMode === "selection")
+            } else if ((event.modifiers & ~Qt.ShiftModifier) === Qt.NoModifier && !event.isAutoRepeat && root.editKeysEnabled) {
                 const toSel = (root.workspaceMode === "selection")
                 const wf = developController.workflow
-                if (event.key >= Qt.Key_0 && event.key <= Qt.Key_5) {
-                    event.accepted = wf.setRating(event.key - Qt.Key_0, toSel)
-                } else if (event.key === Qt.Key_P) {
-                    event.accepted = wf.togglePickFlag(toSel)
-                } else if (event.key === Qt.Key_X) {
-                    event.accepted = wf.toggleRejectFlag(toSel)
-                } else if (event.key === Qt.Key_U) {
-                    event.accepted = wf.clearPickFlag(toSel)
-                } else if (event.key === Qt.Key_6) {
-                    event.accepted = wf.toggleColorLabel("red", toSel)
-                } else if (event.key === Qt.Key_7) {
-                    event.accepted = wf.toggleColorLabel("yellow", toSel)
-                } else if (event.key === Qt.Key_8) {
-                    event.accepted = wf.toggleColorLabel("green", toSel)
-                } else if (event.key === Qt.Key_9) {
-                    event.accepted = wf.toggleColorLabel("blue", toSel)
-                }
+                if (event.key >= Qt.Key_6 && event.key <= Qt.Key_9) event.accepted = wf.toggleColorLabel(["red", "yellow", "green", "blue"][event.key - Qt.Key_6], toSel)
+                else if (event.modifiers !== Qt.NoModifier) return
+                else if (event.key === Qt.Key_P) event.accepted = wf.togglePickFlag(toSel)
+                else if (event.key === Qt.Key_X) event.accepted = wf.toggleRejectFlag(toSel)
+                else if (event.key === Qt.Key_U) event.accepted = wf.clearPickFlag(toSel)
             }
         }
         Keys.onReleased: function(event) {
@@ -295,11 +329,7 @@ Window {
                 onSavePresetRequested: presetSaveDialog.openForNewPreset()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()
-                onToggleInspectorRequested: {
-                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
-                        root.inspectorVisible = !root.inspectorVisible
-                    }
-                }
+                onToggleInspectorRequested: root.toggleInspector()
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
@@ -329,11 +359,7 @@ Window {
                 onOpenFolderRequested: openFolderDialog.open()
                 onToggleLibraryRequested: root.toggleLibrary()
                 onModeSelected: function(mode) { root.setWorkspaceMode(mode) }
-                onToggleInspectorRequested: {
-                    if (root.workspaceMode === "editing" && developController.hasPhoto) {
-                        root.inspectorVisible = !root.inspectorVisible
-                    }
-                }
+                onToggleInspectorRequested: root.toggleInspector()
                 onToggleInfoRequested: root.infoVisible = !root.infoVisible
                 onFitRequested: if (!developController.fitMode) developController.toggleFitActual()
                 onActualSizeRequested: developController.setActualSize()
@@ -441,7 +467,7 @@ Window {
                             }
                         }
 
-                        // AF Focus Point Overlay (F)
+                        // AF Focus Point Overlay (Shift+F)
                         FocusPointOverlay {
                             anchors.fill: rawViewport
                             z: 3

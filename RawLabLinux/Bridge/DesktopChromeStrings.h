@@ -253,6 +253,7 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"对焦点不可用：暂不支持该机型的对焦点格式", {"对焦点不可用：暂不支持该机型的对焦点格式", "Focus point unavailable: unsupported camera format", "Fokuspunkt nicht verfügbar: Format nicht unterstützt", "Collimateur indisponible : format non pris en charge", "フォーカスポイント不可：未対応のカメラ形式", "Punto de enfoque no disponible: formato no compatible"}},
     {"仅 RAW 照片支持对焦点显示", {"仅 RAW 照片支持对焦点显示", "Focus point is only available for RAW photos", "Fokuspunkt nur für RAW-Fotos verfügbar", "Collimateur disponible uniquement pour les RAW", "フォーカスポイントは RAW 写真のみ対応", "Punto de enfoque solo disponible para RAW"}},
     {"对焦点不可用", {"对焦点不可用", "Focus point unavailable", "Fokuspunkt nicht verfügbar", "Collimateur indisponible", "フォーカスポイント不可", "Punto de enfoque no disponible"}},
+    {"显示或收起两侧栏", {"显示或收起两侧栏", "Show or Hide Both Sidebars", "Beide Seitenleisten ein-/ausblenden", "Afficher ou masquer les panneaux", "両側のパネルの表示/非表示", "Mostrar u ocultar paneles"}},
     {"快捷键参考", {"快捷键参考", "Keyboard Shortcuts", "Tastaturkürzel", "Raccourcis clavier", "キーボードショートカット", "Atajos de teclado"}},
     {"文件与导出", {"文件与导出", "File & Export", "Datei & Export", "Fichier et export", "ファイルと書き出し", "Archivo y exportación"}},
     {"视图与看图", {"视图与看图", "View & Loupe", "Ansicht & Lupe", "Affichage et loupe", "表示とルーペ", "Vista y lupa"}},
@@ -304,6 +305,9 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"AI 降噪显卡", {"AI 降噪显卡", "AI denoise GPU", "GPU für KI-Entrauschen", "GPU pour le débruitage IA", "AI ノイズ除去の GPU", "GPU para reducción de ruido con IA"}},
     {"自动选择显卡", {"自动选择显卡", "Choose GPU automatically", "GPU automatisch wählen", "Choisir le GPU automatiquement", "GPU を自動選択", "Elegir GPU automáticamente"}},
     {"重新检测", {"重新检测", "Check Again", "Erneut prüfen", "Vérifier à nouveau", "再検出", "Volver a comprobar"}},
+    {"新的星级和标记也写入 .xmp 文件", {"新的星级和标记也写入 .xmp 文件", "Also Save New Ratings and Labels to .xmp", "Neue Bewertungen und Labels auch in .xmp speichern", "Écrire aussi les nouvelles notes et étiquettes en .xmp", "新しい評価とラベルを .xmp にも保存", "Nuevas valoraciones y etiquetas también en .xmp"}},
+    {"没能写入 .xmp 文件，标记只保存在 RawLab 里", {"没能写入 .xmp 文件，标记只保存在 RawLab 里", "Couldn’t write .xmp; saved in RawLab only", ".xmp nicht geschrieben; nur in RawLab", ".xmp non écrit ; gardé dans RawLab", ".xmp に書き込めず、RawLab にのみ保存", "No se escribió el .xmp; solo en RawLab"}},
+    {"标记没有保存，标记文件已损坏：{0}", {"标记没有保存，标记文件已损坏：{0}", "Not saved, marks file is damaged: {0}", "Nicht gespeichert, Datei beschädigt: {0}", "Non enregistré, fichier endommagé : {0}", "保存できません。ファイルが破損しています：{0}", "No guardado, archivo dañado: {0}"}},
     {"所选 AI 显卡不可用，请重新选择。", {"所选 AI 显卡不可用，请重新选择。", "The selected AI GPU is unavailable. Choose another GPU.", "Die ausgewählte KI-GPU ist nicht verfügbar. Wählen Sie eine andere GPU.", "Le GPU IA choisi n’est pas disponible. Choisissez-en un autre.", "選択した AI 用 GPU は使用できません。別の GPU を選択してください。", "La GPU de IA seleccionada no está disponible. Elige otra."}},
 };
 
