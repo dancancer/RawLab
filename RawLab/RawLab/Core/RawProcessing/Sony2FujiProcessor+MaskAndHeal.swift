@@ -66,13 +66,21 @@ extension Sony2FujiProcessor {
             applyGeometry: true
         )
 
-        return try withRawSession(reuse: url != nil, inputType: inputType) { session in
+        return try withRawSessionChannel(reuse: url != nil, inputType: inputType) { session, paramChannel in
             try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
                 if isCancelled() { throw CancellationError() }
                 try configureGPU(session)
                 try configureDisplayLens(session, metadata: buffer?.sourceLensMetadata, settings: settings.lensSettings)
-                let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
-                let applyStatus = editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }
+                let applyStatus: sony2fuji_status
+                if settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled {
+                    paramChannel.invalidate()
+                    let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
+                    applyStatus = editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }
+                } else {
+                    // JSON 有 1 MiB 上限，画了很多笔的蒙版会超出，超出后蒙版区域就不再更新。
+                    let snapshot = try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
+                    applyStatus = paramChannel.apply(snapshot) { sony2fuji_apply_params_binary(session, $0, $1) }
+                }
                 guard applyStatus == SONY2FUJI_STATUS_OK else {
                     throw processingFailure(applyStatus, session: session)
                 }

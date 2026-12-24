@@ -160,7 +160,7 @@ extension RawEditorViewModel {
         }
 
         localMaskOverlayWorkItem = item
-        let delay: TimeInterval = interactive ? 0.06 : 0.0
+        let delay: TimeInterval = interactive ? 0.03 : 0.0
         if delay > 0 {
             renderQueue.asyncAfter(deadline: .now() + delay, execute: item)
         } else {

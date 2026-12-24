@@ -71,6 +71,50 @@ enum ImageMaskRenderChecks {
                                      "a RAW photo gives detection the same pixels whatever the later adjustments and geometry")
         }
 
+        if let raw {
+            // 连着画几笔时，上一次还没画完就被新的一笔取消。
+            let strokes = try model("raw-strokes", url: raw, raw: true)
+            func overlay(cancelled: () -> Bool = { false }) throws -> UIImage? {
+                try strokes.processor.renderMaskOverlay(url: raw, buffer: nil, settings: masked(at: 0.5), previewLongEdge: 1024,
+                                                        lutURL: nil, layerID: "m", cancelled: cancelled)
+            }
+            func seconds(_ body: () throws -> Void) rethrows -> TimeInterval {
+                let start = Date(); try body(); return Date().timeIntervalSince(start)
+            }
+            let decoding = try seconds { _ = try overlay() }
+            strokes.updatePreview(settings: masked(at: 0.5))
+            wait("the RAW photo is developed") { !strokes.previewRendering && strokes.previewImage != nil }
+            var asked = 0
+            do {
+                _ = try overlay { asked += 1; return asked > 2 }
+                ViewingRenderTests.check(false, "the mask area stops when it is cancelled")
+            } catch is CancellationError {}
+            var image: UIImage?
+            let next = try seconds { image = try overlay() }
+            ViewingRenderTests.check(image != nil && next < decoding / 3,
+                                     "after a cancelled stroke the mask area does not wait for the RAW again: \(next) s, decoding takes \(decoding) s")
+        }
+
+        // 画得很满时设置数据有几 MB，蒙版区域仍要显示。
+        var full = masked(at: 0.5)
+        var points = LocalMaskLimits.maxTotalBrushPoints
+        while points > 0 {
+            let count = min(points, LocalMaskLimits.maxPointsPerStroke)
+            let line = LocalMaskBrushStroke(points: (0..<count).map { LocalMaskPoint(x: Double($0) / Double(count) + 1e-9, y: Double(points) / 40_000) })
+            if case .brush(var brush)? = full.localMaskSettings.layers[0].components.last?.payload,
+               brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush {
+                brush.strokes.append(line)
+                full.localMaskSettings.layers[0].components[full.localMaskSettings.layers[0].components.count - 1].payload = .brush(brush)
+            } else {
+                full.localMaskSettings.layers[0].components.append(.init(id: "b\(points)", payload: .brush(.init(strokes: [line]))))
+            }
+            points -= count
+        }
+        ViewingRenderTests.check(full.localMaskSettings.isValid, "the full mask is still valid")
+        let crowded = try model("crowded", url: photo)
+        crowded.updateLocalMaskOverlay(visible: true, settings: full, layerID: "m")
+        wait("the mask area shows with as many strokes as allowed") { crowded.localMaskOverlayImage != nil }
+
         let cancelled = try model("cancelled", url: photo)
         cancelled.detectSubjectOperation = { _, _ in
             ViewingRenderTests.check(false, "a cancelled request does not reach detection")
