@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Current release: [v0.18.3, build 38](releases/v0.18/v0.18.3.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
+Current release: [v0.18.4, build 39](releases/v0.18/v0.18.4.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
 
 ## Guides
 
@@ -40,7 +40,7 @@ Current release: [v0.18.3, build 38](releases/v0.18/v0.18.3.md). Published packa
 
 | Line | Release Notes |
 | --- | --- |
-| 0.18 | [0.18.3](releases/v0.18/v0.18.3.md) · [0.18.2](releases/v0.18/v0.18.2.md) · [0.18.1](releases/v0.18/v0.18.1.md) · [0.18.0](releases/v0.18/v0.18.0.md) |
+| 0.18 | [0.18.4](releases/v0.18/v0.18.4.md) · [0.18.3](releases/v0.18/v0.18.3.md) · [0.18.2](releases/v0.18/v0.18.2.md) · [0.18.1](releases/v0.18/v0.18.1.md) · [0.18.0](releases/v0.18/v0.18.0.md) |
 | 0.17 | [0.17.2](releases/v0.17/v0.17.2.md) · [0.17.1](releases/v0.17/v0.17.1.md) · [0.17.0](releases/v0.17/v0.17.0.md) |
 | 0.16 | [0.16.1](releases/v0.16/v0.16.1.md) · [0.16.0](releases/v0.16/v0.16.0.md) |
 | 0.15 | [0.15.1](releases/v0.15/v0.15.1.md) · [0.15.0](releases/v0.15/v0.15.0.md) |
