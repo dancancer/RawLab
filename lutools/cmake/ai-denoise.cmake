@@ -279,16 +279,16 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
                 SKIP_RETURN_CODE 77
                 LABELS ${_rawlab_ai_coreml_hw_labels}
             )
-            if(UNIX AND NOT APPLE AND NOT ANDROID)
+            if(NOT APPLE)
                 rawlab_add_test(
-                    NAME linux_ai_gpu
-                    SOURCES tests/ai/linux_ai_gpu_tests.cpp
+                    NAME ai_gpu_parity
+                    SOURCES tests/ai/ai_gpu_parity_tests.cpp
                     LIBRARIES rawlab_dualdn_runtime
                     ARGS "${RAWLAB_DUALDN_TEST_PACKAGE}"
                     SKIP_RETURN_CODE 77
                     LABELS ai hw_gpu
                 )
-                target_include_directories(linux_ai_gpu_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
+                target_include_directories(ai_gpu_parity_tests SYSTEM PRIVATE "${RAWLAB_ORT_INCLUDE}")
             endif()
             rawlab_add_test(
                 NAME dualdn_directml
@@ -321,7 +321,8 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         endif()
         # Windows 的系统目录先于 PATH，必须在程序旁放置匹配头文件的运行库。
         foreach(ai_binary sony2fuji sony2fuji_cli core_tests ai_device_abi_tests dualdn_probe dualdn_api_tests dualdn_onnx_tests
-                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests linux_ai_probe_tests)
+                dualdn_native_tests dualdn_directml_tests dualdn_session_tests ai_session_memory_tests linux_ai_probe_tests
+                ai_gpu_parity_tests)
             if(TARGET ${ai_binary})
                 add_custom_command(TARGET ${ai_binary} POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RAWLAB_AI_RUNTIME_DLLS} "$<TARGET_FILE_DIR:${ai_binary}>"

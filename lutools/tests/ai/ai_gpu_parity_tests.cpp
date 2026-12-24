@@ -1,3 +1,4 @@
+#include "backends/ai/directml_device.h"
 #include "backends/ai/linux/linux_ai_device.h"
 #include "backends/ai/model_package.h"
 #include "backends/ai/network_graph.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -15,6 +17,14 @@
 using namespace sony2fuji::ai;
 
 namespace {
+
+#ifdef _WIN32
+constexpr Backend kGpuBackend = Backend::DirectML;
+std::vector<DirectMLAdapter> enumerateAdapters() { return enumerateDirectMLAdapters(); }
+#else
+constexpr Backend kGpuBackend = Backend::LinuxGpu;
+std::vector<DirectMLAdapter> enumerateAdapters() { return enumerateLinuxAiAdapters(); }
+#endif
 
 struct Network {
     GraphKind kind;
@@ -60,10 +70,10 @@ std::vector<float> runOnCpu(Ort::Session& session, const GraphSignature& signatu
 int main(int argc, char** argv) {
     try {
         if (argc != 2) throw std::runtime_error("requires a model package");
-        const auto adapters = enumerateLinuxAiAdapters();
+        const auto adapters = enumerateAdapters();
         if (std::none_of(adapters.begin(), adapters.end(), [](const auto& adapter) { return adapter.available; })) {
             for (const auto& adapter : adapters) std::cout << adapter.name << ": " << adapter.error << '\n';
-            std::cout << "SKIP no GPU is available for AI denoising\n";
+            std::cout << "SKIP no usable GPU for AI denoising\n";
             return 77;
         }
         const auto package = loadModelPackage(argv[1]);
@@ -78,8 +88,9 @@ int main(int argc, char** argv) {
         bool passed = true;
         for (const auto& network : networks) {
             const auto signature = graphSignature(network.kind, network.size);
-            Ort::Session reference(sharedOrtEnvironment(), network.path.c_str(), Ort::SessionOptions{});
-            NetworkGraph graph(package, network.kind, Backend::LinuxGpu);
+            Ort::Session reference(sharedOrtEnvironment(), std::filesystem::u8path(network.path).c_str(),
+                                   Ort::SessionOptions{});
+            NetworkGraph graph(package, network.kind, kGpuBackend);
             float maximum = 0.0f;
             for (int run = 0; run < 2 * NetworkGraph::kRingSlots; ++run) {
                 auto inputs = makeInputs(signature, float(run));
