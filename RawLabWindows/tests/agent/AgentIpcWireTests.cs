@@ -267,6 +267,15 @@ public sealed class AgentIpcWireTests
                     Assert.Contains("Image mask not found", refused.GetProperty("error").GetProperty("message").GetString());
                     var damaged = await ApplyMasks(10, JsonDocument.Parse(layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")).RootElement);
                     Assert.Contains("local.masks", damaged.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    var cleared = await ApplyMasks(12, JsonDocument.Parse("null").RootElement);
+                    Assert.Contains("local.masks", cleared.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    async Task<JsonElement> PreviewMasks(int id, string masks) => await Rpc(id, "render_preview", new
+                    {
+                        max_edge_px = 64, adjustments_override = new { changes = new { }, mask_stack = JsonDocument.Parse(masks).RootElement }
+                    });
+                    Assert.True((await PreviewMasks(13, layers)).GetProperty("result").TryGetProperty("image_base64", out _));
+                    var refusedPreview = await PreviewMasks(14, layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\""));
+                    Assert.Contains("Image masks in the preview override were refused", refusedPreview.GetProperty("error").GetProperty("message").GetString());
                     var after = await Rpc(11, "get_state", new { });
                     Assert.Equal(layers, after.GetProperty("result").GetProperty("state_ui").GetProperty("local.masks").GetProperty("layers").GetRawText());
                 });

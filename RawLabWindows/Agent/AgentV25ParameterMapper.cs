@@ -515,15 +515,13 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused)
     {
         refused = false;
-        var masks = changes.Where(kv => kv.Value != null && ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
-        if (!masks.Any(kv => stored.HasRaster || MentionsRaster(ToJsonElement(kv.Value!)))) return changes;
-        var resolved = changes.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        foreach (var (key, value) in masks)
-        {
-            resolved.Remove(key);
-            if (!isHdr && ReadImageMaskStack(ToJsonElement(value!), stored) is { } stack) resolved[key] = JsonSerializer.SerializeToElement(stack);
-            else refused = true;
-        }
+        var masks = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
+        if (!masks.Any(kv => stored.HasRaster || (kv.Value != null && MentionsRaster(ToJsonElement(kv.Value))))) return changes;
+        var resolved = changes.Where(kv => ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。null 不表示清空图像蒙版。
+        if (!isHdr && masks.Count == 1 && masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
+            resolved[masks[0].Key] = JsonSerializer.SerializeToElement(stack);
+        else refused = true;
         return resolved;
     }
 
@@ -537,17 +535,44 @@ public static partial class AgentV25ParameterMapper
 
     private static LocalMaskStackSettings? ReadImageMaskStack(JsonElement json, LocalMaskStackSettings stored)
     {
-        if (json.ValueKind == JsonValueKind.Null) return new LocalMaskStackSettings();
         var root = ToNode(json);
         var items = root as JsonArray ?? (root as JsonObject)?["layers"] as JsonArray ?? (root as JsonObject)?["masks"] as JsonArray;
         if (items == null || items.Any(item => item is not JsonObject)) return null;
         foreach (var layer in items.OfType<JsonObject>()) FillRasterData(layer, stored);
+        LocalMaskStackSettings stack;
         try
         {
-            var stack = new LocalMaskStackSettings(items.Select((item, index) => ReadImageMaskLayer(JsonSerializer.SerializeToElement(item), index + 1, stored)));
-            return stack.IsValid && RasterDataDecodes(stack) ? stack : null;
+            stack = new LocalMaskStackSettings(items.Select((item, index) => ReadImageMaskLayer(JsonSerializer.SerializeToElement(item), index + 1, stored)));
+            if (!stack.IsValid || !RasterDataDecodes(stack)) return null;
         }
         catch { return null; }
+        // 两项同 id 时分不清代理指的是哪一个，按 id 删除还会一起删掉，所以整次拒绝。
+        var twice = stack.Layers.Select(l => l.Components.Select(c => c.Id)).Prepend(stack.Layers.Select(l => l.Id))
+            .SelectMany(ids => ids.Where(id => id.Length > 0).GroupBy(id => id, StringComparer.Ordinal)).FirstOrDefault(ids => ids.Count() > 1);
+        if (twice != null)
+            throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id");
+        return WithFreeIds(stack);
+    }
+
+    // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
+    private static LocalMaskStackSettings WithFreeIds(LocalMaskStackSettings stack) => new(
+        FreeIds(stack.Layers.Select(l => l.Id).ToList(), "mask", "-").Zip(stack.Layers, (layerId, layer) => layer.With(id: layerId, components:
+            FreeIds(layer.Components.Select(c => c.Id).ToList(), layerId, "-c").Zip(layer.Components, (id, component) => component.With(id: id)).ToList())));
+
+    // 空的 id 补成 "<prefix><marker><位置>"。位置号被占用时从列表末尾往后找，超过长度上限时截短 prefix。
+    private static List<string> FreeIds(List<string> ids, string prefix, string marker)
+    {
+        var taken = ids.ToHashSet(StringComparer.Ordinal);
+        return ids.Select((id, index) =>
+        {
+            for (var number = index + 1; id.Length == 0; number = Math.Max(number, ids.Count) + 1)
+            {
+                var suffix = FormattableString.Invariant($"{marker}{number}");
+                var free = LocalMaskValidation.TruncateUtf8Label(prefix, LocalMaskLimits.MaxIdUtf8Bytes - suffix.Length) + suffix;
+                if (taken.Add(free)) return free;
+            }
+            return id;
+        }).ToList();
     }
 
     // 同名字段以最后一个为准，和 JsonElement 的读法一致；直接转成 JsonObject 遇到同名字段会抛异常。
@@ -566,8 +591,8 @@ public static partial class AgentV25ParameterMapper
         var layer = ReadShorthandLayer(item, index);
         if (item.TryGetProperty("components", out var listed) && listed.ValueKind != JsonValueKind.Null)
         {
-            var components = listed.EnumerateArray().Select((el, number) =>
-                KeepKind(el, ReadExact(el, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(el, $"{layer.Id}-c{number + 1}"))).ToList();
+            var components = listed.EnumerateArray().Select(el =>
+                KeepKind(el, ReadExact(el, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(el))).ToList();
             var exact = item.TryGetProperty("adjustments", out var adjustments) ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments) : null;
             layer = layer.With(components: components, adjustments: exact);
         }
@@ -661,14 +686,7 @@ public static partial class AgentV25ParameterMapper
     public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
     {
         if (!TryParseFlexibleLocalMaskStack(raw, out stack) || !RasterDataDecodes(stack)) return false;
-        // 存进照片的图层和组件都要有 id，代理才能指明改哪一个。
-        stack = new LocalMaskStackSettings(stack.Layers.Select((layer, index) =>
-        {
-            var id = layer.Id.Length > 0 ? layer.Id : $"mask-{index + 1}";
-            return layer.With(id: id, components: layer.Components.Select((component, number) => component.Id.Length > 0
-                ? component
-                : component.With(id: LocalMaskValidation.TruncateUtf8Label($"{id}-c{number + 1}", LocalMaskLimits.MaxIdUtf8Bytes))));
-        }));
+        stack = WithFreeIds(stack);
         return true;
     }
 
