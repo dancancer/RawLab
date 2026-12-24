@@ -115,6 +115,17 @@ enum ImageMaskRenderChecks {
         crowded.updateLocalMaskOverlay(visible: true, settings: full, layerID: "m")
         wait("the mask area shows with as many strokes as allowed") { crowded.localMaskOverlayImage != nil }
 
+        // 蒙版区域画得出来，就能应用和保存；照片本身渲染不了的话，存下的照片会打不开，也导不出。
+        let small = out.appendingPathComponent("image-mask-small.png")
+        format.opaque = true
+        try UIGraphicsImageRenderer(size: CGSize(width: 240, height: 180), format: format).image { context in
+            UIColor.orange.setFill(); context.fill(CGRect(x: 0, y: 0, width: 240, height: 180))
+        }.pngData()!.write(to: small)
+        full.localMaskSettings.layers[0].adjustments.exposureEv = 1
+        let applied = try model("applied", url: small)
+        applied.updatePreview(settings: full)
+        wait("the photo renders with as many strokes as allowed") { !applied.previewRendering && applied.previewImage != nil }
+
         let cancelled = try model("cancelled", url: photo)
         cancelled.detectSubjectOperation = { _, _ in
             ViewingRenderTests.check(false, "a cancelled request does not reach detection")
