@@ -18,6 +18,7 @@ final class MaskCanvasGestureSession {
     var brushTargetLayerID: String?
     var brushTargetComponentID: String?
     var brushBaseStrokes: [LocalMaskBrushStroke] = []
+    var imageMaskStroke: ImageMaskStroke?
 
     var createdSpotID: String?
     var rawSpotPoints: [SpotHealPoint] = []
@@ -97,7 +98,8 @@ extension ContentView {
                     if coordinator.maskRangeEyedropperActive {
                         return selectedLocalMaskComponent()?.kind == .luminanceRange || selectedLocalMaskComponent()?.kind == .colorRange
                     }
-                    return selectedLocalMaskComponent()?.kind == .brush
+                    let kind = selectedLocalMaskComponent()?.kind
+                    return kind == .brush || kind == .raster
                 }
                 return isSpots
             },
@@ -179,13 +181,7 @@ extension ContentView {
            let layer = selectedLocalMaskLayer(),
            let comp = selectedLocalMaskComponent(),
            case .brush(let brush) = comp.payload {
-            let srcSize = resolvedMaskSourceSize()
-            guard let srcPt = GeometryCoordinateMapper.outputNormToSourceNorm(
-                outputNorm,
-                sourceSize: srcSize,
-                geometry: workingSettings.geometrySettings
-            ) else { return }
-            let clamped = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.brushCoordRange)
+            guard let clamped = maskBrushPoint(outputNorm) else { return }
             guard brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush else {
                 coordinator.showToolNotice(L10n.text("当前画笔笔触已达上限。"))
                 return
@@ -201,6 +197,17 @@ extension ContentView {
             session.rawBrushPoints = [clamped]
             coordinator.maskActiveBrushPoint = CGPoint(x: clamped.x, y: clamped.y)
             applyBrushStrokeUpdate(session: session, remainingBudget: remainingBudget)
+            return
+        }
+
+        if localMasksSelected, let layer = selectedLocalMaskLayer(), selectedLocalMaskComponent()?.kind == .raster {
+            guard let point = maskBrushPoint(outputNorm) else { return }
+            guard let stroke = coordinator.beginImageMaskStroke(layerID: layer.id, at: point) else {
+                coordinator.showToolNotice(L10n.text("手动笔画已达上限。请先删除不需要的画笔组件。"))
+                return
+            }
+            session.imageMaskStroke = stroke
+            applyImageMaskStroke(session: session, cursor: point)
             return
         }
 
@@ -259,15 +266,16 @@ extension ContentView {
             return
         }
 
+        if session.imageMaskStroke != nil {
+            guard let point = maskBrushPoint(outputNorm) else { return }
+            session.imageMaskStroke?.extend(to: point)
+            applyImageMaskStroke(session: session, cursor: point)
+            return
+        }
+
         if let layerID = session.brushTargetLayerID,
            let compID = session.brushTargetComponentID {
-            let srcSize = resolvedMaskSourceSize()
-            guard let srcPt = GeometryCoordinateMapper.outputNormToSourceNorm(
-                outputNorm,
-                sourceSize: srcSize,
-                geometry: workingSettings.geometrySettings
-            ) else { return }
-            let pt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.brushCoordRange)
+            guard let pt = maskBrushPoint(outputNorm) else { return }
             session.rawBrushPoints.append(pt)
             coordinator.maskActiveBrushPoint = CGPoint(x: pt.x, y: pt.y)
             let otherLayerPoints = workingSettings.localMaskSettings.layers
@@ -349,14 +357,10 @@ extension ContentView {
 
         guard let session else { return }
         if session.didMutateDraft {
-            if var draft = coordinator.workspaceDraft {
-                draft.undo()
-                coordinator.workspaceDraft = draft
-            }
+            coordinator.discardCanvasInteraction(restoring: session.beforeSettings)
             coordinator.selectedMaskLayerID = session.beforeLayerID
             coordinator.selectedMaskComponentID = session.beforeComponentID
             coordinator.selectedSpotHealID = session.beforeSpotID
-            coordinator.isAdjustingSlider = false
             coordinator.cancelRulerFocus()
             coordinator.restoreDraftControls()
             coordinator.previewEditorDraft()
@@ -447,6 +451,22 @@ extension ContentView {
                 workingSettings = next
             }
         }
+    }
+
+    private func maskBrushPoint(_ outputNorm: CGPoint) -> LocalMaskPoint? {
+        GeometryCoordinateMapper.outputNormToSourceNorm(
+            outputNorm,
+            sourceSize: resolvedMaskSourceSize(),
+            geometry: workingSettings.geometrySettings
+        ).map { LocalMaskPoint(x: Double($0.x), y: Double($0.y)).clamped(to: LocalMaskLimits.brushCoordRange) }
+    }
+
+    private func applyImageMaskStroke(session: MaskCanvasGestureSession, cursor: LocalMaskPoint) {
+        guard let stroke = session.imageMaskStroke else { return }
+        coordinator.maskActiveBrushPoint = CGPoint(x: cursor.x, y: cursor.y)
+        beginDraftMutationIfNeeded(session)
+        coordinator.applyImageMaskStroke(stroke)
+        refreshMaskOverlayIfNeeded(interactive: true)
     }
 
     private func applyBrushStrokeUpdate(session: MaskCanvasGestureSession, remainingBudget: Int) {

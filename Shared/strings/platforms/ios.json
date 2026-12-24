@@ -3936,10 +3936,6 @@
       "formats": [],
       "source": "橙"
     },
-    "橡皮": {
-      "formats": [],
-      "source": "橡皮"
-    },
     "正在上传…": {
       "formats": [],
       "source": "正在上传…"
@@ -7776,14 +7772,6 @@
       "fr": "Vérifier et afficher les réglages finaux",
       "ja": "最終調整を確認して表示",
       "zh-Hans": "检查并查看最终调整"
-    },
-    "橡皮": {
-      "de": "Radierer",
-      "en": "Eraser",
-      "es": "Borrador",
-      "fr": "Gomme",
-      "ja": "消しゴム",
-      "zh-Hans": "橡皮"
     },
     "正在准备照片…": {
       "de": "Fotos werden vorbereitet…",
