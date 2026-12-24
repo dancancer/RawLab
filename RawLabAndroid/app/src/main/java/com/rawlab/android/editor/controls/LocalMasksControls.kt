@@ -78,7 +78,8 @@ internal fun LocalMasksControls(
     }
 
     fun toggleLayerEnabled(id: String) {
-        updateStack(LocalMaskStackSettings(layers.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }))
+        val nextLayers = layers.map { if (it.id == id) it.copy(enabled = !it.enabled) else it }
+        updateStack(LocalMaskStackSettings(nextLayers))
     }
 
     fun updateActiveComponent(interactive: Boolean = false, transform: (LocalMaskComponent) -> LocalMaskComponent) {
@@ -335,7 +336,9 @@ internal fun LocalMasksControls(
                                 action = if (activeComponent.enabled) R.string.mask_component_disable else R.string.mask_component_enable,
                                 enabled = enabled,
                                 tag = "mask.componentEnabled",
-                            ) { updateActiveComponent { it.copy(enabled = !it.enabled) } }
+                            ) {
+                                updateActiveComponent { it.copy(enabled = !it.enabled) }
+                            }
                             MaskBoolOp.entries.forEach { op ->
                                 FilterChip(
                                     selected = activeComponent.op == op,
@@ -687,7 +690,9 @@ internal fun LocalMasksControls(
             }
 
             Text(stringResource(R.string.mask_adjustments), style = MaterialTheme.typography.titleSmall)
-            if (!activeLayer.enabled) MaskLayerDisabledNotice(enabled) { toggleLayerEnabled(activeLayer.id) }
+            if (!activeLayer.enabled) {
+                MaskLayerDisabledNotice(enabled) { toggleLayerEnabled(activeLayer.id) }
+            }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MaskAdjustmentSection.entries.forEach { section ->
                     FilterChip(
