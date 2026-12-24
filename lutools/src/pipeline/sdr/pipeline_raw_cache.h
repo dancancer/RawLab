@@ -42,6 +42,7 @@ struct PipelineRawCache {
 
     PageAlignedRgbBuffer rawCache{};
     MaskOverlayReduced maskOverlayReduced{};
+    std::pair<uint32_t, uint32_t> maskOverlayExactSize{};  // 最近一次停下来画的区域有多大
     std::pair<int, int> rawNativeSize{};
     std::string rawKey;
     std::string probedHeaderKey;

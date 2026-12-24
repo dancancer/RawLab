@@ -1462,6 +1462,13 @@ void testRawOverlayDecodesOnlyWhenPixelsAreNeeded() {
     check(sony2fuji_apply_params(session, document(brush, 3000).c_str()) == SONY2FUJI_STATUS_OK, "commit white balance");
     overlay(12u, false);
     check(decodes() == 3u, "a new white balance decodes again");
+
+    check(sony2fuji_apply_params(session, document(radial, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit radial mask again");
+    overlay(16u, false);
+    check(sony2fuji_apply_params(session, document(brush, 5500).c_str()) == SONY2FUJI_STATUS_OK, "commit auto mask again");
+    overlay(8u, true);
+    check(overlay(16u, false).first == first, "a first stroke ends with the same exact area");
+    check(decodes() == 4u, "the end of a first stroke does not decode the photo again");
     sony2fuji_session_destroy(session);
 }
 #endif

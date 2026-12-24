@@ -237,6 +237,7 @@ RenderStatus Pipeline::maskOverlayWorkImage(
     ImageData& image
 ) {
     const int w = static_cast<int>(width), h = static_cast<int>(height);
+    if (!interactive) rawCache_->maskOverlayExactSize = {width, height};
     if (source.pixels == MaskOverlaySource::Pixels::Reduced) {
         if (source.decoded.width == w && source.decoded.height == h) {
             image = std::move(source.decoded);
@@ -248,6 +249,14 @@ RenderStatus Pipeline::maskOverlayWorkImage(
             const RenderStatus status = loadMaskOverlaySource(local, state, overlay, false, source);
             if (status != RenderStatus::Ok) return status;
         }
+    }
+    // 拖动中只要小图，但松手后马上要大图；按大图的尺寸留着，松手就不用再解码一次。
+    const auto exact = rawCache_->maskOverlayExactSize;
+    if (!source.reducedKey.empty() && interactive && exact.first >= width && exact.second >= height) {
+        source.decoded = source.resized(exact.first, exact.second);
+        rawCache_->maskOverlayReduced = {std::move(source.reducedKey), source.decoded, source.toSrgb,
+            source.canvasWidth, source.canvasHeight, source.focal35mm};
+        source.reducedKey.clear();
     }
     image = source.decoded.width == w && source.decoded.height == h
         ? std::move(source.decoded) : source.resized(width, height);
