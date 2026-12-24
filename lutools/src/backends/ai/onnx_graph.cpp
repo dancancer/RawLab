@@ -33,7 +33,7 @@ Ort::Env& sharedOrtEnvironment() {
         threadingOptions.SetGlobalInterOpNumThreads(1);
         return Ort::Env{threadingOptions, ORT_LOGGING_LEVEL_WARNING, "rawlab-dualdn"};
     };
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__)
     // Never destroyed: at process exit the Vulkan driver is already unloaded when the environment would release its
     // GPU plugins, and their cleanup crashes in it.
     static Ort::Env& value = *new Ort::Env(create());
@@ -71,6 +71,7 @@ const char* graphName(GraphKind kind) {
     case GraphKind::AnselCoarseBayer: return "ansel_coarse_bayer";
     case GraphKind::AnselCoarseXTrans: return "ansel_coarse_xtrans";
     case GraphKind::AnselFine: return "ansel_fine";
+    case GraphKind::SubjectMask: return "subject_mask";
     default: return "unknown";
     }
 }
@@ -186,6 +187,7 @@ GraphSignature graphSignature(GraphKind kind, int size) {
         return {{"coarse_input"}, "coarse_rgb", {{1, 6, size, size}}, rgb};
     case GraphKind::AnselFine:
         return {{"fine_input"}, "denoised_mosaic", {{1, 8, size, size}}, {1, 1, size, size}};
+    case GraphKind::SubjectMask: return {{"image"}, "mask", {rgb}, {1, 1, size, size}};
     default: throw std::invalid_argument("invalid DualDn graph kind");
     }
 }
@@ -206,6 +208,7 @@ struct OnnxGraph::Impl {
     std::string adapterLuid;
 #endif
     Ort::Session session{nullptr};
+    Ort::RunOptions runOptions;
     Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
     std::string outputName;
@@ -226,8 +229,9 @@ struct OnnxGraph::Impl {
           diagnostics(execution.diagnostics), kind(graphKind) {
         if (requested == Backend::Cpu && kind != GraphKind::ISP)
             throw std::invalid_argument("CPU neural inference is not supported");
-        if (requested != Backend::Cpu && requested != Backend::DirectML && requested != Backend::LinuxGpu)
-            throw std::invalid_argument("ONNX graph requires CPU, DirectML, or Linux hardware GPU");
+        if (requested != Backend::Cpu && requested != Backend::DirectML && requested != Backend::LinuxGpu &&
+            requested != Backend::WebGpu)
+            throw std::invalid_argument("ONNX graph requires CPU, DirectML, Linux hardware GPU, or WebGPU");
         const auto signature = graphSignature(kind, size);
         inputNames = signature.inputNames; outputName = signature.outputName;
         inputShapes = signature.inputShapes; outputShape = signature.outputShape;
@@ -243,7 +247,8 @@ struct OnnxGraph::Impl {
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
         backend = requested == Backend::DirectML ? "DirectML" :
-                  requested == Backend::LinuxGpu ? "LinuxGPU" : "CPU";
+                  requested == Backend::LinuxGpu ? "LinuxGPU" :
+                  requested == Backend::WebGpu ? "WebGPU" : "CPU";
         try {
             if (requested == Backend::LinuxGpu) {
                 auto adapter = execution.device ? *execution.device : findLinuxAiAdapter();
@@ -260,6 +265,10 @@ struct OnnxGraph::Impl {
                 if (diagnostics) diagnostics->device(adapter);
                 backend = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
                 appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics);
+            } else if (requested == Backend::WebGpu) {
+                (void)sharedOrtEnvironment();  // 这个提供者在登记时就要写日志，环境必须先建好
+                options.AppendExecutionProvider("WebGPU", std::unordered_map<std::string, std::string>{});
+                options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
             } else if (requested == Backend::DirectML) {
                 auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
                 if (execution.device) {
@@ -292,6 +301,8 @@ struct OnnxGraph::Impl {
                     Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
                 }
                 options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+                // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
+                if (kind == GraphKind::SubjectMask) options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
 #endif
             }
             session = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
@@ -361,6 +372,9 @@ OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend 
 OnnxGraph::~OnnxGraph() = default;
 std::string OnnxGraph::backend() const { return impl_->backend; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
+void OnnxGraph::terminate() noexcept {
+    try { impl_->runOptions.SetTerminate(); } catch (...) {}
+}
 size_t OnnxGraph::outputElementCount() const noexcept { return impl_->outputCount; }
 
 float* OnnxGraph::inputSlotData(int slotIndex, size_t inputIndex) {
@@ -402,7 +416,7 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
             slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
         }
         slot.ioBinding.SynchronizeInputs();
-        impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
+        impl_->session.Run(impl_->runOptions, slot.ioBinding);
         slot.ioBinding.SynchronizeOutputs();
     } catch (const Ort::Exception& error) {
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));

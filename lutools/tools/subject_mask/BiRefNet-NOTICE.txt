@@ -1,0 +1,22 @@
+This package contains an ONNX conversion of the BiRefNet_lite weights.
+
+Source: https://huggingface.co/ZhengPeng7/BiRefNet_lite
+Revision: 2ae66b9b0d60c56f52edeb37328a1fa5e425bfcc
+Project: https://github.com/ZhengPeng7/BiRefNet
+Licence: MIT, see BiRefNet-LICENSE.txt
+
+RawLab rewrote parts of the graph so that it runs on GPUs and stores the weights in 16-bit floating point.
+The weights were not trained further.
+
+Training data. The model card states that these weights were trained on DIS-TR, a part of the DIS5K data set.
+The terms of DIS5K allow non-commercial research and educational use only and require permission for
+commercial use. The backbone starts from weights pretrained on ImageNet, whose terms are also limited to
+non-commercial research and education.
+
+Position of the author. The author publishes the code and the weights under the MIT licence and has written
+that, in his view, this covers commercial use of the weights and their conversion to ONNX. He has no commercial
+permission from the DIS5K authors, and he asks users to review the question themselves:
+https://github.com/ZhengPeng7/BiRefNet/issues/331 (17 November 2026)
+https://github.com/ZhengPeng7/BiRefNet/issues/306 (24 October 2026)
+
+This notice records those facts. It is not legal advice.
