@@ -104,26 +104,32 @@ class EditorDraftStoreTest {
         try {
             val store = EditorDraftStore(directory)
             val identity = PhotoIdentity("content://photos/full")
-            // 保存过的蒙版和正在改的蒙版完全不同，两份都要存。
-            val base = painted(64, y = 0.1234567f, raster = 'A')
-            val draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base).update(painted(64, y = 0.7654321f, raster = 'B'))
-            store.save(identity, "fp", draft)
-            val restored = requireNotNull(store.load(identity, "fp", base))
-            assertEquals(draft.value, restored.value)
+            // 保存过的蒙版和正在改的蒙版完全不同，两份都要存；笔画越短，每个点占的地方越大。
+            for (points in listOf(512, 2)) {
+                val strokes = 32_768 / points
+                val base = painted(strokes, y = 0.1234567f, raster = 'A', points = points)
+                val draft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base)
+                    .update(painted(strokes, y = 0.7654321f, raster = 'B', points = points))
+                store.save(identity, "fp", draft)
+                val restored = requireNotNull(store.load(identity, "fp", base))
+                assertEquals(draft.value, restored.value)
+            }
         } finally { directory.deleteRecursively() }
     }
 
-    /** [strokes] 笔、每笔 512 个点；64 笔就是点数上限。[raster] 用来填满图像蒙版的数据上限。 */
-    private fun painted(strokes: Int, y: Float = 0.3333333f, raster: Char? = null): EditSettings {
-        val brush = com.rawlab.android.settings.LocalMaskComponent(
-            id = "brush",
-            kind = com.rawlab.android.settings.MaskComponentKind.BRUSH,
-            brush = com.rawlab.android.settings.BrushMask(List(strokes) { stroke ->
-                com.rawlab.android.settings.BrushStroke(
-                    points = List(512) { com.rawlab.android.settings.MaskPoint((stroke * 512 + it) / 32771f, y) },
-                )
-            }),
-        )
+    /** [strokes] 笔、每笔 [points] 个点；总点数上限是 32,768。[raster] 用来填满图像蒙版的数据上限。 */
+    private fun painted(strokes: Int, y: Float = 0.3333333f, raster: Char? = null, points: Int = 512): EditSettings {
+        val brushes = List(strokes) { stroke ->
+            com.rawlab.android.settings.BrushStroke(
+                points = List(points) { com.rawlab.android.settings.MaskPoint((stroke * points + it) / 32771f, y) },
+            )
+        }.chunked(128).mapIndexed { index, part ->
+            com.rawlab.android.settings.LocalMaskComponent(
+                id = "brush$index",
+                kind = com.rawlab.android.settings.MaskComponentKind.BRUSH,
+                brush = com.rawlab.android.settings.BrushMask(part),
+            )
+        }
         val images = if (raster == null) emptyList() else listOf(262_144, 262_144, 131_072).mapIndexed { index, size ->
             com.rawlab.android.settings.LocalMaskComponent(
                 id = "image$index",
@@ -132,7 +138,9 @@ class EditorDraftStoreTest {
             )
         }
         return EditSettings(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(
-            listOf(com.rawlab.android.settings.LocalMaskLayer(id = "layer", components = images + brush)),
+            (images + brushes).chunked(16).mapIndexed { index, part ->
+                com.rawlab.android.settings.LocalMaskLayer(id = "layer$index", components = part)
+            },
         ))
     }
 

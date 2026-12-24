@@ -171,7 +171,7 @@ internal class EditorDraftStore(private val directory: File) {
 
     private companion object {
         const val HISTORY_BYTES = 4 * 1024 * 1024
-        // 笔画和图像蒙版都写满时，不带撤销步骤也会略超过 4 MiB。
-        const val MAX_BYTES = 8 * 1024 * 1024
+        // 笔画和图像蒙版都写满时，不带撤销步骤也有 4.7 MB，全是很短的笔画时超过 8 MiB；与 iPhone 用同一个上限。
+        const val MAX_BYTES = 20 * 1024 * 1024
     }
 }
