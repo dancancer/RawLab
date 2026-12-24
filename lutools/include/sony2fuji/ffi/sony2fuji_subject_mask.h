@@ -56,7 +56,7 @@ typedef struct sony2fuji_subject_mask_result_v1 {
     uint32_t height;
     char* data;
     char* source;
-    char* message;  // 失败的英文细节，只用于日志，可能为 NULL
+    char* message;  // 失败的英文细节，只用于日志，可能为 NULL；高一档失败后才成功时也有
 } sony2fuji_subject_mask_result_v1;
 
 // 这台设备能不能用。第一次调用会加载推理运行库，不要放在界面线程。

@@ -34,7 +34,7 @@ struct DetectResult {
     Level level = Level::Fast;  // 实际使用的档位；ModelMissing 时是该下载的档位
     uint32_t width = 0, height = 0;
     std::string data;     // raster 组件的 data，已编码
-    std::string message;  // 给日志看的英文细节
+    std::string message;  // 给日志看的英文细节；降过档时即使成功也有，写着每一档为什么没跑成
 };
 
 // 碰硬件的部分。测试用替身换掉，其余流程不变。

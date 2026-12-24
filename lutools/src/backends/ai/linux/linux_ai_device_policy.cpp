@@ -478,8 +478,7 @@ bool isLinuxAiOutOfMemoryMessage(const std::string& message) {
         "vk_error_out_of_device_memory",
         "vk_error_out_of_host_memory",
         "hiperroroutofmemory",
-        "failed to allocate",
-        "webgpu device error(3)"  // wgpu::ErrorType::OutOfMemory
+        "failed to allocate"
     };
     for (const char* pat : kPatterns) {
         if (lower.find(pat) != std::string::npos) return true;

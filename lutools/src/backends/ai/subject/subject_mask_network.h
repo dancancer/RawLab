@@ -8,7 +8,14 @@
 // 选择主体的模型运行部分。头文件不依赖 ONNX Runtime；没有编进运行库的平台由调用方直接报告不支持。
 namespace sony2fuji::ai {
 
-enum class SubjectRunStatus { Ok, Unsupported, OutOfMemory, Stopped, Failed };
+enum class SubjectRunStatus {
+    Ok,
+    Unsupported,
+    OutOfMemory,
+    Stopped,
+    BadModel,  // 模型文件损坏，或与程序对不上
+    Failed     // 其他推理失败；原因是报错文字里认不出来的，也可能是显存不够
+};
 struct SubjectRun {
     SubjectRunStatus status = SubjectRunStatus::Failed;
     std::vector<float> mask;  // inputSize×inputSize，0..1
@@ -29,6 +36,6 @@ SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize,
                              const std::function<void(float*)>& fillInput,
                              const std::function<bool()>& shouldStop);
 
-// 把运行库的报错归类，单独列出来便于测试。
+// 把运行库的报错归类，单独列出来便于测试。文字会随版本变化，所以认不出来（Failed）不等于与内存无关。
 SubjectRunStatus classifySubjectError(const std::string& message);
 }

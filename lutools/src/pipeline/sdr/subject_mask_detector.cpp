@@ -78,12 +78,12 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
     }
 
     const Crop crop = cropFor(request.picture.width, request.picture.height, request.box);
-    std::string lastFailure;
+    std::string failures;
     for (Level highest = request.level;; highest = static_cast<Level>(static_cast<int>(highest) - 1)) {
         const LevelChoice choice = chooseLevel(highest, installed, runtime.availableBytes());
-        if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level);
+        if (choice.kind == LevelChoice::Kind::ModelMissing) return finish(Outcome::ModelMissing, choice.level, failures);
         if (choice.kind == LevelChoice::Kind::OutOfMemory)
-            return finish(Outcome::OutOfMemory, highest, lastFailure.empty() ? "Not enough memory for any level" : lastFailure);
+            return finish(Outcome::OutOfMemory, highest, failures.empty() ? "Not enough memory for any level" : failures);
 
         const int size = spec(choice.level).inputSize;
         std::atomic<bool> memoryShort{false};
@@ -97,12 +97,21 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
                 return memoryShort.load();
             });
         if (cancelled()) return finish(Outcome::Cancelled, choice.level);
-        if (run.status == ai::SubjectRunStatus::Ok) return encodeMask(request, crop, choice.level, run.mask);
-        if (run.status == ai::SubjectRunStatus::Unsupported) return finish(Outcome::Unsupported, choice.level, run.message);
-        if (run.status == ai::SubjectRunStatus::Failed) return finish(Outcome::Failed, choice.level, run.message);
-        // 内存不够：低一档再来，会话已经释放。
-        lastFailure = memoryShort ? "Stopped before the system ran out of memory" : run.message;
-        if (choice.level == Level::Fast) return finish(Outcome::OutOfMemory, choice.level, lastFailure);
+        if (run.status == ai::SubjectRunStatus::Ok) {
+            DetectResult result = encodeMask(request, crop, choice.level, run.mask);
+            if (result.message.empty()) result.message = std::move(failures);
+            return result;
+        }
+        if (!failures.empty()) failures += "; ";
+        failures += std::to_string(size) + ": " + (memoryShort ? "Stopped before the system ran out of memory" : run.message);
+        if (run.status == ai::SubjectRunStatus::Unsupported) return finish(Outcome::Unsupported, choice.level, failures);
+        if (run.status == ai::SubjectRunStatus::BadModel) return finish(Outcome::Failed, choice.level, failures);
+        // 其余失败都低一档再试，不要求认出是内存不够：报错文字随驱动和运行库版本变化，提交命令时才发现内存
+        // 不够的驱动只会说显卡掉线。会话已经释放；档位只降不升，最多跑三次，每一档的原因都留在 message 里。
+        if (choice.level == Level::Fast) {
+            const bool outOfMemory = memoryShort || run.status == ai::SubjectRunStatus::OutOfMemory;
+            return finish(outOfMemory ? Outcome::OutOfMemory : Outcome::Failed, choice.level, failures);
+        }
         highest = choice.level;
     }
 }

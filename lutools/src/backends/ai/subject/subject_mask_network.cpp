@@ -152,6 +152,9 @@ SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize,
     } catch (const std::bad_alloc&) {
         result.status = SubjectRunStatus::OutOfMemory;
         result.message = "Out of memory";
+    } catch (const ModelContractError& error) {
+        result.status = SubjectRunStatus::BadModel;
+        result.message = error.what();
     } catch (const std::exception& error) {
         result.status = stopped ? SubjectRunStatus::Stopped : classifySubjectError(error.what());
         result.message = error.what();

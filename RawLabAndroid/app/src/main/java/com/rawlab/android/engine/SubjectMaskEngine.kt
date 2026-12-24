@@ -2,6 +2,7 @@ package com.rawlab.android.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,8 @@ class SubjectMaskEngine internal constructor(
                 Array(stores.size) { stores[it].installedDirectory()?.path }, cancelled,
             )
         }
+        // 降档后成功也会有内容：高一档真有毛病时，要在日志里看得到。
+        result.message?.let { Log.w("RawLabSubjectMask", "$level: $it") }
         val used = SubjectLevel.entries[result.level]
         return when (result.outcome) {
             0 -> SubjectMaskResult.Found(used, result.width, result.height, result.data!!, result.source!!)

@@ -265,6 +265,74 @@ void testStepsDownWhenMemoryRunsOut() {
           "does not start when nothing fits");
 }
 
+// Android 上限制显存后真实得到的两种报错，以及提交命令时出错得到的报错（内存不够和驱动崩溃是同一句）。
+constexpr const char* kInvalidBufferOnRead =
+    "DualDn inference failed: ort/src/onnxruntime/core/providers/webgpu/buffer_manager.cc:669 void onnxruntime::webgpu::"
+    "BufferManager::Download(CommandRecordingState &, WGPUBuffer, void *, size_t) const map_async_result.status == "
+    "wgpu::MapAsyncStatus::Success was false. Failed to download data from buffer. wgpu::MapAsyncStatus value: 3, "
+    "message: [Invalid Buffer (unlabeled)] is invalid due to a previous error.";
+constexpr const char* kInvalidBufferInScope =
+    "DualDn inference failed: WebGPU error scope failed. type=2. [Invalid Buffer (unlabeled)] is invalid due to a previous error.";
+constexpr const char* kDeviceLost =
+    "DualDn inference failed: Failed to download data from buffer. wgpu::MapAsyncStatus value: 4, message: [Device] is lost.";
+
+// 边长大于 largestWorking 的档位都以这句报错失败。
+FakeHardware failingAbove(int largestWorking, const std::string& error) {
+    FakeHardware hardware;
+    hardware.run = [largestWorking, error](int size, const auto& fillInput, const auto&) {
+        if (size <= largestWorking) return redIsSubject(size, fillInput);
+        SubjectRun run;
+        run.status = ai::classifySubjectError(error);
+        run.message = error;
+        return run;
+    };
+    return hardware;
+}
+
+void testGpuFailuresStepDown() {
+    TestPicture picture(300, 200);
+    picture.fill(0, 0, 150, 200, 0);
+    const auto detectFine = [&](FakeHardware& hardware) { return detect(requestFor(picture, Level::Fine), hardware.runtime()); };
+
+    for (const char* error : {kInvalidBufferOnRead, kInvalidBufferInScope, kDeviceLost, "a text no version has used yet"}) {
+        auto fineFails = failingAbove(768, error);
+        const auto result = detectFine(fineFails);
+        CHECK(result.outcome == Outcome::Ok && result.level == Level::Balanced, "uses the next level");
+        CHECK((fineFails.sizes == std::vector<int>{1024, 768}), "after one attempt at the requested one");
+        CHECK(result.message.find(error) != std::string::npos, "and still says what went wrong");
+    }
+    for (const char* error : {kInvalidBufferOnRead, kInvalidBufferInScope}) {
+        auto nothingFits = failingAbove(0, error);
+        CHECK(detectFine(nothingFits).outcome == Outcome::OutOfMemory, "GPU memory is short at every level");
+    }
+
+    for (const char* error : {"WebGPU device error(2): validation", kDeviceLost}) {
+        auto alwaysFails = failingAbove(0, error);
+        const auto defect = detectFine(alwaysFails);
+        CHECK(defect.outcome == Outcome::Failed, "a defect at every level is reported as a failure");
+        CHECK((alwaysFails.sizes == std::vector<int>{1024, 768, 512}), "after trying every level once");
+        CHECK(defect.message.find("1024: ") == 0 && defect.message.find("; 512: ") != std::string::npos, "with the reason for each level");
+    }
+
+    FakeHardware damaged;
+    damaged.run = [](int, const auto&, const auto&) {
+        SubjectRun run;
+        run.status = SubjectRunStatus::BadModel;
+        run.message = "Invalid AI graph";
+        return run;
+    };
+    const auto bad = detectFine(damaged);
+    CHECK(bad.outcome == Outcome::Failed && bad.level == Level::Fine && damaged.sizes.size() == 1,
+          "a damaged model is reported, not hidden behind a lower level");
+
+    auto fineFails = failingAbove(768, kInvalidBufferOnRead);
+    auto onlyFine = requestFor(picture, Level::Fine);
+    onlyFine.modelDirectories = {"", "", "c"};
+    const auto missing = detect(onlyFine, fineFails.runtime());
+    CHECK(missing.outcome == Outcome::ModelMissing && missing.level == Level::Balanced, "names the level to download");
+    CHECK(missing.message.find("1024: ") == 0, "and says why the requested one did not do");
+}
+
 void testClearFailures() {
     TestPicture picture(300, 200);
     FakeHardware hardware;
@@ -293,6 +361,8 @@ void testClearFailures() {
     CHECK(classifySubjectError("8007000E Not enough memory resources are available") == SubjectRunStatus::OutOfMemory, "DirectML");
     CHECK(classifySubjectError("Buffer size (1073741824) exceeds the max buffer size limit (268435456).") ==
               SubjectRunStatus::OutOfMemory, "a buffer too large for this GPU needs a smaller level");
+    CHECK(classifySubjectError(kInvalidBufferOnRead) == SubjectRunStatus::OutOfMemory, "a buffer that was never allocated");
+    CHECK(classifySubjectError("WebGPU error scope failed. type=3. ") == SubjectRunStatus::OutOfMemory, "by error type, checked");
     CHECK(classifySubjectError("WebGPU device error(2): validation") == SubjectRunStatus::Failed, "anything else");
 }
 
@@ -396,6 +466,7 @@ int main() {
         testNoSubject();
         testComplexMaskShrinks();
         testStepsDownWhenMemoryRunsOut();
+        testGpuFailuresStepDown();
         testClearFailures();
         testCancel();
         testCInterface();
