@@ -58,6 +58,8 @@ AI_PLUGIN = "ort-plugins/libonnxruntime_providers_webgpu.so"
 AI_LICENSES = {"LICENSE": "ONNX-Runtime-LICENSE", "ThirdPartyNotices.txt": "ONNX-Runtime-ThirdPartyNotices.txt",
                "WebGPU-LICENSE": "ONNX-Runtime-WebGPU-LICENSE",
                "WebGPU-ThirdPartyNotices.txt": "ONNX-Runtime-WebGPU-ThirdPartyNotices.txt"}
+# Newer official ONNX Runtime builds report the CPU, a device ID and the program path to this host by default.
+TELEMETRY_HOST = b"events.data.microsoft.com"
 
 
 def run(*args: str | Path, **kw) -> str:
@@ -138,6 +140,8 @@ def verify(appdir: Path) -> None:
                    for n in needed if n not in SYSTEM_LIBS and not (usr / "lib" / n).exists()]
         if path.name in SYSTEM_LIBS:
             errors.append(f"{rel}: system library must not be bundled")
+        if TELEMETRY_HOST in path.read_bytes():
+            errors.append(f"{rel}: uploads usage statistics to Microsoft; pin a version without it")
     # These files are not in git, so a fresh checkout silently misses them.
     looks = usr / "Shared/BundledLooks"
     bad = [look["fileName"] for look in json.loads((looks / "catalog.json").read_text())

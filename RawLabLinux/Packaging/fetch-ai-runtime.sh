@@ -3,11 +3,12 @@
 # 用法：fetch-ai-runtime.sh <目录>。核心用 -DONNXRUNTIME_ROOT=<目录> 编译，打包时设 RAWLAB_ONNXRUNTIME_ROOT=<目录>。
 set -euo pipefail
 
-ORT_VERSION=1.32.0
-ORT_SHA256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
-WEBGPU_VERSION=0.6.0
-WEBGPU_SHA256=791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79
-WEBGPU_URL=https://files.pythonhosted.org/packages/98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/onnxruntime_ep_webgpu-$WEBGPU_VERSION-py3-none-manylinux_2_28_x86_64.whl
+# 不要直接升级：官方包从 ONNX Runtime 1.29、插件 0.3 起会默认向微软上报使用统计，make_appdir.py 会拒绝打包。
+ORT_VERSION=1.28.3
+ORT_SHA256=db14e4863bd37893fc59729d986ab2a0d043d10b7d44da1913c4982b7e3d009c
+WEBGPU_VERSION=0.2.1
+WEBGPU_SHA256=3ba8e49e09bac60501e71e66a5d8376f5e5fa71b94d71fe90330c4487eb0bd82
+WEBGPU_URL=https://files.pythonhosted.org/packages/f4/c4/f7de789c43f8a25468c0e5d4a69c28cfb3c29c84c2556c1e6e7dd4c4cee4/onnxruntime_ep_webgpu-$WEBGPU_VERSION-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 
 DEST="${1:?usage: fetch-ai-runtime.sh <dir>}"
 [[ "$(uname -m)" == x86_64 ]] || { echo "only x86_64 is supported" >&2; exit 2; }
@@ -34,4 +35,4 @@ notices="$WORK/webgpu/onnxruntime_ep_webgpu-$WEBGPU_VERSION.dist-info/licenses"
 mv "$notices/LICENSE" "$WORK/root/WebGPU-LICENSE"
 mv "$notices/ThirdPartyNotices.txt" "$WORK/root/WebGPU-ThirdPartyNotices.txt"
 echo "$stamp" > "$WORK/root/.complete"
-mv "$WORK/root" "$DEST"
+mv -T "$WORK/root" "$DEST"
