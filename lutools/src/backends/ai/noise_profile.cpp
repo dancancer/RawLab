@@ -46,4 +46,12 @@ NoiseParameters selectNoiseProfile(const std::string& cameraModel, float iso) {
     }
     throw std::invalid_argument("No DualDn noise profile for this ISO");
 }
+
+bool dualDnCoversNoise(const NoiseParameters& noise) {
+    // K_min in the upstream training options (options/DualDn_Big.yml).
+    constexpr float trainedMinimumK = 2e-4f;
+    // Compared at mid-gray because a flat scene is described by b alone.
+    constexpr float midGray = .18f;
+    return noise.k * midGray + noise.b >= trainedMinimumK * midGray;
+}
 }

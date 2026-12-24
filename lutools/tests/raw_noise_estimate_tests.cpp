@@ -11,7 +11,7 @@ using namespace sony2fuji::ai;
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 
 RAWBayerSource noisy(const std::array<int, 4>& pattern, float white, bool flat = false, bool texture = false,
-                     float flatSignal = .18f, float blackOffset = 0) {
+                     float flatSignal = .18f, float blackOffset = 0, float shotNoise = .0015f) {
     RAWBayerSource source;
     source.width = 768; source.height = 512; source.cameraModel = "Unknown Bayer";
     source.iso = 0; source.rawBits = white > 4095 ? 14 : 12;
@@ -23,7 +23,7 @@ RAWBayerSource noisy(const std::array<int, 4>& pattern, float white, bool flat =
     for (int y = 0; y < source.height; ++y) for (int x = 0; x < source.width; ++x) {
         float signal = flat ? flatSignal : .015f + .65f * x / source.width;
         if (texture && y < 96) signal = ((x / 2 + y / 2) & 1) ? .1f : .8f;
-        const float pixel = signal + std::sqrt(.0015f * signal + .000006f) * gaussian(random);
+        const float pixel = signal + std::sqrt(shotNoise * signal + shotNoise * .004f) * gaussian(random);
         const int phase = pattern[(y % 2) * 2 + x % 2];
         source.pixels.push_back(static_cast<uint16_t>(std::clamp(std::round(source.black[phase] +
             pixel * (white - source.black[phase])), 0.f, 65535.f)));
@@ -58,6 +58,15 @@ int main() {
         const auto dark = selectNoiseProfile(noisy(patterns[0],16383,true,false,.0001f,1024));
         require(std::abs(dark.b-(.0015f*.0001f+.000006f)) < .0000015f,
                 "below-black samples were clipped before noise estimation");
+        // Shot noise of real frames: ISO 100 and ISO 400 lie below DualDn's training range, ISO 3200 inside it.
+        for (const bool flatScene : {false, true}) {
+            for (const float clean : {1.4e-5f, 6e-5f})
+                require(!dualDnCoversNoise(selectNoiseProfile(noisy(patterns[0], 16383, flatScene, false, .18f, 0, clean))),
+                        "a RAW cleaner than the DualDn training data was accepted");
+            for (const float noisyShot : {4.5e-4f, 1.8e-3f})
+                require(dualDnCoversNoise(selectNoiseProfile(noisy(patterns[0], 16383, flatScene, false, .18f, 0, noisyShot))),
+                        "a RAW inside the DualDn training range was refused");
+        }
         auto unknown = [&](const RAWBayerSource& source) {
             try { selectNoiseProfile(source); } catch (const NoiseEstimateUnavailable&) { return true; }
             return false;
