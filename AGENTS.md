@@ -32,3 +32,15 @@ Cross-platform RAW/photo editor (`lutools` C++17, `Shared/RawLabKit`, `RawLab`, 
 | macOS / iOS | `bash RawLabMac/build.sh` & `RawLabMac/tests/**/*.sh`; `RawLab/RawLab.xcodeproj` & `RawLab/tests/**/*.sh` (`IOS_SIMULATOR_UDID` for `editor-ui.sh`); manifest `scripts/ci/apple-shell-manifest.json` |
 | Android / Windows | Gradle in `RawLabAndroid/` (`adb -s <serial>`); `RawLabWindows/` build & tests |
 | MCP (`tools/mcp`) | `uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests` |
+
+## Rules & Enforcement
+
+| Rule | Enforced By |
+| --- | --- |
+| Keep math/color/pixel loops in `lutools` only | `scripts/ci/test_architecture_boundaries.py` (`R-ROT-2`) |
+| Keep files <=800 lines & functions <=150 lines (or within ratchet) | `scripts/ci/test_source_size_ratchet.py` (`R-ROT-1`) |
+| Never weaken CI contract assertions / ratchets | `scripts/ci/test_contract_monotonicity.py` (`R-GOV-1`) |
+| Isolate Merrill vs Classic X3F header contracts (`MerrillSavedSettings` vs `SavedSettings`) | Rust type system (`native_settings::merrill`) + `x3f_bridge_contracts` + `test_architecture_boundaries.py` |
+| Preserve native error diagnostics across C++ → C ABI → `errors.json` & short-circuit X3F in `inspectCameraHDR` | `x3f_render` (`librawLoadErrorDiagnostics`) + `DiagnosticSessionStoreTests` + `test_architecture_boundaries.py` |
+| Centralize Normal X3F adjacent-prefetch skip (`ShouldSkipAdjacentPrefetch` / `shouldSkipAdjacentPrefetch`) | `WarmSessionAndPrefetchTests` + `EditModelTests` + `test_architecture_boundaries.py` |
+| Exercise real `x3f-sys` CAMF WB alias/fallback without external fixtures | `x3f_bridge_contracts` (`native::tests::resolve_effective_wb_exercises_real_x3f_sys_camf_parser`) |
