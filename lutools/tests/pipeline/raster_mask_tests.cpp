@@ -403,6 +403,41 @@ void testTransfer() {
     CHECK(threw, "a damaged raster component must not be transferred");
 }
 
+// 每一项都在各自上限内的照片必须读得进来，否则涂得多了照片就打不开。
+void testLargestPhotoParses() {
+    std::string components = componentJson(430, 430, encode(noisePixels(430u * 430u, 21u), 430, 430)) + "," +
+        componentJson(430, 430, encode(noisePixels(430u * 430u, 22u), 430, 430)) + "," +
+        componentJson(330, 330, encode(noisePixels(330u * 330u, 23u), 330, 330)) + R"(,{"kind":"brush","op":"add","brush":{"strokes":[)";
+    size_t points = 0;
+    for (size_t s = 0; s < kLocalMaskMaxTotalBrushPoints / kLocalMaskMaxPointsPerStroke; ++s) {
+        components += std::string(s ? "," : "") + R"({"radius":0.03,"feather":50,"flow":100,"density":100,"points":[)";
+        for (size_t i = 0; i < kLocalMaskMaxPointsPerStroke; ++i, ++points) {
+            // 各端写坐标时都带满有效数字。
+            const nlohmann::json point = {{"x", std::sqrt((i + 0.5) / 512.0)}, {"y", std::sqrt((points + 0.5) / 32768.0)}};
+            components += (i ? "," : "") + point.dump();
+        }
+        components += "]}";
+    }
+    components += "]}}";
+    const std::string document = recipeJson(28, components);
+    CHECK(document.size() > 2u * 1024u * 1024u, "the fixture is as large as a full photo: " + std::to_string(document.size()));
+    CanonicalEditState state;
+    REQUIRE(parses(document, &state), "a photo with every mask limit used up must parse");
+    CHECK(state.localMasks.totalBrushPoints() == kLocalMaskMaxTotalBrushPoints, "every brush point is kept");
+
+    const auto frame = tlv::encodeFullSnapshot(state);
+    CanonicalEditState decoded;
+    tlv::FrameOp op{};
+    CHECK(tlv::decodeEditStateBinaryFrame(frame.data(), frame.size(), false, {}, decoded, op) && decoded.localMasks == state.localMasks,
+          "the binary snapshot carries the same photo");
+    EditRecipe recipe, again;
+    std::string error;
+    REQUIRE(parseEditRecipe(document, recipe, error), "public parser: " + error);
+    const std::string written = serializeEditRecipe(recipe);
+    CHECK(parseEditRecipe(written, again, error), "the written recipe can be read back, " + std::to_string(written.size()) + " bytes: " + error);
+    std::cout << "  largest photo: " << document.size() << " bytes compact, " << written.size() << " written, " << frame.size() << " binary\n";
+}
+
 void testStackLimits() {
     // 430x430 噪声约 24.7 万字符：两份在总额内，三份超出 655360。
     std::vector<MaskComponent> parts;
@@ -493,7 +528,7 @@ int main() {
         testFeather();
         testJson();
         testTransfer();
-        testStackLimits();
+        testLargestPhotoParses(); testStackLimits();
         testBinaryFrame();
     } catch (const std::exception& error) {
         std::cerr << "raster_mask_tests aborted: " << error.what() << '\n';

@@ -99,7 +99,7 @@ public sealed class LocalMaskRasterParams : IEquatable<LocalMaskRasterParams>
         writer.WriteNumber("width", Width);
         writer.WriteNumber("height", Height);
         writer.WriteString("encoding", Encoding);
-        // 默认编码器把每个 '+' 写成 6 个字符的 \u002B，会让大蒙版更早碰到 1 MiB 文档上限；base64 字符集无需转义。
+        // 默认编码器把每个 '+' 写成 6 个字符的 \u002B，会让大蒙版更早碰到文档大小上限；base64 字符集无需转义。
         writer.WriteString("data", JsonEncodedText.Encode(Data, JavaScriptEncoder.UnsafeRelaxedJsonEscaping));
         if (Source != null) writer.WriteString("source", Source);
         if (Feather != 0) writer.WriteNumber("feather", Feather);
