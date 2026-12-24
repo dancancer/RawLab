@@ -353,7 +353,7 @@ internal fun PhotoCanvas(
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
                         MaskSpotCanvasOverlay(maskCanvas, image, pair)
-                        SubjectBoxOverlay(maskCanvas.subject.state, image, pair)
+                        SubjectBoxOverlay(maskCanvas.subject.state, area, image, pair, targetDividerRadius)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {

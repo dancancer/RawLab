@@ -1,9 +1,12 @@
 package com.rawlab.android.editor
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.MaskProjection
 import com.rawlab.android.editor.canvas.PhotoImageRect
+import com.rawlab.android.editor.canvas.PhotoViewport
+import com.rawlab.android.editor.canvas.edgesKeptFromBack
 import com.rawlab.android.editor.canvas.gesture
 import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.inspection.InspectionGeometryMapper
@@ -140,6 +143,30 @@ class SubjectBoxGestureTest {
         drag(inside, inside + Offset(80f, 0f))
         val moved = state.box!!.run { listOf(corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)) }
         for ((expected, actual) in shown.zip(moved)) assertEquals("$expected, $actual", 0f, (expected - actual).getDistance(), 25f)
+    }
+
+    /** 手机竖着拿：画布宽 400dp、高 500dp，照片横着占满宽度。单位都是 dp。 */
+    @Test fun theBackGestureLeavesTheHandlesAndTheEdgesOfThePhotoAlone() {
+        val wide = PhotoImageRect(0f, 110f, 400f, 390f)
+        fun kept(image: PhotoImageRect, corners: List<Offset> = emptyList()) =
+            edgesKeptFromBack(PhotoViewport(1500f, 1000f, 400f, 500f), image, corners, hitRadiusPx = 24f, dp = 1f).also { edges ->
+                for (side in listOf(0f, 360f)) assertTrue("the system ignores what is above 200 dp: $edges",
+                    edges.filter { it.left == side }.map { it.height }.sum() <= 200.01f)
+            }
+        fun List<Rect>.keeps(x: Float, y: Float) = any { it.contains(Offset(x, y)) }
+
+        val empty = kept(wide)
+        for (x in listOf(1f, 399f)) for (y in listOf(111f, 200f, 300f)) assertTrue("a new box from $x, $y", empty.keeps(x, y))
+
+        val drawn = kept(wide, listOf(Offset(0f, 330f), Offset(200f, 330f), Offset(200f, 385f), Offset(0f, 385f)))
+        for (y in listOf(310f, 330f, 350f, 365f, 385f, 405f)) assertTrue("the handles, at $y", drawn.keeps(5f, y))
+        assertTrue("there is room left for a new box", drawn.keeps(1f, 111f) && drawn.keeps(399f, 300f))
+        assertFalse("anywhere else is still the way back", drawn.keeps(1f, 450f) || drawn.keeps(200f, 200f))
+
+        // 放大、拉直以后，四个角可能都在同一边，有的还在屏幕外面。
+        val tilted = kept(PhotoImageRect(0f, 0f, 400f, 500f), listOf(Offset(-10f, -5f), Offset(30f, 100f), Offset(20f, 300f), Offset(-15f, 490f)))
+        for ((x, y) in listOf(1f to 1f, 30f to 100f, 20f to 300f, 1f to 499f)) assertTrue("$x, $y in $tilted", tilted.keeps(x, y))
+        assertEquals("a photo away from the edges needs nothing", emptyList<Rect>(), kept(PhotoImageRect(100f, 0f, 300f, 500f)))
     }
 
     @Test fun theBrushGetsTheFingerBackWhileSelecting() {
