@@ -140,7 +140,7 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
     if (hdrAvailable()) versions.push_back(19);
     for (int version : {20, 21, 22, 23, 24, 25, 26, 27}) versions.push_back(version);
     std::cout << machineJson(envelope(opts.command, {{"recipe_versions", versions},
-        {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
+        {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
         {"worker_protocol", 1}, {"v25_capabilities", buildV25CapabilitiesJson()},
         {"input_types", inputs}, {"raster_input", raster}, {"hdr", hdr},
         {"x3f", {{"normal_available", sony2fuji_x3f_available() != 0},
@@ -389,6 +389,58 @@ Json runBshDiagnosticsOnRgba16(
         samples.push_back(std::move(entry));
     }
     return Json::parse(bshDiagnosisToJsonString(diag, samples));
+}
+
+// 与编辑窗口 get_scopes 同名同义的指标；推导全部在核心，这里只取数。标签为 skin 的采样点按显式肤色探针处理。
+Json runAgentScopesOnRgba16(const sony2fuji_buffer& buf, const std::vector<BshSampleQueryItem>& sampleQueries) {
+    const auto require = [](sony2fuji_status status, const char* name) {
+        if (status != SONY2FUJI_STATUS_OK) throw std::runtime_error(std::string(name) + " failed");
+    };
+    sony2fuji_bsh_diagnosis diag{};
+    diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION;
+    diag.struct_size = sizeof(diag);
+    require(sony2fuji_diagnose_image(&buf, nullptr, &diag), "sony2fuji_diagnose_image");
+    std::vector<sony2fuji_agent_anchor_sample> anchors;
+    for (const auto& query : sampleQueries) {
+        sony2fuji_agent_probe_result probe{};
+        probe.version = SONY2FUJI_AGENT_PROBE_VERSION;
+        probe.struct_size = sizeof(probe);
+        require(sony2fuji_sample_agent_probe(&buf, query.normX, query.normY, query.label == "skin", &probe),
+            "sony2fuji_sample_agent_probe");
+        anchors.push_back(probe.anchor);
+    }
+    // 直方图接口只收 8 位；窗口里统计的也是 8 位预览。
+    std::vector<uint8_t> rgba8(size_t(buf.width) * buf.height * 4);
+    for (uint32_t y = 0; y < buf.height; ++y) {
+        const auto* row = reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(buf.data) + size_t(y) * buf.stride_bytes);
+        for (size_t x = 0; x < size_t(buf.width) * 4; ++x) rgba8[size_t(y) * buf.width * 4 + x] = uint8_t((row[x] + 128u) / 257u);
+    }
+    sony2fuji_buffer image{};
+    image.data = rgba8.data();
+    image.size_bytes = rgba8.size();
+    image.width = buf.width;
+    image.height = buf.height;
+    image.stride_bytes = buf.width * 4;
+    image.pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    std::vector<uint32_t> bins(3 * SONY2FUJI_AGENT_HISTOGRAM_BINS);
+    uint32_t shadows = 0, highlights = 0;
+    require(sony2fuji_analyze_image(&image, SONY2FUJI_GPU_OFF, bins.data(), &shadows, &highlights, nullptr), "sony2fuji_analyze_image");
+    sony2fuji_agent_scopes scopes{};
+    scopes.version = SONY2FUJI_AGENT_SCOPES_VERSION;
+    scopes.struct_size = sizeof(scopes);
+    require(sony2fuji_derive_agent_scopes(&diag, anchors.data(), uint32_t(anchors.size()), bins.data(), &scopes),
+        "sony2fuji_derive_agent_scopes");
+    const char* sources[] = {"none", "explicit_anchor", "probe_sample", "orange_hsl"};
+    return {{"highlight_clip_pct", scopes.highlight_clip_pct}, {"shadow_clip_pct", scopes.shadow_clip_pct},
+        {"oversat_pct", scopes.oversat_pct}, {"luma_mean", scopes.luma_mean},
+        {"channel_clip_high_any_pct", scopes.channel_clip_high_any_pct},
+        {"dynamic_spread", diag.dynamic_spread_p95_minus_p05}, {"mean_sat_pct", diag.mean_s_pct},
+        {"p95_sat_pct", diag.p95_s_pct}, {"cast_hint", bshCastHintName(diag.cast_hint)},
+        {"skin_anchor", {{"detected", scopes.skin_detected != 0}, {"source", sources[scopes.skin_source]},
+            {"anchor_index", scopes.skin_anchor_index}, {"luma", scopes.skin_luma},
+            {"hue_deg", scopes.skin_hue_deg}, {"saturation_pct", scopes.skin_saturation_pct},
+            {"lightness_pct", scopes.skin_lightness_pct}, {"in_target_window", scopes.skin_in_target_window != 0}}},
+        {"histogram", std::vector<uint32_t>(scopes.histogram, scopes.histogram + scopes.histogram_bin_count)}};
 }
 
 namespace {

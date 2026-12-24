@@ -62,6 +62,8 @@ uv sync --project tools/mcp --frozen
 - 会话控制：`takeover_capabilities`、`takeover_get_state`、`takeover_apply_edits`、`takeover_render_preview`、`takeover_get_scopes`、`takeover_release`、`takeover_stop`。
 - 编排闭环：`darkroom_assist`（强制四重安全护栏与有界自检收敛）。
 
+不开窗口也能对单张照片运行同一套编排：`rawlab_mcp.headless_backend.run_headless_darkroom(cli=…, photo_path=…, vlm_client=…, intent=…, session_id=…)`。它从 `--auto-adjust` 的结果出发，用命令行渲染预览和读取指标，返回会话结果与最终配方，不写照片和编辑记录。目前支持曝光、影调、白平衡、饱和度、HSL 与清晰度类参数；蒙版、曲线、分级、几何和 HDR 仍需编辑窗口；模型提出这些调整时会被忽略，并列在 `clamped_or_scrubbed_fields` 里。照片打不开（文件不存在、HDR 图像、几乎全黑）时抛 `AdapterError`，会话开始后的失败写在结果里。
+
 ## 路径、发布与协议契约
 
 - **配方版本**：支持 `recipe v1`–`v27`（[edit-json.md](../../lutools/docs/edit-json.md)），覆盖处理版本 `1–4`、`local_masks` / `spot_heal`、`raw_detail` / `capture_sharpening`、广色域 & `16-bit` TIFF、`input_profile` 与 Analog 扩展字段；版本能力以启动协商为准。
