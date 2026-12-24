@@ -438,5 +438,97 @@ class ArchitectureBoundariesTests(unittest.TestCase):
             )
 
 
+def check_x3f_and_diagnostic_guards(root: Path = ROOT) -> list[str]:
+    errors: list[str] = []
+
+    native_settings_path = root / "lutools/x3f-bridge/src/native_settings.rs"
+    if native_settings_path.is_file():
+        ns_text = _strip_comments_only("lutools/x3f-bridge/src/native_settings.rs", native_settings_path.read_text(encoding="utf-8"))
+        if not re.search(r"\bpub\s+fn\s+merrill\s*\(\s*\w+\s*:\s*&MerrillSavedSettings\b", ns_text):
+            errors.append(
+                "lutools/x3f-bridge/src/native_settings.rs: merrill() must take &MerrillSavedSettings "
+                "(from settings::parse_merrill), not Classic SavedSettings"
+            )
+
+    native_cs_path = root / "RawLabWindows/Core/Native.cs"
+    if native_cs_path.is_file():
+        ncs_text = _strip_comments_only("RawLabWindows/Core/Native.cs", native_cs_path.read_text(encoding="utf-8"))
+        if re.search(r"\bthrow\s+new\s+InvalidOperationException\s*\(\s*FormatErrorMessage\s*\(", ncs_text):
+            errors.append(
+                "RawLabWindows/Core/Native.cs: use Native.CreateNativeException(...) instead of bare "
+                "InvalidOperationException(FormatErrorMessage(...)) so status/fallback diagnostics reach errors.json"
+            )
+
+    meta_cpp_path = root / "lutools/src/codecs/raw/raw_processor_metadata.cpp"
+    if meta_cpp_path.is_file():
+        meta_text = _strip_comments_only("lutools/src/codecs/raw/raw_processor_metadata.cpp", meta_cpp_path.read_text(encoding="utf-8"))
+        m = re.search(r"inspectCameraHDR\s*\([^)]*\)\s*\{([\s\S]{0,400})", meta_text)
+        body = m.group(1) if m else ""
+        sig_pos = body.find("hasX3fSignature")
+        load_pos = body.find("loadFile(")
+        if sig_pos == -1 or (load_pos != -1 and sig_pos > load_pos):
+            errors.append(
+                "lutools/src/codecs/raw/raw_processor_metadata.cpp: inspectCameraHDR must short-circuit "
+                "hasX3fSignature(...) before loadFile(...) so X3F files never fail as HDR errors"
+            )
+
+    win_prefetch_path = root / "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs"
+    if win_prefetch_path.is_file():
+        wp_text = _strip_comments_only(
+            "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs",
+            win_prefetch_path.read_text(encoding="utf-8"),
+        )
+        if "ShouldSkipAdjacentPrefetch(" not in wp_text or "PhotoInput.IsNormalX3f(" not in wp_text:
+            errors.append(
+                "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs: "
+                "centralize Normal X3F skip in ShouldSkipAdjacentPrefetch using PhotoInput.IsNormalX3f"
+            )
+
+    mac_prefetch_path = root / "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift"
+    if mac_prefetch_path.is_file():
+        mp_text = _strip_comments_only(
+            "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift",
+            mac_prefetch_path.read_text(encoding="utf-8"),
+        )
+        if "shouldSkipAdjacentPrefetch(" not in mp_text or ".normal" not in mp_text:
+            errors.append(
+                "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift: "
+                "centralize Normal X3F skip in shouldSkipAdjacentPrefetch(isX3f:settings:)"
+            )
+
+    return errors
+
+
+class X3fAndDiagnosticBoundaryTests(unittest.TestCase):
+    def test_x3f_and_diagnostic_guards_hold_on_repo(self) -> None:
+        errors = check_x3f_and_diagnostic_guards(ROOT)
+        self.assertEqual(errors, [], "X3F/diagnostic boundary violations:\n" + "\n".join(errors))
+
+    def test_x3f_and_diagnostic_guards_reject_past_mistakes(self) -> None:
+        past_mistakes = {
+            "lutools/x3f-bridge/src/native_settings.rs": "pub fn merrill(s: &SavedSettings) -> Result<(), String> { Ok(()) }\n",
+            "RawLabWindows/Core/Native.cs": "void Check() { throw new InvalidOperationException(FormatErrorMessage(4, null)); }\n",
+            "lutools/src/codecs/raw/raw_processor_metadata.cpp": (
+                "ErrorCode RAWProcessor::Impl::inspectCameraHDR(const std::string& p, int& w, int& h, uint64_t& px) {\n"
+                "    const auto s = loadFile(p, X3fMode::Legacy, true);\n"
+                "    return s;\n"
+                "}\n"
+            ),
+            "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs": (
+                "void Run() { if (candidateSettings.IsHDREditing) return; }\n"
+            ),
+            "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift": (
+                "func run() { guard !candidateSettings.isHDREditing else { return } }\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory(prefix="rawlab-x3f-guards-") as tmp:
+            root = Path(tmp)
+            for rel_path, text in past_mistakes.items():
+                (root / rel_path).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel_path).write_text(text, encoding="utf-8")
+            errors = check_x3f_and_diagnostic_guards(root)
+            self.assertEqual(len(errors), 5, f"Expected 5 guard failures, got: {errors}")
+
+
 if __name__ == "__main__":
     unittest.main()
