@@ -88,6 +88,32 @@ extension SubjectMaskChecks {
         model.resetAllLocalMasks(); try check(model.saveEdits(), "brush fixture resets"); try rendered(model)
     }
 
+    /// 关掉的蒙版显示只对当前照片有效。
+    static func overlaySwitchChecks(_ model: EditorModel, photo: URL, other: URL) throws {
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        func openWithMasks(_ url: URL) throws {
+            model.open(url); try rendered(model)
+            model.selectLocalEditMode(.localMasks)
+        }
+        try openWithMasks(photo)
+        _ = try selectSubject(model); try rendered(model)
+        try wait("mask area is drawn") { model.maskOverlayImage != nil }
+        model.maskOverlayEnabled = false
+        model.settings.contrast = 1.1
+        try check(model.saveEdits(), "edit with a hidden mask area saves"); try rendered(model)
+        try check(!model.maskOverlayEnabled && model.maskOverlayImage == nil, "editing the same photo keeps the mask area hidden")
+
+        try openWithMasks(other)
+        try check(model.maskOverlayEnabled, "another photo shows its mask area again")
+        model.maskOverlayEnabled = false
+        try openWithMasks(photo)
+        try check(model.maskOverlayEnabled, "coming back to a photo shows its mask area again")
+        try wait("mask area is drawn again") { model.maskOverlayImage != nil }
+
+        model.resetAllLocalMasks(); model.settings.contrast = 1
+        try check(model.saveEdits(), "overlay fixture resets"); try rendered(model)
+    }
+
     /// 笔画数和点数到上限时，要么照常生效，要么不开始画；绝不能留下无效的蒙版。
     private static func limitChecks(_ model: EditorModel, photoChanged: ((x: Int, y: Int), Int) throws -> Bool) throws {
         let entry = model.settings.localMaskSettings

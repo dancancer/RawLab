@@ -309,6 +309,8 @@ extension EditorModel {
         selectedMaskLayerID = nil
         selectedMaskComponentID = nil
         selectedSpotHealID = nil
+        // 换照片后重新显示蒙版区域，否则在上一张里关掉的显示会让人以为这张没有蒙版。
+        toolState.maskOverlayEnabled = true
         maskRangeEyedropperEnabled = false
         maskRangeEyedropperSampling = false
         maskRangeEyedropperNotice = nil
