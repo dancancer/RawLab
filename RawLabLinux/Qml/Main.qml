@@ -58,11 +58,7 @@ Window {
         if (active && developController.agent) {
             developController.agent.markWindowActive()
         } else if (!active) {
-            if (keyScope.backslashHeld) {
-                keyScope.backslashHeld = false
-                developController.setComparingBefore(false)
-            }
-            keyScope.spaceHeld = false
+            keyScope.releaseHeldKeys()
         }
     }
 
@@ -242,14 +238,14 @@ Window {
         property bool backslashHeld: false
         property bool spaceHeld: false
 
-        onActiveFocusChanged: {
-            if (!activeFocus) {
-                if (backslashHeld) {
-                    backslashHeld = false
-                    developController.setComparingBefore(false)
-                }
-                spaceHeld = false
+        onActiveFocusChanged: if (!activeFocus) releaseHeldKeys()
+
+        function releaseHeldKeys() {
+            if (backslashHeld) {
+                backslashHeld = false
+                developController.setComparingBefore(false)
             }
+            spaceHeld = false
         }
 
         Keys.onPressed: function(event) {
