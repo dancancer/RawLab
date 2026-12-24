@@ -481,6 +481,9 @@ Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/photo_sharpen_v2.h` | `lutools/src/domain/effects/photo_sharpen_v2.h` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
 | `lutools/src/domain/effects/photo_spot_heal.cpp` | `lutools/src/domain/effects/photo_spot_heal.cpp` | Layer 4 (`domain`) | Spot healing & clone patch solver |
 | `lutools/src/domain/effects/photo_spot_heal.h` | `lutools/src/domain/effects/photo_spot_heal.h` | Layer 4 (`domain`) | Spot healing & clone patch solver |
+| `lutools/src/domain/effects/raster_mask.h` | `lutools/src/domain/effects/raster_mask.h` | Layer 4 (`domain`) | Immutable raster mask pixels, sampling and stack budget |
+| `lutools/src/domain/effects/raster_mask_codec.cpp` | `lutools/src/domain/effects/raster_mask_codec.cpp` | Layer 4 (`domain`) | zlib-r8 base64 raster mask encoder & bounded decoder |
+| `lutools/src/domain/effects/raster_mask_codec.h` | `lutools/src/domain/effects/raster_mask_codec.h` | Layer 4 (`domain`) | zlib-r8 base64 raster mask encoder & bounded decoder |
 | `lutools/src/domain/effects/wavelet_cache.h` | `lutools/src/domain/effects/wavelet_cache.h` | Layer 4 (`domain`) | Wavelet decomposition cache entry POD |
 | `lutools/src/domain/effects/wavelet_denoise.h` | `lutools/src/domain/effects/wavelet_denoise.h` | Layer 4 (`domain`) | Wavelet denoise parameters & diagnostics contract |
 | `lutools/src/domain/effects/wavelet_tile.h` | `lutools/src/domain/effects/wavelet_tile.h` | Layer 4 (`domain`) | Wavelet tile strip layout helper |
@@ -527,6 +530,8 @@ Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
 | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | Layer 4 (`domain`) | EditRecipe <-> RenderParams conversion |
 | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | Layer 4 (`domain`) | EditRecipe schema & range validator |
+| `lutools/src/domain/recipe/local_masks_recipe.cpp` | `lutools/src/domain/recipe/local_masks_recipe.cpp` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
+| `lutools/src/domain/recipe/local_masks_recipe.h` | `lutools/src/domain/recipe/local_masks_recipe.h` | Layer 4 (`domain`) | Local mask kind table and raster component JSON/RFB1 helpers |
 | `lutools/src/domain/recipe/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
 | `lutools/src/domain/recipe/params_binary_tlv.h` | `lutools/src/domain/recipe/params_binary_tlv.h` | Layer 4 (`domain`) | RFB1 unified binary TLV tag table (single source of truth) |
 | `lutools/src/domain/recipe/processing_migration.cpp` | `lutools/src/domain/recipe/processing_migration.cpp` | Layer 4 (`domain`) | Processing version migration rules |
@@ -583,6 +588,7 @@ Every file under `lutools/src/` (532 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/ffi/inspection_c.cpp` | `lutools/src/ffi/inspection_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/lut_compatibility_c.cpp` | `lutools/src/ffi/lut_compatibility_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/raw_focus_point_c.cpp` | `lutools/src/ffi/raw_focus_point_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
+| `lutools/src/ffi/raster_mask_ffi.cpp` | `lutools/src/ffi/raster_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_raster_mask_* C ABI entrypoints |
 | `lutools/src/ffi/scopes_ffi.cpp` | `lutools/src/ffi/scopes_ffi.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/session_internal.h` | `lutools/src/ffi/session_internal.h` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/session_registry.cpp` | `lutools/src/ffi/session_registry.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |

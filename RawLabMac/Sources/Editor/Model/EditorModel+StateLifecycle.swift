@@ -44,6 +44,7 @@ extension EditorModel {
             if settingsState.recipeSettingsVersion != newValue.recipeSettingsVersion {
                 settingsState.recipeSettingsVersion = newValue.recipeSettingsVersion
             }
+            updateSubjectMaskAlignment()
             if !updatingMetadata && oldValue != newValue {
                 edited()
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||

@@ -1,7 +1,10 @@
 package com.rawlab.android.editor
 
 import androidx.compose.ui.geometry.Offset
+import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
+import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.MaskGeometryMath
+import com.rawlab.android.editor.canvas.PhotoImageRect
 import com.rawlab.android.editor.inspection.InspectionColorSample
 import com.rawlab.android.engine.stage4ProbeSettings
 import com.rawlab.android.format.PhotoInputKind
@@ -103,6 +106,29 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         assertEquals(ColorGradingSettings(), stage4.colorGrading)
         assertEquals(ToneCurveSettings(), stage4.curve)
         assertEquals(LocalMaskStackSettings(), stage4.localMasks)
+    }
+
+    @Test fun selectedRasterComponentLeavesCanvasGesturesToPanAndZoom() {
+        fun draft(component: LocalMaskComponent): AdjustmentDraft {
+            val settings = EditSettings(
+                localMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "l1", components = listOf(component)))),
+            )
+            return AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, settings)
+        }
+        fun begins(draft: AdjustmentDraft): Boolean = MaskCanvasGestureSession(
+            MaskCanvasState(draft, onUpdateDraft = { _, _ -> fail("Canvas must not edit this component") }),
+            PhotoImageRect(0f, 0f, 800f, 600f),
+            TestBitmaps.pair(),
+            hitRadiusPx = 24f,
+        ).tryBegin(Offset(400f, 300f))
+
+        val raster = draft(
+            LocalMaskComponent(id = "c1", kind = MaskComponentKind.RASTER, raster = RasterMask(4, 4, "AQ+/Zg==")),
+        )
+        assertEquals("c1", raster.activeMaskComponentId)
+        assertEquals("raster", raster.maskToolMode)
+        assertFalse(begins(raster))
+        assertTrue(begins(draft(LocalMaskComponent(id = "c1", kind = MaskComponentKind.RADIAL_GRADIENT))))
     }
 
     @Test fun stage4ProbeKeepsOpticalDiffusionAndStripsFilmEmulsion() {

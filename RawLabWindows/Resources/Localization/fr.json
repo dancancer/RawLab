@@ -404,6 +404,7 @@
     "固定半径": "Rayon fixe",
     "固定数值": "Valeur fixe",
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": "Les dimensions, la texture ou le tampon dépassent les limites Direct3D 11",
+    "图像蒙版": "Masque image",
     "图层 {0}": "Calque {0}",
     "图层名称": "Nom du calque",
     "圆度": "Rondeur",

@@ -66,7 +66,7 @@ uv sync --project tools/mcp --frozen
 
 ## 路径、发布与协议契约
 
-- **配方版本**：支持 `recipe v1`–`v27`（[edit-json.md](../../lutools/docs/edit-json.md)），覆盖处理版本 `1–4`、`local_masks` / `spot_heal`、`raw_detail` / `capture_sharpening`、广色域 & `16-bit` TIFF、`input_profile` 与 Analog 扩展字段；版本能力以启动协商为准。
+- **配方版本**：支持 `recipe v1`–`v28`（[edit-json.md](../../lutools/docs/edit-json.md)），覆盖处理版本 `1–4`、`local_masks` / `spot_heal`、`raw_detail` / `capture_sharpening`、广色域 & `16-bit` TIFF、`input_profile` 与 Analog 扩展字段；版本能力以启动协商为准。
 - **路径与符号链接安全**：所有路径参数须为绝对路径、有效 Unicode 且无 NUL；不允许借软链接逃逸 `--read-root` / `--write-root` 或覆盖 leaf 符号链接输出。
 - **原子暂存发布**：preview/export 在输出父目录创建私有 `.rawlab-mcp-*` 暂存目录，Windows 用同卷 `os.rename`、POSIX 优先硬链接（不支持硬链接时独占写入），禁止覆盖既有目标、配方或输入文件；取消或超时终止子进程并清理暂存目录。
 - **Envelope 与 JSON 严格性**：返回 `text` 与同内容 `structuredContent`，保留 `{protocol_version, command, ok, result, error}` envelope，序列化强制 `allow_nan=False`；日志与诊断仅输出到 stderr。

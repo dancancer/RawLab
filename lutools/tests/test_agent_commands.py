@@ -1,4 +1,5 @@
 import argparse
+import base64
 import errno
 import hashlib
 import itertools
@@ -6,6 +7,7 @@ import json
 import os
 import pathlib
 import platform
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -147,7 +149,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
@@ -1175,6 +1177,373 @@ class AgentCommands(unittest.TestCase):
                 self.assertNotIn("LocalMasks", st2)
                 self.assertNotIn("SpotHeal", st2)
                 self.assertNotIn("SchemaVersion", st2)
+
+    def test_v28_raster_mask_transfer_sync_and_render(self):
+        photo = self.root / "v28_input.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        width, height = 64, 48
+        mask = bytes(255 if x >= width // 2 else 0 for _ in range(height) for x in range(width))
+        raster = {
+            "width": width, "height": height, "encoding": "zlib-r8",
+            "data": base64.b64encode(zlib.compress(mask, 9)).decode("ascii"),
+            "source": "apple-vision/subject/1",
+        }
+        local_masks = {"layers": [{
+            "id": "subject",
+            "components": [{"kind": "raster", "op": "add", "raster": raster}],
+            "adjustments": {"exposure_ev": -2.0},
+        }]}
+        doc = {
+            "schema_version": 28,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": photo.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+            },
+            "output": {"path": str(self.root / "v28_export.png"), "format": "png"},
+        }
+        recipe = self.root / "recipe_v28.json"
+
+        def preview(name, masks):
+            doc["edits"].pop("local_masks", None)
+            if masks is not None:
+                doc["edits"]["local_masks"] = masks
+            recipe.write_text(json.dumps(doc), encoding="utf-8")
+            out = self.root / name
+            self.envelope(self.run_cli("--recipe", recipe, "--preview", out, "--long-edge", "128", "--json"), "preview")
+            return out.read_bytes()
+
+        plain = preview("v28_plain.png", None)
+        masked = preview("v28_masked.png", local_masks)
+        self.assertTrue(plain != masked, "the raster mask must change the preview")
+        self.assertTrue(masked == preview("v28_masked_again.png", local_masks), "rendering must be repeatable")
+
+        transfer = self.envelope(self.run_cli("--recipe", recipe, "--print-transfer", "--json"), "print_transfer")["result"]
+        self.assertEqual(transfer["local_masks"]["layers"][0]["components"][0]["raster"], raster)
+
+        if not _IS_DESKTOP_GUI_SYNC:
+            return
+        data_dir = self.root / "gui-v28"
+
+        def sync(adjustments, error=None):
+            request = self.root / "v28_sync.json"
+            request.write_text(json.dumps({
+                "data_dir": str(data_dir), "photo_path": str(photo), "is_raster": False, "adjustments": adjustments,
+            }), encoding="utf-8")
+            result = self.run_cli("--sync-photo-edit", "--request", request, "--json")
+            if error is not None:
+                self.envelope(result, "sync_photo_edit", error)
+                return None
+            photo_key = self.envelope(result, "sync_photo_edit")["result"]["photo_path"]
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            if _IS_POSIX_GUI_SYNC:
+                settings = saved["records"][photo_key]["state"]["settings"]
+                return settings.get("schemaVersion"), settings.get("localMasks")
+            settings = saved["Records"][photo_key]["Settings"]
+            return settings.get("SchemaVersion"), settings.get("LocalMasks")
+
+        spot_heal = {"items": [{
+            "id": "s1", "mode": "heal", "shape": "circle", "source_mode": "auto", "radius": 0.03, "target": {"x": 0.7, "y": 0.5},
+        }]}
+        brush_free = {"layers": [{
+            "id": "lum",
+            "components": [{"kind": "luminance_range", "op": "add",
+                            "luminance_range": {"low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}],
+            "adjustments": {"exposure_ev": 0.5},
+        }]}
+        version, saved_masks = sync({"local_masks": local_masks})
+        self.assertEqual(version, 28)
+        self.assertEqual(saved_masks["layers"][0]["components"][0]["raster"], raster)
+        version, saved_masks = sync({"spot_heal": spot_heal})
+        self.assertEqual(version, 28)
+        self.assertEqual(saved_masks["layers"][0]["components"][0]["raster"], raster)
+        self.assertLess(sync({"local_masks": brush_free})[0], 28)
+        self.assertEqual(sync({"local_masks": local_masks})[0], 28)
+
+        broken = json.loads(json.dumps(local_masks))
+        broken["layers"][0]["components"][0]["raster"]["width"] = width - 1
+        sync({"local_masks": broken}, "invalid_argument")
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_agents_edit_image_masks_without_carrying_their_data(self):
+        photo = self.root / "masked.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-masked"
+        edits_file = data_dir / "Edits" / "edits.json"
+        posix = _IS_POSIX_GUI_SYNC
+
+        def raster(seed):
+            side = 300
+            pixels = b"".join(hashlib.sha256(f"{seed}-{i}".encode()).digest() for i in range(side * side // 32 + 1))
+            return {
+                "width": side, "height": side, "encoding": "zlib-r8", "source": f"apple-vision/subject/{seed}",
+                "data": base64.b64encode(zlib.compress(pixels[:side * side], 1)).decode("ascii"),
+            }
+
+        def component(component_id, seed):
+            return {"id": component_id, "kind": "raster", "op": "add", "enabled": True, "inverted": False,
+                    "opacity": 100.0, "raster": raster(seed)}
+
+        full = {"layers": [
+            {"id": "subject", "components": [component("person", 1), component("dog", 2)], "adjustments": {"exposure_ev": 0.5}},
+            {"id": "sky", "components": [component("person", 3)], "adjustments": {"exposure_ev": -0.5}},
+        ]}
+
+        def request(flag, payload, error=None):
+            path = self.root / "masked_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), **payload}), encoding="utf-8")
+            result = self.run_cli(flag, "--request", path, "--json")
+            command = flag.lstrip("-").replace("-", "_")
+            if error is None:
+                return self.envelope(result, command)["result"], result.stdout
+            message = self.envelope(result, command, "invalid_argument")["error"]["message"]
+            self.assertIn(error, message)
+            return None, message
+
+        def sync(masks, error=None):
+            before = edits_file.read_bytes() if edits_file.exists() else None
+            result, _ = request("--sync-photo-edit", {
+                "photo_path": str(photo), "is_raster": False, "auto_snapshot": False, "adjustments": {"local_masks": masks},
+            }, error)
+            if error is not None:
+                self.assertEqual(edits_file.read_bytes(), before, "a refused edit must change nothing")
+                return None
+            saved = json.loads(edits_file.read_text(encoding="utf-8"))["records" if posix else "Records"][result["photo_path"]]
+            return saved["state"]["settings"]["localMasks"] if posix else saved["Settings"]["LocalMasks"]
+
+        def rasters(masks):
+            return {(layer["id"], item["id"]): item["raster"]
+                    for layer in masks["layers"] for item in layer["components"] if item["kind"] == "raster"}
+
+        def edited(change):
+            masks = json.loads(json.dumps(listed))
+            change(masks["layers"])
+            return masks
+
+        stored = sync(full)
+        expected = rasters(full)
+        self.assertEqual(rasters(stored), expected)
+        photo_key = next(iter(json.loads(edits_file.read_text(encoding="utf-8"))["records" if posix else "Records"]))
+
+        snapshot = {"photo_key": photo_key, "rendition": "sdr"}
+        created, reply = request("--snapshots-create", {
+            **snapshot, "name": "Base", "payload": {"settings": {"settingsVersion": 2, "localMasks": stored}}})
+        self.assertLess(len(reply), len(expected["sky", "person"]["data"]), "the create reply must not carry a mask")
+        listed = created["payload"]["settings"]["localMasks"]
+        for raster_node in rasters(listed).values():
+            self.assertEqual(set(raster_node), {"width", "height", "encoding", "source"})
+        got, _ = request("--snapshots-get", {"snapshot_id": created["snapshot_id"]})
+        self.assertEqual(rasters(got["snapshot"]["payload"]["settings"]["localMasks"]), expected)
+
+        for index in range(44):
+            spelling = {0: "LocalMasks", 1: "local_masks", 2: "local_masks"}.get(index, "localMasks")
+            payload = {"settings": {"settingsVersion": 2, spelling: listed}}
+            body = {"payload": payload} if index % 2 else {"payload_json": json.dumps(payload)}
+            made, _ = request("--snapshots-create", {**snapshot, "name": f"Copy {index}", **body})
+            if index in (0, 1, 2, 43):
+                got, _ = request("--snapshots-get", {"snapshot_id": made["snapshot_id"]})
+                settings = got["snapshot"]["payload"]["settings"]
+                self.assertEqual([key for key in settings if "asks" in key], ["localMasks"], "restoring reads only this key")
+                self.assertEqual(rasters(settings["localMasks"]), expected)
+        renamed, _ = request("--snapshots-rename", {"snapshot_id": made["snapshot_id"], "name": "Renamed"})
+        self.assertNotIn("data", rasters(renamed["payload"]["settings"]["localMasks"])["sky", "person"])
+        listing, reply = request("--snapshots-list", {"photo_key": photo_key, "rendition": ""})
+        self.assertEqual(len(listing["snapshots"]), 45)
+        self.assertLess(len(reply), len(expected["sky", "person"]["data"]) * 2, "45 snapshots must not carry their masks")
+        foreign = json.loads(json.dumps(listed))
+        foreign["layers"][0]["id"] = "other"
+        for spelling in ("localMasks", "LocalMasks", "local_masks"):
+            request("--snapshots-create", {**snapshot, "name": "Foreign",
+                                           "payload": {"settings": {"settingsVersion": 2, spelling: foreign}}}, "Image mask not found")
+        base = {"settingsVersion": 2}
+        for payload in (
+            {"settings": {**base, "localMasks": listed, "local_masks": listed}},
+            {"settings": {**base, "local.masks": listed}},
+            {"settings": base, "local_masks": listed},
+            {"state": {"settings": base}, "settings": {**base, "localMasks": listed}},
+            {"State": {"settings": {**base, "localMasks": listed}}, "settings": base},
+        ):
+            request("--snapshots-create", {**snapshot, "name": "Misplaced", "payload": payload}, "settings.localMasks")
+
+        self.assertEqual(sync(listed), stored, "the state sent back unchanged keeps every mask")
+
+        def add_layer(layers):
+            layers.append({"id": "haze", "components": [{"kind": "luminance_range", "op": "add", "luminance_range": {
+                "low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}], "adjustments": {"exposure_ev": 0.25}})
+
+        saved = sync(edited(add_layer))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual([layer["id"] for layer in saved["layers"]], ["subject", "sky", "haze"])
+
+        def adjust(layers):
+            layers[0]["components"][0]["opacity"] = 40.0
+            layers[0]["adjustments"]["exposure_ev"] = 1.25
+
+        saved = sync(edited(adjust))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual(saved["layers"][0]["components"][0]["opacity"], 40.0)
+        self.assertEqual(saved["layers"][0]["adjustments"]["exposure_ev"], 1.25)
+
+        def reorder(layers):
+            layers.reverse()
+            layers[1]["components"].reverse()
+
+        saved = sync(edited(reorder))
+        self.assertEqual(rasters(saved), expected)
+        self.assertEqual([item["id"] for item in saved["layers"][1]["components"]], ["dog", "person"])
+
+        for change in (
+            lambda layers: layers[0].update(id="other"),
+            lambda layers: layers[0].pop("id"),
+            lambda layers: layers[1]["components"][0].update(id="dog"),
+            lambda layers: layers[0]["components"][0]["raster"].update(width=299),
+            lambda layers: layers[0]["components"][0]["raster"].update(source="apple-vision/subject/2"),
+            lambda layers: layers[0].pop("components"),
+        ):
+            sync(edited(change), "Image mask not found")
+        sync(edited(lambda layers: layers[0]["components"][0]["raster"].update(data="")), "raster")
+
+        saved = sync(edited(lambda layers: layers[1].update(components=[])))
+        self.assertEqual(rasters(saved), {key: value for key, value in expected.items() if key[0] != "sky"})
+        self.assertEqual(saved["layers"][1]["components"], [])
+        saved = sync(edited(lambda layers: layers[0]["components"].pop(0)), "Image mask not found")
+        self.assertEqual(rasters(sync(full)), expected)
+        saved = sync(edited(lambda layers: layers[0]["components"].pop(0)))
+        self.assertEqual(rasters(saved), {key: value for key, value in expected.items() if key != ("subject", "person")})
+        sync(listed, "Image mask not found")
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_new_layers_next_to_an_image_mask_get_free_ids(self):
+        photo = self.root / "ids.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-ids"
+        data = base64.b64encode(zlib.compress(bytes(range(256)) * 16, 1)).decode("ascii")
+
+        def image(component_id):
+            return {"id": component_id, "kind": "raster", "op": "add", "raster": {
+                "width": 64, "height": 64, "encoding": "zlib-r8", "data": data}}
+
+        def shape(**fields):
+            return {"kind": "radial_gradient", "op": "add",
+                    "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.2, "radius_y": 0.2}, **fields}
+
+        def saved_ids(layers, error=None):
+            path = self.root / "ids_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), "photo_path": str(photo), "is_raster": False, "auto_snapshot": False,
+                                        "adjustments": {"local_masks": {"layers": layers}}}), encoding="utf-8")
+            reply = self.envelope(self.run_cli("--sync-photo-edit", "--request", path, "--json"), "sync_photo_edit",
+                                  "invalid_argument" if error else None)
+            if error:
+                self.assertIn(error, reply["error"]["message"])
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            record = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"].values()))
+            settings = record["state"]["settings"]["localMasks"] if _IS_POSIX_GUI_SYNC else record["Settings"]["LocalMasks"]
+            return [(layer.get("id"), [item.get("id") for item in layer["components"]]) for layer in settings["layers"]]
+
+        free = [{"id": "subject", "components": [image("person")]}, {"components": [shape(), shape(id=None)]}]
+        self.assertEqual(saved_ids(free), [("subject", ["person"]), ("mask-2", ["mask-2-c1", "mask-2-c2"])])
+        # 位置号已被占用，包括排在后面的图层和组件；没被占用的位置号照旧。
+        self.assertEqual(saved_ids([{"id": "mask-2", "components": [image("person")]}, {"components": [shape()]}, {"id": "", "components": []},
+                                    {"id": "mask-5", "components": [shape(), shape(id="mask-5-c1"), shape(id="mask-5-c4"), shape()]}]),
+                         [("mask-2", ["person"]), ("mask-6", ["mask-6-c1"]), ("mask-3", []),
+                          ("mask-5", ["mask-5-c5", "mask-5-c1", "mask-5-c4", "mask-5-c6"])])
+        for length in range(60, 65):
+            layer_id = "x" * length
+            self.assertEqual(saved_ids([{"id": layer_id, "components": [image("person"), shape(), shape()]}]),
+                             [(layer_id, ["person", layer_id[:61] + "-c2", layer_id[:61] + "-c3"])])
+        layer_id = "\u8499" * 21
+        self.assertEqual(saved_ids([{"id": layer_id, "components": [shape(), image("person")]}]), [(layer_id, [layer_id[:20] + "-c1", "person"])])
+
+        stored = saved_ids(free)
+        twice = 'have the id "subject"'
+        self.assertEqual(saved_ids([*free, {"id": "subject", "components": [shape()]}], twice), stored)
+        self.assertEqual(saved_ids([{"id": "a", "components": [image("subject"), shape(id="subject")]}], twice), stored)
+        self.assertEqual(saved_ids([{"id": "subject", "components": []}, {"id": "subject", "components": []}], twice), stored)
+
+    @unittest.skipUnless(_IS_DESKTOP_GUI_SYNC, "desktop edit store")
+    def test_requests_that_would_lose_an_image_mask_are_refused_without_a_trace(self):
+        photo = self.root / "kept.dng"
+        photo.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng").read_bytes())
+        data_dir = self.root / "gui-kept"
+        mask_data = base64.b64encode(zlib.compress(b"".join(hashlib.sha256(bytes([i])).digest() for i in range(128)), 1)).decode("ascii")
+        raster = {"width": 64, "height": 64, "encoding": "zlib-r8", "data": mask_data}
+        full = {"layers": [{"id": "subject", "components": [{"id": "person", "kind": "raster", "op": "add", "raster": raster}],
+                            "adjustments": {"exposure_ev": 0.5}}]}
+
+        def request(flag, payload, error=None):
+            path = self.root / "kept_request.json"
+            path.write_text(json.dumps({"data_dir": str(data_dir), **payload}), encoding="utf-8")
+            result = self.run_cli(flag, "--request", path, "--json")
+            reply = self.envelope(result, flag.lstrip("-").replace("-", "_"), "invalid_argument" if error else None)
+            if error:
+                self.assertIn(error, reply["error"]["message"])
+            return reply["result"], result.stdout
+
+        def sync(adjustments, error=None):
+            return request("--sync-photo-edit", {"photo_path": str(photo), "is_raster": False, "auto_snapshot": False, "adjustments": adjustments}, error)
+
+        def stored_layers():
+            saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+            record = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"].values()))
+            return record["state"]["settings"]["localMasks"]["layers"] if _IS_POSIX_GUI_SYNC else record["Settings"]["LocalMasks"]["layers"]
+
+        def without_data(**component):
+            masks = json.loads(json.dumps(full))
+            item = masks["layers"][0]["components"][0]
+            del item["raster"]["data"]
+            item.update(component)
+            masks["layers"][0]["components"][0] = {key: value for key, value in item.items() if value != "missing"}
+            return masks
+
+        # 没有图像蒙版的请求和以前一样：先校验全部字段，拒绝时不建编辑库；缺 components 或 id 的图层照样保存。
+        no_components = {"layers": [{"id": "a"}]}
+        sync({"local_masks": no_components, "exposure": "x"}, "Adjustment 'exposure' must be a finite number")
+        sync({"local_masks": {"layers": [{"id": "a"}] * 17}}, "exceeds maximum layer count")
+        sync({"local_masks": without_data()}, "Image mask not found")
+        self.assertFalse(data_dir.exists(), "a refused first edit must not create an edit store")
+        radial = {"kind": "radial_gradient", "op": "add", "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.2, "radius_y": 0.2}}
+        sync({"local_masks": {"layers": [{"id": "a"}, {"components": [radial]}]}})
+        self.assertEqual([(layer.get("id"), [item.get("id") for item in layer.get("components", [])]) for layer in stored_layers()],
+                         [("a", []), (None, [None])])
+
+        sync({"local_masks": full})
+        saved = json.loads((data_dir / "Edits" / "edits.json").read_text(encoding="utf-8"))
+        photo_key = next(iter(saved["records" if _IS_POSIX_GUI_SYNC else "Records"]))
+
+        def snapshot(name, masks, error=None):
+            created, _ = request("--snapshots-create", {
+                "photo_key": photo_key, "rendition": "sdr", "name": name, "payload": {"settings": {"settingsVersion": 2, "localMasks": masks}}}, error)
+            if error is None:
+                got, _ = request("--snapshots-get", {"snapshot_id": created["snapshot_id"]})
+                return got["snapshot"]["payload"]["settings"]["localMasks"]["layers"][0]["components"][0]
+
+        for index, kind in enumerate(("missing", None)):
+            item = snapshot(f"Filled {index}", without_data(kind=kind))
+            self.assertEqual((item["kind"], item["raster"]), ("raster", raster), "a snapshot must hold the whole mask")
+        for component in ({"kind": "rastr"}, {"raster": None}, {"raster": {**raster, "data": None}}, {"raster": {**raster, "data": ""}},
+                          {"kind": "missing", "raster": "missing"}):
+            snapshot("Refused", without_data(**component), "edits.local_masks.layers[0].components[0]")
+        listing, _ = request("--snapshots-list", {"photo_key": photo_key})
+        self.assertEqual(sorted(item["name"] for item in listing["snapshots"]), ["Filled 0", "Filled 1"])
+
+        # 损坏的快照行只能给出原文：带图像蒙版的不放进回复，其他的照旧，数据库里都不动。
+        request("--snapshots-create", {"photo_key": photo_key, "rendition": "sdr", "name": "Plain", "payload": {"settings": {"exposure": 0.25}}})
+        database = sqlite3.connect(data_dir / "Edits" / "edits.db")
+        try:
+            database.execute("UPDATE edit_snapshots SET payload_json = substr(payload_json, 1, length(payload_json) - 1) WHERE name IN ('Filled 0', 'Plain')")
+            database.commit()
+            before = database.execute("SELECT name, payload_json FROM edit_snapshots ORDER BY name").fetchall()
+            for _ in range(2):
+                listing, reply = request("--snapshots-list", {"photo_key": photo_key})
+                blobs = sorted(row["raw_unusable_blob"] for row in listing["quarantined"])
+                self.assertEqual(len(blobs), 2)
+                self.assertNotIn(mask_data[:40], reply)
+                self.assertIn("omitted: this damaged row contains an image mask", blobs)
+                self.assertTrue(any('0.25' in blob for blob in blobs), blobs)
+            self.assertEqual(database.execute("SELECT name, payload_json FROM edit_snapshots ORDER BY name").fetchall(), before)
+        finally:
+            database.close()
 
     def test_gpu_flag_and_worker_session_reuse(self):
         caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

@@ -61,7 +61,7 @@ struct MaskCanvasOverlay: View {
                     drawRadialHandles(radial, in: &context)
                 case .brush:
                     if !spacePanActive { drawBrushCursor(in: &context) }
-                case .luminanceRange, .colorRange, .lowSatProtect:
+                case .luminanceRange, .colorRange, .lowSatProtect, .raster:
                     break
                 }
             } else if !spacePanActive {
@@ -605,7 +605,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                                 return
                             }
                         }
-                    case .luminanceRange, .colorRange, .lowSatProtect:
+                    case .luminanceRange, .colorRange, .lowSatProtect, .raster:
                         break
                     }
                 } else {

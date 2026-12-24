@@ -404,6 +404,7 @@
     "固定半径": "Fester Radius",
     "固定数值": "Fester Wert",
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": "Bildabmessungen, Textur oder Puffer überschreiten Direct3D-11-Grenzwerte",
+    "图像蒙版": "Bildmaske",
     "图层 {0}": "Ebene {0}",
     "图层名称": "Ebenenname",
     "圆度": "Rundheit",

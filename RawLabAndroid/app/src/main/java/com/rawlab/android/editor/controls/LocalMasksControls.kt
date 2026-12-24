@@ -328,7 +328,7 @@ internal fun LocalMasksControls(
                         Text(stringResource(R.string.mask_add_component))
                     }
                     DropdownMenu(expanded = addComponentMenuOpen, onDismissRequest = { addComponentMenuOpen = false }) {
-                        MaskComponentKind.entries.forEach { kind ->
+                        MaskComponentKind.entries.filter { it != MaskComponentKind.RASTER }.forEach { kind ->
                             DropdownMenuItem(
                                 text = { Text(stringResource(componentKindLabel(kind))) },
                                 onClick = {
@@ -721,6 +721,13 @@ internal fun LocalMasksControls(
                                         defaultValue = 100f,
                                     )
                                 }
+                                MaskComponentKind.RASTER -> FilterChip(
+                                    selected = activeComponent.enabled,
+                                    onClick = { updateActiveComponent { it.copy(enabled = !it.enabled) } },
+                                    enabled = enabled,
+                                    label = { Text(stringResource(R.string.mask_show_hide), style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("mask.rasterEnabled"),
+                                )
                             }
                         }
                     }
@@ -988,6 +995,7 @@ private fun componentKindLabel(kind: MaskComponentKind): Int = when (kind) {
     MaskComponentKind.LUMINANCE_RANGE -> R.string.mask_kind_luminance_range
     MaskComponentKind.COLOR_RANGE -> R.string.mask_kind_color_range
     MaskComponentKind.LOW_SAT_PROTECT -> R.string.mask_kind_low_sat_protect
+    MaskComponentKind.RASTER -> R.string.mask_kind_raster
 }
 
 private fun boolOpLabel(op: MaskBoolOp): Int = when (op) {

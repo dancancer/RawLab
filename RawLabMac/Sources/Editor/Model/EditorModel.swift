@@ -111,6 +111,9 @@ final class EditorModel {
         var maskRangeEyedropperEnabled = false
         var maskRangeEyedropperSampling = false
         var maskRangeEyedropperNotice: String?
+        var subjectMaskState = SubjectMaskState.idle
+        var subjectMasksMisaligned = false
+        @ObservationIgnored var subjectMaskLensMark = ""
         var selectedSpotHealID: String?
         var spotHealToolMode: SpotHealMode = .heal
         var spotHealToolSourceMode: SpotHealSourceMode = .auto
@@ -349,6 +352,9 @@ final class EditorModel {
     )
     var prepareAIOperation: (URL, Adjustments, AIPreparation) throws -> Void = {
         try RenderEngine().prepareAI($0, settings: $1, progress: $2)
+    }
+    @ObservationIgnored var detectSubjectOperation: (CGImage, SubjectMaskRequest) throws -> LocalMaskRaster = {
+        try SubjectMaskDetector.detect(in: $0, request: $1)
     }
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false

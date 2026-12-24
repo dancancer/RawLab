@@ -86,6 +86,7 @@ public sealed class DarkroomAgentOrchestrator
 
         var workingSettings = environment.CaptureCurrentSettings().Capture().Restore();
         var workingFilmId = environment.CaptureCurrentFilmId();
+        var photoMasks = workingSettings.LocalMasks;
         var initialUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
         var steps = new List<DarkroomStepTrace>();
         var allClampedOrScrubbed = new List<string>();
@@ -120,14 +121,7 @@ public sealed class DarkroomAgentOrchestrator
                 var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
-                    plan.Changes,
-                    plan.Mode,
-                    currentUiState,
-                    workingSettings.IsHDREditing,
-                    allowLocalMasks: true);
-
-                var clampedThisStep = report.ClampedFields.Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList();
+                var (report, clampedThisStep) = Sanitize(plan, currentUiState, photoMasks, workingSettings.IsHDREditing);
                 allClampedOrScrubbed.AddRange(clampedThisStep);
 
                 var hadMasksBefore = !workingSettings.LocalMasks.IsDefault;
@@ -242,6 +236,23 @@ public sealed class DarkroomAgentOrchestrator
                 FinalSettings: workingSettings,
                 FinalFilmId: workingFilmId);
         }
+    }
+
+    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；接受不了时只去掉蒙版这一项，并和其他被拒绝的字段一起显示给用户。
+    private static (AgentClampSanitizeReport Report, List<string> Refused) Sanitize(
+        AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings photoMasks, bool isHdr)
+    {
+        IReadOnlyDictionary<string, object?> changes;
+        bool refused;
+        try { changes = AgentV25ParameterMapper.ResolveImageMasks(plan.Changes, photoMasks, isHdr, out refused); }
+        catch (AgentRpcException)
+        {
+            changes = plan.Changes.Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value);
+            refused = true;
+        }
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(changes, plan.Mode, uiState, isHdr, allowLocalMasks: true);
+        string[] masks = refused ? ["local.masks"] : [];
+        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList());
     }
 
     public static Dictionary<string, object?> ComputeNetDiff(

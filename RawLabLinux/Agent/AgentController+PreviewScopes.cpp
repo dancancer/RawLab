@@ -138,11 +138,11 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
             rawChanges = ov.value(QStringLiteral("changes")).toObject();
             units = ov.value(QStringLiteral("units")).toString(units);
             mode = ov.value(QStringLiteral("mode")).toString(mode);
+            if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
+                AgentParameterMapper::addMaskStack(rawChanges, ov.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
+            }
         } else {
-            rawChanges = ov;
-        }
-        if (ov.contains(QStringLiteral("mask_stack")) && !ov.value(QStringLiteral("mask_stack")).isNull()) {
-            rawChanges.insert(QStringLiteral("local.masks"), ov.value(QStringLiteral("mask_stack")));
+            rawChanges = ov;  // mask_stack 已在其中
         }
     }
 

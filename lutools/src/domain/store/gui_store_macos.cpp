@@ -1,6 +1,8 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
 
+#include "domain/recipe/local_masks_recipe.h"
+
 #include <array>
 #include <unordered_map>
 #include <unordered_set>
@@ -175,9 +177,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.spotHeal.has_value()) {
         settings["spotHeal"] = *adj.spotHeal;
     }
-    if (adj.localMasks.has_value() || adj.spotHeal.has_value()) {
-        settings["schemaVersion"] = 22;
-    }
+    syncLocalMaskSchemaVersion(settings, "schemaVersion", "localMasks", "spotHeal", false);
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
@@ -389,18 +389,8 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                     mergedSettings.erase(settingsKey);
                 }
             }
-            if (mergedSettings.contains("localMasks") || mergedSettings.contains("spotHeal")) {
-                if (!mergedSettings.contains("schemaVersion") ||
-                    (mergedSettings.at("schemaVersion").is_number_integer() &&
-                     mergedSettings.at("schemaVersion").get<int>() < 22)) {
-                    mergedSettings["schemaVersion"] = 22;
-                }
-            } else if ((touched("local_masks") || touched("spot_heal")) &&
-                       mergedSettings.contains("schemaVersion") &&
-                       mergedSettings.at("schemaVersion").is_number_integer() &&
-                       mergedSettings.at("schemaVersion").get<int>() == 22) {
-                mergedSettings.erase("schemaVersion");
-            }
+            syncLocalMaskSchemaVersion(mergedSettings, "schemaVersion", "localMasks", "spotHeal",
+                                       touched("local_masks") || touched("spot_heal"));
             if (touched("black_point") || touched("white_point") || touched("vibrance")) {
                 Json tc = (mergedSettings.contains("toneControls") && mergedSettings.at("toneControls").is_object())
                     ? mergedSettings.at("toneControls")

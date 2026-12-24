@@ -499,6 +499,7 @@ public sealed partial class MaskPanel : StackPanel
         LocalMaskComponentKind.LuminanceRange => "亮度范围",
         LocalMaskComponentKind.ColorRange => "颜色范围",
         LocalMaskComponentKind.LowSatProtect => "低饱和保护",
+        LocalMaskComponentKind.Raster => "图像蒙版",
         _ => "蒙版"
     };
 
@@ -516,6 +517,7 @@ public sealed partial class MaskPanel : StackPanel
         addCompGrid.Children.Clear();
         foreach (var kind in Enum.GetValues<LocalMaskComponentKind>())
         {
+            if (kind == LocalMaskComponentKind.Raster) continue; // 本端没有生成入口，只显示已有的栅格组件。
             var createBtn = new Button
             {
                 Content = Loc.Text(KindLabelKey(kind)),

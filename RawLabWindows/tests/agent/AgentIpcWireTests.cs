@@ -235,10 +235,66 @@ public sealed class AgentIpcWireTests
                     })).GetProperty("result");
                     Assert.Equal("agent_cli", appRes.GetProperty("provenance").GetProperty("source_kind").GetString());
                     Assert.Equal("Nested provenance wire test", appRes.GetProperty("provenance").GetProperty("source_note").GetString());
+
+                    // 不涉及图像蒙版时，未知和无效的字段照旧不出现在 clamped_fields 里。
+                    var mixedRes = (await Rpc(12, "apply_edits", new
+                    {
+                        session_id = "wire-sess-01",
+                        changes = new Dictionary<string, object?> { ["light.contrast"] = 1.0, ["light.shadows"] = "abc", ["nope.field"] = 3, ["local.masks"] = "x" },
+                        provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
+                    })).GetProperty("result");
+                    Assert.Equal("""["light.contrast"]""", mixedRes.GetProperty("applied_fields").GetRawText());
+                    Assert.Equal("[]", mixedRes.GetProperty("clamped_fields").GetRawText());
+
+                    const string maskData = "eJxjcGj4L6AAAAaDAfA";
+                    async Task<JsonElement> ApplyMasks(int id, object layers) => await Rpc(id, "apply_edits", new
+                    {
+                        session_id = "wire-sess-01", changes = new { }, mask_stack = layers,
+                        provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
+                    });
+                    var maskRes = await ApplyMasks(6, JsonDocument.Parse($$$"""
+                        [{"id":"subject","components":[{"id":"person","kind":"raster",
+                          "raster":{"width":3,"height":2,"encoding":"zlib-r8","data":"{{{maskData}}}="}}],"adjustments":{"exposure_ev":0.5}}]
+                        """).RootElement);
+                    Assert.Contains("local.masks", maskRes.GetProperty("result").GetProperty("applied_fields").EnumerateArray().Select(f => f.GetString()));
+                    var listed = await Rpc(7, "get_state", new { });
+                    Assert.DoesNotContain(maskData, maskRes.GetRawText());
+                    Assert.DoesNotContain(maskData, listed.GetRawText());
+                    var layers = listed.GetProperty("result").GetProperty("state_ui").GetProperty("local.masks").GetProperty("layers").GetRawText();
+
+                    Assert.True((await ApplyMasks(8, JsonDocument.Parse(layers).RootElement)).TryGetProperty("result", out _));
+                    var refused = await ApplyMasks(9, JsonDocument.Parse(layers.Replace("person", "dog")).RootElement);
+                    Assert.Contains("Image mask not found", refused.GetProperty("error").GetProperty("message").GetString());
+                    var damaged = await ApplyMasks(10, JsonDocument.Parse(layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")).RootElement);
+                    Assert.Contains("local.masks", damaged.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    var cleared = await ApplyMasks(12, JsonDocument.Parse("null").RootElement);
+                    Assert.Contains("local.masks", cleared.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    var shape = JsonDocument.Parse("""[{"id":"z","kind":"radial"}]""").RootElement;
+                    var listInChanges = new Dictionary<string, JsonElement> { ["local.masks"] = JsonDocument.Parse(layers).RootElement };
+                    var twoLists = await Rpc(15, "apply_edits", new
+                    {
+                        session_id = "wire-sess-01", changes = listInChanges, mask_stack = shape,
+                        provenance = new { source_kind = "agent_cli", source_note = "Nested provenance wire test", source_timestamp_ms = 1765800099000L }
+                    });
+                    Assert.Contains("local.masks", twoLists.GetProperty("result").GetProperty("clamped_fields").EnumerateArray().Select(f => f.GetString()));
+                    var twoListsPreview = await Rpc(16, "render_preview", new { adjustments_override = new { changes = listInChanges, mask_stack = shape } });
+                    Assert.Contains("Image masks in the preview override were refused", twoListsPreview.GetProperty("error").GetProperty("message").GetString());
+                    async Task<JsonElement> PreviewMasks(int id, string masks) => await Rpc(id, "render_preview", new
+                    {
+                        max_edge_px = 64, adjustments_override = new { changes = new { }, mask_stack = JsonDocument.Parse(masks).RootElement }
+                    });
+                    Assert.True((await PreviewMasks(13, layers)).GetProperty("result").TryGetProperty("image_base64", out _));
+                    var refusedPreview = await PreviewMasks(14, layers.Replace("\"width\"", "\"data\":\"AAAA\",\"width\""));
+                    Assert.Contains("Image masks in the preview override were refused", refusedPreview.GetProperty("error").GetProperty("message").GetString());
+                    var after = await Rpc(11, "get_state", new { });
+                    Assert.Equal(layers, after.GetProperty("result").GetProperty("state_ui").GetProperty("local.masks").GetProperty("layers").GetRawText());
                 });
 
                 PumpUntil(() => pipeTask.IsCompleted, TimeSpan.FromSeconds(25));
                 pipeTask.GetAwaiter().GetResult();
+
+                var keptMask = Assert.Single(Assert.Single(window.CurrentSettingsForTests.LocalMasks.Layers).Components).Raster!;
+                Assert.Equal("eJxjcGj4L6AAAAaDAfA=", keptMask.Data);
 
                 var dbProv = window.EditStoreInstance!.ReadProvenance(photoCopy);
                 Assert.Equal(EditSourceKind.AgentCli, dbProv.SourceKind);

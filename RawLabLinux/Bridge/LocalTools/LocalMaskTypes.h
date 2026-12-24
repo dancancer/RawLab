@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -24,6 +25,11 @@ inline constexpr size_t kLocalMaskMaxPointsPerStroke = 512u;
 inline constexpr size_t kLocalMaskMaxTotalBrushPoints = 32768u;
 inline constexpr size_t kLocalMaskMaxIdBytes = 64u;
 inline constexpr size_t kLocalMaskMaxNameBytes = 128u;
+inline constexpr uint32_t kLocalMaskMaxRasterSide = 2048u;
+inline constexpr size_t kLocalMaskMaxRasterDataChars = 262144u;
+inline constexpr size_t kLocalMaskMaxRasterSourceBytes = 64u;
+inline constexpr size_t kLocalMaskMaxStackRasterDataChars = 655360u;
+inline constexpr size_t kLocalMaskMaxStackRasterPixels = 8388608u;
 
 inline constexpr float kLocalMaskMinCoord = -2.0f;
 inline constexpr float kLocalMaskMaxCoord = 3.0f;
@@ -46,7 +52,8 @@ enum class MaskComponentKind : uint32_t {
     Brush = 2u,
     LuminanceRange = 3u,
     ColorRange = 4u,
-    LowSatProtect = 5u
+    LowSatProtect = 5u,
+    Raster = 6u
 };
 
 struct MaskPoint {
@@ -166,6 +173,18 @@ struct LowSatProtectMaskParams {
     bool operator!=(const LowSatProtectMaskParams& other) const noexcept { return !(*this == other); }
 };
 
+// 冻结的图像蒙版（Edit JSON v28）。读入后不再改动，撤销副本、渲染任务和相等比较共用同一份。
+// 这里只核对字段、上限和 base64 字符集；能否解码由 lutools 判断。
+struct RasterMaskParams {
+    QJsonObject json;       // raster 对象原样保留，字段不合规也不丢，保存时写回
+    uint32_t width = 0u;    // 字段不合规时宽高为 0，lutools 会因此拒绝渲染
+    uint32_t height = 0u;
+    size_t dataChars = 0u;
+
+    bool isValid() const noexcept { return width != 0u; }
+    static std::shared_ptr<const RasterMaskParams> fromJson(const QJsonObject& obj);
+};
+
 struct MaskComponentState {
     std::string id;
     MaskComponentKind kind = MaskComponentKind::RadialGradient;
@@ -180,6 +199,7 @@ struct MaskComponentState {
     LuminanceRangeMaskParams luminanceRange{};
     ColorRangeMaskParams colorRange{};
     LowSatProtectMaskParams lowSatProtect{};
+    std::shared_ptr<const RasterMaskParams> raster;
 
     size_t brushPointCount() const noexcept;
     MaskComponentState normalized(size_t remainingPointBudget = kLocalMaskMaxTotalBrushPoints) const;
@@ -243,6 +263,9 @@ struct LocalMaskStackState {
 
     bool isDefault() const noexcept { return layers.empty(); }
     size_t totalBrushPoints() const noexcept;
+    bool hasRaster() const noexcept;
+    bool rastersFitBudget() const noexcept;
+    bool rastersValid() const noexcept;
     LocalMaskStackState normalized() const;
     QJsonObject toJson() const;
     QVariantList toVariantList() const;

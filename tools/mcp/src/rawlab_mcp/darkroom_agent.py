@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
-from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, strip_thinking_blocks
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, settle_image_masks, strip_thinking_blocks, without_raster_data
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -359,7 +359,7 @@ def pack_darkroom_telemetry(
             "is_raw": bool(is_raw),
             "rendition": rendition,
         },
-        "current_ui_state": dict(current_ui_state or {}),
+        "current_ui_state": without_raster_data(current_ui_state or {}),
         "scopes": dict(scopes or {}),
         "bsh_diagnostics": dict(bsh_diagnostics or {}),
         "region_anchors": packed_anchors,
@@ -656,10 +656,10 @@ class DarkroomSessionResult:
             "undo_steps_to_initial": self.undo_steps_to_initial,
             "undo_reverts_mask_stack_v1": self.undo_reverts_mask_stack_v1,
             "clamped_or_scrubbed_fields": list(self.clamped_or_scrubbed_fields),
-            "final_ui_state": dict(self.final_ui_state),
+            "final_ui_state": without_raster_data(self.final_ui_state),
             "final_scopes": dict(self.final_scopes),
             "final_source_kind": self.final_source_kind,
-            "final_mask_stack": self.final_mask_stack,
+            "final_mask_stack": without_raster_data(self.final_mask_stack),
             "turns": list(self.turns),
             "error_code": self.error_code,
             "error_message": self.error_message,
@@ -785,10 +785,7 @@ class DarkroomAgentOrchestrator:
                         spec_v25=self.spec_v25,
                         rendition=rendition,
                     )
-                    override_payload = {
-                        "units": override_in.get("units", "ui"),
-                        "changes": sanitized_ov,
-                    }
+                    override_payload = {"units": override_in.get("units", "ui"), "changes": sanitized_ov}
                     if "mask_stack" in override_in and override_in["mask_stack"] is not None:
                         override_payload["mask_stack"] = override_in["mask_stack"]
                     prev_resp = self.backend.render_preview(
@@ -857,6 +854,9 @@ class DarkroomAgentOrchestrator:
                     provenance=prov,
                     undo_group_label=f"Agent: {prov['source_note'][:64] or 'Darkroom Edit'}",
                 )
+                next_ui, mask_stack, refused = settle_image_masks(apply_resp, current_ui=current_ui, next_ui=next_ui, mask_stack=mask_stack)
+                clamped += [fid for fid in refused if fid not in clamped]
+                result.clamped_or_scrubbed_fields += [fid for fid in refused if fid not in result.clamped_or_scrubbed_fields]
                 current_ui = next_ui
                 result.final_ui_state = dict(current_ui)
                 result.final_source_kind = prov["source_kind"]

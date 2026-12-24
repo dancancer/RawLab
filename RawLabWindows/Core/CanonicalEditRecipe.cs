@@ -305,7 +305,7 @@ internal static class CanonicalEditRecipe
                 LookTable: activeInputProfile.LookTable,
                 ToneCurve: activeInputProfile.ToneCurve);
         var payload = new Payload(
-            SchemaVersion: Math.Max(csSchemaMin, hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7)),
+            SchemaVersion: localMasks is { HasRaster: true } ? 28 : Math.Max(csSchemaMin, hasNegativeScan ? 26 : hasInputProfile ? 25 : hasV24OutputOptions ? 24 : hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7)),
             X3fMode: isRaster ? null : (hasInputProfile ? "legacy" : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy")),
             RawDetail: csRawDetail,
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),

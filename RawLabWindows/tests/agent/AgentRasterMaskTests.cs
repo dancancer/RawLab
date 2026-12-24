@@ -1,0 +1,334 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RawLab.Windows; using RawLab.Windows.Agent;
+using Xunit;
+
+namespace RawLab.Windows.Tests;
+
+[Trait("Category", "Model")]
+public sealed class AgentRasterMaskTests
+{
+    internal static LocalMaskStackSettings Stack() => new([
+        new LocalMaskLayer(id: "m", name: "Subject", components: [
+            new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "c1",
+                raster: new LocalMaskRasterParams(3, 2, "eJxjcGj4L6AAAAaDAfA=", "apple-vision/subject/1"))
+        ])
+    ]);
+
+    internal static Adjustments Apply(object? masks)
+    {
+        var settings = new Adjustments { LocalMasks = Stack() };
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = masks }, settings, ref film);
+        return settings;
+    }
+
+    [Fact]
+    public void AgentStateRoundTripKeepsRasterMasks()
+    {
+        var state = AgentV25ParameterMapper.SnapshotUIState(new Adjustments { LocalMasks = Stack() }, null)["local.masks"];
+        Assert.Equal(Stack(), Apply(state).LocalMasks);
+
+        // 简写形式（缺少 op 等必填字段）也必须带回同一块栅格。
+        var shorthand = JsonNode.Parse(JsonSerializer.Serialize(state))!;
+        shorthand["layers"]![0]!["components"]![0]!.AsObject().Remove("op");
+        var component = Assert.Single(Assert.Single(Apply(JsonSerializer.SerializeToElement(shorthand)).LocalMasks.Layers).Components);
+        Assert.Equal(Stack().Layers[0].Components[0].Raster, component.Raster);
+    }
+
+    [Fact]
+    public void PromptCopyDropsOnlyTheDataAndCannotReplaceTheStoredMask()
+    {
+        var state = AgentV25ParameterMapper.SnapshotUIState(new Adjustments { LocalMasks = Stack() }, null)["local.masks"];
+        var prompt = JsonSerializer.SerializeToElement(LocalMaskRasterParams.WithoutData(state));
+        var raster = prompt.GetProperty("layers")[0].GetProperty("components")[0].GetProperty("raster");
+        Assert.False(raster.TryGetProperty("data", out _));
+        Assert.Equal(3, raster.GetProperty("width").GetInt32());
+
+        Assert.False(AgentV25ParameterMapper.TryParseLocalMaskStack(prompt, out _));
+        Assert.Equal(Stack(), Apply(prompt).LocalMasks);
+        Assert.Null(LocalMaskRasterParams.WithoutData(null));
+    }
+
+    private static readonly string[] Blobs = ["eJxjcGj4L6AAAAaDAfA=", "eNrjEpHTMLIBAAI2ANM="];
+
+    private static LocalMaskComponent Mask(string id, int blob) => new(LocalMaskComponentKind.Raster, id: id,
+        raster: new LocalMaskRasterParams(3, 2, Blobs[blob], $"test/{blob}"));
+
+    private static LocalMaskStackSettings TwoImageLayers() => new([
+        new LocalMaskLayer(id: "subject", name: "Subject", components: [
+            Mask("person", 0), Mask("dog", 1),
+            new LocalMaskComponent(LocalMaskComponentKind.Brush, id: "stroke", brush: new LocalMaskBrushParams([new LocalMaskBrushStroke([new LocalMaskPoint(0.2, 0.3)])]))
+        ], adjustments: new LocalMaskAdjustments(ExposureEv: 0.5, Contrast: 0.2, Highlights: -0.3)),
+        new LocalMaskLayer(id: "sky", name: "Sky", components: [Mask("person", 1)], adjustments: new LocalMaskAdjustments(ExposureEv: -0.5))
+    ]);
+
+    private static JsonArray Listed()
+    {
+        var state = JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotState(new Adjustments { LocalMasks = TwoImageLayers() }, null, "a.dng", "w", true));
+        Assert.All(Blobs, blob => Assert.DoesNotContain(blob.TrimEnd('='), state));
+        return JsonNode.Parse(state)!["state_ui"]!["local.masks"]!["layers"]!.AsArray();
+    }
+
+    private static LocalMaskStackSettings Edit(Action<JsonArray> change, string mode = "diff")
+    {
+        var layers = Listed();
+        change(layers);
+        var settings = new Adjustments { LocalMasks = TwoImageLayers() };
+        string? film = null;
+        var changes = new Dictionary<string, object?> { ["mask_stack"] = JsonSerializer.SerializeToElement(layers), ["light.exposure"] = 0.25 };
+        try { AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, mode: mode); }
+        catch (AgentRpcException)
+        {
+            Assert.Equal(TwoImageLayers(), settings.LocalMasks);
+            Assert.Equal(new Adjustments()[Parameter.Exposure], settings[Parameter.Exposure]);
+            throw;
+        }
+        return settings.LocalMasks;
+    }
+
+    [Fact]
+    public void AgentsEditImageMasksWithoutTheirData()
+    {
+        var original = TwoImageLayers();
+        foreach (var mode in new[] { "diff", "absolute", "replace" }) Assert.Equal(original, Edit(_ => { }, mode));
+
+        var added = Edit(layers => layers.Insert(0, JsonNode.Parse("""{"id":"haze","kind":"luminance_range","low":0.5,"adjustments":{"light.exposure":0.2}}""")));
+        Assert.Equal(["haze", "subject", "sky"], added.Layers.Select(l => l.Id));
+        Assert.Equal(original.Layers, added.Layers.Skip(1));
+
+        var faded = Edit(layers => layers[0]!["components"]![0]!["opacity"] = 40);
+        Assert.Equal(40, faded.Layers[0].Components[0].Opacity);
+        Assert.Equal(original.Layers[0].Components.Select(c => c.Raster), faded.Layers[0].Components.Select(c => c.Raster));
+        var brighter = Edit(layers => layers[0]!["adjustments"] = JsonNode.Parse("""{"light.exposure":1.25}"""));
+        Assert.Equal(1.25, brighter.Layers[0].Adjustments.ExposureEv);
+        Assert.Equal(original.Layers[0].Components.Select(c => c.Raster), brighter.Layers[0].Components.Select(c => c.Raster));
+
+        var reordered = Edit(layers => { var first = layers[0]!; layers.RemoveAt(0); layers.Add(first); });
+        Assert.Equal(original.Layers.Reverse(), reordered.Layers);
+        Assert.Equal([original.Layers[1]], Edit(layers => layers.RemoveAt(0)).Layers);
+        var emptied = Edit(layers => { layers[1]!["components"] = new JsonArray(); layers[1]!["adjustments"] = JsonNode.Parse("""{"light.exposure":0.3}"""); });
+        Assert.Empty(emptied.Layers[1].Components);
+        Assert.Equal(original.Layers[0], emptied.Layers[0]);
+    }
+
+    public static TheoryData<string, Action<JsonArray>> UnknownMasks => new()
+    {
+        { "layer id", layers => layers[0]!["id"] = "other" },
+        { "no layer id", layers => layers[0]!.AsObject().Remove("id") },
+        { "component id", layers => layers[1]!["components"]![0]!["id"] = "dog" },
+        { "width", layers => layers[0]!["components"]![0]!["raster"]!["width"] = 2 },
+        { "source", layers => layers[0]!["components"]![0]!["raster"]!["source"] = "test/1" },
+        { "no component list", layers => layers[0]!.AsObject().Remove("components") },
+        { "no kind", layers => { layers[0]!["components"]![0]!.AsObject().Remove("kind"); layers[0]!["components"]![0]!.AsObject().Remove("raster"); } },
+        { "unknown kind", layers => layers[0]!["components"]![0]!["kind"] = "subject" }
+    };
+
+    [Theory]
+    [MemberData(nameof(UnknownMasks))]
+    public void AnImageMaskThatDoesNotMatchIsRefusedAndNothingChanges(string name, Action<JsonArray> change)
+    {
+        foreach (var mode in new[] { "diff", "replace" })
+            Assert.Contains("Image mask not found", Assert.Throws<AgentRpcException>(() => { Edit(change, mode); }).Message + name);
+    }
+
+    private const string Radial = """{"kind":"radial_gradient","op":"add","enabled":true,"inverted":false,"opacity":100,"radial":{"center":{"x":0.2,"y":0.3},"radius_x":0.1,"radius_y":0.1,"rotation_deg":0,"feather":50,"midpoint":50}}""";
+    private const string Full = """{"id":"a","enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{"exposure_ev":0.5,"contrast":1,"highlights":1}}""";
+    private const string Linear = """{"id":"s","kind":"linear","adjustments":{"light.exposure":0.3}}""";
+
+    private static string Describe(IEnumerable<LocalMaskLayer> layers) => string.Join("; ", layers.Select(layer => FormattableString.Invariant(
+        $"{layer.Id}/{layer.Name}[{string.Join(" ", layer.Components.Select(c => $"{c.Id}:{c.Kind}"))}] {layer.Adjustments.ExposureEv},{layer.Adjustments.Contrast},{layer.Adjustments.Highlights + 0.0}")));
+
+    // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本。唯一的差别是现在每个图层和组件都有 id。
+    [Theory]
+    [InlineData("""[{"kind":"radial"},{"kind":"linear"}]""", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0; mask-2/Mask 2[mask-2-c1:LinearGradient] 0,0,0")]
+    [InlineData("[" + Full + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01")]
+    [InlineData("{\"layers\":[" + Full + "]}", "a/[a-c1:RadialGradient] 0.5,1,1")]
+    [InlineData("[" + Full + "," + Linear + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01; s/Mask 2[s:LinearGradient] 0.3,0,0")]
+    [InlineData("""[{"components":[""" + Radial + "]}]", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0")]
+    [InlineData("""{"layers":[{"enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{}}]}""", "mask-1/[mask-1-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.5}}]""", "a/Mask 1[a:RadialGradient] 0.5,0,0")]
+    [InlineData("""[{"id":"a","components":[{"kind":"brush","op":"add","brush":{"strokes":[]}}]}]""", "a/Mask 1[a-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","id":"b","kind":"radial"}]""", "b/Mask 1[b:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"a","kind":"subject"}]""", "a/Mask 1[a:RadialGradient] 0,0,0")]
+    [InlineData("""[{"id":"mask-2","kind":"radial"},{"kind":"linear"},{"kind":"radial"}]""",
+        "mask-2/Mask 1[mask-2:RadialGradient] 0,0,0; mask-4/Mask 2[mask-4-c1:LinearGradient] 0,0,0; mask-3/Mask 3[mask-3-c1:RadialGradient] 0,0,0")]
+    [InlineData("""[{"components":[{"kind":"radial"},{"id":"mask-1-c1","kind":"linear"}]}]""", "mask-1/Mask 1[mask-1-c3:RadialGradient mask-1-c1:LinearGradient] 0,0,0")]
+    [InlineData("[]", "")]
+    [InlineData("null", "")]
+    [InlineData("\"x\"", null)]
+    public void EditsWithoutImageMasksStayAsTheyWere(string masks, string? stored)
+    {
+        var settings = new Adjustments();
+        string? film = null;
+        using var changes = JsonDocument.Parse("""{"masks":""" + masks + "}");
+        var applied = AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?>
+        {
+            ["mask_stack"] = changes.RootElement.GetProperty("masks"), ["light.contrast"] = 2.0
+        }, settings, ref film);
+        Assert.Equal(stored == null ? ["light.contrast"] : ["local.masks", "light.contrast"], applied);
+        Assert.Equal(stored ?? "", Describe(settings.LocalMasks.Layers));
+    }
+
+    [Fact]
+    public void NewShapesNextToImageMasksKeepTheirValues()
+    {
+        var edited = Edit(layers =>
+        {
+            layers.Add(JsonNode.Parse(Full));
+            layers.Add(JsonNode.Parse("""{"components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.3}}"""));
+        });
+        Assert.Equal(TwoImageLayers().Layers, edited.Layers.Take(2));
+        Assert.Equal("a/Mask 3[a-c1:RadialGradient] 0.5,1,1; mask-4/Mask 4[mask-4-c1:RadialGradient] 0.3,0,0", Describe(edited.Layers.Skip(2)));
+        Assert.Throws<AgentRpcException>(() => Edit(layers => layers.Add(JsonNode.Parse("""{"id":"new","components":[{"id":"x"}]}"""))));
+    }
+
+    // 按 id 删除时只能少掉那一项，所以补的 id 不能和列表里任何一个相同，包括排在后面的。
+    [Fact]
+    public void NewLayersAndComponentsNextToImageMasksGetFreeIds()
+    {
+        var longId = new string('x', LocalMaskLimits.MaxIdUtf8Bytes);
+        var head = longId[..^3];
+        var settings = new Adjustments { LocalMasks = new([
+            new LocalMaskLayer(id: "mask-2", components: [Mask("mask-2-c2", 0)]), new LocalMaskLayer(id: longId, components: [Mask("person", 1)])]) };
+        var layers = JsonSerializer.SerializeToNode(LocalMaskRasterParams.WithoutData(
+            AgentV25ParameterMapper.SnapshotUIState(settings, null)["local.masks"]))!["layers"]!.AsArray();
+        layers[0]!["components"]!.AsArray().Add(JsonNode.Parse(Radial));
+        layers[1]!["components"]!.AsArray().Add(JsonNode.Parse(Radial));
+        layers[1]!["components"]!.AsArray().Add(JsonNode.Parse("""{"kind":"linear"}"""));
+        layers.Insert(1, JsonNode.Parse("""{"kind":"radial"}"""));
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["mask_stack"] = JsonSerializer.SerializeToElement(layers) }, settings, ref film);
+        Assert.Equal(["mask-2", "mask-4", longId], settings.LocalMasks.Layers.Select(l => l.Id));
+        Assert.Equal(["mask-2-c2", "mask-2-c3", "mask-4-c1", "person", head + "-c2", head + "-c3"],
+            settings.LocalMasks.Layers.SelectMany(l => l.Components).Select(c => c.Id));
+        Assert.Equal(Blobs, settings.LocalMasks.Layers.SelectMany(l => l.Components).Where(c => c.Raster != null).Select(c => c.Raster!.Data));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"sky","kind":"radial"}""", -1)]
+    [InlineData("""{"id":"person","kind":"radial"}""", 0)]
+    public void TwoItemsWithOneIdNextToImageMasksAreRefused(string item, int layer) =>
+        Assert.Contains("Give each one its own id", Assert.Throws<AgentRpcException>(() => Edit(layers =>
+            (layer < 0 ? layers : layers[layer]!["components"]!.AsArray()).Add(JsonNode.Parse(item)))).Message);
+
+    // 两份蒙版列表里有一份不能应用时，另一份会顶替图像蒙版；null 会清空它。两种都保持原样并报告。
+    [Theory]
+    [InlineData("""{"local_masks":"LISTED","masks":[{"id":"z","kind":"radial"}]}""")]
+    [InlineData("""{"local_masks":"DAMAGED","masks":[{"id":"z","kind":"radial"}]}""")]
+    [InlineData("""{"local_masks":[{"id":"z","kind":"radial"}],"masks":"LISTED"}""")]
+    [InlineData("""{"local_masks":[{"id":"z","kind":"radial"}],"masks":null}""")]
+    [InlineData("""{"local_masks":null}""")]
+    public void TwoMaskListsOrNullLeaveImageMasksAndAreReported(string edit)
+    {
+        var listed = Listed().ToJsonString();
+        using var json = JsonDocument.Parse(edit.Replace("\"LISTED\"", listed).Replace("\"DAMAGED\"", listed.Replace("\"width\"", "\"data\":\"AAAA\",\"width\"")));
+        foreach (var mode in new[] { "diff", "replace" })
+        foreach (var plainNull in new[] { false, true })
+        {
+            var changes = json.RootElement.EnumerateObject().ToDictionary(
+                p => p.Name, p => plainNull && p.Value.ValueKind == JsonValueKind.Null ? null : (object?)p.Value);
+            changes["light.contrast"] = 2.0;
+            Assert.Equal(["light.contrast"], AgentV25ParameterMapper.ResolveImageMasks(changes, TwoImageLayers(), false, out var refused).Keys);
+            Assert.True(refused);
+            var settings = new Adjustments { LocalMasks = TwoImageLayers() };
+            string? film = null;
+            Assert.Equal(["light.contrast"], AgentV25ParameterMapper.ApplyChanges(changes, settings, ref film, mode: mode));
+            Assert.Equal(TwoImageLayers(), settings.LocalMasks);
+        }
+    }
+
+    [Theory]
+    [InlineData("diff")]
+    [InlineData("replace")]
+    public void AnImageMaskEditThatCannotBeKeptLeavesTheMasksAndAppliesTheRest(string mode)
+    {
+        foreach (var hdr in new[] { false, true })
+        {
+            var layers = Listed();
+            if (!hdr) layers[0]!["components"]![0]!["raster"]!["data"] = null;
+            var settings = new Adjustments { LocalMasks = TwoImageLayers() };
+            if (hdr) settings.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+            string? film = null;
+            var applied = AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = layers, ["light.contrast"] = 2.0 }, settings, ref film, mode: mode);
+            Assert.Equal(["light.contrast"], applied);
+            Assert.Equal(TwoImageLayers(), settings.LocalMasks);
+        }
+    }
+
+    [Fact]
+    public void AnImageMaskPushedOutOfTheListIsRefusedAndReported()
+    {
+        var layers = Listed();
+        for (var index = 0; index < LocalMaskLimits.MaxLayers; index++)
+            layers.Insert(0, JsonNode.Parse("""{"kind":"radial","adjustments":{"light.exposure":0.1}}"""));
+        var changes = new Dictionary<string, object?> { ["local.masks"] = layers, ["light.exposure"] = 0.5 };
+        Assert.Equal(["light.exposure"], AgentV25ParameterMapper.ResolveImageMasks(changes, TwoImageLayers(), false, out var refused).Keys);
+        Assert.True(refused);
+    }
+
+    [Fact]
+    public async Task AssistantKeepsImageMasksAndReportsTheOnesItCannotMatch()
+    {
+        async Task<DarkroomAgentRunResult> Run(Action<JsonArray> change) =>
+            await new DarkroomAgentOrchestrator(new EchoMasksClient(change), new MaskEnvironment())
+                .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: true);
+
+        var added = await Run(layers => layers.Add(JsonNode.Parse("""{"id":"darker","kind":"linear","adjustments":{"light.exposure":-1}}""")));
+        Assert.Equal(["subject", "sky", "darker"], added.FinalSettings.LocalMasks.Layers.Select(l => l.Id));
+        Assert.Equal(TwoImageLayers().Layers, added.FinalSettings.LocalMasks.Layers.Take(2));
+        Assert.DoesNotContain("local.masks", added.AllClampedOrScrubbedFields);
+
+        var renamed = await Run(layers => layers[0]!["id"] = "other");
+        Assert.Equal(TwoImageLayers(), renamed.FinalSettings.LocalMasks);
+        Assert.Equal(["light.contrast"], renamed.NetDiff.Keys);
+        Assert.Contains("local.masks", Assert.Single(renamed.Steps).ClampedOrScrubbedFields);
+    }
+
+    /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>
+    private sealed class EchoMasksClient(Action<JsonArray> change) : IAgentVlmClient
+    {
+        public Task<AgentVlmPlannerResponse> PlanNextStepAsync(AgentVlmPlanRequest request, CancellationToken cancellationToken = default)
+        {
+            var layers = JsonSerializer.SerializeToNode(LocalMaskRasterParams.WithoutData(request.CurrentUiParams["local.masks"]))!["layers"]!.AsArray();
+            change(layers);
+            return Task.FromResult(new AgentVlmPlannerResponse("The sky is bright", new Dictionary<string, object?>
+            {
+                ["light.contrast"] = 3.0, ["local.masks"] = JsonSerializer.SerializeToElement(new { layers })
+            }));
+        }
+    }
+
+    private sealed class MaskEnvironment : IDarkroomEnvironmentAdapter
+    {
+        public Adjustments CaptureCurrentSettings() => new() { LocalMasks = TwoImageLayers() };
+        public string? CaptureCurrentFilmId() => null;
+
+        public Task<(byte[] JpegBytes, AgentScopesMetrics Scopes)> RenderAndDiagnoseAsync(
+            Adjustments candidateSettings, string? candidateFilmId, IReadOnlyList<AgentRegionAnchor> anchors, CancellationToken cancellationToken) =>
+            Task.FromResult((new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }, new AgentScopesMetrics(
+                100, 100, 0.45, 0.1, 0.45, 0.9, 0.8, 0, 0, 0, 0, 20, 40, 1, 1, "balanced",
+                [10, 20, 40, 20, 10], new AgentSkinAnchorMetrics(false, 0, 0, true), [], 5, 20, 50, 20, 5)));
+
+        public Task<bool> CommitSettingsAsync(
+            Adjustments targetSettings, string? targetFilmId, IReadOnlyDictionary<string, object?> netDiffChanges,
+            string summaryLabel, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+}
+
+[Trait("Category", "Native")]
+[Trait("Suite", "default")]
+public sealed class AgentRasterMaskNativeTests
+{
+    [Fact]
+    public void MaskThatLutoolsCannotDecodeLeavesTheStoredMask()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable to check mask data.");
+        var state = JsonSerializer.Serialize(AgentV25ParameterMapper.SnapshotUIState(new Adjustments { LocalMasks = AgentRasterMaskTests.Stack() }, null)["local.masks"]);
+        var damaged = state.Replace("DAfA=", "DAfE=");
+        Assert.NotEqual(state, damaged);
+        Assert.True(AgentV25ParameterMapper.TryParseLocalMaskStack(JsonDocument.Parse(state).RootElement, out _));
+        Assert.False(AgentV25ParameterMapper.TryParseLocalMaskStack(JsonDocument.Parse(damaged).RootElement, out _));
+        Assert.Equal(AgentRasterMaskTests.Stack(), AgentRasterMaskTests.Apply(JsonDocument.Parse(damaged).RootElement).LocalMasks);
+    }
+}

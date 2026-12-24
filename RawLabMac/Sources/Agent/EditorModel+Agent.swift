@@ -169,8 +169,11 @@ extension EditorModel: AgentWindowRpcHandler {
         let currentFilms = films
         let asShot = settings.asShotWhiteBalance
 
+        // 预览没有 clamped_fields，蒙版没被接受时只能报错，否则代理会把没改过的画面当成结果。
+        let masks = try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing)
+        if let refusal = masks.refusal { throw AgentRpcError(code: .invalidParams, message: refusal) }
         try AgentV25ParameterMapper.applyChanges(
-            changes,
+            masks.changes,
             to: &candidateSettings,
             filmID: &candidateFilmID,
             films: currentFilms,
@@ -306,7 +309,7 @@ extension EditorModel: AgentWindowRpcHandler {
         )["state_ui"]?.objectValue ?? [:]
 
         let clampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-            changes,
+            try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing).changes,
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
@@ -689,7 +692,7 @@ extension EditorModel: AgentWindowRpcHandler {
                 throw AgentRpcError(code: .invalidParams, message: "apply_edits requires changes object")
             }
             if let topLevelMaskStack = params["mask_stack"] {
-                changes["local.masks"] = topLevelMaskStack
+                AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &changes, stored: await MainActor.run { settings.localMaskSettings })
             }
             let explicitSessionID = (params["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let sessionID: String = await MainActor.run {
@@ -738,18 +741,15 @@ extension EditorModel: AgentWindowRpcHandler {
             if let nested = overrideObj?["changes"] as? [String: Any] {
                 rawChanges = nested
                 units = (overrideObj?["units"] as? String) ?? "ui"
-                if let maskStack = overrideObj?["mask_stack"] {
-                    rawChanges["local.masks"] = maskStack
-                }
             } else if let overrideObj {
                 rawChanges = overrideObj
                 units = (params["units"] as? String) ?? "ui"
-                if let maskStack = overrideObj["mask_stack"] {
-                    rawChanges["local.masks"] = maskStack
-                }
             } else {
                 rawChanges = [:]
                 units = "ui"
+            }
+            if let maskStack = overrideObj?["mask_stack"] {
+                AgentV25AdvancedMapper.addMaskStack(maskStack, to: &rawChanges, stored: await MainActor.run { settings.localMaskSettings })
             }
             let maxEdge = (params["max_edge_px"] as? NSNumber)?.intValue
                 ?? (params["max_edge"] as? NSNumber)?.intValue

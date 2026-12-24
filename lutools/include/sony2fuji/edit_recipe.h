@@ -117,7 +117,8 @@ enum class EditMaskComponentKind : uint32_t {
     Brush = 2,
     LuminanceRange = 3,
     ColorRange = 4,
-    LowSatProtect = 5
+    LowSatProtect = 5,
+    Raster = 6  // v28
 };
 
 struct EditMaskPointConfig {
@@ -177,6 +178,14 @@ struct EditLowSatProtectMaskConfig {
     float strength = 100.0f;
 };
 
+// v28：冻结的栅格蒙版。data 原样保存（zlib-r8 的 base64），编解码见 ffi/sony2fuji_raster_mask.h。
+struct EditRasterMaskConfig {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::string data;
+    std::string source;
+};
+
 struct EditMaskComponentConfig {
     std::string id;
     EditMaskComponentKind kind = EditMaskComponentKind::LinearGradient;
@@ -190,6 +199,7 @@ struct EditMaskComponentConfig {
     EditLuminanceRangeMaskConfig luminanceRange{};
     EditColorRangeMaskConfig colorRange{};
     EditLowSatProtectMaskConfig lowSatProtect{};
+    EditRasterMaskConfig raster{};
 };
 
 struct EditLocalMaskAdjustmentsConfig {

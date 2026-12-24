@@ -19,6 +19,28 @@ private func rendered(_ model: EditorModel) throws {
     try check(ok && model.result != nil && model.error == nil, "native preview completes")
 }
 
+private func rasterMaskImportChecks(_ model: EditorModel, exported: Data) throws {
+    func transfer(width: Int, data: String) throws -> Data {
+        var document = try JSONSerialization.jsonObject(with: exported) as! [String: Any]
+        let raster: [String: Any] = ["width": width, "height": 2, "encoding": "zlib-r8", "data": data]
+        document["local_masks"] = ["layers": [["id": "l1", "name": "Subject", "adjustments": ["exposure_ev": 0.5],
+            "components": [["id": "c1", "kind": "raster", "op": "add", "raster": raster]]]]]
+        return try JSONSerialization.data(withJSONObject: document)
+    }
+    let good = "eNpj+N/gAAAEQQHA"
+    let before = model.settings
+    for (label, width, data) in [("one changed byte", 2, "eNpj+N/gAAAEQQHB"), ("the wrong size", 3, good), ("text that is not base64", 2, "not base64!!")] {
+        var rejected = false
+        do { try model.importAdjustmentTransfer(data: transfer(width: width, data: data)) } catch AdjustmentTransferError.invalidPayload { rejected = true }
+        try check(rejected && model.settings == before, "an image mask with \(label) is rejected and the photo stays unchanged")
+    }
+    try model.importAdjustmentTransfer(data: transfer(width: 2, data: good))
+    try check(model.settings.localMaskSettings.layers.count == 1, "an intact image mask is imported")
+    try rendered(model)
+    model.undoAdjustment()
+    try check(model.settings == before, "importing an image mask is 1-step undoable")
+}
+
 @main struct AgentTransferHotReloadTests {
     static func main() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-hotreload-\(UUID().uuidString)")
@@ -76,6 +98,7 @@ private func rendered(_ model: EditorModel) throws {
                   "importing transfer JSON updates EditorModel sliders")
         model.undoAdjustment()
         try check(abs(model.settings.exposure - (-0.25)) < 1e-6, "importing transfer JSON is 1-step undoable")
+        try rasterMaskImportChecks(model, exported: exportedData)
 
         let txCountBeforeSelfSave = model.adjustmentSession?.transactions.count ?? 0
         model.settings.exposure = 0.3

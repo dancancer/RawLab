@@ -1,4 +1,5 @@
 import argparse
+import base64
 import copy
 import json
 import pathlib
@@ -6,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -1234,6 +1236,62 @@ class EditRecipeSchema(unittest.TestCase):
         analog_in_22 = copy.deepcopy(default22)
         analog_in_22["edits"]["optical_diffusion"] = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0}
         self.assertEqual(self.normalize(analog_in_22)["schema_version"], 21)
+
+    def test_v28_raster_mask_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 28
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        data = base64.b64encode(zlib.compress(bytes([0, 255, 128, 64, 32, 16]), 9)).decode("ascii")
+        raster = {"width": 3, "height": 2, "encoding": "zlib-r8", "data": data, "source": "apple-vision/subject/1"}
+        doc["edits"]["local_masks"] = {"layers": [{
+            "id": "subject",
+            "components": [{"kind": "raster", "op": "add", "raster": raster}],
+            "adjustments": {"exposure_ev": 0.5},
+        }]}
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 28)
+        self.assertEqual(normalized["edits"]["local_masks"]["layers"][0]["components"][0]["raster"], raster)
+        self.assertEqual(self.normalize(normalized), normalized)
+
+        validator = None
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v28.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        unlabelled = copy.deepcopy(doc)
+        unlabelled["edits"]["local_masks"]["layers"][0]["components"][0]["raster"]["source"] = ""
+        if validator is not None:
+            validator.validate(unlabelled)
+        self.assertNotIn(
+            "source", self.normalize(unlabelled)["edits"]["local_masks"]["layers"][0]["components"][0]["raster"])
+
+        def rejected(change, error):
+            bad = copy.deepcopy(doc)
+            change(bad["edits"]["local_masks"]["layers"][0]["components"][0])
+            self.reject(bad, error)
+            if validator is not None:
+                self.assertFalse(validator.is_valid(bad), error)
+
+        rejected(lambda c: c["raster"].pop("encoding"), "encoding is required")
+        rejected(lambda c: c["raster"].__setitem__("encoding", "png"), "encoding must be zlib-r8")
+        rejected(lambda c: c["raster"].__setitem__("width", 2049), "width is out of range")
+        rejected(lambda c: c["raster"].__setitem__("data", data[:-4] + "    "), "canonical base64")
+        rejected(lambda c: c["raster"].__setitem__("source", "a" * 65), "source must be at most 64")
+        rejected(lambda c: c["raster"].__setitem__("mime", "x"), "mime is unsupported")
+        rejected(lambda c: c.__setitem__("brush", {"strokes": []}), "brush is unsupported")
+
+        old = copy.deepcopy(doc)
+        old["schema_version"] = 27
+        self.reject(old, "raster requires schema_version 28")
+
+        plain = copy.deepcopy(doc)
+        plain["edits"]["local_masks"]["layers"][0]["components"] = [
+            {"kind": "luminance_range", "op": "add", "luminance_range": {"low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}
+        ]
+        self.assertLess(self.normalize(plain)["schema_version"], 28)
 
     def test_v27_capture_sharpening_schema_and_round_trip(self):
         doc = copy.deepcopy(self.base())

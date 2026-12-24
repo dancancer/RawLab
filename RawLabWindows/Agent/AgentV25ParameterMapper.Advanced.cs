@@ -424,17 +424,7 @@ public static partial class AgentV25ParameterMapper
             foreach (var item in layerArray.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object || layers.Count >= LocalMaskLimits.MaxLayers) continue;
-                idx++;
-                var layerId = ReadString(item, "id") ?? $"mask-{idx}";
-                var name = ReadString(item, "name") ?? $"Mask {idx}";
-                var enabled = ReadBool(item, "enabled", defaultValue: true);
-                var inverted = ReadBool(item, "inverted", defaultValue: false);
-                var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
-
-                var components = ParseShorthandComponents(item, layerId);
-                var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
-                var adjs = ParseShorthandMaskAdjustments(adjEl);
-                layers.Add(new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs));
+                layers.Add(ReadShorthandLayer(item, ++idx));
             }
             stack = new LocalMaskStackSettings(layers);
             return stack.IsValid;
@@ -445,27 +435,40 @@ public static partial class AgentV25ParameterMapper
         }
     }
 
-    private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl, string layerId)
+    // 没写 id 的图层和组件先留空，读完整个列表后由 WithFreeIds 统一补。
+    private static LocalMaskLayer ReadShorthandLayer(JsonElement item, int idx)
+    {
+        var layerId = ReadString(item, "id") ?? "";
+        var name = ReadString(item, "name") ?? $"Mask {idx}";
+        var enabled = ReadBool(item, "enabled", defaultValue: true);
+        var inverted = ReadBool(item, "inverted", defaultValue: false);
+        var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
+
+        var components = ParseShorthandComponents(item);
+        var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
+        var adjs = ParseShorthandMaskAdjustments(adjEl);
+        return new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs);
+    }
+
+    private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl)
     {
         var comps = new List<LocalMaskComponent>();
         if (layerEl.TryGetProperty("components", out var compArr) && compArr.ValueKind == JsonValueKind.Array)
         {
-            var cIdx = 0;
             foreach (var cEl in compArr.EnumerateArray())
             {
                 if (cEl.ValueKind != JsonValueKind.Object || comps.Count >= LocalMaskLimits.MaxComponentsPerLayer) continue;
-                cIdx++;
-                comps.Add(BuildShorthandComponent(cEl, $"{layerId}-c{cIdx}"));
+                comps.Add(BuildShorthandComponent(cEl));
             }
             if (comps.Count > 0) return comps;
         }
-        comps.Add(BuildShorthandComponent(layerEl, $"{layerId}-c1"));
+        comps.Add(BuildShorthandComponent(layerEl));
         return comps;
     }
 
-    private static LocalMaskComponent BuildShorthandComponent(JsonElement el, string fallbackId)
+    private static LocalMaskComponent BuildShorthandComponent(JsonElement el)
     {
-        var id = ReadString(el, "id") ?? fallbackId;
+        var id = ReadString(el, "id") ?? "";
         var op = ReadString(el, "op") switch
         {
             "subtract" => LocalMaskOp.Subtract,
@@ -521,6 +524,10 @@ public static partial class AgentV25ParameterMapper
                 return new LocalMaskComponent(LocalMaskComponentKind.LowSatProtect, id, op, enabled, inverted, opacity,
                     lowSatProtect: new LocalMaskLowSatProtectParams(threshold, feather, strength));
             }
+            // 缺少数据的栅格组件必须整体拒绝；落入下面的默认分支会把它悄悄换成径向渐变。
+            case "raster":
+                return new LocalMaskComponent(LocalMaskComponentKind.Raster, id, op, enabled, inverted, opacity,
+                    raster: LocalMaskRasterParams.ReadJson(LocalMaskValidation.ReadRequiredObject(el, "raster")));
             default:
             {
                 var rEl = el.TryGetProperty("radial", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : el;
@@ -570,6 +577,7 @@ public static partial class AgentV25ParameterMapper
         if (el.TryGetProperty("color_range", out _)) return "color_range";
         if (el.TryGetProperty("low_sat_protect", out _)) return "low_sat_protect";
         if (el.TryGetProperty("linear", out _)) return "linear_gradient";
+        if (el.TryGetProperty("raster", out _)) return "raster";
         return "radial_gradient";
     }
 

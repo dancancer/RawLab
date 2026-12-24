@@ -148,7 +148,11 @@ bool hasOrthogonalSettings(const QJsonObject& settings) {
         QStringLiteral("spotHeal"), QStringLiteral("spot_heal"), QStringLiteral("schemaVersion")
     };
     for (auto it = settings.constBegin(); it != settings.constEnd(); ++it) {
-        if (it.key() == QStringLiteral("schemaVersion") ? (it.value().toInt(0) > 22) : !kManagedKeys.contains(it.key())) {
+        if (it.key() == QStringLiteral("schemaVersion")) {
+            // 28 和 27 只因图像蒙版写入；蒙版删掉后它们不代表还有内容要保留。
+            const int version = it.value().toInt(0);
+            if (version > 22 && version != 27 && version != 28) return true;
+        } else if (!kManagedKeys.contains(it.key())) {
             return true;
         }
     }
@@ -601,16 +605,6 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
-    const QString jsonPath = editsJsonPath();
-    const QByteArray diskSha = sha256OfFile(jsonPath);
-    const bool externalDiskJson = !diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_;
-
-    QJsonObject diskRecord;
-    bool foundOnDisk = false;
-    if (externalDiskJson) {
-        (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
-    }
-
     QJsonObject nativeRecord;
     bool foundNative = false;
     bool dbOpened = false;
@@ -645,6 +639,16 @@ bool EditStoreBridge::loadPhotoEdit(
         return false;
     }
 
+    // edits.json 只在数据库打不开时才用得上；带图像蒙版后它会很大，不必每次打开照片都读一遍。
+    QJsonObject diskRecord;
+    bool foundOnDisk = false;
+    if (!dbOpened) {
+        const QByteArray diskSha = sha256OfFile(editsJsonPath());
+        if (!diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_) {
+            (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
+        }
+    }
+
     QJsonObject chosenRecord;
     if (foundNative) {
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
@@ -658,7 +662,7 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
-    } else if (foundOnDisk && !dbOpened) {
+    } else if (foundOnDisk) {
         chosenRecord = diskRecord;
     } else {
         return false;

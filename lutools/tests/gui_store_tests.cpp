@@ -1821,6 +1821,84 @@ void testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore() {
     assert(!listed.contains("unusable") || listed.at("unusable").empty());
 }
 
+void testV28RasterMaskSyncAndSnapshots() {
+    const Json raster = {{"width", 2}, {"height", 2}, {"encoding", "zlib-r8"}, {"data", "eNpj+N/gAAAEQQHA"},
+                         {"source", "apple-vision/subject/1"}};
+    const auto masksWith = [](Json component) {
+        return Json{{"layers", Json::array({Json{{"id", "subject"}, {"components", Json::array({std::move(component)})},
+                                                 {"adjustments", {{"exposure_ev", 0.5}}}}})}};
+    };
+    const Json rasterMasks = masksWith({{"kind", "raster"}, {"op", "add"}, {"raster", raster}});
+    const Json plainMasks = masksWith({{"kind", "luminance_range"}, {"op", "add"},
+        {"luminance_range", {{"low", 0.2}, {"high", 0.8}, {"low_feather", 0.1}, {"high_feather", 0.1}}}});
+    const Json spotHeal = {{"items", Json::array({Json{{"id", "s1"}, {"mode", "heal"}, {"shape", "circle"},
+        {"source_mode", "auto"}, {"radius", 0.03}, {"target", {{"x", 0.7}, {"y", 0.5}}}}})}};
+
+    for (const auto platform : {GuiStorePlatform::MacOS, GuiStorePlatform::Windows, GuiStorePlatform::Linux}) {
+        TempDirGuard guard("rawlab-gui-store-v28");
+        const auto dataDir = guard.dir / "data";
+        const bool windows = platform == GuiStorePlatform::Windows;
+        const std::string photoPath = windows ? "C:\\Photos\\V28.ARW" : pathToUtf8(guard.dir / "V28.ARW");
+        GuiStoreOptions opts;
+        opts.targetPlatform = platform;
+        // 在另一种系统上模拟目标平台时读不到它的文件身份，所以三个平台都注入。
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 4096;
+            id.macModified = 750000123.5;
+            id.macFileNumber = 777028;
+            id.winModifiedTicks = 638500000000000000LL;
+            id.winCreatedTicks = 638400000000000000LL;
+            return id;
+        };
+        const auto sync = [&](const Json& adjustments) {
+            const auto result = syncPhotoEditFromRequestJson(Json{
+                {"data_dir", pathToUtf8(dataDir)}, {"photo_path", photoPath}, {"is_raster", false},
+                {"adjustments", adjustments}}.dump(), opts);
+            assert(result.ok);
+            const std::string key = Json::parse(result.resultJson).at("photo_path");
+            const Json saved = Json::parse(readRaw(dataDir / "Edits" / "edits.json"));
+            return windows ? saved.at("Records").at(key).at("Settings")
+                           : saved.at("records").at(key).at("state").at("settings");
+        };
+        const char* versionKey = windows ? "SchemaVersion" : "schemaVersion";
+        const char* masksKey = windows ? "LocalMasks" : "localMasks";
+        const auto savedRaster = [&](const Json& settings) {
+            return settings.at(masksKey).at("layers").at(0).at("components").at(0).at("raster");
+        };
+
+        Json settings = sync({{"local_masks", rasterMasks}});
+        assert(settings.at(versionKey) == 28);
+        assert(savedRaster(settings) == raster);
+        settings = sync({{"spot_heal", spotHeal}});
+        assert(settings.at(versionKey) == 28);
+        assert(savedRaster(settings) == raster);
+        settings = sync({{"exposure", 0.25}});
+        assert(settings.at(versionKey) == 28);
+        assert(savedRaster(settings) == raster);
+        settings = sync({{"local_masks", plainMasks}});
+        assert(settings.at(versionKey) == 27);
+        settings = sync({{"local_masks", rasterMasks}, {"spot_heal", nullptr}});
+        assert(settings.at(versionKey) == 28);
+
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(dataDir,
+            windows ? sony2fuji::store::StorePlatform::Windows : sony2fuji::store::StorePlatform::MacOS);
+        const Json payload = windows ? Json{{"Look", nullptr}, {"Settings", settings}} : Json{{"settings", settings}};
+        const auto snapshot = [&](int version) {
+            return db->createEditSnapshotJson(Json{{"photo_key", photoPath}, {"rendition", "sdr"}, {"name", "Subject"},
+                {"schema_version", version}, {"payload", payload}}.dump());
+        };
+        const Json created = Json::parse(snapshot(28));
+        assert(created.at("schema_version") == 28);
+        const Json& snapshotSettings = created.at("payload").at("settings");
+        assert(snapshotSettings.at("localMasks").at("layers").at(0).at("components").at(0).at("raster") == raster);
+        bool rejected = false;
+        try { (void)snapshot(29); } catch (const StoreError&) { rejected = true; }
+        assert(rejected);
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1837,6 +1915,7 @@ int main() {
     testAgentProvenanceAndPreApplyAutoSnapshot();
     testLinuxDesktopPresetAndPhotoEditSync();
     testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
+    testV28RasterMaskSyncAndSnapshots();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }

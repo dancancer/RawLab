@@ -241,6 +241,27 @@ int parseStorePlatform(
     return 0;
 }
 
+// 给代理看的回复不带图像蒙版数据。损坏的快照行只有原文，解析不了，提到图像蒙版时整段不放进回复；数据库里的原文不动。
+void stripRasterMaskData(Json& value) {
+    if (value.is_object()) {
+        const auto raster = value.find("raster");
+        if (raster != value.end() && raster->is_object()) raster->erase("data");
+        const auto raw = value.find("raw_unusable_blob");
+        if (raw != value.end() && raw->is_string()) {
+            // 依次是原文、嵌在 JSON 字符串里的原文、按十六进制给出的原文。
+            for (const char* mark : {"\"raster\"", "\"raster\\\"", "22726173746572"}) {
+                if (raw->get_ref<const std::string&>().find(mark) != std::string::npos) {
+                    *raw = "omitted: this damaged row contains an image mask";
+                    break;
+                }
+            }
+        }
+    }
+    if (value.is_structured()) {
+        for (Json& child : value) stripRasterMaskData(child);
+    }
+}
+
 int dispatchSnapshotOp(
     const AgentCommandOptions& opts,
     const Json& req,
@@ -271,8 +292,15 @@ int dispatchSnapshotOp(
                               "created_at", "created_at_ms", "updated_at", "updated_at_ms"}) {
             if (req.contains(k)) createReq[k] = req.at(k);
         }
-        const std::string createReqStr = createReq.dump(-1, ' ', false, Json::error_handler_t::replace);
-        opSt = sony2fuji_edits_snapshots_create(rawStore, createReqStr.c_str(), &blob.value);
+        OwnedBlob current;
+        int32_t found = 0;
+        if (createReq.contains("photo_key") && createReq.at("photo_key").is_string()) {
+            (void)sony2fuji_edits_get(rawStore, createReq.at("photo_key").get<std::string>().c_str(), 0, &found, &current.value);
+        }
+        const auto completed = gui_store::completeSnapshotImageMasks(
+            createReq.dump(-1, ' ', false, Json::error_handler_t::replace), current.str());
+        if (!completed.ok) return failCommand(opts, completed.code, completed.message, SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        opSt = sony2fuji_edits_snapshots_create(rawStore, completed.resultJson.c_str(), &blob.value);
         if (opSt == SONY2FUJI_STATUS_OK) result = Json::parse(blob.str());
     } else if (opts.snapshotsGet) {
         if (!req.contains("snapshot_id") || !req.at("snapshot_id").is_string() || req.at("snapshot_id").get<std::string>().empty()) {
@@ -310,6 +338,8 @@ int dispatchSnapshotOp(
         opSt = sony2fuji_edits_snapshots_delete(rawStore, sid.c_str(), &deleted);
         if (opSt == SONY2FUJI_STATUS_OK) result = Json{{"deleted", deleted != 0}, {"snapshot_id", sid}};
     }
+    // 只有按 id 取单个快照是用来恢复的，需要完整蒙版；其余回复给代理看，不带图像数据。
+    if (!opts.snapshotsGet) stripRasterMaskData(result);
     return 0;
 }
 

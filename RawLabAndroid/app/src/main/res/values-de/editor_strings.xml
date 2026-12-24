@@ -570,6 +570,7 @@
     <string name="mask_kind_low_sat_protect">"Schutz bei geringer Sättigung"</string>
     <string name="mask_kind_luminance_range">"Luminanzbereich"</string>
     <string name="mask_kind_radial">"Radialer Verlauf"</string>
+    <string name="mask_kind_raster">"Bildmaske"</string>
     <string name="mask_layer_count">"%1$d Ebenen"</string>
     <string name="mask_layer_default_name">"Maske %1$d"</string>
     <string name="mask_low_sat_strength">"Schutzstärke"</string>

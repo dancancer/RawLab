@@ -69,7 +69,7 @@ public enum IOSEditorWorkspaceTool: Hashable, Codable, Sendable {
 public struct EditorToolDraft: Codable, Equatable {
     public let tool: EditorToolSelection
     public let workspaceTool: IOSEditorWorkspaceTool
-    public let original: RawSettings
+    public private(set) var original: RawSettings
     public private(set) var step: EditorToolDraftStep
     public private(set) var undoSteps: [EditorToolDraftStep] = []
     public private(set) var redoSteps: [EditorToolDraftStep] = []
@@ -171,6 +171,40 @@ public struct EditorToolDraft: Codable, Equatable {
         undoSteps.append(step); step = next; interacting = false
     }
     public mutating func finishInteraction() { interacting = false }
+
+    fileprivate func mappingRasterData(_ transform: (String) throws -> String) throws -> Self {
+        func mapped(_ step: EditorToolDraftStep) throws -> EditorToolDraftStep {
+            EditorToolDraftStep(value: try step.value.mappingRasterData(transform), geometry: step.geometry)
+        }
+        var result = self
+        result.original = try original.mappingRasterData(transform)
+        result.step = try mapped(step)
+        result.undoSteps = try undoSteps.map(mapped)
+        result.redoSteps = try redoSteps.map(mapped)
+        return result
+    }
+}
+
+private extension RawSettings {
+    func mappingRasterData(_ transform: (String) throws -> String) throws -> Self {
+        var masks = localMaskSettings
+        var changed = false
+        for layer in masks.layers.indices {
+            for index in masks.layers[layer].components.indices {
+                guard case .raster(let raster) = masks.layers[layer].components[index].payload else { continue }
+                guard let mapped = LocalMaskRaster(width: raster.width, height: raster.height,
+                                                   data: try transform(raster.data), source: raster.source) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                masks.layers[layer].components[index].payload = .raster(mapped)
+                changed = true
+            }
+        }
+        guard changed else { return self }
+        var result = self
+        result.localMaskSettings = masks
+        return result
+    }
 }
 
 public extension EditorToolSelection {
@@ -294,11 +328,14 @@ public struct EditorToolDraftStore {
         public var version = 1
         public let identity: PhotoIdentity
         public let draft: EditorToolDraft
+        /// 栅格蒙版数据，`draft` 里只留它在这里的下标。
+        public let rasterData: [String]?
 
-        public init(version: Int = 1, identity: PhotoIdentity, draft: EditorToolDraft) {
+        public init(version: Int = 1, identity: PhotoIdentity, draft: EditorToolDraft, rasterData: [String]? = nil) {
             self.version = version
             self.identity = identity
             self.draft = draft
+            self.rasterData = rasterData
         }
     }
     public let directory: URL
@@ -317,7 +354,17 @@ public struct EditorToolDraftStore {
     public func save(identity: PhotoIdentity, draft: EditorToolDraft) throws {
         guard identity.contentIdentifier != nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Record(identity: identity, draft: draft)).write(to: file, options: .atomic)
+        // 每个撤销步骤都带整份设置；栅格数据按内容只存一份，否则几十步就会超过 read() 的 4 MiB 上限。
+        var rasterData: [String] = []
+        var indices: [String: Int] = [:]
+        let compact = try draft.mappingRasterData { data in
+            if let index = indices[data] { return String(index) }
+            indices[data] = rasterData.count
+            rasterData.append(data)
+            return String(rasterData.count - 1)
+        }
+        let record = Record(identity: identity, draft: compact, rasterData: rasterData.isEmpty ? nil : rasterData)
+        try JSONEncoder().encode(record).write(to: file, options: .atomic)
     }
 
     public func load(identity: PhotoIdentity, committed: RawSettings) throws -> EditorToolDraft? {
@@ -333,7 +380,13 @@ public struct EditorToolDraftStore {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 4 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
-        let record = try JSONDecoder().decode(Record.self, from: Data(contentsOf: file))
+        let stored = try JSONDecoder().decode(Record.self, from: Data(contentsOf: file))
+        let rasterData = stored.rasterData ?? []
+        let draft = try stored.draft.mappingRasterData { key in
+            guard let index = Int(key), rasterData.indices.contains(index) else { throw CocoaError(.fileReadCorruptFile) }
+            return rasterData[index]
+        }
+        let record = Record(version: stored.version, identity: stored.identity, draft: draft)
         let states = [record.draft.original, record.draft.value] + record.draft.undoSteps.map(\.value) + record.draft.redoSteps.map(\.value)
         guard record.version == 1, record.draft.undoSteps.count <= 100, record.draft.redoSteps.count <= 100,
               states.allSatisfy({ EditorAdjustmentRules.valid($0) && ($0.hdr?.isValid ?? true) }) else {

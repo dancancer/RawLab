@@ -135,10 +135,11 @@ public enum AgentIpcErrorCode: Int, Sendable, Equatable {
     }
 }
 
-public struct AgentRpcError: Error, Sendable, Equatable {
+public struct AgentRpcError: LocalizedError, Sendable, Equatable {
     public let code: AgentIpcErrorCode
     public let message: String
     public let data: [String: JSONValue]
+    public var errorDescription: String? { message }
 
     public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:]) {
         self.code = code
@@ -575,7 +576,7 @@ public enum AgentV25ParameterMapper {
            let maskData = try? JSONEncoder().encode(settings.localMaskSettings),
            let maskAny = try? JSONSerialization.jsonObject(with: maskData),
            let maskJSON = JSONValue.from(foundation: maskAny) {
-            params["local.masks"] = maskJSON
+            params["local.masks"] = AgentV25AdvancedMapper.withoutRasterData(maskJSON)
         }
         AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
 
@@ -623,6 +624,9 @@ public enum AgentV25ParameterMapper {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
+        let (rawChanges, maskRefusal) = try AgentV25AdvancedMapper.resolvingImageMasks(
+            in: rawChanges, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing
+        )
 
         if mode == "replace" {
             let preservedProcessing = settings.processing
@@ -636,6 +640,7 @@ public enum AgentV25ParameterMapper {
             reset.captureSharpening = preservedCaptureSharpening
             reset.x3fMode = preservedX3f
             if preservedHDR != nil { reset.hdr = preservedHDR }
+            if maskRefusal != nil { reset.localMaskSettings = settings.localMaskSettings }
             reset.resolveWhiteBalance(preservedAsShot)
             reset.resolveRawNoiseReductionSupport(preservedRawNR)
             settings = reset
@@ -873,7 +878,7 @@ public enum AgentV25ParameterMapper {
             }
         }
         AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
-        return clampReport.clampedOrScrubbedFields
+        return (clampReport.clampedOrScrubbedFields + (maskRefusal == nil ? [] : ["local.masks"])).sorted()
     }
 
     private static func convertProtocolToUI(_ raw: [String: Any], isDelta: Bool = false) -> [String: Any] {
@@ -898,16 +903,18 @@ public enum AgentV25ParameterMapper {
     }
 
     public static func sanitizeLocalMasksJSON(_ rawVal: Any) -> JSONValue? {
-        guard let decoded = decodeLocalMaskStack(rawVal),
-              let data = try? JSONEncoder().encode(decoded),
-              let obj = try? JSONSerialization.jsonObject(with: data) else {
-            return nil
-        }
+        decodeLocalMaskStack(rawVal).flatMap(localMasksJSON)
+    }
+
+    static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
+        guard let data = try? JSONEncoder().encode(stack), let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return JSONValue.from(foundation: obj)
     }
 
     public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal)
+        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
+              (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
+        return AgentV25AdvancedMapper.givingFreeIDs(to: stack)
     }
 
     public static func numericValue(_ value: Any) -> Double? {

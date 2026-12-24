@@ -6082,6 +6082,12 @@
       "source": "径向渐变",
       "types": []
     },
+    "mask_kind_raster": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "图像蒙版",
+      "types": []
+    },
     "mask_layer_count": {
       "file": "editor_strings.xml",
       "formats": [

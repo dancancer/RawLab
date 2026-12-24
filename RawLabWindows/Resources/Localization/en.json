@@ -404,6 +404,7 @@
     "固定半径": "Fixed Radius",
     "固定数值": "Fixed Value",
     "图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制": "Image dimensions, texture, or buffer exceed Direct3D 11 limits",
+    "图像蒙版": "Image Mask",
     "图层 {0}": "Layer {0}",
     "图层名称": "Layer Name",
     "圆度": "Roundness",

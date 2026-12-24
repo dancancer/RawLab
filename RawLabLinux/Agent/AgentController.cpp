@@ -338,7 +338,7 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
     }
     QJsonObject changes = params.value(QStringLiteral("changes")).toObject();
     if (params.contains(QStringLiteral("mask_stack")) && !params.value(QStringLiteral("mask_stack")).isNull()) {
-        changes.insert(QStringLiteral("local.masks"), params.value(QStringLiteral("mask_stack")));
+        AgentParameterMapper::addMaskStack(changes, params.value(QStringLiteral("mask_stack")), owner_->state_.params.localMasks);
     }
     if (!params.value(QStringLiteral("provenance")).isObject()) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("apply_edits requires provenance object"));

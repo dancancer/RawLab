@@ -2,6 +2,7 @@
 #include "domain/store/gui_store_capture_sharpening.h"
 
 #include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/local_masks_recipe.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "sony2fuji/edit_recipe.h"
@@ -65,18 +66,6 @@ const char* maskOpName(EditMaskBooleanOp op) {
     throw StoreError(2, "invalid_argument", "Invalid local mask boolean op");
 }
 
-const char* maskKindName(EditMaskComponentKind kind) {
-    switch (kind) {
-        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
-        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
-        case EditMaskComponentKind::Brush: return "brush";
-        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
-        case EditMaskComponentKind::ColorRange: return "color_range";
-        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
-    }
-    throw StoreError(2, "invalid_argument", "Invalid local mask component kind");
-}
-
 Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
     Json layers = Json::array();
     for (const auto& l : stack.layers) {
@@ -90,7 +79,7 @@ Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
         for (const auto& c : l.components) {
             Json cj = Json::object();
             if (!c.id.empty()) cj["id"] = c.id;
-            cj["kind"] = maskKindName(c.kind);
+            cj["kind"] = localMaskKindSpec(c.kind).name;
             cj["op"] = maskOpName(c.op);
             cj["enabled"] = c.enabled;
             cj["inverted"] = c.inverted;
@@ -157,6 +146,7 @@ Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
                         {"strength", c.lowSatProtect.strength},
                     };
                     break;
+                case EditMaskComponentKind::Raster: cj["raster"] = rasterMaskToJson(c.raster); break;
             }
             comps.push_back(std::move(cj));
         }
@@ -227,7 +217,7 @@ std::optional<Json> validateAndCanonicalizeV22Block(const Json& section, bool is
         throw StoreError(2, "invalid_argument", std::string(key) + " contains non-finite number");
     }
     Json wrapper = {
-        {"schema_version", 22},
+        {"schema_version", kRasterMaskSchemaVersion},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
         {"input", {{"path", "sync.dng"}, {"type", "raw"}}},
         {"edits", {

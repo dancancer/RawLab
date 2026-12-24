@@ -266,6 +266,10 @@ inline bool componentTightBounds(
         outBbox[3] = comp.radial.center.y + hy;
         return true;
     }
+    if (comp.kind == MaskComponentKind::Raster) {
+        std::copy_n(comp.raster.image->bounds, 4, outBbox);
+        return true;
+    }
     if (comp.kind == MaskComponentKind::Brush) {
         const float refDim = std::max(fullWorkW, fullWorkH);
         const float scaleX = fullWorkW / std::max(refDim, 1.0f);
@@ -337,20 +341,10 @@ inline bool computeLayerTightBbox(
 }
 
 float evalComponentWeightCpu(
-    const MaskComponent& comp,
-    float u,
-    float v,
-    float scaleX,
-    float scaleY,
-    const RGB& srgb01,
-    float luma,
-    float hue,
-    float sat,
-    float bright,
-    const ImageData* fallbackAnchorImage,
-    const SubRectMap* fallbackRoi,
-    const PreparedBrushAnchorSlice& anchors,
-    size_t& ioPointCursor
+    const MaskComponent& comp, float u, float v, float scaleX, float scaleY,
+    const RGB& srgb01, float luma, float hue, float sat, float bright,
+    const ImageData* fallbackAnchorImage, const SubRectMap* fallbackRoi,
+    const PreparedBrushAnchorSlice& anchors, size_t& ioPointCursor
 ) noexcept {
     switch (comp.kind) {
     case MaskComponentKind::LinearGradient: {
@@ -541,21 +535,15 @@ float evalComponentWeightCpu(
                                      sat));
         return std::clamp(rawProt * (comp.lowSatProtect.strength * 0.01f), 0.0f, 1.0f);
     }
+    case MaskComponentKind::Raster: return comp.raster.image->sample(u, v);
     }
     return 0.0f;
 }
 
 float evalLayerWeightCpu(
-    const LocalMaskLayer& layer,
-    float u,
-    float v,
-    float scaleX,
-    float scaleY,
-    const RGB& baseLinearRgb,
-    const ImageData* fallbackAnchorImage,
-    const SubRectMap* fallbackRoi,
-    const PreparedBrushAnchorSlice& anchors,
-    size_t layerPointOffset
+    const LocalMaskLayer& layer, float u, float v, float scaleX, float scaleY,
+    const RGB& baseLinearRgb, const ImageData* fallbackAnchorImage, const SubRectMap* fallbackRoi,
+    const PreparedBrushAnchorSlice& anchors, size_t layerPointOffset
 ) noexcept {
     const RGB srgb01 = clamp01Rgb(extLinearToSrgb(baseLinearRgb));
     const float luma = rec709Luma(srgb01);
@@ -769,6 +757,7 @@ bool MaskComponent::valid() const {
         case MaskComponentKind::LuminanceRange: return luminanceRange.valid();
         case MaskComponentKind::ColorRange:     return colorRange.valid();
         case MaskComponentKind::LowSatProtect:  return lowSatProtect.valid();
+        case MaskComponentKind::Raster:         return raster.valid();
     }
     return false;
 }
@@ -786,6 +775,7 @@ bool MaskComponent::operator==(const MaskComponent& other) const noexcept {
         case MaskComponentKind::LuminanceRange: return luminanceRange == other.luminanceRange;
         case MaskComponentKind::ColorRange:     return colorRange == other.colorRange;
         case MaskComponentKind::LowSatProtect:  return lowSatProtect == other.lowSatProtect;
+        case MaskComponentKind::Raster:         return raster == other.raster;
     }
     return false;
 }
@@ -917,8 +907,12 @@ bool LocalMaskLayer::operator==(const LocalMaskLayer& other) const noexcept {
 bool LocalMaskStackOptions::valid() const {
     if (layers.size() > kLocalMaskMaxLayers) return false;
     size_t totalPoints = 0;
+    RasterMaskBudget rasterBudget;
     for (const auto& layer : layers) {
         if (!layer.valid()) return false;
+        for (const auto& c : layer.components) {
+            if (c.kind == MaskComponentKind::Raster && !rasterBudget.admit(c.raster)) return false;
+        }
         const size_t pts = layer.brushPointCount();
         if (pts > kLocalMaskMaxTotalBrushPoints - totalPoints) return false;
         totalPoints += pts;
@@ -1024,6 +1018,12 @@ uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept {
                 fnvCombineF32(h, comp.lowSatProtect.feather);
                 fnvCombineF32(h, comp.lowSatProtect.strength);
                 break;
+            case MaskComponentKind::Raster: {
+                const uint64_t key = comp.raster.image ? comp.raster.image->contentHash : 0u;
+                fnvCombineU32(h, static_cast<uint32_t>(key));
+                fnvCombineU32(h, static_cast<uint32_t>(key >> 32));
+                break;
+            }
             }
         }
         const auto& adj = layer.adjustments;
