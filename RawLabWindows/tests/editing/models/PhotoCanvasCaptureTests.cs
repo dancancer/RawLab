@@ -11,6 +11,7 @@ public sealed class PhotoCanvasCaptureTests
 {
     private readonly List<LocalMaskComponent> masks = [];
     private readonly List<SpotHealSettings> spots = [];
+    private int cancelled;
 
     private PhotoCanvas Canvas(LocalMaskComponent? mask = null, bool erase = false, SpotHealSettings? heal = null)
     {
@@ -26,13 +27,14 @@ public sealed class PhotoCanvasCaptureTests
         canvas.ReleaseMouseCaptureOverride = () => LoseCapture(canvas);
         canvas.MaskStackChangedFromCanvas += (next, commit) => { if (commit) masks.Add(next.Layers[0].Components[0]); };
         canvas.SpotHealChangedFromCanvas += (next, _, commit) => { if (commit) spots.Add(next); };
+        canvas.LocalDragCancelled += () => cancelled++;
         return canvas;
     }
 
     private static void LoseCapture(PhotoCanvas canvas) =>
         canvas.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.LostMouseCaptureEvent });
 
-    private static bool Drag(PhotoCanvas canvas, Point from, Point to, bool interrupted = false)
+    private static bool Drag(PhotoCanvas canvas, Point from, Point to, Action<PhotoCanvas>? interrupt = null)
     {
         var bounds = canvas.ImageBounds;
         Point At(double part) => new(
@@ -40,12 +42,14 @@ public sealed class PhotoCanvasCaptureTests
             bounds.Y + bounds.Height * (from.Y + (to.Y - from.Y) * part));
         Assert.True(canvas.HandleLocalDown(At(0)));
         for (var i = 1; i <= 4; i++) canvas.HandleLocalMove(At(i / 4.0));
-        if (interrupted) LoseCapture(canvas);
+        interrupt?.Invoke(canvas);
         return canvas.HandleLocalUp(At(1));
     }
 
     private static LocalMaskComponent Mask(LocalMaskComponentKind kind) => new(kind, id: "mask");
     private static SpotHealSettings OneSpot() => new([new SpotHealItem(id: "spot", target: new(0.3, 0.3))]);
+    private static SpotHealSettings ManualSpot() =>
+        new([new SpotHealItem(id: "spot", sourceMode: SpotHealSourceMode.Manual, target: new(0.3, 0.3), source: new(0.7, 0.3))]);
 
     [StaFact]
     [Trait("Category", "Model")]
@@ -74,17 +78,28 @@ public sealed class PhotoCanvasCaptureTests
         Assert.True(Drag(Canvas(heal: OneSpot()), new(0.3, 0.3), new(0.6, 0.3)));
         Assert.Equal(0.6, Assert.Single(spots[^1].Items).Target.X, 3);
         Assert.Equal(3, spots.Count);
+        Assert.Equal(0, cancelled);
     }
 
     [StaFact]
     [Trait("Category", "Model")]
     public void LosingTheCaptureHalfwayCancelsTheGesture()
     {
-        foreach (var kind in new[] { LocalMaskComponentKind.Brush, LocalMaskComponentKind.LinearGradient, LocalMaskComponentKind.RadialGradient })
-            Assert.False(Drag(Canvas(Mask(kind)), new(0.5, 0.5), new(0.7, 0.6), interrupted: true));
-        Assert.False(Drag(Canvas(), new(0.3, 0.3), new(0.7, 0.3), interrupted: true));
-        Assert.False(Drag(Canvas(heal: OneSpot()), new(0.3, 0.3), new(0.6, 0.3), interrupted: true));
+        var expected = 0;
+        foreach (var interrupt in new Action<PhotoCanvas>[] { LoseCapture, canvas => Assert.True(canvas.CancelLocalDrag()) })
+        {
+            foreach (var kind in new[] { LocalMaskComponentKind.Brush, LocalMaskComponentKind.LinearGradient, LocalMaskComponentKind.RadialGradient })
+                Assert.False(Drag(Canvas(Mask(kind)), new(0.5, 0.5), new(0.7, 0.6), interrupt));
+            Assert.False(Drag(Canvas(Mask(LocalMaskComponentKind.LinearGradient)), new(0.1, 0.1), new(0.4, 0.2), interrupt));
+            Assert.False(Drag(Canvas(), new(0.3, 0.3), new(0.7, 0.3), interrupt));
+            Assert.False(Drag(Canvas(heal: OneSpot()), new(0.3, 0.3), new(0.6, 0.3), interrupt));
+            Assert.False(Drag(Canvas(heal: ManualSpot()), new(0.7, 0.3), new(0.6, 0.6), interrupt));
+            // 窗口靠这个通知撤回已经预览的改动，每次拖动只通知一次。
+            Assert.Equal(expected += 7, cancelled);
+        }
         Assert.Empty(masks);
         Assert.Empty(spots);
+        Assert.False(Canvas(Mask(LocalMaskComponentKind.Brush)).CancelLocalDrag());
+        Assert.Equal(expected, cancelled);
     }
 }

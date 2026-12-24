@@ -91,15 +91,31 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
 
         internal void Drag(double from, double to, double y)
         {
+            var end = PressAndMove(new(from, y), new(to, y));
+            Assert.True(Window.ResultCanvas.HandleLocalUp(end));
+        }
+
+        // 停在松开鼠标之前，返回鼠标所在的画布位置。
+        internal Point PressAndMove(Point from, Point to)
+        {
             var bounds = Window.ResultCanvas.ImageBounds;
-            Point At(double x) => new(bounds.X + bounds.Width * x, bounds.Y + bounds.Height * y);
-            Assert.True(Window.ResultCanvas.HandleLocalDown(At(from)));
+            Point At(double part) => new(
+                bounds.X + bounds.Width * (from.X + (to.X - from.X) * part),
+                bounds.Y + bounds.Height * (from.Y + (to.Y - from.Y) * part));
+            Assert.True(Window.ResultCanvas.HandleLocalDown(At(0)));
             for (var i = 1; i <= 8; i++)
             {
-                Window.ResultCanvas.HandleLocalMove(At(from + (to - from) / 8 * i));
+                Window.ResultCanvas.HandleLocalMove(At(i / 8.0));
                 Pump(5);
             }
-            Assert.True(Window.ResultCanvas.HandleLocalUp(At(to)));
+            return At(1);
+        }
+
+        internal void PressEscape()
+        {
+            var canvas = Window.ResultCanvas;
+            canvas.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(canvas)!, Environment.TickCount, Key.Escape)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
         }
 
         // 画布上红色蒙版区域在 (x, y) 处的不透明度；没有显示时为空。
@@ -294,6 +310,72 @@ public sealed class MaskPaintingRenderWpfTests(ITestOutputHelper output)
         Assert.Equal(0.8, window.Settings.SpotHeal.Items[1].Target.X, 2);
         Assert.True(window.SaveEditsForTests());
         Assert.Equal(window.Settings.SpotHeal, window.EditStoreInstance!.ReadState(editor.Photo).Edit!.Settings.SpotHeal);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void EscapeOrALostCaptureDuringADragLeavesTheEditAsItWas() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var canvas = window.ResultCanvas;
+        void AssertCancelled(string drag, double fromX, double fromY, double toX, double toY)
+        {
+            Assert.True(window.SaveEditsForTests());
+            var masks = window.Settings.LocalMasks;
+            var spots = window.Settings.SpotHeal;
+            Guid? LastStep() => window.TransferSessionForTests.PhotoHistoryID(editor.Photo, undo: true);
+            var lastStep = LastStep();
+            void AssertUnchanged()
+            {
+                Assert.True(masks.Equals(window.Settings.LocalMasks) && spots.Equals(window.Settings.SpotHeal), drag);
+                Assert.True(window.EditGestureInstance == null && !window.Interacting, drag);
+            }
+            foreach (var interrupt in new[] { editor.PressEscape, canvas.ReleaseMouseCaptureOverride! })
+            {
+                var end = editor.PressAndMove(new(fromX, fromY), new(toX, toY));
+                interrupt();
+                AssertUnchanged();
+                canvas.HandleLocalMove(end);
+                Assert.False(canvas.HandleLocalUp(end), drag);
+                AssertUnchanged();
+                Assert.True(window.SaveEditsForTests());
+                var stored = window.EditStoreInstance!.ReadState(editor.Photo).Edit!.Settings;
+                Assert.True(masks.Equals(stored.LocalMasks) && spots.Equals(stored.SpotHeal ?? new()), drag);
+                Assert.True(lastStep == LastStep(), drag);
+            }
+        }
+
+        editor.OpenWithBrushLayer();
+        editor.Paint(0.3);
+        AssertCancelled("stroke", 0.2, 0.5, 0.6, 0.5);
+        var erase = WpfTestHost.Descendants<CheckBox>(window.MaskEditor).Single(box => Equals(box.Content, Loc.Text("擦除")));
+        erase.IsChecked = true;
+        AssertCancelled("erasing stroke", 0.2, 0.3, 0.6, 0.3);
+        erase.IsChecked = false;
+
+        window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient);
+        AssertCancelled("linear start", 0.25, 0.5, 0.1, 0.2);
+        AssertCancelled("linear end", 0.75, 0.5, 0.8, 0.8);
+        AssertCancelled("linear move", 0.5, 0.5, 0.6, 0.7);
+        AssertCancelled("new linear", 0.1, 0.1, 0.6, 0.2);
+
+        window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient);
+        AssertCancelled("radial center", 0.5, 0.5, 0.6, 0.6);
+        AssertCancelled("radial radius x", 0.75, 0.5, 0.9, 0.5);
+        AssertCancelled("radial radius y", 0.5, 0.75, 0.5, 0.9);
+        AssertCancelled("radial rotation", 0.81, 0.5, 0.7, 0.7);
+
+        window.ToggleSpotHealShortcut();
+        Assert.Equal(EditorToolMode.SpotHeal, window.ToolMode);
+        AssertCancelled("new spot", 0.2, 0.2, 0.4, 0.2);
+        editor.Drag(0.3, 0.5, 0.6);
+        AssertCancelled("spot", 0.3, 0.6, 0.3, 0.8);
+        WpfTestHost.Descendants<ComboBox>(window.SpotHealEditor)
+            .Single(box => AutomationProperties.GetAutomationId(box) == "spotHeal.sourceMode").SelectedIndex = (int)SpotHealSourceMode.Manual;
+        var source = window.Settings.SpotHeal.Items[0].Source!.Value;
+        AssertCancelled("spot source", source.X, source.Y, 0.7, 0.2);
     });
 
     [StaFact]
