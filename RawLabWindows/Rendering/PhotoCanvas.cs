@@ -406,7 +406,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
             else if(shouldZoomClick && ImageBounds.Contains(upPoint))Viewport?.ToggleActualPixelsAt(upPoint,ImageBounds);
             UpdateCanvasCursor(upPoint);
         };
-        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;DrawLocalOverlay();};
+        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();if(localDragKind!=LocalDragKind.None)CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;DrawLocalOverlay();};
         MouseLeave+=(_,_)=>{lastHoverCanvasPoint=null;localHoverCanvasPoint=null;if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();InspectionHoverChanged?.Invoke(null);};
         LostKeyboardFocus+=(_,_)=>{CancelHslPointer();CancelHold();};
         TouchDown+=(_,_)=>{CancelHslPointer();CancelHold();};

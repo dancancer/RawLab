@@ -67,6 +67,7 @@ public sealed partial class PhotoCanvas
     private readonly List<LocalMaskPoint> activeBrushPoints = [];
     private readonly List<SpotHealPoint> activeSpotPoints = [];
     private int dragSpotItemIndex = -1;
+    internal Action? ReleaseMouseCaptureOverride { get; set; }
 
     internal event Action<LocalMaskStackSettings, bool>? MaskStackChangedFromCanvas;
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
@@ -207,7 +208,7 @@ public sealed partial class PhotoCanvas
             ? localMaskStack.Layers[selectedMaskLayerIndex].Components[selectedMaskComponentIndex]
             : null;
 
-    private bool HandleLocalDown(Point point)
+    internal bool HandleLocalDown(Point point)
     {
         if (GeometryEditing || ComparisonEnabled || ImageBounds.IsEmpty)
             return false;
@@ -368,7 +369,7 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalMove(Point point)
+    internal bool HandleLocalMove(Point point)
     {
         localHoverCanvasPoint = ImageBounds.Contains(point) ? point : null;
 
@@ -456,14 +457,16 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalUp(Point point)
+    internal bool HandleLocalUp(Point point)
     {
         if (localDragKind == LocalDragKind.None)
             return false;
 
         var kind = localDragKind;
         var src = CanvasToSourceNorm(point);
-        if (IsMouseCaptured) ReleaseMouseCapture();
+        // 释放捕获时 WPF 会同步触发 LostMouseCapture；先结束拖动，待提交的笔触和起点才不会被当成中断的拖动清掉。
+        localDragKind = LocalDragKind.None;
+        ReleasePointerCapture();
 
         switch (kind)
         {
@@ -511,6 +514,12 @@ public sealed partial class PhotoCanvas
         CancelLocalDrag();
         DrawLocalOverlay();
         return true;
+    }
+
+    private void ReleasePointerCapture()
+    {
+        if (ReleaseMouseCaptureOverride != null) ReleaseMouseCaptureOverride();
+        else if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
     private void CancelLocalDrag()
