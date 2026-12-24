@@ -3093,6 +3093,10 @@
       "formats": [],
       "source": "手动源"
     },
+    "手动笔画已达上限。请先删除不需要的画笔组件。": {
+      "formats": [],
+      "source": "手动笔画已达上限。请先删除不需要的画笔组件。"
+    },
     "手动迫冲/降冲 ISO": {
       "formats": [],
       "source": "手动迫冲/降冲 ISO"
@@ -8299,6 +8303,14 @@
       "fr": "Modifier la sélection à la main",
       "ja": "選択範囲を手動で修正",
       "zh-Hans": "手动修改选区"
+    },
+    "手动笔画已达上限。请先删除不需要的画笔组件。": {
+      "de": "Keine weiteren Pinselstriche möglich. Lösche zuerst nicht benötigte Pinselkomponenten.",
+      "en": "No more brush strokes fit. Delete brush components you don't need first.",
+      "es": "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.",
+      "fr": "Limite de coups de pinceau atteinte. Supprimez d’abord les composants pinceau inutiles.",
+      "ja": "ブラシの上限に達しました。先に不要なブラシコンポーネントを削除してください。",
+      "zh-Hans": "手动笔画已达上限。请先删除不需要的画笔组件。"
     },
     "手动迫冲/降冲 ISO": {
       "de": "Manuelles Push/Pull-ISO",

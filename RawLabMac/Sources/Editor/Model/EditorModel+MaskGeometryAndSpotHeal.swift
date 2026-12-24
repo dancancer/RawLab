@@ -59,7 +59,7 @@ extension EditorModel {
         guard stack.totalBrushPoints < LocalMaskLimits.maxTotalBrushPoints else { return false }
         if let lIdx = selectedMaskLayerIndex {
             let layer = stack.layers[lIdx]
-            if selectedMaskComponent?.kind == .raster { return true }
+            if selectedMaskComponent?.kind == .raster { return !imageMaskBrushIsFull }
             if let cIdx = selectedMaskComponentIndex, case .brush(let brush) = layer.components[cIdx].payload {
                 return brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush
             }
@@ -95,11 +95,9 @@ extension EditorModel {
     }
 
     private func prepareMaskBrushTarget() -> MaskBrushTarget? {
-        if let layerIndex = selectedMaskLayerIndex, let rasterIndex = selectedMaskComponentIndex,
-           settings.localMaskSettings.layers[layerIndex].components[rasterIndex].kind == .raster {
+        if let layerIndex = selectedMaskLayerIndex, selectedMaskComponent?.kind == .raster {
             var stack = settings.localMaskSettings
-            guard let target = rasterBrushTarget(in: &stack, layerIndex: layerIndex, rasterIndex: rasterIndex,
-                                                 erase: maskBrushErase) else { return nil }
+            guard let target = Self.imageMaskBrushTarget(in: &stack, layerIndex: layerIndex, erase: maskBrushErase) else { return nil }
             settings.localMaskSettings = stack
             return target
         }
@@ -127,7 +125,7 @@ extension EditorModel {
         guard let target, let layer = stack.layers.first(where: { $0.id == target.layerID }),
               let component = layer.components.first(where: { $0.id == target.componentID }),
               component.brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush,
-              stackPoints < LocalMaskLimits.maxTotalBrushPoints else {
+              Self.hasMaskPointBudget(for: target, usedPoints: stackPoints) else {
             cancelAdjustmentInteraction()
             selectedMaskLayerID = entrySelection.layerID
             selectedMaskComponentID = entrySelection.componentID

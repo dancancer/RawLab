@@ -935,6 +935,12 @@ struct LocalMaskInspector: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if model.imageMaskBrushIsFull {
+                    Label(L10n.text("手动笔画已达上限。请先删除不需要的画笔组件。"), systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("localMasks.raster.brushFull")
+                }
                 MaskBrushToolControls(model: model, resetVersion: resetVersion)
             }
         }

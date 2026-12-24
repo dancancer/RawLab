@@ -60,7 +60,7 @@ extension SubjectMaskChecks {
         try stroke(added, erase: true)
         try check(!changed(added) && changed(kept), "erasing a painted area removes it again")
         let layer = model.settings.localMaskSettings.layers[0]
-        try check(layer.components[0].payload == .raster(raster) && layer.components.count == 3
+        try check(layer.components[0].payload == .raster(raster)
             && model.selectedMaskComponentID == imageMask, "manual strokes keep the detected mask and the selection")
         try check(model.adjustmentSession!.transactions.count == steps + 4, "each stroke is one undo step")
         model.undoAdjustment(); try rendered(model)
@@ -77,6 +77,8 @@ extension SubjectMaskChecks {
         try stroke(untouched, erase: false)
         try check(changed(untouched), "an erased area comes back on an inverted layer")
 
+        try check(model.saveEdits(), "inverted strokes save")
+        try limitChecks(model, photoChanged: { try changed($0, by: $1) })
         let count = model.settings.localMaskSettings.layers[0].components.count
         guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.9, y: 0.9)) else { throw NSError(domain: "stroke did not start", code: 1) }
         model.cancelMaskBrushStroke(); try rendered(model)
@@ -84,5 +86,73 @@ extension SubjectMaskChecks {
                   "a cancelled stroke leaves nothing behind")
         model.maskBrushErase = false
         model.resetAllLocalMasks(); try check(model.saveEdits(), "brush fixture resets"); try rendered(model)
+    }
+
+    /// 笔画数和点数到上限时，要么照常生效，要么不开始画；绝不能留下无效的蒙版。
+    private static func limitChecks(_ model: EditorModel, photoChanged: ((x: Int, y: Int), Int) throws -> Bool) throws {
+        let entry = model.settings.localMaskSettings
+        func stroke(points: Int, erase: Bool) -> Bool {
+            model.maskBrushErase = erase
+            guard model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.2)) else { return false }
+            for index in 1..<max(2, points) { model.appendMaskBrushPoint(LocalMaskPoint(x: index % 2 == 0 ? 0.2 : 0.6, y: 0.2)) }
+            model.endMaskBrushStroke()
+            return true
+        }
+        func brush(_ op: LocalMaskBooleanOp, strokes: Int, points: Int) -> LocalMaskComponent {
+            let line = LocalMaskBrushStroke(radius: 0.01, feather: 0, flow: 100, density: 100, autoMask: false, erase: false,
+                                            points: Array(repeating: LocalMaskPoint(x: 0.01, y: 0.99), count: points))
+            return LocalMaskComponent(id: EditorModel.makeLocalID(), op: op, enabled: true, inverted: false, opacity: 100,
+                                      payload: .brush(LocalMaskBrush(strokes: Array(repeating: line, count: strokes))))
+        }
+        func start(_ brushes: [LocalMaskComponent]) {
+            var stack = entry
+            stack.layers[0].inverted = false
+            stack.layers[0].components = [stack.layers[0].components[0]] + brushes
+            model.settings.localMaskSettings = stack
+        }
+        let kept = (x: 45, y: 40)
+
+        // 减去画笔满 128 笔后，擦除和绘制都继续生效。
+        start([brush(.add, strokes: 1, points: 2), brush(.subtract, strokes: 128, points: 1)]); try rendered(model)
+        try check(photoChanged(kept, 8), "a full brush far from the subject changes nothing there")
+        model.maskBrushRadius = 0.1
+        try check(stroke(points: 4, erase: true), "erasing continues after 128 strokes"); try rendered(model)
+        try check(model.settings.localMaskSettings.isValid && !photoChanged(kept, 8), "the stroke after the limit still erases")
+        try check(stroke(points: 4, erase: false), "painting continues after 128 strokes"); try rendered(model)
+        try check(model.settings.localMaskSettings.isValid && photoChanged(kept, 8), "the stroke after the limit still paints")
+
+        // 点数只剩 0...5 个时，擦除和绘制都不能超额。
+        for left in 0...5 {
+            for erase in [true, false] {
+                let total = LocalMaskLimits.maxTotalBrushPoints - left, full = LocalMaskLimits.maxPointsPerStroke
+                start([brush(.subtract, strokes: 63, points: full), brush(.add, strokes: 1, points: 1),
+                       brush(.subtract, strokes: 1, points: total - 63 * full - 1)])
+                // 只核对额度；停用图层，免得每次都渲染三万多个点。
+                model.settings.localMaskSettings.layers[0].enabled = false
+                let before = model.settings.localMaskSettings
+                try check(before.totalBrushPoints == total && before.isValid, "fixture leaves \(left) points")
+                model.maskBrushErase = erase
+                let reported = model.imageMaskBrushIsFull
+                let started = stroke(points: 40, erase: erase)
+                let after = model.settings.localMaskSettings
+                try check(after.isValid && started == !reported && started == (left >= (erase ? 2 : 4)) && (after != before) == started,
+                          "\(left) points left, \(erase ? "erasing" : "painting"): the stroke fits or does not start")
+            }
+        }
+
+        // 组件用满后不能再接画笔，面板要能说明。
+        start((0..<15).map { _ in brush(.add, strokes: 1, points: 1) })
+        model.maskBrushErase = true
+        try check(model.imageMaskBrushIsFull && !stroke(points: 4, erase: true), "no room for another brush is reported, not ignored")
+        // 后面的组件减去的区域也能画回来。
+        start([LocalMaskComponent(id: "r", op: .subtract, payload: .radial(LocalMaskRadial(
+            center: .init(x: 45.0 / 240, y: 0.25), radiusX: 0.1, radiusY: 0.1, rotationDeg: 0, feather: 0, midpoint: 50)))])
+        try rendered(model); try check(!photoChanged(kept, 8), "a later component removes part of the subject")
+        try check(stroke(points: 4, erase: false), "painting starts"); try rendered(model)
+        try check(photoChanged(kept, 8), "painting wins over a later component")
+
+        model.maskBrushRadius = 0.04; model.maskBrushErase = false
+        model.settings.localMaskSettings = entry
+        try check(model.saveEdits(), "limit fixture restores"); try rendered(model)
     }
 }

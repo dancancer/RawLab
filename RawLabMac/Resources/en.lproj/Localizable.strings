@@ -730,6 +730,7 @@
 "手动修改选区" = "Edit Selection by Hand";
 "手动指定等效焦距" = "Override 35mm Focal Length";
 "手动源" = "Manual Source";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "No more brush strokes fit. Delete brush components you don't need first.";
 "手动迫冲/降冲 ISO" = "Manual Push/Pull ISO";
 "手动选择" = "Manual Selection";
 "打开 RAW" = "Open RAW";

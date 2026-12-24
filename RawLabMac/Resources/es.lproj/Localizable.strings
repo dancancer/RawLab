@@ -730,6 +730,7 @@
 "手动修改选区" = "Editar la selección a mano";
 "手动指定等效焦距" = "Anular focal equivalente 35 mm";
 "手动源" = "Origen manual";
+"手动笔画已达上限。请先删除不需要的画笔组件。" = "No caben más pinceladas. Elimina primero los componentes de pincel que no necesites.";
 "手动迫冲/降冲 ISO" = "ISO forzado/retenido manual";
 "手动选择" = "Selección manual";
 "打开 RAW" = "Abrir RAW";
