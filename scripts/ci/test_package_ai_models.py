@@ -25,6 +25,8 @@ SPEC = importlib.util.spec_from_file_location("package_ai_models", PACKAGE_PATH)
 PACKAGE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(PACKAGE)
+sys.path.insert(0, str(PACKAGE_PATH.parent))
+import package_subject_models as SUBJECT  # noqa: E402
 
 
 def _record(data: bytes) -> dict:
@@ -593,6 +595,69 @@ pkg.create_model_archive(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
                 2,
             )
         self.assertIn("dualdn_probe --validate failed", stderr.getvalue())
+
+
+def _make_subject_tree(root: Path, runtime: str, size: int) -> Path:
+    tree = root / f"{runtime}-{size}"
+    tree.mkdir(parents=True)
+    model = f"{runtime} {size}".encode() * 100
+    (tree / "model.onnx").write_bytes(model)
+    (tree / "BiRefNet-LICENSE.txt").write_text("MIT\n", encoding="utf-8")
+    (tree / "BiRefNet-NOTICE.txt").write_text("notice\n", encoding="utf-8")
+    (tree / "manifest.json").write_text(json.dumps({
+        "protocol": "rawlab-subject-mask-v1", "runtime": runtime, "input_size": size,
+        "model": {"file": "model.onnx", "bytes": len(model), "sha256": hashlib.sha256(model).hexdigest()},
+    }), encoding="utf-8")
+    return tree
+
+
+class PackageSubjectModelsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_packages_are_deterministic_and_keep_the_other_catalog_entries(self) -> None:
+        for runtime in SUBJECT.RUNTIMES:
+            for size in SUBJECT.SIZES:
+                _make_subject_tree(self.root / "source", runtime, size)
+        catalog = self.root / "catalog.json"
+        catalog.write_text(json.dumps({"schemaVersion": 1, "platforms": {"macos-arm64": {"kept": True}}}), encoding="utf-8")
+        arguments = ["--source", str(self.root / "source"), "--catalog", str(catalog), "--output-dir"]
+        self.assertEqual(SUBJECT.main([*arguments, str(self.root / "a")]), 0)
+        first = json.loads(catalog.read_text(encoding="utf-8"))
+        self.assertEqual(SUBJECT.main([*arguments, str(self.root / "b")]), 0)
+        self.assertEqual(json.loads(catalog.read_text(encoding="utf-8")), first)
+        self.assertEqual(first["platforms"].pop("macos-arm64"), {"kept": True})
+        self.assertEqual(len(first["platforms"]), 6)
+        for key, entry in first["platforms"].items():
+            archive = (self.root / "a" / entry["archiveName"]).read_bytes()
+            self.assertEqual(entry["platform"], key)
+            self.assertEqual((entry["archiveSha256"], entry["archiveBytes"]), (hashlib.sha256(archive).hexdigest(), len(archive)))
+
+    def test_refuses_a_tree_that_is_not_what_its_name_says(self) -> None:
+        cases = {
+            "changed model": lambda tree: (tree / "model.onnx").write_bytes(b"x"),
+            "extra file": lambda tree: (tree / "extra.bin").write_bytes(b"x"),
+            "missing licence": lambda tree: (tree / "BiRefNet-LICENSE.txt").unlink(),
+        }
+        for name, damage in cases.items():
+            with self.subTest(name):
+                tree = _make_subject_tree(self.root / name, "webgpu", 512)
+                damage(tree)
+                with self.assertRaises(ValueError):
+                    SUBJECT.validate_tree(tree, "webgpu", 512)
+        with self.assertRaises(ValueError):
+            SUBJECT.validate_tree(_make_subject_tree(self.root / "other", "webgpu", 512), "directml", 512)
+
+    def test_shipped_catalog_offers_what_the_engine_asks_for(self) -> None:
+        platforms = json.loads((ROOT / "Shared/ai-models/catalog.json").read_text(encoding="utf-8"))["platforms"]
+        engine = (ROOT / "lutools/src/ffi/subject_mask_ffi.cpp").read_text(encoding="utf-8")
+        for runtime in SUBJECT.RUNTIMES:
+            self.assertIn(f'"subject-mask-{runtime}-', engine)
+            for size in SUBJECT.SIZES:
+                entry = platforms[SUBJECT.catalog_key(runtime, size)]
+                self.assertEqual({item["path"] for item in entry["entries"]}, SUBJECT.FILES)
 
 
 if __name__ == "__main__":

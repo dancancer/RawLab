@@ -165,6 +165,32 @@ verified model archive and its license files. ONNX Runtime, DirectML, Restormer
 source, Sparkle and Velopack keep their separate component licenses in the
 desktop dependency notices.
 
+## Subject Selection Model and Runtime
+
+Subject selection on Android, Linux and Windows uses ONNX conversions of
+[BiRefNet_lite](https://huggingface.co/ZhengPeng7/BiRefNet_lite), revision
+`2ae66b9b0d60c56f52edeb37328a1fa5e425bfcc`. Applications do not include the
+model. The catalog pins one download per platform and quality level, and each
+download contains the MIT licence and `BiRefNet-NOTICE.txt`. The conversion is
+reproducible with `lutools/tools/subject_mask/export.py`.
+
+The author publishes the code and the weights under MIT and has written that, in
+his view, this covers commercial use. The model card names DIS-TR, a part of
+DIS5K, as the training data. The
+[DIS5K terms](https://github.com/xuebinqin/DIS/blob/main/DIS5K-Dataset-Terms-of-Use.pdf)
+allow non-commercial research and education only, the ImageNet weights that the
+backbone starts from have a similar limit, and the author has no commercial
+permission for DIS5K
+([issue 331](https://github.com/ZhengPeng7/BiRefNet/issues/331),
+[issue 306](https://github.com/ZhengPeng7/BiRefNet/issues/306)). Whether data set
+terms bind trained weights is not settled. This section records the facts and is
+not legal advice.
+
+Android builds that support subject selection include ONNX Runtime 1.31.1 (MIT)
+with Dawn (BSD 3-Clause), built from unmodified source by
+`RawLabAndroid/scripts/build-onnxruntime.sh`. Their notices are in the
+application under `licenses/onnxruntime`.
+
 ## Historical MIT Notice
 
 Earlier RawLab releases were published under MIT. Their published license is

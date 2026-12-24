@@ -297,6 +297,222 @@
           "sha256": "0ea56885f21d702df81bc987f98b68509f2eaab89fe18b33d948dd793f6d23de"
         }
       ]
+    },
+    "subject-mask-webgpu-512": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-webgpu-512",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-webgpu-512-c0c3bfd82c56.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-webgpu-512-c0c3bfd82c56.tar.gz",
+      "archiveSha256": "c0c3bfd82c560efa3cb18f9793bcc832c3846b370caa6deb304f01fa933936ae",
+      "archiveBytes": 81848257,
+      "manifestSha256": "5e4a741e1026f4a0fdf5249d6349f35b2c683bc8d19bd3f0237b44d260532f44",
+      "unpackedBytes": 93332805,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 546,
+          "sha256": "5e4a741e1026f4a0fdf5249d6349f35b2c683bc8d19bd3f0237b44d260532f44"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 93329921,
+          "sha256": "84ddf6973d3ecbd4e5dd4c3298711ec3ac05aad8905a1cd5d075457be8dd9c9f"
+        }
+      ]
+    },
+    "subject-mask-webgpu-768": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-webgpu-768",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-webgpu-768-cd555cd0a04a.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-webgpu-768-cd555cd0a04a.tar.gz",
+      "archiveSha256": "cd555cd0a04aba58bcac802bb4268cdf123031983fced03dc0aeeab06e4188a1",
+      "archiveBytes": 81853078,
+      "manifestSha256": "97141abcd90e4536f0e80b3a995cd7d0c2e54f68711e5e5ee4bc21a8ebed8e8c",
+      "unpackedBytes": 96595931,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 546,
+          "sha256": "97141abcd90e4536f0e80b3a995cd7d0c2e54f68711e5e5ee4bc21a8ebed8e8c"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 96593047,
+          "sha256": "83c3c6a8b356a7ed01dd804f1006f302378efa26329b54b7c56465466b782fc0"
+        }
+      ]
+    },
+    "subject-mask-webgpu-1024": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-webgpu-1024",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-webgpu-1024-eb12ebaa5e8b.tar.gz",
+      "archiveSha256": "eb12ebaa5e8b0b65d68482bab62521a9c563fdddd4b7f8ee949c97c278ecff22",
+      "archiveBytes": 81862212,
+      "manifestSha256": "720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a",
+      "unpackedBytes": 101602498,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 548,
+          "sha256": "720355b0bd757f02764c19ec4426bd260f95dca7557a46eb5904b51918d3878a"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 101599612,
+          "sha256": "a874772d0e88628df493ade578661e0f3e36e252200875d37710a25d80548629"
+        }
+      ]
+    },
+    "subject-mask-directml-512": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-directml-512",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-directml-512-5107ab72a566.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-directml-512-5107ab72a566.tar.gz",
+      "archiveSha256": "5107ab72a566b0f5b1cb86db27e71469cddab8a7f641372ff936cf53c7bacf61",
+      "archiveBytes": 81895661,
+      "manifestSha256": "6600411a7068c61e6b77507584023e2c34b1c169ad70c22c17d984cf67f5e3ec",
+      "unpackedBytes": 94401817,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 548,
+          "sha256": "6600411a7068c61e6b77507584023e2c34b1c169ad70c22c17d984cf67f5e3ec"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 94398931,
+          "sha256": "84c4d9d9bda650049916cd1ed6c0659865087202190774b7eca8ea5fff13377e"
+        }
+      ]
+    },
+    "subject-mask-directml-768": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-directml-768",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-directml-768-62eda36a8ef3.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-directml-768-62eda36a8ef3.tar.gz",
+      "archiveSha256": "62eda36a8ef37581a5ae8b6f6ad809fbeaad22e338a24c13948d5d2d75cde1c0",
+      "archiveBytes": 81902106,
+      "manifestSha256": "97f5705b36829f7f0d4448b244e29997d7d6c7c5501665eb8093ffad80ccd022",
+      "unpackedBytes": 97658720,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 548,
+          "sha256": "97f5705b36829f7f0d4448b244e29997d7d6c7c5501665eb8093ffad80ccd022"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 97655834,
+          "sha256": "a5b8167015392e76b72386e0adb60d71346a68d6f2b05bca2229411023282a45"
+        }
+      ]
+    },
+    "subject-mask-directml-1024": {
+      "schemaVersion": 1,
+      "platform": "subject-mask-directml-1024",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz",
+      "archiveName": "rawlab-ai-subject-mask-directml-1024-0ccd8d9c202b.tar.gz",
+      "archiveSha256": "0ccd8d9c202bfec9e1c272793bb3294c72b314aece3a20adb2a46c412c1d43c4",
+      "archiveBytes": 81908012,
+      "manifestSha256": "722f009b906004ae076b6cd4a50a8a1a50572afb9648ebae904a734629b33b28",
+      "unpackedBytes": 102659194,
+      "entries": [
+        {
+          "path": "BiRefNet-LICENSE.txt",
+          "kind": "file",
+          "bytes": 1066,
+          "sha256": "92a7089e0915fc32bc40067560b398f1e6a7a5958abd7d04eda393629a5acefb"
+        },
+        {
+          "path": "BiRefNet-NOTICE.txt",
+          "kind": "file",
+          "bytes": 1272,
+          "sha256": "fa50edacca0b6459991155f6f2220fd2939b2eec4d4b9dcd090f196d0f46a5bd"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 550,
+          "sha256": "722f009b906004ae076b6cd4a50a8a1a50572afb9648ebae904a734629b33b28"
+        },
+        {
+          "path": "model.onnx",
+          "kind": "file",
+          "bytes": 102656306,
+          "sha256": "78bdd319b71f6640e428f594fbf3c63b8906cc7639822b014bc409d66c30435f"
+        }
+      ]
     }
   }
 }
