@@ -41,6 +41,13 @@ extension ContentView {
                 brushErase: $coordinator.maskBrushErase,
                 rangeEyedropperActive: $coordinator.maskRangeEyedropperActive,
                 rangeSampleNotice: coordinator.maskRangeSampleNotice,
+                subjectMask: IOSSubjectMaskInput(
+                    selecting: coordinator.isSelectingSubject,
+                    available: coordinator.canSelectSubject,
+                    failure: coordinator.subjectMaskFailure,
+                    select: coordinator.selectSubject,
+                    cancel: coordinator.cancelSubjectMask
+                ),
                 onEditingChanged: setSliderEditing,
                 onAddLayer: { addLocalMaskLayer(kind: $0) },
                 onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },

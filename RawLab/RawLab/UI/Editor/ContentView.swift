@@ -89,11 +89,13 @@ struct ContentView: View {
     var body: some View {
         let _ = localizationLocale
         let _ = coordinator.attachIfNeeded(backend: viewModel)
-        let root = editorNavigation
-        let presented = applyEditorPresentation(to: root)
-        let dataObserved = applyEditorDataObservers(to: presented)
-        let draftObserved = applyEditorDraftObservers(to: dataObserved)
-        let interactionObserved = applyEditorInteractionObservers(to: draftObserved)
+        // 每一层修饰都会复制里面的整个视图。不隔开的话越往外越大，会用满 iPhone 主线程 1 MB 的栈。
+        // 这几段的类型固定不变，用 AnyView 隔开不影响界面状态。
+        let root = AnyView(editorNavigation)
+        let presented = AnyView(applyEditorPresentation(to: root))
+        let dataObserved = AnyView(applyEditorDataObservers(to: presented))
+        let draftObserved = AnyView(applyEditorDraftObservers(to: dataObserved))
+        let interactionObserved = AnyView(applyEditorInteractionObservers(to: draftObserved))
         return applyEditorSheets(to: interactionObserved)
             .fullScreenCover(isPresented: $coordinator.showingCameraWorkspace, onDismiss: {
                 guard let url = coordinator.cameraOriginalToOpen else { return }
@@ -353,11 +355,11 @@ struct ContentView: View {
 
     private func applyEditorDataObservers<Content: View>(to content: Content) -> some View {
         content
-        .onChange(of: coordinator.settings) { _, newValue in
-            coordinator.handleSettingsChange(newValue)
+        .onChange(of: ObservedValue(coordinator.settings)) { _, newValue in
+            coordinator.handleSettingsChange(newValue.value)
         }
-        .onChange(of: viewModel.adjustmentRestoredSettings) { _, restored in
-            guard let restored else { return }
+        .onChange(of: ObservedValue(viewModel.adjustmentRestoredSettings)) { _, observed in
+            guard let restored = observed.value else { return }
             settings = restored
             if restored.isHDREditing && !viewModel.quickPresetsVisible {
                 coordinator.selectedGroup = .light
@@ -409,15 +411,15 @@ struct ContentView: View {
 
     private func applyEditorDraftObservers<Content: View>(to content: Content) -> some View {
         content
-        .onChange(of: coordinator.editorDraftSnapshot) { old, draft in
-            coordinator.handleDraftSnapshotChange(old: old, draft: draft)
+        .onChange(of: ObservedValue(coordinator.editorDraftSnapshot)) { old, draft in
+            coordinator.handleDraftSnapshotChange(old: old.value, draft: draft.value)
         }
         .onChange(of: coordinator.settings.inputProfile) { _, _ in
             viewModel.refreshInputProfileStatus(settings: coordinator.settings)
         }
         .onChange(of: coordinator.geometryDraftState) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.geometryDraft) { _, _ in coordinator.syncGeometryDraft() }
-        .onChange(of: coordinator.lensDraft) { _, _ in coordinator.syncGeometryDraft() }
+        .onChange(of: ObservedValue(coordinator.lensDraft)) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: viewModel.sourceRevision) { _, _ in
             viewModel.clearLocalMaskOverlayCache()
             coordinator.resetForNewSource()

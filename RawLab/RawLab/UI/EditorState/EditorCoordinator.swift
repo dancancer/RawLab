@@ -136,7 +136,7 @@ protocol EditorToolDraftStoring {
 extension EditorToolDraftStore: EditorToolDraftStoring {}
 
 @MainActor
-protocol EditorCoordinatorBackend: AnyObject {
+protocol EditorCoordinatorBackend: EditorImageMaskSource {
     var hasImage: Bool { get }
     var isBusy: Bool { get }
     var isLoadingLUTs: Bool { get }
@@ -283,7 +283,7 @@ final class EditorCoordinator {
         var selectedMaskLayerID: String? = nil
         var selectedMaskComponentID: String? = nil
         var maskOverlayVisible = false
-        var maskOverlaySelectedLayerOnly = false
+        var maskOverlaySelectedLayerOnly = true
         var maskBrushRadius: Double = 0.03
         var maskBrushFeather: Double = 50.0
         var maskBrushFlow: Double = 100.0
@@ -292,6 +292,7 @@ final class EditorCoordinator {
         var maskBrushErase = false
         var maskRangeEyedropperActive = false
         var maskRangeSampleNotice: String? = nil
+        var subjectMaskState = SubjectMaskState.idle
         var selectedSpotHealID: String? = nil
         var spotHealMode: SpotHealMode = .heal
         var spotHealSourceMode: SpotHealSourceMode = .auto
@@ -489,7 +490,10 @@ final class EditorCoordinator {
     }
     var workspaceDraftID: UUID {
         get { toolState.workspaceDraftID }
-        set { toolState.workspaceDraftID = newValue }
+        set {
+            toolState.workspaceDraftID = newValue
+            cancelSubjectMask()
+        }
     }
     var lookSearchExpanded: Bool {
         get { settingsState.lookSearchExpanded }
