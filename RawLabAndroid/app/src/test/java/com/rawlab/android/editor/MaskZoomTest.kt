@@ -128,6 +128,21 @@ class MaskZoomTest {
         assertEquals("$this", 0f, (picked!! - onPhoto(a)).getDistance(), 1e-4f)
     }
 
+    /** 六千万像素的照片放大到 400%，屏幕上的几十个像素不到照片宽度的千分之一。 */
+    @Test fun whatIsSmallOnTheScreenIsKeptAtTheHighestZoom() = with(View(GeometrySettings(), scale = 4f, x = 9000f, y = -4000f, width = 9504, height = 6336)) {
+        val square = listOf(Offset(40f, 0f), Offset(0f, 40f), Offset(-40f, 0f), Offset(0f, -40f))
+            .fold(listOf(a)) { path, side -> path + (1..8).map { path.last() + side * (it / 8f) } }
+        assertPlaces("a small square", touch(mask(LocalMaskComponent(kind = MaskComponentKind.BRUSH)), square)
+            .components().single().brush.strokes.single().points, square)
+
+        val short = listOf(a, a + Offset(22f, 0f), a + Offset(30f, 0f))
+        val healing = touch(spots().withSpotHealWorkspace(shape = SpotHealShape.STROKE.wireValue), short)
+        assertPlaces("a short healing stroke", healing.spot().points, short)
+
+        val near = a + Offset(20f, 30f)
+        touch(radial(place(a), place(b)), listOf(b, near)).components().single().radial.let { assertPlaces("a small radius", listOf(it.center, it.handle()), listOf(a, near)) }
+    }
+
     @Test fun onlyTheVisiblePhotoTakesTheFinger() {
         // 照片比画布宽、比画布矮：左右伸到画布外，上下露出背景。
         val view = View(GeometrySettings(), scale = .3f)
