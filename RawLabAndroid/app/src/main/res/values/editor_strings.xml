@@ -753,6 +753,7 @@
     <string name="storage_clear_system_photo_copies_failed">"Couldn’t clear system gallery copies. Try again."</string>
     <string name="storage_section_title">"Storage"</string>
     <string name="storage_system_photo_copies_summary">"%1$d files · %2$s"</string>
+    <string name="subject_layer_name">"Subject"</string>
     <string name="switch_to_neutral_look">"Switch to Neutral Look"</string>
     <string name="system_open_photo_too_large">"The photo file exceeds 1 GiB and cannot be imported."</string>
     <string name="system_open_storage_full">"There is not enough storage space to import the photo."</string>

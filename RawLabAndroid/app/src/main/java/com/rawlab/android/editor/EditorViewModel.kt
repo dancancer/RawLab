@@ -184,6 +184,7 @@ class EditorViewModel internal constructor(
     )
     private val captureSharpeningHolder = EditorCaptureSharpeningStateHolder(session, scope) { _sharpenMaskOverlay.value = it }
     private val maskOverlayHolder: EditorMaskOverlayStateHolder = EditorMaskOverlayStateHolder(session)
+    internal val subjectMask = EditorSubjectMaskStateHolder(session, maskColorEyedropperState, ::updateWorkspaceDraft)
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {

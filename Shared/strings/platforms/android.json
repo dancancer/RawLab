@@ -8286,6 +8286,12 @@
       "source": "强度",
       "types": []
     },
+    "subject_layer_name": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "主体",
+      "types": []
+    },
     "switch_to_neutral_look": {
       "file": "editor_strings.xml",
       "formats": [],

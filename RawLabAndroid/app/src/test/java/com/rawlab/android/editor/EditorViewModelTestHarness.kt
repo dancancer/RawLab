@@ -34,6 +34,7 @@ import com.rawlab.android.editor.storage.EditorEditStore
 import com.rawlab.android.engine.LookFormat
 import com.rawlab.android.engine.LookValidation
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.engine.SubjectMaskEngine
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.looks.DcpCompiler
@@ -453,7 +454,11 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 outputHeight = info.orientedSourceHeight,
             )
         },
+        editorScope: CoroutineScope = scope,
+        subjectEngineFactory: () -> SubjectMaskEngine = { error("This test has no subject engine") },
+        subjectPictureRenderer: suspend (ImportedPhoto, EditSettings) -> Bitmap = { _, _ -> TestBitmaps.stub() },
         maskOverlayRenderer: ((EditSettings, MaskOverlayRenderKey) -> Bitmap?)? = null,
+        networkMetered: () -> Boolean = { false },
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -503,7 +508,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 },
                 format = { id, args -> "fmt:$id:${args.joinToString(",")}" },
             ),
-            scope = scope,
+            scope = editorScope,
             ioDispatcher = ioDispatcherOverride,
             mainDelivery = { action -> mainExecutor.execute(action) },
             uptimeMillis = { uptime.get() },
@@ -547,7 +552,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
             displayNameResolver = displayNameResolver,
             focusPointInspector = focusPointInspector,
             focusPointProjector = focusPointProjector,
+            subjectEngineFactory = subjectEngineFactory,
+            subjectPictureRenderer = subjectPictureRenderer,
             maskOverlayRenderer = maskOverlayRenderer,
+            networkMetered = networkMetered,
         )
     }
 
