@@ -391,7 +391,7 @@ public sealed class ObjectSelectWpfTests
         WpfTestHost.PumpUntil(() => window.ObjectSelectStateForTests.Selection != null);
 
         // 删除图层必须保持工具和选区打开（栈满时用户要靠删图层腾空间）。
-        var deleteBtn = WpfTestHost.Descendants<Button>(window.MaskEditor).First(b => AutomationProperties.GetName(b) == Loc.Text("删除图层"));
+        var deleteBtn = WpfTestHost.Descendants<Button>(window.MaskEditor).First(b => (string?)b.Content == Loc.Text("删除"));
         WpfTestHost.Click(deleteBtn);
         Assert.True(window.ObjectSelectStateForTests.IsOpen);
         Assert.NotNull(window.ObjectSelectStateForTests.Selection);
@@ -419,11 +419,19 @@ public sealed class ObjectSelectWpfTests
         Assert.True(window.SaveEditsForTests());
         WpfTestHost.PumpUntil(() => !window.EditDirty && !window.HasPendingBackgroundSave);
 
+        static byte[] ReadSharedBytes(string path)
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var ms = new MemoryStream();
+            fs.CopyTo(ms);
+            return ms.ToArray();
+        }
         static Dictionary<string, byte[]> SnapshotEdits(string dir) =>
             Directory.Exists(dir)
                 ? Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
+                    .Where(p => !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(p => Path.GetRelativePath(dir, p), File.ReadAllBytes, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(p => Path.GetRelativePath(dir, p), ReadSharedBytes, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
         var beforeSnapshot = SnapshotEdits(window.Paths.EditsDirectory);
@@ -691,8 +699,8 @@ public sealed class ObjectSelectWpfTests
         Assert.NotNull(window.ObjectSelectStateForTests.Prompt.Box);
         Assert.Equal(Loc.Text("可用内存不够。请关掉一些应用后再试。"), editor.FindText("mask.object.hint").Text);
 
-        // 不支持时关闭工具、记住不支持、按钮变灰并保留提示。
-        WpfTestHost.Click(editor.FindButton("mask.object.cancel"));
+        // 换照片关闭已缓存会话后再遇不支持：关闭工具、记住不支持、按钮变灰并保留提示。
+        editor.Open("b.png");
         editor.Core.SelectFailure = null;
         editor.Core.OpenFailure = ObjectMaskFailure.Unsupported;
         WpfTestHost.Click(editor.FindButton("mask.object.select"));
