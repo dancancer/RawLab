@@ -52,6 +52,8 @@ internal sealed partial class RenderEngine : IDisposable
     public int LastBackend => Native.sony2fuji_session_get_last_backend(session);
     internal Native.GpuFallbackReason LastFallbackReason => (Native.GpuFallbackReason)Native.sony2fuji_session_get_gpu_fallback_reason(session);
     internal string? LastGpuError => Marshal.PtrToStringUTF8(Native.sony2fuji_session_get_gpu_error(session));
+    // 渲染成功后为空，或说明相机白平衡没有校准数据、换用了哪一种；只写进诊断记录。
+    internal string? LastX3fNotice => Marshal.PtrToStringUTF8(Native.sony2fuji_session_x3f_error(session));
     public RenderEngine(int gpuMode=1, string? lensDatabase=null,StatisticsAnalyzer? statisticsAnalyzer=null,string? aiModelDirectory=null,string? aiCacheDirectory=null,int? aiBackend=null,
         string aiDeviceID="",AIDiagnosticStore? aiDiagnostics=null,AppPaths? appPaths=null)
     {
@@ -325,7 +327,8 @@ internal sealed partial class RenderEngine : IDisposable
                 calibrated ? ((double)temperature,(double)tint) : null,LastBackend,raster || normalX3f || interactive || (!statistics && viewportPreview) ? null : ReadLens(path),checked((int)nativeWidth),checked((int)nativeHeight),
                 FallbackReason: fallbackReason, GpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
                 SupportsRawDetail: supportsRawDetail,
-                CaptureSharpeningReport: captureSharpeningReport);
+                CaptureSharpeningReport: captureSharpeningReport,
+                X3fNotice: LastX3fNotice);
         }
         finally { Native.sony2fuji_release_buffer(ref buffer); Native.sony2fuji_release_buffer(ref mask); }
     }

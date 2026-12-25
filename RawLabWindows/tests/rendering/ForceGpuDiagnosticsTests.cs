@@ -80,4 +80,13 @@ public sealed class ForceGpuDiagnosticsTests
             Loc.Initialize(previous);
         }
     }
+
+    [Fact]
+    public void ExactPreviewContextNamesAReplacedX3fWhiteBalance()
+    {
+        const string notice = "White balance \"ColorTemp\" has no calibration in this file; rendered with \"Auto\"";
+        var replaced = new RenderedImage(DummyBitmap(), null, [], 0, 0, 0, null, Backend: 0, X3fNotice: notice);
+        Assert.Equal(notice, MainWindow.ExactPreviewContext(replaced)["x3fNotice"]);
+        Assert.DoesNotContain("x3fNotice", MainWindow.ExactPreviewContext(replaced with { X3fNotice = "" }).Keys);
+    }
 }
