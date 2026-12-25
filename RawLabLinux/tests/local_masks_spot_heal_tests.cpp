@@ -546,6 +546,7 @@ private slots:
     void testReplaceModePreservesUserWork();
     void testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve();
     void testImageMaskRefusalsLocalizedInUiAndEnglishInProtocol();
+    void testWholePhotoImageMaskRectMatchesCoreStoreContract();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
@@ -1902,6 +1903,38 @@ void LocalMasksSpotHealTests::testImageMaskRefusalsLocalizedInUiAndEnglishInProt
     } catch (const rawlab::AgentRpcException& ex) {
         QVERIFY(ex.qMessage().contains(QStringLiteral("more than one mask list")));
         QCOMPARE(ex.uiMessage(), rawlab::localizedText(QStringLiteral("已保留原有图像蒙版：本次修改包含多份蒙版列表。")));
+    }
+}
+
+void LocalMasksSpotHealTests::testWholePhotoImageMaskRectMatchesCoreStoreContract() {
+    rawlab::CatalogRepository catalog;
+    rawlab::DarkroomState state{};
+    state.params.rasterInput = true;
+
+    // 1. 与核心存储一致：带 data 写入全图 rect=[0,0,1,1] 时规范化省略 rect。
+    const QJsonArray withWholeRect = QJsonDocument::fromJson(
+        R"([{"id":"subject","components":[{"id":"dog","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/1","rect":[0,0,1,1]}}]}])"
+    ).array();
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("local.masks"), withWholeRect}},
+        state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    const QJsonObject storedRaster = state.params.localMasks.toJson()
+        .value(QStringLiteral("layers")).toArray().at(0).toObject()
+        .value(QStringLiteral("components")).toArray().at(0).toObject()
+        .value(QStringLiteral("raster")).toObject();
+    QVERIFY2(!storedRaster.contains(QStringLiteral("rect")), "whole-photo rect [0,0,1,1] must be omitted in stored JSON");
+
+    // 2. 与核心存储一致：无 data 匹配时发送 rect=[0,0,1,1] 必须拒绝。
+    const QJsonArray datalessWholeRect = QJsonDocument::fromJson(
+        R"([{"id":"subject","components":[{"id":"dog","kind":"raster","raster":{"width":2,"height":2,"source":"test/1","rect":[0,0,1,1]}}]}])"
+    ).array();
+    try {
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("local.masks"), datalessWholeRect}},
+            state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+        QFAIL("data-less match with whole-photo rect [0,0,1,1] must be rejected to match core store");
+    } catch (const rawlab::AgentRpcException& ex) {
+        QVERIFY(ex.qMessage().contains(QStringLiteral("Image mask not found")));
     }
 }
 

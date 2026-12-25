@@ -1402,6 +1402,7 @@ struct MacAgentTests {
             ("other size", edited(0, 0, raster { $0["width"] = 7 })),
             ("other source", edited(0, 0, raster { $0["source"] = "test/1" })),
             ("other area", edited(0, 0, raster { $0["rect"] = [0.1, 0.25, 0.7, 0.9] })),
+            ("whole photo rect on uncropped mask", edited(0, 1, raster { $0["rect"] = [0, 0, 1, 1] })),
             ("no component list", edited(0) { $0["components"] = nil }),
             ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
             ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),
@@ -1845,6 +1846,51 @@ struct MacAgentTests {
         let bad = try AgentV25AdvancedMapper.resolvingImageMasks(in: ["local.masks": NSNull()], from: stored, isHDREditing: false)
         check(bad.refusal?.contains("invalid or over the limit") == true, "invalid-list refusal protocol stays English")
         check(bad.uiRefusal == L10n.text("已保留原有图像蒙版：蒙版列表无效或超出上限。"), "invalid-list refusal UI uses Shared/strings localized text")
+
+        // Point 5: whole-photo rect [0,0,1,1] omits rect when saved with data and rejects [0,0,1,1] without data (matches Core store).
+        var wholeSettings = Adjustments()
+        var wholeFilm = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "subject",
+                "components": [[
+                    "id": "dog",
+                    "kind": "raster",
+                    "op": "add",
+                    "raster": [
+                        "width": 8, "height": 4, "encoding": "zlib-r8",
+                        "data": "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+                        "source": "test/1", "rect": [0, 0, 1, 1],
+                    ],
+                ]],
+            ]]],
+            to: &wholeSettings,
+            filmID: &wholeFilm,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let wholeSnap = AgentV25ParameterMapper.snapshotUIState(from: wholeSettings, filmID: nil, activePhotoPath: nil, windowID: "w1", isRaw: true)
+        let wholeLayers = wholeSnap["state_ui"]?.objectValue?["local.masks"]?.objectValue?["layers"]?.arrayValue
+        let wholeRasterObj = wholeLayers?.first?.objectValue?["components"]?.arrayValue?.first?.objectValue?["raster"]?.objectValue
+        check(wholeRasterObj != nil && wholeRasterObj?["rect"] == nil, "Mac omits whole-photo rect [0,0,1,1] in stored JSON to match Core store")
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": [[
+                    "id": "subject",
+                    "components": [[
+                        "id": "dog",
+                        "kind": "raster",
+                        "raster": ["width": 8, "height": 4, "source": "test/1", "rect": [0, 0, 1, 1]],
+                    ]],
+                ]]],
+                from: wholeSettings.localMaskSettings,
+                isHDREditing: false
+            )
+            check(false, "Mac rejects data-less match with whole-photo rect [0,0,1,1]")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Image mask not found"), "Mac rejects data-less whole-photo rect [0,0,1,1] matching Core store")
+        }
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {

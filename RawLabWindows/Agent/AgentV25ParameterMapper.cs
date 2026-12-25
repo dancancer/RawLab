@@ -714,9 +714,9 @@ public static partial class AgentV25ParameterMapper
             "height" => Number(field.Value) == raster.Height,
             "encoding" => Text(field.Value) == LocalMaskRasterParams.Encoding,
             "source" => raster.Source != null && Text(field.Value) == raster.Source,
-            // 羽化是可以改的参数，不用来认蒙版。
+            // 羽化是可以改的参数，不用来认蒙版；全图范围在核心存储中不写 rect，发送 [0,0,1,1] 按核心规则拒绝。
             "feather" => true,
-            "rect" => field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
+            "rect" => raster.Rect != LocalMaskRasterRect.Whole && field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
             _ => false
         });
 

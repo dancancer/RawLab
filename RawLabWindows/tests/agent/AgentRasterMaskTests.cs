@@ -523,6 +523,26 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"), Assert.Single(renamed.Steps).MaskRefusalNotice);
     }
 
+    [Fact]
+    public void WholePhotoImageMaskRectMatchesCoreStoreContract()
+    {
+        // 与核心存储保持一致：带 data 写入全图 rect=[0,0,1,1] 时规范化省略 rect；无 data 匹配时发送 rect=[0,0,1,1] 必须拒绝。
+        var wholeWithRect = JsonDocument.Parse(
+            """[{"id":"subject","components":[{"id":"dog","kind":"raster","op":"add","raster":{"width":3,"height":2,"encoding":"zlib-r8","data":"eNrjEpHTMLIBAAI2ANM=","source":"test/1","rect":[0,0,1,1]}}]}]"""
+        ).RootElement;
+        var settings = new Adjustments();
+        string? film = null;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = wholeWithRect }, settings, ref film);
+        var stateJson = JsonSerializer.SerializeToElement(
+            AgentV25ParameterMapper.SnapshotUIState(settings, null)["local.masks"]);
+        var storedRaster = stateJson.GetProperty("layers")[0].GetProperty("components")[0].GetProperty("raster");
+        Assert.False(storedRaster.TryGetProperty("rect", out _));
+
+        var ex = Assert.Throws<AgentRpcException>(() =>
+            Edit(layers => layers[0]!["components"]![1]!["raster"]!["rect"] = JsonNode.Parse("[0,0,1,1]")));
+        Assert.Contains("Image mask not found", ex.Message);
+    }
+
     /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>
     private sealed class EchoMasksClient(Action<JsonArray> change) : IAgentVlmClient
     {
