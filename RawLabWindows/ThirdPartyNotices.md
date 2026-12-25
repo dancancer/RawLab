@@ -132,9 +132,12 @@
   this client is not affiliated with Fujifilm.
 - Film artwork and app icon reuse the Mac client's generated assets. Provenance
   is recorded in `RawLabMac/Resources/AppIcon.md` and `FilmIcons/generated-set-*.md`.
-- Microsoft .NET / WPF: https://github.com/dotnet/wpf, MIT.
+- Microsoft .NET, WPF and Windows Forms: https://github.com/dotnet, MIT.
   Framework-dependent builds require the .NET 8 Desktop Runtime. Self-contained
-  packages include Microsoft's runtime license and third-party notices.
+  packages include the runtime. Its licenses and third-party notices are in
+  `Licenses/dotnet`, copied from the runtime packages that the build used.
+  WPF and Windows Forms name further components in `THIRD-PARTY-NOTICES.TXT` of
+  https://github.com/dotnet/wpf and https://github.com/dotnet/winforms.
 - Microsoft Visual C++ runtime: app-local redistributable DLLs supplied by the
   installed Visual Studio Build Tools, under Microsoft's distribution terms.
 - Alibaba Cloud RUM PC SDK 0.4.4 for Windows (`alibabacloud_rum.dll`, x64 Release),

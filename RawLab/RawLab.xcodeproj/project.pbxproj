@@ -129,6 +129,7 @@
         AB2000000000000000000001 /* master-recipes.json in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000011; };
         AB2000000000000000000002 /* MasterRecipes in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000012; };
         AB2000000000000000000003 /* MasterRecipeIcons in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000013; };
+        AB2000000000000000000004 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000014; };
         AB1900000000000000000002 /* HSLMixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1900000000000000000012; };
 		AB2100000000000000000003 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB2100000000000000000004; };
 		AB2100000000000000000005 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB2100000000000000000006; };
@@ -397,6 +398,7 @@
         AB2000000000000000000011 /* master-recipes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../Shared/master-recipes.json"; sourceTree = SOURCE_ROOT; };
         AB2000000000000000000012 /* MasterRecipes */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../RawLabMac/Resources/MasterRecipes"; sourceTree = SOURCE_ROOT; };
         AB2000000000000000000013 /* MasterRecipeIcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../RawLabMac/Resources/MasterRecipeIcons"; sourceTree = SOURCE_ROOT; };
+        AB2000000000000000000014 /* Licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; path = RawLab/Resources/Licenses; sourceTree = SOURCE_ROOT; };
         AB1900000000000000000012 /* HSLMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HSLMixer.swift; path = "../Shared/RawLabAppleUI/HSLMixer.swift"; sourceTree = SOURCE_ROOT; };
 		AB210000000000000000000A /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		AB210000000000000000000B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -966,6 +968,7 @@
                 AB2000000000000000000011,
                 AB2000000000000000000012,
                 AB2000000000000000000013,
+                AB2000000000000000000014,
 				AB2100000000000000000004 /* Localizable.strings */,
 				AB2100000000000000000006 /* InfoPlist.strings */,
 				AB1500000000000000000001 /* FLog2_to_ACROS_65grid_V.1.00.cube */,
@@ -1316,6 +1319,7 @@
                 AB2000000000000000000001,
                 AB2000000000000000000002,
                 AB2000000000000000000003,
+                AB2000000000000000000004,
 				AB1400000000000000000001 /* FLog2_to_ACROS_65grid_V.1.00.cube in Resources */,
 				AB2100000000000000000003 /* Localizable.strings in Resources */,
 				AB2100000000000000000005 /* InfoPlist.strings in Resources */,
