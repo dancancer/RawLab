@@ -590,6 +590,36 @@
       "formats": [],
       "source": "下移图层"
     },
+    "下载失败（HTTP %@），请稍后重试。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "下载失败（HTTP {0}），请稍后重试。"
+    },
+    "下载或安装模型失败，请重试。": {
+      "formats": [],
+      "source": "下载或安装模型失败，请重试。"
+    },
+    "下载模型": {
+      "formats": [],
+      "source": "下载模型"
+    },
+    "下载的文件不完整，已删除。请重新下载。": {
+      "formats": [],
+      "source": "下载的文件不完整，已删除。请重新下载。"
+    },
+    "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。": {
+      "formats": [],
+      "source": "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。"
+    },
+    "下载的模型文件校验失败，已清除临时文件，请重试。": {
+      "formats": [],
+      "source": "下载的模型文件校验失败，已清除临时文件，请重试。"
+    },
+    "下载超时，请检查网络后重试。": {
+      "formats": [],
+      "source": "下载超时，请检查网络后重试。"
+    },
     "不可读外观": {
       "formats": [],
       "source": "不可读外观"
@@ -885,6 +915,13 @@
     "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。": {
       "formats": [],
       "source": "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。"
+    },
+    "使用「%@」要先下载识别模型，约 %@ MB，只需下载一次。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
     },
     "使用当前调整批量导出…": {
       "formats": [],
@@ -1252,6 +1289,16 @@
       "formats": [],
       "source": "删除"
     },
+    "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "删除后将释放约 {0} MB 磁盘空间，需要时可重新下载。"
+    },
+    "删除已下载模型": {
+      "formats": [],
+      "source": "删除已下载模型"
+    },
     "删除控制点": {
       "formats": [],
       "source": "删除控制点"
@@ -1519,6 +1566,10 @@
     "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。": {
       "formats": [],
       "source": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
+    },
+    "可用内存不够。请关掉一些应用后再试。": {
+      "formats": [],
+      "source": "可用内存不够。请关掉一些应用后再试。"
     },
     "可用功能取决于相机当前的连接方式和拍摄模式。": {
       "formats": [],
@@ -2249,6 +2300,10 @@
       "formats": [],
       "source": "已匹配镜头"
     },
+    "已取消下载 AI 降噪模型。": {
+      "formats": [],
+      "source": "已取消下载 AI 降噪模型。"
+    },
     "已启用": {
       "formats": [],
       "source": "已启用"
@@ -2640,6 +2695,10 @@
     "当前编辑": {
       "formats": [],
       "source": "当前编辑"
+    },
+    "当前网络可能按流量计费。": {
+      "formats": [],
+      "source": "当前网络可能按流量计费。"
     },
     "当前蒙版画笔点数已达上限。": {
       "formats": [],
@@ -3281,6 +3340,10 @@
       "formats": [],
       "source": "无法创建新的预设标识，请重试。"
     },
+    "无法删除已下载的模型文件，请重试。": {
+      "formats": [],
+      "source": "无法删除已下载的模型文件，请重试。"
+    },
     "无法加入最近打开：%@": {
       "formats": [
         "%@"
@@ -3426,6 +3489,10 @@
     "无法读取镜头配置列表": {
       "formats": [],
       "source": "无法读取镜头配置列表"
+    },
+    "无法连接网络，请检查网络后重试。": {
+      "formats": [],
+      "source": "无法连接网络，请检查网络后重试。"
     },
     "无法重新打开照片": {
       "formats": [],
@@ -3689,6 +3756,10 @@
       "formats": [],
       "source": "有未提交调整。"
     },
+    "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。": {
+      "formats": [],
+      "source": "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。"
+    },
     "未包含几何与镜头。": {
       "formats": [],
       "source": "未包含几何与镜头。"
@@ -3920,6 +3991,14 @@
       "formats": [],
       "source": "检测到上次录制的诊断日志，可直接保存到设备或一键上传。"
     },
+    "模型下载地址不安全，已阻止下载。": {
+      "formats": [],
+      "source": "模型下载地址不安全，已阻止下载。"
+    },
+    "模型压缩包校验失败，已清除临时文件，请重试。": {
+      "formats": [],
+      "source": "模型压缩包校验失败，已清除临时文件，请重试。"
+    },
     "横向色差": {
       "formats": [],
       "source": "横向色差"
@@ -3939,6 +4018,13 @@
     "正在上传…": {
       "formats": [],
       "source": "正在上传…"
+    },
+    "正在下载识别模型… %@ / %@ MB": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "正在下载识别模型… {0} / {1} MB"
     },
     "正在保存": {
       "formats": [],
@@ -3964,6 +4050,10 @@
       "formats": [],
       "source": "正在准备照片…"
     },
+    "正在准备照片…可以先画框。": {
+      "formats": [],
+      "source": "正在准备照片…可以先画框。"
+    },
     "正在加载胶片": {
       "formats": [],
       "source": "正在加载胶片"
@@ -3983,6 +4073,10 @@
     "正在处理": {
       "formats": [],
       "source": "正在处理"
+    },
+    "正在处理边缘…": {
+      "formats": [],
+      "source": "正在处理边缘…"
     },
     "正在导入": {
       "formats": [],
@@ -4032,6 +4126,10 @@
       "formats": [],
       "source": "正在查找相机…"
     },
+    "正在检查并安装识别模型…": {
+      "formats": [],
+      "source": "正在检查并安装识别模型…"
+    },
     "正在检查目标…": {
       "formats": [],
       "source": "正在检查目标…"
@@ -4055,6 +4153,10 @@
     "正在识别主体…": {
       "formats": [],
       "source": "正在识别主体…"
+    },
+    "正在识别物体…": {
+      "formats": [],
+      "source": "正在识别物体…"
     },
     "正在读取镜头信息…": {
       "formats": [],
@@ -4161,6 +4263,10 @@
     "此设备不支持选择主体。": {
       "formats": [],
       "source": "此设备不支持选择主体。"
+    },
+    "此设备不支持选择物体。": {
+      "formats": [],
+      "source": "此设备不支持选择物体。"
     },
     "此设备暂不支持导出 HDR 模式下的 ProRAW 照片。": {
       "formats": [],
@@ -4406,6 +4512,10 @@
       "formats": [],
       "source": "点击添加控制点；双击控制点或拖出画布可删除。"
     },
+    "点已经够多了。先按「完成」，再用画笔修改。": {
+      "formats": [],
+      "source": "点已经够多了。先按「完成」，再用画笔修改。"
+    },
     "点按照片取样亮度范围": {
       "formats": [],
       "source": "点按照片取样亮度范围"
@@ -4417,6 +4527,10 @@
     "点曲线": {
       "formats": [],
       "source": "点曲线"
+    },
+    "点没选上的地方会加上，点多选的地方会去掉。": {
+      "formats": [],
+      "source": "点没选上的地方会加上，点多选的地方会去掉。"
     },
     "点颜色": {
       "formats": [],
@@ -4477,6 +4591,18 @@
     "照片设置已变化，请重新选择主体。": {
       "formats": [],
       "source": "照片设置已变化，请重新选择主体。"
+    },
+    "照片设置已变化，请重新选择物体。": {
+      "formats": [],
+      "source": "照片设置已变化，请重新选择物体。"
+    },
+    "物体": {
+      "formats": [],
+      "source": "物体"
+    },
+    "物体轮廓太复杂，蒙版超出大小上限。": {
+      "formats": [],
+      "source": "物体轮廓太复杂，蒙版超出大小上限。"
     },
     "物理柔光镜": {
       "formats": [],
@@ -4791,6 +4917,16 @@
     "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。": {
       "formats": [],
       "source": "确认清理已导出的相机原件？清理后这些原件无法在应用内打开，已导出的照片不受影响。"
+    },
+    "磁盘可用空间不足，至少需要约 %@ MB。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "磁盘可用空间不足，至少需要约 {0} MB。"
+    },
+    "磁盘可用空间不足，请清理空间后重试。": {
+      "formats": [],
+      "source": "磁盘可用空间不足，请清理空间后重试。"
     },
     "离开前应用更改？": {
       "formats": [],
@@ -5694,6 +5830,10 @@
       "formats": [],
       "source": "负片非对称"
     },
+    "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+      "formats": [],
+      "source": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+    },
     "赛博朋克 · 极致反差": {
       "formats": [],
       "source": "赛博朋克 · 极致反差"
@@ -5814,13 +5954,25 @@
       "formats": [],
       "source": "返回调整后"
     },
+    "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+      "formats": [],
+      "source": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+    },
     "还没有导入记录": {
       "formats": [],
       "source": "还没有导入记录"
     },
+    "这次的边缘没有修细，可以用画笔修整。": {
+      "formats": [],
+      "source": "这次的边缘没有修细，可以用画笔修整。"
+    },
     "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。": {
       "formats": [],
       "source": "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。"
+    },
+    "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+      "formats": [],
+      "source": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
     },
     "进入纯预览": {
       "formats": [],
@@ -5853,6 +6005,10 @@
     "迭代次数": {
       "formats": [],
       "source": "迭代次数"
+    },
+    "退一步": {
+      "formats": [],
+      "source": "退一步"
     },
     "退出参考视图": {
       "formats": [],
@@ -5921,6 +6077,18 @@
     "选择照片和方案后显示预览": {
       "formats": [],
       "source": "选择照片和方案后显示预览"
+    },
+    "选择物体": {
+      "formats": [],
+      "source": "选择物体"
+    },
+    "选择物体失败，请重试。": {
+      "formats": [],
+      "source": "选择物体失败，请重试。"
+    },
+    "选择物体的识别模型": {
+      "formats": [],
+      "source": "选择物体的识别模型"
     },
     "选择相机": {
       "formats": [],
@@ -6661,6 +6829,50 @@
         "fr": "Touchez deux fois le nom ou la piste pour rétablir la valeur par défaut.",
         "ja": "名前またはトラックをダブルタップすると、デフォルト値に戻ります。",
         "zh-Hans": "双击名称或轨道恢复默认值。"
+      }
+    },
+    "点没选上的地方会加上，点多选的地方会去掉。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Tippen Sie auf fehlende Bereiche, um sie hinzuzufügen, oder auf überflüssige, um sie zu entfernen.",
+        "en": "Tap a missed area to add it, or an extra area to remove it.",
+        "es": "Toca una zona que falte para añadirla o una que sobre para quitarla.",
+        "fr": "Touchez une zone oubliée pour l’ajouter, ou une zone en trop pour la retirer.",
+        "ja": "足りない部分をタップすると追加、余分な部分をタップすると除外されます。",
+        "zh-Hans": "点没选上的地方会加上，点多选的地方会去掉。"
+      }
+    },
+    "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Ziehen Sie einen Rahmen eng um das ganze Objekt. Oder tippen Sie auf das Objekt.",
+        "en": "Drag a box closely around the whole object. Or tap the object.",
+        "es": "Arrastra un recuadro ajustado alrededor de todo el objeto. O toca el objeto.",
+        "fr": "Tracez un cadre au plus près de l’objet entier. Ou touchez l’objet.",
+        "ja": "物体全体をぴったり囲むようにドラッグします。物体をタップしてもかまいません。",
+        "zh-Hans": "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"
+      }
+    },
+    "还是不对？可以重新画框，或者退回到开头，直接点物体。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und tippen Sie auf das Objekt.",
+        "en": "Still not right? Draw a new box, or step back to the start and tap the object.",
+        "es": "¿Sigue sin quedar bien? Dibuja otro recuadro, o vuelve al principio y toca el objeto.",
+        "fr": "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et touchez l’objet.",
+        "ja": "うまくいかないときは、枠を描き直すか、最初まで戻って物体をタップしてください。",
+        "zh-Hans": "还是不对？可以重新画框，或者退回到开头，直接点物体。"
+      }
+    },
+    "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。": {
+      "reason": "移动端使用触屏点按，桌面使用鼠标点击；将外语中的点击表述改为点按。",
+      "values": {
+        "de": "Hier ist kein klares Objekt zu erkennen. Tippen Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum.",
+        "en": "No clear object here. Try another spot, or drag a box around it.",
+        "es": "Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor.",
+        "fr": "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.",
+        "ja": "ここにははっきりした物体が見つかりません。別の場所をタップするか、枠で囲んでください。",
+        "zh-Hans": "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"
       }
     }
   },

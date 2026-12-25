@@ -601,6 +601,26 @@
     <string name="mask_raster_feather">"边缘羽化"</string>
     <string name="mask_rename">"重命名"</string>
     <string name="mask_rotation">"旋转"</string>
+    <string name="object_done">"完成"</string>
+    <string name="object_download_model">"下载模型"</string>
+    <string name="object_failed">"选择物体失败，请重试。"</string>
+    <string name="object_hint_correct">"点没选上的地方会加上，点多选的地方会去掉。"</string>
+    <string name="object_hint_draw">"贴着物体拖一个框，把它整个圈进去。也可以直接点物体。"</string>
+    <string name="object_hint_finding">"正在识别物体…"</string>
+    <string name="object_hint_preparing">"正在准备照片…可以先画框。"</string>
+    <string name="object_hint_refining">"正在处理边缘…"</string>
+    <string name="object_hint_still_wrong">"还是不对？可以重新画框，或者退回到开头，直接点物体。"</string>
+    <string name="object_layer_name">"物体"</string>
+    <string name="object_model_remove_confirm">"删除后将释放约 %1$d MB 磁盘空间，需要时可重新下载。"</string>
+    <string name="object_model_title">"选择物体的识别模型"</string>
+    <string name="object_notice_edges_not_refined">"这次的边缘没有修细，可以用画笔修整。"</string>
+    <string name="object_notice_nothing_found">"这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。"</string>
+    <string name="object_notice_photo_changed">"照片设置已变化，请重新选择物体。"</string>
+    <string name="object_notice_too_many_points">"点已经够多了。先按「完成」，再用画笔修改。"</string>
+    <string name="object_select">"选择物体"</string>
+    <string name="object_step_back">"退一步"</string>
+    <string name="object_too_complex">"物体轮廓太复杂，蒙版超出大小上限。"</string>
+    <string name="object_unsupported">"此设备不支持选择物体。"</string>
     <string name="open_failed_photo_kept">"新照片没有打开，现在显示的仍是 %1$s。"</string>
     <string name="output_destination">"保存位置"</string>
     <string name="overlay_gray_50" formatted="false">"50% 中性灰"</string>
