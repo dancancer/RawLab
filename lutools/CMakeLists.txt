@@ -216,6 +216,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_probes.cpp
     src/backends/ai/object/object_model.cpp
     src/pipeline/sdr/masks/mask_gpu_queue.cpp
+    src/pipeline/sdr/masks/object_mask_session.cpp
     src/pipeline/sdr/masks/pipeline_mask_overlay.cpp
     src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp

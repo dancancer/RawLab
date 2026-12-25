@@ -65,6 +65,13 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
+            NAME object_mask
+            SOURCES tests/ai/object_mask_tests.cpp
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} third_party
+            LIBRARIES sony2fuji_core
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
             NAME dualdn_gpu_policy
             SOURCES tests/dualdn_gpu_policy_tests.cpp src/backends/ai/network_graph.cpp
             INCLUDES src include
