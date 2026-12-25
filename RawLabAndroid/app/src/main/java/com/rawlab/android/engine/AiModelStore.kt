@@ -149,9 +149,10 @@ class AiModelStore internal constructor(
         DomainNative.nativeAiModelCleanupStaleTemp(root.path)
         discardPartials(archive)
         if (archive.length() > downloadBytes) archive.delete()
-        // 核心按从头下载来算，已经下好的部分不用再占空间。
-        val missing = DomainNative.nativeAiModelMissingDiskSpace(root.path, descriptorJson, DISK_SPACE_MARGIN_BYTES) - archive.length()
-        if (missing > root.usableSpace) throw AiModelException(AiModelFailure.DISK_SPACE, "Not enough disk space", missing)
+        // 已经下好的部分不用再占空间。
+        val rest = JSONObject(descriptorJson).put("archiveBytes", downloadBytes - archive.length()).toString()
+        val missing = DomainNative.nativeAiModelMissingDiskSpace(root.path, rest, DISK_SPACE_MARGIN_BYTES)
+        if (missing > 0) throw AiModelException(AiModelFailure.DISK_SPACE, "Not enough disk space", missing)
     }
 
     private suspend fun fetch(archive: File, mayReconnect: () -> Boolean, onProgress: (Long) -> Unit) {
