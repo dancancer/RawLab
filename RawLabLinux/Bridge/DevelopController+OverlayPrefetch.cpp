@@ -268,6 +268,7 @@ void DevelopController::upgradeToV4ForCaptureSharpening() {
     state_.params.captureSharpening = openBaselineCaptureSharpening_;
     state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     applyDetailEffectsMutation(false, false, false);
+    updateRenderIndicator(true);
     if (loupe_) loupe_->onProcessingSettingsChanged();
 }
 

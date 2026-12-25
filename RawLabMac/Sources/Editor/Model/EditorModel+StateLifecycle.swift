@@ -46,7 +46,7 @@ extension EditorModel {
             }
             updateSubjectMaskAlignment()
             if !updatingMetadata && oldValue != newValue {
-                edited()
+                edited(from: oldValue)
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
@@ -383,7 +383,22 @@ extension EditorModel {
             let oldValue = statusStateSlice.busy
             guard oldValue != newValue else { return }
             statusStateSlice.busy = newValue
+            updateRenderProgress()
             if oldValue && !newValue { resumeResetToolIfReady() }
+        }
+    }
+    /// “正在显影…”的显示。拖动滑块和涂抹时画面一直在重算，跟着开关只会闪；重算很快就完成时也不用出现。
+    var showsRenderProgress: Bool { statusStateSlice.showsRenderProgress }
+    func updateRenderProgress() {
+        let wanted = busy && !(scheduler.interacting && result != nil)
+        if !wanted || result == nil {
+            renderProgressWork?.cancel()
+            renderProgressWork = nil
+            if statusStateSlice.showsRenderProgress != wanted { statusStateSlice.showsRenderProgress = wanted }
+        } else if !statusStateSlice.showsRenderProgress, renderProgressWork == nil {
+            let work = DispatchWorkItem { [weak self] in self?.statusStateSlice.showsRenderProgress = true }
+            renderProgressWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
         }
     }
     var autoExposing: Bool {
@@ -472,7 +487,7 @@ extension EditorModel {
         get { documentState.matchingProcessing }
         set { documentState.matchingProcessing = newValue }
     }
-    var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)? {
+    var completedEditPreview: CompletedEditPreview? {
         get { documentState.completedEditPreview }
         set { documentState.completedEditPreview = newValue }
     }

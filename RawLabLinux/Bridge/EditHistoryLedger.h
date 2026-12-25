@@ -20,6 +20,7 @@ struct EditableSnapshot {
     static EditableSnapshot fromState(const DarkroomState& state);
     void applyToState(DarkroomState& dst) const;
 
+    bool sameExceptLocalMasks(const EditableSnapshot& other) const;
     bool operator==(const EditableSnapshot& other) const;
     bool operator!=(const EditableSnapshot& other) const { return !(*this == other); }
 };
@@ -44,6 +45,7 @@ public:
     void breakGesture() noexcept { activeGestureKey_.clear(); }
     void clear() noexcept;
 
+    bool gestureActive() const noexcept { return !activeGestureKey_.isEmpty(); }
     bool canUndo() const noexcept { return !undoStack_.empty(); }
     bool canRedo() const noexcept { return !redoStack_.empty(); }
     int undoCount() const noexcept { return static_cast<int>(undoStack_.size()); }

@@ -28,6 +28,12 @@ void EditableSnapshot::applyToState(DarkroomState& dst) const {
     dst.filmEmulsion = filmEmulsion;
 }
 
+bool EditableSnapshot::sameExceptLocalMasks(const EditableSnapshot& other) const {
+    EditableSnapshot probe = *this;
+    probe.params.localMasks = other.params.localMasks;
+    return probe == other;
+}
+
 bool EditableSnapshot::operator==(const EditableSnapshot& other) const {
     const bool strengthEq = (lookKind != QStringLiteral("recipe") ||
                              std::abs(params.lookStrength - other.params.lookStrength) < 1e-6f);

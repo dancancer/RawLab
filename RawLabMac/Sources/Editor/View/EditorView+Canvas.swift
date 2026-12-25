@@ -35,7 +35,7 @@ extension EditorView {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
-                    if model.busy || model.importing {
+                    if model.showsRenderProgress || model.importing {
                         if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
                         else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
                     }

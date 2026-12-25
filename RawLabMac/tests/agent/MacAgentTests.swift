@@ -1680,14 +1680,14 @@ struct MacAgentTests {
         model.updateDetailRequest(rightHalfRequest)
         let initialTilesLoaded = await waitUntil(20.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty && model.detailTileCacheCount > 0 }
         check(initialTilesLoaded, "initial 1:1 inspection populates uncropped detail tiles")
-        let initialEditRev = model.editRevision
+        let initialEditRev = model.editRevision, initialPhotoRev = model.photoRevision
         check(
             model.detailTiles.allSatisfy {
                 abs($0.fullNativeSize.width - 2400) <= 1 &&
                 abs($0.fullNativeSize.height - 1600) <= 1 &&
-                $0.renderID == initialEditRev
+                $0.renderID == initialPhotoRev
             },
-            "initial detail tiles match 2400x1600 native geometry and initial editRevision"
+            "initial detail tiles match 2400x1600 native geometry and initial photo revision"
         )
 
         // Scenario A: Darkroom Assistant zero-write preview override with vertical crop (~2400x1280) and active film LUT.
@@ -1772,7 +1772,7 @@ struct MacAgentTests {
         }
         check(restoredAfterStop, "stopActiveTakeover re-renders committed 2400x1600 baseline and restores detail tiles")
         check(
-            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialEditRev },
+            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialPhotoRev },
             "restored uncropped tiles after stopActiveTakeover match 2400x1600 geometry"
         )
 
@@ -1795,7 +1795,7 @@ struct MacAgentTests {
         }
         check(restoredUncroppedLoaded, "disabling zero-write preview restores uncropped 2400x1600 detail tiles")
         check(
-            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialEditRev },
+            model.detailTiles.allSatisfy { abs($0.fullNativeSize.height - 1600) <= 1 && $0.renderID == initialPhotoRev },
             "restored uncropped tiles match 2400x1600 geometry"
         )
 
@@ -1815,7 +1815,7 @@ struct MacAgentTests {
             sourceKind: .agentMCP,
             summary: "Crop to 86% height"
         )
-        let postAgentEditRev = model.editRevision
+        let postAgentEditRev = model.editRevision, postAgentPhotoRev = model.photoRevision
         check(postAgentEditRev != initialEditRev, "applyAgentMutation bumps editRevision")
         check(
             model.detailTiles.isEmpty && model.detailTileCacheCount == 0,
@@ -1844,7 +1844,7 @@ struct MacAgentTests {
             model.detailTiles.allSatisfy {
                 abs($0.fullNativeSize.width - 2400) <= 1 &&
                 abs($0.fullNativeSize.height - expectedPostAgentNativeH) <= 1 &&
-                $0.renderID == postAgentEditRev &&
+                $0.renderID == postAgentPhotoRev &&
                 PhotoCanvas.detailTileMatchesFrame($0, frame: model.result!)
             },
             "every detail tile across boundaries matches post-agent crop and revision"
@@ -1860,7 +1860,7 @@ struct MacAgentTests {
             "interactive edit clears and evicts detail tiles so stale overlays do not linger"
         )
         model.cancelAdjustmentInteraction()
-        let postCancelRev = model.editRevision
+        let postCancelRev = model.editRevision, postCancelPhotoRev = model.photoRevision
         check(
             postCancelRev != midInteractRev && postCancelRev != postAgentEditRev,
             "cancelAdjustmentInteraction bumps editRevision"
@@ -1872,8 +1872,8 @@ struct MacAgentTests {
         let postCancelLoaded = await waitUntil(20.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
         check(postCancelLoaded, "cancelling interaction re-renders detail tiles for restored adjustments")
         check(
-            model.detailTiles.allSatisfy { $0.renderID == postCancelRev },
-            "post-cancel detail tiles carry the post-cancel editRevision"
+            model.detailTiles.allSatisfy { $0.renderID == postCancelPhotoRev },
+            "post-cancel detail tiles carry the post-cancel photo revision"
         )
 
         // Scenario D: PhotoCanvas native-dimension alignment guard & comparison-pane tile gating.
@@ -1930,7 +1930,7 @@ struct MacAgentTests {
         check(
             model.detailTiles.allSatisfy {
                 abs($0.fullNativeSize.height - 1600) <= 1 &&
-                $0.renderID == model.editRevision &&
+                $0.renderID == model.photoRevision &&
                 PhotoCanvas.detailTileMatchesFrame($0, frame: model.result!)
             },
             "detail tiles after restoreBeforeAgentEdit match restored 2400x1600 baseline"

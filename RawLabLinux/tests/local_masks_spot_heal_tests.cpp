@@ -16,6 +16,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
@@ -28,6 +29,8 @@
 #include <QQmlError>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -36,6 +39,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -398,6 +402,43 @@ QQuickItem* findVisualItem(QQuickItem* root, const QString& objectName) {
     return nullptr;
 }
 
+bool waitForSettledPhoto(rawlab::DevelopController& ctrl) {
+    return QTest::qWaitFor([&] {
+        return !ctrl.busy() && ctrl.settledEpoch() == ctrl.currentParamEpoch() && ctrl.worker().waitForIdle(0);
+    }, 20000);
+}
+
+// 每提交一次照片渲染，参数序号加一；叠加层和取样不计。
+quint64 photoRendersDuring(rawlab::DevelopController& ctrl, const std::function<void()>& edit) {
+    const quint64 before = ctrl.currentParamEpoch();
+    edit();
+    return waitForSettledPhoto(ctrl) ? ctrl.currentParamEpoch() - before : ~quint64{0};
+}
+
+// 渲染线程停下后，把它排进事件队列的结果也处理完。
+bool drainWorker(rawlab::DevelopController& ctrl) {
+    const bool idle = ctrl.worker().waitForIdle(20000);
+    QCoreApplication::processEvents();
+    return idle;
+}
+
+void paintStroke(rawlab::LocalToolsController* lt, double y) {
+    lt->beginBrushStroke(0.15, y);
+    for (int i = 1; i <= 8; ++i) {
+        lt->appendBrushPoint(0.15 + 0.03 * i, y);
+        QTest::qWait(5);
+    }
+    lt->endBrushStroke();
+}
+
+// 换一次预览尺寸再换回来，得到同一份编辑重新完整渲染的画面。
+QImage rerenderedPhoto(rawlab::DevelopController& ctrl) {
+    const int edge = ctrl.previewLongEdge();
+    ctrl.setPreviewLongEdge(edge / 2);
+    ctrl.setPreviewLongEdge(edge);
+    return waitForSettledPhoto(ctrl) ? ctrl.latestFrame()->image : QImage();
+}
+
 bool showsText(const QQuickItem* root, const QString& text) {
     if (root == nullptr || !root->isVisible()) return false;
     if (root->property("text").toString() == text) return true;
@@ -426,6 +467,16 @@ private slots:
     void testAgentMaskIdsAndListsNextToImageMasks();
     void testAgentEditsWithoutImageMasksStayAsTheyWere();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
+    void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
+    void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
+    void testImageMasksOfIdleLayersCountAsPhotoChanges();
+    void testIdleMaskEditsKeepHistorySavesAndLaterRendersCorrect();
+    void testStrokeWithEffectShowsFramesAndCoalescesToTheNewest();
+    void testDevelopingIndicatorIgnoresInteractionAndShortRenders();
+    void testIdleMaskEditsRetryAPhotoThatFailedToRender_data();
+    void testIdleMaskEditsRetryAPhotoThatFailedToRender();
+    void testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue();
+    void testBeforeViewDoesNotStandInForTheEditedPhoto();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -1628,6 +1679,465 @@ void LocalMasksSpotHealTests::testRasterMaskPanelNamesItWithoutOfferingToCreateI
         QCOMPARE(QJsonDocument(ctrl->darkroomState().params.localMasks.toJson()).toJson().count("\"raster\": {"),
                  QJsonDocument(before).toJson().count("\"raster\": {"));
     }
+}
+
+using MaskSetup = std::function<void(rawlab::LocalToolsController*)>;
+Q_DECLARE_METATYPE(MaskSetup)
+
+void LocalMasksSpotHealTests::testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data() {
+    QTest::addColumn<MaskSetup>("setup");
+    QTest::addColumn<bool>("changesPhoto");
+    using Tools = rawlab::LocalToolsController;
+    const auto exposed = [](const MaskSetup& more) -> MaskSetup {
+        return [more](Tools* lt) {
+            lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 1.5, false);
+            more(lt);
+        };
+    };
+    QTest::newRow("no adjustment") << MaskSetup([](Tools*) {}) << false;
+    QTest::newRow("identity curve") << MaskSetup([](Tools* lt) { lt->setLocalToneCurveCustom(0, true); }) << false;
+    QTest::newRow("layer off") << exposed([](Tools* lt) { lt->setLayerEnabled(0, false); }) << false;
+    QTest::newRow("amount 0") << exposed([](Tools* lt) { lt->setLayerAmount(0, 0.0, false); }) << false;
+    QTest::newRow("component off") << exposed([](Tools* lt) { lt->setComponentEnabled(0, 0, false); }) << false;
+    QTest::newRow("component opacity 0") << exposed([](Tools* lt) { lt->setComponentOpacity(0, 0, 0.0, false); }) << false;
+    QTest::newRow("adjusted") << exposed([](Tools*) {}) << true;
+    QTest::newRow("adjusted by curve") << MaskSetup([](Tools* lt) {
+        lt->setLocalToneCurveCustom(0, true);
+        (void)lt->insertLocalToneCurvePoint(0, 0.5, 0.8, false);
+    }) << true;
+    QTest::newRow("inverted without component") << exposed([](Tools* lt) {
+        lt->setComponentEnabled(0, 0, false);
+        lt->setLayerInverted(0, true);
+    }) << true;
+}
+
+void LocalMasksSpotHealTests::testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect() {
+    QFETCH(MaskSetup, setup);
+    QFETCH(bool, changesPhoto);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png"))));
+    QVERIFY(waitForSettledPhoto(ctrl));
+    const QImage original = ctrl.latestFrame()->image;
+    auto* lt = ctrl.localTools();
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::Brush)), 0);
+    setup(lt);
+    QVERIFY(waitForSettledPhoto(ctrl));
+
+    const quint64 renders = photoRendersDuring(ctrl, [&] { paintStroke(lt, 0.5); });
+    qInfo("photo renders for one stroke: %llu", static_cast<unsigned long long>(renders));
+    if (changesPhoto) QVERIFY(renders >= 1u);
+    else QCOMPARE(renders, 0u);
+
+    // 不管有没有渲染，屏幕上的照片都要和这份编辑重新完整渲染的结果相同。
+    const QImage shown = ctrl.latestFrame()->image;
+    QVERIFY(!ctrl.latestFrame()->interactive);
+    QCOMPARE(imageDiff(shown, rerenderedPhoto(ctrl)).max, 0);
+    QCOMPARE(imageDiff(shown, original).max > 0, changesPhoto);
+}
+
+// 核心解不开任何一层的图像蒙版时整张照片都不渲染，关掉的图层也一样。
+void LocalMasksSpotHealTests::testImageMasksOfIdleLayersCountAsPhotoChanges() {
+    const auto switchedOff = [](const QJsonObject& raster) {
+        auto stack = rawlab::LocalMaskStackState::fromJson(rasterMasks(raster));
+        stack.layers.at(0).enabled = false;
+        return stack;
+    };
+    const auto good = switchedOff(rampRaster());
+    const auto damaged = switchedOff(rasterObject(96, 60, QStringLiteral("AAAA")));
+    auto renamed = good;
+    renamed.layers.at(0).name = "renamed";
+    QVERIFY(good.rendersSamePixels(renamed));
+    QVERIFY(!good.rendersSamePixels(damaged));
+    QVERIFY(!damaged.rendersSamePixels({}));
+}
+
+void LocalMasksSpotHealTests::testIdleMaskEditsKeepHistorySavesAndLaterRendersCorrect() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(dataDir);
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    const QImage original = ctrl.latestFrame()->image;
+    const auto luma = [&](double y) { return patchMeanLuma(ctrl.latestFrame()->image, 0.27, y); };
+    const double plain = luma(0.3);
+    auto* lt = ctrl.localTools();
+    const auto strokes = [&] {
+        return lt->selectedComponent().value(QStringLiteral("brush")).toMap().value(QStringLiteral("strokeCount")).toInt();
+    };
+    const auto overlayAlpha = [&](double y) {
+        const QImage overlay = lt->maskOverlayImage();
+        return overlay.isNull() ? 0 : overlay.pixelColor(int(overlay.width() * 0.27), int(overlay.height() * y)).alpha();
+    };
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::Brush)), 0);
+    QVERIFY(waitForSettledPhoto(ctrl));
+
+    // 图层还没有调整：照片不渲染，叠加层、撤销和保存照常。
+    QCOMPARE(photoRendersDuring(ctrl, [&] { paintStroke(lt, 0.3); }), 0u);
+    QCOMPARE(strokes(), 1);
+    QCOMPARE(ctrl.undoCount(), 2);
+    QTRY_VERIFY(overlayAlpha(0.3) > 40);
+    QVERIFY(ctrl.flushPendingSave());
+    QVERIFY(QJsonDocument(storedSettings(dataDir, photo)).toJson().contains("\"strokes\""));
+    QCOMPARE(photoRendersDuring(ctrl, [&] { ctrl.undo(); }), 0u);
+    QCOMPARE(strokes(), 0);
+    QTRY_COMPARE(overlayAlpha(0.3), 0);
+    QCOMPARE(photoRendersDuring(ctrl, [&] { ctrl.redo(); }), 0u);
+    QCOMPARE(strokes(), 1);
+    QTRY_VERIFY(overlayAlpha(0.3) > 40);
+
+    // 之后打开调整，以及跨过有效果和没效果两种状态的撤销，都要渲染出已画的笔触。
+    QVERIFY(photoRendersDuring(ctrl, [&] { lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 2.0, false); }) >= 1u);
+    QVERIFY(luma(0.3) > plain + 25.0);
+    QVERIFY(photoRendersDuring(ctrl, [&] { ctrl.undo(); }) >= 1u);
+    QCOMPARE(imageDiff(ctrl.latestFrame()->image, original).max, 0);
+    QVERIFY(photoRendersDuring(ctrl, [&] { ctrl.redo(); }) >= 1u);
+    QVERIFY(luma(0.3) > plain + 25.0);
+
+    QVERIFY(photoRendersDuring(ctrl, [&] { lt->setLayerEnabled(0, false); }) >= 1u);
+    QCOMPARE(imageDiff(ctrl.latestFrame()->image, original).max, 0);
+    QCOMPARE(photoRendersDuring(ctrl, [&] { paintStroke(lt, 0.8); }), 0u);
+    QVERIFY(photoRendersDuring(ctrl, [&] { lt->setLayerEnabled(0, true); }) >= 1u);
+    QVERIFY(luma(0.8) > plain + 25.0);
+
+    // 撤销的那一步还改了别的参数时照常渲染。
+    ctrl.setExposureEv(0.4, false);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(photoRendersDuring(ctrl, [&] { ctrl.undo(); }) >= 1u);
+
+    // 滑杆拖到有效果再拖回零松手：最后留下的必须是正式渲染，不是拖动中的预览帧。
+    lt->resetLayerAdjustments(0);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 2.0, true);
+    lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 0.0, true);
+    lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 0.0, false);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(!ctrl.latestFrame()->interactive);
+    QCOMPARE(imageDiff(ctrl.latestFrame()->image, original).max, 0);
+}
+
+void LocalMasksSpotHealTests::testStrokeWithEffectShowsFramesAndCoalescesToTheNewest() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.openFile(createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")), 1600, 1000));
+    QVERIFY(waitForSettledPhoto(ctrl));
+    auto* lt = ctrl.localTools();
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::Brush)), 0);
+    lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 1.5, false);
+    QVERIFY(waitForSettledPhoto(ctrl));
+
+    QSignalSpy frames(&ctrl, &rawlab::DevelopController::frameReady);
+    lt->beginBrushStroke(0.1, 0.5);
+    QTRY_VERIFY(!frames.isEmpty());
+    QVERIFY(frames.last().at(2).toBool());
+    const uint64_t completed = ctrl.worker().completedCount();
+    const quint64 scheduled = ctrl.currentParamEpoch();
+    for (int i = 1; i <= 30; ++i) lt->appendBrushPoint(0.1 + 0.02 * i, 0.5);
+    lt->endBrushStroke();
+    QCOMPARE(ctrl.currentParamEpoch() - scheduled, 31u);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(ctrl.worker().completedCount() - completed < 31u);
+    QVERIFY(!ctrl.latestFrame()->interactive);
+    QVERIFY(patchMeanLuma(ctrl.latestFrame()->image, 0.65, 0.5) > patchMeanLuma(ctrl.latestFrame()->image, 0.65, 0.9) + 25.0);
+}
+
+void LocalMasksSpotHealTests::testDevelopingIndicatorIgnoresInteractionAndShortRenders() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    QQmlApplicationEngine engine;
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+    QVERIFY2(!engine.rootObjects().isEmpty(), "Failed to load Main.qml");
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    QVERIFY(window != nullptr);
+    auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
+    QVERIFY(ctrl != nullptr);
+    ctrl->setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl->setAutoSaveTimerEnabled(false);
+    ctrl->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl->setPreviewLongEdge(256);
+    const auto* bar = window->findChild<QQuickItem*>(QStringLiteral("statusBarRow"));
+    QVERIFY(bar != nullptr);
+    const QString developing = ctrl->trKey(QStringLiteral("正在显影…"));
+    const auto shown = [&] { return showsText(bar, developing); };
+    int shownCount = 0;
+    const auto countShown = [&](const std::function<void()>& work) {
+        shownCount = 0;
+        bool last = shown();
+        QTimer poll;
+        const auto look = [&] {
+            const bool now = shown();
+            if (now && !last) ++shownCount;
+            last = now;
+        };
+        QObject::connect(&poll, &QTimer::timeout, look);
+        const auto busyWatch = QObject::connect(ctrl, &rawlab::DevelopController::busyChanged, look);
+        poll.start(0);
+        work();
+        QObject::disconnect(busyWatch);
+    };
+
+    // 打开照片立即提示。
+    ctrl->openFile(photo);
+    QVERIFY(shown());
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    QTRY_VERIFY(!shown());
+
+    // 边画边渲染（含中途停顿）、拖滑杆，以及随后很快完成的正式渲染，都不闪提示。
+    auto* lt = ctrl->localTools();
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::Brush)), 0);
+    lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 1.5, false);
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    countShown([&] {
+        paintStroke(lt, 0.4);
+        lt->beginBrushStroke(0.2, 0.6);
+        QTest::qWait(200);
+        lt->appendBrushPoint(0.4, 0.6);
+        lt->endBrushStroke();
+        QVERIFY(waitForSettledPhoto(*ctrl));
+    });
+    qInfo("indicator shown while painting two strokes: %d", shownCount);
+    QCOMPARE(shownCount, 0);
+    countShown([&] {
+        for (int i = 1; i <= 10; ++i) {
+            ctrl->setExposureEv(0.05 * i, true);
+            QTest::qWait(10);
+        }
+        ctrl->setExposureEv(0.5, false);
+        QVERIFY(waitForSettledPhoto(*ctrl));
+    });
+    qInfo("indicator shown while dragging a slider: %d", shownCount);
+    QCOMPARE(shownCount, 0);
+
+    // 取样回调在渲染线程里执行，用它卡住线程，后面排队的照片渲染就有了可控的时长。
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::ColorRange)), 1);
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    QSemaphore held;
+    QSemaphore resume;
+    ctrl->worker().setRangeSampleCallback([&](const rawlab::RangeSampleResult&) {
+        held.release();
+        resume.acquire();
+    });
+    const auto whileWorkerIsHeld = [&](const std::function<void()>& work) {
+        const auto release = qScopeGuard([&] { resume.release(); });
+        lt->sampleRangeAtOutputNorm(0.25, 0.5);
+        QVERIFY(held.tryAcquire(1, 20000));
+        work();
+    };
+
+    // 普通重渲染满约 350 毫秒才提示，真实忙碌状态从头到尾都在。
+    whileWorkerIsHeld([&] {
+        QElapsedTimer clock;
+        clock.start();
+        ctrl->setExposureEv(1.0, false);
+        QVERIFY(ctrl->busy());
+        QVERIFY(!shown());
+        QTRY_VERIFY_WITH_TIMEOUT(shown(), 5000);
+        QVERIFY2(clock.elapsed() >= 340, qPrintable(QString::number(clock.elapsed())));
+        QVERIFY(ctrl->busy());
+    });
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    QTRY_VERIFY(!shown());
+
+    // 拖动期间渲染再慢也不提示；松手后重新计时。
+    whileWorkerIsHeld([&] {
+        countShown([&] {
+            for (int i = 1; i <= 12; ++i) {
+                ctrl->setContrast(0.01 * i, true);
+                QTest::qWait(50);
+            }
+            QTest::qWait(450);
+        });
+        QVERIFY(ctrl->busy());
+        QCOMPARE(shownCount, 0);
+        QElapsedTimer clock;
+        clock.start();
+        ctrl->setContrast(0.12, false);
+        QVERIFY(!shown());
+        QTRY_VERIFY_WITH_TIMEOUT(shown(), 5000);
+        QVERIFY2(clock.elapsed() >= 340, qPrintable(QString::number(clock.elapsed())));
+    });
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    QTRY_VERIFY(!shown());
+
+    // 更换处理版本是长任务，立即提示。
+    whileWorkerIsHeld([&] {
+        ctrl->setProcessingVersion(3);
+        QVERIFY(shown());
+    });
+    QVERIFY(waitForSettledPhoto(*ctrl));
+    QTRY_VERIFY(!shown());
+}
+
+using PhotoEdit = std::function<void(rawlab::DevelopController&)>;
+Q_DECLARE_METATYPE(PhotoEdit)
+
+void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<PhotoEdit>("edit");
+    QTest::addColumn<bool>("beforeView");
+    using Kind = rawlab::MaskComponentKind;
+    using Ctrl = rawlab::DevelopController;
+    const auto rows = [](const char* name, Kind kind, const PhotoEdit& edit) {
+        QTest::addRow("%s", name) << static_cast<int>(kind) << edit << false;
+        QTest::addRow("%s after the before view", name) << static_cast<int>(kind) << edit << true;
+    };
+    rows("rename", Kind::Brush, [](Ctrl& c) { c.localTools()->setLayerName(0, QStringLiteral("renamed")); });
+    rows("paint", Kind::Brush, [](Ctrl& c) { paintStroke(c.localTools(), 0.5); });
+    rows("undo", Kind::Brush, [](Ctrl& c) { c.undo(); });
+    rows("layer amount slider", Kind::Brush, [](Ctrl& c) {
+        c.localTools()->setLayerAmount(0, 60.0, true);
+        c.localTools()->setLayerAmount(0, 60.0, false);
+    });
+    rows("component opacity slider", Kind::Brush, [](Ctrl& c) {
+        c.localTools()->setComponentOpacity(0, 0, 60.0, true);
+        c.localTools()->setComponentOpacity(0, 0, 60.0, false);
+    });
+    rows("gradient handle", Kind::RadialGradient, [](Ctrl& c) {
+        c.localTools()->setRadialParams(0, 0, 0.4, 0.4, 0.2, 0.2, 0.0, 50.0, 50.0, true);
+        c.localTools()->setRadialParams(0, 0, 0.4, 0.4, 0.2, 0.2, 0.0, 50.0, 50.0, false);
+    });
+    rows("range slider", Kind::LuminanceRange, [](Ctrl& c) {
+        c.localTools()->setLuminanceRange(0, 0, 0.3, 0.9, 0.1, 0.1, true);
+        c.localTools()->setLuminanceRange(0, 0, 0.3, 0.9, 0.1, 0.1, false);
+    });
+}
+
+// 渲染失败的照片没有可沿用的画面：不影响画面的蒙版编辑也要重新渲染，中间看过原图也一样。
+void LocalMasksSpotHealTests::testIdleMaskEditsRetryAPhotoThatFailedToRender() {
+    QFETCH(int, kind);
+    QFETCH(PhotoEdit, edit);
+    QFETCH(bool, beforeView);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = tmp.filePath(QStringLiteral("photo.dng"));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QCOMPARE(ctrl.localTools()->addLayerWithComponent(kind), 0);
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.errorMessage().isEmpty());
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+    if (beforeView) {
+        ctrl.setComparingBefore(true);
+        QVERIFY(drainWorker(ctrl));
+        ctrl.setComparingBefore(false);
+        QVERIFY(!ctrl.errorMessage().isEmpty());
+    }
+
+    edit(ctrl);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(ctrl.errorMessage().isEmpty());
+    QVERIFY(ctrl.latestFrame() != nullptr);
+    QVERIFY(!ctrl.latestFrame()->interactive);
+}
+
+void LocalMasksSpotHealTests::testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = tmp.filePath(QStringLiteral("photo.dng"));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.errorMessage().isEmpty());
+    QVERIFY(!ctrl.busy());
+    QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+    ctrl.setComparingBefore(true);
+    QVERIFY(ctrl.busy());
+    QVERIFY(drainWorker(ctrl));
+    QVERIFY(!ctrl.busy());
+    QVERIFY(!ctrl.renderIndicatorVisible());
+
+    ctrl.setComparingBefore(false);
+    ctrl.setExposureEv(0.4, false);
+    // 带着已保存的编辑重新打开，原图就需要单独渲染。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    ctrl.setComparingBefore(true);
+    // 原图已经渲染好，但还排在事件队列里；这时又有了新的编辑。
+    QVERIFY(ctrl.worker().waitForIdle(20000));
+    ctrl.setExposureEv(0.8, false);
+    std::optional<bool> busyAtBeforeView;
+    connect(&ctrl, &rawlab::DevelopController::frameReady, this, [&](quint64, quint64 paramEpoch, bool) {
+        if (paramEpoch < ctrl.currentParamEpoch()) busyAtBeforeView = ctrl.busy();
+    });
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(busyAtBeforeView, std::optional<bool>(true));
+}
+
+// 原图对比会取消拖动后欠下的正式渲染，它自己的画面也不能顶替编辑后的照片。
+void LocalMasksSpotHealTests::testBeforeViewDoesNotStandInForTheEditedPhoto() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    rawlab::DevelopController ctrl;
+    ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+    ctrl.setAutoSaveTimerEnabled(false);
+    ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+    ctrl.setPreviewLongEdge(256);
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    auto* lt = ctrl.localTools();
+    QCOMPARE(lt->addLayerWithComponent(static_cast<int>(rawlab::MaskComponentKind::ColorRange)), 0);
+    ctrl.setExposureEv(0.4, false);
+    // 带着已保存的编辑重新打开，原图就需要单独渲染。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(lt->layerCount(), 1);
+
+    ctrl.setExposureEv(0.8, true);
+    ctrl.setComparingBefore(true);
+    QVERIFY(drainWorker(ctrl));
+    ctrl.setComparingBefore(false);
+    lt->setLayerAmount(0, 50.0, true);
+    lt->setLayerAmount(0, 50.0, false);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QVERIFY(!ctrl.latestFrame()->interactive);
+
+    // 编辑后的照片确实在渲染时，打开原图对比也不会多渲染一次。
+    ctrl.openFile(photo);
+    QVERIFY(waitForSettledPhoto(ctrl));
+    lt->setSelectedLayerIndex(0);
+    QSemaphore held;
+    QSemaphore resume;
+    ctrl.worker().setRangeSampleCallback([&](const rawlab::RangeSampleResult&) {
+        held.release();
+        resume.acquire();
+    });
+    const auto release = qScopeGuard([&] { resume.release(); });
+    lt->sampleRangeAtOutputNorm(0.25, 0.5);
+    QVERIFY(held.tryAcquire(1, 20000));
+    ctrl.setExposureEv(1.2, false);
+    ctrl.setComparingBefore(true);
+    const quint64 scheduled = ctrl.currentParamEpoch();
+    lt->setLayerName(0, QStringLiteral("renamed"));
+    QCOMPARE(ctrl.currentParamEpoch(), scheduled);
+    QVERIFY(ctrl.busy());
+    resume.release();
+    QVERIFY(waitForSettledPhoto(ctrl));
+    QCOMPARE(ctrl.currentParamEpoch(), scheduled);
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)

@@ -7,6 +7,8 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using RawLab.Windows;
 using Xunit;
 using F = RawLab.Windows.AdjustmentField;
@@ -371,6 +373,74 @@ public sealed class LocalMaskAndSpotHealTests
         }
     }
 
+    private static LocalMaskLayer PaintedLayer(
+        LocalMaskAdjustments adjustments, bool enabled = true, bool inverted = false, double amount = 100.0,
+        bool componentEnabled = true, double opacity = 100.0, double strokeY = 0.5) =>
+        new(id: "m", name: "Painted", enabled: enabled, inverted: inverted, amount: amount, adjustments: adjustments, components: [
+            new LocalMaskComponent(LocalMaskComponentKind.Brush, id: "b", enabled: componentEnabled, opacity: opacity,
+                brush: new LocalMaskBrushParams([
+                    new LocalMaskBrushStroke([new LocalMaskPoint(0.2, strokeY), new LocalMaskPoint(0.8, strokeY)], radius: 0.2)
+                ]))
+        ]);
+
+    private static readonly LocalMaskAdjustments Brighter = new(ExposureEv: 1.5);
+
+    // 图层设置、是否会改变照片。
+    private static readonly (string Name, Func<double, LocalMaskLayer> Layer, bool ChangesPhoto)[] LayerEffects =
+    [
+        ("no adjustment", y => PaintedLayer(new(), strokeY: y), false),
+        ("identity curve", y => PaintedLayer(new(ToneCurve: ToneCurveShape.Identity), strokeY: y), false),
+        ("layer off", y => PaintedLayer(Brighter, enabled: false, strokeY: y), false),
+        ("amount 0", y => PaintedLayer(Brighter, amount: 0.0, strokeY: y), false),
+        ("component off", y => PaintedLayer(Brighter, componentEnabled: false, strokeY: y), false),
+        ("component opacity 0", y => PaintedLayer(Brighter, opacity: 0.0, strokeY: y), false),
+        ("adjusted", y => PaintedLayer(Brighter, strokeY: y), true),
+        ("adjusted by curve", y => PaintedLayer(
+            new(ToneCurve: new(ToneCurveMode.Custom, [new(0, 0), new(0.5, 0.8), new(1, 1)])), strokeY: y), true),
+        ("curve with moved ends", y => PaintedLayer(
+            new(ToneCurve: new(ToneCurveMode.Custom, [new(0, 0.3), new(1, 1)])), strokeY: y), true),
+        ("inverted without component", y => PaintedLayer(Brighter, inverted: true, componentEnabled: false, strokeY: y), true),
+    ];
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void MasksRenderTheSamePhotoWhenOnlyIdleLayersDiffer()
+    {
+        var active = PaintedLayer(Brighter, strokeY: 0.1);
+        foreach (var (name, layer, changesPhoto) in LayerEffects)
+        {
+            var stack = new LocalMaskStackSettings([active, layer(0.3)]);
+            Assert.True(changesPhoto != stack.RendersSamePixels(new([active])), name);
+            Assert.True(changesPhoto != stack.RendersSamePixels(new([active, layer(0.7)])), name);
+            Assert.True(changesPhoto != stack.RendersSamePixels(new([layer(0.3), active])), name);
+        }
+        foreach (var adjustments in new LocalMaskAdjustments[]
+        {
+            new(Contrast: 0.1), new(Highlights: 0.1), new(Shadows: 0.1), new(BlackPoint: 0.1), new(WhitePoint: 0.1),
+            new(Temperature: 1), new(Tint: 1), new(Saturation: 0.1), new(HueShift: 1), new(Texture: 0.1), new(Clarity: 0.1),
+            new(Dehaze: 0.1), new(Sharpening: 0.1), new(Denoise: 0.1)
+        })
+            Assert.False(new LocalMaskStackSettings([PaintedLayer(adjustments)]).RendersSamePixels(new()), adjustments.ToString());
+
+        // 核心解不开任何一层的图像蒙版时整张照片都不渲染，关掉的图层也一样。
+        LocalMaskStackSettings Image(string data) => new([
+            new LocalMaskLayer(id: "m", enabled: false, components: [
+                new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "r", raster: new LocalMaskRasterParams(3, 2, data))
+            ])
+        ]);
+        Assert.True(Image("eJxjcGj4L6AAAAaDAfA=").RendersSamePixels(Image("eJxjcGj4L6AAAAaDAfA=")));
+        Assert.False(Image("eJxjcGj4L6AAAAaDAfA=").RendersSamePixels(Image("AAAA")));
+        Assert.False(Image("AAAA").RendersSamePixels(new()));
+
+        AdjustmentSnapshot Snapshot(LocalMaskStackSettings masks, double exposure) =>
+            new Adjustments { LocalMasks = masks }.Capture() with { DisplayChromaDenoise = exposure > 0 ? 1 : 0 };
+        var idle = new LocalMaskStackSettings([PaintedLayer(new())]);
+        Assert.True(Snapshot(new(), 0).RendersSamePixels(Snapshot(idle, 0)));
+        Assert.False(Snapshot(new(), 0).SameAs(Snapshot(idle, 0)));
+        Assert.False(Snapshot(new(), 0).RendersSamePixels(Snapshot(idle, 1)));
+        Assert.False(Snapshot(new(), 0).RendersSamePixels(Snapshot(new([active]), 0)));
+    }
+
     [Fact]
     [Trait("Category", "Model")]
     public void LocalMaskCanvasMathAndStage4ProbeMathWorkCleanly()
@@ -502,6 +572,35 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.Equal(35.0, edits.GetProperty("denoise").GetProperty("wavelet").GetProperty("luma").GetDouble(), 6);
         Assert.Equal(2, edits.GetProperty("spot_heal").GetProperty("items").GetArrayLength());
     }
+
+    [Fact]
+    [Trait("Category", "Native")]
+    public void IdleLayerRuleAgreesWithThePixelsTheCoreRenders() => RunSta(() =>
+    {
+        var photo = Path.Combine(Path.GetTempPath(), "rawlab-idle-mask-" + Guid.NewGuid().ToString("N") + ".png");
+        try
+        {
+            var gray = Enumerable.Repeat((byte)96, 96 * 64 * 4).ToArray();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(96, 64, 96, 96, PixelFormats.Bgr32, null, gray, 96 * 4)));
+            using (var stream = File.Create(photo)) encoder.Save(stream);
+            using var engine = new RenderEngine(0);
+            byte[] Render(LocalMaskStackSettings masks)
+            {
+                var image = engine.Render(photo, new Adjustments { LocalMasks = masks }, null, 96)!.Image;
+                var pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
+                new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, image.PixelWidth * 4, 0);
+                return pixels;
+            }
+            var plain = Render(new());
+            foreach (var (name, layer, changesPhoto) in LayerEffects)
+                Assert.True(changesPhoto != Render(new([layer(0.5)])).SequenceEqual(plain), name);
+        }
+        finally
+        {
+            File.Delete(photo);
+        }
+    });
 
     [Fact]
     [Trait("Category", "Native")]

@@ -304,7 +304,7 @@ extension EditorModel {
 struct MacExactPreviewCache {
     struct Scope: Equatable {
         let source: MacReferenceSource
-        let editRevision: UUID
+        let photoRevision: UUID
         let look: OriginalFileIdentity?
     }
 
