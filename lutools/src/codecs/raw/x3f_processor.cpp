@@ -42,8 +42,7 @@ std::optional<uint32_t> x3fPipelineForModel(const std::string& model) {
         upper.erase(0, 6);
         trim(upper);
     }
-    if (upper.find("MERRILL") != std::string::npos || upper == "SD1" ||
-        upper == "DP1M" || upper == "DP2M" || upper == "DP3M" || upper == "SD1M") return 2;
+    if (upper.find("MERRILL") != std::string::npos || upper == "SD1") return 2;
     if (upper.find("QUATTRO") != std::string::npos) return 1;
     if (upper == "DP1" || upper == "DP1S" || upper == "DP1X" ||
         upper == "DP2" || upper == "DP2S" || upper == "DP2X" ||

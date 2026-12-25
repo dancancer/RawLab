@@ -170,9 +170,7 @@ void familyDispatchCapabilities() {
              "DP1", "SIGMA DP1", "DP1S", "SIGMA DP1S", "DP1X", "SIGMA DP1X",
              "DP2", "SIGMA DP2", "DP2S", "SIGMA DP2S", "DP2X", "SIGMA DP2X",
              "SD9", "SIGMA SD9", "SD10", "SIGMA SD10", "SD14", "SIGMA SD14", "SD15", "SIGMA SD15",
-             "SD1", "SIGMA SD1", "SD1M", "SIGMA SD1M", "DP1M", "SIGMA DP1M",
-             "DP2M", "SIGMA DP2M", "DP3M", "SIGMA DP3M",
-             "DP2 Merrill", "SIGMA SD1 Merrill",
+             "SD1", "SIGMA SD1", "DP2 Merrill", "SIGMA SD1 Merrill",
              "dp2 Quattro", "sd Quattro H"}) {
         require(sony2fuji::x3fModelSupported(supported) == available,
                 "Sigma Foveon Classic/Merrill/Quattro models use Normal when available");
@@ -267,6 +265,29 @@ void librawLoadErrorDiagnostics() {
     require(arwStatus != SONY2FUJI_STATUS_OK, "broken ARW must fail");
     require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
             "non-X3F RAW failure must not populate x3f_error");
+
+    const auto dngFixture = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "linear-uncompressed.dng";
+    if (std::filesystem::exists(dngFixture)) {
+        const auto disguisedX3f = temp.path / "disguised.X3F";
+        std::filesystem::copy_file(dngFixture, disguisedX3f);
+        auto disguisedPath = disguisedX3f.u8string();
+        auto anchorReq = makeRequest(disguisedPath.c_str());
+        anchorReq.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+        require(sony2fuji_session_set_raw_exposure_mode(s.get(), SONY2FUJI_EXPOSURE_PREVIEW) == SONY2FUJI_STATUS_OK,
+                "set raw exposure preview mode");
+        const auto anchorStatus = sony2fuji_process(s.get(), &anchorReq, &buf);
+        require(anchorStatus != SONY2FUJI_STATUS_OK, "non-FOVb .X3F preview anchor must fail");
+        require(std::string(sony2fuji_session_x3f_error(s.get())).find("FOVb") != std::string::npos,
+                "preview-anchor X3F failure must preserve x3f_error");
+
+        sony2fuji::RAWProcessor reused;
+        int w = 0, h = 0; uint64_t px = 0;
+        reused.loadFile(dngFixture.u8string());
+        require(reused.getWidth() > 0, "baseline RAWProcessor loaded DNG before X3F HDR probe");
+        require(reused.inspectCameraHDR(x3fPath, w, h, px) == sony2fuji::ErrorCode::InvalidFormat,
+                "reused RAWProcessor rejects FOVb X3F in inspectCameraHDR");
+        require(reused.getWidth() == 0, "inspectCameraHDR short-circuit invalidates prior RAWProcessor state");
+    }
     std::cout << "PASS X3F LibRaw load error diagnostics\n";
 }
 
@@ -303,6 +324,26 @@ void merrillHeaderVariants(const char* source) {
         require(rendered.width > 0 && rendered.height > 0 && !rendered.pixels.empty(),
                 "Merrill variant rendered non-empty pixels");
     };
+
+    {
+        const auto lazyFail = temp.path / "lazy_reopen_fail.x3f";
+        std::filesystem::copy_file(std::filesystem::u8path(source), lazyFail);
+        std::filesystem::permissions(lazyFail, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+        sony2fuji::RAWProcessor proc;
+        require(proc.loadFile(lazyFail.u8string(), sony2fuji::X3fMode::Normal) == sony2fuji::ErrorCode::Success,
+                "metadata-only Normal X3F load succeeds before lazy reopen failure");
+        {
+            std::ofstream trunc(lazyFail, std::ios::binary | std::ios::trunc);
+            trunc.write("FOVb\0\0\0\0", 8);
+        }
+        sony2fuji::RAWProcessOptions legacyOpts;
+        legacyOpts.x3fMode = sony2fuji::X3fMode::Legacy;
+        sony2fuji::ImageData out;
+        require(proc.process(legacyOpts, out) != sony2fuji::ErrorCode::Success,
+                "lazy Legacy reopen fails after source truncation");
+        require(proc.getLastError().find("LibRaw open failed:") != std::string::npos,
+                "ensureIdentificationMode failure preserves LibRaw open reason");
+    }
 
     auto writeFloat = [](std::fstream& file, int slot, float value) {
         file.seekp(168 + slot * 4);

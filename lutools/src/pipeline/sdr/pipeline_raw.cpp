@@ -572,8 +572,8 @@ RenderStatus Pipeline::loadRawImage(
             const ErrorCode anchorResult = estimateRawPreviewAnchor(
                 processor, wbOptions, actualHalfDecode, rawNoiseReduction, *state_, *rawCache_, anchorBaselineEv);
             if (anchorResult != ErrorCode::Success) {
-                rawCache_->rawProcessor.reset();
-                rawCache_->processorKey.clear();
+                captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
+                rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
                 return mapErrorCode(anchorResult);
             }
             computedAnchor = true;

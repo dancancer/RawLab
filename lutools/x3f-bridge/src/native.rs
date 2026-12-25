@@ -81,62 +81,15 @@ fn wb_alias(wb: &CStr) -> Option<&'static CStr> {
     }
 }
 
-unsafe fn has_camf_wb_entry(raw: *mut sys::x3f_t, list: &CStr, wb: *mut c_char) -> bool {
-    let mut matrix_name: *mut c_char = ptr::null_mut();
-    if unsafe { sys::x3f_get_camf_property(raw, list.as_ptr().cast_mut(), wb, &mut matrix_name) }
-        != 0
-    {
-        return true;
-    }
-    let name = unsafe { CStr::from_ptr(wb) };
-    if name == c"Daylight" {
-        return unsafe {
-            sys::x3f_get_camf_property(
-                raw,
-                list.as_ptr().cast_mut(),
-                c"Sunlight".as_ptr().cast_mut(),
-                &mut matrix_name,
-            )
-        } != 0;
-    }
-    if name == c"Sunlight" {
-        return unsafe {
-            sys::x3f_get_camf_property(
-                raw,
-                list.as_ptr().cast_mut(),
-                c"Daylight".as_ptr().cast_mut(),
-                &mut matrix_name,
-            )
-        } != 0;
-    }
-    false
-}
-
 unsafe fn camf_supports_wb(raw: *mut sys::x3f_t, wb: *mut c_char) -> bool {
     if wb.is_null() {
         return false;
     }
-    let has_gains = unsafe { has_camf_prop_list(raw, c"WhiteBalanceGains") };
-    let has_cc = unsafe { has_camf_prop_list(raw, c"WhiteBalanceColorCorrections") };
-    if has_gains {
-        let gain_ok = unsafe { has_camf_wb_entry(raw, c"WhiteBalanceGains", wb) };
-        let cc_ok = !has_cc || unsafe { has_camf_wb_entry(raw, c"WhiteBalanceColorCorrections", wb) };
-        if gain_ok && cc_ok {
-            return true;
-        }
-    }
-    if unsafe { has_camf_prop_list(raw, c"DP1_WhiteBalanceGains") } {
-        let gain_ok = unsafe { has_camf_wb_entry(raw, c"DP1_WhiteBalanceGains", wb) };
-        let has_dp1_cc = unsafe { has_camf_prop_list(raw, c"DP1_WhiteBalanceColorCorrections") };
-        let cc_ok = !has_dp1_cc
-            || unsafe { has_camf_wb_entry(raw, c"DP1_WhiteBalanceColorCorrections", wb) };
-        if gain_ok && cc_ok {
-            return true;
-        }
-    }
+    let mut gain = [0.0_f64; 3];
+    let mut bmt_to_xyz = [0.0_f64; 9];
     unsafe {
-        has_camf_wb_entry(raw, c"WhiteBalanceIlluminants", wb)
-            && has_camf_wb_entry(raw, c"WhiteBalanceCorrections", wb)
+        sys::x3f_get_gain(raw, wb, gain.as_mut_ptr()) != 0
+            && sys::x3f_get_bmt_to_xyz(raw, wb, bmt_to_xyz.as_mut_ptr()) != 0
     }
 }
 
@@ -413,14 +366,48 @@ mod tests {
         out
     }
 
-    fn build_synthetic_merrill_x3f_with_lists(
+    fn encode_camf_float_matrix(name: &str, dims: &[u32], values: &[f32]) -> Vec<u8> {
+        let mut name_bytes = name.as_bytes().to_vec();
+        name_bytes.push(0);
+        let name_offset = 20_u32;
+        let value_offset = name_offset + name_bytes.len() as u32;
+        let data_offset = value_offset + 12 + (dims.len() as u32) * 12;
+        let entry_size = data_offset + (values.len() as u32) * 4;
+        let mut out = Vec::with_capacity(entry_size as usize);
+        out.extend_from_slice(b"CMbM");
+        out.extend_from_slice(&0x10000_u32.to_le_bytes());
+        out.extend_from_slice(&entry_size.to_le_bytes());
+        out.extend_from_slice(&name_offset.to_le_bytes());
+        out.extend_from_slice(&value_offset.to_le_bytes());
+        out.extend_from_slice(&name_bytes);
+        out.extend_from_slice(&3_u32.to_le_bytes());
+        out.extend_from_slice(&(dims.len() as u32).to_le_bytes());
+        out.extend_from_slice(&data_offset.to_le_bytes());
+        for (idx, &size) in dims.iter().enumerate() {
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&name_offset.to_le_bytes());
+            out.extend_from_slice(&(idx as u32).to_le_bytes());
+        }
+        for &v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    fn build_synthetic_merrill_x3f_with_camf_entries(
         header_wb: &str,
-        lists: &[(&str, &[&str])],
+        lists: &[(&str, &[(&str, &str)])],
+        matrices: &[(&str, &[u32])],
     ) -> Vec<u8> {
+        const GAIN_VEC: [f32; 3] = [1.0, 1.0, 1.0];
+        const IDENTITY_3X3: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let mut plain_camf = Vec::new();
-        for (list_name, camf_wbs) in lists {
-            let entries: Vec<(&str, &str)> = camf_wbs.iter().map(|&wb| (wb, "VAL")).collect();
-            plain_camf.extend_from_slice(&encode_camf_property_list(list_name, &entries));
+        for (list_name, entries) in lists {
+            plain_camf.extend_from_slice(&encode_camf_property_list(list_name, entries));
+        }
+        for (mat_name, dims) in matrices {
+            let vals: &[f32] = if dims.len() == 1 { &GAIN_VEC } else { &IDENTITY_3X3 };
+            plain_camf.extend_from_slice(&encode_camf_float_matrix(mat_name, dims, vals));
         }
 
         let crypt_key: u32 = 0x1234_5678;
@@ -465,98 +452,147 @@ mod tests {
 
     #[test]
     fn resolve_effective_wb_exercises_real_x3f_sys_camf_parser() {
+        const D1: &[u32] = &[3];
+        const D2: &[u32] = &[3, 3];
         let dir = std::env::temp_dir().join(format!(
             "rawlab-x3f-camf-wb-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let cancel = AtomicBool::new(false);
-        let cases: &[(&str, &[(&str, &[&str])], Option<&str>)] = &[
+        let std_mats: &[(&str, &[u32])] = &[("GAIN", D1), ("CC", D2)];
+        let cases: &[(&str, &[(&str, &[(&str, &str)])], &[(&str, &[u32])], Option<&str>)] = &[
             (
                 "Auto",
                 &[
-                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceGains", &[("Auto", "GAIN"), ("Sunlight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Auto", "CC"), ("Sunlight", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 None,
             ),
             (
                 "Daylight",
                 &[
-                    ("WhiteBalanceGains", &["Sunlight", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                    ("WhiteBalanceGains", &[("Sunlight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Sunlight", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 None,
+            ),
+            (
+                "Sunlight",
+                &[
+                    ("WhiteBalanceGains", &[("Daylight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Daylight", "CC"), ("Shade", "CC")]),
+                ],
+                std_mats,
+                Some("Daylight"),
+            ),
+            (
+                "ColorTemp",
+                &[
+                    ("WhiteBalanceGains", &[("Daylight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Daylight", "CC"), ("Shade", "CC")]),
+                ],
+                std_mats,
+                Some("Daylight"),
+            ),
+            (
+                "Custom",
+                &[
+                    ("WhiteBalanceGains", &[("Custom", "MISSING_GAIN"), ("Auto", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Custom", "CC"), ("Auto", "CC")]),
+                ],
+                std_mats,
+                Some("Auto"),
+            ),
+            (
+                "Custom",
+                &[
+                    ("WhiteBalanceGains", &[("Custom", "GAIN"), ("Auto", "GAIN")]),
+                    ("DP1_WhiteBalanceColorCorrections", &[("Auto", "CC")]),
+                ],
+                std_mats,
+                Some("Auto"),
             ),
             (
                 "Shadow",
                 &[
-                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceGains", &[("Auto", "GAIN"), ("Sunlight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Auto", "CC"), ("Sunlight", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 Some("Shade"),
             ),
             (
                 "Florescent",
                 &[
-                    ("WhiteBalanceGains", &["Auto", "Fluorescent"]),
-                    ("WhiteBalanceColorCorrections", &["Auto", "Fluorescent"]),
+                    ("WhiteBalanceGains", &[("Auto", "GAIN"), ("Fluorescent", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Auto", "CC"), ("Fluorescent", "CC")]),
                 ],
+                std_mats,
                 Some("Fluorescent"),
             ),
             (
                 "AutoLSP",
                 &[
-                    ("WhiteBalanceGains", &["Auto", "Sunlight"]),
-                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight"]),
+                    ("WhiteBalanceGains", &[("Auto", "GAIN"), ("Sunlight", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Auto", "CC"), ("Sunlight", "CC")]),
                 ],
+                std_mats,
                 Some("Auto"),
             ),
             (
                 "ColorTemp",
                 &[
-                    ("WhiteBalanceGains", &["Auto", "Sunlight", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Auto", "Sunlight", "Shade"]),
+                    ("WhiteBalanceGains", &[("Auto", "GAIN"), ("Sunlight", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Auto", "CC"), ("Sunlight", "CC")]),
                 ],
+                std_mats,
                 Some("Auto"),
             ),
             (
                 "Monochrome",
                 &[
-                    ("WhiteBalanceGains", &["Sunlight", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                    ("WhiteBalanceGains", &[("Sunlight", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Sunlight", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 Some("Sunlight"),
             ),
             (
                 "ColorTemp",
                 &[
-                    ("WhiteBalanceGains", &["Overcast", "Shade"]),
-                    ("WhiteBalanceColorCorrections", &["Overcast", "Shade"]),
+                    ("WhiteBalanceGains", &[("Overcast", "GAIN"), ("Shade", "GAIN")]),
+                    ("WhiteBalanceColorCorrections", &[("Overcast", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 Some("Overcast"),
             ),
             (
                 "ColorTemp",
                 &[
-                    ("DP1_WhiteBalanceGains", &["Sunlight", "Shade"]),
-                    ("DP1_WhiteBalanceColorCorrections", &["Sunlight", "Shade"]),
+                    ("DP1_WhiteBalanceGains", &[("Sunlight", "GAIN"), ("Shade", "GAIN")]),
+                    ("DP1_WhiteBalanceColorCorrections", &[("Sunlight", "CC"), ("Shade", "CC")]),
                 ],
+                std_mats,
                 Some("Sunlight"),
             ),
             (
                 "Shadow",
                 &[
-                    ("WhiteBalanceIlluminants", &["Shade", "Auto"]),
-                    ("WhiteBalanceCorrections", &["Shade", "Auto"]),
+                    ("WhiteBalanceIlluminants", &[("Shade", "CC"), ("Auto", "CC")]),
+                    ("WhiteBalanceCorrections", &[("Shade", "CC"), ("Auto", "CC")]),
                 ],
+                &[("CC", D2)],
                 Some("Shade"),
             ),
-            ("ColorTemp", &[("OtherCameraProps", &["Model"])], None),
+            ("ColorTemp", &[("OtherCameraProps", &[("Model", "DP2M")])], &[], None),
         ];
-        for (idx, (header_wb, lists, expected)) in cases.iter().enumerate() {
+        for (idx, (header_wb, lists, matrices, expected)) in cases.iter().enumerate() {
             let path = dir.join(format!("case-{idx}.x3f"));
-            let data = build_synthetic_merrill_x3f_with_lists(header_wb, lists);
+            let data = build_synthetic_merrill_x3f_with_camf_entries(header_wb, lists, matrices);
             std::fs::write(&path, &data).unwrap();
             let control = Control::new(&cancel);
             let reader = open(&path, control).expect("synthetic X3F opens via x3f-sys");
@@ -572,7 +608,7 @@ mod tests {
                 };
                 assert_eq!(
                     actual, *expected,
-                    "header_wb={header_wb} lists={lists:?}"
+                    "case={idx} header_wb={header_wb} lists={lists:?}"
                 );
             }
             let _ = std::fs::remove_file(&path);

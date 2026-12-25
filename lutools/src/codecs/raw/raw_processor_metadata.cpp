@@ -168,7 +168,7 @@ ErrorCode RAWProcessor::Impl::inspectFile(const std::string& filepath) {
 ErrorCode RAWProcessor::Impl::inspectCameraHDR(
     const std::string& filepath, int& width, int& height, uint64_t& sensorPixels
 ) {
-    if (hasX3fSignature(filepath)) return ErrorCode::InvalidFormat;
+    if (hasX3fSignature(filepath)) { invalidateState(); return ErrorCode::InvalidFormat; }
     const auto status = loadFile(filepath, X3fMode::Legacy, true);
     if (status != ErrorCode::Success) return status;
     auto& data = rawProcessor_->imgdata;
@@ -648,9 +648,11 @@ ErrorCode RAWProcessor::Impl::ensureIdentificationMode(bool cameraWB, bool autoW
     const bool needsCalibration = !sourceUnpacked_;
     const int ret = openAndUnpack(cameraWB, autoWB);
     if (ret != LIBRAW_SUCCESS) {
-        std::cerr << "无法重新加载 RAW 文件: " << libraw_strerror(ret) << std::endl;
+        const char* reason = libraw_strerror(ret);
+        std::cerr << "无法重新加载 RAW 文件: " << (reason ? reason : "unknown error") << std::endl;
         invalidateState();
         if (ret == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
+        lastError_ = std::string("LibRaw open failed: ") + (reason && *reason ? reason : "unknown error");
         return decodeError(ret);
     }
     identificationCameraWB_ = cameraWB;
