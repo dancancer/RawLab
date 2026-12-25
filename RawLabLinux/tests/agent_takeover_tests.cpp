@@ -1062,7 +1062,7 @@ void AgentTakeoverTests::testTakeoverApprovalUsesLiveMasksForMaskStack() {
     rawlab::DarkroomState withMask;
     withMask.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(R"({"layers":[{"id":"subject",
         "components":[{"id":"person","kind":"raster","op":"add","enabled":true,"inverted":false,"opacity":100,
-        "raster":{"width":3,"height":2,"data":"eJxjcGj4L6AAAAaDAfA=","source":"test/0"}}],
+        "raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0"}}],
         "adjustments":{"exposure_ev":0.5}}]})").object());
     rawlab::EditStoreBridge store;
     store.setDataDir(QDir(tmp.path()).filePath(QStringLiteral("data")));

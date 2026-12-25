@@ -1754,7 +1754,7 @@ void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {
         QFAIL("replace without local.masks on masked photo must require confirmation");
     } catch (const rawlab::AgentRpcException& ex) {
         QCOMPARE(ex.code(), rawlab::AgentRpcErrorCode::JumpConfirmationRequired);
-        QVERIFY(ex.extraData().value(QStringLiteral("reasons")).toArray().contains(QStringLiteral("mask_stack_replace")));
+        QVERIFY(ex.data().value(QStringLiteral("reasons")).toArray().contains(QStringLiteral("mask_stack_replace")));
     }
     QVERIFY(state.params == before.params);
 
@@ -1774,7 +1774,7 @@ void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {
 void LocalMasksSpotHealTests::testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve() {
     rawlab::CatalogRepository catalog;
     const QJsonObject customCurve = QJsonDocument::fromJson(
-        R"({"mode":"custom","points":[{"x":0,"y":0},{"x":0.5,"y":0.72},{"x":1,"y":1}]})").object();
+        R"({"mode":"custom","points":[[0,0],[0.5,0.72],[1,1]]})").object();
     const QJsonObject richAdj{
         {QStringLiteral("exposure_ev"), 0.5},
         {QStringLiteral("contrast"), 0.25},
@@ -1898,7 +1898,7 @@ void LocalMasksSpotHealTests::testImageMaskRefusalsLocalizedInUiAndEnglishInProt
     // 3. 多份蒙版列表：对外保持英文，uiMessage 本地化。
     try {
         (void)rawlab::AgentParameterMapper::applyChanges(
-            QJsonObject{{QStringLiteral("local.masks"), listed}, {QStringLiteral("masks"), QJsonDocument::fromJson(R"([{"id":"z","components":[]}])").array()}},
+            QJsonObject{{QStringLiteral("local.masks"), listed}, {QStringLiteral("mask_stack"), QJsonDocument::fromJson(R"([{"id":"z","components":[]}])").array()}},
             state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
         QFAIL("multiple mask lists must throw");
     } catch (const rawlab::AgentRpcException& ex) {
@@ -1967,14 +1967,15 @@ void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() 
             {"id":"subject","name":"Subject","enabled":true,"inverted":false,"amount":80,
              "components":[
                 {"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0","rect":[0.1,0.25,0.7,1]}},
-                {"id":"dog","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpjYPh/gAAAA/8Bvw==","source":"test/1"}}
+                {"id":"dog","kind":"raster","op":"add","raster":{"width":3,"height":2,"encoding":"zlib-r8","data":"eJxjcGj4L6AAAAaDAfA=","source":"test/1"}}
              ],
-             "adjustments":{"exposure_ev":0.5,"contrast":0.25,"highlights":-0.3,"shadows":0.35,"clarity":0.2,"tone_curve":{"mode":"custom","points":[{"x":0,"y":0},{"x":0.5,"y":0.72},{"x":1,"y":1}]}}},
+             "adjustments":{"exposure_ev":0.5,"contrast":0.25,"highlights":-0.3,"shadows":0.35,"clarity":0.2,"tone_curve":{"mode":"custom","points":[[0,0],[0.5,0.72],[1,1]]}}},
             {"id":"sky","name":"Sky","enabled":true,"inverted":false,"amount":90,
              "components":[{"id":"grad","kind":"linear_gradient","op":"add"}],
-             "adjustments":{"exposure_ev":-0.4,"contrast":0.15,"saturation":-0.1,"tone_curve":{"mode":"custom","points":[{"x":0,"y":0},{"x":0.45,"y":0.32},{"x":1,"y":1}]}}}
+             "adjustments":{"exposure_ev":-0.4,"contrast":0.15,"saturation":-0.1,"tone_curve":{"mode":"custom","points":[[0,0],[0.45,0.32],[1,1]]}}}
         ]})"
     ).object());
+    QCOMPARE(state.params.localMasks.layers.size(), size_t{2});
     rawlab::SpotHealItemState heal{};
     heal.id = "dust-1";
     heal.radius = 0.02f;
@@ -1991,7 +1992,8 @@ void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() 
 
     const auto listedLayers = [&](const rawlab::DarkroomState& s) -> QJsonArray {
         const QJsonObject snap = rawlab::AgentParameterMapper::snapshotStatePayload(s, QStringLiteral("/tmp/a.png"), QStringLiteral("w"), false, false, {});
-        return snap.value(QStringLiteral("state_ui")).toObject().value(QStringLiteral("local.masks")).toObject().value(QStringLiteral("layers")).toArray();
+        const QJsonValue masks = snap.value(QStringLiteral("state_ui")).toObject().value(QStringLiteral("local.masks"));
+        return masks.isArray() ? masks.toArray() : masks.toObject().value(QStringLiteral("layers")).toArray();
     };
 
     SplitMix64 rng{0x5241574C41423432ULL};
@@ -2010,9 +2012,9 @@ void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() 
                 state.params.localMasks.layers[idx].adjustments.toneCurve = rawlab::ToneCurveShape::fromJson(QJsonObject{
                     {QStringLiteral("mode"), QStringLiteral("custom")},
                     {QStringLiteral("points"), QJsonArray{
-                        QJsonObject{{QStringLiteral("x"), 0.0}, {QStringLiteral("y"), 0.0}},
-                        QJsonObject{{QStringLiteral("x"), 0.5}, {QStringLiteral("y"), midY}},
-                        QJsonObject{{QStringLiteral("x"), 1.0}, {QStringLiteral("y"), 1.0}}
+                        QJsonArray{0.0, 0.0},
+                        QJsonArray{0.5, midY},
+                        QJsonArray{1.0, 1.0}
                     }}
                 });
             } else {
@@ -2127,7 +2129,7 @@ void LocalMasksSpotHealTests::testRandomInterleavedAgentAndUserEditsInvariant() 
             } else {
                 req = QJsonObject{
                     {QStringLiteral("local.masks"), layers},
-                    {QStringLiteral("masks"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("z")}, {QStringLiteral("components"), QJsonArray{}}}}},
+                    {QStringLiteral("mask_stack"), QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("z")}, {QStringLiteral("components"), QJsonArray{}}}}},
                     {QStringLiteral("light.contrast"), 5.0}
                 };
             }
