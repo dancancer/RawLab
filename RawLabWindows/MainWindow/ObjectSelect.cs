@@ -62,6 +62,7 @@ public partial class MainWindow
     internal void StepBackObjectSelectForTests() => StepBackObjectSelect();
     internal void DownloadObjectModelForTests() => DownloadObjectModel();
     internal bool CanSelectObjectForTests => CanSelectObject;
+    internal void ApplyAdoptedEditToUiForTests(PhotoEditState saved) => ApplyAdoptedEditToUi(saved, documentController.CurrentEditRecord);
 
     private ObjectMaskModel ObjectModel => objectMaskModel ??= ObjectMaskModel.Create(documentController.Paths.ObjectMaskModelDirectory);
     private bool IsObjectSelectOpen => objectSelectState.IsOpen;
