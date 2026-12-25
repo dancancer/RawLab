@@ -285,6 +285,20 @@ bool LocalAdjustmentsState::isDefault() const noexcept {
            n.dehaze == 0.0f && n.sharpening == 0.0f && n.denoise == 0.0f && n.toneCurve.isIdentity();
 }
 
+bool LocalAdjustmentsState::active() const noexcept {
+    if (exposureEv != 0.0f || contrast != 0.0f || highlights != 0.0f || shadows != 0.0f ||
+        blackPoint != 0.0f || whitePoint != 0.0f || temperature != 0.0f || tint != 0.0f ||
+        saturation != 0.0f || hueShift != 0.0f || texture != 0.0f || clarity != 0.0f ||
+        dehaze != 0.0f || sharpening != 0.0f || denoise != 0.0f) {
+        return true;
+    }
+    // 核心对曲线逐点精确比较，不能用带容差的 isIdentity()。
+    if (toneCurve.mode != ToneCurveMode::Custom || !toneCurve.isValid()) return false;
+    const auto& pts = toneCurve.points;
+    return pts.front().x != 0.0 || pts.back().x != 1.0 ||
+           std::any_of(pts.begin(), pts.end(), [](const ToneCurvePoint& p) { return p.x != p.y; });
+}
+
 LocalAdjustmentsState LocalAdjustmentsState::normalized() const {
     LocalAdjustmentsState out{};
     out.exposureEv = clampF(exposureEv, -4.0f, 4.0f, 0.0f);
@@ -317,6 +331,13 @@ bool LocalAdjustmentsState::operator==(const LocalAdjustmentsState& other) const
            floatBitsEq(a.texture, b.texture) && floatBitsEq(a.clarity, b.clarity) &&
            floatBitsEq(a.dehaze, b.dehaze) && floatBitsEq(a.sharpening, b.sharpening) &&
            floatBitsEq(a.denoise, b.denoise) && a.toneCurve == b.toneCurve;
+}
+
+bool LocalMaskLayerState::active() const noexcept {
+    if (!enabled || amount <= 0.0f) return false;
+    const bool maskActive = inverted || std::any_of(components.begin(), components.end(),
+        [](const MaskComponentState& c) { return c.enabled && c.opacity > 0.0f; });
+    return maskActive && adjustments.active();
 }
 
 size_t LocalMaskLayerState::brushPointCount() const noexcept {
@@ -387,6 +408,26 @@ bool LocalMaskStackState::rastersValid() const noexcept {
         }
     }
     return rastersFitBudget();
+}
+
+bool LocalMaskStackState::rendersSamePixels(const LocalMaskStackState& other) const {
+    const auto parts = [](const LocalMaskStackState& stack) {
+        std::vector<const LocalMaskLayerState*> active;
+        std::vector<const RasterMaskParams*> rasters;
+        for (const auto& l : stack.layers) {
+            if (l.active()) active.push_back(&l);
+            for (const auto& c : l.components) {
+                if (c.kind == MaskComponentKind::Raster) rasters.push_back(c.raster.get());
+            }
+        }
+        return std::pair{std::move(active), std::move(rasters)};
+    };
+    const auto [active, rasters] = parts(*this);
+    const auto [otherActive, otherRasters] = parts(other);
+    // 核心会因为任何一层的图像蒙版损坏或超限拒绝整张照片，不活动的图层也算。
+    return rasters == otherRasters &&
+           std::equal(active.begin(), active.end(), otherActive.begin(), otherActive.end(),
+                      [](const LocalMaskLayerState* a, const LocalMaskLayerState* b) { return *a == *b; });
 }
 
 LocalMaskStackState LocalMaskStackState::normalized() const {

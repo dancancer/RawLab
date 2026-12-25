@@ -246,6 +246,7 @@ public partial class MainWindow
             previewController.BeforeKeyDown = true;
         if (e.Key == Key.Escape)
         {
+            if (ResultCanvas.CancelLocalDrag()) { e.Handled = true; return; }
             if (ProcessingPopup.IsOpen || HistogramPopup.IsOpen) { ProcessingPopup.IsOpen = HistogramPopup.IsOpen = false; e.Handled = true; return; }
             if (workspaceController.WorkspaceLayout.LibraryAt(WorkspaceWidth) == LibraryPresentation.Drawer && DismissWorkspaceTransient()) { e.Handled = true; return; }
             if (inspectorController.QuickPresetsVisible) { CloseQuickPresets(); e.Handled = true; return; }

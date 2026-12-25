@@ -90,7 +90,9 @@ extension EditorModel {
         let work = renderWork(file: file, preview: preview,
                               edge: renderPreviewLongEdge,
                               pass: interactive ? .interactive : .exact)
-        exactPreviewCache.useScope(work.previewScope)
+        if interactive, !previewOutdated, let latest = scheduler.latest?.value, work.rendersSamePhoto(as: latest) { return refreshBusy() }
+        // 粗略画面不进缓存；画面真的改了时，换 photoRevision 已经把缓存清掉。
+        if !interactive { exactPreviewCache.useScope(work.previewScope) }
         _ = submitScheduledRender(work, fileID: file.standardizedFileURL.path, pass: work.pass)
         error = nil
         if interactive || exactPreviewCache.frames(for: work) != nil {
@@ -123,7 +125,7 @@ extension EditorModel {
             source.modified != nil && source.size != nil
         let lookIdentity = eligibleForExactScope ? effectiveLUT.flatMap { try? OriginalFileIdentity($0) } : nil
         let scope: MacExactPreviewCache.Scope? = eligibleForExactScope && (effectiveLUT == nil || lookIdentity != nil)
-            ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
+            ? .init(source: source, photoRevision: photoRevision, look: lookIdentity) : nil
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
@@ -463,15 +465,9 @@ extension EditorModel {
                     settings.resolveRawNoiseReductionSupport(result.supportsRawNoiseReduction)
                     updatingMetadata = false
                 }
-                if completion == .publishExact, !request.value.editingGeometry,
-                   !degradedLook,
-                   let committedEdit, isRecordModified(committedEdit),
-                   committedEdit.state == editState(settings: request.value.settings),
-                   request.value.lut == nil || request.value.previewScope?.look == request.value.lut.flatMap({ try? OriginalFileIdentity($0) }) {
-                    completedEditPreview = (committedEdit, result.image)
-                }
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
+                shareCompletedEditPreview()
                 refreshScopesIfNeeded()
                 if completion == .publishInteractive {
                     statusState = .interactive(result.pixelWidth, result.pixelHeight)
@@ -508,8 +504,19 @@ extension EditorModel {
         }
     }
 
+    /// 屏幕上的完整画面属于当前调整时，直接交给缩略图，省掉一次渲染。
+    /// 缩略图只认已经写进磁盘的记录，所以要等保存完成；只改了不起作用的蒙版时不会再有新画面，由保存完成时补交。
+    func shareCompletedEditPreview() {
+        guard !hasPendingEditCommits, !previewOutdated, publishedResultTileRenderID == photoRevision,
+              let result, let shown = hslAcceptedRequest?.value, !shown.editingGeometry,
+              let committedEdit, isRecordModified(committedEdit), committedEdit.state == editState(settings: shown.settings),
+              shown.lut == nil || shown.previewScope?.look == shown.lut.flatMap({ try? OriginalFileIdentity($0) }) else { return }
+        completedEditPreview = .init(record: committedEdit, image: result.image)
+    }
+
     func refreshBusy() {
         busy = workerActive || scheduler.isBusy || viewportResizeWork != nil
+        updateRenderProgress()
         resumeHSLTargetKeys()
         resumeCurveTargetKeys()
     }
@@ -791,7 +798,7 @@ final class MacViewportTileEngine {
 
 extension EditorModel {
     var detailTileRenderID: UUID {
-        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : editRevision
+        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : photoRevision
     }
 
     func clearDetailTiles(evictCache: Bool = false, releaseEngine: Bool = false) {

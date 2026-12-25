@@ -49,10 +49,12 @@ public partial class MainWindow
         ResultCanvas.MaskStackChangedFromCanvas += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit);
         ResultCanvas.SpotHealChangedFromCanvas += (nextHeal, selIndex, commit) =>
         {
-            SpotHealEditor.SelectItem(selIndex);
+            // 选中会按已写入的设置刷新画布，所以先写入；反过来画布总慢一步，松手时污点退回上一次移动的位置。
             ApplySpotHealEdit(nextHeal, commit);
+            SpotHealEditor.SelectItem(selIndex);
         };
         ResultCanvas.SpotSelectionChangedFromCanvas += selIndex => SpotHealEditor.SelectItem(selIndex);
+        ResultCanvas.LocalDragCancelled += CancelEditGesture;
         ResultCanvas.MaskRangeEyedropperClicked += SampleMaskRangeAt;
         ResultCanvas.MaskRangeEyedropperCancelled += CancelMaskRangeEyedropper;
         ResultCanvas.MaskRangeEyedropperRejected += CancelMaskRangeEyedropper;
@@ -213,9 +215,10 @@ public partial class MainWindow
 
         documentController.Settings.LocalMasks = nextStack;
         InvalidateMaskOverlayCache();
-        RefreshControls();
+        // 先换编辑版本再刷新：RefreshControls 请求的蒙版区域只认当时的版本，照片不重新渲染时也没有第二次请求。
         MarkEdited();
-        Schedule();
+        RefreshControls();
+        if (!previewController.CoversMaskChange(PreviewHost)) Schedule();
     }
 
     private void ApplySpotHealEdit(SpotHealSettings nextHeal, bool commit)

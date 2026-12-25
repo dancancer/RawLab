@@ -69,6 +69,7 @@ public partial class MainWindow
         UpdateBusy: UpdateBusy,
         Report: Report,
         SetStatus: SetStatus,
+        RenderScheduled: () => developingStatusPending = true,
         DeliverRenderNotices: inspectorController.DeliverRenderNotices,
         AfterRenderFailure: inspectorController.AfterRenderFailure,
         ClearPendingAllReset: ClearPendingAllReset,
@@ -317,6 +318,7 @@ public partial class MainWindow
         MarkEdited();
         RefreshControls();
         Schedule();
+        RefreshRenderIndicator(atOnce: true);
     }
 
     private (Adjustments Settings, string? Lut)? ResolvePrefetchStateForPath(string path, OriginalIdentity identity)

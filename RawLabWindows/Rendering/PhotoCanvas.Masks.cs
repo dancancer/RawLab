@@ -18,6 +18,7 @@ public sealed partial class PhotoCanvas
     private readonly DrawingVisual localOverlayVisual = new();
 
     private BitmapSource? maskOverlayBitmap;
+    internal BitmapSource? MaskOverlayBitmapForTests => maskOverlayBitmap;
     private LocalCanvasEditMode localEditMode = LocalCanvasEditMode.None;
     private bool showMaskOverlay;
     private bool maskRangeEyedropperEnabled;
@@ -49,6 +50,7 @@ public sealed partial class PhotoCanvas
         LinearStart,
         LinearEnd,
         LinearMove,
+        NewLinear,
         RadialCenter,
         RadialRadiusX,
         RadialRadiusY,
@@ -59,7 +61,10 @@ public sealed partial class PhotoCanvas
         NewSpot
     }
 
+    // 在空白处按下后，移动够这个距离才算拖动，否则是单击。
+    private const double LocalDragThreshold = 4.0;
     private LocalDragKind localDragKind = LocalDragKind.None;
+    private bool localDragMoved;
     private Point localDragStartCanvas;
     private (double X, double Y) localDragStartSource;
     private LocalMaskLinearParams? localDragInitialLinear;
@@ -67,10 +72,12 @@ public sealed partial class PhotoCanvas
     private readonly List<LocalMaskPoint> activeBrushPoints = [];
     private readonly List<SpotHealPoint> activeSpotPoints = [];
     private int dragSpotItemIndex = -1;
+    internal Action? ReleaseMouseCaptureOverride { get; set; }
 
     internal event Action<LocalMaskStackSettings, bool>? MaskStackChangedFromCanvas;
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
     internal event Action<int>? SpotSelectionChangedFromCanvas;
+    internal event Action? LocalDragCancelled;
     internal event Action<Point>? MaskRangeEyedropperClicked;
     internal event Action? MaskRangeEyedropperCancelled;
     internal event Action? MaskRangeEyedropperRejected;
@@ -82,7 +89,7 @@ public sealed partial class PhotoCanvas
         {
             if (maskRangeEyedropperEnabled == value) return;
             maskRangeEyedropperEnabled = value;
-            if (value) CancelLocalDrag();
+            if (value) ResetLocalDrag();
             if (!GeometryEditing) UpdateCanvasCursor(lastHoverCanvasPoint);
             DrawLocalOverlay();
         }
@@ -112,7 +119,7 @@ public sealed partial class PhotoCanvas
         var modeChanged = localEditMode != mode;
         if (modeChanged)
         {
-            CancelLocalDrag();
+            ResetLocalDrag();
             if (mode != LocalCanvasEditMode.None)
             {
                 pendingZoomClick = false;
@@ -207,7 +214,7 @@ public sealed partial class PhotoCanvas
             ? localMaskStack.Layers[selectedMaskLayerIndex].Components[selectedMaskComponentIndex]
             : null;
 
-    private bool HandleLocalDown(Point point)
+    internal bool HandleLocalDown(Point point)
     {
         if (GeometryEditing || ComparisonEnabled || ImageBounds.IsEmpty)
             return false;
@@ -228,6 +235,7 @@ public sealed partial class PhotoCanvas
             return true;
         }
 
+        localDragStartCanvas = point;
         if (localEditMode == LocalCanvasEditMode.LocalMasks)
             return BeginLocalMaskDown(point);
 
@@ -249,7 +257,6 @@ public sealed partial class PhotoCanvas
             var pEnd = SourceNormToCanvas(lin.End.X, lin.End.Y);
             var pMid = new Point((pStart.X + pEnd.X) * 0.5, (pStart.Y + pEnd.Y) * 0.5);
             localDragInitialLinear = lin;
-            localDragStartCanvas = point;
             localDragStartSource = src;
 
             if ((point - pStart).Length <= 14) localDragKind = LocalDragKind.LinearStart;
@@ -257,14 +264,9 @@ public sealed partial class PhotoCanvas
             else if ((point - pMid).Length <= 14) localDragKind = LocalDragKind.LinearMove;
             else if (ImageBounds.Contains(point))
             {
-                localDragKind = LocalDragKind.LinearEnd;
-                var nextLin = lin with
-                {
-                    Start = LocalMaskPoint.Canonicalize(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3)),
-                    End = LocalMaskPoint.Canonicalize(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3))
-                };
-                localDragInitialLinear = nextLin;
-                ApplyLinearUpdate(nextLin, commit: false);
+                localDragKind = LocalDragKind.NewLinear;
+                var start = LocalMaskPoint.Canonicalize(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3));
+                localDragInitialLinear = lin with { Start = start, End = start };
             }
             else return false;
 
@@ -285,7 +287,6 @@ public sealed partial class PhotoCanvas
             var pRot = SourceNormToCanvas(rad.Center.X + (rad.RadiusX + 0.06) * cos, rad.Center.Y + (rad.RadiusX + 0.06) * sin);
 
             localDragInitialRadial = rad;
-            localDragStartCanvas = point;
             localDragStartSource = src;
 
             if ((point - pCenter).Length <= 14) localDragKind = LocalDragKind.RadialCenter;
@@ -359,7 +360,6 @@ public sealed partial class PhotoCanvas
         var src = CanvasToSourceNorm(point);
         if (src.SrcX is < 0 or > 1 || src.SrcY is < 0 or > 1) return false;
         localDragKind = LocalDragKind.NewSpot;
-        localDragStartCanvas = point;
         activeSpotPoints.Clear();
         activeSpotPoints.Add(new SpotHealPoint(Math.Clamp(src.SrcX, 0, 1), Math.Clamp(src.SrcY, 0, 1)));
         localHoverCanvasPoint = point;
@@ -368,7 +368,7 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalMove(Point point)
+    internal bool HandleLocalMove(Point point)
     {
         localHoverCanvasPoint = ImageBounds.Contains(point) ? point : null;
 
@@ -378,6 +378,11 @@ public sealed partial class PhotoCanvas
                 DrawLocalOverlay();
             return false;
         }
+        if (!TrackLocalDrag(point))
+        {
+            DrawLocalOverlay();
+            return true;
+        }
 
         var src = CanvasToSourceNorm(point);
         switch (localDragKind)
@@ -385,7 +390,7 @@ public sealed partial class PhotoCanvas
             case LocalDragKind.LinearStart when localDragInitialLinear is { } linS:
                 ApplyLinearUpdate(linS with { Start = new LocalMaskPoint(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3)) }, commit: false);
                 break;
-            case LocalDragKind.LinearEnd when localDragInitialLinear is { } linE:
+            case LocalDragKind.LinearEnd or LocalDragKind.NewLinear when localDragInitialLinear is { } linE:
                 ApplyLinearUpdate(linE with { End = new LocalMaskPoint(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3)) }, commit: false);
                 break;
             case LocalDragKind.LinearMove when localDragInitialLinear is { } linM:
@@ -432,7 +437,10 @@ public sealed partial class PhotoCanvas
             case LocalDragKind.SpotTarget when dragSpotItemIndex >= 0 && dragSpotItemIndex < spotHealSettings.Items.Count:
             {
                 var target = new SpotHealPoint(Math.Clamp(src.SrcX, 0, 1), Math.Clamp(src.SrcY, 0, 1));
-                ApplySpotItemUpdate(dragSpotItemIndex, it => it.With(target: target), commit: false);
+                // 修复范围按笔迹算，不看手柄位置；笔迹跟着手柄走，和 Mac 一样逐点停在照片边上。
+                ApplySpotItemUpdate(dragSpotItemIndex, it => it.With(target: target, points: it.Points?.Select(p => new SpotHealPoint(
+                    Math.Clamp(p.X + target.X - it.Target.X, 0, 1),
+                    Math.Clamp(p.Y + target.Y - it.Target.Y, 0, 1)))), commit: false);
                 break;
             }
             case LocalDragKind.SpotSource when dragSpotItemIndex >= 0 && dragSpotItemIndex < spotHealSettings.Items.Count:
@@ -456,21 +464,32 @@ public sealed partial class PhotoCanvas
         return true;
     }
 
-    private bool HandleLocalUp(Point point)
+    // 手柄挪动一点就算拖动。拖动一旦开始，再拖回起点也算数。
+    private bool TrackLocalDrag(Point point)
+    {
+        var distance = (point - localDragStartCanvas).Length;
+        return localDragMoved |= localDragKind == LocalDragKind.NewLinear ? distance >= LocalDragThreshold : distance > 0;
+    }
+
+    internal bool HandleLocalUp(Point point)
     {
         if (localDragKind == LocalDragKind.None)
             return false;
 
-        var kind = localDragKind;
+        // 单击只对画笔和新污点有意义；没拖动过的手柄和渐变不提交。
+        var hasEdit = TrackLocalDrag(point) || localDragKind is LocalDragKind.BrushStroke or LocalDragKind.NewSpot;
+        var kind = hasEdit ? localDragKind : LocalDragKind.None;
         var src = CanvasToSourceNorm(point);
-        if (IsMouseCaptured) ReleaseMouseCapture();
+        // 释放捕获时 WPF 会同步触发 LostMouseCapture；先结束拖动，待提交的笔触和起点才不会被当成中断的拖动清掉。
+        localDragKind = LocalDragKind.None;
+        ReleasePointerCapture();
 
         switch (kind)
         {
             case LocalDragKind.LinearStart when localDragInitialLinear is { } linS:
                 ApplyLinearUpdate(linS with { Start = new LocalMaskPoint(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3)) }, commit: true);
                 break;
-            case LocalDragKind.LinearEnd when localDragInitialLinear is { } linE:
+            case LocalDragKind.LinearEnd or LocalDragKind.NewLinear when localDragInitialLinear is { } linE:
                 ApplyLinearUpdate(linE with { End = new LocalMaskPoint(Math.Clamp(src.SrcX, -2, 3), Math.Clamp(src.SrcY, -2, 3)) }, commit: true);
                 break;
             case LocalDragKind.LinearMove when localDragInitialLinear is { } linM:
@@ -508,14 +527,32 @@ public sealed partial class PhotoCanvas
                 break;
         }
 
-        CancelLocalDrag();
+        ResetLocalDrag();
         DrawLocalOverlay();
         return true;
     }
 
-    private void CancelLocalDrag()
+    private void ReleasePointerCapture()
+    {
+        if (ReleaseMouseCaptureOverride != null) ReleaseMouseCaptureOverride();
+        else if (IsMouseCaptured) ReleaseMouseCapture();
+    }
+
+    // 放弃进行中的拖动。拖动时的预览已经写进设置，由窗口收到通知后还原。
+    internal bool CancelLocalDrag()
+    {
+        if (localDragKind == LocalDragKind.None) return false;
+        ResetLocalDrag();
+        ReleasePointerCapture();
+        LocalDragCancelled?.Invoke();
+        DrawLocalOverlay();
+        return true;
+    }
+
+    private void ResetLocalDrag()
     {
         localDragKind = LocalDragKind.None;
+        localDragMoved = false;
         localDragInitialLinear = null;
         localDragInitialRadial = null;
         activeBrushPoints.Clear();
@@ -557,7 +594,7 @@ public sealed partial class PhotoCanvas
     private void CommitNewSpot(Point upPoint)
     {
         if (activeSpotPoints.Count == 0 || spotHealSettings.Items.Count >= SpotHealLimits.MaxItems) return;
-        var dragged = (upPoint - localDragStartCanvas).Length >= 4.0 && activeSpotPoints.Count >= 2;
+        var dragged = (upPoint - localDragStartCanvas).Length >= LocalDragThreshold && activeSpotPoints.Count >= 2;
         var target = activeSpotPoints[0];
         var manualSource = spotToolSourceMode == SpotHealSourceMode.Manual
             ? new SpotHealPoint(Math.Clamp(target.X + Math.Max(0.04, spotToolRadius * 2.2), 0.0, 1.0), target.Y)

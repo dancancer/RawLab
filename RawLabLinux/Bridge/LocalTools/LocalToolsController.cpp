@@ -284,6 +284,23 @@ void LocalToolsController::finishInteractiveGesture(const QString& gestureKey, b
     }
 }
 
+void LocalToolsController::noteRenderScheduled() {
+    renderedMasks_ = maskStack();
+}
+
+// 照片只有蒙版变了时调用：改动只落在不影响画面的图层上时，沿用已有或正在渲染的那一帧。
+void LocalToolsController::scheduleRenderForMaskChange(bool interactive) {
+    // 只认当前编辑的正式渲染；busy_ 不能作准，原图对比也会让它为真。拖动中可以等计时器补上，松手时不能。
+    const bool hasRender = owner_->settledEpoch_ == owner_->paramEpoch_ ||
+                           owner_->settlingEpoch_ == owner_->paramEpoch_ ||
+                           (interactive && owner_->settleTimer_.isActive());
+    if (hasRender && maskStack().rendersSamePixels(renderedMasks_)) {
+        owner_->updateRenderIndicator();
+        return;
+    }
+    owner_->scheduleRender(interactive);
+}
+
 void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOverlay) {
     mutableMaskStack() = mutableMaskStack().normalized();
     reconcileSelection();
@@ -292,7 +309,7 @@ void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOver
     emit masksChanged();
     emit uiStateChanged();
     if (owner_->hasPhoto()) {
-        owner_->scheduleRender(interactive);
+        scheduleRenderForMaskChange(interactive);
         owner_->scheduleSave(interactive);
         if (refreshOverlay) {
             requestMaskOverlayRefresh(interactive);
@@ -594,7 +611,7 @@ void LocalToolsController::endBrushStroke() {
         owner_->finishHistoryGesture(QStringLiteral("mask.brush.%1").arg(QString::fromStdString(comp.id)));
     }
     if (owner_->hasPhoto()) {
-        owner_->scheduleRender(false);
+        scheduleRenderForMaskChange(false);
         owner_->scheduleSave(false);
         requestMaskOverlayRefresh(false);
     }

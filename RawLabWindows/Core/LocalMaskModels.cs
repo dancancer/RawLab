@@ -410,6 +410,8 @@ public sealed record LocalMaskAdjustments(
         Denoise == 0.0 &&
         ToneCurve.IsDefault;
 
+    internal bool IsActive => !(this with { ToneCurve = new() }).IsDefault || !ToneCurve.IsIdentity;
+
     public bool IsValid =>
         LocalMaskPoint.IsFiniteInRange(ExposureEv, -4.0, 4.0) &&
         LocalMaskPoint.IsFiniteInRange(Contrast, -1.0, 1.0) &&
@@ -478,6 +480,10 @@ public sealed class LocalMaskLayer : IEquatable<LocalMaskLayer>
             components ?? Components,
             adjustments ?? Adjustments);
 
+    /// <summary>与核心 LocalMaskLayer::active() 一致，不活动的图层在渲染时整层跳过。</summary>
+    internal bool IsActive => Enabled && Amount > 0.0 &&
+        (Inverted || Components.Any(c => c.Enabled && c.Opacity > 0.0)) && Adjustments.IsActive;
+
     public int TotalBrushPoints =>
         Components.Where(c => c.Kind == LocalMaskComponentKind.Brush && c.Brush != null)
             .Sum(c => c.Brush!.Strokes.Sum(s => s.Points.Count));
@@ -539,6 +545,14 @@ public sealed class LocalMaskStackSettings : IEquatable<LocalMaskStackSettings>
     {
         if (!IsValid) throw new InvalidDataException("Invalid local_masks payload.");
     }
+
+    /// <summary>两叠蒙版渲染出的照片是否必然相同。任何一层的图像蒙版解不开，核心都会拒绝整张照片，所以不活动图层里的也要比。</summary>
+    internal bool RendersSamePixels(LocalMaskStackSettings other) =>
+        Layers.Where(l => l.IsActive).SequenceEqual(other.Layers.Where(l => l.IsActive)) &&
+        Rasters(this).SequenceEqual(Rasters(other));
+
+    private static IEnumerable<LocalMaskRasterParams> Rasters(LocalMaskStackSettings stack) =>
+        stack.Layers.SelectMany(l => l.Components).Select(c => c.Raster).OfType<LocalMaskRasterParams>();
 
     public LocalMaskStackSettings Copy() => IsDefault ? new LocalMaskStackSettings() : new LocalMaskStackSettings(Layers);
 

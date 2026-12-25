@@ -207,8 +207,8 @@ extension EditorModel {
         }
     }
 
-    func edited() {
-        editRevision = UUID()
+    func edited(from old: Adjustments? = nil) {
+        renewEditRevision(from: old ?? settings)
         guard file != nil else { return }
         synchronizeAI()
         dirty = true

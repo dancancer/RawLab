@@ -41,6 +41,7 @@ void DevelopController::finishHistoryGesture(const QString& gestureKey) {
     if (history_.endGesture(gestureKey, state_)) {
         emit historyChanged();
     }
+    updateRenderIndicator();
     if (dirtySave_ && autoSaveTimerEnabled_ && !externalReloadBannerVisible_ && !saveTimer_.isActive()) {
         saveTimer_.start();
     }
@@ -58,6 +59,7 @@ void DevelopController::undo() {
     if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
         return;
     }
+    const EditableSnapshot before = EditableSnapshot::fromState(state_);
     const GeometryState prevGeom = state_.params.geometry;
     const LensCorrectionState prevLens = state_.params.lensCorrection;
     const uint32_t prevPv = state_.params.processingVersion;
@@ -87,7 +89,11 @@ void DevelopController::undo() {
             loupe_->onProcessingSettingsChanged();
         }
     }
-    scheduleRender(false);
+    if (localTools_ && before.sameExceptLocalMasks(EditableSnapshot::fromState(state_))) {
+        localTools_->scheduleRenderForMaskChange(false);
+    } else {
+        scheduleRender(false);
+    }
     scheduleSave(false);
 }
 
@@ -95,6 +101,7 @@ void DevelopController::redo() {
     if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
         return;
     }
+    const EditableSnapshot before = EditableSnapshot::fromState(state_);
     const GeometryState prevGeom = state_.params.geometry;
     const LensCorrectionState prevLens = state_.params.lensCorrection;
     const uint32_t prevPv = state_.params.processingVersion;
@@ -124,7 +131,11 @@ void DevelopController::redo() {
             loupe_->onProcessingSettingsChanged();
         }
     }
-    scheduleRender(false);
+    if (localTools_ && before.sameExceptLocalMasks(EditableSnapshot::fromState(state_))) {
+        localTools_->scheduleRenderForMaskChange(false);
+    } else {
+        scheduleRender(false);
+    }
     scheduleSave(false);
 }
 
@@ -501,6 +512,7 @@ void DevelopController::setProcessingVersion(int version) {
     if (loupe_) loupe_->onProcessingSettingsChanged();
     if (hasPhoto_) {
         scheduleRender(false);
+        updateRenderIndicator(true);
         scheduleSave(false);
     }
 }
