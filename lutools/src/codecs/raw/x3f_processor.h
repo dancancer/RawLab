@@ -17,10 +17,12 @@ public:
     X3fProcessor& operator=(const X3fProcessor&) = delete;
     ErrorCode process(const std::string& path, const std::string& model, int flip,
                       const RAWProcessOptions& options, ImageData& output);
+    // 失败时是原因；成功时为空，或说明换用了哪种白平衡。
     const std::string& error() const { return error_; }
 private:
     void* handle_ = nullptr;
     std::string error_;
+    std::string notice_;
     ImageData base_;
 };
 

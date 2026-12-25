@@ -214,6 +214,9 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_render.cpp
     src/pipeline/sdr/pipeline_gpu_dispatch.cpp
     src/pipeline/sdr/pipeline_probes.cpp
+    src/backends/ai/object/object_model.cpp
+    src/pipeline/sdr/masks/mask_gpu_queue.cpp
+    src/pipeline/sdr/masks/object_mask_session.cpp
     src/pipeline/sdr/masks/pipeline_mask_overlay.cpp
     src/pipeline/sdr/pipeline_auto_adjust.cpp
     src/pipeline/sdr/pipeline_lens.cpp
@@ -258,6 +261,7 @@ set(CORE_SOURCES
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/ffi/raster_mask_ffi.cpp
+    src/ffi/object_mask_ffi.cpp
     src/ffi/subject_mask_ffi.cpp
     src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
@@ -285,8 +289,9 @@ else()
         src/codecs/raster/display_image_portable_codecs.cpp)
 endif()
 if(APPLE)
-    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm)
-    set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm src/backends/ai/object/object_networks_apple.mm)
+    set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm src/backends/ai/object/object_networks_apple.mm
+        PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
 else()
     list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_sdr.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
 endif()
@@ -439,7 +444,8 @@ endif()
 if(APPLE)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES
         "-framework Foundation" "-framework CoreImage"
-        "-framework CoreGraphics" "-framework ImageIO" "-framework CoreFoundation")
+        "-framework CoreGraphics" "-framework ImageIO" "-framework CoreFoundation"
+        "-framework CoreML" "-framework CoreVideo" "-framework Vision")
 endif()
 target_include_directories(sony2fuji_core_objects PRIVATE
     third_party

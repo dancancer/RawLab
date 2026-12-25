@@ -69,6 +69,10 @@ MaskPixels maskFromNetwork(const float* network, int size, uint32_t pictureWidth
 // 没有任何一处达到五成把握，就当作没找到主体。
 bool hasSubject(const MaskPixels& mask) noexcept;
 
+// 苹果系统识别（Vision）的蒙版在四边约半个百分点里会淡出，贴着照片边的物体在边上只剩一半。原地补回来：
+// 软边按同样的比例恢复，靠近边但没碰到的物体不会被拉过去。mask 是 0..1，rowBytes 是一行的字节数。
+void restoreVisionBorder(float* mask, uint32_t width, uint32_t height, size_t rowBytes);
+
 // 见 sony2fuji_subject_lens_mark。结果是 ";lens=off"，或 ";lens=" 加 8 位十六进制数。
 std::string lensMark(bool distortionActive, bool autoCrop, const std::string& profileId, std::optional<double> focal,
                      std::optional<double> cropFactor);

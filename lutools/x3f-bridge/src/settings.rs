@@ -18,15 +18,41 @@ pub struct SavedSettings {
     pub unknown: Vec<(u8, f64)>,
 }
 
+#[derive(Debug, Default)]
+pub struct MerrillSavedSettings {
+    pub color_mode: String,
+    pub exposure: f64,
+    pub contrast: f64,
+    pub shadow: f64,
+    pub highlight: f64,
+    pub saturation: f64,
+}
+
 pub fn parse(data: &[u8]) -> Result<SavedSettings, String> {
-    parse_settings(data, true)
+    let mut s = parse_raw_settings(data, true)?;
+    // 未编辑的文件使用三个零槽位表示没有颜色轮调整。
+    if s.color_adjustment == [0.0; 3] {
+        s.color_adjustment = [1.0; 3];
+    }
+    if s.color_adjustment.iter().any(|v| *v <= 0.0) {
+        return Err("Invalid saved X3F color adjustment".into());
+    }
+    Ok(s)
 }
 
-pub fn parse_merrill(data: &[u8]) -> Result<SavedSettings, String> {
-    parse_settings(data, true)
+pub fn parse_merrill(data: &[u8]) -> Result<MerrillSavedSettings, String> {
+    let s = parse_raw_settings(data, true)?;
+    Ok(MerrillSavedSettings {
+        color_mode: s.color_mode,
+        exposure: s.exposure,
+        contrast: s.contrast,
+        shadow: s.shadow,
+        highlight: s.highlight,
+        saturation: s.saturation,
+    })
 }
 
-fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, String> {
+fn parse_raw_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, String> {
     if data.len() < 40 || &data[..4] != b"FOVb" {
         return Err("Truncated or invalid X3F header".into());
     }
@@ -106,13 +132,6 @@ fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, Stri
             _ => {}
         }
     }
-    // 未编辑的文件使用三个零槽位表示没有颜色轮调整。
-    if s.color_adjustment == [0.0; 3] {
-        s.color_adjustment = [1.0; 3];
-    }
-    if s.color_adjustment.iter().any(|v| *v <= 0.0) {
-        return Err("Invalid saved X3F color adjustment".into());
-    }
     Ok(s)
 }
 
@@ -173,7 +192,6 @@ mod tests {
         let s = parse_merrill(&bytes).unwrap();
         assert_eq!(s.color_mode, "Neutral");
         assert_eq!(s.exposure, 0.5);
-        assert!(s.unknown.is_empty());
         assert!(parse_merrill(&bytes[..423]).is_err());
     }
 
@@ -186,7 +204,6 @@ mod tests {
         bytes[176..180].copy_from_slice(&0.25_f32.to_le_bytes());
         let s = parse_merrill(&bytes).unwrap();
         assert_eq!(s.contrast, 0.25);
-        assert!(s.unknown.is_empty());
 
         bytes[105] = 2;
         assert!(parse_merrill(&bytes).unwrap_err().contains("Nonfinite"));
@@ -222,5 +239,39 @@ mod tests {
         data[73] = 2;
         data[104..108].copy_from_slice(&2_f32.to_le_bytes());
         assert!(parse(&data).unwrap_err().contains("Duplicate"));
+    }
+
+    #[test]
+    fn merrill_accepts_signed_and_single_channel_spp_color_wheel_adjustments() {
+        let mut bytes = merrill_header();
+        bytes[104] = 7;
+        bytes[105] = 8;
+        bytes[106] = 9;
+        bytes[168..172].copy_from_slice(&(-0.05_f32).to_le_bytes());
+        bytes[172..176].copy_from_slice(&0.02_f32.to_le_bytes());
+        bytes[176..180].copy_from_slice(&0.0_f32.to_le_bytes());
+        let signed = parse_merrill(&bytes).expect("Merrill accepts signed SPP color wheel");
+        assert_eq!(signed.color_mode, "Neutral");
+
+        bytes[168..172].copy_from_slice(&0.05_f32.to_le_bytes());
+        bytes[172..176].copy_from_slice(&0.0_f32.to_le_bytes());
+        bytes[176..180].copy_from_slice(&0.0_f32.to_le_bytes());
+        let single = parse_merrill(&bytes).expect("Merrill accepts single-channel SPP color wheel");
+        assert_eq!(single.color_mode, "Neutral");
+
+        bytes[168..172].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(parse_merrill(&bytes).unwrap_err().contains("Nonfinite"));
+    }
+
+    #[test]
+    fn classic_rejects_nonpositive_color_adjustment() {
+        let mut classic = header();
+        classic[72] = 7;
+        classic[73] = 8;
+        classic[74] = 9;
+        classic[104..108].copy_from_slice(&(-0.05_f32).to_le_bytes());
+        classic[108..112].copy_from_slice(&0.02_f32.to_le_bytes());
+        classic[112..116].copy_from_slice(&0.0_f32.to_le_bytes());
+        assert!(parse(&classic).unwrap_err().contains("color adjustment"));
     }
 }

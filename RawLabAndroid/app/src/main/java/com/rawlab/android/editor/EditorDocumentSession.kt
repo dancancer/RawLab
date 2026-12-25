@@ -236,7 +236,11 @@ internal class EditorDocumentSession(
     fun failure(error: Throwable): String {
         record(error, "renderOrExportFailure")
         return knownFailure(error)
-            ?: (strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName))
+            ?: if (error is NativeProcessingException &&
+                error.status == NativeProcessingException.UNSUPPORTED &&
+                !error.message.isNullOrBlank()
+            ) error.message!!
+            else strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName)
     }
 
     private fun knownFailure(error: Throwable): String? = when {

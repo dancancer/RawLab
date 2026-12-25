@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QTimer>
@@ -51,9 +52,13 @@ public:
     AiModelResult run() {
         if (cancelled_.load(std::memory_order_acquire)) return aiModelFailure(AiModelErrorCode::Cancelled);
         if (!isAllowedUrl(descriptor_.url, options_.allowLoopbackHttp)) return aiModelFailure(AiModelErrorCode::InsecureUrl);
-        if (!file_.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (options_.resume) dropUnusablePart();
+        if (!file_.open(QIODevice::WriteOnly | (options_.resume ? QIODevice::Append : QIODevice::NewOnly),
+                        QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
             return fileFailure();
         }
+        received_ = static_cast<uint64_t>(file_.size());
+        if (received_ == descriptor_.archiveBytes) return std::nullopt;
 
         QNetworkAccessManager manager;
         manager.setProxyFactory(new SystemProxyFactory);
@@ -63,6 +68,7 @@ public:
         request.setMaximumRedirectsAllowed(5);
         // 压缩包必须原样落盘；默认的自动解压会让字节数对不上。
         request.setRawHeader("Accept-Encoding", "identity");
+        if (received_ > 0u) request.setRawHeader("Range", "bytes=" + QByteArray::number(received_) + '-');
         request.setTransferTimeout(options_.inactivityTimeoutMs);
         reply_.reset(manager.get(request));
         reply_->setReadBufferSize(kReadBufferBytes);
@@ -102,19 +108,41 @@ private:
         reply_->abort();
     }
 
+    // 上次的内容若是链接，或比整个包还大，不能接在后面写。
+    void dropUnusablePart() {
+        const QFileInfo part(file_.fileName());
+        if (part.isSymLink() || static_cast<uint64_t>(part.size()) > descriptor_.archiveBytes) (void)file_.remove();
+    }
+
     void checkHeaders() {
-        if (failure_) return;
+        if (failure_ || headersAccepted_) return;
         const int status = reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 0 || (status >= 300 && status < 400)) return;
-        if (status != 200) {
+        const bool resuming = received_ > 0u;
+        if (resuming && (status == 206 || status == 416)) {
+            const QByteArray expected = "bytes " + QByteArray::number(received_) + '-';
+            // 接不上的内容留着没有用，按大小不符处理，删掉重来。
+            if (status == 416 || !reply_->rawHeader("Content-Range").startsWith(expected)) {
+                stop(aiModelFailure(AiModelErrorCode::ArchiveSizeMismatch));
+                return;
+            }
+        } else if (status != 200) {
             AiModelError error;
             error.code = AiModelErrorCode::HttpStatus;
             error.httpStatus = status;
             stop(error);
             return;
+        } else if (resuming) {
+            // 服务器不支持从中间接着给，从头开始。
+            if (!file_.resize(0)) {
+                stop(fileFailure());
+                return;
+            }
+            received_ = 0u;
         }
+        headersAccepted_ = true;
         const QVariant length = reply_->header(QNetworkRequest::ContentLengthHeader);
-        if (length.isValid() && length.toULongLong() != descriptor_.archiveBytes) {
+        if (length.isValid() && length.toULongLong() != descriptor_.archiveBytes - received_) {
             stop(aiModelFailure(AiModelErrorCode::ArchiveSizeMismatch));
         }
     }
@@ -169,6 +197,7 @@ private:
     QElapsedTimer sinceReport_;
     uint64_t received_ = 0u;
     uint64_t reported_ = 0u;
+    bool headersAccepted_ = false;
 };
 
 }  // namespace

@@ -10412,30 +10412,6 @@
       "ja": "前回の保存結果を確認できません。先にギャラリーまたは出力フォルダを確認してください。",
       "zh-Hans": "上次保存结果不确定，请先核对图库或输出目录。"
     },
-    "下载并选择": {
-      "de": "Laden und auswählen",
-      "en": "Download and Select",
-      "es": "Descargar y seleccionar",
-      "fr": "Télécharger et sélectionner",
-      "ja": "ダウンロードして選択",
-      "zh-Hans": "下载并选择"
-    },
-    "下载没有完成。请检查网络后再试。": {
-      "de": "Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
-      "en": "The download didn’t finish. Check your connection and try again.",
-      "es": "La descarga no se completó. Comprueba la conexión e inténtalo de nuevo.",
-      "fr": "Le téléchargement n’a pas abouti. Vérifiez votre connexion et réessayez.",
-      "ja": "ダウンロードが完了しませんでした。接続を確認して、もう一度お試しください。",
-      "zh-Hans": "下载没有完成。请检查网络后再试。"
-    },
-    "下载的文件不完整，已删除。请重新下载。": {
-      "de": "Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut.",
-      "en": "The downloaded file was incomplete and has been removed. Download it again.",
-      "es": "El archivo descargado estaba incompleto y se ha eliminado. Descárgalo de nuevo.",
-      "fr": "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.",
-      "ja": "ダウンロードしたファイルが不完全だったため、削除しました。もう一度ダウンロードしてください。",
-      "zh-Hans": "下载的文件不完整，已删除。请重新下载。"
-    },
     "不可用": {
       "de": "Nicht verfügbar",
       "en": "Unavailable",
@@ -10483,14 +10459,6 @@
       "fr": "Dans le dossier système Pictures, par exemple RawLab/Camera",
       "ja": "システムのPicturesフォルダ内（例：RawLab/Camera）",
       "zh-Hans": "位于系统图片目录内，例如 RawLab/Camera"
-    },
-    "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。": {
-      "de": "Für „{0}“ muss einmalig ein Modell geladen werden (ca. {1} MB).",
-      "en": "“{0}” needs a one-time model download of about {1} MB.",
-      "es": "«{0}» requiere descargar un modelo una sola vez (unos {1} MB).",
-      "fr": "« {0} » nécessite le téléchargement unique d’un modèle d’environ {1} Mo.",
-      "ja": "「{0}」を使うには、検出モデルのダウンロードが必要です（約 {1} MB、初回のみ）。",
-      "zh-Hans": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
     },
     "保存到文件": {
       "de": "In Datei speichern",
@@ -10692,14 +10660,6 @@
       "ja": "撮影できます",
       "zh-Hans": "可以拍摄"
     },
-    "可用内存不够。请关掉一些应用后再试。": {
-      "de": "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.",
-      "en": "There isn’t enough free memory. Close some apps and try again.",
-      "es": "No hay suficiente memoria libre. Cierra algunas aplicaciones e inténtalo de nuevo.",
-      "fr": "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.",
-      "ja": "空きメモリが不足しています。ほかのアプリをいくつか終了してから、もう一度お試しください。",
-      "zh-Hans": "可用内存不够。请关掉一些应用后再试。"
-    },
     "向上移动裁切": {
       "de": "Zuschnitt nach oben",
       "en": "Move crop up",
@@ -10836,14 +10796,6 @@
       "ja": "ストレージ",
       "zh-Hans": "存储"
     },
-    "存储空间不够，需要约 {0} MB 可用空间。": {
-      "de": "Nicht genügend Speicherplatz. Es müssen etwa {0} MB frei sein.",
-      "en": "Not enough storage. About {0} MB must be free.",
-      "es": "No hay suficiente espacio. Debe haber unos {0} MB libres.",
-      "fr": "Espace de stockage insuffisant. Environ {0} Mo doivent être libres.",
-      "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
-      "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
-    },
     "存储空间不足，无法导入照片。": {
       "de": "Es ist nicht genügend Speicherplatz vorhanden, um das Foto zu importieren.",
       "en": "There is not enough storage space to import the photo.",
@@ -10931,14 +10883,6 @@
       "fr": "Supprime les enregistrements d’importation des originaux exportés ({0} fichiers, {1}). Les photos de la galerie ne sont pas affectées.",
       "ja": "書き出したカメラ原本の取り込み記録（{0} 個のファイル、{1}）を削除します。ギャラリーの写真は影響を受けません。",
       "zh-Hans": "将移除已导出原件的导入记录（共 {0} 个文件，占用 {1}），相册中的照片不受影响。"
-    },
-    "将释放约 {0}。下次选择主体时需要重新下载。": {
-      "de": "Dadurch werden etwa {0} frei. Zum Auswählen eines Motivs müssen die Modelle erneut geladen werden.",
-      "en": "This frees about {0}. You’ll need to download the models again to select a subject.",
-      "es": "Se liberarán unos {0}. Tendrás que volver a descargar los modelos para seleccionar un sujeto.",
-      "fr": "Environ {0} seront libérés. Il faudra télécharger à nouveau les modèles pour sélectionner un sujet.",
-      "ja": "約 {0} の空き容量が増えます。次に被写体を選択するときは、モデルをもう一度ダウンロードする必要があります。",
-      "zh-Hans": "将释放约 {0}。下次选择主体时需要重新下载。"
     },
     "展开": {
       "de": "Ausklappen",
@@ -11260,14 +11204,6 @@
       "ja": "書き出しタスクを保存できません。空き容量を確認して再試行してください。",
       "zh-Hans": "无法保存导出任务，请检查存储空间后重试。"
     },
-    "无法保存识别模型。请检查存储空间后再试。": {
-      "de": "Das Modell konnte nicht gespeichert werden. Prüfen Sie den Speicherplatz und versuchen Sie es erneut.",
-      "en": "The model couldn’t be saved. Check your storage and try again.",
-      "es": "No se pudo guardar el modelo. Comprueba el espacio de almacenamiento e inténtalo de nuevo.",
-      "fr": "Impossible d’enregistrer le modèle. Vérifiez l’espace de stockage et réessayez.",
-      "ja": "検出モデルを保存できませんでした。空き容量を確認して、もう一度お試しください。",
-      "zh-Hans": "无法保存识别模型。请检查存储空间后再试。"
-    },
     "无法写入输出目录：{0}": {
       "de": "Ausgabeverzeichnis konnte nicht beschrieben werden: {0}",
       "en": "Unable to write to output directory: {0}",
@@ -11395,14 +11331,6 @@
       "fr": "Normal",
       "ja": "通常",
       "zh-Hans": "普通"
-    },
-    "暂时下载不到识别模型。请稍后再试，或更新 RawLab。": {
-      "de": "Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab.",
-      "en": "The model isn’t available right now. Try again later or update RawLab.",
-      "es": "El modelo no está disponible en este momento. Inténtalo más tarde o actualiza RawLab.",
-      "fr": "Le modèle n’est pas disponible pour le moment. Réessayez plus tard ou mettez RawLab à jour.",
-      "ja": "現在、検出モデルをダウンロードできません。しばらくしてからもう一度試すか、RawLab を更新してください。",
-      "zh-Hans": "暂时下载不到识别模型。请稍后再试，或更新 RawLab。"
     },
     "暂时无法显示预览": {
       "de": "Vorschau vorübergehend nicht verfügbar",
@@ -11540,14 +11468,6 @@
       "ja": "枠の中にはっきりした被写体が見つかりませんでした。枠を大きくするか、より細かい設定を選んでください。",
       "zh-Hans": "框里没有找到明显的主体。把框画大一点，或换更细的档位再试。"
     },
-    "正在下载识别模型… {0} / {1} MB": {
-      "de": "Modell wird geladen … {0} / {1} MB",
-      "en": "Downloading model… {0} / {1} MB",
-      "es": "Descargando el modelo… {0} / {1} MB",
-      "fr": "Téléchargement du modèle… {0} / {1} Mo",
-      "ja": "検出モデルをダウンロード中… {0} / {1} MB",
-      "zh-Hans": "正在下载识别模型… {0} / {1} MB"
-    },
     "正在准备": {
       "de": "Wird vorbereitet",
       "en": "Preparing",
@@ -11571,14 +11491,6 @@
       "fr": "Importation de {0}",
       "ja": "{0} を読み込み中",
       "zh-Hans": "正在导入 {0}"
-    },
-    "正在检查并安装识别模型…": {
-      "de": "Modell wird geprüft und installiert …",
-      "en": "Checking and installing the model…",
-      "es": "Comprobando e instalando el modelo…",
-      "fr": "Vérification et installation du modèle…",
-      "ja": "検出モデルを確認してインストール中…",
-      "zh-Hans": "正在检查并安装识别模型…"
     },
     "正在结束上次连接…": {
       "de": "Vorherige Verbindung wird beendet …",
@@ -12107,14 +12019,6 @@
       "fr": "Connecter l’appareil photo",
       "ja": "カメラに接続",
       "zh-Hans": "连接相机"
-    },
-    "选择主体的识别模型": {
-      "de": "Modelle für „Motiv auswählen“",
-      "en": "Select Subject Models",
-      "es": "Modelos para «Seleccionar sujeto»",
-      "fr": "Modèles pour « Sélectionner le sujet »",
-      "ja": "「被写体を選択」のモデル",
-      "zh-Hans": "选择主体的识别模型"
     },
     "选择可供 RawLab 浏览的照片。也可以从文件导入 JPEG、PNG 或 RAW。": {
       "de": "Wählen Sie Fotos aus, die RawLab durchsuchen darf. JPEG-, PNG- oder RAW-Dateien können auch aus Dateien importiert werden.",

@@ -30,5 +30,6 @@ private:
 struct AIExecution {
     const DirectMLAdapter* device = nullptr;
     AIDiagnostics* diagnostics = nullptr;
+    bool saveMemory = false;  // 只有 Linux 的 WebGPU 有：不留用过的显存，占得少，但慢
 };
 }

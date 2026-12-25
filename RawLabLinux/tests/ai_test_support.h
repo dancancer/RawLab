@@ -94,11 +94,23 @@ inline QByteArray gzip(const QByteArray& data) {
 
 // 与真实模型包同构的小包：成员和目录结构一致，内容换成几 KB 的占位数据。
 struct ModelPackage {
+    QByteArray platform;
     std::vector<TarMember> members;
     QByteArray archive;
 
-    explicit ModelPackage(const QByteArray& salt = "v2") {
+    explicit ModelPackage(const QByteArray& salt = "v2", const QByteArray& catalogKey = rawlab::kLinuxAiModelPlatform)
+        : platform(catalogKey) {
         const auto weights = [&salt](const char* name) { return (QByteArray(name) + salt).repeated(700); };
+        if (platform != rawlab::kLinuxAiModelPlatform) {
+            members = {
+                {"BiRefNet-LICENSE.txt", "BiRefNet license text " + salt},
+                {"BiRefNet-NOTICE.txt", "BiRefNet notice text " + salt},
+                {"manifest.json", "{\"key\":\"" + platform + "\",\"salt\":\"" + salt + "\"}"},
+                {"model.onnx", weights("subject")},
+            };
+            archive = gzip(tarStream(members));
+            return;
+        }
         members = {
             {"Ansel-LICENSE.txt", "Ansel license text " + salt},
             {"DualDn-LICENSE.txt", "DualDn license text " + salt},
@@ -130,9 +142,9 @@ struct ModelPackage {
             });
             unpacked += m.data.size();
         }
-        const QJsonObject platform{
+        const QJsonObject entry{
             {QStringLiteral("schemaVersion"), 1},
-            {QStringLiteral("platform"), QString::fromLatin1(rawlab::kLinuxAiModelPlatform)},
+            {QStringLiteral("platform"), QString::fromLatin1(platform)},
             {QStringLiteral("url"), url},
             {QStringLiteral("archiveName"), QStringLiteral("test-models.tar.gz")},
             {QStringLiteral("archiveSha256"), sha256(archive)},
@@ -143,13 +155,13 @@ struct ModelPackage {
         };
         return QJsonDocument(QJsonObject{
             {QStringLiteral("schemaVersion"), 1},
-            {QStringLiteral("platforms"), QJsonObject{{QString::fromLatin1(rawlab::kLinuxAiModelPlatform), platform}}},
+            {QStringLiteral("platforms"), QJsonObject{{QString::fromLatin1(platform), entry}}},
         }).toJson();
     }
 
     rawlab::AiModelDescriptor descriptor(const QString& url = QStringLiteral("https://example.invalid/test-models.tar.gz")) const {
         QString error;
-        auto out = rawlab::resolveAiModelDescriptor(catalog(url), true, &error);
+        auto out = rawlab::resolveAiModelDescriptor(catalog(url), true, &error, platform.constData());
         if (!out) qFatal("invalid test catalog: %s", qPrintable(error));
         return *out;
     }
@@ -172,6 +184,8 @@ public:
         QByteArray location{};
         bool sendLength = true;
         qsizetype stallAfter = -1;
+        bool hangUp = false;  // 发出 stallAfter 个字节后断开，而不是停住
+        bool ranges = false;  // 按 Range 请求头从中间接着给
     };
 
     explicit LoopbackServer(Response response) : response_(std::move(response)) {
@@ -184,15 +198,25 @@ public:
                 if (!request_.contains("\r\n\r\n")) return;
                 ++requests_;
                 lastRequest_ = std::exchange(request_, {});
-                QByteArray head = "HTTP/1.1 " + QByteArray::number(response_.status) + " Test\r\nConnection: close\r\n";
-                if (response_.sendLength) head += "Content-Length: " + QByteArray::number(response_.body.size()) + "\r\n";
-                if (!response_.location.isEmpty()) head += "Location: " + response_.location + "\r\n";
+                Response response = response_;
+                QByteArray range;
+                if (const qsizetype at = lastRequest_.toLower().indexOf("range: bytes="); response.ranges && at >= 0) {
+                    const qsizetype from = lastRequest_.mid(at + 13, lastRequest_.indexOf('-', at + 13) - at - 13).toLongLong();
+                    range = "Content-Range: bytes " + QByteArray::number(from) + '-' +
+                            QByteArray::number(response.body.size() - 1) + '/' + QByteArray::number(response.body.size()) + "\r\n";
+                    response.body.remove(0, from);
+                    response.status = 206;
+                }
+                QByteArray head = "HTTP/1.1 " + QByteArray::number(response.status) + " Test\r\nConnection: close\r\n" + range;
+                if (response.sendLength) head += "Content-Length: " + QByteArray::number(response.body.size()) + "\r\n";
+                if (!response.location.isEmpty()) head += "Location: " + response.location + "\r\n";
                 socket->write(head + "\r\n");
-                if (response_.stallAfter >= 0) {
-                    socket->write(response_.body.left(response_.stallAfter));
+                if (response.stallAfter >= 0) {
+                    socket->write(response.body.left(response.stallAfter));
+                    if (response.hangUp) socket->disconnectFromHost();
                     return;
                 }
-                socket->write(response_.body);
+                socket->write(response.body);
                 socket->disconnectFromHost();
             });
         });

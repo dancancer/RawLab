@@ -1183,6 +1183,14 @@
     "ja": "ダウンロードに失敗しました（HTTP {0}）。後で再試行してください。",
     "zh-Hans": "下载失败（HTTP {0}），请稍后重试。"
   },
+  "下载并选择": {
+    "de": "Laden und auswählen",
+    "en": "Download and Select",
+    "es": "Descargar y seleccionar",
+    "fr": "Télécharger et sélectionner",
+    "ja": "ダウンロードして選択",
+    "zh-Hans": "下载并选择"
+  },
   "下载或安装模型失败，请重试。": {
     "de": "Download oder Installation der Modelle fehlgeschlagen. Bitte erneut versuchen.",
     "en": "Failed to download or install the models. Please retry.",
@@ -1198,6 +1206,22 @@
     "fr": "Télécharger les modèles",
     "ja": "モデルをダウンロード",
     "zh-Hans": "下载模型"
+  },
+  "下载没有完成。请检查网络后再试。": {
+    "de": "Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "en": "The download didn’t finish. Check your connection and try again.",
+    "es": "La descarga no se completó. Comprueba la conexión e inténtalo de nuevo.",
+    "fr": "Le téléchargement n’a pas abouti. Vérifiez votre connexion et réessayez.",
+    "ja": "ダウンロードが完了しませんでした。接続を確認して、もう一度お試しください。",
+    "zh-Hans": "下载没有完成。请检查网络后再试。"
+  },
+  "下载的文件不完整，已删除。请重新下载。": {
+    "de": "Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut.",
+    "en": "The downloaded file was incomplete and has been removed. Download it again.",
+    "es": "El archivo descargado estaba incompleto y se ha eliminado. Descárgalo de nuevo.",
+    "fr": "Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau.",
+    "ja": "ダウンロードしたファイルが不完全だったため、削除しました。もう一度ダウンロードしてください。",
+    "zh-Hans": "下载的文件不完整，已删除。请重新下载。"
   },
   "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。": {
     "de": "Die Größe der heruntergeladenen Modelldatei stimmt nicht überein. Temporäre Dateien wurden entfernt; bitte erneut versuchen.",
@@ -1822,6 +1846,14 @@
     "fr": "Utilise le développement neutre de RawLab comme base, sans reproduire le style Standard de l’appareil.",
     "ja": "RawLab のニュートラル現像をベースにします。カメラの標準スタイルの再現ではありません。",
     "zh-Hans": "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。"
+  },
+  "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。": {
+    "de": "Für „{0}“ muss einmalig ein Modell geladen werden (ca. {1} MB).",
+    "en": "“{0}” needs a one-time model download of about {1} MB.",
+    "es": "«{0}» requiere descargar un modelo una sola vez (unos {1} MB).",
+    "fr": "« {0} » nécessite le téléchargement unique d’un modèle d’environ {1} Mo.",
+    "ja": "「{0}」を使うには、検出モデルのダウンロードが必要です（約 {1} MB、初回のみ）。",
+    "zh-Hans": "使用「{0}」要先下载识别模型，约 {1} MB，只需下载一次。"
   },
   "使用当前调整批量导出…": {
     "de": "Mit aktuellen Anpassungen stapelweise exportieren…",
@@ -3183,6 +3215,14 @@
     "ja": "まず目視で比較できます。差分を計算する前に以下の条件を確認してください。結果はこのプレビューと参照画像の近さだけを示し、作者のルックを保証するものではありません。",
     "zh-Hans": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
   },
+  "可用内存不够。请关掉一些应用后再试。": {
+    "de": "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.",
+    "en": "There isn’t enough free memory. Close some apps and try again.",
+    "es": "No hay suficiente memoria libre. Cierra algunas aplicaciones e inténtalo de nuevo.",
+    "fr": "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.",
+    "ja": "空きメモリが不足しています。ほかのアプリをいくつか終了してから、もう一度お試しください。",
+    "zh-Hans": "可用内存不够。请关掉一些应用后再试。"
+  },
   "可用功能取决于相机当前的连接方式和拍摄模式。": {
     "de": "Verfügbare Funktionen hängen von der Verbindungsmethode und dem Aufnahmemodus der Kamera ab.",
     "en": "Available features depend on the camera’s current connection method and shooting mode.",
@@ -3791,6 +3831,14 @@
     "ja": "ストレージとキャッシュ",
     "zh-Hans": "存储与缓存"
   },
+  "存储空间不够，需要约 {0} MB 可用空间。": {
+    "de": "Nicht genügend Speicherplatz. Es müssen etwa {0} MB frei sein.",
+    "en": "Not enough storage. About {0} MB must be free.",
+    "es": "No hay suficiente espacio. Debe haber unos {0} MB libres.",
+    "fr": "Espace de stockage insuffisant. Environ {0} Mo doivent être libres.",
+    "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
+    "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
+  },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
     "en": "Installation support and recovery instructions",
@@ -4366,6 +4414,14 @@
     "fr": "Réglages à remplacer : {0}. Les autres conserveront les valeurs de la cible.",
     "ja": "次の {0} 個の調整を上書きします。その他の調整は対象の値を保持します。",
     "zh-Hans": "将覆盖以下 {0} 项调整；其他调整保留目标原值。"
+  },
+  "将释放约 {0}。下次选择主体时需要重新下载。": {
+    "de": "Dadurch werden etwa {0} frei. Zum Auswählen eines Motivs müssen die Modelle erneut geladen werden.",
+    "en": "This frees about {0}. You’ll need to download the models again to select a subject.",
+    "es": "Se liberarán unos {0}. Tendrás que volver a descargar los modelos para seleccionar un sujeto.",
+    "fr": "Environ {0} seront libérés. Il faudra télécharger à nouveau les modèles pour sélectionner un sujet.",
+    "ja": "約 {0} の空き容量が増えます。次に被写体を選択するときは、モデルをもう一度ダウンロードする必要があります。",
+    "zh-Hans": "将释放约 {0}。下次选择主体时需要重新下载。"
   },
   "尚无已修改的调整。": {
     "de": "Noch keine geänderten Anpassungen.",
@@ -6735,6 +6791,14 @@
     "ja": "読み込み記録または元のファイルを保存できません。空き容量を確認して、もう一度お試しください。",
     "zh-Hans": "无法保存导入记录或原件。请检查可用空间后重试。"
   },
+  "无法保存识别模型。请检查存储空间后再试。": {
+    "de": "Das Modell konnte nicht gespeichert werden. Prüfen Sie den Speicherplatz und versuchen Sie es erneut.",
+    "en": "The model couldn’t be saved. Check your storage and try again.",
+    "es": "No se pudo guardar el modelo. Comprueba el espacio de almacenamiento e inténtalo de nuevo.",
+    "fr": "Impossible d’enregistrer le modèle. Vérifiez l’espace de stockage et réessayez.",
+    "ja": "検出モデルを保存できませんでした。空き容量を確認して、もう一度お試しください。",
+    "zh-Hans": "无法保存识别模型。请检查存储空间后再试。"
+  },
   "无法保存语言设置。": {
     "de": "Die Spracheinstellung konnte nicht gespeichert werden.",
     "en": "Unable to save the language preference.",
@@ -7231,6 +7295,14 @@
     "ja": "ファイルツリーの表示/非表示",
     "zh-Hans": "显示或收起文件树"
   },
+  "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)": {
+    "de": "Maskenbereich in Magenta ein- oder ausblenden, ohne die Anpassungen zu ändern (O)",
+    "en": "Show or hide the magenta mask area without changing the adjustments (O)",
+    "es": "Mostrar u ocultar la zona de la máscara en magenta sin cambiar los ajustes (O)",
+    "fr": "Afficher ou masquer la zone du masque en magenta sans modifier les réglages (O)",
+    "ja": "調整に影響せずにマゼンタのマスク範囲を表示/非表示 (O)",
+    "zh-Hans": "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)"
+  },
   "显示裁切提示": {
     "de": "Clipping-Warnungen anzeigen",
     "en": "Show clipping warnings",
@@ -7326,6 +7398,14 @@
     "fr": "Aucun historique de modification.",
     "ja": "編集履歴はまだありません。",
     "zh-Hans": "暂无编辑历史。"
+  },
+  "暂时下载不到识别模型。请稍后再试，或更新 RawLab。": {
+    "de": "Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab.",
+    "en": "The model isn’t available right now. Try again later or update RawLab.",
+    "es": "El modelo no está disponible en este momento. Inténtalo más tarde o actualiza RawLab.",
+    "fr": "Le modèle n’est pas disponible pour le moment. Réessayez plus tard ou mettez RawLab à jour.",
+    "ja": "現在、検出モデルをダウンロードできません。しばらくしてからもう一度試すか、RawLab を更新してください。",
+    "zh-Hans": "暂时下载不到识别模型。请稍后再试，或更新 RawLab。"
   },
   "暖调日系 · 漫射金光": {
     "de": "Warmer Japan-Look · diffuses goldenes Licht",
@@ -8319,6 +8399,14 @@
     "ja": "アップデートをダウンロード中…",
     "zh-Hans": "正在下载更新…"
   },
+  "正在下载识别模型… {0} / {1} MB": {
+    "de": "Modell wird geladen … {0} / {1} MB",
+    "en": "Downloading model… {0} / {1} MB",
+    "es": "Descargando el modelo… {0} / {1} MB",
+    "fr": "Téléchargement du modèle… {0} / {1} Mo",
+    "ja": "検出モデルをダウンロード中… {0} / {1} MB",
+    "zh-Hans": "正在下载识别模型… {0} / {1} MB"
+  },
   "正在保存": {
     "de": "Wird gespeichert",
     "en": "Saving",
@@ -8558,6 +8646,14 @@
     "fr": "Vérification de l’état du démarrage…",
     "ja": "起動状態を確認中…",
     "zh-Hans": "正在检查启动状态…"
+  },
+  "正在检查并安装识别模型…": {
+    "de": "Modell wird geprüft und installiert …",
+    "en": "Checking and installing the model…",
+    "es": "Comprobando e instalando el modelo…",
+    "fr": "Vérification et installation du modèle…",
+    "ja": "検出モデルを確認してインストール中…",
+    "zh-Hans": "正在检查并安装识别模型…"
   },
   "正在检查更新…": {
     "de": "Suche nach Updates…",
@@ -12358,6 +12454,14 @@
     "fr": "Impossible de sélectionner le sujet. Réessayez.",
     "ja": "被写体を選択できませんでした。もう一度お試しください。",
     "zh-Hans": "选择主体失败，请重试。"
+  },
+  "选择主体的识别模型": {
+    "de": "Modelle für „Motiv auswählen“",
+    "en": "Select Subject Models",
+    "es": "Modelos para «Seleccionar sujeto»",
+    "fr": "Modèles pour « Sélectionner le sujet »",
+    "ja": "「被写体を選択」のモデル",
+    "zh-Hans": "选择主体的识别模型"
   },
   "选择参考图": {
     "de": "Referenzbild auswählen",

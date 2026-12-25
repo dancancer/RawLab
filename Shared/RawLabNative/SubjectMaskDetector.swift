@@ -41,13 +41,16 @@ public enum SubjectMaskDetector {
             ?? devices.first { if case .gpu = $0 { return true } else { return false } }
     }
 
+    /// `mask` 是 Vision 刚给的那一份，会原地修改。
     public static func raster(from mask: CVPixelBuffer) throws -> LocalMaskRaster {
         guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent32Float,
-              CVPixelBufferLockBaseAddress(mask, .readOnly) == kCVReturnSuccess else { throw SubjectMaskFailure.failed }
-        defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
+              CVPixelBufferLockBaseAddress(mask, []) == kCVReturnSuccess else { throw SubjectMaskFailure.failed }
+        defer { CVPixelBufferUnlockBaseAddress(mask, []) }
         let width = CVPixelBufferGetWidth(mask), height = CVPixelBufferGetHeight(mask)
-        let input = vImage_Buffer(data: CVPixelBufferGetBaseAddress(mask), height: vImagePixelCount(height),
-                                  width: vImagePixelCount(width), rowBytes: CVPixelBufferGetBytesPerRow(mask))
+        let base = CVPixelBufferGetBaseAddress(mask), rowBytes = CVPixelBufferGetBytesPerRow(mask)
+        guard sony2fuji_subject_restore_vision_border(base?.assumingMemoryBound(to: Float.self), UInt32(width), UInt32(height), rowBytes)
+                == SONY2FUJI_STATUS_OK else { throw SubjectMaskFailure.failed }
+        let input = vImage_Buffer(data: base, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
         for longEdge in maskLongEdges {
             if let raster = try raster(from: input, longEdge: longEdge) { return raster }
         }

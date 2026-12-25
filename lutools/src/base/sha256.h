@@ -27,9 +27,6 @@
 #if defined(_MSC_VER)
 #pragma comment(lib, "bcrypt.lib")
 #endif
-#else
-#include <iomanip>
-#include <sstream>
 #endif
 
 namespace sony2fuji::hash {
@@ -145,10 +142,10 @@ inline std::string finishDigest(std::array<uint32_t, 8> state, const uint8_t* ta
     for (int i = 0; i < 8; ++i) buffer[padding - 1 - i] = uint8_t(bits >> (8 * i));
     compress(state, buffer.data());
     if (padding == 128) compress(state, buffer.data() + 64);
-    std::ostringstream output;
-    output << std::hex << std::setfill('0');
-    for (uint32_t value : state) output << std::setw(8) << value;
-    return output.str();
+    // 不经过 iostream：它按全局 locale 给数字分组，摘要里会多出分隔符。
+    std::array<uint8_t, 32> digest{};
+    for (size_t i = 0; i < digest.size(); ++i) digest[i] = uint8_t(state[i / 4] >> (24 - 8 * (i % 4)));
+    return formatDigest(digest.data(), digest.size());
 }
 #endif
 }

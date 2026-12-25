@@ -7,7 +7,9 @@
 - AI denoise runtime and external on-demand models: Windows release packages ship
   ONNX Runtime DirectML 1.23.0 (MIT) and DirectML 1.15.4 (Microsoft's package
   license), with their original notices under `Licenses/DualDn`, plus
-  `ai-model-catalog.json`. Release packages do not distribute the AI denoise
+  `ai-model-catalog.json`. ONNX Runtime contains Eigen (MPL-2.0); its source is in
+  `dependency-sources/onnxruntime-1.23` of `RawLab-<version>-source.tar.gz`, from
+  RawLab 0.19.0 on. Release packages do not distribute the AI denoise
   model weights; users trigger an explicit one-time in-app download when they
   enable AI denoise. The externally downloaded v2 model package contains Ansel
   MSUNet (https://github.com/aurelienpierreeng/ansel, GPL-3.0), NAFNet
@@ -106,8 +108,10 @@
   the same terms as Perl (Artistic License or GNU GPL). The Windows x64 package
   is from the Windows packager linked by ExifTool:
   https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows.
-  The complete distribution, sources and Perl runtime notices are retained under
-  `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  The complete distribution, its Perl scripts and the Perl runtime notices are retained
+  under `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  From RawLab 0.19.0 on, the source of the compiled Perl, GNU MP and GCC runtime files is
+  in `dependency-sources/exiftool-13.59` of `RawLab-<version>-source.tar.gz`.
   The Windows launcher is CC0; see `readme_windows.txt` in that directory.
   Archive URL and SHA-256 are pinned in `build-exiftool.ps1`.
 - Adobe DNG SDK temperature conversion: retained notice in
@@ -132,9 +136,18 @@
   this client is not affiliated with Fujifilm.
 - Film artwork and app icon reuse the Mac client's generated assets. Provenance
   is recorded in `RawLabMac/Resources/AppIcon.md` and `FilmIcons/generated-set-*.md`.
-- Microsoft .NET / WPF: https://github.com/dotnet/wpf, MIT.
+- Microsoft .NET, WPF and Windows Forms: https://github.com/dotnet, MIT except for the
+  files below.
   Framework-dependent builds require the .NET 8 Desktop Runtime. Self-contained
-  packages include Microsoft's runtime license and third-party notices.
+  packages include the runtime. Its licenses and third-party notices are in
+  `Licenses/dotnet`, copied from the runtime packages that the build used.
+  The third-party notices of WPF and Windows Forms are not in those packages; they
+  are in `Licenses/wpf-THIRD-PARTY-NOTICES.txt` and
+  `Licenses/winforms-THIRD-PARTY-NOTICES.txt`.
+  `coreclr.dll`, `Microsoft.DiaSymReader.Native.amd64.dll`, `PresentationNative_cor3.dll`,
+  `vcruntime140_cor3.dll` and `wpfgfx_cor3.dll` are under the .NET Library License, and
+  `D3DCompiler_47_cor3.dll` is under the Windows SDK License. Microsoft's list:
+  https://github.com/dotnet/core/blob/main/license-information-windows.md
 - Microsoft Visual C++ runtime: app-local redistributable DLLs supplied by the
   installed Visual Studio Build Tools, under Microsoft's distribution terms.
 - Alibaba Cloud RUM PC SDK 0.4.4 for Windows (`alibabacloud_rum.dll`, x64 Release),

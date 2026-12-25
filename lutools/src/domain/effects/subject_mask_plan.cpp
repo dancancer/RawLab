@@ -15,6 +15,9 @@ constexpr float kBoxMargin = 0.25f;
 constexpr float kMean[3] = {0.485f, 0.456f, 0.406f};
 constexpr float kStd[3] = {0.229f, 0.224f, 0.225f};
 constexpr double kWeightOne = 4194304.0;
+// Vision 把 512×512 的蒙版放大到照片大小，途中把图外当成 0。全选时，图外一格和第 0、1、2 格的中心剩下这么多，
+// 相邻两格之间是直线；macOS 27 上换了 6 种边长，误差都不到 0.0011。
+constexpr double kVisionGrid = 512.0, kVisionLeft[] = {0.0, 0.766, 0.9847, 1.0};
 
 // Swift 的 "\(Double)"：能还原原值的最短写法，整数带 ".0"；小于 0.0001 或大于 2^53 时用指数，如 1e-05。
 std::string swiftText(double value) {
@@ -182,6 +185,23 @@ MaskPixels maskFromNetwork(const float* network, int size, uint32_t pictureWidth
 
 bool hasSubject(const MaskPixels& mask) noexcept {
     return std::any_of(mask.values.begin(), mask.values.end(), [](uint8_t value) { return value >= 128; });
+}
+
+void restoreVisionBorder(float* mask, uint32_t width, uint32_t height, size_t rowBytes) {
+    const auto gains = [](uint32_t size) {
+        std::vector<float> gain(size, 1.0f);
+        for (uint32_t i = 0; i < size; ++i) {
+            const double at = (std::min(i, size - 1u - i) + 0.5) / size * kVisionGrid + 0.5;  // 从图外那一格的中心数起
+            const auto cell = static_cast<size_t>(at);
+            if (cell + 1u < std::size(kVisionLeft)) gain[i] = static_cast<float>(1.0 / (kVisionLeft[cell] + (kVisionLeft[cell + 1u] - kVisionLeft[cell]) * (at - cell)));
+        }
+        return gain;
+    };
+    const std::vector<float> columns = gains(width), rows = gains(height);
+    for (uint32_t y = 0; y < height; ++y) {
+        auto* row = reinterpret_cast<float*>(reinterpret_cast<char*>(mask) + y * rowBytes);
+        for (uint32_t x = 0; x < width; ++x) row[x] = std::min(1.0f, row[x] * (columns[x] * rows[y]));
+    }
 }
 
 std::string lensMark(bool distortionActive, bool autoCrop, const std::string& profileId, std::optional<double> focal,
