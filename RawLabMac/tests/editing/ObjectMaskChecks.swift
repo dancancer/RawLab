@@ -75,6 +75,7 @@ extension SubjectMaskChecks {
         try objectLeavingChecks(model, photo: photo, other: other)
         try objectNoticeChecks(model, raw: raw)
         try objectModelChecks(model)
+        try gradientEscapeChecks(model)
     }
 
     private static func use(_ core: ObjectMaskCore, _ model: EditorModel) {
@@ -356,6 +357,30 @@ extension SubjectMaskChecks {
         pkg.manager.removeDownloadedModel()
         try wait("closed after model removal") { !model.objectSelect.state.isOpen && delCore.calls.contains("close") }
         try check(!pkg.manager.state.isInstalled, "removing model in settings closes tool and session")
+    }
+
+    /// 拖着渐变和污点时按 Esc。
+    private static func gradientEscapeChecks(_ model: EditorModel) throws {
+        _ = model.createMaskLayer(kind: .linearGradient); try saved(model)
+        let before = model.settings, steps = model.adjustmentSession!.transactions.count
+        let canvas = Canvas(model)
+        canvas.mouse(.leftMouseDown, at: CGPoint(x: 0.5, y: 0.15))
+        canvas.mouse(.leftMouseDragged, at: CGPoint(x: 0.3, y: 0.4))
+        try check(model.settings != before, "the gradient follows the pointer")
+        try check(model.cancelLocalEditDrag() && model.settings == before, "Escape puts the gradient back")
+        canvas.mouse(.leftMouseDragged, at: CGPoint(x: 0.2, y: 0.5)); canvas.mouse(.leftMouseUp, at: CGPoint(x: 0.2, y: 0.5))
+        try saved(model)
+        try check(model.settings == before && model.adjustmentSession!.transactions.count == steps, "and the rest of the drag does nothing")
+        try check(!model.cancelLocalEditDrag(), "without a drag Escape is left to others")
+
+        model.selectLocalEditMode(.spotHeal)
+        canvas.mouse(.leftMouseDown, at: CGPoint(x: 0.3, y: 0.3)); canvas.mouse(.leftMouseDragged, at: CGPoint(x: 0.4, y: 0.3))
+        try check(model.cancelLocalEditDrag(), "Escape during a healing stroke")
+        canvas.mouse(.leftMouseDragged, at: CGPoint(x: 0.6, y: 0.3)); canvas.mouse(.leftMouseUp, at: CGPoint(x: 0.6, y: 0.3))
+        try saved(model)
+        try check(model.settings == before && model.adjustmentSession!.transactions.count == steps, "leaves no healed spot")
+        model.selectLocalEditMode(.localMasks)
+        model.resetAllLocalMasks(); try saved(model)
     }
 
     // MARK: 工具

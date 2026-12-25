@@ -315,6 +315,7 @@ struct EditorView: View {
                     model.cancelMaskBrushStroke()
                     return true
                 }
+                if model.cancelLocalEditDrag() { return true }
                 if model.maskRangeEyedropperActive {
                     model.cancelMaskRangeEyedropper()
                     return true

@@ -643,6 +643,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 return
             }
             if case .objectSelect = dragMode { return owner.objectSelect.drag(to: pt) }
+            guard owner.model.scheduler.interacting else { return dragMode = .none }  // 按 Esc 取消了
             guard let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) else { return }
 
             switch dragMode {

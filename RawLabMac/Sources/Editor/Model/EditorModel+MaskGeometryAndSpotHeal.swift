@@ -327,6 +327,14 @@ extension EditorModel {
         }
     }
 
+    /// 拖着渐变或污点时按 Esc：退回拖动前的样子，画布不再跟着指针走。
+    func cancelLocalEditDrag() -> Bool {
+        guard localEditMode != .none, interactionEntry != nil else { return false }
+        cancelAdjustmentInteraction()
+        endSpotHealGesture()
+        return true
+    }
+
     func updateSpotHealItem(id: String, mutate: (inout SpotHealItem) -> Void) {
         guard !settings.isHDREditing else { return }
         var heal = settings.spotHealSettings
