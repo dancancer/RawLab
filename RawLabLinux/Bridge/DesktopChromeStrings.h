@@ -311,6 +311,7 @@ inline constexpr DesktopChromeStringEntry kDesktopChromeFallback[] = {
     {"所选 AI 显卡不可用，请重新选择。", {"所选 AI 显卡不可用，请重新选择。", "The selected AI GPU is unavailable. Choose another GPU.", "Die ausgewählte KI-GPU ist nicht verfügbar. Wählen Sie eine andere GPU.", "Le GPU IA choisi n’est pas disponible. Choisissez-en un autre.", "選択した AI 用 GPU は使用できません。別の GPU を選択してください。", "La GPU de IA seleccionada no está disponible. Elige otra."}},
     {"未发现适用于 Linux 的新版本", {"未发现适用于 Linux 的新版本", "No new version for Linux found", "Keine neue Version für Linux gefunden", "Aucune nouvelle version pour Linux trouvée", "Linux 向けの新しいバージョンはありません", "No se encontró una versión nueva para Linux"}},
     {"无法打开链接，请安装或启用浏览器。", {"无法打开链接，请安装或启用浏览器。", "Unable to open the link. Install or enable a browser.", "Link kann nicht geöffnet werden. Installieren oder aktivieren Sie einen Browser.", "Impossible d’ouvrir le lien. Installez ou activez un navigateur.", "リンクを開けません。ブラウザをインストールするか有効にしてください。", "No se puede abrir el enlace. Instala o habilita un navegador."}},
+    {"HDR 照片，按 SDR 编辑和导出", {"HDR 照片，按 SDR 编辑和导出", "HDR photo, edited and exported as SDR", "HDR-Foto, wird als SDR bearbeitet und exportiert", "Photo HDR, modifiée et exportée en SDR", "HDR 写真（SDR として編集・書き出し）", "Foto HDR, se edita y exporta como SDR"}},
 };
 
 }  // namespace rawlab

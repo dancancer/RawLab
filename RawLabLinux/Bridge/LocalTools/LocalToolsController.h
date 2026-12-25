@@ -192,6 +192,10 @@ public:
     Q_INVOKABLE void removeSpotItem(int index);
     Q_INVOKABLE void clearAllSpotHeal();
 
+    void beginCanvasDrag();
+    void finishCanvasDrag();
+    void cancelCanvasDrag();
+
     Q_INVOKABLE void stepActiveToolRadius(bool increase);
     Q_INVOKABLE void stepActiveToolFeather(bool increase);
     Q_INVOKABLE bool handleEscape();
@@ -251,6 +255,9 @@ private:
     double spotOpacity_ = 100.0;
     bool spotStrokeActive_ = false;
     int spotStrokeItemIdx_ = -1;
+
+    uint64_t generationBeforeDrag_ = 0u;
+    int spotBeforeDrag_ = -1;
 
     LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的蒙版
     uint64_t localOverlayEpoch_ = 0u;

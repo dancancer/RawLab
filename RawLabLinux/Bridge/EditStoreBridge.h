@@ -118,7 +118,6 @@ public:
         SaveCompleteCallback onDone = {},
         const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()
     );
-    size_t inFlightSaveCount() const noexcept;
     bool drainPendingSaves(int timeoutMs = 5000);
 
     static QString defaultXdgDataDir();

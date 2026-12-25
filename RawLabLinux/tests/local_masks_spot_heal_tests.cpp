@@ -24,6 +24,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
@@ -446,6 +447,81 @@ bool showsText(const QQuickItem* root, const QString& text) {
     return std::any_of(children.cbegin(), children.cend(), [&](const QQuickItem* c) { return showsText(c, text); });
 }
 
+// 真实主窗口里打开一张照片，用窗口收到的鼠标和键盘事件操作画布；自动保存照常开着。
+struct CanvasWindow {
+    CanvasWindow() {
+        engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RawLabLinux/Qml/Main.qml")));
+        window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        if (!window) return;
+        ctrl = window->property("controller").value<rawlab::DevelopController*>();
+        lt = ctrl->localTools();
+        overlay = window->findChild<rawlab::LocalToolsOverlayItem*>(QStringLiteral("localToolsOverlayItem"));
+        ctrl->setDataDir(tmp.filePath(QStringLiteral("data")));
+        ctrl->setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        ctrl->setPreviewLongEdge(256);
+        ctrl->openFile(photo);
+        window->requestActivate();
+        ready = overlay && QTest::qWaitForWindowActive(window) && waitForSettledPhoto(*ctrl);
+    }
+
+    QPoint at(const QPointF& norm) const {
+        const QRectF r = overlay->imageBounds();
+        return overlay->mapToScene({r.x() + norm.x() * r.width(), r.y() + norm.y() * r.height()}).toPoint();
+    }
+    void press(const QPoint& p, Qt::MouseButton button = Qt::LeftButton) const { QTest::mousePress(window, button, {}, p); }
+    void release(const QPoint& p, Qt::MouseButton button = Qt::LeftButton) const { QTest::mouseRelease(window, button, {}, p); }
+    void hold(const QPointF& from, const QPointF& to) const {
+        press(at(from));
+        for (int i = 1; i <= 4; ++i) QTest::mouseMove(window, at(from + (to - from) * (i / 4.0)));
+    }
+    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) const { QTest::keyClick(window, k, mods); }
+
+    QByteArray edit() const {
+        const auto& p = ctrl->darkroomState().params;
+        return QJsonDocument(QJsonArray{p.localMasks.toJson(), p.spotHeal.toJson()}).toJson(QJsonDocument::Compact);
+    }
+    QByteArray stored(const QString& path = {}) const {
+        const QJsonObject s = storedSettings(tmp.filePath(QStringLiteral("data")), path.isEmpty() ? photo : path);
+        return QJsonDocument(QJsonArray{
+            rawlab::LocalMaskStackState::fromJson(s.value(QStringLiteral("localMasks")).toObject()).toJson(),
+            rawlab::SpotHealStackState::fromJson(s.value(QStringLiteral("spotHeal")).toObject()).toJson()
+        }).toJson(QJsonDocument::Compact);
+    }
+    // 等到这份编辑已写盘，照片和蒙版区域也都是最新的。
+    bool settle() const {
+        return ctrl->drainPendingSaves() && waitForSettledPhoto(*ctrl) && drainWorker(*ctrl) && stored() == edit();
+    }
+
+    // 提亮的线性渐变、径向渐变或画过一笔的笔刷（kind 同 MaskComponentKind），-1 是两个污点。
+    void add(int kind) const {
+        if (kind < 0) {
+            lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+            (void)lt->addSpotCircle(0.75, 0.5);
+            (void)lt->addSpotCircle(0.2, 0.8);
+            lt->moveSpotSource(0, 0.6, 0.2, false);
+            lt->setSelectedSpotIndex(0);
+            return;
+        }
+        (void)lt->addLayerWithComponent(kind);
+        if (kind == static_cast<int>(rawlab::MaskComponentKind::Brush)) paintStroke(lt, 0.2);
+        lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 2.0, false);
+    }
+
+    bool open(const QString& path) const {
+        ctrl->openFile(path);
+        return waitForSettledPhoto(*ctrl);
+    }
+
+    QTemporaryDir tmp;
+    QString photo = createSyntheticTestPng(tmp.filePath(QStringLiteral("photo.png")));
+    QQmlApplicationEngine engine;
+    QQuickWindow* window = nullptr;
+    rawlab::DevelopController* ctrl = nullptr;
+    rawlab::LocalToolsController* lt = nullptr;
+    rawlab::LocalToolsOverlayItem* overlay = nullptr;
+    bool ready = false;
+};
+
 }  // namespace
 
 class LocalMasksSpotHealTests : public QObject {
@@ -477,6 +553,20 @@ private slots:
     void testIdleMaskEditsRetryAPhotoThatFailedToRender();
     void testBeforeViewIsBusyUntilTheEditedPhotoIsNoLongerDue();
     void testBeforeViewDoesNotStandInForTheEditedPhoto();
+    void testEscapeDuringADragPutsEverythingBack_data();
+    void testEscapeDuringADragPutsEverythingBack();
+    void testClickingAHandleChangesNothing_data();
+    void testClickingAHandleChangesNothing();
+    void testEscapeKeepsTheOldestUndoStep();
+    void testADragIsNotSavedBeforeTheRelease();
+    void testEscapeTakesBackAHalfDragBeingSaved();
+    void testInterruptedDragsLeaveNothingOpen();
+    void testADragStaysOnItsPhoto_data();
+    void testADragStaysOnItsPhoto();
+    void testASliderDragStaysOnItsPhoto();
+    void testAHeldHandleLeavesAnEditSavedElsewhereAlone();
+    void testEscapeTakesOverAnEditSavedElsewhereDuringTheDrag();
+    void testMaskAmountChangesTheMaskArea();
 };
 
 void LocalMasksSpotHealTests::testBoundsUtf8BudgetAndProjection() {
@@ -1026,6 +1116,10 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     QCOMPARE(firstRaster(rawlab::LocalMaskStackState::fromJson(rasterMasks(anonymous)).toJson()), anonymous);
     QVERIFY(p.localMasks != rawlab::LocalMaskStackState::fromJson(
         rasterMasks(rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfB=")))));
+    const QJsonArray area{0.1, 1.0 / 3, 0.123456789012345, 1};
+    const auto part = rawlab::LocalMaskStackState::fromJson(rasterMasks(withRasterField(raster, "rect", area)));
+    QVERIFY(part.rastersValid() && part != p.localMasks);
+    QCOMPARE(firstRaster(part.toJson()).value(QStringLiteral("rect")).toArray(), area);
 
     rawlab::SdrDevelopParams plain{};
     plain.localMasks = buildRichLocalMaskStack();
@@ -1045,7 +1139,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
         QCOMPARE(schemaOf(plain, rawlab::buildCanonicalEditStateJson).first, 22);
     }
 
-    // 手写的 RFB1 组件字节：kind 6、宽、高、羽化、source、data。
+    // 手写的 RFB1 组件字节：kind 6、宽、高、羽化、盖住的范围、source、data。
     QJsonObject layer = rasterMasks(withRasterField(rasterObject(1536, 1024, QStringLiteral("AQ+/Zg==")), "source", QStringLiteral("s/1")))
                             .value(QStringLiteral("layers")).toArray().at(0).toObject();
     QJsonObject component = layer.value(QStringLiteral("components")).toArray().at(0).toObject();
@@ -1060,10 +1154,18 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     rawlab::SdrDevelopParams exact{};
     exact.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}});
     const std::vector<uint8_t> frame = rawlab::encodeFullSnapshot(exact);
-    QCOMPARE(rfb1Record(frame, 0x0A00).toHex(),
-             QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
-                        "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000" "00004841"
-                        "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0'));
+    QByteArray bytes = QByteArray("0100000001000000" "010000006d" "0100000053" "01" "0000c842" "01000000"
+                                  "020000006331" "06000000" "02000000" "03" "00004842" "00060000" "00040000" "00004841"
+                                  "00000000" "00000000" "0000803f" "0000803f"
+                                  "03000000732f31" "0800000041512b2f5a673d3d") + QByteArray(17 * 8, '0');
+    QCOMPARE(rfb1Record(frame, 0x0A00).toHex(), bytes);
+    component.insert(QStringLiteral("raster"), withRasterField(component.value(QStringLiteral("raster")).toObject(), "rect",
+                                                               QJsonArray{0.25, 0.5, 0.75, 1}));
+    layer.insert(QStringLiteral("components"), QJsonArray{component});
+    rawlab::SdrDevelopParams partial{};
+    partial.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{QStringLiteral("layers"), QJsonArray{layer}}});
+    bytes.replace(116, 32, "0000803e" "0000003f" "0000403f" "0000803f");
+    QCOMPARE(rfb1Record(rawlab::encodeFullSnapshot(partial), 0x0A00).toHex(), bytes);
     QCOMPARE(rfb1Record(frame, 0x0001).toHex(), QByteArray("1c000000"));
 
     // 拖动别的滑块时，增量帧里不带蒙版数据。
@@ -1164,10 +1266,11 @@ void LocalMasksSpotHealTests::testRasterMaskPixelsMatchCore() {
     const QString rawPhoto = tmp.filePath(QStringLiteral("raw.dng"));
     QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), rawPhoto));
     const QString pngPhoto = createSyntheticTestPng(tmp.filePath(QStringLiteral("a.png")));
-    const QJsonObject masks = rasterMasks(rampRaster());
 
     for (const bool isRaster : {false, true}) {
         const QString photo = isRaster ? pngPhoto : rawPhoto;
+        // 一张蒙版盖住整张照片，另一张只盖住右边一块，左上各有一截没存。
+        const QJsonObject masks = rasterMasks(isRaster ? withRasterField(rampRaster(), "rect", QJsonArray{0.25, 0.125, 1, 1}) : rampRaster());
         QString err;
         QVERIFY2(writeEditWithCoreCli(tmp, dataDir, photo, isRaster, masks, err), qPrintable(err));
         const QImage plain = exportWithCoreCli(tmp, handWrittenRecipe(photo, isRaster, {}), err);
@@ -1308,6 +1411,10 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
     const std::vector<QJsonObject> badFields = {
         withRasterField(good, "encoding", QStringLiteral("raw")), withRasterField(good, "future", 1),
         withRasterField(good, "feather", 100.5), withRasterField(good, "feather", QStringLiteral("10")),
+        withRasterField(good, "rect", QJsonValue::Null), withRasterField(good, "rect", QJsonArray{0, 0, 1}),
+        withRasterField(good, "rect", QJsonArray{QStringLiteral("0"), 0, 1, 1}), withRasterField(good, "rect", QJsonArray{0.5, 0, 0.5, 1}),
+        withRasterField(good, "rect", QJsonArray{0, 0.6, 1, 0.4}), withRasterField(good, "rect", QJsonArray{-0.1, 0, 1, 1}),
+        withRasterField(good, "rect", QJsonArray{0, 0, 1, 1.5}), withRasterField(good, "rect", QJsonArray{0, 0, 1e-6, 1}),
         withRasterField(good, "width", 1.5), withRasterField(good, "width", QStringLiteral("2")),
         withRasterField(good, "width", 0), withRasterField(good, "height", 2049),
         withRasterField(good, "data", QJsonValue::Null), withRasterField(good, "data", QStringLiteral("")),
@@ -1316,6 +1423,9 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
         withRasterField(good, "source", QJsonValue::Null), withRasterField(good, "source", QString(65, u's')),
         withRasterField(good, "source", QStringLiteral("主体")), QJsonObject{}
     };
+    for (const QJsonObject& bad : badFields) {
+        QVERIFY2(!rawlab::LocalMaskStackState::fromJson(rasterMasks(bad)).rastersValid(), QJsonDocument(bad).toJson().constData());
+    }
     rawlab::CatalogRepository catalog;
     QString err;
 
@@ -1408,9 +1518,10 @@ void LocalMasksSpotHealTests::testDamagedRasterMaskIsRejectedOrKeptVerbatim() {
 void LocalMasksSpotHealTests::testAgentsEditImageMasksWithoutTheirData() {
     const QString blobs[] = {QStringLiteral("eNpj+N/gAAAEQQHA"), QStringLiteral("eNr7z9DgAAAFQAHA")};
     const auto component = [&](const char* id, int blob) {
+        const QJsonObject raster = withRasterField(rasterObject(2, 2, blobs[blob]), "source", QStringLiteral("test/%1").arg(blob));
         return QJsonObject{
             {QStringLiteral("id"), QString::fromLatin1(id)}, {QStringLiteral("kind"), QStringLiteral("raster")},
-            {QStringLiteral("raster"), withRasterField(rasterObject(2, 2, blobs[blob]), "source", QStringLiteral("test/%1").arg(blob))}
+            {QStringLiteral("raster"), blob == 1 ? withRasterField(raster, "rect", QJsonArray{0.1, 0.25, 0.7, 1}) : raster}
         };
     };
     const auto layer = [](const char* id, const QJsonArray& components, double exposure) {
@@ -1491,6 +1602,7 @@ void LocalMasksSpotHealTests::testAgentsEditImageMasksWithoutTheirData() {
         withComponent(listed, [](QJsonObject& target) { target.insert(QStringLiteral("kind"), QStringLiteral("subject")); }),
         withComponent(listed, rasterField("width", 3)),
         withComponent(listed, rasterField("source", QStringLiteral("test/1"))),
+        withComponent(listed, rasterField("rect", QJsonArray{0.1, 0.25, 0.7, 1})),
     };
     for (const QJsonArray& layers : refused) {
         for (const char* mode : {"diff", "replace"}) {
@@ -2138,6 +2250,410 @@ void LocalMasksSpotHealTests::testBeforeViewDoesNotStandInForTheEditedPhoto() {
     resume.release();
     QVERIFY(waitForSettledPhoto(ctrl));
     QCOMPARE(ctrl.currentParamEpoch(), scheduled);
+}
+
+void LocalMasksSpotHealTests::testEscapeDuringADragPutsEverythingBack_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QPointF>("from");
+    QTest::addColumn<QPointF>("to");
+    QTest::addColumn<bool>("changesPhoto");
+    QTest::newRow("linear start") << 0 << QPointF(0.5, 0.25) << QPointF(0.3, 0.6) << true;
+    QTest::newRow("linear centre") << 0 << QPointF(0.5, 0.5) << QPointF(0.4, 0.8) << true;
+    QTest::newRow("radial centre") << 1 << QPointF(0.5, 0.5) << QPointF(0.7, 0.6) << true;
+    QTest::newRow("radial radius") << 1 << QPointF(0.75, 0.5) << QPointF(0.9, 0.5) << true;
+    QTest::newRow("radial rotation") << 1 << QPointF(0.5, 0.205) << QPointF(0.7, 0.3) << false;
+    QTest::newRow("brush") << 2 << QPointF(0.2, 0.7) << QPointF(0.8, 0.7) << true;
+    QTest::newRow("spot") << -1 << QPointF(0.75, 0.5) << QPointF(0.4, 0.3) << true;
+    QTest::newRow("spot source") << -1 << QPointF(0.6, 0.2) << QPointF(0.5, 0.3) << true;
+    QTest::newRow("new spot stroke") << -1 << QPointF(0.3, 0.3) << QPointF(0.7, 0.3) << true;
+}
+
+void LocalMasksSpotHealTests::testEscapeDuringADragPutsEverythingBack() {
+    QFETCH(int, kind);
+    QFETCH(QPointF, from);
+    QFETCH(QPointF, to);
+    QFETCH(bool, changesPhoto);
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(kind);
+    w.ctrl->setExposureEv(0.3, false);
+    w.ctrl->undo();
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    const int undos = w.ctrl->undoCount(), tool = w.lt->activeTool();
+    const QImage photo = w.ctrl->latestFrame()->image, area = w.lt->maskOverlayImage();
+    QCOMPARE(area.isNull(), kind < 0);
+    QSignalSpy saves(w.ctrl, &rawlab::DevelopController::persistenceChanged);
+    const auto verifyUntouched = [&] {
+        QCOMPARE(w.edit(), edit);
+        QCOMPARE(w.ctrl->undoCount(), undos);
+        QCOMPARE(w.ctrl->redoCount(), 1);
+        QCOMPARE(w.lt->activeTool(), tool);
+        QCOMPARE(w.lt->selectedSpotIndex(), kind < 0 ? 0 : -1);
+    };
+
+    w.hold(from, to);
+    QVERIFY(w.edit() != edit);
+    QCOMPARE(w.ctrl->undoCount(), undos + 1);
+    QVERIFY(waitForSettledPhoto(*w.ctrl));  // 停住不动，照片已经按拖了一半的样子渲染完
+    QCOMPARE(imageDiff(w.ctrl->latestFrame()->image, photo).max > 0, changesPhoto);
+    w.key(Qt::Key_Escape);
+    verifyUntouched();
+    if (QTest::currentTestFailed()) return;
+    QTest::mouseMove(w.window, w.at(to - QPointF(0.1, 0.1)));
+    w.release(w.at(to - QPointF(0.1, 0.1)));
+    verifyUntouched();
+    if (QTest::currentTestFailed()) return;
+    QTest::qWait(400);  // 自动保存等 250 毫秒
+    QCOMPARE(saves.count(), 0);
+    QCOMPARE(w.stored(), edit);
+    QVERIFY(w.settle());
+    QVERIFY(!w.ctrl->latestFrame()->interactive);
+    QCOMPARE(imageDiff(w.ctrl->latestFrame()->image, photo).max, 0);
+    if (kind >= 0) QCOMPARE(imageDiff(w.lt->maskOverlayImage(), area).max, 0);
+
+    // 接着再拖一次，照常只记一步、松手时只保存一次。
+    w.hold(from, to);
+    w.release(w.at(to));
+    QCOMPARE(w.ctrl->undoCount(), undos + 1);
+    QTRY_COMPARE(saves.count(), 1);
+    QTest::qWait(400);
+    QCOMPARE(saves.count(), 1);
+    QVERIFY(w.edit() != edit);
+    QCOMPARE(w.stored(), w.edit());
+    w.key(Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(w.edit(), edit);
+    w.key(Qt::Key_Escape);
+    QCOMPARE(w.lt->activeTool(), static_cast<int>(rawlab::LocalToolsController::ToolNone));
+}
+
+void LocalMasksSpotHealTests::testClickingAHandleChangesNothing_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QList<QPointF>>("handles");
+    QTest::newRow("linear") << 0 << QList<QPointF>{{0.5, 0.25}, {0.5, 0.75}, {0.5, 0.5}};
+    QTest::newRow("radial") << 1 << QList<QPointF>{{0.5, 0.5}, {0.75, 0.5}, {0.25, 0.5}, {0.5, 0.75}, {0.5, 0.25}, {0.5, 0.205}};
+    QTest::newRow("spot") << -1 << QList<QPointF>{{0.75, 0.5}, {0.6, 0.2}};
+}
+
+void LocalMasksSpotHealTests::testClickingAHandleChangesNothing() {
+    QFETCH(int, kind);
+    QFETCH(QList<QPointF>, handles);
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(kind);
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    const int undos = w.ctrl->undoCount();
+    QSignalSpy saves(w.ctrl, &rawlab::DevelopController::persistenceChanged);
+    for (const QPointF& handle : handles) {
+        const QPoint edge = w.at(handle) + QPoint(6, 4);
+        w.press(edge);
+        w.release(edge);
+        QCOMPARE(w.edit(), edit);
+        QCOMPARE(w.ctrl->undoCount(), undos);
+    }
+    QTest::qWait(400);
+    QCOMPARE(saves.count(), 0);
+
+    // 挪动一个像素就算拖动。
+    for (const QPointF& handle : handles) {
+        const QPoint edge = w.at(handle) + QPoint(6, 4);
+        w.press(edge);
+        QTest::mouseMove(w.window, edge + QPoint(1, 1));
+        w.release(edge + QPoint(1, 1));
+        QVERIFY(w.edit() != edit);
+        QCOMPARE(w.ctrl->undoCount(), undos + 1);
+        w.ctrl->undo();
+        QCOMPARE(w.edit(), edit);
+    }
+}
+
+// 撤销历史已满时放弃拖动，最早那一步仍然能撤销到。
+void LocalMasksSpotHealTests::testEscapeKeepsTheOldestUndoStep() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    constexpr int kSteps = static_cast<int>(rawlab::EditHistoryLedger::kMaxSteps);
+    for (int i = 0; i <= kSteps; ++i) w.ctrl->setExposureEv(0.01 * (i + 1), false);
+    QCOMPARE(w.ctrl->undoCount(), kSteps);
+    w.hold({0.5, 0.25}, {0.3, 0.6});
+    w.key(Qt::Key_Escape);
+    w.release(w.at({0.3, 0.6}));
+    QCOMPARE(w.ctrl->undoCount(), kSteps);
+    while (w.ctrl->canUndo()) w.ctrl->undo();
+    QVERIFY(std::abs(w.ctrl->exposureEv() - 0.01) < 1e-6);
+}
+
+// 上一步还在等自动保存时就开始下一次拖动：先存好上一步，拖了一半的样子不写进去。
+void LocalMasksSpotHealTests::testADragIsNotSavedBeforeTheRelease() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    QVERIFY(w.settle());
+    for (const bool escape : {true, false}) {
+        w.hold({0.5, 0.25}, {escape ? 0.4 : 0.5, 0.2});
+        w.release(w.at({escape ? 0.4 : 0.5, 0.2}));
+        const QByteArray first = w.edit();
+        w.hold({0.5, 0.75}, {0.8, 0.9});
+        QTest::qWait(400);
+        QVERIFY(w.edit() != first);
+        QTRY_COMPARE(w.stored(), first);
+        if (escape) w.key(Qt::Key_Escape);
+        w.release(w.at({0.8, 0.9}));
+        QCOMPARE(w.edit() == first, escape);
+        QTRY_COMPARE(w.stored(), w.edit());
+        while (w.ctrl->undoCount() > 2) w.ctrl->undo();
+        QVERIFY(w.settle());
+    }
+}
+
+// 拖动中途存过一次、保存结果还没登记时放弃拖动，拖了一半的样子不能留在磁盘上。
+void LocalMasksSpotHealTests::testEscapeTakesBackAHalfDragBeingSaved() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(-1);
+    w.lt->setSpotItemRadius(0, 1.0, false);
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    w.hold({0.75, 0.5}, {0.4, 0.3});
+    w.key(Qt::Key_BracketRight);  // 半径已到上限，编辑不变，只触发一次自动保存
+    QVERIFY(w.ctrl->drainPendingSaves());
+    QVERIFY(w.stored() != edit);
+    w.key(Qt::Key_Escape);
+    w.release(w.at({0.4, 0.3}));
+    QCOMPARE(w.edit(), edit);
+    QTRY_COMPARE(w.stored(), edit);
+}
+
+void LocalMasksSpotHealTests::testInterruptedDragsLeaveNothingOpen() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(-1);
+    QVERIFY(w.settle());
+    const QByteArray edit = w.edit();
+    const int undos = w.ctrl->undoCount();
+    const auto finish = [&] {
+        QTest::mouseMove(w.window, w.at({0.5, 0.7}));
+        w.release(w.at({0.5, 0.7}));
+    };
+
+    // 拖动时按右键不会顺带改采样源。
+    w.hold({0.75, 0.5}, {0.4, 0.3});
+    w.press(w.at({0.4, 0.3}), Qt::RightButton);
+    w.release(w.at({0.4, 0.3}), Qt::RightButton);
+    w.key(Qt::Key_Escape);
+    finish();
+    QCOMPARE(w.edit(), edit);
+    QCOMPARE(w.ctrl->undoCount(), undos);
+
+    // 放弃之后按着鼠标继续移动，光标圆圈仍跟着指针。
+    const auto circleAt = [&](const QPointF& norm) {
+        QImage canvas(w.overlay->size().toSize(), QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        QPainter painter(&canvas);
+        w.overlay->paint(&painter);
+        const QPointF edge = w.overlay->mapFromScene(w.at(norm)) + QPointF(w.lt->spotRadius() * w.overlay->imageBounds().width(), 0.0);
+        return canvas.pixelColor(edge.toPoint()).alpha() > 0;
+    };
+    w.hold({0.3, 0.3}, {0.6, 0.3});
+    w.key(Qt::Key_Escape);
+    QTest::mouseMove(w.window, w.at({0.5, 0.7}));
+    QVERIFY(circleAt({0.5, 0.7}));
+    QVERIFY(!circleAt({0.6, 0.3}));
+    w.release(w.at({0.5, 0.7}));
+    QCOMPARE(w.edit(), edit);
+
+    // 拖动时撤销，拖动随之结束。
+    w.hold({0.3, 0.3}, {0.6, 0.3});
+    w.key(Qt::Key_Z, Qt::ControlModifier);
+    finish();
+    QCOMPARE(w.edit(), edit);
+    QCOMPARE(w.ctrl->undoCount(), undos);
+    QVERIFY(w.settle());
+
+    // 画到一半改了半径：画好的部分留下，之后关掉工具不会再写一次。
+    w.hold({0.3, 0.3}, {0.6, 0.3});
+    w.key(Qt::Key_BracketRight);
+    finish();
+    QCOMPARE(w.lt->spotCount(), 3);
+    const QByteArray kept = w.edit();
+    QVERIFY(w.settle());
+    QSignalSpy saves(w.ctrl, &rawlab::DevelopController::persistenceChanged);
+    w.key(Qt::Key_Escape);
+    QCOMPARE(w.lt->activeTool(), static_cast<int>(rawlab::LocalToolsController::ToolNone));
+    QTest::qWait(400);
+    QCOMPARE(saves.count(), 0);
+    QCOMPARE(w.edit(), kept);
+
+    // 拖着手柄时按住空格去平移：挪到的位置留下并自动保存，接着再拖就是另外一步。
+    w.lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+    const int steps = w.ctrl->undoCount();
+    w.hold({0.75, 0.5}, {0.4, 0.3});
+    QTest::keyPress(w.window, Qt::Key_Space);
+    w.release(w.at({0.4, 0.3}));
+    QTest::keyRelease(w.window, Qt::Key_Space);
+    QVERIFY(w.edit() != kept);
+    QTRY_COMPARE(w.stored(), w.edit());
+    w.hold({0.4, 0.3}, {0.5, 0.4});
+    w.release(w.at({0.5, 0.4}));
+    QCOMPARE(w.ctrl->undoCount(), steps + 2);
+}
+
+void LocalMasksSpotHealTests::testADragStaysOnItsPhoto_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QPointF>("from");
+    QTest::addColumn<QPointF>("to");
+    QTest::newRow("held spot source") << -1 << QPointF(0.6, 0.2) << QPointF(0.6, 0.2);
+    QTest::newRow("held spot") << -1 << QPointF(0.75, 0.5) << QPointF(0.75, 0.5);
+    QTest::newRow("held gradient") << 0 << QPointF(0.5, 0.25) << QPointF(0.5, 0.25);
+    QTest::newRow("held new spot") << -1 << QPointF(0.3, 0.3) << QPointF(0.3, 0.3);
+    QTest::newRow("spot source") << -1 << QPointF(0.6, 0.2) << QPointF(0.5, 0.3);
+    QTest::newRow("spot") << -1 << QPointF(0.75, 0.5) << QPointF(0.4, 0.3);
+    QTest::newRow("gradient") << 0 << QPointF(0.5, 0.25) << QPointF(0.3, 0.6);
+    QTest::newRow("radial gradient") << 1 << QPointF(0.75, 0.5) << QPointF(0.9, 0.5);
+    QTest::newRow("brush") << 2 << QPointF(0.2, 0.7) << QPointF(0.8, 0.7);
+    QTest::newRow("new spot stroke") << -1 << QPointF(0.3, 0.3) << QPointF(0.7, 0.3);
+}
+
+// 按着鼠标用方向键换照片，两张照片有同样的手柄：拖动停在原来的照片上，下一张既不改也不保存。
+void LocalMasksSpotHealTests::testADragStaysOnItsPhoto() {
+    QFETCH(int, kind);
+    QFETCH(QPointF, from);
+    QFETCH(QPointF, to);
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")));
+    w.add(kind);
+    QVERIFY(w.open(next));
+    if (kind < 0) (void)w.lt->addSpotCircle(0.4, 0.4);
+    else (void)w.lt->addLayerWithComponent(kind);
+    const QByteArray nextEdit = w.edit();
+    QVERIFY(w.open(w.photo));  // 刚打开的照片没有撤销历史
+    w.lt->setActiveTool(kind < 0 ? rawlab::LocalToolsController::ToolSpotHeal : rawlab::LocalToolsController::ToolLocalMasks);
+    const QByteArray edit = w.edit();
+    const QPoint end = w.at(to - QPointF(0.1, 0.1));
+    if (from == to) w.press(w.at(from));
+    else w.hold(from, to);
+    const QByteArray held = w.edit();
+    QCOMPARE(held == edit, from == to);
+
+    w.key(Qt::Key_Right);
+    QCOMPARE(w.ctrl->currentPath(), next);
+    QTest::mouseMove(w.window, end);
+    w.release(end);
+    QCOMPARE(w.edit(), nextEdit);
+    QCOMPARE(w.ctrl->undoCount(), 0);
+    QTest::qWait(400);
+    QVERIFY(w.ctrl->drainPendingSaves());
+    QCOMPARE(w.stored(next), nextEdit);
+    QCOMPARE(w.stored(), held);
+}
+
+void LocalMasksSpotHealTests::testASliderDragStaysOnItsPhoto() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")));
+    const QString last = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo3.png")));
+    QVERIFY(w.open(next));
+    w.ctrl->setExposureEv(-1.0, false);
+    QVERIFY(w.open(w.photo));
+    QQuickItem* row = findVisualItem(w.window->contentItem(), QStringLiteral("exposureSliderRow"));
+    QVERIFY(row);
+    const auto sliders = row->findChildren<QQuickItem*>();
+    const auto slider = std::find_if(sliders.cbegin(), sliders.cend(), [](const QQuickItem* c) { return c->inherits("QQuickSlider"); });
+    QVERIFY(slider != sliders.cend());
+    const QPoint middle = (*slider)->mapToScene({(*slider)->width() / 2, (*slider)->height() / 2}).toPoint();
+    const auto hold = [&](int dx) {
+        w.press(middle);
+        QTest::mouseMove(w.window, middle + QPoint(dx / 2, 0));
+        QTest::mouseMove(w.window, middle + QPoint(dx, 0));
+        return w.ctrl->exposureEv();
+    };
+    const auto release = [&](int dx) {
+        QTest::mouseMove(w.window, middle + QPoint(dx, 0));
+        w.release(middle + QPoint(dx, 0));
+    };
+
+    const double held = hold(40);
+    QVERIFY(held > 0.0);
+    w.key(Qt::Key_Right);
+    QCOMPARE(w.ctrl->currentPath(), next);
+    release(60);
+    QCOMPARE(w.ctrl->exposureEv(), -1.0);
+    QCOMPARE(w.ctrl->undoCount(), 0);
+    QVERIFY(w.open(w.photo));
+    QCOMPARE(w.ctrl->exposureEv(), held);
+
+    // 拖动时照片被关掉，松手的值也不会带到之后打开的照片上。
+    QVERIFY(hold(80) > held);
+    w.ctrl->clearPhoto();
+    release(60);
+    QVERIFY(w.open(last));
+    QCOMPARE(w.ctrl->exposureEv(), 0.0);
+}
+
+// 按着手柄没动时，编辑被别的程序换掉。同一个序号的修复点已经不是原来那个，拖动怎么结束都不能改它。
+void LocalMasksSpotHealTests::testAHeldHandleLeavesAnEditSavedElsewhereAlone() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(-1);
+    QVERIFY(w.open(w.photo));
+    w.lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+    rawlab::DarkroomState theirs = w.ctrl->darkroomState();
+    theirs.params.spotHeal.items[0].sourceMode = rawlab::SpotHealSourceMode::Auto;
+    w.press(w.at({0.6, 0.2}));
+    rawlab::EditStoreBridge other;
+    other.setDataDir(w.tmp.filePath(QStringLiteral("data")));
+    QString err;
+    QVERIFY2(other.savePhotoEdit(w.photo, theirs, true, &err), qPrintable(err));
+    w.ctrl->checkExternalStoreNow();
+    QTRY_COMPARE(w.ctrl->darkroomState().params.spotHeal, theirs.params.spotHeal);
+    QTest::keyPress(w.window, Qt::Key_Space);
+    w.release(w.at({0.6, 0.2}));
+    QTest::keyRelease(w.window, Qt::Key_Space);
+    QCOMPARE(w.ctrl->darkroomState().params.spotHeal, theirs.params.spotHeal);
+    QCOMPARE(w.ctrl->undoCount(), 0);
+}
+
+// 拖动时别的程序保存了这张照片的编辑：放弃拖动后没有要保留的改动，直接换成新的编辑。
+void LocalMasksSpotHealTests::testEscapeTakesOverAnEditSavedElsewhereDuringTheDrag() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    QVERIFY(w.settle());
+    rawlab::DarkroomState theirs = w.ctrl->darkroomState();
+    theirs.params.exposureEv = 1.0f;
+    w.hold({0.5, 0.25}, {0.3, 0.6});
+    rawlab::EditStoreBridge other;
+    other.setDataDir(w.tmp.filePath(QStringLiteral("data")));
+    QString err;
+    QVERIFY2(other.savePhotoEdit(w.photo, theirs, true, &err), qPrintable(err));
+    w.ctrl->checkExternalStoreNow();
+    QTRY_VERIFY(w.ctrl->externalReloadBannerVisible());
+    QCOMPARE(w.ctrl->exposureEv(), 0.0);
+    w.key(Qt::Key_Escape);
+    QVERIFY(!w.ctrl->externalReloadBannerVisible());
+    QCOMPARE(w.ctrl->exposureEv(), 1.0);
+    w.release(w.at({0.3, 0.6}));
+    QCOMPARE(w.stored(), w.edit());
+    QCOMPARE(w.ctrl->darkroomState().params.localMasks, theirs.params.localMasks);
+}
+
+void LocalMasksSpotHealTests::testMaskAmountChangesTheMaskArea() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    QVERIFY(w.settle());
+    const auto alpha = [&] {
+        const QImage area = w.lt->maskOverlayImage();
+        return area.isNull() ? -1 : area.pixelColor(area.width() / 2, area.height() / 10).alpha();
+    };
+    const int full = alpha();
+    QVERIFY(full > 100);
+    w.lt->setLayerAmount(0, 50.0, true);
+    QTRY_VERIFY(std::abs(alpha() - full / 2) <= 2);
+    w.lt->setLayerAmount(0, 0.0, false);
+    QTRY_COMPARE(alpha(), 0);
 }
 
 QTEST_MAIN(LocalMasksSpotHealTests)

@@ -77,11 +77,16 @@ bool inflateExact(std::vector<uint8_t>& compressed, std::vector<uint8_t>& pixels
     return exact;
 }
 
+bool validRect(const std::array<float, 4>& rect) noexcept {
+    return rect[0] >= 0.0f && rect[1] >= 0.0f && rect[2] <= 1.0f && rect[3] <= 1.0f &&
+           rect[2] - rect[0] >= kRasterMaskMinRectSide && rect[3] - rect[1] >= kRasterMaskMinRectSide;
+}
+
 std::optional<RasterMaskRect> nonZeroRect(const RasterMaskImage& image) {
     const auto nonZero = [](uint8_t value) { return value != 0u; };
-    const size_t width = image.width;
+    const size_t width = image.gridWidth;
     std::optional<RasterMaskRect> rect;
-    for (size_t y = 0; y < image.height; ++y) {
+    for (size_t y = 0; y < image.gridHeight; ++y) {
         const auto row = image.pixels.begin() + static_cast<std::ptrdiff_t>(y * width);
         const auto rowEnd = row + static_cast<std::ptrdiff_t>(width);
         const auto first = std::find_if(row, rowEnd, nonZero);
@@ -96,10 +101,10 @@ std::optional<RasterMaskRect> nonZeroRect(const RasterMaskImage& image) {
 }
 
 void computeBounds(RasterMaskImage& image, const RasterMaskRect& rect) {
-    image.bounds[0] = (static_cast<float>(rect.x0) - 1.0f) / static_cast<float>(image.width);
-    image.bounds[1] = (static_cast<float>(rect.y0) - 1.0f) / static_cast<float>(image.height);
-    image.bounds[2] = (static_cast<float>(rect.x1) + 1.0f) / static_cast<float>(image.width);
-    image.bounds[3] = (static_cast<float>(rect.y1) + 1.0f) / static_cast<float>(image.height);
+    image.bounds[0] = image.origin[0] + (static_cast<float>(rect.x0) - 1.0f) / image.scale[0];
+    image.bounds[1] = image.origin[1] + (static_cast<float>(rect.y0) - 1.0f) / image.scale[1];
+    image.bounds[2] = image.origin[0] + (static_cast<float>(rect.x1) + 1.0f) / image.scale[0];
+    image.bounds[3] = image.origin[1] + (static_cast<float>(rect.y1) + 1.0f) / image.scale[1];
 }
 
 uint64_t hashContent(const RasterMaskImage& image) noexcept {
@@ -108,21 +113,24 @@ uint64_t hashContent(const RasterMaskImage& image) noexcept {
         h ^= value;
         h *= 1099511628211ULL;
     };
+    const auto combineFloat = [&](float value) noexcept {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        combine(bits);
+    };
     combine(image.width);
     combine(image.height);
     for (const char c : image.data) combine(static_cast<unsigned char>(c));
-    if (image.feather > 0.0f) {
-        uint32_t bits = 0;
-        std::memcpy(&bits, &image.feather, sizeof(bits));
-        combine(bits);
-    }
+    if (image.feather > 0.0f) combineFloat(image.feather);
+    if (image.rect != kRasterMaskWholePhoto) std::for_each(image.rect.begin(), image.rect.end(), combineFloat);
     return h;
 }
 
 }
 
 std::shared_ptr<const RasterMaskImage> decodeRasterMask(
-    uint32_t width, uint32_t height, std::string data, const char** outError, float feather
+    uint32_t width, uint32_t height, std::string data, const char** outError, float feather,
+    const std::array<float, 4>& rect
 ) {
     const auto fail = [&](const char* message) {
         if (outError) *outError = message;
@@ -133,6 +141,7 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
     }
     if (data.size() > kRasterMaskMaxDataChars) return fail("data exceeds 262144 characters");
     if (!(feather >= 0.0f && feather <= kRasterMaskMaxFeather)) return fail("feather must be in [0, 100]");
+    if (!validRect(rect)) return fail("rect must be [left, top, right, bottom] within 0..1 and not empty");
     std::vector<uint8_t> compressed;
     if (!decodeBase64(data, compressed)) return fail("data is not canonical base64");
     auto image = std::make_shared<RasterMaskImage>();
@@ -142,9 +151,16 @@ std::shared_ptr<const RasterMaskImage> decodeRasterMask(
     if (!inflateExact(compressed, image->pixels)) return fail("data does not inflate to exactly width*height bytes");
     image->data = std::move(data);
     image->feather = feather;
+    image->rect = rect;
     image->contentHash = hashContent(*image);
+    image->gridWidth = width;
+    image->gridHeight = height;
+    std::copy_n(rect.begin(), 2, image->origin);
+    std::copy_n(rect.begin(), 4, image->area);
+    image->scale[0] = static_cast<float>(width) / (rect[2] - rect[0]);
+    image->scale[1] = static_cast<float>(height) / (rect[3] - rect[1]);
     if (auto content = nonZeroRect(*image)) {
-        featherRasterMask(image->pixels, width, height, *content, feather);
+        featherRasterMask(*image, *content);
         // 很小的孤立选区可能被柔化到 0。
         if (feather > 0.0f) content = nonZeroRect(*image);
         if (content) computeBounds(*image, *content);

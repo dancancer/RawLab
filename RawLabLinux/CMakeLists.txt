@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Qt 会让应用链接 OpenGL::GL。CMake 默认把它换成 libOpenGL.so.0，而 Ubuntu 26.04 桌面不预装这个库，应用打不开；
+# LEGACY 指 libGL.so.1，与官方 Qt 自己的库一致。
+set(OpenGL_GL_PREFERENCE LEGACY)
 # Ubuntu 24.04 软件源只有 Qt 6.4，build.sh 用 aqtinstall 装官方 Qt 后经 CMAKE_PREFIX_PATH 传入。
 find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Test)
 find_package(ZLIB REQUIRED)
@@ -487,6 +490,12 @@ target_compile_options(photo_switch_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(photo_switch_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(photo_switch_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME photo_switch_tests COMMAND photo_switch_tests)
+
+qt_add_executable(hdr_as_sdr_tests tests/hdr_as_sdr_tests.cpp)
+target_compile_options(hdr_as_sdr_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(hdr_as_sdr_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(hdr_as_sdr_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME hdr_as_sdr_tests COMMAND hdr_as_sdr_tests)
 
 qt_add_executable(photo_marks_tests tests/photo_marks_tests.cpp)
 target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)

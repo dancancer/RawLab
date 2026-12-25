@@ -187,6 +187,7 @@
 | Windows | Windows 10/11，x64 | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) · 安装版自动更新 |
 | Android | Android 8.0+，ARM64 或 x86_64 | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（APK） |
 | iPhone / iPad | iOS 18+ | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（未签名 IPA，[自签名指南](guides/ios-installation.zh-CN.md)） |
+| Linux 测试版 | x86_64，glibc 2.39 或更新（Ubuntu 24.04、Debian 13、Fedora 43 及之后的版本） | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（AppImage），从 0.19.0 开始提供 · [哪些还没测过](guides/user-manual.zh-CN.md#linux-测试版x86_64) |
 
 Mac 包采用自签名证书且未公证，首次打开可能需在 **系统设置 → 隐私与安全性** 放行；详情见[安装说明](guides/installation.md)与[AI 降噪模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)。
 
@@ -198,10 +199,10 @@ bash RawLabMac/build.sh                             # macOS
 (cd RawLabAndroid && ./gradlew :app:assembleDebug)  # Android
 bash lutools/build.sh ios                           # iOS 核心框架，随后用 Xcode 打开 RawLab/RawLab.xcodeproj
 ./RawLabWindows/build.ps1 -Test                     # Windows (PowerShell)
-bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux（开发中）
+bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux（测试版）
 ```
 
-各端文档：[macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS 核心](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) · [共享核心与 CLI](../lutools/README.md)。Linux 桌面版还在开发，目前没有公开的安装包。
+各端文档：[macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS 核心](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) · [共享核心与 CLI](../lutools/README.md)。Linux 测试版从 0.19.0 开始发布，更早的版本没有 Linux 下载。
 
 ## 相关文档与架构资料
 

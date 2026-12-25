@@ -466,16 +466,17 @@ RenderStatus finishRgba8Output(OwnedPixelBuffer&& raw,
 }
 
 RenderStatus decodeJpegPortable(const char* path, bool isPreview, uint32_t previewEdge,
-                                PortableDecodeResult& out) {
+                                PortableDecodeResult& out, bool* gainMap) {
     JpegMetadata meta;
     auto st = scanJpegHeaders(path, meta);
     if (st != RenderStatus::Ok) return st;
 
     const auto fsPath = std::filesystem::u8path(path);
-    const int mpfCount = sony2fuji::inspectSdrJpegMpf(fsPath);
+    const int mpfCount = sony2fuji::inspectSdrJpegMpf(fsPath, gainMap);
     if (mpfCount < 0) return RenderStatus::Unsupported;
     if (meta.primaryGainMap && sony2fuji::jpegHasSecondaryStream(fsPath)) {
-        return RenderStatus::Unsupported;
+        if (!gainMap) return RenderStatus::Unsupported;
+        *gainMap = true;
     }
     if (meta.hasIccMarker) {
         st = validateIccProfileStatus(meta.iccProfile.data(), meta.iccProfile.size());

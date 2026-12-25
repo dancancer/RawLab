@@ -290,7 +290,7 @@ enum {
 // 所有结构先清零、填写 version=1/struct_size。请求温度默认 6500，crop 为 0/0/1/1。
 // 输出必须为空；核心只写已知前缀，扩展尾部保持不变。调用方串行使用 session。
 // 输入仅借用；输出不得修改 owner_token/内部指针或单独 free。release 可重复调用。
-// probe 返回 UNSUPPORTED/NOT_HDR 才表示普通 JPEG/HEIF；损坏或不支持的 HDR 不能回落为 SDR 导入。
+// probe 返回 UNSUPPORTED/NOT_HDR 才表示普通 JPEG/HEIF；损坏或不支持的 HDR 不能回落为 SDR 导入，唯一例外是没有 HDR 编辑的客户端显式调用 sony2fuji_load_display_sdr_base。
 sony2fuji_status sony2fuji_hdr_probe(const char* path, sony2fuji_hdr_source_info_v1* info,
     sony2fuji_hdr_diagnostic_v1* diagnostic);
 sony2fuji_status sony2fuji_hdr_probe_look(const char* path, sony2fuji_hdr_look_info_v1* info,

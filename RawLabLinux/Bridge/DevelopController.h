@@ -38,6 +38,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QString fileName READ fileName NOTIFY photoStateChanged)
     Q_PROPERTY(bool isRasterPhoto READ isRasterPhoto NOTIFY photoStateChanged)
     Q_PROPERTY(bool isX3fPhoto READ isX3fPhoto NOTIFY photoStateChanged)
+    Q_PROPERTY(bool isHdrPhoto READ isHdrPhoto NOTIFY frameInfoChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool renderIndicatorVisible READ renderIndicatorVisible NOTIFY renderIndicatorChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
@@ -236,6 +237,7 @@ public:
     QString fileName() const { return fileName_; }
     bool isRasterPhoto() const noexcept { return isRasterPhoto_; }
     bool isX3fPhoto() const noexcept { return isX3fPhoto_; }
+    bool isHdrPhoto() const noexcept { return isHdrPhoto_; }
     bool busy() const noexcept { return busy_; }
     bool renderIndicatorVisible() const noexcept { return renderIndicatorVisible_; }
     QString errorMessage() const { return errorMessage_; }
@@ -714,8 +716,7 @@ private:
     std::unique_ptr<ExternalStoreWatcher> storeWatcher_;
 
     bool hasPhoto_ = false;
-    bool isRasterPhoto_ = false;
-    bool isX3fPhoto_ = false;
+    bool isRasterPhoto_ = false, isX3fPhoto_ = false, isHdrPhoto_ = false;
     QString currentPath_;
     QString fileName_;
     QString currentFolderPath_;
@@ -727,8 +728,7 @@ private:
     QString errorMessage_;
     int imageWidth_ = 0; int imageHeight_ = 0;
     uint32_t nativeWidth_ = 0u; uint32_t nativeHeight_ = 0u;
-    uint32_t orientedSourceWidth_ = 0u;
-    uint32_t orientedSourceHeight_ = 0u;
+    uint32_t orientedSourceWidth_ = 0u; uint32_t orientedSourceHeight_ = 0u;
     LensReportInfo lensReport_{};
     bool cropToolActive_ = false;
     bool framingBaseUncropped_ = false;
@@ -749,8 +749,8 @@ private:
     bool highlightClipped_ = false;
 
     bool dirtySave_ = false;
-    uint64_t editGeneration_ = 0u;
-    uint64_t lastCommittedGeneration_ = 0u;
+    uint64_t editGeneration_ = 0u; uint64_t lastCommittedGeneration_ = 0u;
+    uint64_t queuedSaveEpoch_ = 0u; uint64_t handledSaveEpoch_ = 0u;  // 最近交出去的、已登记结果的后台保存
     bool autoSaveTimerEnabled_ = true;
     bool deferredExternalEditsCheck_ = false;
     bool externalReloadBannerVisible_ = false;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,8 @@ constexpr size_t kRasterMaskMaxStackPixels = 8388608;
 constexpr size_t kRasterMaskMaxSourceBytes = 64;
 constexpr float kRasterMaskMaxFeather = 100.0f;
 constexpr const char* kRasterMaskEncoding = "zlib-r8";
+constexpr std::array<float, 4> kRasterMaskWholePhoto{0.0f, 0.0f, 1.0f, 1.0f};
+constexpr float kRasterMaskMinRectSide = 1.0f / 65536.0f;  // 比最大照片的一个像素还窄就当成空的
 
 // 解码校验通过后才会存在的不可变位图。撤销副本、哈希和逐 band 打包都共享同一份，
 // 不会再次解压。只能由 decodeRasterMask 构造。
@@ -25,25 +28,32 @@ struct RasterMaskImage {
     uint32_t height = 0;
     std::string data;             // 原样保留的 base64，序列化时直接写回
     float feather = 0.0f;         // 0..100，已经作用在 pixels 上；data 仍是羽化前的内容
-    std::vector<uint8_t> pixels;  // width*height，逐行，左上原点
-    uint64_t contentHash = 0;     // 由尺寸、data 和羽化得出，不含来源标签
+    std::array<float, 4> rect = kRasterMaskWholePhoto;  // data 盖住照片的哪一块：左、上、右、下
+    uint64_t contentHash = 0;     // 由尺寸、data、羽化和 rect 得出，不含来源标签
+
+    uint32_t gridWidth = 0;       // pixels 的尺寸；只存一块的蒙版羽化后会比 width*height 大一圈
+    uint32_t gridHeight = 0;
+    std::vector<uint8_t> pixels;  // gridWidth*gridHeight，逐行，左上原点
+    float origin[2]{0.0f, 0.0f};  // pixels 左上角在照片里的位置
+    float scale[2]{1.0f, 1.0f};   // 整张照片合多少个蒙版像素
+    float area[4]{0.0f, 0.0f, 1.0f, 1.0f};  // 照片里的这个范围之外权重为 0
     // 归一化包围盒：非零像素外扩 1 个蒙版像素；全零时 x1 < x0。
     float bounds[4]{1.0f, 1.0f, 0.0f, 0.0f};
 
-    // 像素中心双线性，钳到边缘；源图 [0,1]^2 之外为 0。GPU 侧同式见 lmSampleRasterMask。
+    // 像素中心双线性，在 area 之内钳到边缘。GPU 侧同式见 lmSampleRasterMask。
     float sample(float u, float v) const noexcept {
-        if (!(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f)) return 0.0f;
-        const float x = u * static_cast<float>(width) - 0.5f;
-        const float y = v * static_cast<float>(height) - 0.5f;
+        if (!(u >= area[0] && u <= area[2] && v >= area[1] && v <= area[3])) return 0.0f;
+        const float x = (u - origin[0]) * scale[0] - 0.5f;
+        const float y = (v - origin[1]) * scale[1] - 0.5f;
         const float fx = std::floor(x);
         const float fy = std::floor(y);
         const float tx = x - fx;
         const float ty = y - fy;
-        const int maxX = static_cast<int>(width) - 1;
-        const int maxY = static_cast<int>(height) - 1;
+        const int maxX = static_cast<int>(gridWidth) - 1;
+        const int maxY = static_cast<int>(gridHeight) - 1;
         const auto texel = [&](int px, int py) noexcept {
             return static_cast<float>(
-                pixels[static_cast<size_t>(std::clamp(py, 0, maxY)) * width +
+                pixels[static_cast<size_t>(std::clamp(py, 0, maxY)) * gridWidth +
                        static_cast<size_t>(std::clamp(px, 0, maxX))]);
         };
         const int ix = static_cast<int>(fx);
@@ -85,7 +95,7 @@ struct RasterMask {
         if (source != other.source) return false;
         if (image == other.image) return true;
         return image && other.image && image->width == other.image->width &&
-               image->height == other.image->height && image->feather == other.image->feather &&
+               image->height == other.image->height && image->feather == other.image->feather && image->rect == other.image->rect &&
                image->data == other.image->data;
     }
 };

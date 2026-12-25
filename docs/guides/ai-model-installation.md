@@ -8,7 +8,7 @@ If GitHub Releases is slow, blocked, or offline on your network, use the **one-c
 
 > **Platform Scope & Licenses**:
 > - Supported on **Apple Silicon (`arm64`) Macs (macOS 14.4+, Core ML GPU)** and **Windows x64 (hardware D3D12 GPU with DirectML)** with no CPU neural fallback. Intel macOS, iOS, and Android do not include AI denoise.
-> - **Linux** is in development and has no public download yet; see [section 5](#5-linux-in-development).
+> - The **Linux beta** (first published with 0.19.0) needs a hardware GPU with a Vulkan driver. Models are installed inside the app, not with the scripts below; see [section 5](#5-linux-beta).
 > - RawLab enforces strict **SHA-256 verification** on every model and license file against `ai-model-catalog.json`; arbitrary third-party weights cannot be substituted.
 > - Models keep their upstream licenses: **Ansel (GPL-3.0)**, **NAFNet (MIT)**, and **DualDn (CC BY-NC 4.0, noncommercial use only)**. See [Licensing & Attribution](../reference/licensing.md).
 
@@ -171,19 +171,25 @@ Quit and **restart RawLab** after placing the files, then confirm **Settings →
 | `Untracked Core ML resource` or SHA-256 error when running AI denoise | Finder wrote `.DS_Store` or xattrs inside `.mlmodelc`, or archive is corrupted | Do not browse `.mlmodelc` in Finder; re-verify archive SHA-256 and extract with `tar --no-xattrs --no-mac-metadata` |
 | Symlinked model folder is ignored | RawLab rejects symlinks and multi-link hard links | Store regular files directly in the destination folder |
 | Model stops working after upgrading RawLab | Newer release updated `ai-model-catalog.json` and `manifestSha256` | Re-run the installer script (auto-reads the new `ai-model-catalog.json`) or inspect the new `manifestSha256` |
-| AI denoise unavailable on this machine | Intel Mac, non-DirectML GPU, or mobile platform | Requires Apple Silicon Mac (macOS 14.4+) or Windows x64 hardware DirectML GPU (for Linux builds, see [section 5](#5-linux-in-development)); see [Installation Guide](installation.md) and [User Manual](user-manual.md) |
+| AI denoise unavailable on this machine | Intel Mac, non-DirectML GPU, or mobile platform | Requires Apple Silicon Mac (macOS 14.4+) or Windows x64 hardware DirectML GPU (for the Linux beta, see [section 5](#5-linux-beta)); see [Installation Guide](installation.md) and [User Manual](user-manual.md) |
 
 ---
 
-## 5. Linux (In Development)
+## 5. Linux Beta
 
-Linux has no public download yet. This section is for people who build RawLab with AI denoise themselves. Linux uses the same model package as Windows.
+The Linux beta is first published with 0.19.0. Its download can run AI denoise but does not contain the models. It uses the same model package as Windows.
 
 1. Open **View → AI Denoise Model Package…** and click **Download Models** (~249 MB).
 2. If GitHub is slow or the computer is offline, get the **Windows (x64)** archive from [section 1](#1-download-sources--checksums) and choose it with **Import Model Package…**. Do not extract it first.
 
+The models are stored in `~/.local/share/RawLab/AI/`. To delete them, click **Remove Downloaded Models** in the same window. The scripts in section 2 do not support Linux.
+
 Limits:
 
-- The installer scripts in section 2 do not support Linux.
-- AI denoise needs a hardware GPU with a Vulkan driver, and Vulkan must show exactly one GPU. For computers with two GPUs, see the [Linux build guide](../../RawLabLinux/README.md#ai-降噪) (in Chinese).
-- It has been tested only on one NVIDIA card (Tesla T10), not on AMD or Intel GPUs.
+- AI denoise needs a graphics card with a Vulkan driver. It does not run on the processor instead. The rest of RawLab works without it.
+- It has been tested only on one NVIDIA card (Tesla T10), not on AMD or Intel graphics.
+- When the computer has two graphics cards, AI denoise stays off unless you choose one. Quit RawLab and start it from a terminal with the command below. If you added RawLab to the application menu, use `~/Applications/RawLab.AppImage` as the file name. For another card, replace `*nvidia*` with `*radeon*` (AMD) or `*intel*` (Intel). This has not been tested on a computer with two cards, and it does not help when both cards use the same driver, such as two AMD cards.
+
+```bash
+VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
+```

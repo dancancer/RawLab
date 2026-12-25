@@ -431,6 +431,11 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.True(Image("eJxjcGj4L6AAAAaDAfA=").RendersSamePixels(Image("eJxjcGj4L6AAAAaDAfA=")));
         Assert.False(Image("eJxjcGj4L6AAAAaDAfA=").RendersSamePixels(Image("AAAA")));
         Assert.False(Image("AAAA").RendersSamePixels(new()));
+        // 起作用的图层只差蒙版盖住的范围，照片也不同。
+        static LocalMaskStackSettings Part(double x1) => new([new LocalMaskLayer(id: "p", adjustments: new(ExposureEv: 1), components: [
+            new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "r", raster: new LocalMaskRasterParams(3, 2, "AAAA", rect: new(0, 0, x1, 1)))])]);
+        Assert.True(Part(0.5).RendersSamePixels(Part(0.5)));
+        Assert.False(Part(0.5).RendersSamePixels(Part(0.6)));
 
         AdjustmentSnapshot Snapshot(LocalMaskStackSettings masks, double exposure) =>
             new Adjustments { LocalMasks = masks }.Capture() with { DisplayChromaDenoise = exposure > 0 ? 1 : 0 };

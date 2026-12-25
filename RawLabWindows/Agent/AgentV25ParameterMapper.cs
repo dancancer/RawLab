@@ -663,6 +663,7 @@ public static partial class AgentV25ParameterMapper
             if (matches[0].Source != null) component["raster"]!["source"] = matches[0].Source;
             var feather = given is JsonObject sent && sent.ContainsKey("feather") ? sent["feather"]?.DeepClone() : matches[0].Feather;
             component["raster"]!["feather"] = feather;
+            if (matches[0].Rect != LocalMaskRasterRect.Whole) component["raster"]!["rect"] = JsonSerializer.SerializeToNode(matches[0].Rect.Edges);
         }
     }
 
@@ -680,6 +681,7 @@ public static partial class AgentV25ParameterMapper
             "source" => raster.Source != null && Text(field.Value) == raster.Source,
             // 羽化是可以改的参数，不用来认蒙版。
             "feather" => true,
+            "rect" => field.Value is JsonArray edges && edges.Select(Number).SequenceEqual(raster.Rect.Edges.Cast<double?>()),
             _ => false
         });
 
