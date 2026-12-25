@@ -180,6 +180,96 @@ public sealed class ObjectMaskModelTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Model")]
+    public async Task LockedWeightFileFailsWithoutDeletingModelAndRecoversWhenReleased()
+    {
+        var model = Model();
+        await model.DownloadAsync(default, _ => { });
+        var installed = model.InstalledPackageDirectory()!;
+        var bytesBefore = model.UsedBytes();
+        Assert.True(bytesBefore > 0);
+
+        var damagedCount = 0;
+        var restarted = Model();
+        var session = new ObjectMaskSession(
+            restarted, () => [null, null, null], () => "", _ => true,
+            onModelDamaged: () => damagedCount++,
+            isAvailable: () => true);
+
+        // 模拟杀毒软件或备份程序独占锁定 decoder.onnx：必须报普通失败、保留文件，绝不能删掉已下载的模型包。
+        using (new FileStream(Path.Combine(installed, "decoder.onnx"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var ex = Assert.Throws<ObjectMaskFailureException>(() => session.ModelDirectory(default));
+            Assert.Equal(ObjectMaskFailure.Failed, ex.Failure);
+        }
+
+        Assert.Equal(0, damagedCount);
+        Assert.Equal(bytesBefore, restarted.UsedBytes());
+        Assert.Equal(installed, restarted.InstalledPackageDirectory());
+
+        // 锁释放后，下一次核对立即通过。
+        Assert.Equal(installed, session.ModelDirectory(default));
+        Assert.Equal(0, damagedCount);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void UnpackIgnoresNonFailureMessagesAndSwallowsThrowingLog()
+    {
+        var logged = new List<string>();
+        static ObjectSelection? Run(SubjectMaskOutcome outcome, string message, Action<string> log)
+        {
+            var raster = ImageMaskBrushTests.Raster;
+            var pixels = Marshal.AllocCoTaskMem(raster.Width * raster.Height);
+            var data = Marshal.StringToCoTaskMemUTF8(raster.Data);
+            var source = Marshal.StringToCoTaskMemUTF8("sam2.1-small/object/1;edge=sam");
+            var msg = Marshal.StringToCoTaskMemUTF8(message);
+            try
+            {
+                var result = new ObjectMaskNative.Result
+                {
+                    Outcome = (int)outcome,
+                    Edge = 1,
+                    Width = (uint)raster.Width,
+                    Height = (uint)raster.Height,
+                    RectX1 = 1,
+                    RectY1 = 1,
+                    Data = data,
+                    Source = source,
+                    Pixels = pixels,
+                    Message = msg
+                };
+                return ObjectMaskNative.Unpack(0, ref result, log);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(pixels);
+                Marshal.FreeCoTaskMem(data);
+                Marshal.FreeCoTaskMem(source);
+                Marshal.FreeCoTaskMem(msg);
+            }
+        }
+
+        // 正常结果（细边缘回退说明）、未找到物体、取消都不写错误日志。
+        var ok = Run(SubjectMaskOutcome.Ok, "birefnet-1024: Misses too much of the selection", logged.Add);
+        Assert.NotNull(ok);
+        Assert.True(ok!.HasFineEdge);
+        Assert.Null(Run(SubjectMaskOutcome.NoSubject, "No object at point", logged.Add));
+        Assert.Equal(ObjectMaskFailure.Cancelled,
+            Assert.Throws<ObjectMaskFailureException>(() => Run(SubjectMaskOutcome.Cancelled, "Cancelled", logged.Add)).Failure);
+        Assert.Empty(logged);
+
+        // 真正失败时记录日志，且日志回调自身抛异常时绝不能改写失败原因。
+        Assert.Equal(ObjectMaskFailure.OutOfMemory,
+            Assert.Throws<ObjectMaskFailureException>(() => Run(SubjectMaskOutcome.OutOfMemory, "Not enough memory", logged.Add)).Failure);
+        Assert.Equal(["Not enough memory"], logged);
+
+        Assert.Equal(ObjectMaskFailure.OutOfMemory,
+            Assert.Throws<ObjectMaskFailureException>(() =>
+                Run(SubjectMaskOutcome.OutOfMemory, "Not enough memory", _ => throw new InvalidOperationException("ui thread"))).Failure);
+    }
+
+    [Fact]
     [Trait("Category", "Native")]
     public void TheCoreAcceptsTheCallAndReportsModelMissingOrUnsupported()
     {

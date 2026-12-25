@@ -95,6 +95,7 @@ public partial class MainWindow
                 workspaceController.AiPreferenceStore.Save(dialog.AIPreference);
                 workspaceController.AiPreference = dialog.AIPreference;
                 ResetAITask();
+                LeaveObjectSelect();
                 documentController.ExactReady = false;
                 RefreshControls();
                 Schedule();

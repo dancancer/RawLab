@@ -54,12 +54,23 @@ internal sealed class ObjectMaskModel
         {
             throw new OperationCanceledException(token);
         }
-        catch (AIModelPackageException)
+        catch (AIModelPackageException ex) when (ex.Code == AIModelPackageErrorCode.MemberVerificationFailed)
         {
             lock (gate) verifiedThisSession = false;
             try { store.RemoveInstalledPackages(); }
             catch (AIModelPackageException) { }
             return (null, true);
+        }
+        catch (AIModelPackageException ex)
+        {
+            // 杀毒软件或备份临时占用文件等 I/O 错不能删掉已下载的 73 MB 模型；按失败报请重试，下次放开即可通过。
+            lock (gate) verifiedThisSession = false;
+            throw new ObjectMaskFailureException(ObjectMaskFailure.Failed, ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            lock (gate) verifiedThisSession = false;
+            throw new ObjectMaskFailureException(ObjectMaskFailure.Failed, ex.Message);
         }
     }
 

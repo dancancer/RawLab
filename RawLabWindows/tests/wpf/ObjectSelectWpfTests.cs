@@ -11,7 +11,7 @@ using Xunit;
 namespace RawLab.Windows.Tests;
 
 [Collection("Wpf")]
-public sealed class ObjectSelectWpfTests
+public sealed partial class ObjectSelectWpfTests
 {
     /// <summary>识别替身：记录每次调用并支持按需卡住，可按图中亮区域判定是否选中。</summary>
     private sealed class FakeCore : IObjectMaskCore

@@ -67,7 +67,8 @@ public partial class MainWindow
         row.HasPendingInput && (row.Number.IsKeyboardFocused || !row.HasInvalidInput);
 
     private bool AIWorkStopped =>
-        workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true && !IsObjectSelectQueueBusy;
+        workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true &&
+        !IsObjectSelectQueueBusy && !IsObjectOverlayBusy;
 
     private void StopAIWork()
     {

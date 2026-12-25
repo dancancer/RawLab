@@ -37,6 +37,7 @@ public partial class MainWindow
     // 复用单一专属 RenderEngine，避免 X3F 普通模式每次叠加渲染重复全图解码；关闭工具时释放。
     private RenderEngine? objectOverlayEngine;
     private int objectOverlayEngineCreationCount;
+    private int objectOverlayInFlight;
     private long objectOverlayRequestEpoch;
     private GeometrySettings? objectOverlayGeometry;
     private int objectOverlayEdge;
@@ -54,8 +55,10 @@ public partial class MainWindow
     internal TimeSpan? ObjectMaskSettleDelayForTests { get; set; }
     internal ObjectSelectState ObjectSelectStateForTests => objectSelectState;
     internal void SetObjectMaskModelForTests(ObjectMaskModel model) => objectMaskModel = model;
-    internal bool HasObjectOverlayEngineForTests => objectOverlayEngine != null;
+    internal bool HasObjectOverlayEngineForTests => Volatile.Read(ref objectOverlayEngine) != null;
     internal int ObjectOverlayEngineCreationCountForTests => objectOverlayEngineCreationCount;
+    internal int ObjectOverlayThreadForTests { get; private set; }
+    internal Func<BitmapSource?>? RenderObjectOverlayBitmapForTests { get; set; }
     internal void SelectObjectForTests() => SelectObject();
     internal void FinishObjectSelectForTests() => FinishObjectSelect();
     internal void CancelObjectSelectForTests() => CancelObjectSelect();
@@ -67,6 +70,7 @@ public partial class MainWindow
     private ObjectMaskModel ObjectModel => objectMaskModel ??= ObjectMaskModel.Create(documentController.Paths.ObjectMaskModelDirectory);
     private bool IsObjectSelectOpen => objectSelectState.IsOpen;
     private bool IsObjectSelectQueueBusy => objectSelectRunner?.IsBusy == true;
+    private bool IsObjectOverlayBusy => Volatile.Read(ref objectOverlayInFlight) > 0;
     private bool IsObjectSelectModelDownloading => objectDownloadPhase != ObjectMaskDownloadPhase.Idle;
 
     internal static int ResolveObjectOverlayEdge(int previewLongEdge, bool hasFineEdge)
@@ -109,7 +113,7 @@ public partial class MainWindow
     {
         if (!CanSelectObject || !CommitPendingParameterInputs()) return;
         ResultCanvas.CancelLocalDrag();
-        CancelAllCanvasProbes();
+        CancelAllCanvasProbes(includeInspectionPin: true);
         if (ObjectMaskPhotoNow() is not { } photo) return;
         var hasRoom = documentController.Settings.LocalMasks.HasRoomForObjectMask();
         objectDownloadError = null;
@@ -161,7 +165,7 @@ public partial class MainWindow
     {
         if (ResultCanvas.CancelObjectSelectDrag()) return true;
         if (ResultCanvas.CancelLocalDrag()) return true;
-        if (objectSelectState.IsOpen)
+        if (objectSelectState.IsOpen && ShowsPhotoWorkspace)
         {
             CancelObjectSelect();
             return true;
@@ -172,6 +176,7 @@ public partial class MainWindow
     /// <summary>撤消先退回工具里的步骤；正拖框时吞掉撤销，不误撤照片历史。</summary>
     private bool HandleObjectSelectUndo()
     {
+        if (!ShowsPhotoWorkspace) return false;
         if (ResultCanvas.ObjectSelectDragActive) return true;
         if (!objectSelectState.CanStepBack) return false;
         StepBackObjectSelect();
@@ -181,7 +186,7 @@ public partial class MainWindow
     private void ObjectSelectPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key is not (Key.Return or Key.Enter) || CurrentKeyboardModifiers != ModifierKeys.None) return;
-        if (!objectSelectState.IsOpen || !objectSelectState.CanFinish) return;
+        if (!ShowsPhotoWorkspace || !objectSelectState.IsOpen || !objectSelectState.CanFinish) return;
         var focused = Keyboard.FocusedElement as DependencyObject;
         var source = e.OriginalSource as DependencyObject;
         if (!CanToggleSidebarsOnTab(focused, source)) return;
@@ -288,10 +293,15 @@ public partial class MainWindow
             fineModelDirectories: () => SubjectModels.Directories(),
             aiDeviceProvider: () => workspaceController.AiPreference.DeviceID,
             isDeviceAvailable: id => RenderEngine.GetAIDevices(refresh: true).IsAvailable(id),
-            log: message => workspaceController.AiDiagnostics.Capture(
-                new InvalidOperationException(message),
-                new("object_mask", workspaceController.AiPreference.DeviceID, RequestedAIBackend, documentController.File,
-                    Devices: RenderEngine.GetAIDevices().JSON, ModelDirectory: documentController.Paths.ObjectMaskModelDirectory)),
+            // 核心在后台队列上报信；读显卡设置的控件要回到界面线程，否则抛出的异常会盖掉已经算好的结果。
+            log: message =>
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                    Dispatcher.BeginInvoke(() => workspaceController.AiDiagnostics.Capture(
+                        new InvalidOperationException(message),
+                        new("object_mask", workspaceController.AiPreference.DeviceID, RequestedAIBackend, documentController.File,
+                            Devices: RenderEngine.GetAIDevices().JSON, ModelDirectory: documentController.Paths.ObjectMaskModelDirectory)));
+            },
             onModelDamaged: () =>
             {
                 if (!Dispatcher.HasShutdownStarted)
@@ -391,7 +401,9 @@ public partial class MainWindow
         var aiBackend = RequestedAIBackend;
         var aiDevice = workspaceController.AiPreference.DeviceID;
 
-        _ = RenderObjectOverlayAsync(epoch, file, shown, lut, layer.Id, edge, gpuMode, aiBackend, aiDevice);
+        // 锁空着时 WaitAsync 立即返回，后面的建引擎和出图就会留在界面线程上；X3F 普通模式要在这里完整解码。
+        Interlocked.Increment(ref objectOverlayInFlight);
+        _ = Task.Run(() => RenderObjectOverlayAsync(epoch, file, shown, lut, layer.Id, edge, gpuMode, aiBackend, aiDevice));
     }
 
     private async Task RenderObjectOverlayAsync(
@@ -399,31 +411,41 @@ public partial class MainWindow
         int gpuMode, int aiBackend, string aiDevice)
     {
         BitmapSource? bitmap = null;
-        await objectOverlayGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (epoch != Interlocked.Read(ref objectOverlayRequestEpoch)) return;
-            var engine = objectOverlayEngine;
-            if (engine == null)
+            await objectOverlayGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                engine = CreateRenderEngine(gpuMode: gpuMode, aiBackend: aiBackend, aiDeviceID: aiDevice);
-                objectOverlayEngine = engine;
-                Interlocked.Increment(ref objectOverlayEngineCreationCount);
+                if (epoch != Interlocked.Read(ref objectOverlayRequestEpoch)) return;
+                ObjectOverlayThreadForTests = Environment.CurrentManagedThreadId;
+                var engine = Volatile.Read(ref objectOverlayEngine);
+                if (engine == null)
+                {
+                    engine = CreateRenderEngine(gpuMode: gpuMode, aiBackend: aiBackend, aiDeviceID: aiDevice);
+                    Volatile.Write(ref objectOverlayEngine, engine);
+                    Interlocked.Increment(ref objectOverlayEngineCreationCount);
+                }
+                engine.SetGpuMode(gpuMode);
+                engine.SetAIDevice(aiDevice);
+                bitmap = RenderObjectOverlayBitmapForTests != null
+                    ? RenderObjectOverlayBitmapForTests()
+                    : engine.RenderMaskOverlay(
+                        file, shown, lut, edge, interactive: true,
+                        layerIndex: 0, layerId: layerId, opacity: 0.55f, applyGeometry: true);
             }
-            engine.SetGpuMode(gpuMode);
-            engine.SetAIDevice(aiDevice);
-            bitmap = engine.RenderMaskOverlay(
-                file, shown, lut, edge, interactive: true,
-                layerIndex: 0, layerId: layerId, opacity: 0.55f, applyGeometry: true);
+            catch (Exception)
+            {
+                bitmap = null;
+            }
+            finally { objectOverlayGate.Release(); }
         }
-        catch (Exception)
+        finally
         {
-            bitmap = null;
+            CompleteObjectOverlayWork();
         }
-        finally { objectOverlayGate.Release(); }
 
-        if (Dispatcher.HasShutdownStarted) return;
-        await Dispatcher.InvokeAsync(() =>
+        if (Dispatcher.HasShutdownStarted || documentController.Closing) return;
+        _ = Dispatcher.BeginInvoke(() =>
         {
             if (documentController.Closing || !objectSelectState.IsOpen || epoch != Interlocked.Read(ref objectOverlayRequestEpoch))
                 return;
@@ -433,16 +455,28 @@ public partial class MainWindow
 
     private void DisposeObjectOverlayEngine()
     {
+        if (Volatile.Read(ref objectOverlayEngine) == null && Volatile.Read(ref objectOverlayInFlight) == 0) return;
+        Interlocked.Increment(ref objectOverlayInFlight);
         _ = Task.Run(async () =>
         {
-            await objectOverlayGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                objectOverlayEngine?.Dispose();
-                objectOverlayEngine = null;
+                await objectOverlayGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    Volatile.Read(ref objectOverlayEngine)?.Dispose();
+                    Volatile.Write(ref objectOverlayEngine, null);
+                }
+                finally { objectOverlayGate.Release(); }
             }
-            finally { objectOverlayGate.Release(); }
+            finally { CompleteObjectOverlayWork(); }
         });
+    }
+
+    private void CompleteObjectOverlayWork()
+    {
+        if (Interlocked.Decrement(ref objectOverlayInFlight) == 0 && documentController.Closing && !Dispatcher.HasShutdownStarted)
+            Dispatcher.BeginInvoke(() => { if (documentController.Closing) FinishClose(); });
     }
 
     private void UpdateObjectSelectSlowTimer()

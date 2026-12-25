@@ -193,11 +193,18 @@ internal static class ObjectMaskNative
         }
     }
 
-    private static ObjectSelection? Unpack(int status, ref Result result, Action<string>? log)
+    internal static ObjectSelection? Unpack(int status, ref Result result, Action<string>? log)
     {
         if (status != 0) throw new ObjectMaskFailureException(ObjectMaskFailure.Failed, $"The object mask call failed ({status}).");
-        if (Marshal.PtrToStringUTF8(result.Message) is { Length: > 0 } message) log?.Invoke(message);
-        switch ((SubjectMaskOutcome)result.Outcome)
+        var outcome = (SubjectMaskOutcome)result.Outcome;
+        // 只有真正失败才记入错误报告；正常回退说明、未找到物体与取消不写错误文件，且日志回调异常绝不能改写结果。
+        if (outcome is not (SubjectMaskOutcome.Ok or SubjectMaskOutcome.NoSubject or SubjectMaskOutcome.Cancelled) &&
+            Marshal.PtrToStringUTF8(result.Message) is { Length: > 0 } message)
+        {
+            try { log?.Invoke(message); }
+            catch { }
+        }
+        switch (outcome)
         {
             case SubjectMaskOutcome.Ok: break;
             case SubjectMaskOutcome.NoSubject: return null;
