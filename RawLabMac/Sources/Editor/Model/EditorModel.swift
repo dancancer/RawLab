@@ -133,6 +133,7 @@ final class EditorModel {
     final class DocumentState {
         var sourceRevision = UUID()
         var file: URL?
+        var activeRemotePhoto: ActivePinejayPhoto?
         var sourceIsHDR = false
         var rawHDRSource: HDRSourceInfo?
         var importing = false
@@ -541,6 +542,9 @@ final class EditorModel {
     let batchJournal: MacBatchJournal
     @ObservationIgnored var updateJournalLoadFailed = false
     @ObservationIgnored var saveWork: DispatchWorkItem?
+    @ObservationIgnored var pendingRemotePhoto: ActivePinejayPhoto?
+    @ObservationIgnored var onLocalEditCommitted: ((MacPhotoEditRecord, ActivePinejayPhoto) -> Void)?
+    @ObservationIgnored var onRemotePhotoCleared: (() -> Void)?
     @ObservationIgnored var dirty = false
     var dismissedExternalReloadFingerprints: Set<FileStatFingerprint> = []
     var deferredExternalEditsCheck = false

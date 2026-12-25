@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+source "$ROOT/RawLabMac/tests/lib/compile.sh"
+rawlab_mac_native_env
+rawlab_mac_make_temp_dir OUT rawlab-mac-pinejay
+
+rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
+    -parse-as-library \
+    "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
+    -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
+
+# 用 Python hashlib.blake2b(digest_size=16) 算出与松鸦 server/pinejay/content.py 相同的基准指纹供 Swift 逐字节核对
+eval "$(python3 - <<'PY'
+import hashlib
+
+def fp(data: bytes) -> str:
+    seg = 64 * 1024
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"{len(data)}:".encode())
+    if len(data) <= 4 * seg:
+        h.update(data)
+    else:
+        for off in (0, (len(data) - seg) // 2, len(data) - seg):
+            h.update(data[off:off + seg])
+    return h.hexdigest()
+
+small = bytes((i * 17 + 5) & 0xff for i in range(1024))
+large = bytes((i * 13 + 7) & 0xff for i in range(600_000))
+print(f"export PINEJAY_EXPECTED_SMALL_FP='{fp(small)}'")
+print(f"export PINEJAY_EXPECTED_LARGE_FP='{fp(large)}'")
+PY
+)"
+
+(cd "$ROOT" && "$OUT/test")

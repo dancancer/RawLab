@@ -1,0 +1,402 @@
+import Foundation
+
+enum PinejayCacheLimitGB: Int, CaseIterable, Identifiable, Sendable {
+    case gb5 = 5
+    case gb10 = 10
+    case gb20 = 20
+    case gb50 = 50
+
+    var id: Int { rawValue }
+    var bytes: Int64 { Int64(rawValue) * 1_073_741_824 }
+    var label: String { "\(rawValue) GB" }
+
+    static func parse(_ raw: Int) -> Self {
+        Self(rawValue: raw) ?? .gb10
+    }
+}
+
+enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
+    case invalidServerURL
+    case desktopTokenModeUnsupported
+    case unauthorized
+    case wrongPassword
+    case tooManyAttempts(retryAfter: Int?)
+    case folderOffline
+    case fileMissing
+    case fileChanged
+    case fingerprintMismatch(expected: String, actual: String)
+    case noSupportedFile
+    case serverError(status: Int, code: String?, message: String)
+    case network(String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidServerURL:
+            return "请输入正确的松鸦地址（http:// 或 https://）。"
+        case .desktopTokenModeUnsupported:
+            return "桌面版松鸦暂不支持连接，请连接设置了密码的松鸦服务。"
+        case .unauthorized:
+            return "松鸦登录已失效，请在设置或侧栏重新连接。"
+        case .wrongPassword:
+            return "密码不正确，请重新输入。"
+        case .tooManyAttempts(let retry):
+            if let retry, retry > 0 {
+                return "密码尝试次数过多，请 \(retry) 秒后再试。"
+            }
+            return "密码尝试次数过多，请稍后再试。"
+        case .folderOffline:
+            return "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。"
+        case .fileMissing:
+            return "松鸦磁盘上找不到这张照片的原文件。"
+        case .fileChanged:
+            return "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。"
+        case .fingerprintMismatch:
+            return "下载的原图指纹核对不通过，文件可能已变动或下载不完整，请重试。"
+        case .noSupportedFile:
+            return "这张照片没有可供下载的原文件。"
+        case .serverError(_, _, let message):
+            return message
+        case .network(let detail):
+            return "无法连接到松鸦：\(detail)"
+        case .invalidResponse:
+            return "松鸦返回了无法识别的数据。"
+        }
+    }
+}
+
+struct PinejayErrorEnvelope: Decodable, Sendable {
+    struct Body: Decodable, Sendable {
+        let code: String
+        let message: String
+        let details: Details?
+    }
+    struct Details: Decodable, Sendable {
+        let retryAfter: Int?
+        enum CodingKeys: String, CodingKey { case retryAfter = "retry_after" }
+    }
+    let error: Body
+}
+
+struct PinejaySessionInfo: Decodable, Equatable, Sendable {
+    let authenticated: Bool
+    let mode: String
+}
+
+struct PinejayLoginResponse: Decodable, Equatable, Sendable {
+    let authenticated: Bool
+    let token: String?
+}
+
+struct PinejayLibraryInfo: Decodable, Equatable, Sendable {
+    let version: String
+    let platform: String
+    let libraryID: String
+    let photos: Int
+    let starred: Int
+    let albums: Int
+
+    enum CodingKeys: String, CodingKey {
+        case version, platform, photos, starred, albums
+        case libraryID = "library_id"
+    }
+}
+
+struct PinejayFolder: Decodable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let path: String
+    let rawName: String?
+    let photos: Int
+    let coverPhotoID: Int?
+    let coverThumbURL: String?
+    let status: String
+    let message: String?
+
+    var name: String {
+        if let rawName, !rawName.isEmpty { return rawName }
+        let last = URL(fileURLWithPath: path).lastPathComponent
+        return last.isEmpty ? path : last
+    }
+
+    var isOffline: Bool { status == "offline" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, path, photos, status, message
+        case rawName = "name"
+        case coverPhotoID = "cover_photo_id"
+        case coverThumbURL = "cover_thumb_url"
+    }
+}
+
+struct PinejayFoldersResponse: Decodable, Sendable {
+    let folders: [PinejayFolder]
+}
+
+struct PinejayFolderChild: Decodable, Identifiable, Hashable, Sendable {
+    let name: String
+    let dir: String
+    let photos: Int
+    let directPhotos: Int
+    let hasChildren: Bool
+    let coverPhotoID: Int?
+    let coverThumbURL: String?
+
+    var id: String { dir }
+
+    enum CodingKeys: String, CodingKey {
+        case name, dir, photos
+        case directPhotos = "direct_photos"
+        case hasChildren = "has_children"
+        case coverPhotoID = "cover_photo_id"
+        case coverThumbURL = "cover_thumb_url"
+    }
+}
+
+struct PinejayFolderChildrenResponse: Decodable, Equatable, Sendable {
+    let folderID: Int
+    let dir: String
+    let status: String
+    let photos: Int
+    let directPhotos: Int
+    let children: [PinejayFolderChild]
+
+    var isOffline: Bool { status == "offline" }
+
+    enum CodingKeys: String, CodingKey {
+        case dir, status, photos, children
+        case folderID = "folder_id"
+        case directPhotos = "direct_photos"
+    }
+}
+
+struct PinejayAlbum: Decodable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let photos: Int
+    let notFound: Int?
+    let coverPhotoID: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, photos
+        case notFound = "not_found"
+        case coverPhotoID = "cover_photo_id"
+    }
+}
+
+struct PinejayAlbumsResponse: Decodable, Sendable {
+    let albums: [PinejayAlbum]
+}
+
+struct PinejayTrip: Decodable, Identifiable, Hashable, Sendable {
+    let title: String
+    let from: String
+    let to: String
+    let photos: Int
+    let coverPhotoID: Int?
+
+    var id: String { "\(from)..\(to)" }
+
+    enum CodingKeys: String, CodingKey {
+        case title, from, to, photos
+        case coverPhotoID = "cover_photo_id"
+    }
+}
+
+struct PinejayTripsResponse: Decodable, Sendable {
+    let trips: [PinejayTrip]
+}
+
+struct PinejayPhotoTaken: Decodable, Hashable, Sendable {
+    let at: String?
+    let source: String?
+    let inferred: Bool?
+}
+
+struct PinejayPhotoItem: Decodable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let taken: PinejayPhotoTaken?
+    let width: Int?
+    let height: Int?
+    let adjusted: Bool
+    let edited: Bool
+    let starred: Bool
+    let available: Bool
+    let hasRaw: Bool
+    let burst: Int
+    let description: String?
+    let smallURL: String?
+    let thumbURL: String?
+    let previewURL: String?
+    let placeName: String?
+
+    var gridThumbURL: String? { smallURL ?? thumbURL }
+
+    enum CodingKeys: String, CodingKey {
+        case id, taken, width, height, adjusted, edited, starred, available, burst, description
+        case hasRaw = "has_raw"
+        case smallURL = "small_url"
+        case thumbURL = "thumb_url"
+        case previewURL = "preview_url"
+        case placeName = "place_name"
+    }
+
+    init(
+        id: Int,
+        taken: PinejayPhotoTaken? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        adjusted: Bool = false,
+        edited: Bool = false,
+        starred: Bool = false,
+        available: Bool = true,
+        hasRaw: Bool = false,
+        burst: Int = 0,
+        description: String? = nil,
+        smallURL: String? = nil,
+        thumbURL: String? = nil,
+        previewURL: String? = nil,
+        placeName: String? = nil
+    ) {
+        self.id = id
+        self.taken = taken
+        self.width = width
+        self.height = height
+        self.adjusted = adjusted
+        self.edited = edited
+        self.starred = starred
+        self.available = available
+        self.hasRaw = hasRaw
+        self.burst = burst
+        self.description = description
+        self.smallURL = smallURL
+        self.thumbURL = thumbURL
+        self.previewURL = previewURL
+        self.placeName = placeName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        taken = try c.decodeIfPresent(PinejayPhotoTaken.self, forKey: .taken)
+        width = try c.decodeIfPresent(Int.self, forKey: .width)
+        height = try c.decodeIfPresent(Int.self, forKey: .height)
+        adjusted = try c.decodeIfPresent(Bool.self, forKey: .adjusted) ?? false
+        edited = try c.decodeIfPresent(Bool.self, forKey: .edited) ?? false
+        starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        hasRaw = try c.decodeIfPresent(Bool.self, forKey: .hasRaw) ?? false
+        burst = try c.decodeIfPresent(Int.self, forKey: .burst) ?? 0
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        smallURL = try c.decodeIfPresent(String.self, forKey: .smallURL)
+        thumbURL = try c.decodeIfPresent(String.self, forKey: .thumbURL)
+        previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
+        placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
+    }
+}
+
+struct PinejayPhotosPage: Decodable, Equatable, Sendable {
+    let photos: [PinejayPhotoItem]
+    let nextCursor: String?
+    let total: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case photos, total
+        case nextCursor = "next_cursor"
+    }
+}
+
+struct PinejayPhotoFile: Decodable, Identifiable, Equatable, Sendable {
+    let id: Int
+    let relPath: String
+    let name: String
+    let kind: String
+    let role: String
+    let size: Int64
+    let fingerprint: String?
+    let downloadURL: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, kind, role, size, fingerprint
+        case relPath = "rel_path"
+        case downloadURL = "download_url"
+    }
+}
+
+struct PinejayPhotoEditSummary: Decodable, Equatable, Sendable {
+    let fileID: Int
+    let fileName: String
+    let version: Int
+    let seq: Int
+    let fingerprint: String
+    let updatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case version, seq, fingerprint
+        case fileID = "file_id"
+        case fileName = "file_name"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct PinejayPhotoDetail: Decodable, Equatable, Sendable {
+    let id: Int
+    let available: Bool
+    let files: [PinejayPhotoFile]
+    let edits: [PinejayPhotoEditSummary]
+
+    /// 按既定优先级挑选编辑文件：已有编辑记录的文件优先，其次 RAW，再次 JPEG，最后回落 primary/首项。
+    func preferredFile() -> PinejayPhotoFile? {
+        guard !files.isEmpty else { return nil }
+        for edit in edits {
+            if let matched = files.first(where: { $0.id == edit.fileID }) {
+                return matched
+            }
+            if let matched = files.first(where: { $0.fingerprint == edit.fingerprint }) {
+                return matched
+            }
+        }
+        if let raw = files.first(where: { $0.kind.lowercased() == "raw" }) {
+            return raw
+        }
+        if let jpeg = files.first(where: {
+            let k = $0.kind.lowercased()
+            let ext = URL(fileURLWithPath: $0.name).pathExtension.lowercased()
+            return k == "jpeg" || k == "jpg" || ext == "jpg" || ext == "jpeg"
+        }) {
+            return jpeg
+        }
+        if let primary = files.first(where: { $0.role.lowercased() == "primary" }) {
+            return primary
+        }
+        return files.first
+    }
+}
+
+/// 编辑器当前打开的松鸦照片上下文；本地文件树打开时为 nil。
+struct ActivePinejayPhoto: Equatable, Sendable {
+    let libraryID: String
+    let photoID: Int
+    let fileID: Int
+    let fileName: String
+    let fileKind: String
+    let fileSize: Int64
+    let fingerprint: String
+    let downloadURL: String
+    let cacheURL: URL
+
+    var displayStem: String {
+        URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+    }
+}
+
+struct PinejayDownloadProgress: Equatable, Sendable {
+    let photoID: Int
+    let fileName: String
+    let receivedBytes: Int64
+    let totalBytes: Int64
+
+    var fraction: Double? {
+        guard totalBytes > 0 else { return nil }
+        return min(1.0, max(0.0, Double(receivedBytes) / Double(totalBytes)))
+    }
+}

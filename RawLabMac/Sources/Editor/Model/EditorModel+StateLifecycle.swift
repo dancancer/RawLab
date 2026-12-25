@@ -305,6 +305,22 @@ extension EditorModel {
             agentController.resetForPhotoSwitch()
         }
     }
+    var activeRemotePhoto: ActivePinejayPhoto? {
+        get { documentState.activeRemotePhoto }
+        set { documentState.activeRemotePhoto = newValue }
+    }
+    var displayFileName: String? {
+        activeRemotePhoto?.fileName ?? file?.lastPathComponent
+    }
+    var displayFileStem: String? {
+        activeRemotePhoto?.displayStem ?? file?.deletingPathExtension().lastPathComponent
+    }
+    var displayFileTooltip: String? {
+        if let remote = activeRemotePhoto {
+            return "\(remote.fileName) · 松鸦图库"
+        }
+        return file?.path
+    }
     var file: URL? {
         get { documentState.file }
         set {

@@ -25,6 +25,7 @@ final class MacUpdateRunLease {
     @Published private(set) var model: EditorModel?
     @Published private(set) var controller: DesktopUpdateController?
     @Published private(set) var startupError: String?
+    let pinejay = PinejayLibraryController()
     private var lease: MacUpdateRunLease?
     private var started = false
     private var controllerChanges: AnyCancellable?

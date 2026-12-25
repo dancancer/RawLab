@@ -76,7 +76,7 @@ struct RawLabMacApp: App {
                     ZStack {
                         VStack(spacing: 0) {
                             UpdateAvailabilityBanner(updates: updates) { showUpdateWindow("update-prompt") }
-                            EditorView(model: model, viewCommands: viewCommands)
+                            EditorView(model: model, viewCommands: viewCommands, pinejay: runtime.pinejay)
                                 .disabled(updates.blocksEditing)
                                 .onChange(of: model.exporting, initial: true) { _, exporting in if !exporting { retrySystemOpen() } }
                                 .onChange(of: model.importing, initial: true) { _, importing in if !importing { retrySystemOpen() } }

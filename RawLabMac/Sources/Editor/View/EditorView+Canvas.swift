@@ -24,7 +24,8 @@ extension EditorView {
                 if infoMode != .hidden, let photoInformation {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(photoInformation.lines(for: infoMode).enumerated()), id: \.offset) { index, line in
-                            Text(line).font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
+                            Text(index == 0 ? (model.activeRemotePhoto?.fileName ?? line) : line)
+                                .font(.system(size: index == 0 ? 14 : 12, weight: index == 0 ? .semibold : .regular))
                                 .lineLimit(2).truncationMode(.middle)
                         }
                     }.foregroundStyle(.white).shadow(color: .black, radius: 2, y: 1)
@@ -678,14 +679,16 @@ extension EditorView {
         ) {
             if model.prepareBatch() { openWindow(id: "batch-export") }
         })
-        menu.addItem(MacContextMenuActionItem(
-            title: L10n.text("在 Finder 中打开"),
-            enabled: model.file != nil
-        ) {
-            if let file = model.file {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
-            }
-        })
+        if model.activeRemotePhoto == nil {
+            menu.addItem(MacContextMenuActionItem(
+                title: L10n.text("在 Finder 中打开"),
+                enabled: model.file != nil
+            ) {
+                if let file = model.file {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                }
+            })
+        }
         return menu
     }
 }

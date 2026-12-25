@@ -80,19 +80,52 @@ extension EditorModel {
         panel.allowedContentTypes = DirectoryContents.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
+    func openPinejayPhoto(_ photo: ActivePinejayPhoto) {
+        pendingRemotePhoto = photo
+        open(photo.cacheURL)
+    }
+
     func open(_ url: URL) {
         let url = (try? MacBatchExportItem.resourceKey(url)).flatMap { batchSelectionPhotos[$0]?.url } ?? url
-        guard !exporting, !isAgentTakeoverLocked else { return }
+        guard !exporting, !isAgentTakeoverLocked else {
+            pendingRemotePhoto = nil
+            return
+        }
+        let targetStd = url.standardizedFileURL
+        let matchingRemote: ActivePinejayPhoto? = {
+            if let pending = pendingRemotePhoto, pending.cacheURL.standardizedFileURL == targetStd {
+                return pending
+            }
+            if let current = activeRemotePhoto, current.cacheURL.standardizedFileURL == targetStd {
+                return current
+            }
+            return nil
+        }()
+        pendingRemotePhoto = matchingRemote
         cancelQuickPreset()
         pendingOpenID=UUID(); importing=false
         cancelHSLTarget()
         cancelCurveTarget()
-        if file == url && result != nil, acceptedOriginalSource == referenceSource(url) { return }
-        recordOpenedPhotoForPrefetch(url)
-        cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
+        if file == url && result != nil, acceptedOriginalSource == referenceSource(url) {
+            if activeRemotePhoto != matchingRemote {
+                activeRemotePhoto = matchingRemote
+                if matchingRemote == nil { onRemotePhotoCleared?() }
+            }
+            pendingRemotePhoto = nil
+            return
+        }
+        if matchingRemote == nil {
+            recordOpenedPhotoForPrefetch(url)
+            cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
+        } else {
+            cancelAdjacentPrefetch()
+        }
         ParameterValueField.cancelPendingInputs()
         if geometryDraft != nil {
-            requestLeavingGeometryDraft { [weak self] in self?.open(url) }
+            requestLeavingGeometryDraft { [weak self] in
+                self?.pendingRemotePhoto = matchingRemote
+                self?.open(url)
+            }
             return
         }
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
@@ -301,6 +334,13 @@ extension EditorModel {
         editRevision = UUID()
         scheduler.setInteracting(false)
         sourceRevision = UUID()
+        let nextRemote = (pendingRemotePhoto?.cacheURL.standardizedFileURL == url.standardizedFileURL)
+            ? pendingRemotePhoto
+            : ((activeRemotePhoto?.cacheURL.standardizedFileURL == url.standardizedFileURL) ? activeRemotePhoto : nil)
+        pendingRemotePhoto = nil
+        let hadRemote = activeRemotePhoto != nil
+        activeRemotePhoto = nextRemote
+        if hadRemote && nextRemote == nil { onRemotePhotoCleared?() }
         file = url; sourceIsHDR=isHDR; rawHDRSource=cameraHDR; neutral=stagedNeutral; result=stagedResult
         rawSourceSupportsDetail = stagedResult?.supportsRawDetail ?? (candidate.isHDREditing ? cameraHDR?.supportsRawDetail : nil)
         captureSharpeningReport = stagedResult?.captureSharpeningReport
@@ -450,13 +490,17 @@ extension EditorModel {
         export(format: png ? .png : .jpeg)
     }
 
+    func suggestedExportFileName(format: ExportFormat) -> String {
+        let stem = displayFileStem ?? file?.deletingPathExtension().lastPathComponent ?? "photo"
+        let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "neutral"
+        return stem + "-" + lookName + "." + format.suffix
+    }
+
     func export(format: ExportFormat) {
-        guard canExport, let file else { return }
+        guard canExport, file != nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.contentType]
-        let lookName = settings.masterRecipe?.title ?? selectedFilm?.name ?? "neutral"
-        panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-" +
-            lookName + "." + format.suffix
+        panel.nameFieldStringValue = suggestedExportFileName(format: format)
         let showJpegQuality = format.supportsJpegQuality
         let showSizeEstimate = format.supportsJpegSizeEstimation
         let showSharpening = format != .renderedDNG

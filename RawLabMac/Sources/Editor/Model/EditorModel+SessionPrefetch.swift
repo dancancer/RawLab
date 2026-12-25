@@ -461,6 +461,7 @@ extension EditorModel {
         prefetchDebounceWork?.cancel()
         prefetchDebounceWork = nil
         guard prefetchEnabled,
+              activeRemotePhoto == nil,
               !workerActive,
               !scheduler.isBusy,
               !scheduler.interacting,
