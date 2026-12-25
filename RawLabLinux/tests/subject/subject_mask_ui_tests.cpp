@@ -54,6 +54,7 @@ private slots:
     void clickAddsOneLayerAndSavesIt() {
         SubjectWindow w;
         QVERIFY(w.ready);
+        w.ctrl->setAutoSaveTimerEnabled(false);  // 结果要立刻存盘，不能靠定时保存
         w.core->held = true;
         QVERIFY(w.click("selectSubjectButton"));
         QTRY_COMPARE(w.core->requests().size(), size_t{1});
@@ -114,6 +115,7 @@ private slots:
         QTest::newRow("brush stroke on the photo") << 0;
         QTest::newRow("slider") << 1;
         QTest::newRow("dialog") << 2;
+        QTest::newRow("button held still") << 3;
     }
     void resultWaitsForTheUser() {
         QFETCH(int, what);
@@ -130,9 +132,11 @@ private slots:
             w.move({0.2, 0.8}, {0.4, 0.8});
         } else if (what == 1) {
             w.ctrl->setExposureEv(0.5, true);
-        } else {
+        } else if (what == 2) {
             QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
             QTRY_VERIFY(w.subject().property("dialogOpen").toBool());
+        } else {
+            QTest::mousePress(w.window, Qt::LeftButton, {}, SubjectWindow::center(w.item("subjectProgressText")));
         }
         w.core->proceed.release();
         QTRY_VERIFY(w.subject().state().waitingToWrite());
@@ -143,12 +147,14 @@ private slots:
             w.release({0.7, 0.8});
         } else if (what == 1) {
             w.ctrl->setExposureEv(1.0, false);
-        } else {
+        } else if (what == 2) {
             QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        } else {
+            QTest::mouseRelease(w.window, Qt::LeftButton, {}, SubjectWindow::center(w.item("subjectProgressText")));
         }
         QTRY_COMPARE(w.layers().size(), size_t{2});
         QCOMPARE(w.layers()[1].components[0].kind, rawlab::MaskComponentKind::Raster);
-        QCOMPARE(w.ctrl->undoCount(), steps + (what == 2 ? 1 : 2));
+        QCOMPARE(w.ctrl->undoCount(), steps + (what >= 2 ? 1 : 2));
         if (what == 0) {
             QCOMPARE(w.layers()[0].components[0].brush.strokes.size(), size_t{1});
             QVERIFY(w.layers()[0].components[0].brush.strokes[0].points.back().x > 0.65f);
@@ -179,6 +185,44 @@ private slots:
         QTRY_VERIFY(w.subject().canSelect());
         for (int i = 0; i < 16; ++i) w.lt->addLayerWithComponent(0);
         QTRY_VERIFY(!enabled());
+    }
+
+    void buttonIsOffInSplitViewAndDuringExports() {
+        SubjectWindow w;
+        QVERIFY(w.ready);
+        const auto enabled = [&w] { return w.item("selectSubjectButton")->isEnabled(); };
+        w.ctrl->loupe()->setSplitCompareActive(true);
+        QVERIFY(!enabled());
+        w.ctrl->loupe()->setSplitCompareActive(false);
+        QTRY_VERIFY(enabled());
+        w.ctrl->startExport(w.tmp.filePath(QStringLiteral("one.jpg")), 0, 0, 90, 0, 0, 0, false, false);
+        QVERIFY(w.ctrl->exporting());
+        QVERIFY(!enabled());
+        QTRY_VERIFY_WITH_TIMEOUT(enabled(), 15000);
+        QVERIFY(w.ctrl->workflow()->startBatchExport(
+            w.tmp.filePath(QStringLiteral("out")), QStringLiteral("all"), 0, 0, 0, 90, 0, 0, 0, false, false));
+        QVERIFY(!enabled());
+        QTRY_VERIFY_WITH_TIMEOUT(enabled(), 15000);
+    }
+
+    // 蒙版数据超过上限时说明原因，什么都不改。
+    void fullMaskDataIsExplained() {
+        SubjectWindow w;
+        QVERIFY(w.ready);
+        const auto large = subjectMask(2048, 2048);
+        w.core->onDetect = [large](const rawlab::SubjectMaskRequest&) {
+            auto found = detection(SubjectMaskOutcome::Ok);
+            found.raster = large;
+            return found;
+        };
+        while (w.lt->addSubjectLayer(large)) QVERIFY(w.layers().size() < rawlab::kLocalMaskMaxLayers);
+        const auto before = w.lt->maskStack();
+        const int steps = w.ctrl->undoCount();
+        QTRY_VERIFY(w.subject().canSelect());
+        QVERIFY(w.click("selectSubjectButton"));
+        QTRY_COMPARE(w.text("subjectNoticeText"), QStringLiteral("蒙版数据已达上限，请先删除不用的蒙版。"));
+        QVERIFY(w.lt->maskStack() == before);
+        QCOMPARE(w.ctrl->undoCount(), steps);
     }
 
     // 裁剪时到达的结果等裁剪结束再写入。

@@ -179,8 +179,8 @@ private slots:
 
     // 一笔画得再长也只有一个画笔组件，抽稀后首尾两点还在原处。
     void longStrokeStaysOneStroke() {
-        DevelopController ctrl;
         QTemporaryDir tmp;
+        DevelopController ctrl;
         openWithSubject(ctrl, tmp);
         auto* lt = ctrl.localTools();
         lt->setBrushRadius(0.0005);
@@ -199,8 +199,8 @@ private slots:
     }
 
     void fullBrushChangesNothingAndSaysSo() {
-        DevelopController ctrl;
         QTemporaryDir tmp;
+        DevelopController ctrl;
         openWithSubject(ctrl, tmp);
         auto* lt = ctrl.localTools();
         QVERIFY(!lt->imageMaskBrushFull());
@@ -218,8 +218,8 @@ private slots:
     }
 
     void featherChangesOnlyTheEdge() {
-        DevelopController ctrl;
         QTemporaryDir tmp;
+        DevelopController ctrl;
         openWithSubject(ctrl, tmp);
         auto* lt = ctrl.localTools();
         const QJsonObject before = lt->maskStack().layers[0].components[0].raster->json;
