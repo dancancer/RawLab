@@ -624,6 +624,12 @@ void LocalToolsController::beginCanvasDrag() {
     spotBeforeDrag_ = selectedSpotIndex_;
 }
 
+// 没等到松手就结束的手柄拖动。挪动过的位置早已在编辑里，这里只收尾，不再按序号写一遍：
+// 拖动期间编辑可能已经换成别的照片或外部写入的内容，同一个序号指的不再是原来那个手柄。
+void LocalToolsController::finishCanvasDrag() {
+    finishInteractiveGesture({}, true);
+}
+
 // 放弃进行中的拖动，编辑、撤销历史和画面都回到拖动之前。
 // 拖动已经被撤销或别的编辑打断时没有手势可退，只清掉没画完的笔触。
 void LocalToolsController::cancelCanvasDrag() {

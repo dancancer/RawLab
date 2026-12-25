@@ -480,8 +480,8 @@ struct CanvasWindow {
         const auto& p = ctrl->darkroomState().params;
         return QJsonDocument(QJsonArray{p.localMasks.toJson(), p.spotHeal.toJson()}).toJson(QJsonDocument::Compact);
     }
-    QByteArray stored() const {
-        const QJsonObject s = storedSettings(tmp.filePath(QStringLiteral("data")), photo);
+    QByteArray stored(const QString& path = {}) const {
+        const QJsonObject s = storedSettings(tmp.filePath(QStringLiteral("data")), path.isEmpty() ? photo : path);
         return QJsonDocument(QJsonArray{
             rawlab::LocalMaskStackState::fromJson(s.value(QStringLiteral("localMasks")).toObject()).toJson(),
             rawlab::SpotHealStackState::fromJson(s.value(QStringLiteral("spotHeal")).toObject()).toJson()
@@ -505,6 +505,11 @@ struct CanvasWindow {
         (void)lt->addLayerWithComponent(kind);
         if (kind == static_cast<int>(rawlab::MaskComponentKind::Brush)) paintStroke(lt, 0.2);
         lt->setLocalAdjustment(0, QStringLiteral("exposureEv"), 2.0, false);
+    }
+
+    bool open(const QString& path) const {
+        ctrl->openFile(path);
+        return waitForSettledPhoto(*ctrl);
     }
 
     QTemporaryDir tmp;
@@ -554,6 +559,10 @@ private slots:
     void testClickingAHandleChangesNothing();
     void testADragIsNotSavedBeforeTheRelease();
     void testInterruptedDragsLeaveNothingOpen();
+    void testADragStaysOnItsPhoto_data();
+    void testADragStaysOnItsPhoto();
+    void testASliderDragStaysOnItsPhoto();
+    void testAHeldHandleLeavesAnEditSavedElsewhereAlone();
     void testEscapeTakesOverAnEditSavedElsewhereDuringTheDrag();
     void testMaskAmountChangesTheMaskArea();
 };
@@ -2417,6 +2426,135 @@ void LocalMasksSpotHealTests::testInterruptedDragsLeaveNothingOpen() {
     QTest::qWait(400);
     QCOMPARE(saves.count(), 0);
     QCOMPARE(w.edit(), kept);
+
+    // 拖着手柄时按住空格去平移：挪到的位置留下并自动保存，接着再拖就是另外一步。
+    w.lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+    const int steps = w.ctrl->undoCount();
+    w.hold({0.75, 0.5}, {0.4, 0.3});
+    QTest::keyPress(w.window, Qt::Key_Space);
+    w.release(w.at({0.4, 0.3}));
+    QTest::keyRelease(w.window, Qt::Key_Space);
+    QVERIFY(w.edit() != kept);
+    QTRY_COMPARE(w.stored(), w.edit());
+    w.hold({0.4, 0.3}, {0.5, 0.4});
+    w.release(w.at({0.5, 0.4}));
+    QCOMPARE(w.ctrl->undoCount(), steps + 2);
+}
+
+void LocalMasksSpotHealTests::testADragStaysOnItsPhoto_data() {
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QPointF>("from");
+    QTest::addColumn<QPointF>("to");
+    QTest::newRow("held spot source") << -1 << QPointF(0.6, 0.2) << QPointF(0.6, 0.2);
+    QTest::newRow("held spot") << -1 << QPointF(0.75, 0.5) << QPointF(0.75, 0.5);
+    QTest::newRow("held gradient") << 0 << QPointF(0.5, 0.25) << QPointF(0.5, 0.25);
+    QTest::newRow("held new spot") << -1 << QPointF(0.3, 0.3) << QPointF(0.3, 0.3);
+    QTest::newRow("spot source") << -1 << QPointF(0.6, 0.2) << QPointF(0.5, 0.3);
+    QTest::newRow("spot") << -1 << QPointF(0.75, 0.5) << QPointF(0.4, 0.3);
+    QTest::newRow("gradient") << 0 << QPointF(0.5, 0.25) << QPointF(0.3, 0.6);
+    QTest::newRow("radial gradient") << 1 << QPointF(0.75, 0.5) << QPointF(0.9, 0.5);
+    QTest::newRow("brush") << 2 << QPointF(0.2, 0.7) << QPointF(0.8, 0.7);
+    QTest::newRow("new spot stroke") << -1 << QPointF(0.3, 0.3) << QPointF(0.7, 0.3);
+}
+
+// 按着鼠标用方向键换照片，两张照片有同样的手柄：拖动停在原来的照片上，下一张既不改也不保存。
+void LocalMasksSpotHealTests::testADragStaysOnItsPhoto() {
+    QFETCH(int, kind);
+    QFETCH(QPointF, from);
+    QFETCH(QPointF, to);
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")));
+    w.add(kind);
+    QVERIFY(w.open(next));
+    if (kind < 0) (void)w.lt->addSpotCircle(0.4, 0.4);
+    else (void)w.lt->addLayerWithComponent(kind);
+    const QByteArray nextEdit = w.edit();
+    QVERIFY(w.open(w.photo));  // 刚打开的照片没有撤销历史
+    w.lt->setActiveTool(kind < 0 ? rawlab::LocalToolsController::ToolSpotHeal : rawlab::LocalToolsController::ToolLocalMasks);
+    const QByteArray edit = w.edit();
+    const QPoint end = w.at(to - QPointF(0.1, 0.1));
+    if (from == to) w.press(w.at(from));
+    else w.hold(from, to);
+    const QByteArray held = w.edit();
+    QCOMPARE(held == edit, from == to);
+
+    w.key(Qt::Key_Right);
+    QCOMPARE(w.ctrl->currentPath(), next);
+    QTest::mouseMove(w.window, end);
+    w.release(end);
+    QCOMPARE(w.edit(), nextEdit);
+    QCOMPARE(w.ctrl->undoCount(), 0);
+    QTest::qWait(400);
+    QVERIFY(w.ctrl->drainPendingSaves());
+    QCOMPARE(w.stored(next), nextEdit);
+    QCOMPARE(w.stored(), held);
+}
+
+void LocalMasksSpotHealTests::testASliderDragStaysOnItsPhoto() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")));
+    const QString last = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo3.png")));
+    QVERIFY(w.open(next));
+    w.ctrl->setExposureEv(-1.0, false);
+    QVERIFY(w.open(w.photo));
+    QQuickItem* row = findVisualItem(w.window->contentItem(), QStringLiteral("exposureSliderRow"));
+    QVERIFY(row);
+    const auto sliders = row->findChildren<QQuickItem*>();
+    const auto slider = std::find_if(sliders.cbegin(), sliders.cend(), [](const QQuickItem* c) { return c->inherits("QQuickSlider"); });
+    QVERIFY(slider != sliders.cend());
+    const QPoint middle = (*slider)->mapToScene({(*slider)->width() / 2, (*slider)->height() / 2}).toPoint();
+    const auto hold = [&](int dx) {
+        w.press(middle);
+        QTest::mouseMove(w.window, middle + QPoint(dx / 2, 0));
+        QTest::mouseMove(w.window, middle + QPoint(dx, 0));
+        return w.ctrl->exposureEv();
+    };
+    const auto release = [&](int dx) {
+        QTest::mouseMove(w.window, middle + QPoint(dx, 0));
+        w.release(middle + QPoint(dx, 0));
+    };
+
+    const double held = hold(40);
+    QVERIFY(held > 0.0);
+    w.key(Qt::Key_Right);
+    QCOMPARE(w.ctrl->currentPath(), next);
+    release(60);
+    QCOMPARE(w.ctrl->exposureEv(), -1.0);
+    QCOMPARE(w.ctrl->undoCount(), 0);
+    QVERIFY(w.open(w.photo));
+    QCOMPARE(w.ctrl->exposureEv(), held);
+
+    // 拖动时照片被关掉，松手的值也不会带到之后打开的照片上。
+    QVERIFY(hold(80) > held);
+    w.ctrl->clearPhoto();
+    release(60);
+    QVERIFY(w.open(last));
+    QCOMPARE(w.ctrl->exposureEv(), 0.0);
+}
+
+// 按着手柄没动时，编辑被别的程序换掉。同一个序号的修复点已经不是原来那个，拖动怎么结束都不能改它。
+void LocalMasksSpotHealTests::testAHeldHandleLeavesAnEditSavedElsewhereAlone() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(-1);
+    QVERIFY(w.open(w.photo));
+    w.lt->setActiveTool(rawlab::LocalToolsController::ToolSpotHeal);
+    rawlab::DarkroomState theirs = w.ctrl->darkroomState();
+    theirs.params.spotHeal.items[0].sourceMode = rawlab::SpotHealSourceMode::Auto;
+    w.press(w.at({0.6, 0.2}));
+    rawlab::EditStoreBridge other;
+    other.setDataDir(w.tmp.filePath(QStringLiteral("data")));
+    QString err;
+    QVERIFY2(other.savePhotoEdit(w.photo, theirs, true, &err), qPrintable(err));
+    w.ctrl->checkExternalStoreNow();
+    QTRY_COMPARE(w.ctrl->darkroomState().params.spotHeal, theirs.params.spotHeal);
+    QTest::keyPress(w.window, Qt::Key_Space);
+    w.release(w.at({0.6, 0.2}));
+    QTest::keyRelease(w.window, Qt::Key_Space);
+    QCOMPARE(w.ctrl->darkroomState().params.spotHeal, theirs.params.spotHeal);
+    QCOMPARE(w.ctrl->undoCount(), 0);
 }
 
 // 拖动时别的程序保存了这张照片的编辑：放弃拖动后没有要保留的改动，直接换成新的编辑。

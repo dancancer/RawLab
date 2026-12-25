@@ -193,6 +193,7 @@ public:
     Q_INVOKABLE void clearAllSpotHeal();
 
     void beginCanvasDrag();
+    void finishCanvasDrag();
     void cancelCanvasDrag();
 
     Q_INVOKABLE void stepActiveToolRadius(bool increase);

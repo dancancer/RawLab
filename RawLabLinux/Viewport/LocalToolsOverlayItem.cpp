@@ -538,52 +538,16 @@ bool LocalToolsOverlayItem::cancelActiveDrag() {
 
 void LocalToolsOverlayItem::finalizeActiveDrag() {
     if (dragKind_ == DragKind::None) return;
-    auto* lt = controller_ ? controller_->localTools() : nullptr;
     const DragKind prev = dragKind_;
-    const int li = dragLayerIdx_;
-    const int ci = dragCompIdx_;
-    const int si = dragSpotIdx_;
     dragKind_ = DragKind::None;
     dragLayerIdx_ = -1;
     dragCompIdx_ = -1;
     dragSpotIdx_ = -1;
-    if (lt != nullptr) {
+    if (auto* lt = controller_ ? controller_->localTools() : nullptr) {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
-        if (prev == DragKind::BrushStroke) {
-            lt->endBrushStroke();
-        } else if (prev == DragKind::SpotNewStroke) {
-            lt->endSpotStroke();
-        } else if (prev == DragKind::LinearStart || prev == DragKind::LinearEnd || prev == DragKind::LinearCenter) {
-            const auto& layers = lt->maskStack().layers;
-            if (li >= 0 && static_cast<size_t>(li) < layers.size() &&
-                ci >= 0 && static_cast<size_t>(ci) < layers[static_cast<size_t>(li)].components.size()) {
-                const auto& c = layers[static_cast<size_t>(li)].components[static_cast<size_t>(ci)];
-                if (c.kind == MaskComponentKind::LinearGradient) {
-                    lt->setLinearParams(li, ci, c.linear.start.x, c.linear.start.y,
-                                        c.linear.end.x, c.linear.end.y, c.linear.feather, false);
-                }
-            }
-        } else if (prev == DragKind::RadialCenter || prev == DragKind::RadialRxPos ||
-                   prev == DragKind::RadialRxNeg || prev == DragKind::RadialRyPos ||
-                   prev == DragKind::RadialRyNeg || prev == DragKind::RadialRotate) {
-            const auto& layers = lt->maskStack().layers;
-            if (li >= 0 && static_cast<size_t>(li) < layers.size() &&
-                ci >= 0 && static_cast<size_t>(ci) < layers[static_cast<size_t>(li)].components.size()) {
-                const auto& c = layers[static_cast<size_t>(li)].components[static_cast<size_t>(ci)];
-                if (c.kind == MaskComponentKind::RadialGradient) {
-                    lt->setRadialParams(li, ci, c.radial.center.x, c.radial.center.y,
-                                        c.radial.radiusX, c.radial.radiusY, c.radial.rotationDeg,
-                                        c.radial.feather, c.radial.midpoint, false);
-                }
-            }
-        } else if (prev == DragKind::SpotTarget || prev == DragKind::SpotSource) {
-            const auto& items = lt->spotStack().items;
-            if (si >= 0 && static_cast<size_t>(si) < items.size()) {
-                const auto& it = items[static_cast<size_t>(si)];
-                if (prev == DragKind::SpotTarget) lt->moveSpotTarget(si, it.target.x, it.target.y, false);
-                else lt->moveSpotSource(si, it.source.x, it.source.y, false);
-            }
-        }
+        if (prev == DragKind::BrushStroke) lt->endBrushStroke();
+        else if (prev == DragKind::SpotNewStroke) lt->endSpotStroke();
+        else lt->finishCanvasDrag();
     }
     setCursor(Qt::ArrowCursor);
     update();
