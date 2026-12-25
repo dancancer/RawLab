@@ -4,6 +4,7 @@
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
 #include "Bridge/LocalTools/LocalToolsController.h"
+#include "Bridge/SubjectMask/SubjectMaskController.h"
 #include "Bridge/Workflow/WorkflowController.h"
 #include "sony2fuji_c.h"
 
@@ -337,6 +338,7 @@ void AgentTakeoverTests::testFirstTakeoverConfirmationDenyTimeoutAllowAndStop() 
         const QJsonObject resp1 = fut.get();
         QVERIFY(resp1.value(QStringLiteral("result")).toObject().value(QStringLiteral("applied")).toBool());
         QVERIFY(ctrl.agent()->takeoverLocked());
+        QVERIFY(!ctrl.localTools()->subject()->canSelect());
         QVERIFY(std::abs(ctrl.exposureEv() - 0.6) < 1e-4);
 
         const QJsonObject resp2 = callRpcPumpingEvents(
@@ -354,6 +356,7 @@ void AgentTakeoverTests::testFirstTakeoverConfirmationDenyTimeoutAllowAndStop() 
 
         ctrl.agent()->stopActiveTakeover();
         QVERIFY(!ctrl.agent()->takeoverLocked());
+        QTRY_VERIFY(ctrl.localTools()->subject()->canSelect());
         QVERIFY(ctrl.agent()->recentBannerVisible());
         const QJsonObject afterStop = callRpcPumpingEvents(
             sock, tok, QStringLiteral("apply_edits"),

@@ -8,7 +8,7 @@ RawLab 桌面正式发布包（Apple Silicon macOS 与 Windows x64）仅内置�
 
 > **支持范围与许可提醒**：
 > - 仅支持 **Apple Silicon (arm64) Mac（macOS 14.4+，Core ML GPU）** 与 **Windows x64（支持 DirectML 的 D3D12 硬件显卡）**；无 CPU 神经网络回退。Intel Mac、iOS 与 Android 不含 AI 降噪功能。
-> - **Linux** 版还在开发，目前没有公开下载，见[第五部分](#五linux开发中)。
+> - **Linux 测试版**（从 0.19.0 开始发布）需要装有 Vulkan 驱动的硬件显卡。模型在应用里安装，不用下面的脚本，见[第五部分](#五linux-测试版)。
 > - RawLab 会对模型包和所有文件执行严格的 **SHA-256 校验**，仅接受与当前版本 `ai-model-catalog.json` 匹配的官方模型包，不支持自行替换第三方权重。
 > - 模型沿用各自上游许可：**Ansel（GPL-3.0）**、**NAFNet（MIT）**、**DualDn（CC BY-NC 4.0，仅限非商业用途）**，详见 [许可与归属](../reference/licensing.md)。
 
@@ -249,19 +249,25 @@ $env:RAWLAB_AI_MODEL_OVERRIDE = "$dst"
 | 符号链接 / 硬链接导致不识别 | 将模型目录做成了软链接或硬链接 | RawLab 显式拒绝符号链接与多硬链接文件，请直接放置真实文件副本 |
 | 未来升级 RawLab 新版本后模型失效 | 新版本更新了 `ai-model-catalog.json` 中的模型包与 `manifestSha256` | 重新运行一键脚本（会自动读取新版 `ai-model-catalog.json`），或查看应用内 `ai-model-catalog.json` 获取新版目录名与下载地址 |
 | 在线一键脚本所有镜像都超时 | 公共 GitHub 代理线路临时波动 | 从本文第一部分的 **百度网盘 / 夸克网盘** 手动下载 `.tar.gz`，再用 `--archive`（macOS）或 `-Archive`（Windows）离线安装 |
-| 找不到 AI 降噪开关或提示不支持硬件 | Intel Mac、无支持 DirectML 的 D3D12 硬件显卡，或移动端 | AI 降噪仅支持 Apple Silicon Mac（macOS 14.4+）与 Windows x64 DirectML 硬件 GPU（自己构建的 Linux 版见[第五部分](#五linux开发中)），详见 [安装说明](installation.md) 与 [用户操作手册](user-manual.zh-CN.md) |
+| 找不到 AI 降噪开关或提示不支持硬件 | Intel Mac、无支持 DirectML 的 D3D12 硬件显卡，或移动端 | AI 降噪仅支持 Apple Silicon Mac（macOS 14.4+）与 Windows x64 DirectML 硬件 GPU（Linux 测试版见[第五部分](#五linux-测试版)），详见 [安装说明](installation.md) 与 [用户操作手册](user-manual.zh-CN.md) |
 
 ---
 
-## 五、Linux（开发中）
+## 五、Linux 测试版
 
-Linux 版目前没有公开下载，这一部分写给自己构建带 AI 降噪版本的人。Linux 和 Windows 使用同一个模型包。
+Linux 测试版从 0.19.0 开始发布。下载的文件可以运行 AI 降噪，但不包含模型。它和 Windows 使用同一个模型包。
 
 1. 打开 **查看 → AI 降噪模型管理…**，点击 **下载模型**（约 249 MB）。
 2. GitHub 下载慢或电脑不能联网时，从[第一部分](#一模型包下载地址与校验信息)下载 **Windows (x64)** 的压缩包，再用 **导入模型包…** 选中它，不要提前解压。
 
+模型存放在 `~/.local/share/RawLab/AI/`。想删除时，在同一个窗口里点击 **删除已下载模型**。第二部分的一键安装脚本不支持 Linux。
+
 限制：
 
-- 第二部分的一键安装脚本不支持 Linux。
-- 需要装有 Vulkan 驱动的硬件显卡，而且 Vulkan 只能看到一块显卡。电脑有两块显卡时，见 [Linux 构建说明](../../RawLabLinux/README.md#ai-降噪)。
+- AI 降噪需要装有 Vulkan 驱动的显卡，没有时不会改用处理器运算。RawLab 的其他功能不受影响。
 - 只在一块 NVIDIA 显卡（Tesla T10）上实测过，AMD 和 Intel 显卡还没有测过。
+- 电脑有两块显卡时，AI 降噪不会启用，除非你指定其中一块。先退出 RawLab，再在终端里用下面的命令启动。已经添加到应用菜单时，文件名改用 `~/Applications/RawLab.AppImage`。要用另一块显卡时，把 `*nvidia*` 换成 `*radeon*`（AMD）或 `*intel*`（Intel）。这个方法还没有在有两块显卡的电脑上试过；两块显卡用同一个驱动时（例如都是 AMD）也不起作用。
+
+```bash
+VK_LOADER_DRIVERS_SELECT='*nvidia*' ./RawLab-Linux-*-x86_64.AppImage
+```

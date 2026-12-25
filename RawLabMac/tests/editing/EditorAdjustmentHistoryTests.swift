@@ -764,8 +764,10 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         model.reclaimPreviewCaches()
         try check(model.maskOverlayImage == nil, "reclaimPreviewCaches clears cached maskOverlayImage")
+        model.maskOverlayEnabled = false
         model.open(photoB)
         try rendered(model)
+        try check(model.maskOverlayEnabled, "Photo switch re-enables mask overlay display")
         try check(model.maskOverlayImage == nil && model.settings.localMaskSettings.isEmpty,
                   "Photo switch resets overlay cache and switches cleanly")
         model.settings.hdr = HDRSettings()

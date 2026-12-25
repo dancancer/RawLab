@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Current release: [v0.18.4, build 39](releases/v0.18/v0.18.4.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
+Current release: [v0.18.5, build 40](releases/v0.18/v0.18.5.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
 
 ## Guides
 
@@ -10,7 +10,7 @@ Current release: [v0.18.4, build 39](releases/v0.18/v0.18.4.md). Published packa
 - [Installation and published packages](guides/installation.md)
 - [AI denoise model manual & mirror installation](guides/ai-model-installation.md) · [AI 模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
-- Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) (in development, no public package yet)
+- Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md) · [Linux](../RawLabLinux/README.md) (beta, first published with 0.19.0)
 - Core & tools: [Core and CLI](../lutools/README.md) · [`rawlab_mcp` MCP server](../tools/mcp/README.md) · [Film data CLI](../tools/film-data/README.md) · [E2E & perf test infra](../tests/e2e_perf/TEST_INFRA.md)
 
 ## Process
@@ -40,7 +40,7 @@ Current release: [v0.18.4, build 39](releases/v0.18/v0.18.4.md). Published packa
 
 | Line | Release Notes |
 | --- | --- |
-| 0.18 | [0.18.4](releases/v0.18/v0.18.4.md) · [0.18.3](releases/v0.18/v0.18.3.md) · [0.18.2](releases/v0.18/v0.18.2.md) · [0.18.1](releases/v0.18/v0.18.1.md) · [0.18.0](releases/v0.18/v0.18.0.md) |
+| 0.18 | [0.18.5](releases/v0.18/v0.18.5.md) · [0.18.4](releases/v0.18/v0.18.4.md) · [0.18.3](releases/v0.18/v0.18.3.md) · [0.18.2](releases/v0.18/v0.18.2.md) · [0.18.1](releases/v0.18/v0.18.1.md) · [0.18.0](releases/v0.18/v0.18.0.md) |
 | 0.17 | [0.17.2](releases/v0.17/v0.17.2.md) · [0.17.1](releases/v0.17/v0.17.1.md) · [0.17.0](releases/v0.17/v0.17.0.md) |
 | 0.16 | [0.16.1](releases/v0.16/v0.16.1.md) · [0.16.0](releases/v0.16/v0.16.0.md) |
 | 0.15 | [0.15.1](releases/v0.15/v0.15.1.md) · [0.15.0](releases/v0.15/v0.15.0.md) |

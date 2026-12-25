@@ -1,4 +1,4 @@
-# RawLab 统一发版与四端打包操作手册（How-to）
+# RawLab 统一发版与各端打包操作手册（How-to）
 
 > 本文档是 RawLab **全平台正式发布打包、签名、门禁验收与 GitHub Release 上架的权威操作指南**。取得用户**发布与签名授权**后，直接依据本手册与本机私有配置执行，不得重复向用户索要证书路径、Sparkle 密钥位置、AI 缓存或远端主机连接方式。
 
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 标准产物清单（13 个文件，不多不少）
+## 2. 标准产物清单（15 个文件，不多不少）
 
 | 序号 | 文件名 | 说明 |
 | :---: | :--- | :--- |
@@ -26,19 +26,22 @@
 | 3 | `RawLab.Desktop-stable-Setup.exe` | Windows x64 当前用户安装器（DirectML 运行时 + 自动更新，不含模型权重） |
 | 4 | `RawLab.Desktop-<version>-stable-full.nupkg` | Velopack 更新包（供 `windows-stable.json` 校验与更新） |
 | 5 | `RawLab-Windows-<version>-x64.zip` | Windows x64 手动免安装包（DirectML 运行时，不含模型权重） |
-| 6 | `RawLab-Android-<version>.apk` | Android 正式签名 APK（`arm64-v8a` + `x86_64`，16 KiB 对齐，含 RUM） |
-| 7 | `RawLab-iOS-<version>-unsigned.ipa` | iOS 未签名正式包（含 `sony2fuji.framework` 与 RUM SDK） |
-| 8 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的纯净源码归档（`git archive`） |
-| 9 | `appcast-arm64.xml` | 已签名 macOS Apple Silicon Sparkle 更新源 |
-| 10 | `appcast-x86_64.xml` | 已签名 macOS Intel Sparkle 更新源 |
-| 11 | `windows-stable.json` | 已 P-256 签名 Windows 更新描述文件 |
-| 12 | `BUILD-PROVENANCE.json` | 构建来源、SHA-256、CI 与硬件验证边界证明 |
-| 13 | `SHA256SUMS.txt` | 涵盖 1–12 共 12 个文件的 `shasum -a 256` 清单（不含自身） |
+| 6 | `RawLab-Linux-<version>-x86_64.AppImage` | Linux x64 测试版单文件应用（ONNX Runtime + WebGPU 插件，不含模型权重；未签名，需要 glibc 2.39） |
+| 7 | `RawLab-Linux-<version>-third-party-sources.tar` | AppImage 内 LGPL、GPL、MPL 组件的源码，须与 AppImage 一同上传 |
+| 8 | `RawLab-Android-<version>.apk` | Android 正式签名 APK（`arm64-v8a` + `x86_64`，16 KiB 对齐，含 RUM） |
+| 9 | `RawLab-iOS-<version>-unsigned.ipa` | iOS 未签名正式包（含 `sony2fuji.framework` 与 RUM SDK） |
+| 10 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的源码，加上 `dependency-sources/` 里各平台依赖库的源码（约 370 MB；Adobe DNG SDK 只给官方下载地址） |
+| 11 | `appcast-arm64.xml` | 已签名 macOS Apple Silicon Sparkle 更新源 |
+| 12 | `appcast-x86_64.xml` | 已签名 macOS Intel Sparkle 更新源 |
+| 13 | `windows-stable.json` | 已 P-256 签名 Windows 更新描述文件 |
+| 14 | `BUILD-PROVENANCE.json` | 构建来源、SHA-256、CI 与硬件验证边界证明 |
+| 15 | `SHA256SUMS.txt` | 涵盖 1–14 共 14 个文件的 `shasum -a 256` 清单（不含自身） |
 
 > **关键边界**：
 > - **外置 AI 模型**：桌面端正式包仅随包提供推理运行时（ONNX Runtime / DirectML）与 `ai-model-catalog.json`，**严禁**内置 DualDn / Ansel / NAFNet 权重；Intel macOS 不含 AI 运行时。
 > - **RawLab Analog（A6 开源静态引擎与洁净资产）**：RawLab Analog 引擎静态编入四端 `lutools` 核心库；四端正式产物必须且仅能打包 `Shared/AnalogAssets/` 下的洁净资产 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`（由 `scripts/ci/test_a6_license_audit.py` 校验），**严禁**出现旧版 `film_pack_v3.rfilm` 或任何独立动态库（`librawlab_analog.*`、`rawlab_analog.dll`、`librawlab_analog.so`）。
 > - **严禁上传**：`RawLab.Desktop-stable-Portable.zip`、`RELEASES-stable`、`releases.stable.json`、`assets.stable.json` 严禁上传。仅更新部分平台的热修复发布须按 [desktop-release.md](desktop-release.md#acceptance-and-publication) 完整保留并校验 `appcast-arm64.xml`、`appcast-x86_64.xml` 与 `windows-stable.json`。
+> - **没有 Linux 包的修复版**：从 `main` 切出的 `0.18.x` 按该 Tag 自带的手册与脚本发布 13 个文件。
 
 ---
 
@@ -56,10 +59,10 @@
 2. **生成源码归档与 UTF-8 发布说明**：
 
    ```bash
-   git archive --format=tar.gz --prefix="RawLab-$VERSION/" "$COMMIT_SHA" \
-     -o "$DIST/RawLab-$VERSION-source.tar.gz"
-   tar -tzf "$DIST/RawLab-$VERSION-source.tar.gz" | head
+   python3 "../rawtools-worktrees/v$VERSION-pkg/scripts/release/source_archive.py" "$DIST"
    ```
+
+   **门禁判断**：退出 `0`，第一行的提交与 `$COMMIT_SHA` 一致；记下第二行的 SHA-256。不要直接用 `git archive`：`0.9.0` 到 `0.18.4` 就是这样漏掉了依赖库源码，`upload-draft-release.sh` 会拒绝这样的归档。
 
    准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
 
@@ -71,6 +74,7 @@
    ```
 
    - **门禁判断**：`version`、`docs`、`metal-toolchain`（调用 `lutools/cmake/generate_metal_libraries.py --probe`，缺失时运行 `xcodebuild -downloadComponent MetalToolchain`）、`mac-compile`（含 `RAWLAB_RUM`）与 `models-macos|ios` 须全部打印 `PASS` 并退出 `0`；SwiftPM 缓存位于 `<worktree>/.cache/tmp/release-preflight`（可用 `RAWLAB_PREFLIGHT_CACHE` 覆盖），发布后随 worktree 删除。
+   - **切 `release/*` 前核对 Linux 测试版的清单**：发布说明和中英文用户手册里“还没有的功能”与“还没测过”的内容要和本次版本一致，例如“选择主体”是否已经提供。打 Tag 后手册已封进源码归档，说明也会写进更新信息，来不及再改。
 
 4. **CI 手动 `full` 与 `build` 门禁错峰派发**（若需手动触发 `.github/workflows/ci.yml`）：
    - 先派发 `platform=macos checks=full`（`cold=true`，完成后保存原生缓存），待其 `Save successful native dependencies` 完成或跳过后再派发 `platform=macos checks=build`，避免冷编争用托管并发额度；不同 `(platform, checks)` 互不取消，同一组合重复派发会取消前次。自动触发的 `release/*` / `hotfix/*` / `-> main` PR 默认走 `checks=full`（`cold=false` 复用精确缓存）。
@@ -238,23 +242,73 @@
    ```
    核对 `Info.plist` 版本/构建号、`MinimumOSVersion`、`arm64` 架构与内嵌 `Frameworks/{sony2fuji,AlibabaCloudRUMSDK}.framework`，放入 `Payload/RawLab.app` 后 `ditto -c -k --keepParent Payload "$DIST/RawLab-iOS-$VERSION-unsigned.ipa"`，并用 `unzip -Z1` 确认顶层目录为 `Payload/RawLab.app/`。
 
+### 4.5 Linux（`x86_64`，测试版 `.AppImage` 与第三方源码包）
+
+对外一律写明“Linux 测试版”（英文 “Linux beta”）。依赖与各环境变量见 [Linux 文档](../../RawLabLinux/README.md)。
+
+1. **准备外观文件与 AI 运行库**：在 Ubuntu 24.04 `x86_64` 机器（配置同 [ci.md](ci.md) 中的 Proxmox VM 105，打包还需要 `squashfs-tools`、`libwayland-cursor0` 和 `libwayland-egl1`）把 `RawLab-$VERSION-source.tar.gz` 解压到干净目录，后续命令都在该目录运行。不要换更新的系统打包，否则用户需要的 glibc 会高于 2.39：
+   ```bash
+   OUT="$PWD/.cache/tmp/appimage"
+   APPIMAGE="$OUT/RawLab-Linux-$VERSION-x86_64.AppImage"
+   python3 scripts/assets/prepare.py --group luts
+   export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
+   bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
+   ```
+2. **构建核心、应用与 AppImage**（核心测试与 CI 一样用 Mesa 软件渲染）：
+   ```bash
+   __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 \
+     bash lutools/platform/linux/verify-headless.sh
+   RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
+   bash RawLabLinux/Packaging/build-appimage.sh "$OUT"
+   ```
+   **门禁判断**：三条命令均退出 `0`。`build-appimage.sh` 在缺少系统库、许可、外观文件或核心可选功能时拒绝打包，并会打开一次主窗口；记下最后一行的 SHA-256。
+3. **收集第三方源码**（与 AppImage 一一对应，重新打包后重做）：
+   ```bash
+   python3 RawLabLinux/Packaging/collect_sources.py "$APPIMAGE" "$OUT"
+   ```
+   得到 `$OUT/RawLab-Linux-$VERSION-third-party-sources.tar`；遇到来源或许可不明的组件时脚本会停下并列出名字。
+4. **在干净系统里启动**（需要 `podman`，不用 root；打包机没有时，把同一份源码目录和 AppImage 复制到有的机器上运行）：
+   ```bash
+   bash RawLabLinux/scripts/check-package.sh "$APPIMAGE"            # 用入库的小 DNG
+   bash RawLabLinux/scripts/check-package.sh "$APPIMAGE" "$PHOTO"   # 再用一张相机 RAW
+   ```
+   **门禁判断**：两次都以 `package check passed` 结尾并退出 `0`，即 Ubuntu 24.04 和 26.04、Debian 13 与 Fedora 43 都能冲洗照片、打开窗口，且导出结果相同。
+5. **真实显卡 AI 对照门禁（发布前必过）**：在有实体 GPU 和 Vulkan 驱动的机器上，用第 2 步的核心构建目录逐个网络比对 GPU 与 CPU 结果。模型用 `catalog.json` 里的 `windows-x64` 包，只供测试，不打包：
+   ```bash
+   CORE="$PWD/.cache/tmp/linux-headless-build/core"
+   MODELS="$PWD/.cache/tmp/ai-models"
+   read -r URL SHA < <(python3 -c 'import json; p = json.load(open("Shared/ai-models/catalog.json"))["platforms"]["windows-x64"]; print(p["url"], p["archiveSha256"])')
+   mkdir -p "$MODELS"
+   curl -fL -o "$MODELS.tar.gz" "$URL"
+   echo "$SHA  $MODELS.tar.gz" | sha256sum -c - && tar -xzf "$MODELS.tar.gz" -C "$MODELS"
+   cmake -S lutools -B "$CORE" -DRAWLAB_DUALDN_TEST_PACKAGE="$MODELS"
+   cmake --build "$CORE" --target ai_gpu_parity_tests
+   env -u __EGL_VENDOR_LIBRARY_FILENAMES \
+     RAWLAB_ORT_EP_PLUGINS="$RAWLAB_ONNXRUNTIME_ROOT/ort-plugins/libonnxruntime_providers_webgpu.so" \
+     ctest --test-dir "$CORE" -R '^ai_gpu_parity$' --verbose
+   ```
+   **门禁判断**：5 个网络均打印 `PASS ... on WebGPU`，测试显示 `Passed`（显示 `Skipped` 表示没有可用显卡，不算通过）。Vulkan 看到多块显卡时 AI 不启用，要按 [Linux 文档](../../RawLabLinux/README.md#ai-降噪) 指定一块。
+6. **桌面真实启动**：把 AppImage 复制到带实体 GPU 的 Linux 桌面，`chmod +x` 后双击或从终端打开；确认初始无内置模型、打开 RAW、调整并导出，在界面触发一次模型下载并跑通 AI 降噪。
+7. **取回产物**：把两个文件放入 `$DIST/`，用 `shasum -a 256` 核对 AppImage 与第 2 步记下的值一致；显卡型号、驱动版本与各步结果写入 `BUILD-PROVENANCE.json`，本次没有测到的显卡厂商和双显卡电脑写为未覆盖。
+   - AppImage 没有签名，应用也不会自动更新。发布说明里写明用户用同一发布页的 `SHA256SUMS.txt` 核对：两个文件放在同一目录后运行 `sha256sum -c --ignore-missing SHA256SUMS.txt`。
+
 ---
 
 ## 5. 如何生成证明、上架 Draft 并完成发布后线上验签
 
 1. **生成来源证明与校验和清单**：
    - 在 `$DIST/BUILD-PROVENANCE.json` 如实记录本机/远端实测项、Hosted CI 与未覆盖物理硬件项；
-   - 生成并校验 `SHA256SUMS.txt`（覆盖其余 12 个文件，不含自身）：
+   - 生成并校验 `SHA256SUMS.txt`（覆盖其余 14 个文件，不含自身）：
      ```bash
      (cd "$DIST" && shasum -a 256 RawLab-* RawLab.Desktop* appcast-*.xml windows-stable.json BUILD-PROVENANCE.json > SHA256SUMS.txt)
-     (cd "$DIST" && shasum -a 256 -c SHA256SUMS.txt)   # 必须 12/12 OK
+     (cd "$DIST" && shasum -a 256 -c SHA256SUMS.txt)   # 必须 14 行全部 OK
      ```
-2. **上传全部 13 个资产至 Draft Release 并校验远端字节与 SHA-256**（本脚本只建 Draft 与核验，从不转正）：
+2. **上传全部 15 个资产至 Draft Release 并校验远端字节与 SHA-256**（本脚本只建 Draft 与核验，从不转正）：
    ```bash
    GH_TOKEN="$(gh auth token --user dancancer)" bash scripts/release/upload-draft-release.sh \
      --version "$VERSION" --dist "$DIST" --notes-file "$NOTES_FILE" --jobs 4
    ```
-   **门禁判断**：输出 `remote: 13/13 assets match local size and sha256`（仅复核可加 `--verify-only`）；任何不一致严禁转正。
+   **门禁判断**：输出 `remote: 15/15 assets match local size and sha256`（仅复核可加 `--verify-only`）；任何不一致严禁转正。
 3. **获得最终确认后转正 Release**：
    ```bash
    GH_TOKEN="$(gh auth token --user dancancer)" gh release edit "v$VERSION" \

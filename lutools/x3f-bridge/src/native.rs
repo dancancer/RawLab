@@ -62,6 +62,9 @@ fn open(path: &Path, control: Control<'_>) -> Result<Reader, sys::Error> {
     Ok(reader)
 }
 
+/// Pixels, width, height, and which white balance replaced an unusable setting.
+type Rendered = (Vec<f32>, u32, u32, Option<String>);
+
 fn render_attempt(
     path: &Path,
     color_mode: Option<sys::ColorMode>,
@@ -69,7 +72,7 @@ fn render_attempt(
     rgb_chroma_lut: bool,
     adjustments: Option<&sys::MerrillAdjustments>,
     cancel: &AtomicBool,
-) -> Result<(Vec<f32>, u32, u32), sys::Error> {
+) -> Result<Rendered, sys::Error> {
     let control = Control::new(cancel).with_denoise_backend(sys::DenoiseBackend::Cpu);
     let control = match adjustments {
         Some(adj) => control.with_merrill_adjustments(adj),
@@ -88,6 +91,11 @@ fn render_attempt(
             }
         }
     }
+    let substitution = unsafe { sys::wb_substitution(reader.raw) }?.map(|(recorded, used)| {
+        format!(
+            "White balance {recorded:?} has no calibration in this file; rendered with {used:?}"
+        )
+    });
     let mut area = Area(sys::x3f_area16_t::default());
     let mut levels = sys::x3f_image_levels_t::default();
     unsafe {
@@ -134,14 +142,14 @@ fn render_attempt(
         };
         pixels.extend(row.iter().map(|v| *v as f32 / 65535.0));
     }
-    Ok((pixels, image.columns, image.rows))
+    Ok((pixels, image.columns, image.rows, substitution))
 }
 
 pub fn render(
     path: &Path,
     merrill: Option<&MerrillSettings>,
     cancel: &AtomicBool,
-) -> Result<(Vec<f32>, u32, u32), sys::Error> {
+) -> Result<Rendered, sys::Error> {
     if let Some(settings) = merrill {
         match render_attempt(
             path,
@@ -231,3 +239,6 @@ pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f6
     }
     Ok((iso, is_true_engine))
 }
+
+#[cfg(test)]
+mod wb_tests;

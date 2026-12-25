@@ -19,7 +19,8 @@ internal sealed record RenderedImage(
     Native.GpuFallbackReason FallbackReason = Native.GpuFallbackReason.None,
     string? GpuError = null,
     bool SupportsRawDetail = false,
-    CaptureSharpeningReport? CaptureSharpeningReport = null)
+    CaptureSharpeningReport? CaptureSharpeningReport = null,
+    string? X3fNotice = null)
 {
     private Func<BitmapSource>? lazyImageFactory;
     private BitmapSource? materializedImage = Image;
@@ -76,7 +77,8 @@ internal sealed record RenderedImage(
         Native.GpuFallbackReason fallbackReason = Native.GpuFallbackReason.None,
         string? gpuError = null,
         bool supportsRawDetail = false,
-        CaptureSharpeningReport? captureSharpeningReport = null)
+        CaptureSharpeningReport? captureSharpeningReport = null,
+        string? x3fNotice = null)
     {
         return new RenderedImage(
             null,
@@ -94,7 +96,8 @@ internal sealed record RenderedImage(
             fallbackReason,
             gpuError,
             supportsRawDetail,
-            captureSharpeningReport)
+            captureSharpeningReport,
+            x3fNotice)
         {
             lazyImageFactory = () => displayResource.FallbackImage,
             PixelWidth = displayResource.PixelWidth,

@@ -172,7 +172,8 @@ internal sealed partial class RenderEngine
                 fallbackReason: fallbackReason,
                 gpuError: string.IsNullOrWhiteSpace(gpuError) ? null : gpuError,
                 supportsRawDetail: supportsRawDetail,
-                captureSharpeningReport: captureSharpeningReport);
+                captureSharpeningReport: captureSharpeningReport,
+                x3fNotice: LastX3fNotice);
             return true;
         }
         catch

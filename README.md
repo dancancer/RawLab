@@ -23,7 +23,7 @@
   <a href="https://raw-lab.io/blog/rawlab-0-18/"><b>0.18 Deep Dive</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.18/v0.18.4.md">What's new in 0.18.4</a> ·
+  <a href="docs/releases/v0.18/v0.18.5.md">What's new in 0.18.5</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -51,7 +51,7 @@
 | **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, full Sigma Classic/Merrill/Quattro X3F `normal-v1` extended-linear highlight headroom, and bounded native large-RAW metadata. |
 | **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
-Official `0.18.4` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
+Official `0.18.5` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.5](docs/releases/v0.18/v0.18.5.md), [0.18.4](docs/releases/v0.18/v0.18.4.md), [0.18.3](docs/releases/v0.18/v0.18.3.md), [0.18.1](docs/releases/v0.18/v0.18.1.md), and [0.18.0](docs/releases/v0.18/v0.18.0.md) release notes for compatibility boundaries and validation limits.
 
 ## Screenshots
 
@@ -187,6 +187,7 @@ Official `0.18.4` packages are open-source (OSS) builds bundling clean-room `Sha
 | Windows | Windows 10/11, x64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) · Setup auto-update |
 | Android | Android 8.0+, ARM64 or x86_64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) (APK) |
 | iPhone / iPad | iOS 18+ | [Releases](https://github.com/dancancer/RawLab/releases/latest) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
+| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later) | [Releases](https://github.com/dancancer/RawLab/releases/latest) (AppImage), from 0.19.0 on · [what is untested](docs/guides/installation.md#linux-beta) |
 
 Mac builds use a self-signed certificate without notarization; first launch may require **System Settings → Privacy & Security → Open Anyway**. See [installation guide](docs/guides/installation.md) and [AI denoise model manual & mirror installation](docs/guides/ai-model-installation.md) ([简体中文](docs/guides/ai-model-installation.zh-CN.md)).
 
@@ -198,16 +199,16 @@ bash RawLabMac/build.sh                    # macOS
 (cd RawLabAndroid && ./gradlew :app:assembleDebug)  # Android
 bash lutools/build.sh ios                  # iOS core framework, then open RawLab/RawLab.xcodeproj
 ./RawLabWindows/build.ps1 -Test            # Windows (PowerShell)
-bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux (in development)
+bash lutools/platform/linux/verify-headless.sh && bash RawLabLinux/build.sh  # Linux (beta)
 ```
 
-Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [Linux](RawLabLinux/README.md) (in Chinese) · [core & CLI](lutools/README.md). The Linux desktop client is in development and has no public package yet.
+Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.md) · [Android](RawLabAndroid/README.md) · [iOS](lutools/platform/ios/README.md) · [Linux](RawLabLinux/README.md) (in Chinese) · [core & CLI](lutools/README.md). The Linux beta is first published with 0.19.0; earlier releases have no Linux download.
 
 ## Documentation
 
 - [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
-- [Release notes (v0.18.4)](docs/releases/v0.18/v0.18.4.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
+- [Release notes (v0.18.5)](docs/releases/v0.18/v0.18.5.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing

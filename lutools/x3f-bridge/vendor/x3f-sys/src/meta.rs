@@ -354,34 +354,114 @@ pub unsafe extern "C" fn x3f_get_prop_entry(
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn x3f_get_wb(x3f: *mut x3f_t) -> *mut c_char {
+// 机身记录和 CAMF 列表对同一种白平衡有两种写法。
+const WB_SPELLINGS: [(&CStr, &CStr); 3] = [
+    (c"Shade", c"Shadow"),
+    (c"Fluorescent", c"Florescent"),
+    (c"Sunlight", c"Daylight"),
+];
+
+// 设置本身没有校准数据时依次换用；不取列表里碰巧排在前面的条目，那可能是钨丝灯或闪光灯。
+const NEUTRAL_WB: [&CStr; 3] = [c"Auto", c"Sunlight", c"Daylight"];
+
+/// The recorded setting, plus the Quattro code when it has no known name.
+unsafe fn recorded_wb(x3f: *mut x3f_t) -> (*mut c_char, Option<u32>) {
     let mut wb_code: u32 = 0;
     let key = c"WhiteBalance";
     if unsafe { x3f_get_camf_unsigned(x3f, key.as_ptr() as *mut c_char, &mut wb_code) } != 0 {
         // Quattro: WhiteBalance is a numeric code mapping to a string.
         // Strings live in static storage; cast the byte literal to *mut c_char
         // because the C signature returns *mut. Callers do not free.
-        let s: &'static [u8] = match wb_code {
-            1 => b"Auto\0",
-            2 => b"Sunlight\0",
-            3 => b"Shadow\0",
-            4 => b"Overcast\0",
-            5 => b"Incandescent\0",
-            6 => b"Florescent\0",
-            7 => b"Flash\0",
-            8 => b"Custom\0",
-            11 => b"ColorTemp\0",
-            12 => b"AutoLSP\0",
-            _ => b"Auto\0",
+        let (s, unknown): (&'static [u8], _) = match wb_code {
+            1 => (b"Auto\0", None),
+            2 => (b"Sunlight\0", None),
+            3 => (b"Shadow\0", None),
+            4 => (b"Overcast\0", None),
+            5 => (b"Incandescent\0", None),
+            6 => (b"Florescent\0", None),
+            7 => (b"Flash\0", None),
+            8 => (b"Custom\0", None),
+            11 => (b"ColorTemp\0", None),
+            12 => (b"AutoLSP\0", None),
+            _ => (b"Auto\0", Some(wb_code)),
         };
-        return s.as_ptr() as *mut c_char;
+        return (s.as_ptr() as *mut c_char, unknown);
     }
 
     // Fall back to the header's pre-Quattro WB string. This is a fixed-size
     // array inside x3f_t.header, returned as a non-owning *mut c_char.
     let hdr_wb: *mut c_char = unsafe { (*x3f).header.white_balance.as_mut_ptr() };
-    hdr_wb
+    (hdr_wb, None)
+}
+
+unsafe fn wb_is_calibrated(x3f: *mut x3f_t, wb: *mut c_char) -> bool {
+    let mut gain = [0.0_f64; 3];
+    let mut bmt_to_xyz = [0.0_f64; 9];
+    unsafe {
+        x3f_get_gain(x3f, wb, gain.as_mut_ptr()) != 0
+            && x3f_get_bmt_to_xyz(x3f, wb, bmt_to_xyz.as_mut_ptr()) != 0
+    }
+}
+
+/// The name to render with, and whether it is a different setting than the
+/// recorded one. The recorded name comes back when nothing usable exists.
+unsafe fn resolve_wb(x3f: *mut x3f_t) -> (*mut c_char, bool) {
+    let (recorded, unknown_code) = unsafe { recorded_wb(x3f) };
+    if unsafe { wb_is_calibrated(x3f, recorded) } {
+        return (recorded, unknown_code.is_some());
+    }
+    let name = unsafe { CStr::from_ptr(recorded) };
+    for (one, other) in WB_SPELLINGS {
+        let spelling = if name == one {
+            other
+        } else if name == other {
+            one
+        } else {
+            continue;
+        };
+        if unsafe { wb_is_calibrated(x3f, spelling.as_ptr().cast_mut()) } {
+            return (spelling.as_ptr().cast_mut(), false);
+        }
+    }
+    // Classic 没有定义代用白平衡，仍由调用方报告缺少校准。
+    if unsafe { crate::color_modes::sensor(x3f) }.is_err() {
+        return (recorded, false);
+    }
+    for neutral in NEUTRAL_WB {
+        if unsafe { wb_is_calibrated(x3f, neutral.as_ptr().cast_mut()) } {
+            return (neutral.as_ptr().cast_mut(), true);
+        }
+    }
+    (recorded, false)
+}
+
+/// The white balance name to render with. Every step reads it here, so the
+/// spelling and substitution rules cannot differ between them.
+#[no_mangle]
+pub unsafe extern "C" fn x3f_get_wb(x3f: *mut x3f_t) -> *mut c_char {
+    unsafe { resolve_wb(x3f) }.0
+}
+
+/// The recorded setting and the different one that `x3f_get_wb` returns in its
+/// place, or `None` when the recorded setting itself is used. Fails when the
+/// file has no usable calibration at all.
+///
+/// # Safety
+/// `x3f` must own loaded CAMF and optional PROP sections.
+pub unsafe fn wb_substitution(x3f: *mut x3f_t) -> crate::Result<Option<(String, String)>> {
+    let (used, substituted) = unsafe { resolve_wb(x3f) };
+    if !unsafe { wb_is_calibrated(x3f, used) } {
+        return Err(crate::Error::InvalidData(
+            "missing white-balance calibration",
+        ));
+    }
+    if !substituted {
+        return Ok(None);
+    }
+    let text = |name| unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let (recorded, unknown_code) = unsafe { recorded_wb(x3f) };
+    let recorded = unknown_code.map_or_else(|| text(recorded), |code| format!("code {code}"));
+    Ok(Some((recorded, text(used))))
 }
 
 #[no_mangle]

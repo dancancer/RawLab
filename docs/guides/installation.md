@@ -1,16 +1,17 @@
 # Installation
 
-Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.18.4/SHA256SUMS.txt) from the [latest release](https://github.com/dancancer/RawLab/releases/latest). See [changelog](../../CHANGELOG.md) and [0.18.4 release notes](../releases/v0.18/v0.18.4.md).
+Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.18.5/SHA256SUMS.txt) from the [latest release](https://github.com/dancancer/RawLab/releases/latest). See [changelog](../../CHANGELOG.md) and [0.18.5 release notes](../releases/v0.18/v0.18.5.md).
 
 ## Packages
 
 | Platform | Package | Requirements |
 | --- | --- | --- |
-| Windows | [0.18.4 Setup](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab-Windows-0.18.4-x64.zip) | Windows 10/11 x64 |
-| macOS Apple Silicon | [0.18.4 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab-Mac-0.18.4-arm64.zip) | macOS 14+ (HDR requires macOS 15+) |
-| macOS Intel | [0.18.4 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab-Mac-0.18.4-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
-| Android | [0.18.4 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab-Android-0.18.4.apk) | Android 8+, ARM64 or x86_64 |
-| iOS | [0.18.4 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.18.4/RawLab-iOS-0.18.4-unsigned.ipa) | iOS 18+; user signing/provisioning required |
+| Windows | [0.18.5 Setup](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab-Windows-0.18.5-x64.zip) | Windows 10/11 x64 |
+| macOS Apple Silicon | [0.18.5 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab-Mac-0.18.5-arm64.zip) | macOS 14+ (HDR requires macOS 15+) |
+| macOS Intel | [0.18.5 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab-Mac-0.18.5-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
+| Android | [0.18.5 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab-Android-0.18.5.apk) | Android 8+, ARM64 or x86_64 |
+| iOS | [0.18.5 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.18.5/RawLab-iOS-0.18.5-unsigned.ipa) | iOS 18+; user signing/provisioning required |
+| Linux beta | `RawLab-Linux-<version>-x86_64.AppImage` in the [latest release](https://github.com/dancancer/RawLab/releases/latest), from 0.19.0 on | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later; see [what is untested](#linux-beta) |
 
 ## Windows
 
@@ -23,7 +24,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 
 - Extract and move `RawLab Mac.app` to a user-writable folder (e.g. `/Applications`).
 - Self-signed with Sparkle EdDSA update signatures (not notarized): first launch may require **System Settings → Privacy & Security → Open Anyway**.
-- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.18/v0.18.4.md) and [macOS README](../../RawLabMac/README.md).
+- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.18/v0.18.5.md) and [macOS README](../../RawLabMac/README.md).
 
 ## Android
 
@@ -36,6 +37,20 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 - Step-by-step guide (including AI agent workflow): [iPhone installation guide](ios-installation.md) ([简体中文](ios-installation.zh-CN.md)).
 - Physical-device installation, memory, and thermal validation remain outstanding. Source builds: [iOS build guide](../../lutools/platform/ios/README.md).
 
+## Linux Beta
+
+The Linux beta is first published with 0.19.0. Earlier releases have no Linux download.
+
+- **Systems**: x86_64 only, with glibc 2.39 or newer. It has been started on Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43.
+- **Not tested**: the app window has been tried only with software rendering, not yet on a real graphics card. AI denoise has been tested only on one NVIDIA card (Tesla T10). AMD graphics, Intel graphics, and computers with two graphics cards have not been tested. Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera. Some features of the other desktop versions are missing; see the [list in the user manual](user-manual.md#linux-beta-differences).
+- **Check the download**: put `SHA256SUMS.txt` from the same release next to the AppImage and run `sha256sum --check --ignore-missing SHA256SUMS.txt`. The AppImage line must end in `OK`.
+- **Start**: run `chmod +x RawLab-Linux-*-x86_64.AppImage` once, then `./RawLab-Linux-*-x86_64.AppImage`.
+- **If a message mentions FUSE**: install the `fuse3` package, or add `--appimage-extract-and-run` to the start command. The second way leaves about 450 MB of unpacked files in `/tmp`.
+- **AI denoise**: models are not in the package and download on demand in-app (`~249 MB`, noncommercial use only). It stays off when the computer has two graphics cards, unless you choose one; see the [AI model installation guide](ai-model-installation.md#5-linux-beta).
+- **Updates**: RawLab only shows a notice and never downloads or replaces itself. It automatically asks GitHub at most once in 24 hours. You can turn this off in **Help → About RawLab**.
+- **Your data**: edits, presets, marks, and AI models are in `~/.local/share/RawLab/`. Caches are in `~/.cache/RawLab/` and `~/.cache/rawlab/`.
+- **Application menu and removal**: see the [steps in the user manual](user-manual.md#linux-beta-x86_64).
+
 ## Source & Licenses
 
-Releases include source, pinned dependency sources, and build instructions. Original code is [GPL-3.0-only](../../LICENSE); third-party components and AI models retain their own licenses ([licensing](../reference/licensing.md)). RAW files and signing keys are never bundled.
+Releases include source, build instructions and, from 0.19.0 on, the pinned dependency sources. Original code is [GPL-3.0-only](../../LICENSE); third-party components and AI models retain their own licenses ([licensing](../reference/licensing.md)). RAW files and signing keys are never bundled.
