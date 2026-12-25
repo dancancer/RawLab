@@ -132,6 +132,7 @@ public:
 
 signals:
     void changed();
+    void deviceSelected();
 
 private:
     // 决定 AI 结果能否复用的输入，与 Mac 的 AIWorkIdentity 对应。其余调整只复用结果，不重新处理。

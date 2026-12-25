@@ -18,7 +18,9 @@
 namespace rawlab {
 
 class DevelopController;
+class ObjectMaskController;
 class SubjectMaskController;
+struct ObjectMaskPhoto;
 struct SubjectMaskPhoto;
 struct SubjectMaskRequest;
 
@@ -26,6 +28,7 @@ class LocalToolsController : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by DevelopController")
+    Q_MOC_INCLUDE("Bridge/ObjectMask/ObjectMaskController.h")
     Q_MOC_INCLUDE("Bridge/SubjectMask/SubjectMaskController.h")
 
     Q_PROPERTY(int activeTool READ activeTool WRITE setActiveTool NOTIFY uiStateChanged)
@@ -47,6 +50,7 @@ class LocalToolsController : public QObject {
 
     Q_PROPERTY(bool imageMaskBrushFull READ imageMaskBrushFull NOTIFY uiStateChanged)
     Q_PROPERTY(rawlab::SubjectMaskController* subject READ subject CONSTANT)
+    Q_PROPERTY(rawlab::ObjectMaskController* object READ object CONSTANT)
 
     Q_PROPERTY(int spotMode READ spotMode WRITE setSpotMode NOTIFY uiStateChanged)
     Q_PROPERTY(double spotRadius READ spotRadius WRITE setSpotRadius NOTIFY uiStateChanged)
@@ -97,6 +101,8 @@ public:
     // 选中的图像蒙版已经不能再画。
     bool imageMaskBrushFull() const;
     SubjectMaskController* subject();
+    ObjectMaskController* object();
+    bool objectOpen() const noexcept;
 
     int spotMode() const noexcept { return spotMode_; }
     double spotRadius() const noexcept { return spotRadius_; }
@@ -212,14 +218,22 @@ public:
     Q_INVOKABLE void stepActiveToolFeather(bool increase);
     Q_INVOKABLE bool handleEscape();
 
-    // 供“选择主体”使用。photo 在没有打开照片时为空；ready 表示没有在裁剪、对比、取色、导出或被 Agent 接管；
+    // 供“选择主体”与“选择物体”使用。photo 在没有打开照片时为空；ready 表示没有在裁剪、对比、取色、导出或被 Agent 接管；
     // handsFree 表示没有按住鼠标，也没有调到一半的参数，这时写入才会自成一步撤销。
     std::optional<SubjectMaskPhoto> subjectPhoto() const;
+    std::optional<ObjectMaskPhoto> objectPhoto() const;
     SubjectMaskRequest subjectRequest() const;
     bool subjectReady() const;
     bool subjectHandsFree() const;
     // 加成新图层、选中并立刻保存；图层或蒙版数据超过上限时返回 false，什么都不改。
-    bool addSubjectLayer(const std::shared_ptr<const RasterMaskParams>& raster);
+    bool addSubjectLayer(
+        const std::shared_ptr<const RasterMaskParams>& raster,
+        const QString& layerNameKey = QStringLiteral("主体"),
+        const QString& undoLabelKey = QStringLiteral("选择主体")
+    );
+    uint64_t requestObjectMaskOverlay(const std::shared_ptr<const RasterMaskParams>& raster, bool hasFineEdge);
+    void cancelObjectSelect();
+    void leaveObjectSelect();
 
     // Lifecycle hooks invoked by DevelopController
     void onPhotoReset();
@@ -293,6 +307,7 @@ private:
 
     LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的蒙版
     uint64_t localOverlayEpoch_ = 0u;
+    uint64_t objectOverlayEpoch_ = 0u;
     uint64_t rangeSampleRequestId_ = 0u;
     std::string rangeSampleLayerId_;
     std::string rangeSampleCompId_;
@@ -303,6 +318,7 @@ private:
     quint64 overlayRevision_ = 0u;
     QVariantMap lastRangeSample_;
     std::unique_ptr<SubjectMaskController> subject_;
+    std::unique_ptr<ObjectMaskController> object_;
 };
 
 }  // namespace rawlab

@@ -16,7 +16,10 @@ SubjectMaskServices SubjectMaskServices::production() {
 SubjectMaskController::SubjectMaskController(LocalToolsController* tools, DevelopController* owner)
     : tools_(tools), owner_(owner), state_(SubjectMaskHost{
           [this] { return tools_->subjectPhoto(); },
-          [this] { return tools_->subjectReady() && tools_->layerCount() < static_cast<int>(kLocalMaskMaxLayers); },
+          [this] {
+              return tools_->subjectReady() && !tools_->objectOpen() &&
+                     tools_->layerCount() < static_cast<int>(kLocalMaskMaxLayers);
+          },
           [this] { return tools_->subjectReady() && tools_->subjectHandsFree() && !dialogOpen_; },
           [this](SubjectMaskLevel limit, const SubjectMaskCancel& cancel) { startDetect(limit, cancel); },
           [this](SubjectMaskLevel level, const SubjectMaskCancel& cancel) { startDownload(level, cancel); },

@@ -133,6 +133,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController+Brush.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/LocalTools/LocalToolsController+SubjectMask.cpp
+    Bridge/LocalTools/LocalToolsController+ObjectMask.cpp
     Bridge/SubjectMask/SubjectMaskTypes.h
     Bridge/SubjectMask/SubjectMaskModels.h
     Bridge/SubjectMask/SubjectMaskModels.cpp
@@ -152,6 +153,10 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/ObjectMask/ObjectMaskModel.cpp
     Bridge/ObjectMask/ObjectMaskCore.h
     Bridge/ObjectMask/ObjectMaskCore.cpp
+    Bridge/ObjectMask/ObjectMaskRunner.h
+    Bridge/ObjectMask/ObjectMaskRunner.cpp
+    Bridge/ObjectMask/ObjectMaskController.h
+    Bridge/ObjectMask/ObjectMaskController.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -478,7 +483,7 @@ foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush
     add_test(NAME ${test} COMMAND ${test})
 endforeach()
 
-foreach(test object_select_scenario_tests object_mask_model_tests)
+foreach(test object_select_scenario_tests object_mask_model_tests object_mask_runner_tests object_mask_controller_tests)
     qt_add_executable(${test} tests/object/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")

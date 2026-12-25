@@ -182,6 +182,7 @@ void AiDenoiseController::selectDevice(const QString& deviceId) {
     if (!canSelectDevice() || deviceId == deviceId_) return;
     deviceId_ = deviceId;
     queue_->post([path = aiDevicePreferencePath(dataDir_), deviceId] { saveDevicePreference(path, deviceId); });
+    emit deviceSelected();
     emit changed();
     if (active()) {
         requestPhoto();

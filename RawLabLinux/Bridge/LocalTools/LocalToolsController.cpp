@@ -91,6 +91,7 @@ void LocalToolsController::reconcileSelection() {
 void LocalToolsController::setActiveTool(int tool) {
     const int clamped = std::clamp(tool, static_cast<int>(ToolNone), static_cast<int>(ToolSpotHeal));
     if (clamped != ToolNone && (!owner_->hasPhoto() || (owner_->agent() && owner_->agent()->takeoverLocked()))) return;
+    if (clamped != ToolLocalMasks) leaveObjectSelect();
     if (clamped == activeTool_) return;
 
     if (brushStrokeActive_) endBrushStroke();
@@ -147,6 +148,7 @@ void LocalToolsController::setShowMaskPins(bool show) {
 
 void LocalToolsController::setRangeEyedropperActive(bool active) {
     if (active) {
+        cancelObjectSelect();
         if (!ensureValidComponent(selectedLayerIndex_, selectedComponentIndex_)) return;
         const auto kind = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)]
                               .components[static_cast<size_t>(selectedComponentIndex_)].kind;
@@ -160,6 +162,7 @@ void LocalToolsController::setRangeEyedropperActive(bool active) {
 }
 
 void LocalToolsController::setSelectedLayerIndex(int index) {
+    cancelObjectSelect();
     const int clamped = (index >= 0 && index < layerCount()) ? index : -1;
     if (clamped == selectedLayerIndex_) return;
     selectedLayerIndex_ = clamped;
@@ -171,6 +174,7 @@ void LocalToolsController::setSelectedLayerIndex(int index) {
 }
 
 void LocalToolsController::setSelectedComponentIndex(int index) {
+    cancelObjectSelect();
     if (!ensureValidLayer(selectedLayerIndex_)) return;
     const int count = static_cast<int>(maskStack().layers[static_cast<size_t>(selectedLayerIndex_)].components.size());
     const int clamped = (index >= 0 && index < count) ? index : -1;
@@ -319,6 +323,7 @@ void LocalToolsController::commitMaskMutation(bool interactive, bool refreshOver
 }
 
 int LocalToolsController::addLayerWithComponent(int kindInt) {
+    cancelObjectSelect();
     if (!owner_->hasPhoto() || maskStack().layers.size() >= kLocalMaskMaxLayers) return -1;
     const auto kind = static_cast<MaskComponentKind>(std::clamp(kindInt, 0, 5));
     owner_->recordHistoryBefore(QStringLiteral("新增局部蒙版"), {}, false);
@@ -341,6 +346,7 @@ int LocalToolsController::addLayerWithComponent(int kindInt) {
 
 // 快捷键用：先选已有的同类组件（当前图层优先），一个都没有才新建图层，反复按不会越加越多。
 void LocalToolsController::activateComponentKind(int kindInt) {
+    cancelObjectSelect();
     setActiveTool(ToolLocalMasks);
     if (activeTool_ != ToolLocalMasks) return;
     const auto kind = static_cast<MaskComponentKind>(std::clamp(kindInt, 0, 5));
@@ -361,6 +367,7 @@ void LocalToolsController::activateComponentKind(int kindInt) {
 }
 
 int LocalToolsController::addComponentToSelectedLayer(int kindInt, int opInt) {
+    cancelObjectSelect();
     if (!ensureValidLayer(selectedLayerIndex_)) return -1;
     auto& comps = mutableMaskStack().layers[static_cast<size_t>(selectedLayerIndex_)].components;
     if (comps.size() >= kLocalMaskMaxComponentsPerLayer) return -1;
@@ -374,6 +381,7 @@ int LocalToolsController::addComponentToSelectedLayer(int kindInt, int opInt) {
 }
 
 int LocalToolsController::duplicateSelectedLayer() {
+    cancelObjectSelect();
     if (!ensureValidLayer(selectedLayerIndex_) || maskStack().layers.size() >= kLocalMaskMaxLayers) return -1;
     LocalMaskLayerState copy = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)];
     LocalMaskStackState next = maskStack();
@@ -598,6 +606,7 @@ void LocalToolsController::cancelCanvasDrag() {
 }
 
 void LocalToolsController::onPhotoReset() {
+    leaveObjectSelect();
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
     // 上一张照片隐藏了蒙版区域；沿用下去，新照片看上去就像没有蒙版。

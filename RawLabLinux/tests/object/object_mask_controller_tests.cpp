@@ -1,0 +1,214 @@
+#include "../ai_test_support.h"
+#include "object_test_support.h"
+
+#include "Bridge/DevelopController.h"
+#include "Bridge/ObjectMask/ObjectMaskController.h"
+#include "Bridge/SubjectMask/SubjectMaskController.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace ai_test;
+using object_test::BrightObjectCore;
+using rawlab::DevelopController;
+using rawlab::ObjectMaskController;
+using rawlab::ObjectMaskFailure;
+using rawlab::ObjectMaskServices;
+using rawlab::ObjectSelectState;
+
+namespace {
+
+bool waitForPhoto(DevelopController& ctrl) {
+    return QTest::qWaitFor([&] {
+        return !ctrl.busy() && ctrl.settledEpoch() == ctrl.currentParamEpoch() && ctrl.worker().waitForIdle(0);
+    }, 20000);
+}
+
+struct ControllerRig {
+    ControllerRig() {
+        Q_ASSERT(tmp.isValid());
+        photo = object_test::createBrightPhoto(tmp.filePath(QStringLiteral("photo.png")));
+        other = object_test::createBrightPhoto(tmp.filePath(QStringLiteral("other.png")));
+        ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+        ctrl.setGpuMode(static_cast<int>(SONY2FUJI_GPU_OFF));
+        ctrl.setPreviewLongEdge(256);
+        ctrl.openFile(photo);
+        ready = waitForPhoto(ctrl);
+        ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+    }
+
+    ObjectMaskServices makeServices(const std::shared_ptr<BrightObjectCore>& core) const {
+        ObjectMaskServices svc;
+        svc.core = core;
+        svc.descriptorOverridden = true;
+        svc.settleDelayMs = 40;
+        svc.slowDelayMs = 40;
+        svc.writeRetryMs = 30;
+        return svc;
+    }
+
+    QTemporaryDir tmp;
+    QString photo;
+    QString other;
+    DevelopController ctrl;
+    bool ready = false;
+};
+
+}  // namespace
+
+class ObjectMaskControllerTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QVERIFY(cache_.isValid());
+        qputenv("XDG_CACHE_HOME", cache_.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cache_.path().toUtf8());
+    }
+
+    void lateAnswerAndCancelAndCloseAtEnd() {
+        auto core = std::make_shared<BrightObjectCore>();
+        {
+            ControllerRig rig;
+            QVERIFY(rig.ready);
+            auto* obj = rig.ctrl.localTools()->object();
+            obj->setServices(rig.makeServices(core));
+
+            obj->select();
+            QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+            // 互斥：打开选择物体期间「选择主体」不可用
+            QVERIFY(!rig.ctrl.localTools()->subject()->canSelect());
+
+            // 迟到结果：框 -> 点甲（卡住）-> 退一步 -> 点乙 -> 放行甲
+            obj->drawBox(QRectF(26.0 / 240.0, 16.0 / 160.0, 68.0 / 240.0, 48.0 / 160.0));
+            QTRY_VERIFY(obj->state().selection().has_value() && !obj->state().isFinding());
+
+            auto gate = core->hold("select");
+            obj->clickAt(0.85, 0.15, std::nullopt);
+            QTRY_VERIFY(obj->state().isFinding());
+            obj->stepBack();
+            obj->clickAt(0.85, 0.85, std::nullopt);
+            gate->release();
+            QTRY_VERIFY(!obj->state().isFinding() && obj->state().prompt().points.size() == 1u);
+            QCOMPARE(obj->state().prompt().points.front().y, 0.85);
+
+            // 取消不改编辑记录
+            obj->cancel();
+            QVERIFY(!obj->isOpen());
+            QVERIFY(rig.ctrl.localTools()->maskStack().layers.empty());
+            QVERIFY(rig.ctrl.localTools()->subject()->canSelect());
+        }
+        // 控制器析构时必须关闭核心会话
+        const auto calls = core->calls();
+        QVERIFY(!calls.empty() && calls.back() == "close");
+    }
+
+    void downloadWhileOpenAndDamagedPackageAndRemove() {
+        const ModelPackage pkg("v1", "object-mask-onnx-mixed");
+        LoopbackServer server({200, pkg.archive});
+
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        auto* obj = rig.ctrl.localTools()->object();
+        const QString modelRoot = QDir(rig.ctrl.dataDir()).filePath(QStringLiteral("AI/ObjectMask"));
+        rawlab::AiModelDownloadOptions dlOpts;
+        dlOpts.allowLoopbackHttp = true;
+        auto model = std::make_shared<rawlab::ObjectMaskModel>(modelRoot, pkg.descriptor(server.url()), dlOpts);
+
+        auto core = std::make_shared<BrightObjectCore>();
+        core->onCheckReady = [model](const std::string&) {
+            const auto r = model->resolveVerified();
+            if (r.status == rawlab::ObjectMaskModel::Status::Ready) {
+                return rawlab::ObjectMaskReady{std::nullopt, r.directory, false};
+            }
+            return rawlab::ObjectMaskReady{ObjectMaskFailure::ModelMissing, {}, r.status == rawlab::ObjectMaskModel::Status::Damaged};
+        };
+
+        ObjectMaskServices svc = rig.makeServices(core);
+        svc.descriptor = pkg.descriptor(server.url());
+        svc.download = dlOpts;
+        obj->setServices(svc);
+
+        // 1. 缺模型：工具保持打开，下载后自动继续到可画框状态
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->needsModel());
+        obj->downloadModel();
+        QTRY_VERIFY(obj->isOpen() && !obj->needsModel() &&
+                    obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->leave();
+        QTRY_VERIFY(!obj->isOpen());
+
+        // 2. 损坏权重（全零同尺寸）：再开工具应删掉坏包并保持工具打开显示损坏提示
+        const QString pkgDir = QDir(modelRoot).filePath(pkg.descriptor().manifestSha256);
+        const QString weightsPath = QDir(pkgDir).filePath(QStringLiteral("model.onnx"));
+        QVERIFY(writeFile(weightsPath, QByteArray(QFileInfo(weightsPath).size(), '\0')));
+        auto freshModel = std::make_shared<rawlab::ObjectMaskModel>(modelRoot, pkg.descriptor(server.url()), dlOpts);
+        core->onCheckReady = [freshModel](const std::string&) {
+            const auto r = freshModel->resolveVerified();
+            if (r.status == rawlab::ObjectMaskModel::Status::Ready) {
+                return rawlab::ObjectMaskReady{std::nullopt, r.directory, false};
+            }
+            return rawlab::ObjectMaskReady{ObjectMaskFailure::ModelMissing, {}, r.status == rawlab::ObjectMaskModel::Status::Damaged};
+        };
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->needsModel());
+        QVERIFY(!QFileInfo::exists(pkgDir));
+        QCOMPARE(obj->hintText(), rig.ctrl.trKey(QStringLiteral("下载的文件不完整，已删除。请重新下载。")));
+        obj->cancel();
+
+        // 3. 重新下载并在模型管理中删除：先关会话再删文件
+        obj->select();
+        QTRY_VERIFY(obj->needsModel());
+        obj->downloadModel();
+        QTRY_VERIFY(!obj->needsModel() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->refreshModels();
+        QTRY_VERIFY(obj->canRemoveModels());
+        obj->removeModels();
+        QTRY_VERIFY(!obj->isOpen() && obj->modelsText().isEmpty());
+        QVERIFY(core->calls().back() == "close");
+    }
+
+    void deviceMissingAndUnsupportedAndSwitchGpuAndLowMemory() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        auto* obj = rig.ctrl.localTools()->object();
+        auto core = std::make_shared<BrightObjectCore>();
+
+        // 1. 缺显卡（C11）：不自动重开，显示缺失文案并可再次尝试
+        core->onCheckReady = [](const std::string&) {
+            return rawlab::ObjectMaskReady{ObjectMaskFailure::DeviceMissing, {}, false};
+        };
+        obj->setServices(rig.makeServices(core));
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->deviceMissing());
+        QCOMPARE(obj->hintText(), rig.ctrl.trKey(QStringLiteral("所选 AI 显卡不可用，请重新选择。")));
+        QCOMPARE(core->calls().size(), size_t{1});  // 不自动重开
+
+        // 2. 修复显卡后画框继续，接着测试低内存与切换 AI 显卡离开
+        core->onCheckReady = nullptr;
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY(obj->state().selection().has_value());
+        obj->handleLowMemory();
+        QVERIFY(obj->isOpen() && obj->state().prompt().points.size() == 1u && obj->state().selection().has_value());
+
+        // 切换 AI 显卡必须触发 leave
+        emit rig.ctrl.ai()->deviceSelected();
+        QVERIFY(!obj->isOpen());
+
+        // 3. 不支持：首次按下才知道，之后记住并灰掉按钮
+        core->onCheckReady = [](const std::string&) {
+            return rawlab::ObjectMaskReady{ObjectMaskFailure::Unsupported, {}, false};
+        };
+        obj->select();
+        QTRY_VERIFY(!obj->isOpen() && !obj->canSelect());
+        QCOMPARE(obj->noticeText(), rig.ctrl.trKey(QStringLiteral("此设备不支持选择物体。")));
+    }
+
+private:
+    QTemporaryDir cache_;
+};
+
+QTEST_MAIN(ObjectMaskControllerTests)
+#include "object_mask_controller_tests.moc"

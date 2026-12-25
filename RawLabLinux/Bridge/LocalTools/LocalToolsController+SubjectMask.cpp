@@ -1,5 +1,6 @@
 #include "LocalToolsController.h"
 #include "../DevelopController.h"
+#include "../ObjectMask/ObjectMaskController.h"
 #include "../SubjectMask/SubjectMaskController.h"
 #include "../SubjectMask/SubjectMaskLensMark.h"
 
@@ -42,18 +43,22 @@ bool LocalToolsController::subjectHandsFree() const {
     return QGuiApplication::mouseButtons() == Qt::NoButton && !owner_->history_.gestureActive();
 }
 
-bool LocalToolsController::addSubjectLayer(const std::shared_ptr<const RasterMaskParams>& raster) {
+bool LocalToolsController::addSubjectLayer(
+    const std::shared_ptr<const RasterMaskParams>& raster,
+    const QString& layerNameKey,
+    const QString& undoLabelKey
+) {
     if (maskStack().layers.size() >= kLocalMaskMaxLayers) return false;
     MaskComponentState component = makeDefaultComponent(MaskComponentKind::Raster, MaskBooleanOp::Add);
     component.raster = raster;
     LocalMaskLayerState layer{};
     layer.id = generateLocalEditId("mask");
-    layer.name = sanitizeLocalEditUtf8(owner_->trKey(QStringLiteral("主体")).toStdString(), kLocalMaskMaxNameBytes);
+    layer.name = sanitizeLocalEditUtf8(owner_->trKey(layerNameKey).toStdString(), kLocalMaskMaxNameBytes);
     layer.components.push_back(std::move(component));
     LocalMaskStackState next = maskStack();
     next.layers.push_back(std::move(layer));
     if (!next.rastersFitBudget()) return false;
-    owner_->recordHistoryBefore(QStringLiteral("选择主体"), {}, false);
+    owner_->recordHistoryBefore(undoLabelKey, {}, false);
     mutableMaskStack() = std::move(next);
     selectedLayerIndex_ = layerCount() - 1;
     selectedComponentIndex_ = 0;
