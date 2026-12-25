@@ -347,6 +347,8 @@ extension EditorModel {
             }
             statusState = .preview(stagedResult.image.width,stagedResult.image.height,original:false)
             pendingImportEvent=false; onUsage(.photoImported)
+            // 这条路径不再安排渲染，蒙版区域要在这里补画。
+            refreshMaskOverlayIfNeeded()
             if settings.isHDREditing {
                 if inspectorExpansionMode.allowsToolCoExpansion {
                     var nav = adjustmentNavigation
