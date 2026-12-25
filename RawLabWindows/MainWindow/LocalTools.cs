@@ -18,9 +18,11 @@ public partial class MainWindow
     {
         MaskEditor.SetOverlayChecked(showMaskOverlay);
         MaskEditor.BindSubject(SubjectMask);
+        InitializeObjectSelect();
 
         MaskEditor.StackChanged += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit && !JoinsLocalDrag);
         MaskEditor.SelectionChanging += () => ResultCanvas.CancelLocalDrag();
+        MaskEditor.ObjectSelectDismissRequested += CloseObjectSelect;
         MaskEditor.ShowOverlayChanged += show =>
         {
             showMaskOverlay = show;

@@ -203,6 +203,7 @@ public partial class MainWindow
 
     private void RunPhotoHistory(bool undo)
     {
+        if (undo && HandleObjectSelectUndo()) return;
         // 和 Mac 一样，蒙版或污点没松手时不撤销，否则拖动会接着改撤销前的样子。
         if (ResultCanvas.LocalDragActive || !PrepareAdjustmentCommand() || TransferSession.PhotoHistoryID(documentController.File!, undo) is not { } id) return;
         RunAdjustmentHistory(id, documentController.File, undo, this);
@@ -243,7 +244,7 @@ public partial class MainWindow
         var enabled = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
             !workspaceController.AiJob.State.IsRunning && !locked;
         SnapshotsAdjustmentMenu.IsEnabled = enabled && !canvasController.Transform.Active;
-        UndoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
+        UndoAdjustmentMenu.IsEnabled = enabled && (objectSelectState.CanStepBack || documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null);
         RedoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         CopyAdjustmentMenu.IsEnabled = enabled && LookAvailable;
         HistoryAdjustmentMenu.IsEnabled = enabled;
