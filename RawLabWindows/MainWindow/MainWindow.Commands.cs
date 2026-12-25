@@ -67,7 +67,7 @@ public partial class MainWindow
         currentPhotoMargins: previewController.View.PhotoMargin,
         agentSettings: agentSettingsStore,
         currentCaptureSharpeningDefaults: documentController.CaptureSharpeningDefaults)
-    { Owner = this };
+    { Owner = this, SubjectModels = SubjectModelSettings };
 
     private void NotifyEditedPreviewCacheCleared() =>
         workspaceController.PhotoPreviewsInstance?.RefreshAll();

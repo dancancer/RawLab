@@ -621,6 +621,7 @@
     <string name="object_step_back">"Paso atrás"</string>
     <string name="object_too_complex">"El contorno del objeto es demasiado complejo y la máscara supera el tamaño máximo."</string>
     <string name="object_unsupported">"Este dispositivo no admite la selección de objetos."</string>
+    <string name="open_failed_photo_kept">"No se abrió la foto nueva. Se sigue mostrando %1$s."</string>
     <string name="output_destination">"Ubicación de guardado"</string>
     <string name="overlay_gray_50" formatted="false">"Gris neutro 50 %"</string>
     <string name="overlay_none">"Sin capa"</string>

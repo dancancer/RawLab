@@ -78,7 +78,7 @@ class ProcessingMigrationCommitTest {
             val edits = model.state.value.edits
             val revision = field(model, "sourceRevision") as Long
             main { model.setEditorActive(false); model.importPhoto(Uri.fromFile(broken)) }
-            await { model.state.value.operation == Operation.NONE && model.state.value.error != null }
+            await { model.state.value.operation == Operation.NONE && model.state.value.openFailure != null }
             assertSame("a failed decode still displays A", photo, model.state.value.photo)
             assertSame("a failed decode preserves A's frame", preview, model.state.value.preview)
             assertEquals(edits, model.state.value.edits)

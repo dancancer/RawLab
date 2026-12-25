@@ -621,6 +621,7 @@
     <string name="object_step_back">"一つ戻る"</string>
     <string name="object_too_complex">"物体の輪郭が複雑すぎるため、マスクがサイズの上限を超えました。"</string>
     <string name="object_unsupported">"このデバイスでは物体の選択を利用できません。"</string>
+    <string name="open_failed_photo_kept">"新しい写真は開けませんでした。表示しているのは引き続き %1$s です。"</string>
     <string name="output_destination">"保存先"</string>
     <string name="overlay_gray_50" formatted="false">"50% ニュートラルグレー"</string>
     <string name="overlay_none">"オーバーレイオフ"</string>

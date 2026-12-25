@@ -17,6 +17,7 @@ public partial class MainWindow
     private void InitializeLocalTools()
     {
         MaskEditor.SetOverlayChecked(showMaskOverlay);
+        MaskEditor.BindSubject(SubjectMask);
 
         MaskEditor.StackChanged += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit && !JoinsLocalDrag);
         MaskEditor.SelectionChanging += () => ResultCanvas.CancelLocalDrag();
@@ -266,6 +267,7 @@ public partial class MainWindow
         var settings = documentController.Settings;
         var hdrEditing = settings.IsHDREditing;
         var toolMode = inspectorController.ToolMode;
+        SyncSubjectMask();
 
         var locked = IsAgentTakeoverLocked;
         LocalMaskToolButton.IsEnabled = file != null && !exporting && !hdrEditing && !locked;

@@ -151,7 +151,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     if(SONY2FUJI_TEST_PORTABLE_HDR)
         set(hdr_portable_srcs tests/hdr_portable_tests.cpp
-            src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
+            src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_sdr.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
         set(hdr_portable_defs TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
         if(APPLE)
             list(APPEND hdr_portable_srcs tests/hdr_heif_fixture.mm)
@@ -185,7 +185,7 @@ if(NOT IOS AND NOT ANDROID)
                     NAME ${test_name}_portable
                     TARGET ${test_name}_portable_tests
                     SOURCES tests/${test_name}_tests.cpp
-                        src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp
+                        src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_sdr.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp
                     INCLUDES_BEFORE src "${RAWLAB_HDR_LCMS_INCLUDE}" "${RAWLAB_HDR_UHDR_INCLUDE}" "${RAWLAB_HDR_XML_INCLUDE}"
                     LIBRARIES sony2fuji_core heif rawlab_lcms
                     DEFINES ${portable_defs}

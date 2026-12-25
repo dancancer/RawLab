@@ -621,6 +621,7 @@
     <string name="object_step_back">"Schritt zurück"</string>
     <string name="object_too_complex">"Der Umriss des Objekts ist zu komplex, die Maske überschreitet die maximale Größe."</string>
     <string name="object_unsupported">"„Objekt auswählen“ wird auf diesem Gerät nicht unterstützt."</string>
+    <string name="open_failed_photo_kept">"Das neue Foto wurde nicht geöffnet. %1$s wird weiterhin angezeigt."</string>
     <string name="output_destination">"Speicherort"</string>
     <string name="overlay_gray_50" formatted="false">"50 % Neutralgrau"</string>
     <string name="overlay_none">"Kontrollansicht aus"</string>
