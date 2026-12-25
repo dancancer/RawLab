@@ -50,12 +50,8 @@ class HeifInstrumentedTest {
         val input = asset(root, CAMERA)
         RasterImageDecoder.validateMetadata(input)
         RasterImageDecoder.decode(input).use { decoded ->
-            assertEquals(96 to 128, decoded.width to decoded.height)
             assertEquals("10-bit samples stay deep", 2, decoded.pixelFormat)
-            val pixels = decoded.pixels as ByteBuffer
-            assertChart { x, y ->
-                IntArray(3) { channel -> ((pixels.getShort((y * decoded.width + x) * 8 + channel * 2).toInt() and 65535) + 128) / 257 }
-            }
+            assertChart(decoded)
         }
         NativeProcessor(NativeProcessor.CPU).use { processor ->
             val bitmap = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER).bitmap()
@@ -63,6 +59,18 @@ class HeifInstrumentedTest {
                 assertEquals(96 to 128, bitmap.width to bitmap.height)
                 assertChart { x, y -> rgb(bitmap.getPixel(x, y)) }
             } finally { bitmap.recycle() }
+        }
+    }
+
+    // 同样的像素换一个品牌，系统就在另一处失败：heix 在读文件头时，heic 的 4:2:2 到取像素时。
+    @Test fun coreTakesOverWhereverTheSystemFails() = withDirectory { root ->
+        for (input in listOf(rebranded(root, CAMERA, "heic"), rebranded(root, READABLE, "heix"))) {
+            RasterImageDecoder.validateMetadata(input)
+            RasterImageDecoder.decode(input).use { assertChart(it) }
+            NativeProcessor(NativeProcessor.CPU).use { processor ->
+                val bitmap = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER).bitmap()
+                try { assertChart { x, y -> rgb(bitmap.getPixel(x, y)) } } finally { bitmap.recycle() }
+            }
         }
     }
 
@@ -76,23 +84,29 @@ class HeifInstrumentedTest {
         }
         assertThrows(IOException::class.java) { RasterImageDecoder.decode(scrambled) }
         assertThrows(IOException::class.java) { RasterImageDecoder.decode(asset(root, "chart-pq.heic")) }
+        assertThrows(IOException::class.java) { RasterImageDecoder.decode(rebranded(root, "chart-pq.heic", "heic")) }
     }
 
     @Test fun heifAboveThePixelLimitIsRefusedBeforeDecoding() = withDirectory { root ->
-        val bytes = asset(root, CAMERA).readBytes()
         val size = ByteBuffer.allocate(8).putInt(128).putInt(96).array()
         val huge = ByteBuffer.allocate(8).putInt(20_000).putInt(10_000).array()
-        val at = bytes.indexOf(size)
-        huge.copyInto(bytes, at)
-        val input = File(root, "huge.heic").apply { writeBytes(bytes) }
-        val error = assertThrows(IOException::class.java) { RasterImageDecoder.decode(input) }
-        assertTrue(error.message, error.message.orEmpty().contains("pixel budget"))
-        assertNull(RasterImageDecoder.orientedSize(input))
+        val heixBytes = asset(root, CAMERA).readBytes().also { huge.copyInto(it, it.indexOf(size)) }
+        val heixInput = File(root, "huge-heix.heic").apply { writeBytes(heixBytes) }
+        val heixError = assertThrows(IOException::class.java) { RasterImageDecoder.decode(heixInput) }
+        assertTrue(heixError.message, heixError.message.orEmpty().contains("pixel budget"))
+        assertNull(RasterImageDecoder.orientedSize(heixInput))
+
+        // 系统解码器能识别 heic 头并触发应用自身的像素上限拒绝，不能因此回退到核心。
+        val heicBytes = asset(root, READABLE).readBytes().also { huge.copyInto(it, it.indexOf(size)) }
+        val heicInput = File(root, "huge-heic.heic").apply { writeBytes(heicBytes) }
+        val heicError = assertThrows(IOException::class.java) { RasterImageDecoder.decode(heicInput) }
+        assertEquals("Image is too large", heicError.message)
+        assertNull(RasterImageDecoder.orientedSize(heicInput))
     }
 
     @Test fun sizeAndCaptureDataComeFromTheContainer() = withDirectory { root ->
-        for (name in listOf(CAMERA, READABLE)) {
-            val input = asset(root, name)
+        for (input in charts(root)) {
+            val name = input.name
             assertEquals(name, 96 to 128, NativeProcessor.probeNativeDimensions(input, PhotoInputKind.RASTER, EditSettings()))
             val lens = DisplayLensMetadata.read(input)
             assertEquals(name, "RawLab" to "Chart", lens.cameraMake to lens.cameraModel)
@@ -103,10 +117,9 @@ class HeifInstrumentedTest {
     }
 
     @Test fun exportKeepsPixelsAndCaptureData() = withDirectory { root ->
-        val input = asset(root, CAMERA)
         NativeProcessor(NativeProcessor.CPU).use { processor ->
-            for (format in listOf(ExportFormat.JPEG, ExportFormat.TIFF)) {
-                val output = File(root, "export.${format.extension}")
+            for (input in charts(root)) for (format in listOf(ExportFormat.JPEG, ExportFormat.TIFF)) {
+                val output = File(root, "${input.name}.${format.extension}")
                 processor.export(input, null, EditSettings(), output, format, inputKind = PhotoInputKind.RASTER)
                 val exif = ExifInterface(output)
                 assertEquals("$format", "RawLab" to "Chart",
@@ -124,14 +137,15 @@ class HeifInstrumentedTest {
         assumeTrue("scoped storage", android.os.Build.VERSION.SDK_INT >= 29)
         val resolver = context.contentResolver
         PhotoStorage(context).use { storage ->
-            for (name in listOf(READABLE, CAMERA)) {
+            for (input in charts(root)) {
+                val name = input.name
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, "RawLab-test-${UUID.randomUUID()}.heic")
                     put(MediaStore.Images.Media.MIME_TYPE, "image/heic")
                 }
                 val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
                 try {
-                    resolver.openOutputStream(uri)!!.use { it.write(asset(root, name).readBytes()) }
+                    resolver.openOutputStream(uri)!!.use { it.write(input.readBytes()) }
                     val thumbnail = storage.thumbnail(uri, 256)
                     assertNotNull(name, thumbnail)
                     assertTrue("$name is upright: ${thumbnail!!.width}x${thumbnail.height}", thumbnail.height > thumbnail.width)
@@ -162,6 +176,15 @@ class HeifInstrumentedTest {
         }
     }
 
+    private fun assertChart(decoded: DecodedRaster) {
+        assertEquals(96 to 128, decoded.width to decoded.height)
+        if (decoded.pixelFormat == 1) return assertChart { x, y -> rgb(decoded.bitmap.getPixel(x, y)) }
+        val pixels = decoded.pixels as ByteBuffer
+        assertChart { x, y ->
+            IntArray(3) { channel -> ((pixels.getShort((y * decoded.width + x) * 8 + channel * 2).toInt() and 65535) + 128) / 257 }
+        }
+    }
+
     private fun assertChart(pixel: (Int, Int) -> IntArray) {
         for ((row, colors) in PATCHES.withIndex()) for ((column, expected) in colors.withIndex()) {
             // 存储坐标 (x, y) 转到显示坐标 (y, 127 - x)。
@@ -187,6 +210,13 @@ class HeifInstrumentedTest {
         if (!exists()) InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input ->
             outputStream().use(input::copyTo)
         }
+    }
+
+    private fun charts(root: File) = listOf(asset(root, CAMERA), asset(root, READABLE),
+        rebranded(root, CAMERA, "heic"), rebranded(root, READABLE, "heix"))
+
+    private fun rebranded(root: File, name: String, brand: String): File = File(root, "$brand-$name").apply {
+        writeBytes(asset(root, name).readBytes().also { brand.toByteArray().copyInto(it, 8) })
     }
 
     private fun withDirectory(block: (File) -> Unit) {

@@ -13,6 +13,7 @@ import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.ByteBuffer
 import kotlin.math.min
 
@@ -120,6 +121,8 @@ internal object RasterImageDecoder {
         } finally { if (oriented !== bitmap) bitmap.recycle() }
     }
 
+    private class RefusedHeifException(message: String) : IOException(message)
+
     private fun decodeHEIF(file: File): DecodedRaster {
         if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
             throw IOException("HDR sources require the HDR decoder")
@@ -127,14 +130,19 @@ internal object RasterImageDecoder {
         val bitmap = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 if (info.size.width.toLong() * info.size.height > RasterContainerValidator.MAX_PIXELS)
-                    throw IOException("Image is too large")
-                if (!isSupportedSdrColorSpace(info.colorSpace)) throw IOException("Image color space is not supported")
+                    throw RefusedHeifException("Image is too large")
+                if (!isSupportedSdrColorSpace(info.colorSpace))
+                    throw RefusedHeifException("Image color space is not supported")
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                 decoder.setOnPartialImageListener { false }
             }
-        } catch (error: ImageDecoder.DecodeException) {
-            // 损坏的文件和系统不支持的 10 位、4:2:2 报同一个错误，由核心解码器分辨。
+        } catch (error: RefusedHeifException) {
+            throw error
+        } catch (error: IOException) {
+            if (error is InterruptedIOException || Thread.currentThread().isInterrupted) throw error
+            // 容器品牌（如 heix）会在读文件头时触发 DecodeException，像素格式/位深（如 4:2:2、4:4:4、10 位）
+            // 会在取像素时抛普通 IOException；系统解码失败统一交给核心解码器尝试一次，损坏或超限仍由核心拒绝。
             return try {
                 NativeHeif.decode(file)
             } catch (failure: Throwable) {

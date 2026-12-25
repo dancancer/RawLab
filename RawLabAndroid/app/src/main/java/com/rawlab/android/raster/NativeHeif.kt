@@ -7,7 +7,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** 系统解码器读不了的 SDR HEIF（例如 10 位或 4:2:2）由核心解码，已应用容器方向并转成 sRGB。 */
+/** 系统解码器读不了的 SDR HEIF（容器品牌如 heix 或像素格式/位深如 10 位、4:2:2、4:4:4）由核心解码，已应用容器方向并转成 sRGB。 */
 internal object NativeHeif {
     init {
         System.loadLibrary("rawlab-jni")

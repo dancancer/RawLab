@@ -192,13 +192,14 @@ class PhotoStorage(
         val source = runCatching { knownCameraSource(uri) }.getOrNull() ?: uri
         val localFile = source.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile)
         if (localFile != null) {
-            val header = localFile.inputStream().use { PhotoFiles.readPrefix(it, 16) }
+            val header = localFile.inputStream().use { PhotoFiles.readPrefix(it, 32) }
             val isTiffRaster = PhotoFiles.isTiffHeader(header) &&
                 !RawFiles.hasExtension(localFile.name) &&
                 !PhotoFiles.hasDngVersionTag(localFile)
             val rasterThumbnail = when {
                 isTiffRaster -> NativeTiff.decodeThumbnail(localFile, size)
-                RasterFiles.isHeifDeclaration(localFile.name) -> NativeHeif.decodeThumbnail(localFile, size)
+                RasterFiles.isHeifDeclaration(localFile.name) || PhotoFiles.isHeifHeader(header) ->
+                    NativeHeif.decodeThumbnail(localFile, size)
                 else -> null
             }
             rasterThumbnail ?: NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)

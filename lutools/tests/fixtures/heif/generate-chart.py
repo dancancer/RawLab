@@ -156,6 +156,7 @@ def main():
     iref = full(b"iref", 0, 0, b"".join(
         box(kind, struct.pack(">HH", source, len(targets)) + b"".join(struct.pack(">H", t) for t in targets))
         for kind, source, targets in references))
+    # 品牌（heic/heix）与像素格式/位深都会影响安卓系统解码器：heix 在读文件头时被拒，heic 配 4:2:2/10 位在取像素时失败。
     ftyp = box(b"ftyp", (b"heix" if depth > 8 or chroma != "420" else b"heic") + b"\0\0\0\0mif1heixmiaf")
 
     def meta(start):

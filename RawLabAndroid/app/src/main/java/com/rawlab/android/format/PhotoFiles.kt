@@ -235,7 +235,7 @@ internal object PhotoFiles {
     private fun isSpecialRawTiffHeader(header: ByteArray): Boolean =
         header.asciiSlice(0, 4) in setOf("IIRO", "IIRS", "IIU\u0000") || header.asciiSlice(0, 4) == "\u0000MRM"
 
-    private fun isHeifHeader(header: ByteArray): Boolean =
+    internal fun isHeifHeader(header: ByteArray): Boolean =
         header.size >= 12 && header.asciiSlice(4, 4) == "ftyp" &&
             header.asciiSlice(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1") }
 

@@ -67,8 +67,8 @@ internal object SourceExif {
     fun open(file: File): ExifInterface = ExifInterface(file).let { heifExif(file, it) ?: it }
 
     /**
-     * androidx 借系统解码器取 HEIF 的 EXIF。系统不认识的 HEIF（10 位、4:2:2）连尺寸都没有，
-     * 这时直接读容器里的 EXIF 块。
+     * androidx 只按 heic 品牌识别 HEIF 并借系统解码器取 EXIF；非 heic 品牌（如 heix）或系统不支持的
+     * 像素格式/位深（如 10 位、4:2:2）会连尺寸都读不出，这时直接读容器里的 EXIF 块。
      */
     private fun heifExif(file: File, parsed: ExifInterface): ExifInterface? {
         if (parsed.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0) > 0) return null
