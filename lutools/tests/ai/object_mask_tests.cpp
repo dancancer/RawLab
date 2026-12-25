@@ -703,6 +703,10 @@ void testCOpen() {
     CHECK(sony2fuji_object_session_open(nullptr, &session, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
           sony2fuji_object_session_open(&request, nullptr, &result) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
           sony2fuji_object_session_open(&request, &session, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "missing pointers");
+    request.is_cancelled = [](void* context) -> int32_t { return *static_cast<int*>(context); };
+    int cancel = 1;
+    request.cancel_context = &cancel;
+    CHECK(sony2fuji_object_session_open(&request, &session, &result) == SONY2FUJI_STATUS_OK && !session && result.outcome == SONY2FUJI_SUBJECT_CANCELLED, "cancelled");
     sony2fuji_object_session_idle(nullptr);
     sony2fuji_object_session_close(nullptr);
     sony2fuji_object_result_release(nullptr);
@@ -770,7 +774,8 @@ void testCSession() {
     points[0].add = 0;
     CHECK(refuses([](Prompted& bad) { bad.has_box = 0; }), "removed points alone");
     points.assign(31, {0.5f, 0.5f, 1});
-    CHECK(refuses([&](Prompted& bad) { bad.points = points.data(); bad.point_count = 31; }), "31 points");
+    CHECK(refuses([&](Prompted& bad) { bad.points = points.data(); bad.point_count = 31; }) &&
+          refuses([&](Prompted& bad) { bad.points = points.data(); bad.point_count = UINT32_MAX; }), "31 points, or a count that is no count");
     prompt.points = points.data();
     prompt.point_count = 30;
     CHECK(!refuses([](Prompted&) {}), "30 are fine");
@@ -791,6 +796,7 @@ void testCSession() {
     int cancel = 1;
     prompt.cancel_context = &cancel;
     CHECK(sony2fuji_object_session_select(session, &prompt, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_CANCELLED && !result.data, "cancelled");
+    CHECK(sony2fuji_object_session_refine(session, &prompt, &options, &result) == SONY2FUJI_STATUS_OK && result.outcome == SONY2FUJI_SUBJECT_CANCELLED && !result.data, "while refining too");
     cancel = 0;
     prompt.box[0] = 0.01f;
     app.model->beforeDecode = [](const auto&) -> ObjectRun { throw std::bad_alloc(); };
