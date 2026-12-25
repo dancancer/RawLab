@@ -83,6 +83,10 @@ sony2fuji_status sony2fuji_subject_lens_mark(int32_t distortion_active, int32_t 
                                              int32_t has_focal, double focal, int32_t has_crop_factor, double crop_factor,
                                              char out[16]);
 
+// Mac 和 iPhone 用：系统识别（Vision）给的蒙版在四边约半个百分点里会淡出，贴着照片边的主体在边上只剩一半。
+// 原地补回来，其余不动。values 是 0..1 的单精度数，row_bytes 是一行的字节数，至少 width*4。
+sony2fuji_status sony2fuji_subject_restore_vision_border(float* values, uint32_t width, uint32_t height, size_t row_bytes);
+
 #ifdef __cplusplus
 }
 #endif

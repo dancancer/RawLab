@@ -175,7 +175,7 @@ struct LowSatProtectMaskParams {
     bool operator!=(const LowSatProtectMaskParams& other) const noexcept { return !(*this == other); }
 };
 
-// 冻结的图像蒙版（Edit JSON v28）。读入后不再改动，撤销副本、渲染任务和相等比较共用同一份。
+// 冻结的图像蒙版（Edit JSON v28）。读入后不再改动，要改就换一份；撤销副本、渲染任务和相等比较共用同一份。
 // 这里只核对字段、上限和 base64 字符集；能否解码由 lutools 判断。
 struct RasterMaskParams {
     QJsonObject json;       // raster 对象原样保留，字段不合规也不丢，保存时写回
@@ -185,6 +185,9 @@ struct RasterMaskParams {
     std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};  // data 盖住照片的哪一块：左、上、右、下
 
     bool isValid() const noexcept { return width != 0u; }
+    double feather() const { return json.value(QStringLiteral("feather")).toDouble(); }
+    // 只换边缘羽化，蒙版数据不变。
+    std::shared_ptr<const RasterMaskParams> feathered(double value) const;
     static std::shared_ptr<const RasterMaskParams> fromJson(const QJsonObject& obj);
 };
 

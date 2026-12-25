@@ -174,6 +174,64 @@ std::shared_ptr<SharedDmlRuntime> acquireSharedDmlRuntime(const std::string& hex
 #endif
 }
 
+void appendHardwareProvider(Ort::SessionOptions& options, Backend requested, const AIExecution& execution, HardwareProvider& provider) {
+    auto* diagnostics = execution.diagnostics;
+    if (requested == Backend::LinuxGpu) {
+        auto adapter = execution.device ? *execution.device : findLinuxAiAdapter();
+        if (execution.device) {
+            const auto current = enumerateLinuxAiAdapters();
+            const auto found = std::find_if(current.begin(), current.end(), [&](const auto& value) {
+                return value.id == adapter.id && value.luid == adapter.luid &&
+                       value.provider == adapter.provider && value.available;
+            });
+            if (found == current.end())
+                throw std::runtime_error("The selected AI GPU changed or became unavailable");
+            adapter = *found;
+        }
+        if (diagnostics) diagnostics->device(adapter);
+        provider.name = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
+        appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics, execution.saveMemory);
+    } else if (requested == Backend::WebGpu) {
+        (void)sharedOrtEnvironment();  // 这个提供者在登记时就要写日志，环境必须先建好
+        options.AppendExecutionProvider("WebGPU", std::unordered_map<std::string, std::string>{});
+        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+    } else if (requested == Backend::DirectML) {
+        auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
+        if (execution.device) {
+            const auto current = enumerateDirectMLAdapters();
+            const auto found = std::find_if(current.begin(),current.end(),[&](const auto& value) {
+                return value.id == adapter.id && value.luid == adapter.luid && value.available;
+            });
+            if (found == current.end()) throw std::runtime_error("The selected AI GPU changed or became unavailable");
+            adapter = *found;
+        }
+        if (diagnostics) diagnostics->device(adapter);
+#ifdef SONY2FUJI_ENABLE_DIRECTML
+        provider.luid = adapter.luid;
+        uint64_t vramBudget = adapter.memoryBudget;
+        uint64_t vramUsage = adapter.memoryUsage;
+        queryAdapterVram(provider.luid, vramBudget, vramUsage);
+        if (diagnostics && vramBudget > 0u) {
+            diagnostics->field("vram_budget_bytes", vramBudget);
+            diagnostics->field("vram_usage_bytes", vramUsage);
+            diagnostics->field("vram_available_bytes", vramBudget > vramUsage ? (vramBudget - vramUsage) : 0ull);
+        }
+        options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+        const OrtDmlApi* dml = nullptr;
+        Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&dml)));
+        const auto runtime = acquireSharedDmlRuntime(provider.luid);
+        provider.keepAlive = runtime;
+        if (runtime && runtime->dmlDevice && runtime->queue) {
+            Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML1(
+                options, runtime->dmlDevice.Get(), runtime->queue.Get()));
+        } else {
+            Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
+        }
+        options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
+#endif
+    }
+}
+
 GraphSignature graphSignature(GraphKind kind, int size) {
     if (size < 16 || size > 2048 || size % 8) throw std::invalid_argument("invalid DualDn tile size");
     const std::vector<int64_t> raw{1, 4, size, size}, rgb{1, 3, size, size};
@@ -203,16 +261,12 @@ struct OnnxGraph::Impl {
     };
 
     // Declared before session so Ort::Session releases its DML references before SharedDmlRuntime tears down.
-#ifdef SONY2FUJI_ENABLE_DIRECTML
-    std::shared_ptr<SharedDmlRuntime> dmlRuntime;
-    std::string adapterLuid;
-#endif
+    HardwareProvider provider;
     Ort::Session session{nullptr};
     Ort::RunOptions runOptions;
     Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
     std::string outputName;
-    std::string backend;
     std::vector<std::vector<int64_t>> inputShapes;
     std::vector<int64_t> outputShape;
     std::vector<size_t> inputCounts;
@@ -246,65 +300,14 @@ struct OnnxGraph::Impl {
         options.DisablePerSessionThreads();
         options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        backend = requested == Backend::DirectML ? "DirectML" :
-                  requested == Backend::LinuxGpu ? "LinuxGPU" :
-                  requested == Backend::WebGpu ? "WebGPU" : "CPU";
+        provider.name = requested == Backend::DirectML ? "DirectML" :
+                        requested == Backend::LinuxGpu ? "LinuxGPU" :
+                        requested == Backend::WebGpu ? "WebGPU" : "CPU";
         try {
-            if (requested == Backend::LinuxGpu) {
-                auto adapter = execution.device ? *execution.device : findLinuxAiAdapter();
-                if (execution.device) {
-                    const auto current = enumerateLinuxAiAdapters();
-                    const auto found = std::find_if(current.begin(), current.end(), [&](const auto& value) {
-                        return value.id == adapter.id && value.luid == adapter.luid &&
-                               value.provider == adapter.provider && value.available;
-                    });
-                    if (found == current.end())
-                        throw std::runtime_error("The selected AI GPU changed or became unavailable");
-                    adapter = *found;
-                }
-                if (diagnostics) diagnostics->device(adapter);
-                backend = adapter.provider.empty() ? "LinuxGPU" : adapter.provider;
-                appendLinuxAiExecutionProvider(sharedOrtEnvironment(), options, adapter, diagnostics);
-            } else if (requested == Backend::WebGpu) {
-                (void)sharedOrtEnvironment();  // 这个提供者在登记时就要写日志，环境必须先建好
-                options.AppendExecutionProvider("WebGPU", std::unordered_map<std::string, std::string>{});
-                options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-            } else if (requested == Backend::DirectML) {
-                auto adapter = execution.device ? *execution.device : findDirectMLAdapter();
-                if (execution.device) {
-                    const auto current = enumerateDirectMLAdapters();
-                    const auto found = std::find_if(current.begin(),current.end(),[&](const auto& value) {
-                        return value.id == adapter.id && value.luid == adapter.luid && value.available;
-                    });
-                    if (found == current.end()) throw std::runtime_error("The selected AI GPU changed or became unavailable");
-                    adapter = *found;
-                }
-                if (diagnostics) diagnostics->device(adapter);
-#ifdef SONY2FUJI_ENABLE_DIRECTML
-                adapterLuid = adapter.luid;
-                uint64_t vramBudget = adapter.memoryBudget;
-                uint64_t vramUsage = adapter.memoryUsage;
-                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
-                if (diagnostics && vramBudget > 0u) {
-                    diagnostics->field("vram_budget_bytes", vramBudget);
-                    diagnostics->field("vram_usage_bytes", vramUsage);
-                    diagnostics->field("vram_available_bytes", vramBudget > vramUsage ? (vramBudget - vramUsage) : 0ull);
-                }
-                options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
-                const OrtDmlApi* dml = nullptr;
-                Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&dml)));
-                dmlRuntime = acquireSharedDmlRuntime(adapterLuid);
-                if (dmlRuntime && dmlRuntime->dmlDevice && dmlRuntime->queue) {
-                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML1(
-                        options, dmlRuntime->dmlDevice.Get(), dmlRuntime->queue.Get()));
-                } else {
-                    Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(options, adapter.index));
-                }
-                options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
-                // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
-                if (kind == GraphKind::SubjectMask) options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
-#endif
-            }
+            appendHardwareProvider(options, requested, execution, provider);
+            // 不把整张图融合成一个节点：1024 档的显存从 8.8 GB 降到 3.6 GB，每张只多花约 0.1 秒。
+            if (requested == Backend::DirectML && kind == GraphKind::SubjectMask)
+                options.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
             session = Ort::Session(sharedOrtEnvironment(), std::filesystem::u8path(path).c_str(), options);
         } catch (const Ort::Exception& error) {
             auto detail = nativeErrorText(error.what());
@@ -315,7 +318,7 @@ struct OnnxGraph::Impl {
 #ifdef SONY2FUJI_ENABLE_DIRECTML
             if (requested == Backend::DirectML) {
                 uint64_t vramBudget = 0, vramUsage = 0;
-                queryAdapterVram(adapterLuid, vramBudget, vramUsage);
+                queryAdapterVram(provider.luid, vramBudget, vramUsage);
                 detail = enrichDirectMLMemoryError(
                     detail, kind == GraphKind::Raw || kind == GraphKind::RGB, vramBudget, vramUsage);
             }
@@ -323,7 +326,7 @@ struct OnnxGraph::Impl {
             if (requested == Backend::LinuxGpu) {
                 detail = enrichLinuxAiMemoryError(detail, kind == GraphKind::Raw || kind == GraphKind::RGB, 0, 0);
             }
-            throw std::runtime_error(std::string("Cannot initialize ") + backend + " graph: " + detail);
+            throw std::runtime_error(std::string("Cannot initialize ") + provider.name + " graph: " + detail);
         }
         if (session.GetInputCount() != inputNames.size() || session.GetOutputCount() != 1)
             throw ModelContractError("DualDn graph input/output count mismatch");
@@ -370,7 +373,7 @@ struct OnnxGraph::Impl {
 OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend backend, AIExecution execution)
     : impl_(std::make_unique<Impl>(path, kind, size, backend, execution)) {}
 OnnxGraph::~OnnxGraph() = default;
-std::string OnnxGraph::backend() const { return impl_->backend; }
+std::string OnnxGraph::backend() const { return impl_->provider.name; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
 void OnnxGraph::terminate() noexcept {
     try { impl_->runOptions.SetTerminate(); } catch (...) {}
@@ -422,14 +425,14 @@ const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& 
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
         auto detail = nativeErrorText(error.what());
 #ifdef SONY2FUJI_ENABLE_DIRECTML
-        if (impl_->backend == "DirectML") {
+        if (impl_->provider.name == "DirectML") {
             uint64_t vramBudget = 0, vramUsage = 0;
-            queryAdapterVram(impl_->adapterLuid, vramBudget, vramUsage);
+            queryAdapterVram(impl_->provider.luid, vramBudget, vramUsage);
             detail = enrichDirectMLMemoryError(
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, vramBudget, vramUsage);
         }
 #endif
-        if (isLinuxGpuProducerName(impl_->backend)) {
+        if (isLinuxGpuProducerName(impl_->provider.name)) {
             detail = enrichLinuxAiMemoryError(
                 detail, impl_->kind == GraphKind::Raw || impl_->kind == GraphKind::RGB, 0, 0);
         }

@@ -66,10 +66,12 @@ bool isDiscreteFromMeta(const std::unordered_map<std::string, std::string>& meta
     return val == "1" || val == "true" || val == "discrete";
 }
 
-std::unordered_map<std::string, std::string> epOptionsFor(const std::string& provider) {
+std::unordered_map<std::string, std::string> epOptionsFor(const std::string& provider, bool saveMemory) {
     if (provider == "CUDA") return {{"use_tf32", "0"}, {"cudnn_conv_algo_search", "HEURISTIC"}};
-    if (provider == "WebGPU") return {{"preferredLayout", "NCHW"}};
-    return {};
+    if (provider != "WebGPU") return {};
+    std::unordered_map<std::string, std::string> options{{"preferredLayout", "NCHW"}};
+    if (saveMemory) options["storageBufferCacheMode"] = "disabled";
+    return options;
 }
 
 struct PluginRegistry {
@@ -165,12 +167,12 @@ LinuxEpDeviceInfo describeEpDevice(const Ort::ConstEpDevice& epDev, const std::v
 }
 
 void configureGpuOnly(Ort::Env& env, Ort::SessionOptions& options, const Ort::ConstEpDevice& epDev,
-                      const std::string& provider) {
+                      const std::string& provider, bool saveMemory = false) {
     options.DisableMemPattern().DisableCpuMemArena().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     options.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
     std::vector<Ort::ConstEpDevice> single;
     single.push_back(epDev);
-    options.AppendExecutionProvider_V2(env, single, epOptionsFor(provider));
+    options.AppendExecutionProvider_V2(env, single, epOptionsFor(provider, saveMemory));
 }
 
 std::vector<LinuxEpDeviceInfo> collectRuntimeEpDevices(Ort::Env& env, const std::vector<LinuxPciGpuInfo>& pciGpus) {
@@ -286,7 +288,8 @@ void appendLinuxAiExecutionProvider(
     Ort::Env& env,
     Ort::SessionOptions& options,
     const DirectMLAdapter& adapter,
-    AIDiagnostics* diagnostics) {
+    AIDiagnostics* diagnostics,
+    bool saveMemory) {
     const auto* provider = findLinuxAiProvider(adapter.provider);
     if (!adapter.available || provider == nullptr) {
         throw std::runtime_error("Selected Linux AI GPU adapter has no available hardware execution provider");
@@ -305,7 +308,7 @@ void appendLinuxAiExecutionProvider(
         throw std::runtime_error("The " + adapter.provider +
                                  " provider that was checked for this GPU is no longer the one loaded");
     }
-    configureGpuOnly(env, options, matches.front(), adapter.provider);
+    configureGpuOnly(env, options, matches.front(), adapter.provider, saveMemory);
     if (diagnostics) diagnostics->field("selected_provider_build", adapter.providerBuild);
 }
 
@@ -320,7 +323,7 @@ std::string linuxAiDevicesJSON(bool) {
     return formatLinuxAiDevicesJSON({}, "Linux GPU AI backend is unavailable on this platform");
 }
 std::string linuxAiRuntimeVersion(const DirectMLAdapter*) { return "linux-gpu-v2:unavailable"; }
-void appendLinuxAiExecutionProvider(Ort::Env&, Ort::SessionOptions&, const DirectMLAdapter&, AIDiagnostics*) {
+void appendLinuxAiExecutionProvider(Ort::Env&, Ort::SessionOptions&, const DirectMLAdapter&, AIDiagnostics*, bool) {
     throw std::runtime_error("Linux GPU AI backend is unavailable on this platform");
 }
 

@@ -1,10 +1,10 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
-> **Scope**: `lutools/src/` (557 files across 8 unidirectional layers + independent `analog/` plugin).
-> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
+> **Scope**: `lutools/src/` (568 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`569/569` bijection, `1485/1485` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
-This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
+This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 569-file bijection table enforced by `verify_arch_dag_map.py --strict`.
 
 ---
 
@@ -18,10 +18,10 @@ This document specifies the 8-layer unidirectional `#include` DAG for `lutools/s
 | **Layer 2** | `lutools/src/platform/` | 7 | OS file locks, host page size, host memory admission, UTF-8 NFC normalization |
 | **Layer 3** | `lutools/src/codecs/` | 69 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
 | **Layer 4** | `lutools/src/domain/` | 154 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
-| **Layer 5** | `lutools/src/backends/` | 175 | Execution backends: `cpu_hwy` (10), `gpu/common` (40), `gpu/metal` (33), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (47) |
+| **Layer 5** | `lutools/src/backends/` | 180 | Execution backends: `cpu_hwy` (10), `gpu/common` (40), `gpu/metal` (33), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (52) |
 | **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
-| **Layer 6** | `lutools/src/pipeline/` | 54 | SDR (`pipeline/sdr/`, 40), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
-| **Layer 7** | `lutools/src/ffi/` | 31 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
+| **Layer 6** | `lutools/src/pipeline/` | 60 | SDR (`pipeline/sdr/`, 46), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
+| **Layer 7** | `lutools/src/ffi/` | 33 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
 | **Layer 8** | `lutools/src/cli/` | 13 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
 
 ---
@@ -33,10 +33,10 @@ Every `#include` under `lutools/src/` MUST point strictly downward (same-layer o
 ```mermaid
 flowchart TD
     L8["Layer 8: cli/ (13)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
-    L7["Layer 7: ffi/ (29)"] --> L6["Layer 6: pipeline/ (52)"]
-    L6 --> L5["Layer 5: backends/ (170: cpu_hwy, gpu, ai)"]
+    L7["Layer 7: ffi/ (33)"] --> L6["Layer 6: pipeline/ (60)"]
+    L6 --> L5["Layer 5: backends/ (180: cpu_hwy, gpu, ai)"]
     L6 --> AN["Plugin: analog/ (17, analog_engine_entry.h only)"]
-    L6 --> L4["Layer 4: domain/ (141)"]
+    L6 --> L4["Layer 4: domain/ (154)"]
     L6 --> L3["Layer 3: codecs/ (69)"]
     L5 --> L4
     L5 --> L2["Layer 2: platform/ (7)"]
@@ -61,10 +61,10 @@ flowchart TD
 | **Layer 2: `platform/`** | 7 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 3: `codecs/`** | 69 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 4: `domain/`** | 154 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 5: `backends/`** | 175 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 5: `backends/`** | 180 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 6: `pipeline/`** | 54 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
-| **Layer 7: `ffi/`** | 31 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
+| **Layer 6: `pipeline/`** | 60 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
+| **Layer 7: `ffi/`** | 33 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
 | **Layer 8: `cli/`** | 13 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
 
 ### 2.2 Subdirectory Topology (`codecs/`, `domain/`, `backends/`, `pipeline/`)
@@ -72,23 +72,23 @@ flowchart TD
 Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directory_topology.py`):
 
 - `codecs/` (69): `codecs/hdr/` (16), `codecs/raster/` (24), `codecs/raw/` (29).
-- `domain/` (141):
+- `domain/` (154):
   - `domain/gpu_plan/` (7): VRAM tier planner (`gpu_execution_plan.*`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h`).
-  - `domain/recipe/` (25): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
+  - `domain/recipe/` (27): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
   - `domain/store/` (27): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
   - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
   - `domain/tone/` (10): `photo_auto_adjust.*`, `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
   - `domain/geometry/` (11): `photo_geometry.*`, `inspection_overlay.*`, `display_lens_correction.*`, `lens_correction.cpp`, `raw_focus_point.*`, `viewport_pyramid.*`.
   - `domain/effects/` (33): `raster_mask*`, `subject_mask_plan.*`, `object/` (4), `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
   - `domain/hdr/` (6): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_rendering_types.h`, `hdr_pipeline_types.h`.
-- `backends/` (170):
+- `backends/` (180):
   - `backends/cpu_hwy/` (10): `simd_hwy.*`, `lut_hwy.*`, `photo_color_hwy.*`, `eaw_hwy.*`, `hdr_hwy.*`.
   - `backends/gpu/common/` (40): shared GPU interfaces (`photo_gpu.h`, `hdr_gpu.*`, `denoise.*`, `compute_denoise.*`, `eaw_gpu.*`, `lut_gpu*`), allocators/policies (`d3d11_allocator.*`, `dxgi_adapter_policy.*`, `metal_texture_limits.h`, `metal_library_loader.h`), band planners, and shared `*shader*.h`.
   - `backends/gpu/metal/` (33): `metal_*`, `photo_metal_shaders.h`, `metal_stats.*`.
   - `backends/gpu/gles/` (23): `gles_*`.
   - `backends/gpu/d3d11/` (22): `d3d11_*` (excluding `d3d11_allocator.*` in `backends/gpu/common/`).
-  - `backends/ai/` (47): `subject/`, `linux/`, `android_ort_loader.cpp`, `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
-- `pipeline/` (54): `pipeline/sdr/` (40), `pipeline/hdr/` (10), `pipeline/tether/` (4).
+  - `backends/ai/` (52): `subject/`, `object/` (4), `linux/`, `stop_watch.h`, `android_ort_loader.cpp`, `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
+- `pipeline/` (60): `pipeline/sdr/` (46), `pipeline/hdr/` (10), `pipeline/tether/` (4).
 
 ### 2.3 `analog/` Independent Plugin Contract
 
@@ -119,9 +119,9 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ---
 
-## 4. Complete File-by-File Bijection Table (533 Files)
+## 4. Complete File-by-File Bijection Table (569 Files)
 
-Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 558 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 569 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -174,6 +174,10 @@ Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/ai/network_graph.h` | `lutools/src/backends/ai/network_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/noise_profile.cpp` | `lutools/src/backends/ai/noise_profile.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/noise_profile.h` | `lutools/src/backends/ai/noise_profile.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/object/object_model.cpp` | `lutools/src/backends/ai/object/object_model.cpp` | Layer 5 (`backends`) | Finds the object selection model in its download folder |
+| `lutools/src/backends/ai/object/object_networks.h` | `lutools/src/backends/ai/object/object_networks.h` | Layer 5 (`backends`) | Table of the networks behind object selection |
+| `lutools/src/backends/ai/object/object_networks_apple.mm` | `lutools/src/backends/ai/object/object_networks_apple.mm` | Layer 5 (`backends`) | SAM 2.1 on Core ML and the Vision foreground masks for macOS and iOS |
+| `lutools/src/backends/ai/object/object_networks_onnx.cpp` | `lutools/src/backends/ai/object/object_networks_onnx.cpp` | Layer 5 (`backends`) | SAM 2.1 on ONNX Runtime for Android, Windows and Linux |
 | `lutools/src/backends/ai/onnx_graph.cpp` | `lutools/src/backends/ai/onnx_graph.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/onnx_graph.h` | `lutools/src/backends/ai/onnx_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/backends/ai/raw_noise_estimate.cpp` | `lutools/src/backends/ai/raw_noise_estimate.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
@@ -186,6 +190,7 @@ Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/backends/ai/linux/linux_ai_probe.h` | `lutools/src/backends/ai/linux/linux_ai_probe.h` | Layer 5 (`backends`) | Convolution self-test that proves a GPU execution provider runs and computes correctly |
 | `lutools/src/backends/ai/linux/vulkan_probe.cpp` | `lutools/src/backends/ai/linux/vulkan_probe.cpp` | Layer 5 (`backends`) | Vulkan device list used to reject software GPUs (Linux and Android) |
 | `lutools/src/backends/ai/android_ort_loader.cpp` | `lutools/src/backends/ai/android_ort_loader.cpp` | Layer 5 (`backends`) | Loads the packaged ONNX Runtime on first use (Android) |
+| `lutools/src/backends/ai/stop_watch.h` | `lutools/src/backends/ai/stop_watch.h` | Layer 5 (`backends`) | Polls a cancel callback while a network runs |
 | `lutools/src/backends/ai/subject/subject_mask_errors.cpp` | `lutools/src/backends/ai/subject/subject_mask_errors.cpp` | Layer 5 (`backends`) | Sorts ONNX Runtime errors into subject selection results |
 | `lutools/src/backends/ai/subject/subject_mask_network.cpp` | `lutools/src/backends/ai/subject/subject_mask_network.cpp` | Layer 5 (`backends`) | Runs the subject selection network on a hardware GPU |
 | `lutools/src/backends/ai/subject/subject_mask_network.h` | `lutools/src/backends/ai/subject/subject_mask_network.h` | Layer 5 (`backends`) | Runs the subject selection network on a hardware GPU |
@@ -601,6 +606,8 @@ Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/ffi/hdr_session.h` | `lutools/src/ffi/hdr_session.h` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/inspection_c.cpp` | `lutools/src/ffi/inspection_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/lut_compatibility_c.cpp` | `lutools/src/ffi/lut_compatibility_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
+| `lutools/src/ffi/object_mask_ffi.cpp` | `lutools/src/ffi/object_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_object_* C ABI entrypoints |
+| `lutools/src/ffi/object_mask_handle.h` | `lutools/src/ffi/object_mask_handle.h` | Layer 7 (`ffi`) | Private layout of the opaque sony2fuji_object_session |
 | `lutools/src/ffi/raw_focus_point_c.cpp` | `lutools/src/ffi/raw_focus_point_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/raster_mask_ffi.cpp` | `lutools/src/ffi/raster_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_raster_mask_* C ABI entrypoints |
 | `lutools/src/ffi/subject_mask_ffi.cpp` | `lutools/src/ffi/subject_mask_ffi.cpp` | Layer 7 (`ffi`) | sony2fuji_subject_mask_* C ABI entrypoints |
@@ -638,6 +645,10 @@ Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/pipeline/sdr/gpu_admission.h` | `lutools/src/pipeline/sdr/gpu_admission.h` | Layer 6 (`pipeline`) | GPU admission policy evaluator |
 | `lutools/src/pipeline/sdr/gpu_capabilities.cpp` | `lutools/src/pipeline/sdr/gpu_capabilities.cpp` | Layer 6 (`pipeline`) | Sink 4: pipeline facade wrapping SDR GPU capability/stats backends for FFI |
 | `lutools/src/pipeline/sdr/gpu_capabilities.h` | `lutools/src/pipeline/sdr/gpu_capabilities.h` | Layer 6 (`pipeline`) | Sink 4: pipeline facade header for FFI SDR GPU capabilities & stats |
+| `lutools/src/pipeline/sdr/masks/mask_gpu_queue.cpp` | `lutools/src/pipeline/sdr/masks/mask_gpu_queue.cpp` | Layer 6 (`pipeline`) | One turn at a time on the GPU for subject and object selection |
+| `lutools/src/pipeline/sdr/masks/mask_gpu_queue.h` | `lutools/src/pipeline/sdr/masks/mask_gpu_queue.h` | Layer 6 (`pipeline`) | One turn at a time on the GPU for subject and object selection |
+| `lutools/src/pipeline/sdr/masks/object_mask_session.cpp` | `lutools/src/pipeline/sdr/masks/object_mask_session.cpp` | Layer 6 (`pipeline`) | Object selection session: photo features, answered prompts, edge refinement and fallbacks |
+| `lutools/src/pipeline/sdr/masks/object_mask_session.h` | `lutools/src/pipeline/sdr/masks/object_mask_session.h` | Layer 6 (`pipeline`) | Object selection session: photo features, answered prompts, edge refinement and fallbacks |
 | `lutools/src/pipeline/sdr/noise_aware_sharpen.cpp` | `lutools/src/pipeline/sdr/noise_aware_sharpen.cpp` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
 | `lutools/src/pipeline/sdr/noise_aware_sharpen.h` | `lutools/src/pipeline/sdr/noise_aware_sharpen.h` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
 | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline look/LUT stage executor |

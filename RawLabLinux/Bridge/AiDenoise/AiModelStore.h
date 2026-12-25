@@ -36,6 +36,8 @@ public:
     AiModelResult downloadAndInstall(const std::atomic<bool>& cancelled, const StageCallback& onStage);
     AiModelResult importArchive(const QString& archivePath, const std::atomic<bool>& cancelled, const StageCallback& onStage);
     AiModelResult removeDownloaded();
+    // 已装好的和没下完的一共占多少空间。
+    uint64_t usedBytes() const;
 
 private:
     AiModelResult prepareStorage() const;

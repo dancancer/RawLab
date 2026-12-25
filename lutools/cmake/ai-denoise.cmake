@@ -65,6 +65,20 @@ if(BUILD_TESTING OR SONY2FUJI_ENABLE_AI_DENOISE)
             LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
+            NAME object_mask
+            SOURCES tests/ai/object_mask_tests.cpp
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} third_party
+            LIBRARIES sony2fuji_core
+            LABELS ai ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        # 需要真实显卡和下载的模型，手工运行；只用公开的 C 接口。
+        add_executable(object_mask_probe EXCLUDE_FROM_ALL tests/ai/object_mask_probe.cpp)
+        if(TARGET sony2fuji)
+            target_link_libraries(object_mask_probe PRIVATE sony2fuji)
+        else()
+            target_link_libraries(object_mask_probe PRIVATE sony2fuji_core)
+        endif()
+        rawlab_add_test(
             NAME dualdn_gpu_policy
             SOURCES tests/dualdn_gpu_policy_tests.cpp src/backends/ai/network_graph.cpp
             INCLUDES src include
@@ -193,7 +207,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         set_source_files_properties(src/backends/ai/coreml_graph.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(rawlab_dualdn_runtime PUBLIC "-framework CoreML" "-framework Foundation")
     else()
-        target_sources(rawlab_dualdn_runtime PRIVATE src/backends/ai/coreml_graph_stub.cpp)
+        target_sources(rawlab_dualdn_runtime PRIVATE src/backends/ai/coreml_graph_stub.cpp src/backends/ai/object/object_networks_onnx.cpp)
         if(UNIX AND NOT WIN32 AND NOT ANDROID)
             target_link_libraries(rawlab_dualdn_runtime PUBLIC ${CMAKE_DL_LIBS})
         endif()
@@ -369,6 +383,7 @@ if(ANDROID AND SONY2FUJI_ENABLE_SUBJECT_MASK)
     endif()
     # 不链接 libonnxruntime.so：由 android_ort_loader.cpp 在第一次使用时加载。
     add_library(rawlab_subject_mask_runtime STATIC src/backends/ai/subject/subject_mask_network.cpp src/backends/ai/subject/subject_mask_errors.cpp
+        src/backends/ai/object/object_networks_onnx.cpp
         src/backends/ai/android_ort_loader.cpp src/backends/ai/onnx_graph.cpp src/backends/ai/ai_diagnostics.cpp
         src/backends/ai/model_sha256.cpp src/backends/ai/directml_device.cpp src/backends/ai/directml_device_policy.cpp
         src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/linux/vulkan_probe.cpp)

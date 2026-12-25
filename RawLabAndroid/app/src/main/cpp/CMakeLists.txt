@@ -90,3 +90,7 @@ target_link_libraries(rawlab_mobile_budget_tests PRIVATE sony2fuji_core EGL GLES
 add_executable(rawlab_subject_mask_probe EXCLUDE_FROM_ALL "${REPO}/RawLabAndroid/tests/subject_mask_probe.cpp")
 target_include_directories(rawlab_subject_mask_probe PRIVATE "${REPO}/lutools/include")
 target_link_libraries(rawlab_subject_mask_probe PRIVATE sony2fuji_core)
+
+add_executable(rawlab_object_mask_probe EXCLUDE_FROM_ALL "${REPO}/lutools/tests/ai/object_mask_probe.cpp")
+target_include_directories(rawlab_object_mask_probe PRIVATE "${REPO}/lutools/include")
+target_link_libraries(rawlab_object_mask_probe PRIVATE sony2fuji_core)

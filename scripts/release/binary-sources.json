@@ -1,0 +1,63 @@
+{
+  "onnxruntime-1.23": {
+    "binary": "the MPL-2.0 files in ONNX Runtime 1.23.2 for macOS and 1.23.0 for Windows, which are the same in both",
+    "pinned_in": {
+      "RawLabMac/build.sh": "d306d2bc768540766c7ed8a1e0ff05d2870c77a934ebeee4a7bafa1b732ef299",
+      "RawLabWindows/scripts/build-ai-dependencies.ps1": "a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7"
+    },
+    "sources": {
+      "https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip": "6a60d76351f97132669daeeb721d6bf14b008101883ad2d687a3201c5c461eb0",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h": "0abf19a83eedf5d53de6b87679991bbd023d7c9f0e2b7832402cc9deb574cb19",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/include/onnxruntime/core/platform/Barrier.h": "536e79c70c3f9420209793aeff41d923f174b9803fb5872b8bd356859a5abc18"
+    }
+  },
+  "onnxruntime-1.31.1": {
+    "binary": "the MPL-2.0 files in ONNX Runtime 1.31.1, for Android builds with subject selection. `RawLabAndroid/scripts/build-onnxruntime.sh` builds it from Microsoft's repository",
+    "pinned_in": {
+      "RawLabAndroid/scripts/onnxruntime.properties": "b7f2149cce8c81980dc434dbbfd0bb3778270329a8273a4c9d6c5635736a4ec0"
+    },
+    "sources": {
+      "https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip": "6a60d76351f97132669daeeb721d6bf14b008101883ad2d687a3201c5c461eb0",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/cmake/patches/eigen/s390x-build.patch": "6d41f4504f665bc591336c668a1aa16ffc5e0f02fe9c2f9c46c6f5660b54c849",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/cmake/patches/eigen/s390x-build-werror.patch": "a1a7b0ca8382cb00542587b6bc725f59abd59ad5bb491825f7876ad6e344ef0b",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h": "030b6c3d8ff11add5ecb5d5d148facb60e6567fefea7e5b8ef54f55ee3f5e916",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/include/onnxruntime/core/platform/Barrier.h": "536e79c70c3f9420209793aeff41d923f174b9803fb5872b8bd356859a5abc18"
+    }
+  },
+  "okhttp-4.12.0": {
+    "binary": "the Public Suffix List (MPL-2.0) in OkHttp for Android",
+    "pinned_in": {
+      "RawLabAndroid/app/build.gradle.kts": "com.squareup.okhttp3:okhttp:4.12.0"
+    },
+    "sources": {
+      "https://raw.githubusercontent.com/square/okhttp/parent-4.12.0/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat": "e8b273972eb5a70e888bd3e7d7c5b9b04e600a59d69def9136a74d70ae6fcdd3"
+    }
+  },
+  "exiftool-13.59": {
+    "binary": "Perl 5.32.1 with updated modules, GNU MP and the GCC 8.3.0 runtime (GPL, LGPL) in ExifTool for Windows. They come from Strawberry Perl 5.32.1.1. `2fec1f422ff8cc016d3e7cf8a9d3dbdfb1e4d5b8.tar.gz` is mingw-builds, with the GCC build script and 13 of its 14 patches; `KMX-relocate-hack.patch` was not found. Strawberry's build files for Perl are in `share/perl-5.32` of https://github.com/StrawberryPerl/Perl-Dist-Strawberry",
+    "pinned_in": {
+      "RawLabWindows/scripts/build-exiftool.ps1": "577257dd22baebe77157d905792d6ed2c5916cd03aa627f40b2175db12110ac6"
+    },
+    "sources": {
+      "https://ftp.gnu.org/gnu/gmp/gmp-6.1.2.tar.xz": "87b565e89a9a684fe4ebeeddb8399dce2599f9c9049854ca8c0dfbdea0e21912",
+      "https://cpan.metacpan.org/authors/id/P/PJ/PJACKLAM/Math-BigInt-GMP-1.6007.tar.gz": "5d725e6d20ccb37e072673628f0b0dd10e5dd011619f70f50ad58aded454c01f",
+      "https://ftp.gnu.org/gnu/gcc/gcc-8.3.0/gcc-8.3.0.tar.xz": "64baadfe6cc0f4947a84cb12d7f0dfaf45bb58b7e92461639596c21e02d97d2c",
+      "https://github.com/niXman/mingw-builds/archive/2fec1f422ff8cc016d3e7cf8a9d3dbdfb1e4d5b8.tar.gz": "6d4e1799c4faae2a126bda1e2613beed2e201eb11e61de6b8b984591d5e113ba",
+      "https://www.cpan.org/src/5.0/perl-5.32.1.tar.xz": "57cc47c735c8300a8ce2fa0643507b44c4ae59012bfdad0121313db639e02309",
+      "https://cpan.metacpan.org/authors/id/T/TO/TODDR/IO-1.45.tar.gz": "3b104b3a86ad2b7ed760e0ef4a35a6e16a67f3f4c24d2f661654dfbe5272e100",
+      "https://cpan.metacpan.org/authors/id/N/NE/NEZUMI/Unicode-LineBreak-2019.001.tar.gz": "486762e4cacddcc77b13989f979a029f84630b8175e7fef17989e157d4b6318a",
+      "https://cpan.metacpan.org/authors/id/B/BU/BULKDD/Win32/Win32-API-0.84.tar.gz": "839b30b01b9b1bc260b5e6a0c8956d90438d8c301180069c515613d76d501f50",
+      "https://cpan.metacpan.org/authors/id/G/GR/GRIAN/Win32-FindFile-0.15.tar.gz": "bfd4ef029f0a0e0d0c952d8bdc1bbfdf1ca63e4bb120752d35597e4e9a6e9578",
+      "https://cpan.metacpan.org/authors/id/M/MI/MIK/CryptX-0.069.tar.gz": "b5503a35046a973174234a823dba63403b080957c4a370d60d66aa7c7587d850",
+      "https://cpan.metacpan.org/authors/id/M/MG/MGV/IO-Compress-Brotli-0.004001.tar.gz": "8ba5c0167e966f487bde159c18bc1b3486528013b3235d39f2fcb375ca4bf410",
+      "https://cpan.metacpan.org/authors/id/P/PM/PMQS/Compress-Raw-Lzma-2.100.tar.gz": "5cef2d8ff53ab0361b5afb827b9d7e00d230bdbad577955622c43f933294f42b",
+      "https://cpan.metacpan.org/authors/id/P/PM/PMQS/Compress-Raw-Zlib-2.100.tar.gz": "9fc6016cb2b07a1a41794f0c555e4449d16979716a8b4c704e86bbaaaa15992a",
+      "https://cpan.metacpan.org/authors/id/P/PM/PMQS/Compress-Raw-Bzip2-2.100.tar.gz": "2f1fe7ef2bf7cf87c8dbc82a605fd4a1411997858d802d0b1ead4745955cda04",
+      "https://cpan.metacpan.org/authors/id/D/DA/DANKOGAI/Encode-3.08.tar.gz": "ed063d01d01a140a3a3ec0aeba2f2b4849a35c18ca96ac231a5d7c7d54d17b5b",
+      "https://cpan.metacpan.org/authors/id/T/TO/TODDR/Digest-MD5-2.58.tar.gz": "7d0201977a76ad390a7fbcce1f159278599dcb34de123246bea0c6338dd7f714",
+      "https://cpan.metacpan.org/authors/id/P/PE/PEVANS/Socket-2.031.tar.gz": "c7bc60af60c1cce36fb83866ac8108a3d937c50e62493240d858df0eb6f4bcd2",
+      "https://cpan.metacpan.org/authors/id/C/CA/CAPOEIRAB/MIME-Base64-3.16.tar.gz": "77f73d6f7aeb8d33be08b0d8c2617f9b6c77fb7fc45422d507ca8bafe4246017",
+      "https://cpan.metacpan.org/authors/id/J/JD/JDB/Win32-0.54.tar.gz": "8284523fd48312fae6616fea42c71bfdba9e10a6ed2a89143f39915f1a6ffb9d"
+    }
+  }
+}

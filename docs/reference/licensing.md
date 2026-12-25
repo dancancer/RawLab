@@ -17,10 +17,13 @@ implied warranties of merchantability or fitness for a particular purpose.
 
 Release packages include `RawLab-GPL-3.0.txt`,
 `RawLab-Aliyun-RUM-Exception.txt`, `RawLab-Analog-Exception.txt` and this notice. The release tag identifies
-the corresponding project source; the release source archive also includes
-pinned native dependency sources and the scripts needed to rebuild them,
-subject to the narrow exception below. Signing keys, build-machine
-credentials and personal RAW files are not distributed.
+the corresponding project source; from 0.19.0 on, the release source archive also
+includes pinned native dependency sources in `dependency-sources/`, next to the
+scripts needed to rebuild them, subject to the narrow exception below. It also
+holds the source of GPL, LGPL and MPL parts of ready-made programs. Its README
+links to the Adobe DNG SDK, which is not in the archive.
+`scripts/release/source_archive.py` writes that archive. Signing keys,
+build-machine credentials and personal RAW files are not distributed.
 
 The Linux AppImage is a public download from 0.19.0 on. It carries `LICENSE`,
 `LICENSE-RAWLAB-ANALOG-EXCEPTION`, this notice and the Linux dependency notices
@@ -213,6 +216,21 @@ Android builds that support subject selection include ONNX Runtime 1.31.1 (MIT)
 with Dawn (BSD 3-Clause), built from unmodified source by
 `RawLabAndroid/scripts/build-onnxruntime.sh`. Their notices are in the
 application under `licenses/onnxruntime`.
+
+## Object Selection Model
+
+Object selection uses conversions of the SAM 2.1 Hiera small checkpoint from
+[facebookresearch/sam2](https://github.com/facebookresearch/sam2), revision
+`2b90b9f5ceec907a1c18123530e92e794ad901a4`: Core ML for macOS and iOS, ONNX for
+Android, Linux and Windows. The project states that its Apache License 2.0
+covers the checkpoints. Applications do not include the model. The catalog pins
+one download for each form, and each download contains the full licence and
+`SAM2-NOTICE.txt`, which lists what was changed. The conversions come from
+`lutools/tools/object_mask/export.py` and `coreml.py`; the ONNX files are
+reproducible byte for byte, the compiled Core ML files are not.
+
+On Android, Linux and Windows the edges of a selection are refined with the
+BiRefNet_lite models described above, macOS and iOS use the Vision framework.
 
 ## Historical MIT Notice
 

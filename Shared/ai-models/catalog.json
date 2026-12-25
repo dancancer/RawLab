@@ -513,6 +513,168 @@
           "sha256": "78bdd319b71f6640e428f594fbf3c63b8906cc7639822b014bc409d66c30435f"
         }
       ]
+    },
+    "object-mask-coreml": {
+      "schemaVersion": 1,
+      "platform": "object-mask-coreml",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz",
+      "archiveName": "rawlab-ai-object-mask-coreml-c5877e89e410.tar.gz",
+      "archiveSha256": "c5877e89e4109b20bbcca459c44879781ca6231c40325f700912345f9f35579e",
+      "archiveBytes": 84502314,
+      "manifestSha256": "2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893",
+      "unpackedBytes": 92177753,
+      "entries": [
+        {
+          "path": "SAM2-LICENSE.txt",
+          "kind": "file",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "path": "SAM2-NOTICE.txt",
+          "kind": "file",
+          "bytes": 970,
+          "sha256": "3fc43383560ca1291edec3427548d75931132233665e536d3b471f0b84f1bd7a"
+        },
+        {
+          "path": "decoder.mlmodelc",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "decoder.mlmodelc/analytics",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "decoder.mlmodelc/analytics/coremldata.bin",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "b36ecae857c8de5082973982b98fc632090fc90a78207ea7137c370e81dc6e0d"
+        },
+        {
+          "path": "decoder.mlmodelc/coremldata.bin",
+          "kind": "file",
+          "bytes": 579,
+          "sha256": "259ab516a7f378fac7efe66867e1b8cb722d21d90e833b61cf20ade2c140fd05"
+        },
+        {
+          "path": "decoder.mlmodelc/metadata.json",
+          "kind": "file",
+          "bytes": 4613,
+          "sha256": "75264cd4414463ae051774d4e9775881e9dd9fdb6d75205188c42b5887877cd7"
+        },
+        {
+          "path": "decoder.mlmodelc/model.mil",
+          "kind": "file",
+          "bytes": 123209,
+          "sha256": "52baa3791e2827edf7952a27d0a6c82c1fba08259803ebb6735974c2368ea944"
+        },
+        {
+          "path": "decoder.mlmodelc/weights",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "decoder.mlmodelc/weights/weight.bin",
+          "kind": "file",
+          "bytes": 10501184,
+          "sha256": "9b3eaee41f8749577c4ec89224aa9a8bf663ad31d8071dea30a19e999d486d93"
+        },
+        {
+          "path": "encoder.mlmodelc",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "encoder.mlmodelc/analytics",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "encoder.mlmodelc/analytics/coremldata.bin",
+          "kind": "file",
+          "bytes": 243,
+          "sha256": "a7b242f852e15f3f52dae77226c6cd39a6864b6f4c49563417fe62bce87d3f2e"
+        },
+        {
+          "path": "encoder.mlmodelc/coremldata.bin",
+          "kind": "file",
+          "bytes": 440,
+          "sha256": "72e5e1f0a2fdce5a732927181b06d0fd781d52828559c39f27e603e8573dfb62"
+        },
+        {
+          "path": "encoder.mlmodelc/metadata.json",
+          "kind": "file",
+          "bytes": 2696,
+          "sha256": "c3ff60c15fb2429143b81fac0a59c5470f6a7c5b48b3aeeb13cc64b22b9beb75"
+        },
+        {
+          "path": "encoder.mlmodelc/model.mil",
+          "kind": "file",
+          "bytes": 270978,
+          "sha256": "e263f8ffd1d61cc41e5b33d4c8e1263e2570bf31640208732047b579b2860930"
+        },
+        {
+          "path": "encoder.mlmodelc/weights",
+          "kind": "directory",
+          "bytes": 0
+        },
+        {
+          "path": "encoder.mlmodelc/weights/weight.bin",
+          "kind": "file",
+          "bytes": 81259072,
+          "sha256": "7d392dacecb1701796132135d0c35b0b6cb9446b959d0b74834d695bcaa65fa9"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 2169,
+          "sha256": "2590a84ad2532dc53d4230cce70379e04ad8ff9f7f882ca5d90bc61c1c65e893"
+        }
+      ]
+    },
+    "object-mask-onnx-mixed": {
+      "schemaVersion": 1,
+      "platform": "object-mask-onnx-mixed",
+      "url": "https://github.com/dancancer/RawLab/releases/download/assets-v1/rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz",
+      "archiveName": "rawlab-ai-object-mask-onnx-mixed-18eb3d2d6008.tar.gz",
+      "archiveSha256": "18eb3d2d600815bf7fa75bf6c0b041d3ef6d7d53e5535a8bc632899094714117",
+      "archiveBytes": 73439778,
+      "manifestSha256": "b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd",
+      "unpackedBytes": 79629093,
+      "entries": [
+        {
+          "path": "SAM2-LICENSE.txt",
+          "kind": "file",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "path": "SAM2-NOTICE.txt",
+          "kind": "file",
+          "bytes": 970,
+          "sha256": "3fc43383560ca1291edec3427548d75931132233665e536d3b471f0b84f1bd7a"
+        },
+        {
+          "path": "decoder.onnx",
+          "kind": "file",
+          "bytes": 10618808,
+          "sha256": "4acf3c2918cebd4f301e4946f95758dfd4aa2f8195915b8a645151fd818c240c"
+        },
+        {
+          "path": "encoder.onnx",
+          "kind": "file",
+          "bytes": 68997249,
+          "sha256": "7eac490aa30714cd8d08027617f38ba6daa402f40e98f684e647775988d9744f"
+        },
+        {
+          "path": "manifest.json",
+          "kind": "file",
+          "bytes": 709,
+          "sha256": "b8e6c1ec722ceb840bae4f9b7fff888bf8a6dd78f1f19bf9d299a1e3aee821cd"
+        }
+      ]
     }
   }
 }

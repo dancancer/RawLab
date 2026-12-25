@@ -68,6 +68,15 @@ enum SubjectMaskChecks {
         try check(small.width == 60 && small.height == 100 && decode(small).allSatisfy { (127...128).contains($0) },
                   "a small mask is not enlarged and keeps soft edges")
 
+        // Vision 在 1365 像素的边上量到的：从照片边往里第 0…5 个像素剩下多少。
+        let left: [Float] = [0.525, 0.782, 0.863, 0.946, 0.986, 0.992]
+        let faded = try SubjectMaskDetector.raster(from: floatMask(width: 512, height: 1365) { x, y in
+            x < 200 || x > 300 ? 0 : (y > 1359 ? left[1364 - y] : 1) * (x < 250 ? 1 : 0.4)
+        })
+        let edge = try decode(faded).suffix(512)
+        try check(edge[edge.startIndex + 225] >= 254 && (100...104).contains(edge[edge.startIndex + 275]) && edge[edge.startIndex + 100] == 0,
+                  "a subject cut off by the edge of the photo stays selected up to the edge, soft parts stay soft")
+
         var state: UInt64 = 1
         func random() -> Float {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

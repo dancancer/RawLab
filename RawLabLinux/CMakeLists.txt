@@ -68,6 +68,8 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalMaskTypes.cpp
     Bridge/LocalTools/LocalMaskJson.cpp
     Bridge/LocalTools/LocalMaskProjection.cpp
+    Bridge/LocalTools/LocalMaskBrushTarget.h
+    Bridge/LocalTools/LocalMaskBrushTarget.cpp
     Bridge/LocalTools/SpotHealTypes.h
     Bridge/LocalTools/SpotHealTypes.cpp
     Bridge/Rfb1Encoder.h
@@ -128,7 +130,20 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController.h
     Bridge/LocalTools/LocalToolsController.cpp
     Bridge/LocalTools/LocalToolsController+Adjustments.cpp
+    Bridge/LocalTools/LocalToolsController+Brush.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
+    Bridge/LocalTools/LocalToolsController+SubjectMask.cpp
+    Bridge/SubjectMask/SubjectMaskTypes.h
+    Bridge/SubjectMask/SubjectMaskModels.h
+    Bridge/SubjectMask/SubjectMaskModels.cpp
+    Bridge/SubjectMask/SubjectMaskLensMark.h
+    Bridge/SubjectMask/SubjectMaskLensMark.cpp
+    Bridge/SubjectMask/SubjectMaskState.h
+    Bridge/SubjectMask/SubjectMaskState.cpp
+    Bridge/SubjectMask/SubjectMaskCore.h
+    Bridge/SubjectMask/SubjectMaskCore.cpp
+    Bridge/SubjectMask/SubjectMaskController.h
+    Bridge/SubjectMask/SubjectMaskController.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -247,6 +262,9 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/OpticsCard.qml
         Qml/local/LocalMasksPanel.qml
         Qml/local/MaskComponentEditor.qml
+        Qml/local/SubjectSelectRow.qml
+        Qml/local/ImageMaskSection.qml
+        Qml/local/LayerOffNotice.qml
         Qml/local/MaskAdjustmentsEditor.qml
         Qml/local/SpotHealPanel.qml
         Qml/workflow/UserPresetsSection.qml
@@ -267,6 +285,7 @@ qt_add_qml_module(rawlab_linux_core
         Qml/ai/AiProgressBar.qml
         Qml/ai/AiDenoiseSection.qml
         Qml/ai/AiModelDialog.qml
+        Qml/ai/SubjectModelSection.qml
         Qml/ai/AiCanvasStatus.qml
         Qml/workspace/AboutPopup.qml
         Qml/workspace/ProcessingPopup.qml
@@ -288,6 +307,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
@@ -440,6 +460,14 @@ target_compile_definitions(ai_ui_tests PRIVATE
 )
 target_link_libraries(ai_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
+
+foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests)
+    qt_add_executable(${test} tests/subject/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 qt_add_executable(camera_import_store_tests tests/camera_import_store_tests.cpp)
 target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)

@@ -108,6 +108,20 @@ its locked Rust crates and the Rust standard library. Their notices are in
 X3F-Dependencies.txt (Apache-2.0 and upstream BSD notices) and x3f-rust/.
 Pins: lutools/x3f-bridge/Cargo.toml and Cargo.lock.
 
+## Swift Packages in the App
+
+The RawLab app itself, not this framework, connects to cameras over SSH with these
+packages from https://github.com/apple, built from unmodified source:
+
+- swift-nio 2.105.2, swift-nio-ssh 0.15.2, swift-nio-transport-services 1.28.0 and
+  swift-crypto 5.2.0: Apache-2.0, `Licenses/Apache-2.0.txt` in the app. Their notices are
+  in `Licenses/swift-nio-NOTICE.txt` and `Licenses/swift-crypto-NOTICE.txt`; the other
+  two packages have none.
+- swift-atomics 1.3.1 and swift-collections 1.7.6: Apache-2.0 with the Swift Runtime
+  Library Exception, `Licenses/Apache-2.0-with-Swift-exception.txt` in the app.
+
+The exact revisions are in `Package.resolved` of the Xcode project.
+
 ## Analog Film & Optical Data Provenance
 
 `sony2fuji.framework` bundles clean, open-source Analog spectral film and optical diffusion
