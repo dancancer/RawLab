@@ -213,8 +213,11 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/LinuxColorMonitor.cpp
     Viewport/LinuxDmabufSurface.h
     Viewport/LinuxDmabufSurface.cpp
+    Viewport/LocalToolsProjection.h
     Viewport/LocalToolsOverlayItem.h
     Viewport/LocalToolsOverlayItem.cpp
+    Viewport/ObjectSelectOverlay.h
+    Viewport/ObjectSelectOverlay.cpp
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h

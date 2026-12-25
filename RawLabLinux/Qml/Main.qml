@@ -484,10 +484,37 @@ Window {
                             z: 4
                             visible: developController.hasPhoto && root.workspaceMode === "editing" &&
                                      !root.takeoverLocked && !developController.cropToolActive &&
-                                     developController.localTools.activeTool !== 0
+                                     developController.localTools.activeTool !== 0 &&
+                                     !developController.localTools.object.open
                             controller: developController
                             imageBounds: rawViewport.targetImageRect
                             spacePanActive: keyScope.spaceHeld
+                        }
+
+                        // Select Object mask overlay (separate item to avoid repainting 2048px bitmap during drag)
+                        ObjectSelectMaskItem {
+                            id: objectSelectMaskItem
+                            objectName: "objectSelectMaskItem"
+                            anchors.fill: rawViewport
+                            z: 4
+                            visible: developController.hasPhoto && root.workspaceMode === "editing" &&
+                                     !root.takeoverLocked && !developController.cropToolActive &&
+                                     developController.localTools.object.open
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                        }
+
+                        // Select Object interactive box & point marks overlay
+                        ObjectSelectOverlay {
+                            id: objectSelectOverlay
+                            objectName: "objectSelectOverlay"
+                            anchors.fill: rawViewport
+                            z: 4
+                            visible: objectSelectMaskItem.visible
+                            controller: developController
+                            imageBounds: rawViewport.targetImageRect
+                            spacePanActive: keyScope.spaceHeld
+                            onInteractionStarted: keyScope.forceActiveFocus()
                         }
 
                         // Interactive Geometry Crop & Straighten Overlay
