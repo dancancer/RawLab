@@ -45,7 +45,11 @@ def validate_tree(tree: Path, runtime: str, size: int) -> None:
 def build(source: Path, output_dir: Path, runtime: str, size: int) -> dict:
     tree = source / f"{runtime}-{size}"
     validate_tree(tree, runtime, size)
-    key = catalog_key(runtime, size)
+    return describe_archive(tree, output_dir, catalog_key(runtime, size))
+
+
+def describe_archive(tree: Path, output_dir: Path, key: str) -> dict:
+    """打包已经核对过的目录，返回目录里的一条。选择物体的模型也用它。"""
     with tempfile.TemporaryDirectory(prefix=f".{key}-", dir=output_dir) as temporary:
         staged = archives.create_model_archive(tree, Path(temporary) / "staged.tar.gz")
         digest, count = archives._sha256_file(staged)

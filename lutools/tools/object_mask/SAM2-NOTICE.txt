@@ -1,0 +1,14 @@
+This package contains a conversion of the SAM 2.1 Hiera small checkpoint (sam2.1_hiera_small.pt).
+
+Source: https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt
+SHA-256: 6d1aa6f30de5c92224f8172114de081d104bbd23dd9dc5c58996f0cad5dc4d38
+Project: https://github.com/facebookresearch/sam2
+Revision of the code: 2b90b9f5ceec907a1c18123530e92e794ad901a4
+Copyright (c) Meta Platforms, Inc. and affiliates.
+Licence: Apache License 2.0, see SAM2-LICENSE.txt. The project states that the licence covers the checkpoints,
+the demo code and the training code.
+
+Changes made by RawLab: the network was split into an image encoder and a prompt decoder, only the parts for single
+pictures were kept, parts of the graph were rewritten so that they run on GPUs with equal results, the number of
+prompt points was fixed at 32, and the weights are stored in 16-bit floating point. The weights were not trained
+further. This package is not made or endorsed by Meta.

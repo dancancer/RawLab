@@ -134,4 +134,14 @@ sony2fuji_status sony2fuji_subject_lens_mark(int32_t distortion_active, int32_t 
     }
 }
 
+sony2fuji_status sony2fuji_subject_restore_vision_border(float* values, uint32_t width, uint32_t height, size_t row_bytes) {
+    if (!values || width == 0u || height == 0u || row_bytes / sizeof(float) < width) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    try {
+        subject::restoreVisionBorder(values, width, height, row_bytes);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    }
+}
+
 }

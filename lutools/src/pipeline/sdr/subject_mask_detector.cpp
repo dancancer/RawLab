@@ -1,10 +1,9 @@
 #include "pipeline/sdr/subject_mask_detector.h"
 
 #include "domain/effects/raster_mask_codec.h"
+#include "pipeline/sdr/masks/mask_gpu_queue.h"
 
 #include <atomic>
-#include <chrono>
-#include <mutex>
 
 namespace sony2fuji::subject {
 namespace {
@@ -62,13 +61,8 @@ DetectResult detect(const DetectRequest& request, const Runtime& runtime) {
         return result;
     };
 
-    // 两张图同时识别会占两份内存，所以排队；排队时也能取消。
-    static std::timed_mutex queue;
-    std::unique_lock<std::timed_mutex> turn(queue, std::defer_lock);
-    do {
-        if (cancelled()) return finish(Outcome::Cancelled, request.level);
-    } while (!turn.try_lock_for(std::chrono::milliseconds(50)));
-
+    const auto turn = waitForMaskGpu(cancelled);
+    if (!turn) return finish(Outcome::Cancelled, request.level);
     if (!runtime.gpuAvailable()) return finish(Outcome::Unsupported, request.level);
     // 与 AI 降噪一样，选定的显卡用不了就报错，不换一块。先查：免得用户白下载模型，也免得每一档都失败一遍。
     if (!request.device.empty()) {

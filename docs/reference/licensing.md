@@ -217,6 +217,21 @@ with Dawn (BSD 3-Clause), built from unmodified source by
 `RawLabAndroid/scripts/build-onnxruntime.sh`. Their notices are in the
 application under `licenses/onnxruntime`.
 
+## Object Selection Model
+
+Object selection uses conversions of the SAM 2.1 Hiera small checkpoint from
+[facebookresearch/sam2](https://github.com/facebookresearch/sam2), revision
+`2b90b9f5ceec907a1c18123530e92e794ad901a4`: Core ML for macOS and iOS, ONNX for
+Android, Linux and Windows. The project states that its Apache License 2.0
+covers the checkpoints. Applications do not include the model. The catalog pins
+one download for each form, and each download contains the full licence and
+`SAM2-NOTICE.txt`, which lists what was changed. The conversions come from
+`lutools/tools/object_mask/export.py` and `coreml.py`; the ONNX files are
+reproducible byte for byte, the compiled Core ML files are not.
+
+On Android, Linux and Windows the edges of a selection are refined with the
+BiRefNet_lite models described above, macOS and iOS use the Vision framework.
+
 ## Historical MIT Notice
 
 Earlier RawLab releases were published under MIT. Their published license is
