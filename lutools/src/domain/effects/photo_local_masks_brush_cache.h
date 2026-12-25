@@ -124,7 +124,7 @@ inline constexpr size_t kDefaultCpuBrushPrefixCacheBytes = 32u * 1024u * 1024u;
 #elif defined(__ANDROID__)
 inline constexpr size_t kDefaultCpuBrushPrefixCacheBytes = 32u * 1024u * 1024u;
 #else
-inline constexpr size_t kDefaultCpuBrushPrefixCacheBytes = 64u * 1024u * 1024u;
+inline constexpr size_t kDefaultCpuBrushPrefixCacheBytes = 128u * 1024u * 1024u;
 #endif
 inline constexpr size_t kCpuBrushPrefixMaxCachePixels = 8u * 1024u * 1024u;
 

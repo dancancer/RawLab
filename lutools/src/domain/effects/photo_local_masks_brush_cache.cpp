@@ -1,6 +1,8 @@
 #pragma STDC FP_CONTRACT OFF
 #include "domain/effects/photo_local_masks_brush_cache.h"
 
+#include "base/cpu_executor.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -128,19 +130,21 @@ inline float strokeSpatialFalloffExact(float dNorm, float inner) noexcept {
     return 0.5f * (1.0f + std::cos(kPi * tF));
 }
 
-// 单笔无 autoMask 笔触的光栅化：按段紧致包围盒累积最小平方距离 minD2，
+// 单笔无 autoMask 笔触的水平条带光栅化：按段紧致包围盒累积最小平方距离 minD2，
 // 每像素仅执行一次 sqrt/cos，与旧实现逐像素遍历全部线段严格逐比特一致（0 ULP）。
-void rasterizeStrokeIntoBuffer(
+void rasterizeStrokeIntoBufferBand(
     const PreparedBrushStroke& ps,
     const BrushGridKey& grid,
     BrushAlphaBuffer& dst,
+    int clipY0,
+    int clipY1,
     std::vector<float>& scratchMinD2
 ) {
     if (!ps.hasPixels() || ps.source == nullptr || dst.empty()) return;
     const int x0 = std::max(ps.bx0, dst.bx0);
-    const int y0 = std::max(ps.by0, dst.by0);
+    const int y0 = std::max(ps.by0, std::max(dst.by0, clipY0));
     const int x1 = std::min(ps.bx1, dst.bx1);
-    const int y1 = std::min(ps.by1, dst.by1);
+    const int y1 = std::min(ps.by1, std::min(dst.by1, clipY1));
     if (x0 >= x1 || y0 >= y1) return;
 
     const auto& stroke = *ps.source;
@@ -462,12 +466,32 @@ std::shared_ptr<const BrushAlphaBuffer> buildOrExtendCpuPrefix(
         copyAlphaBufferRegion(*seedBuf, *out);
     }
 
-    std::vector<float> scratchMinD2;
     uint64_t rasterized = 0u;
     for (size_t i = startIdx; i < prefixCount; ++i) {
-        if (prepared[i].hasPixels()) {
-            rasterizeStrokeIntoBuffer(prepared[i], grid, *out, scratchMinD2);
-            ++rasterized;
+        if (prepared[i].hasPixels()) ++rasterized;
+    }
+    if (rasterized > 0u) {
+        constexpr int kBandRows = 32;
+        const size_t bandCount = (bufH + static_cast<size_t>(kBandRows) - 1u) / static_cast<size_t>(kBandRows);
+        const bool useParallel = (bandCount >= 2u) && (bufW * bufH >= 16384u);
+        auto runBands = [&](size_t bBegin, size_t bEnd) {
+            std::vector<float> scratchMinD2;
+            for (size_t b = bBegin; b < bEnd; ++b) {
+                const int by0 = uBy0 + static_cast<int>(b) * kBandRows;
+                const int by1 = std::min(uBy1, by0 + kBandRows);
+                for (size_t i = startIdx; i < prefixCount; ++i) {
+                    const auto& ps = prepared[i];
+                    if (ps.by1 <= by0 || ps.by0 >= by1 || !ps.hasPixels()) continue;
+                    rasterizeStrokeIntoBufferBand(ps, grid, *out, by0, by1, scratchMinD2);
+                }
+            }
+        };
+        if (useParallel) {
+            CpuExecutor::parallelForRanges(bandCount, 1u, [&](size_t bBegin, size_t bEnd) {
+                runBands(bBegin, bEnd);
+            });
+        } else {
+            runBands(0u, bandCount);
         }
     }
     cache.noteRasterized(rasterized);
@@ -636,14 +660,15 @@ ResolvedCpuBrushComponent resolveCpuBrushComponent(
     const size_t n = brush.strokes.size();
     if (n == 0u || grid.width <= 0 || grid.height <= 0) return out;
 
-    std::vector<PreparedBrushStroke> prepared;
-    prepared.reserve(n);
-    size_t ptCursor = pointStartOffset;
+    // 仅扫描一次 autoMask 标记与点偏移，命中缓存时绝不为已缓存前缀笔触分配 PreparedBrushStroke。
     size_t nonAutoPrefixMax = 0u;
     bool prefixStillNonAuto = true;
+    std::vector<size_t> strokePtOffsets;
+    strokePtOffsets.reserve(n);
+    size_t ptCursor = pointStartOffset;
     for (size_t i = 0; i < n; ++i) {
+        strokePtOffsets.push_back(ptCursor);
         const auto& st = brush.strokes[i];
-        prepared.push_back(prepareBrushStrokeGeometry(st, ptCursor, grid));
         ptCursor += st.points.size();
         if (prefixStillNonAuto && !st.autoMask) {
             nonAutoPrefixMax = i + 1u;
@@ -654,21 +679,31 @@ ResolvedCpuBrushComponent resolveCpuBrushComponent(
 
     auto appendSuffix = [&](size_t fromIdx) {
         for (size_t i = fromIdx; i < n; ++i) {
-            if (!prepared[i].hasPixels()) continue;
+            PreparedBrushStroke ps = prepareBrushStrokeGeometry(brush.strokes[i], strokePtOffsets[i], grid);
+            if (!ps.hasPixels()) continue;
             if (!out.hasSuffix) {
-                out.suffixBx0 = prepared[i].bx0;
-                out.suffixBy0 = prepared[i].by0;
-                out.suffixBx1 = prepared[i].bx1;
-                out.suffixBy1 = prepared[i].by1;
+                out.suffixBx0 = ps.bx0;
+                out.suffixBy0 = ps.by0;
+                out.suffixBx1 = ps.bx1;
+                out.suffixBy1 = ps.by1;
                 out.hasSuffix = true;
             } else {
-                out.suffixBx0 = std::min(out.suffixBx0, prepared[i].bx0);
-                out.suffixBy0 = std::min(out.suffixBy0, prepared[i].by0);
-                out.suffixBx1 = std::max(out.suffixBx1, prepared[i].bx1);
-                out.suffixBy1 = std::max(out.suffixBy1, prepared[i].by1);
+                out.suffixBx0 = std::min(out.suffixBx0, ps.bx0);
+                out.suffixBy0 = std::min(out.suffixBy0, ps.by0);
+                out.suffixBx1 = std::max(out.suffixBx1, ps.bx1);
+                out.suffixBy1 = std::max(out.suffixBy1, ps.by1);
             }
-            out.suffix.push_back(std::move(prepared[i]));
+            out.suffix.push_back(std::move(ps));
         }
+    };
+
+    auto preparePrefixRange = [&](size_t count) {
+        std::vector<PreparedBrushStroke> prepared;
+        prepared.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            prepared.push_back(prepareBrushStrokeGeometry(brush.strokes[i], strokePtOffsets[i], grid));
+        }
+        return prepared;
     };
 
     const size_t totalGridPixels = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
@@ -694,6 +729,7 @@ ResolvedCpuBrushComponent resolveCpuBrushComponent(
         }
         // 非末画笔组件（已完成组件）或连续两次相同完整键（笔触已停稳）：直接提升为完整缓存，后续零后缀开销。
         if (nonAutoPrefixMax == n && (!isTrailingComponent || cache.observeFullKeyAndShouldPromote(fullKey))) {
+            const auto prepared = preparePrefixRange(nonAutoPrefixMax);
             if (auto built = buildOrExtendCpuPrefix(brush, nonAutoPrefixMax, grid, fullKey, prepared)) {
                 out.prefix = std::move(built);
                 return out;
@@ -710,6 +746,7 @@ ResolvedCpuBrushComponent resolveCpuBrushComponent(
             appendSuffix(targetPrefix);
             return out;
         }
+        const auto prepared = preparePrefixRange(targetPrefix);
         if (auto built = buildOrExtendCpuPrefix(brush, targetPrefix, grid, preKey, prepared)) {
             out.prefix = std::move(built);
             appendSuffix(targetPrefix);
