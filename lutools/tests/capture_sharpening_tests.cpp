@@ -767,10 +767,10 @@ void gpuFallbackAndForceSemantics() {
     const uint16_t* cleanPtr = tryPackCaptureFallback(src.pixels(), src.width, src.height, packedClean);
     require(cleanPtr != nullptr && packedClean.size() == size_t(src.width) * size_t(src.height) * 3u,
             "tryPackCaptureFallback must pack 3-channel RGB16 snapshot");
-    Image cpuRef = src;
+    Image bandedCpuRef = src;
     CaptureSharpeningParams bandedParams = params;
     bandedParams.bandRows = 32;
-    require(applyCaptureSharpening(cpuRef.pixels(), cpuRef.width, cpuRef.height, 3, kIdentity, nullptr,
+    require(applyCaptureSharpening(bandedCpuRef.pixels(), bandedCpuRef.width, bandedCpuRef.height, 3, kIdentity, nullptr,
                                    bandedParams, nullptr, &preNoise) == ErrorCode::Success,
             "CPU reference for partial-mutation recovery");
 
@@ -797,7 +797,7 @@ void gpuFallbackAndForceSemantics() {
         for (int y = 0; y < autoRecovered.height; ++y) {
             for (int x = 0; x < autoRecovered.width; ++x) autoRecovered.at(x, y, 3) = 43210;
         }
-        Image cpuRefWithAlpha = cpuRef;
+        Image cpuRefWithAlpha = bandedCpuRef;
         for (int y = 0; y < cpuRefWithAlpha.height; ++y) {
             for (int x = 0; x < cpuRefWithAlpha.width; ++x) cpuRefWithAlpha.at(x, y, 3) = 43210;
         }
