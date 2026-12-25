@@ -303,7 +303,7 @@ extension EditorModel: AgentWindowRpcHandler {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets, storedMasks: settings.localMaskSettings
         )
 
         if units != "protocol" {

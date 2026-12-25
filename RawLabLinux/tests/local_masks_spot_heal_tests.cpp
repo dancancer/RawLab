@@ -543,6 +543,7 @@ private slots:
     void testAgentMaskIdsAndListsNextToImageMasks();
     void testAgentEditsWithoutImageMasksStayAsTheyWere();
     void testReplaceModePreservesUserWork();
+    void testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
@@ -1766,13 +1767,104 @@ void LocalMasksSpotHealTests::testReplaceModePreservesUserWork() {
     QVERIFY(std::abs(state.params.aiDenoiseStrength - 65.0f) < 1e-4f);
 }
 
+void LocalMasksSpotHealTests::testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve() {
+    rawlab::CatalogRepository catalog;
+    const QJsonObject customCurve = QJsonDocument::fromJson(
+        R"({"mode":"custom","points":[{"x":0,"y":0},{"x":0.5,"y":0.72},{"x":1,"y":1}]})").object();
+    const QJsonObject richAdj{
+        {QStringLiteral("exposure_ev"), 0.5},
+        {QStringLiteral("contrast"), 0.25},
+        {QStringLiteral("highlights"), -0.35},
+        {QStringLiteral("shadows"), 0.4},
+        {QStringLiteral("saturation"), 0.15},
+        {QStringLiteral("clarity"), 0.3},
+        {QStringLiteral("tone_curve"), customCurve}
+    };
+
+    // 1. 含图像蒙版的图层用简写 adjustments 改曝光时，保留未点名滑块、色调曲线和图层元数据。
+    rawlab::DarkroomState rasterState{};
+    rasterState.params.rasterInput = true;
+    rasterState.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{
+        QStringLiteral("layers"), QJsonArray{QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("subject")},
+            {QStringLiteral("name"), QStringLiteral("My Subject")},
+            {QStringLiteral("enabled"), true},
+            {QStringLiteral("inverted"), true},
+            {QStringLiteral("amount"), 75.0},
+            {QStringLiteral("components"), QJsonArray{QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("person")},
+                {QStringLiteral("kind"), QStringLiteral("raster")},
+                {QStringLiteral("op"), QStringLiteral("add")},
+                {QStringLiteral("raster"), QJsonDocument::fromJson(
+                    R"({"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0"})").object()}
+            }}},
+            {QStringLiteral("adjustments"), richAdj}
+        }}
+    }});
+    const QJsonObject rasterEdit{{
+        QStringLiteral("local.masks"),
+        QJsonDocument::fromJson(
+            R"([{"id":"subject","components":[{"id":"person","kind":"raster"}],"adjustments":{"light.exposure":1.25}}])").array()
+    }};
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        rasterEdit, rasterState, catalog, QStringLiteral("diff"), QStringLiteral("ui"),
+        true, true, std::nullopt, QStringLiteral("w"));
+    QCOMPARE(rasterState.params.localMasks.layers.size(), size_t{1});
+    const auto& rLayer = rasterState.params.localMasks.layers[0];
+    QVERIFY(std::abs(rLayer.adjustments.exposureEv - 1.25f) < 1e-4f);
+    QVERIFY(std::abs(rLayer.adjustments.contrast - 0.25f) < 1e-4f);
+    QVERIFY(std::abs(rLayer.adjustments.highlights - (-0.35f)) < 1e-4f);
+    QVERIFY(std::abs(rLayer.adjustments.shadows - 0.4f) < 1e-4f);
+    QVERIFY(std::abs(rLayer.adjustments.saturation - 0.15f) < 1e-4f);
+    QVERIFY(std::abs(rLayer.adjustments.clarity - 0.3f) < 1e-4f);
+    QCOMPARE(rLayer.adjustments.toneCurve.mode, rawlab::ToneCurveMode::Custom);
+    QCOMPARE(rLayer.adjustments.toneCurve.points.size(), size_t{3});
+    QCOMPARE(rLayer.name, std::string("My Subject"));
+    QVERIFY(rLayer.inverted);
+    QVERIFY(std::abs(rLayer.amount - 75.0f) < 1e-4f);
+
+    // 2. 纯参数化蒙版图层用简写 adjustments 改曝光时，同样保留未点名滑块与色调曲线。
+    rawlab::DarkroomState shapeState{};
+    shapeState.params.rasterInput = true;
+    shapeState.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonObject{{
+        QStringLiteral("layers"), QJsonArray{QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("sky")},
+            {QStringLiteral("name"), QStringLiteral("Sky")},
+            {QStringLiteral("enabled"), true},
+            {QStringLiteral("inverted"), false},
+            {QStringLiteral("amount"), 85.0},
+            {QStringLiteral("components"), QJsonArray{QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("grad")},
+                {QStringLiteral("kind"), QStringLiteral("linear_gradient")},
+                {QStringLiteral("op"), QStringLiteral("add")}
+            }}},
+            {QStringLiteral("adjustments"), richAdj}
+        }}
+    }});
+    const QJsonObject shapeEdit{{
+        QStringLiteral("local.masks"),
+        QJsonDocument::fromJson(
+            R"([{"id":"sky","components":[{"id":"grad","kind":"linear_gradient"}],"adjustments":{"light.exposure":-0.75}}])").array()
+    }};
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        shapeEdit, shapeState, catalog, QStringLiteral("diff"), QStringLiteral("ui"),
+        true, true, std::nullopt, QStringLiteral("w"));
+    QCOMPARE(shapeState.params.localMasks.layers.size(), size_t{1});
+    const auto& sLayer = shapeState.params.localMasks.layers[0];
+    QVERIFY(std::abs(sLayer.adjustments.exposureEv - (-0.75f)) < 1e-4f);
+    QVERIFY(std::abs(sLayer.adjustments.contrast - 0.25f) < 1e-4f);
+    QCOMPARE(sLayer.adjustments.toneCurve.mode, rawlab::ToneCurveMode::Custom);
+    QCOMPARE(sLayer.name, std::string("Sky"));
+    QVERIFY(std::abs(sLayer.amount - 85.0f) < 1e-4f);
+}
+
 // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本：不补 id，也不认写在图层上的形状。
 void LocalMasksSpotHealTests::testAgentEditsWithoutImageMasksStayAsTheyWere() {
     const QByteArray radial = R"({"kind":"radial_gradient","op":"add","radial":{"center":{"x":0.2,"y":0.3},"radius_x":0.1,"radius_y":0.1}})";
     const std::pair<QByteArray, QString> table[] = {
         {R"([{"id":"a","components":[)" + radial + R"(],"adjustments":{"exposure_ev":0.5,"contrast":1}}])", QStringLiteral("a[:radial_gradient] 0.5,1")},
         {R"([{"components":[)" + radial + "]}]", QStringLiteral("[:radial_gradient] 0,0")},
-        {R"([{"id":"s","kind":"linear","adjustments":{"light.exposure":0.3}}])", QStringLiteral("s[] 0,0")},
+        {R"([{"id":"s","kind":"linear","adjustments":{"light.exposure":0.3}}])", QStringLiteral("s[] 0.3,0")},
         {R"([{"id":"a","components":[],"kind":"linear"}])", QStringLiteral("a[] 0,0")},
         {R"([{"id":"a","components":[{"id":"c","kind":"subject"}]}])", QStringLiteral("a[] 0,0")},
         {R"({"layers":[{"id":"a"}]})", QStringLiteral("a[] 0,0")},

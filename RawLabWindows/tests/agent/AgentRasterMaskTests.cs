@@ -102,6 +102,8 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(original.Layers[0].Components.Select(c => c.Raster), faded.Layers[0].Components.Select(c => c.Raster));
         var brighter = Edit(layers => layers[0]!["adjustments"] = JsonNode.Parse("""{"light.exposure":1.25}"""));
         Assert.Equal(1.25, brighter.Layers[0].Adjustments.ExposureEv);
+        Assert.Equal(0.2, brighter.Layers[0].Adjustments.Contrast, 4);
+        Assert.Equal(-0.3, brighter.Layers[0].Adjustments.Highlights, 4);
         Assert.Equal(original.Layers[0].Components.Select(c => c.Raster), brighter.Layers[0].Components.Select(c => c.Raster));
 
         // 列出来的蒙版没有羽化时可以直接加上；不提羽化时保持原值。
@@ -427,6 +429,60 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(1, settings.Geometry.QuarterTurns);
         Assert.Equal(originalMasks, settings.LocalMasks);
         Assert.Equal(originalHeal, settings.SpotHeal);
+    }
+
+    [Fact]
+    public void ShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
+    {
+        var customCurve = new ToneCurveShape(ToneCurveMode.Custom, [
+            new ToneCurvePoint(0.0, 0.0), new ToneCurvePoint(0.5, 0.72), new ToneCurvePoint(1.0, 1.0)
+        ]);
+        var richAdj = new LocalMaskAdjustments(
+            ExposureEv: 0.5, Contrast: 0.25, Highlights: -0.35, Shadows: 0.4,
+            Saturation: 0.15, Clarity: 0.3, ToneCurve: customCurve);
+
+        // 1. 含图像蒙版的图层用简写 adjustments 改曝光时，保留未点名滑块、色调曲线和图层元数据。
+        var rasterSettings = new Adjustments
+        {
+            LocalMasks = new LocalMaskStackSettings([
+                new LocalMaskLayer(
+                    id: "subject", name: "My Subject", enabled: true, inverted: true, amount: 75,
+                    components: [Mask("person", 0)], adjustments: richAdj)
+            ])
+        };
+        string? film = null;
+        var rasterEdit = JsonDocument.Parse("""[{"id":"subject","components":[{"id":"person","kind":"raster"}],"adjustments":{"light.exposure":1.25}}]""").RootElement;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = rasterEdit }, rasterSettings, ref film);
+        var updatedRaster = Assert.Single(rasterSettings.LocalMasks.Layers);
+        Assert.Equal(1.25, updatedRaster.Adjustments.ExposureEv, 4);
+        Assert.Equal(0.25, updatedRaster.Adjustments.Contrast, 4);
+        Assert.Equal(-0.35, updatedRaster.Adjustments.Highlights, 4);
+        Assert.Equal(0.4, updatedRaster.Adjustments.Shadows, 4);
+        Assert.Equal(0.15, updatedRaster.Adjustments.Saturation, 4);
+        Assert.Equal(0.3, updatedRaster.Adjustments.Clarity, 4);
+        Assert.Equal(customCurve, updatedRaster.Adjustments.ToneCurve);
+        Assert.Equal("My Subject", updatedRaster.Name);
+        Assert.True(updatedRaster.Inverted);
+        Assert.Equal(75, updatedRaster.Amount, 4);
+
+        // 2. 纯参数化蒙版图层用简写 adjustments 改曝光时，同样保留未点名滑块与色调曲线。
+        var shapeSettings = new Adjustments
+        {
+            LocalMasks = new LocalMaskStackSettings([
+                new LocalMaskLayer(
+                    id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+                    components: [new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: "grad")],
+                    adjustments: richAdj)
+            ])
+        };
+        var shapeEdit = JsonDocument.Parse("""[{"id":"sky","components":[{"id":"grad","kind":"linear_gradient"}],"adjustments":{"light.exposure":-0.75}}]""").RootElement;
+        AgentV25ParameterMapper.ApplyChanges(new Dictionary<string, object?> { ["local.masks"] = shapeEdit }, shapeSettings, ref film);
+        var updatedShape = Assert.Single(shapeSettings.LocalMasks.Layers);
+        Assert.Equal(-0.75, updatedShape.Adjustments.ExposureEv, 4);
+        Assert.Equal(0.25, updatedShape.Adjustments.Contrast, 4);
+        Assert.Equal(customCurve, updatedShape.Adjustments.ToneCurve);
+        Assert.Equal("Sky", updatedShape.Name);
+        Assert.Equal(85, updatedShape.Amount, 4);
     }
 
     /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>

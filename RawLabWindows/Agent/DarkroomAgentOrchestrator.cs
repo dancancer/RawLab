@@ -271,7 +271,8 @@ public sealed class DarkroomAgentOrchestrator
             changes = plan.Changes.Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value);
             refused = true;
         }
-        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(changes, plan.Mode, uiState, isHdr, allowLocalMasks: true);
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            changes, plan.Mode, uiState, isHdr, allowLocalMasks: true, storedMasks: photoMasks);
         string[] masks = refused ? ["local.masks"] : [];
         return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList());
     }

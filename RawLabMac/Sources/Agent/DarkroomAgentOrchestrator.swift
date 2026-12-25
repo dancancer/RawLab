@@ -386,7 +386,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             changes = changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
         }
         let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-            changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true
+            changes, mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true, storedMasks: stored
         )
         return (report, refusal)
     }

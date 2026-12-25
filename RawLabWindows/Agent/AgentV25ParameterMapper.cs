@@ -247,7 +247,8 @@ public static partial class AgentV25ParameterMapper
         string mode,
         IReadOnlyDictionary<string, object?> currentUiState,
         bool isHdrEditing,
-        bool allowLocalMasks = true, bool disambiguateDiffTargets = true)
+        bool allowLocalMasks = true, bool disambiguateDiffTargets = true,
+        LocalMaskStackSettings? storedMasks = null)
     {
         var sanitized = new Dictionary<string, object?>(StringComparer.Ordinal);
         var clamped = new List<string>();
@@ -271,7 +272,7 @@ public static partial class AgentV25ParameterMapper
                     scrubbed.Add(rawKey);
                     continue;
                 }
-                if (TryParseLocalMaskStack(rawVal, out var stack))
+                if (TryParseLocalMaskStack(rawVal, out var stack, storedMasks))
                 {
                     parsedMasks = stack;
                     hasMaskOverride = true;
@@ -423,7 +424,8 @@ public static partial class AgentV25ParameterMapper
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets);
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets,
+            storedMasks: settings.LocalMasks);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
@@ -603,7 +605,7 @@ public static partial class AgentV25ParameterMapper
     // 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
     private static LocalMaskLayer ReadImageMaskLayer(JsonElement item, int index, LocalMaskStackSettings stored)
     {
-        var layer = ReadShorthandLayer(item, index);
+        var layer = ReadShorthandLayer(item, index, stored);
         if (item.TryGetProperty("components", out var listed) && listed.ValueKind != JsonValueKind.Null)
         {
             var components = listed.EnumerateArray().Select(el =>
@@ -704,9 +706,9 @@ public static partial class AgentV25ParameterMapper
 
     private static double? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
 
-    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
+    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack, LocalMaskStackSettings? stored = null)
     {
-        if (!TryParseFlexibleLocalMaskStack(raw, out stack) || !RasterDataDecodes(stack)) return false;
+        if (!TryParseFlexibleLocalMaskStack(raw, out stack, stored) || !RasterDataDecodes(stack)) return false;
         stack = WithFreeIds(stack);
         return true;
     }

@@ -594,7 +594,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
             mode,
             currentUi,
             documentController.Settings.IsHDREditing,
-            allowLocalMasks: true);
+            allowLocalMasks: true,
+            storedMasks: documentController.Settings.LocalMasks);
 
         if (!string.Equals(units, "protocol", StringComparison.OrdinalIgnoreCase))
         {

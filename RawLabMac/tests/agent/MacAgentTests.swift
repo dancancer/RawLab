@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
         testV25MapperAndGuardrails()
         try testDarkroomSkillAndV25AdvancedMapper()
         try testGeometryV25MapperAndCropDiffDisambiguation()
@@ -1696,6 +1697,89 @@ struct MacAgentTests {
               "mask-only stale proposal leaves photo settings untouched")
         check(model.agentController.statusMessage == L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。"),
               "mask-only stale proposal reports localized notice")
+    }
+
+    static func testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve() throws {
+        let customCurve = ToneCurveShape(
+            mode: .custom,
+            points: [ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0)]
+        )
+        let richAdj = LocalMaskAdjustments(
+            exposureEv: 0.5,
+            contrast: 0.25,
+            highlights: -0.35,
+            shadows: 0.4,
+            toneCurve: customCurve,
+            saturation: 0.15,
+            clarity: 0.3
+        )
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+
+        // 1. 含图像蒙版的图层用简写 adjustments 只改 light.exposure 时，未点名的滑块、色调曲线和图层元数据都必须保留。
+        var rasterSettings = Adjustments()
+        rasterSettings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "My Subject", enabled: true, inverted: true, amount: 75,
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: richAdj
+            )
+        ])
+        var filmID = ""
+        let rasterEdit: [[String: Any]] = [[
+            "id": "subject",
+            "components": [["id": "person", "kind": "raster"]],
+            "adjustments": ["light.exposure": 1.25],
+        ]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": rasterEdit],
+            to: &rasterSettings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let updatedRaster = rasterSettings.localMaskSettings.layers[0]
+        check(abs(updatedRaster.adjustments.exposureEv - 1.25) < 1e-6, "shorthand updates named light.exposure on raster layer")
+        check(abs(updatedRaster.adjustments.contrast - 0.25) < 1e-6, "shorthand preserves unnamed contrast on raster layer")
+        check(abs(updatedRaster.adjustments.highlights - (-0.35)) < 1e-6, "shorthand preserves unnamed highlights on raster layer")
+        check(abs(updatedRaster.adjustments.shadows - 0.4) < 1e-6, "shorthand preserves unnamed shadows on raster layer")
+        check(abs(updatedRaster.adjustments.saturation - 0.15) < 1e-6, "shorthand preserves unnamed saturation on raster layer")
+        check(abs(updatedRaster.adjustments.clarity - 0.3) < 1e-6, "shorthand preserves unnamed clarity on raster layer")
+        check(updatedRaster.adjustments.toneCurve == customCurve, "shorthand preserves toneCurve on raster layer")
+        check(updatedRaster.name == "My Subject" && updatedRaster.inverted && abs(updatedRaster.amount - 75) < 1e-6,
+              "shorthand preserves omitted layer metadata on matching id")
+
+        // 2. 纯参数化蒙版图层用简写 adjustments 只改 light.exposure 时，同样保留未点名滑块与色调曲线。
+        var shapeSettings = Adjustments()
+        shapeSettings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: richAdj
+            )
+        ])
+        let shapeEdit: [[String: Any]] = [[
+            "id": "sky",
+            "components": [["id": "grad", "kind": "linear_gradient"]],
+            "adjustments": ["light.exposure": -0.75],
+        ]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": shapeEdit],
+            to: &shapeSettings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        let updatedShape = shapeSettings.localMaskSettings.layers[0]
+        check(abs(updatedShape.adjustments.exposureEv - (-0.75)) < 1e-6, "shorthand updates named light.exposure on shape layer")
+        check(abs(updatedShape.adjustments.contrast - 0.25) < 1e-6, "shorthand preserves unnamed contrast on shape layer")
+        check(updatedShape.adjustments.toneCurve == customCurve, "shorthand preserves toneCurve on shape layer")
+        check(updatedShape.name == "Sky" && abs(updatedShape.amount - 85) < 1e-6, "shorthand preserves omitted layer metadata on shape layer")
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {

@@ -308,7 +308,8 @@ public enum AgentV25ParameterMapper {
         mode: String = "diff",
         currentUIState: [String: JSONValue],
         isHDREditing: Bool,
-        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true
+        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true,
+        storedMasks: LocalMaskStackSettings = .init()
     ) -> ClampReport {
         var sanitized: [String: JSONValue] = [:]
         var nextState = currentUIState
@@ -319,7 +320,7 @@ public enum AgentV25ParameterMapper {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
             if fieldID == "local.masks" {
                 guard allowLocalMasks, !isHDREditing else { continue }
-                if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
+                if let clampedMask = sanitizeLocalMasksJSON(rawVal, stored: storedMasks) {
                     sanitized[fieldID] = clampedMask
                     nextState[fieldID] = clampedMask
                 } else {
@@ -683,7 +684,8 @@ public enum AgentV25ParameterMapper {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets,
+            storedMasks: settings.localMaskSettings
         )
 
         var normalizedChanges: [String: Any] = [:]
@@ -917,8 +919,8 @@ public enum AgentV25ParameterMapper {
         return out
     }
 
-    public static func sanitizeLocalMasksJSON(_ rawVal: Any) -> JSONValue? {
-        decodeLocalMaskStack(rawVal).flatMap(localMasksJSON)
+    public static func sanitizeLocalMasksJSON(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> JSONValue? {
+        decodeLocalMaskStack(rawVal, stored: stored).flatMap(localMasksJSON)
     }
 
     static func localMasksJSON(_ stack: LocalMaskStackSettings) -> JSONValue? {
@@ -926,8 +928,8 @@ public enum AgentV25ParameterMapper {
         return JSONValue.from(foundation: obj)
     }
 
-    public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal),
+    public static func decodeLocalMaskStack(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> LocalMaskStackSettings? {
+        guard let stack = AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal, stored: stored),
               (try? AdjustmentTransferPayload.validateRasterData(in: stack)) != nil else { return nil }
         return AgentV25AdvancedMapper.givingFreeIDs(to: stack)
     }

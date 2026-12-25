@@ -388,7 +388,7 @@ public static partial class AgentV25ParameterMapper
         }
     }
 
-    private static bool TryParseFlexibleLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
+    private static bool TryParseFlexibleLocalMaskStack(object? raw, out LocalMaskStackSettings stack, LocalMaskStackSettings? stored = null)
     {
         stack = new LocalMaskStackSettings();
         if (raw == null) return true;
@@ -424,7 +424,7 @@ public static partial class AgentV25ParameterMapper
             foreach (var item in layerArray.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object || layers.Count >= LocalMaskLimits.MaxLayers) continue;
-                layers.Add(ReadShorthandLayer(item, ++idx));
+                layers.Add(ReadShorthandLayer(item, ++idx, stored));
             }
             stack = new LocalMaskStackSettings(layers);
             return stack.IsValid;
@@ -436,17 +436,18 @@ public static partial class AgentV25ParameterMapper
     }
 
     // 没写 id 的图层和组件先留空，读完整个列表后由 WithFreeIds 统一补。
-    private static LocalMaskLayer ReadShorthandLayer(JsonElement item, int idx)
+    private static LocalMaskLayer ReadShorthandLayer(JsonElement item, int idx, LocalMaskStackSettings? stored = null)
     {
         var layerId = ReadString(item, "id") ?? "";
-        var name = ReadString(item, "name") ?? $"Mask {idx}";
-        var enabled = ReadBool(item, "enabled", defaultValue: true);
-        var inverted = ReadBool(item, "inverted", defaultValue: false);
-        var amount = Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0);
+        var existing = FindUniqueStoredLayer(stored, layerId);
+        var name = ReadString(item, "name") ?? existing?.Name ?? $"Mask {idx}";
+        var enabled = item.TryGetProperty("enabled", out _) ? ReadBool(item, "enabled", defaultValue: true) : existing?.Enabled ?? true;
+        var inverted = item.TryGetProperty("inverted", out _) ? ReadBool(item, "inverted", defaultValue: false) : existing?.Inverted ?? false;
+        var amount = item.TryGetProperty("amount", out _) ? Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0) : existing?.Amount ?? 100.0;
 
         var components = ParseShorthandComponents(item);
         var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
-        var adjs = ParseShorthandMaskAdjustments(adjEl);
+        var adjs = ParseShorthandMaskAdjustments(adjEl, existing?.Adjustments);
         return new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs);
     }
 
@@ -541,34 +542,6 @@ public static partial class AgentV25ParameterMapper
                     radial: new LocalMaskRadialParams(center, rx, ry, rot, feather, mid));
             }
         }
-    }
-
-    private static LocalMaskAdjustments ParseShorthandMaskAdjustments(JsonElement adjEl)
-    {
-        double ReadAdj(string k, double min, double max, string? alt = null)
-        {
-            var raw = ReadNumber(adjEl, k, double.NaN);
-            if (!double.IsFinite(raw) && alt != null) raw = ReadNumber(adjEl, alt, double.NaN);
-            return double.IsFinite(raw) ? Math.Clamp(raw, min, max) : 0.0;
-        }
-        var exp = ReadAdj("exposure_ev", -4, 4, "light.exposure");
-        if (exp == 0) exp = ReadAdj("exposure", -4, 4);
-        return new LocalMaskAdjustments(
-            ExposureEv: exp,
-            Contrast: ReadAdj("contrast", -100, 100, "light.contrast") / 100.0,
-            Highlights: -ReadAdj("highlights", -100, 100, "light.highlights") / 100.0,
-            Shadows: ReadAdj("shadows", -100, 100, "light.shadows") / 100.0,
-            BlackPoint: ReadAdj("black_point", -100, 100, "tone.black_point") / 100.0,
-            WhitePoint: ReadAdj("white_point", -100, 100, "tone.white_point") / 100.0,
-            Temperature: ReadAdj("temperature", -100, 100),
-            Tint: ReadAdj("tint", -100, 100),
-            Saturation: ReadAdj("saturation", -100, 100, "color.saturation") / 100.0,
-            HueShift: ReadAdj("hue_shift", -180, 180),
-            Texture: ReadAdj("texture", -100, 100, "effects.texture") / 100.0,
-            Clarity: ReadAdj("clarity", -100, 100, "effects.clarity") / 100.0,
-            Dehaze: ReadAdj("dehaze", -100, 100, "effects.dehaze") / 100.0,
-            Sharpening: ReadAdj("sharpening", -100, 100, "detail.sharpening") / 100.0,
-            Denoise: ReadAdj("denoise", 0, 100) / 100.0);
     }
 
     private static string InferShorthandKind(JsonElement el)
