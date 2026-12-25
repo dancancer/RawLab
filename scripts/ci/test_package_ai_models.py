@@ -26,6 +26,7 @@ PACKAGE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(PACKAGE)
 sys.path.insert(0, str(PACKAGE_PATH.parent))
+import package_object_models as OBJECT  # noqa: E402
 import package_subject_models as SUBJECT  # noqa: E402
 
 
@@ -658,6 +659,77 @@ class PackageSubjectModelsTests(unittest.TestCase):
             for size in SUBJECT.SIZES:
                 entry = platforms[SUBJECT.catalog_key(runtime, size)]
                 self.assertEqual({item["path"] for item in entry["entries"]}, SUBJECT.FILES)
+
+
+def _make_object_tree(root: Path, form: str) -> Path:
+    tree = root / form
+    tree.mkdir(parents=True)
+    manifest = {"protocol": "rawlab-object-mask-v1", "form": form, "input_size": 1024}
+    for part in ("encoder", "decoder"):
+        if form == "coreml":
+            files = [{"path": name, **_add_file(tree, f"{part}.mlmodelc/{name}", f"{part} {name}".encode())}
+                     for name in ("coremldata.bin", "weights/weight.bin")]
+            manifest[part] = {"directory": f"{part}.mlmodelc", "files": files}
+        else:
+            manifest[part] = {"file": f"{part}.onnx", **_add_file(tree, f"{part}.onnx", part.encode() * 100)}
+    for name in OBJECT.NOTICES:
+        (tree / name).write_text("notice\n", encoding="utf-8")
+    (tree / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return tree
+
+
+class PackageObjectModelsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_packages_are_deterministic_and_keep_the_other_catalog_entries(self) -> None:
+        for form in OBJECT.PARTS:
+            _make_object_tree(self.root / "source", form)
+        catalog = self.root / "catalog.json"
+        catalog.write_text(json.dumps({"schemaVersion": 1, "platforms": {"macos-arm64": {"kept": True}}}), encoding="utf-8")
+        arguments = ["--source", str(self.root / "source"), "--catalog", str(catalog), "--output-dir"]
+        self.assertEqual(OBJECT.main([*arguments, str(self.root / "a")]), 0)
+        first = json.loads(catalog.read_text(encoding="utf-8"))
+        self.assertEqual(OBJECT.main([*arguments, str(self.root / "b")]), 0)
+        self.assertEqual(json.loads(catalog.read_text(encoding="utf-8")), first)
+        self.assertEqual(set(first["platforms"]), {"macos-arm64", "object-mask-coreml", "object-mask-onnx-mixed"})
+        self.assertIn("encoder.mlmodelc/weights/weight.bin", {item["path"] for item in first["platforms"]["object-mask-coreml"]["entries"]})
+
+    def test_refuses_a_tree_that_is_not_what_its_name_says(self) -> None:
+        def edit(tree: Path, **changes: object) -> None:
+            path = tree / "manifest.json"
+            path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **changes}), encoding="utf-8")
+
+        cases = {
+            "changed model": lambda tree: (tree / "encoder.onnx").write_bytes(b"x"),
+            "extra file": lambda tree: (tree / "extra.bin").write_bytes(b"x"),
+            "missing licence": lambda tree: (tree / "SAM2-LICENSE.txt").unlink(),
+            "empty notice": lambda tree: (tree / "SAM2-NOTICE.txt").write_bytes(b""),
+            "another protocol": lambda tree: edit(tree, protocol="rawlab-subject-mask-v1"),
+            "another size": lambda tree: edit(tree, input_size=768),
+            "swapped parts": lambda tree: edit(tree, encoder=json.loads((tree / "manifest.json").read_text(encoding="utf-8"))["decoder"]),
+        }
+        for name, damage in cases.items():
+            with self.subTest(name):
+                tree = _make_object_tree(self.root / name, "onnx-mixed")
+                OBJECT.validate_tree(tree, "onnx-mixed")
+                damage(tree)
+                with self.assertRaises(ValueError):
+                    OBJECT.validate_tree(tree, "onnx-mixed")
+        with self.assertRaises(ValueError):
+            OBJECT.validate_tree(_make_object_tree(self.root / "other", "coreml"), "onnx-mixed")
+
+    def test_shipped_catalog_offers_what_the_engine_asks_for(self) -> None:
+        platforms = json.loads((ROOT / "Shared/ai-models/catalog.json").read_text(encoding="utf-8"))["platforms"]
+        engine = (ROOT / "lutools/src/pipeline/sdr/masks/object_mask_session.cpp").read_text(encoding="utf-8")
+        for form, parts in OBJECT.PARTS.items():
+            key = OBJECT.catalog_key(form)
+            self.assertIn(f'"{key}"', engine)
+            self.assertIn(f'findObjectModel(directory, "{form}")', engine)
+            paths = {item["path"] for item in platforms[key]["entries"]}
+            self.assertEqual({path.split("/")[0] for path in paths}, {"manifest.json", *OBJECT.NOTICES, *parts})
 
 
 if __name__ == "__main__":
