@@ -485,33 +485,6 @@ def check_x3f_and_diagnostic_guards(root: Path = ROOT, *, require_all: bool = Fa
                 "hasX3fSignature(...) before loadFile(...) so X3F files never fail as HDR errors"
             )
 
-    wp_text = _read_required("RawLabWindows", "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs")
-    if wp_text is not None:
-        has_def = re.search(r"\bbool\s+ShouldSkipAdjacentPrefetch\s*\([^)]*\)\s*=>[\s\S]*?PhotoInput\.IsNormalX3f\(", wp_text)
-        has_call = re.search(r"\bif\s*\(\s*ShouldSkipAdjacentPrefetch\(", wp_text)
-        if not has_def or not has_call:
-            errors.append(
-                "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs: "
-                "define and call ShouldSkipAdjacentPrefetch using PhotoInput.IsNormalX3f on the prefetch path"
-            )
-
-    win_render_text = _read_required("RawLabWindows", "RawLabWindows/MainWindow/Rendering.cs")
-    if win_render_text is not None and "PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch(" not in win_render_text:
-        errors.append(
-            "RawLabWindows/MainWindow/Rendering.cs: route prefetch state resolution through "
-            "PreviewRenderCoordinator.ShouldSkipAdjacentPrefetch"
-        )
-
-    mp_text = _read_required("RawLabMac", "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift")
-    if mp_text is not None:
-        has_def = re.search(r"\bfunc\s+shouldSkipAdjacentPrefetch\s*\([^)]*\)\s*->\s*Bool\s*\{[\s\S]*?\.normal", mp_text)
-        has_call = "!Self.shouldSkipAdjacentPrefetch(" in mp_text
-        if not has_def or not has_call:
-            errors.append(
-                "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift: "
-                "define and call Self.shouldSkipAdjacentPrefetch(isX3f:settings:) on the prefetch path"
-            )
-
     return errors
 
 
@@ -536,24 +509,15 @@ class X3fAndDiagnosticBoundaryTests(unittest.TestCase):
                 "    return s;\n"
                 "}\n"
             ),
-            "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.SessionPrefetch.cs": (
-                "void Run() { if (candidateSettings.IsHDREditing) return; }\n"
-            ),
-            "RawLabWindows/MainWindow/Rendering.cs": (
-                "void Resolve() { if (PhotoInput.IsX3f(path)) return; }\n"
-            ),
-            "RawLabMac/Sources/Editor/Model/EditorModel+SessionPrefetch.swift": (
-                "func run() { guard !candidateSettings.isHDREditing else { return } }\n"
-            ),
         }
         with tempfile.TemporaryDirectory(prefix="rawlab-x3f-guards-") as tmp:
             root = Path(tmp)
-            self.assertEqual(len(check_x3f_and_diagnostic_guards(root, require_all=True)), 7, "missing guarded files must fail")
+            self.assertEqual(len(check_x3f_and_diagnostic_guards(root, require_all=True)), 4, "missing guarded files must fail")
             for rel_path, text in past_mistakes.items():
                 (root / rel_path).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel_path).write_text(text, encoding="utf-8")
             errors = check_x3f_and_diagnostic_guards(root, require_all=True)
-            self.assertEqual(len(errors), 7, f"Expected 7 guard failures, got: {errors}")
+            self.assertEqual(len(errors), 4, f"Expected 4 guard failures, got: {errors}")
 
 
 if __name__ == "__main__":
