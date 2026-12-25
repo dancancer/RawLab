@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try await test4dAppliedProposalStateAndPreviewConsistency()
         try await test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock()
         try await testRev2BrushOmitComponentsAndApprovalRace()
         try testRandomInterleavedAgentAndUserEditsInvariant()
@@ -2134,6 +2135,505 @@ struct MacAgentTests {
         model.undoAdjustment()
         check(!model.isDarkroomProposalApplied(freshProposal),
               "4c No. 20: Undo clears applied flag so proposal can be applied again")
+    }
+
+    /// 4d: 验证 "已应用" 代表提案确实在照片中，覆盖 9 条路径及预览清晰分块同步与确认大幅改动缓存复用。
+    @MainActor
+    static func test4dAppliedProposalStateAndPreviewConsistency() async throws {
+        var failures: [String] = []
+        func assert4d(_ condition: @autoclosure () -> Bool, _ label: String) {
+            if condition() {
+                print("PASS: \(label)")
+            } else {
+                fputs("FAIL: \(label)\n", stderr)
+                failures.append(label)
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-4d-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = root.appendingPathComponent("grid-4d.png")
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
+
+        let lookDir = root.appendingPathComponent("Looks")
+        let library = try LookLibrary(directory: lookDir)
+        let cubeHeader = "#Gamma:F-Log2 to Model Test\n#Gamut:F-Gamut to ITU-R BT.709\nLUT_3D_SIZE 2\n"
+        let cubeA = root.appendingPathComponent("FilmA.cube")
+        let cubeB = root.appendingPathComponent("FilmB.cube")
+        try (cubeHeader + Array(repeating: "0.2 0.4 0.6\n", count: 8).joined()).write(to: cubeA, atomically: true, encoding: .utf8)
+        try (cubeHeader + Array(repeating: "0.6 0.4 0.2\n", count: 8).joined()).write(to: cubeB, atomically: true, encoding: .utf8)
+        _ = try library.importLook(from: cubeA)
+        _ = try library.importLook(from: cubeB)
+
+        let model = EditorModel(
+            lookDirectory: lookDir,
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.updatePreviewLongEdge(400)
+        model.open(photo)
+        let opened = await waitUntil(20.0) { !model.busy && model.result != nil }
+        assert4d(opened, "4d setup: 1200x800 grid fixture opens")
+
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let baseMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        let scopes = try await model.computeCurrentAgentScopes()
+
+        func makeMaskedProposal(exposureDelta: Double = 0.6, prompt: String = "4d masked") -> DarkroomAssistantProposal {
+            let listed = ((AgentV25ParameterMapper.snapshotUIState(
+                from: model.settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false
+            )["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+            var proposedLayers = listed
+            proposedLayers.append(["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.5]])
+            return DarkroomAssistantProposal(
+                prompt: prompt,
+                proposedChanges: [
+                    "light.exposure": .number(exposureDelta),
+                    "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+                ],
+                targetSettings: model.settings,
+                targetFilmID: model.selectedFilmID,
+                steps: [],
+                finalScopes: scopes,
+                convergenceTriggered: false,
+                jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: exposureDelta, shadowsDeltaUI: 0),
+                requiresJumpConfirmation: false,
+                jumpConfirmed: true,
+                previewJPEGBase64: nil,
+                baseMasks: model.settings.localMaskSettings
+            )
+        }
+
+        func resetToMaskedBaseline(exposure: Double = 0.0, contrast: Double = 1.0, filmID: String = "") {
+            model.agentController.clearPreviewOverride()
+            model.agentController.appliedProposalID = nil
+            model.agentController.appliedProposalEdit = nil
+            model.settings = Adjustments()
+            model.settings.exposure = exposure
+            model.settings.contrast = contrast
+            model.settings.localMaskSettings = baseMasks
+            model.selectedFilmID = filmID
+            model.edited()
+            _ = model.saveEdits()
+        }
+
+        let tileReq = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.15, y: 0.15, width: 0.45, height: 0.45),
+            overscanRect: CGRect(x: 0.10, y: 0.10, width: 0.65, height: 0.65),
+            zoomScale: 1.0,
+            baseScale: 400.0 / 1200.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        let refEngine = try RenderEngine()
+
+        // 1. Cmd-Z 撤销 Apply（含 Apply 后开预览再按 Cmd-Z 时底图与清晰分块像素一致）
+        resetToMaskedBaseline()
+        let p1 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d cmd-z")
+        _ = try model.applyDarkroomProposal(p1)
+        assert4d(model.isDarkroomProposalApplied(p1)
+                 && !model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged
+                 && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[1] Cmd-Z setup: after Apply, applied=true, warning=false, exposure=0.6")
+
+        model.toggleAssistantZeroWritePreview(p1, enabled: true)
+        model.fullResolution = true
+        model.updateDetailRequest(tileReq)
+        let tilesReadyBeforeUndo = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.publishedResultTileRenderID == model.detailTileRenderID
+        }
+        assert4d(tilesReadyBeforeUndo, "4d[1] Cmd-Z preview setup: fitted preview and sharp tiles settle with preview ON")
+
+        model.undoAdjustment()
+        let tilesReadyAfterUndo = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.publishedResultTileRenderID == model.detailTileRenderID
+        }
+        assert4d(tilesReadyAfterUndo, "4d[1] Cmd-Z with preview ON: fitted preview and sharp tiles settle after Cmd-Z")
+        assert4d(!model.isDarkroomProposalApplied(p1), "4d[1] Cmd-Z: Apply is ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged, "4d[1] Cmd-Z: warning=false")
+        assert4d(abs(model.settings.exposure - 0.0) < 1e-4, "4d[1] Cmd-Z: photo exposure reverted to 0.0")
+        if let previewSettings = model.activeAgentPreviewSettings,
+           let fittedImage = model.result?.image,
+           let sampleTile = model.detailTiles.first,
+           let tileImage = sampleTile.cgImage {
+            let expectedFitted = try refEngine.render(photo, settings: previewSettings, lut: nil, edge: 400)!
+            let expectedTile = try refEngine.renderViewportTile(
+                photo, settings: previewSettings, lut: nil,
+                normalizedRect: sampleTile.normalizedRect, maxOutputLongEdge: ViewportNative.defaultTileSize
+            )
+            let fittedBytes = fittedImage.dataProvider?.data as Data?
+            let expectedFittedBytes = expectedFitted.image.dataProvider?.data as Data?
+            let tileBytes = tileImage.dataProvider?.data as Data?
+            let expectedTileBytes = expectedTile.image.dataProvider?.data as Data?
+            assert4d(fittedBytes != nil && fittedBytes == expectedFittedBytes,
+                     "4d[1] Point 3: fitted picture after Cmd-Z matches active proposal preview (+0.6 EV + sky mask)")
+            assert4d(tileBytes != nil && tileBytes == expectedTileBytes && sampleTile.renderID == model.detailTileRenderID,
+                     "4d[1] Point 3: sharp tile after Cmd-Z matches active proposal preview and renderID")
+        } else {
+            assert4d(false, "4d[1] Point 3: active preview image and sharp tile available after Cmd-Z")
+        }
+        model.fullResolution = false
+        model.updateDetailRequest(nil)
+        model.toggleAssistantZeroWritePreview(nil, enabled: false)
+        _ = try model.applyDarkroomProposal(p1)
+        assert4d(model.isDarkroomProposalApplied(p1)
+                 && !model.resolveDarkroomProposal(p1).masksSkippedBecauseChanged
+                 && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[1] Cmd-Z: pressing Apply re-applies +0.6 EV cleanly")
+
+        // 2. Apply 后动另一个滑块，再只撤销那个滑块（及连续动两个滑块仅撤销最后一个）
+        resetToMaskedBaseline()
+        let p2 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d later slider")
+        _ = try model.applyDarkroomProposal(p2)
+        model.settings.contrast = 1.25
+        model.edited()
+        _ = model.saveEdits()
+        model.undoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p2),
+                 "4d[2] undo later slider: Apply stays OFF (applied=true)")
+        assert4d(!model.resolveDarkroomProposal(p2).masksSkippedBecauseChanged,
+                 "4d[2] undo later slider: no false stale-mask warning (warning=false)")
+        _ = try model.applyDarkroomProposal(p2)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[2] undo later slider: pressing Apply stays at 0.6 EV (no double +0.6, got \(model.settings.exposure))")
+
+        // 连续动两个滑块，只撤销最后一个（恢复后状态既非 before 也非 after，提案仍在照片里）
+        model.settings.contrast = 1.2
+        model.edited()
+        _ = model.saveEdits()
+        model.settings.saturation = 1.15
+        model.edited()
+        _ = model.saveEdits()
+        model.undoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p2)
+                 && !model.resolveDarkroomProposal(p2).masksSkippedBecauseChanged,
+                 "4d[2b] undo second of two later sliders: Apply stays OFF, warning=false")
+        _ = try model.applyDarkroomProposal(p2)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[2b] undo second of two later sliders: pressing Apply stays at 0.6 EV")
+
+        // 3. Undo 再 Redo
+        resetToMaskedBaseline()
+        let p3 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d undo redo")
+        _ = try model.applyDarkroomProposal(p3)
+        model.undoAdjustment()
+        assert4d(!model.isDarkroomProposalApplied(p3) && abs(model.settings.exposure - 0.0) < 1e-4,
+                 "4d[3] Undo+Redo: after Undo, applied=false, exposure=0.0")
+        model.redoAdjustment()
+        assert4d(model.isDarkroomProposalApplied(p3),
+                 "4d[3] Undo+Redo: after Redo, Apply is OFF (applied=true)")
+        assert4d(!model.resolveDarkroomProposal(p3).masksSkippedBecauseChanged,
+                 "4d[3] Undo+Redo: after Redo, warning=false")
+        _ = try model.applyDarkroomProposal(p3)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[3] Undo+Redo: pressing Apply after Redo stays at 0.6 EV (got \(model.settings.exposure))")
+
+        // 4. History sheet（编辑历史弹窗回退与重做，及验证越序撤销被拒且不误清 applied）
+        resetToMaskedBaseline()
+        let p4 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d history sheet")
+        _ = try model.applyDarkroomProposal(p4)
+        let applyTxID = model.adjustmentSession?.photoHistoryID(photo, undo: true)
+        assert4d(applyTxID != nil, "4d[4] History sheet: Apply recorded history transaction")
+        model.settings.contrast = 1.15
+        model.edited()
+        _ = model.saveEdits()
+        let laterTxID = model.adjustmentSession?.photoHistoryID(photo, undo: true)
+        if let applyTxID, let laterTxID {
+            // 尝试保留后续滑块而越序撤销 Apply 事务：账本按历史顺序拒绝，Apply 保持已应用。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            assert4d(model.adjustmentOutcomes.contains(where: { $0.status == .conflict })
+                     && model.isDarkroomProposalApplied(p4)
+                     && !model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged
+                     && abs(model.settings.exposure - 0.6) < 1e-4,
+                     "4d[4] History sheet: out-of-order undo of Apply is rejected and keeps applied=true")
+            // 在弹窗先撤销后续滑块：Apply 仍保持 OFF，无误报，再按不叠加。
+            model.performAdjustmentHistory(.init(transactionID: laterTxID, photo: photo, undo: true))
+            assert4d(model.isDarkroomProposalApplied(p4)
+                     && !model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged,
+                     "4d[4] History sheet: undoing later slider keeps applied=true, warning=false")
+            // 在弹窗撤销 Apply 事务：Apply 重新 ON，无警告，再按一次恢复 +0.6 EV。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            assert4d(!model.isDarkroomProposalApplied(p4),
+                     "4d[4] History sheet: undoing Apply transaction turns Apply ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p4).masksSkippedBecauseChanged,
+                     "4d[4] History sheet: warning=false after undoing Apply")
+            // 弹窗重做 Apply 事务后再撤销，验证重做回到 applied=true，撤销回到 applied=false。
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: false))
+            assert4d(model.isDarkroomProposalApplied(p4) && abs(model.settings.exposure - 0.6) < 1e-4,
+                     "4d[4] History sheet: redoing Apply transaction restores applied=true")
+            model.performAdjustmentHistory(.init(transactionID: applyTxID, photo: photo, undo: true))
+            _ = try model.applyDarkroomProposal(p4)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p4),
+                     "4d[4] History sheet: pressing Apply after history sheet undo gives 0.6 EV (got \(model.settings.exposure))")
+        }
+
+        // 5. Version history（快照恢复：既有基线快照也有既非 before 也非 after 的早期快照）
+        resetToMaskedBaseline(exposure: -0.3)
+        let olderSnap = model.createEditSnapshot(name: "4d-older")
+        resetToMaskedBaseline(exposure: 0.0)
+        let baselineSnap = model.createEditSnapshot(name: "4d-baseline")
+        let p5 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d version history")
+        _ = try model.applyDarkroomProposal(p5)
+        if let baselineSnap, let olderSnap {
+            assert4d(model.applyEditSnapshot(baselineSnap), "4d[5] Version history: apply baseline snapshot succeeds")
+            assert4d(!model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (baseline): Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p5).masksSkippedBecauseChanged,
+                     "4d[5] Version history (baseline): warning=false")
+            _ = try model.applyDarkroomProposal(p5)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (baseline): pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+
+            assert4d(model.applyEditSnapshot(olderSnap), "4d[5] Version history: apply older (-0.3 EV) snapshot succeeds")
+            assert4d(!model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (older != before): Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p5).masksSkippedBecauseChanged,
+                     "4d[5] Version history (older != before): warning=false")
+            _ = try model.applyDarkroomProposal(p5)
+            assert4d(abs(model.settings.exposure - 0.3) < 1e-4 && model.isDarkroomProposalApplied(p5),
+                     "4d[5] Version history (older != before): pressing Apply on -0.3 EV gives +0.3 EV (got \(model.settings.exposure))")
+        } else {
+            assert4d(false, "4d[5] Version history: snapshots created")
+        }
+
+        // 6. Banner（顶部恢复横幅 restoreBeforeAgentEdit）
+        resetToMaskedBaseline()
+        let p6 = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d banner")
+        _ = try model.applyDarkroomProposal(p6)
+        assert4d(model.restoreBeforeAgentEdit(), "4d[6] Banner: restoreBeforeAgentEdit succeeds")
+        assert4d(!model.isDarkroomProposalApplied(p6), "4d[6] Banner: Apply is ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p6).masksSkippedBecauseChanged, "4d[6] Banner: warning=false")
+        _ = try model.applyDarkroomProposal(p6)
+        assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p6),
+                 "4d[6] Banner: pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+
+        // 7. Reset all（重置全部调整，含重置前底图已有非中性 contrast=1.1 的场景）
+        model.agentController.clearPreviewOverride()
+        model.agentController.appliedProposalID = nil
+        model.agentController.appliedProposalEdit = nil
+        model.settings = Adjustments()
+        model.settings.contrast = 1.1
+        model.selectedFilmID = ""
+        model.edited()
+        _ = model.saveEdits()
+        let p7 = DarkroomAssistantProposal(
+            prompt: "4d reset all",
+            proposedChanges: ["light.exposure": .number(0.6)],
+            targetSettings: model.settings,
+            targetFilmID: "",
+            steps: [],
+            finalScopes: scopes,
+            convergenceTriggered: false,
+            jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0.6, shadowsDeltaUI: 0),
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil,
+            baseMasks: LocalMaskStackSettings()
+        )
+        _ = try model.applyDarkroomProposal(p7)
+        assert4d(model.isDarkroomProposalApplied(p7) && abs(model.settings.exposure - 0.6) < 1e-4,
+                 "4d[7] Reset all setup: applied=true, exposure=0.6")
+        if case .prepared(let preparedAll) = model.prepareReset(scope: .all) {
+            assert4d(model.commitReset(preparedAll), "4d[7] Reset all: commitReset(.all) succeeds")
+            _ = model.saveEdits()
+            assert4d(!model.isDarkroomProposalApplied(p7),
+                     "4d[7] Reset all: Apply is ON (applied=false)")
+            assert4d(!model.resolveDarkroomProposal(p7).masksSkippedBecauseChanged,
+                     "4d[7] Reset all: warning=false")
+            _ = try model.applyDarkroomProposal(p7)
+            assert4d(abs(model.settings.exposure - 0.6) < 1e-4 && model.isDarkroomProposalApplied(p7),
+                     "4d[7] Reset all: pressing Apply gives 0.6 EV (got \(model.settings.exposure))")
+        } else {
+            assert4d(false, "4d[7] Reset all: prepareReset(.all) prepared")
+        }
+
+        // 8. 被跳过的纯蒙版提案 & HDR 拒绝的纯蒙版提案（均未实际写入，绝不可标为已应用）
+        resetToMaskedBaseline()
+        let fullForMaskOnly = makeMaskedProposal(exposureDelta: 0.6, prompt: "4d skipped masks-only")
+        var p8Skipped = fullForMaskOnly
+        p8Skipped.id = UUID()
+        p8Skipped.proposedChanges = fullForMaskOnly.proposedChanges.filter { $0.key == "local.masks" }
+        var editedMasks = baseMasks
+        editedMasks.layers[0].adjustments.exposureEv = 0.8
+        model.settings.localMaskSettings = editedMasks
+        model.edited()
+        _ = model.saveEdits()
+        let skippedResult = try model.applyDarkroomProposal(p8Skipped)
+        assert4d(skippedResult == nil && !model.isDarkroomProposalApplied(p8Skipped),
+                 "4d[8a] Skipped masks-only: Apply stays ON (applied=false)")
+        assert4d(model.resolveDarkroomProposal(p8Skipped).masksSkippedBecauseChanged,
+                 "4d[8a] Skipped masks-only: stale-mask warning stays ON (warning=true)")
+        assert4d(abs(model.settings.exposure - 0.0) < 1e-4 && model.settings.localMaskSettings == editedMasks,
+                 "4d[8a] Skipped masks-only: exposure=0.0 and user masks untouched")
+
+        // 8b. HDR 拒绝的纯蒙版提案
+        model.agentController.clearPreviewOverride()
+        model.agentController.appliedProposalID = nil
+        model.agentController.appliedProposalEdit = nil
+        var hdrState = Adjustments()
+        hdrState.hdr = HDRSettings()
+        model.settings = hdrState
+        model.selectedFilmID = ""
+        model.edited()
+        _ = model.saveEdits()
+        let p8Hdr = DarkroomAssistantProposal(
+            prompt: "4d hdr refused masks-only",
+            proposedChanges: [
+                "local.masks": JSONValue.from(foundation: [["id": "hdr-sky", "kind": "linear", "adjustments": ["light.exposure": -1.0]]])!,
+            ],
+            targetSettings: model.settings,
+            targetFilmID: "",
+            steps: [],
+            finalScopes: scopes,
+            convergenceTriggered: false,
+            jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0, shadowsDeltaUI: 0),
+            requiresJumpConfirmation: false,
+            jumpConfirmed: true,
+            previewJPEGBase64: nil,
+            baseMasks: model.settings.localMaskSettings
+        )
+        _ = try model.applyDarkroomProposal(p8Hdr)
+        assert4d(!model.isDarkroomProposalApplied(p8Hdr),
+                 "4d[8b] HDR-refused masks-only: Apply stays ON (applied=false)")
+        assert4d(!model.resolveDarkroomProposal(p8Hdr).masksSkippedBecauseChanged,
+                 "4d[8b] HDR-refused masks-only: warning=false")
+        assert4d(abs((model.settings.hdr?.exposure ?? 0.0) - 0.0) < 1e-4 && model.settings.localMaskSettings.layers.isEmpty,
+                 "4d[8b] HDR-refused masks-only: HDR exposure=0.0 and no masks written")
+
+        // 9. 仅设置胶片的提案（含 Apply、动滑块再撤滑块、Undo、Redo、快照恢复、Reset film / Reset all）
+        assert4d(!model.films.isEmpty, "4d[9] Film-only setup: built-in films available")
+        if let filmA = model.films.first {
+            let filmB = model.films.dropFirst().first
+            model.agentController.clearPreviewOverride()
+            model.agentController.appliedProposalID = nil
+            model.agentController.appliedProposalEdit = nil
+            model.settings = Adjustments()
+            model.selectedFilmID = ""
+            model.edited()
+            _ = model.saveEdits()
+            let filmBaselineSnap = model.createEditSnapshot(name: "4d-film-neutral")
+            var otherFilmSnap: EditSnapshotEntry? = nil
+            if let filmB {
+                model.selectedFilmID = filmB.id
+                model.edited()
+                _ = model.saveEdits()
+                otherFilmSnap = model.createEditSnapshot(name: "4d-film-other")
+                model.selectedFilmID = ""
+                model.edited()
+                _ = model.saveEdits()
+            }
+
+            let p9 = DarkroomAssistantProposal(
+                prompt: "4d film only",
+                proposedChanges: ["looks.reference": .object(["kind": .string("managed"), "id": .string(filmA.id)])],
+                targetSettings: model.settings,
+                targetFilmID: filmA.id,
+                steps: [],
+                finalScopes: scopes,
+                convergenceTriggered: false,
+                jumpCheck: AgentJumpCheckResult(requiresConfirmation: false, reasons: [], exposureDeltaEV: 0, shadowsDeltaUI: 0),
+                requiresJumpConfirmation: false,
+                jumpConfirmed: true,
+                previewJPEGBase64: nil,
+                baseMasks: LocalMaskStackSettings()
+            )
+            _ = try model.applyDarkroomProposal(p9)
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id && abs(model.settings.exposure) < 1e-4,
+                     "4d[9] Film-only Apply: applied=true, warning=false, film=\(filmA.id), exposure=0.0")
+
+            // 动另一个滑块再撤销该滑块：胶片提案仍为已应用。
+            model.settings.contrast = 1.2
+            model.edited()
+            _ = model.saveEdits()
+            model.undoAdjustment()
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id,
+                     "4d[9] Film-only undo later slider: applied=true, warning=false, film intact")
+
+            // Undo 胶片提案 -> Redo 胶片提案
+            model.undoAdjustment()
+            assert4d(!model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID.isEmpty,
+                     "4d[9] Film-only Undo: applied=false, warning=false, film cleared")
+            model.redoAdjustment()
+            assert4d(model.isDarkroomProposalApplied(p9)
+                     && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                     && model.selectedFilmID == filmA.id,
+                     "4d[9] Film-only Redo: applied=true, warning=false, film restored")
+
+            // 快照恢复到无胶片或另一款胶片：Apply 重新 ON，再按一次 Apply 恢复 filmA。
+            if let snap = otherFilmSnap ?? filmBaselineSnap {
+                assert4d(model.applyEditSnapshot(snap), "4d[9] Film-only snapshot restore succeeds")
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID != filmA.id,
+                         "4d[9] Film-only snapshot: applied=false, warning=false, film changed away from \(filmA.id)")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9)
+                         && model.selectedFilmID == filmA.id && abs(model.settings.exposure) < 1e-4,
+                         "4d[9] Film-only snapshot: pressing Apply restores \(filmA.id)")
+            }
+
+            // Reset film / Reset all：Apply 重新 ON，再按一次 Apply 恢复 filmA。
+            if case .prepared(let prepFilm) = model.prepareReset(scope: .tool(.film)) {
+                assert4d(model.commitReset(prepFilm), "4d[9] Film-only commitReset(.tool(.film)) succeeds")
+                _ = model.saveEdits()
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID.isEmpty,
+                         "4d[9] Film-only reset film: applied=false, warning=false, film cleared")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9) && model.selectedFilmID == filmA.id,
+                         "4d[9] Film-only reset film: pressing Apply restores \(filmA.id)")
+            }
+            if case .prepared(let prepAll) = model.prepareReset(scope: .all) {
+                assert4d(model.commitReset(prepAll), "4d[9] Film-only commitReset(.all) succeeds")
+                _ = model.saveEdits()
+                assert4d(!model.isDarkroomProposalApplied(p9)
+                         && !model.resolveDarkroomProposal(p9).masksSkippedBecauseChanged
+                         && model.selectedFilmID.isEmpty,
+                         "4d[9] Film-only reset all: applied=false, warning=false, film cleared")
+                _ = try model.applyDarkroomProposal(p9)
+                assert4d(model.isDarkroomProposalApplied(p9) && model.selectedFilmID == filmA.id,
+                         "4d[9] Film-only reset all: pressing Apply restores \(filmA.id)")
+            }
+        }
+
+        // 10. Point 5: 确认大幅度调整后，卡片副本 (jumpConfirmed=true) 与预览副本 (jumpConfirmed=false) 不互踢缓存
+        resetToMaskedBaseline()
+        var p10 = makeMaskedProposal(exposureDelta: 2.4, prompt: "4d confirm jump cache")
+        p10.requiresJumpConfirmation = true
+        p10.jumpConfirmed = false
+        model.toggleAssistantZeroWritePreview(p10, enabled: true)
+        var p10Confirmed = p10
+        p10Confirmed.jumpConfirmed = true
+        model.resetDarkroomProposalMetricsForTesting()
+        for step in 1...5 {
+            let old = model.settings
+            model.settings.contrast = 1.0 + Double(step) * 0.05
+            model.renewEditRevision(from: old)
+            _ = model.activeAgentPreviewSettings
+            _ = model.resolveDarkroomProposal(p10Confirmed)
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(p10)
+        }
+        assert4d(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+                 "4d[10] Point 5: alternating confirmed/unconfirmed proposal copies resolves once per slider step (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+
+        check(failures.isEmpty, "4d applied proposal & preview consistency suite (\(failures.count) failures)")
     }
 
     static func testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol() throws {

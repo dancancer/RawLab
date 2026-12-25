@@ -89,6 +89,15 @@ public final class AgentSessionController {
     public var assistantPreviewFilmID: String? = nil
     public var assistantPreviewProposal: DarkroomAssistantProposal? = nil
     public var appliedProposalID: UUID? = nil
+    /// 应用建议前后的照片状态及历史事务编号；撤销、重做、恢复快照或重置后据此判断建议是否仍在照片中。
+    @ObservationIgnored var appliedProposalEdit: (
+        id: UUID,
+        transactionID: UUID?,
+        before: Adjustments,
+        beforeFilm: String,
+        after: Adjustments,
+        afterFilm: String
+    )?
     public var isAssistantPreviewActive: Bool = false
     public private(set) var previewOverrideRevision = UUID()
     @ObservationIgnored public var onPreviewOverrideChanged: ((_ isActive: Bool, _ forPhotoSwitch: Bool) -> Void)?
@@ -441,6 +450,7 @@ public final class AgentSessionController {
     public func resetForPhotoSwitch() {
         clearPreviewOverride(forPhotoSwitch: true)
         appliedProposalID = nil
+        appliedProposalEdit = nil
         if !isTakeoverActive {
             steps = []
             errorMessage = nil

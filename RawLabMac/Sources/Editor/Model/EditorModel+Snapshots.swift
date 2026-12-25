@@ -237,7 +237,7 @@ extension EditorModel {
                 throw outcome.error ?? AdjustmentCommitError.expired
             }
 
-            acceptAdjustmentOutcomes([outcome])
+            acceptAdjustmentOutcomes([outcome], replacedWholeState: true)
             pendingExternalReload = nil
             deferredExternalReloadAccept = false
             snapshotActionError = nil

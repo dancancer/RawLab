@@ -207,12 +207,10 @@ extension EditorModel {
         if adjustmentOutcomes.contains(where: { [.failed, .blocked, .conflict].contains($0.status) }) {
             pendingAdjustmentHistory = request
             adjustmentSheetInCollection = false; adjustmentSheet = .history
-        } else if undo {
-            agentController.appliedProposalID = nil
         }
     }
 
-    func acceptAdjustmentOutcomes(_ outcomes: [AdjustmentTransferOutcome], selectRestoredMaskLayer: Bool = false) {
+    func acceptAdjustmentOutcomes(_ outcomes: [AdjustmentTransferOutcome], selectRestoredMaskLayer: Bool = false, replacedWholeState: Bool = false) {
         adjustmentOutcomes = outcomes
         adjustmentHistoryRevision &+= 1
         let path = file?.resolvingSymlinksInPath().standardizedFileURL.path
@@ -226,6 +224,7 @@ extension EditorModel {
                 let previous = committedEdit?.state
                 committedEdit = saved
                 restoreAdjustmentState(restored, selectRestoredMaskLayer: selectRestoredMaskLayer)
+                updateAppliedProposal(replacedWholeState: replacedWholeState)
                 recordSavedLookChange(from: previous, to: restored)
             } catch { saveError = error.localizedDescription; return }
             dirty = false; saveError = nil

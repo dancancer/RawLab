@@ -103,7 +103,9 @@ extension EditorModel {
         if let entry = darkroomProposalCache.lastEntry,
            entry.applied == applied,
            entry.filmID == selectedFilmID,
-           entry.proposal == proposal,
+           entry.proposal.id == proposal.id,
+           entry.proposal.proposedChanges == proposal.proposedChanges,
+           entry.proposal.baseMasks == proposal.baseMasks,
            entry.settings == settings {
             return entry.resolved
         }
@@ -135,7 +137,7 @@ extension EditorModel {
         var candidateSettings = settings
         var candidateFilmID = selectedFilmID
 
-        if let maskEntry, !skipMasks {
+        if let maskEntry, !skipMasks, !settings.isHDREditing {
             // 照片蒙版未变时只对提案蒙版解码一次并复用，后续拖动全局滑块仅增量应用非蒙版字段，不重复解压栅格数据。
             let nonMaskChanges = resolvedChanges.filter {
                 AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks"
@@ -226,6 +228,24 @@ extension EditorModel {
         return true
     }
 
+    /// 存档状态被整体换掉后调用，须在 `renewEditRevision` / 安排渲染之前。
+    func updateAppliedProposal(replacedWholeState: Bool = false) {
+        guard let edit = agentController.appliedProposalEdit else { return }
+        let matchesAfter = settings == edit.after && selectedFilmID == edit.afterFilm
+        let matchesBefore = settings == edit.before && selectedFilmID == edit.beforeFilm
+        if matchesAfter {
+            agentController.appliedProposalID = edit.id
+        } else if matchesBefore || replacedWholeState {
+            agentController.appliedProposalID = nil
+        } else if let txID = edit.transactionID,
+                  let path = file?.resolvingSymlinksInPath().standardizedFileURL.path,
+                  let tx = adjustmentSession?.transactions.first(where: { $0.id == txID }),
+                  let part = tx.parts.last(where: { $0.identity.path == path }),
+                  part.state != .applied {
+            agentController.appliedProposalID = nil
+        }
+    }
+
     @MainActor
     public func toggleAssistantZeroWritePreview(_ proposal: DarkroomAssistantProposal?, enabled: Bool) {
         if enabled, let proposal {
@@ -250,7 +270,6 @@ extension EditorModel {
         let resolved = resolveDarkroomProposal(proposal)
         if resolved.changes.isEmpty {
             agentController.clearPreviewOverride()
-            agentController.appliedProposalID = proposal.id
             if resolved.masksSkippedBecauseChanged {
                 agentController.statusMessage = L10n.text("蒙版在生成建议后已被修改，已保留当前蒙版。")
             }
@@ -258,6 +277,7 @@ extension EditorModel {
             return nil
         }
 
+        let before = settings, beforeFilm = selectedFilmID
         let sessionID = "assistant-apply-\(UUID().uuidString.lowercased())"
         let note = proposal.prompt.isEmpty ? "Darkroom Assistant adjustment" : String(proposal.prompt.prefix(240))
         let res = try applyAgentMutation(
@@ -272,7 +292,18 @@ extension EditorModel {
             disambiguateDiffTargets: false
         )
         agentController.clearPreviewOverride()
-        agentController.appliedProposalID = proposal.id
+        if settings != before || selectedFilmID != beforeFilm {
+            let txID = file.flatMap { adjustmentSession?.photoHistoryID($0, undo: true) }
+            agentController.appliedProposalID = proposal.id
+            agentController.appliedProposalEdit = (
+                id: proposal.id,
+                transactionID: txID,
+                before: before,
+                beforeFilm: beforeFilm,
+                after: settings,
+                afterFilm: selectedFilmID
+            )
+        }
         agentController.statusMessage = resolved.masksSkippedBecauseChanged
             ? L10n.text("蒙版在生成建议后已被修改，已应用其他调整并保留当前蒙版。")
             : nil

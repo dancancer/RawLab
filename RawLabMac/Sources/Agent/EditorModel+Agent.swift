@@ -434,7 +434,6 @@ extension EditorModel: AgentWindowRpcHandler {
         agentController.clearPreviewOverride()
         let restored = applyEditSnapshot(banner.baselineSnapshot)
         if restored {
-            agentController.appliedProposalID = nil
             agentController.dismissRecentEditBanner()
         }
         return restored
@@ -546,6 +545,7 @@ extension EditorModel: AgentWindowRpcHandler {
         )
 
         agentController.appliedProposalID = nil
+        agentController.appliedProposalEdit = nil
         let rawProposal = DarkroomAssistantProposal(
             prompt: prompt,
             proposedChanges: runResult.proposedChanges,
