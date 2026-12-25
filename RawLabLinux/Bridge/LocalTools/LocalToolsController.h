@@ -20,6 +20,7 @@ namespace rawlab {
 class DevelopController;
 class ObjectMaskController;
 class SubjectMaskController;
+struct ObjectMaskOverlayJob;
 struct ObjectMaskPhoto;
 struct SubjectMaskPhoto;
 struct SubjectMaskRequest;
@@ -231,7 +232,11 @@ public:
         const QString& layerNameKey = QStringLiteral("主体"),
         const QString& undoLabelKey = QStringLiteral("选择主体")
     );
-    uint64_t requestObjectMaskOverlay(const std::shared_ptr<const RasterMaskParams>& raster, bool hasFineEdge);
+    std::optional<ObjectMaskOverlayJob> buildObjectMaskOverlayJob(
+        const std::shared_ptr<const RasterMaskParams>& raster,
+        bool hasFineEdge,
+        uint64_t overlayEpoch
+    ) const;
     void cancelObjectSelect();
     void leaveObjectSelect();
 
@@ -309,7 +314,6 @@ private:
 
     LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的蒙版
     uint64_t localOverlayEpoch_ = 0u;
-    uint64_t objectOverlayEpoch_ = 0u;
     uint64_t rangeSampleRequestId_ = 0u;
     std::string rangeSampleLayerId_;
     std::string rangeSampleCompId_;

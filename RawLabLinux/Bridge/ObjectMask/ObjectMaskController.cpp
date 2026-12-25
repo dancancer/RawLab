@@ -51,6 +51,7 @@ ObjectMaskController::~ObjectMaskController() {
     slowTimer_.stop();
     writeTimer_.stop();
     cancelDownload();
+    overlayWorker_.reset();
     downloadQueue_.reset();
     runner_.reset();
 }
@@ -105,6 +106,26 @@ ObjectMaskRunner& ObjectMaskController::runner() {
 AiTaskQueue& ObjectMaskController::downloadQueue() {
     if (!downloadQueue_) downloadQueue_ = std::make_unique<AiTaskQueue>();
     return *downloadQueue_;
+}
+
+ObjectMaskOverlayWorker& ObjectMaskController::overlayWorker() {
+    if (!overlayWorker_) {
+        const QPointer<ObjectMaskController> guard(this);
+        overlayWorker_ = std::make_unique<ObjectMaskOverlayWorker>(
+            [this, guard](QImage image, uint64_t photoEpoch, uint64_t overlayEpoch) {
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, guard, img = std::move(image), photoEpoch, overlayEpoch]() mutable {
+                        if (!guard) return;
+                        if (owner_->comparingBefore() || owner_->cropToolActive()) return;
+                        handleOverlayFrame(img, photoEpoch, overlayEpoch);
+                    },
+                    Qt::QueuedConnection
+                );
+            }
+        );
+    }
+    return *overlayWorker_;
 }
 
 bool ObjectMaskController::canSelect() const {
@@ -344,12 +365,24 @@ void ObjectMaskController::refreshOverlay() {
         clearOverlay();
         return;
     }
-    overlayRequestEpoch_ = tools_->requestObjectMaskOverlay(sel->raster, sel->hasFineEdge);
+    const uint64_t epoch = ++overlaySequence_;
+    auto job = tools_->buildObjectMaskOverlayJob(sel->raster, sel->hasFineEdge, epoch);
+    if (!job) {
+        clearOverlay();
+        return;
+    }
+    overlayRequestEpoch_ = epoch;
+    overlayWorker().enqueue(std::move(*job));
 }
 
 void ObjectMaskController::clearOverlay() {
+    const uint64_t nextEpoch = ++overlaySequence_;
     overlayRequestEpoch_ = 0u;
     overlayGeometry_.reset();
+    if (overlayWorker_) {
+        overlayWorker_->cancel(nextEpoch);
+        if (!isOpen()) overlayWorker_->clearCache();
+    }
     if (!overlayImage_.isNull()) {
         overlayImage_ = QImage();
         overlayPhotoEpoch_ = 0u;
@@ -387,6 +420,7 @@ void ObjectMaskController::onAdjustmentsChanged() {
 }
 
 void ObjectMaskController::onPhotoStateChanged() {
+    if (overlayWorker_) overlayWorker_->clearCache();
     if (!owner_->hasPhoto()) leave();
     emit changed();
 }

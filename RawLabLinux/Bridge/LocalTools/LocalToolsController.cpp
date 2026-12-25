@@ -708,12 +708,6 @@ void LocalToolsController::handleLocalMaskOverlayFrame(const std::shared_ptr<con
     if (!frame || frame->photoEpoch != owner_->photoEpoch_) {
         return;
     }
-    if (object_ && objectOpen() && frame->overlayEpoch == objectOverlayEpoch_) {
-        if (!owner_->comparingBefore() && !owner_->cropToolActive()) {
-            object_->handleOverlayFrame(frame->image, frame->photoEpoch, frame->overlayEpoch);
-        }
-        return;
-    }
     if (frame->overlayEpoch != localOverlayEpoch_) {
         return;
     }

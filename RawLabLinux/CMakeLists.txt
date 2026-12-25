@@ -155,6 +155,8 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/ObjectMask/ObjectMaskCore.cpp
     Bridge/ObjectMask/ObjectMaskRunner.h
     Bridge/ObjectMask/ObjectMaskRunner.cpp
+    Bridge/ObjectMask/ObjectMaskOverlayWorker.h
+    Bridge/ObjectMask/ObjectMaskOverlayWorker.cpp
     Bridge/ObjectMask/ObjectMaskController.h
     Bridge/ObjectMask/ObjectMaskController.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h

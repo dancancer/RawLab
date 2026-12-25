@@ -256,6 +256,45 @@ private slots:
                           rig.ctrl.localTools()->maskOverlayImage().height()), 1024);
     }
 
+    // 13b 回归守卫：写入第一层后触发整图重渲染，同图第二个物体的着色叠加绝不排在 DevelopWorker 后面干等。
+    void overlayDoesNotWaitForMainDevelopWorker() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        const QString bigPhoto = object_test::createBrightPhoto(rig.tmp.filePath(QStringLiteral("heavy.png")), {4000, 3000});
+        rig.ctrl.setPreviewLongEdge(0);
+        rig.ctrl.openFile(bigPhoto);
+        QVERIFY(waitForPhoto(rig.ctrl));
+        rig.ctrl.setClarity(60.0);
+        rig.ctrl.setDehaze(40.0);
+        QVERIFY(rig.ctrl.worker().waitForIdle(15000));
+        rig.ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+        rig.ctrl.localTools()->setShowMaskOverlay(false);
+
+        auto core = std::make_shared<BrightObjectCore>();
+        auto* obj = rig.ctrl.localTools()->object();
+        auto svc = rig.makeServices(core);
+        svc.settleDelayMs = 40;
+        obj->setServices(svc);
+
+        // 先选第一个物体并按完成写入图层（会立刻向 DevelopWorker 投递一张 12 MP 全尺寸含蒙版整图重渲染）
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY(obj->state().selection().has_value() && obj->state().selection()->hasFineEdge);
+        const uint64_t completedBefore = rig.ctrl.worker().completedCount();
+        obj->finish();
+        QTRY_COMPARE(rig.ctrl.localTools()->layerCount(), 1);
+
+        // 立刻在同一张照片上选第二个物体：叠加图必须在整图重渲染完成之前到达
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY_WITH_TIMEOUT(!obj->overlayImage().isNull(), 5000);
+        QCOMPARE(rig.ctrl.worker().completedCount(), completedBefore);
+        // 确认主显影线程当时确实还在渲染那张整图，随后才完成
+        QTRY_VERIFY_WITH_TIMEOUT(rig.ctrl.worker().completedCount() > completedBefore, 15000);
+    }
+
 private:
     QTemporaryDir cache_;
 };

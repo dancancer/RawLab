@@ -2,6 +2,7 @@
 
 #include "ObjectMaskCore.h"
 #include "ObjectMaskModel.h"
+#include "ObjectMaskOverlayWorker.h"
 #include "ObjectMaskRunner.h"
 #include "ObjectSelectState.h"
 #include "../AiDenoise/AiTaskQueue.h"
@@ -161,6 +162,7 @@ private:
     std::shared_ptr<ObjectMaskModel> model();
     ObjectMaskRunner& runner();
     AiTaskQueue& downloadQueue();
+    ObjectMaskOverlayWorker& overlayWorker();
 
     QString text(const char* key, const QStringList& values = {}) const;
     QString noticeMessage(ObjectSelectState::Notice notice) const;
@@ -175,6 +177,7 @@ private:
     QString modelRoot_;
     std::unique_ptr<ObjectMaskRunner> runner_;
     std::unique_ptr<AiTaskQueue> downloadQueue_;
+    std::unique_ptr<ObjectMaskOverlayWorker> overlayWorker_;
 
     ObjectSelectState state_;
     bool unsupported_ = false;
@@ -197,6 +200,7 @@ private:
     bool removeFailed_ = false;
 
     uint64_t overlayRequestEpoch_ = 0u;
+    uint64_t overlaySequence_ = 0u;
     QImage overlayImage_;
     uint64_t overlayPhotoEpoch_ = 0u;
     std::optional<GeometryState> overlayGeometry_;
