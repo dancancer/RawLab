@@ -128,7 +128,7 @@ int main() {
         params.outputTarget = RenderOutputTarget::Buffer;
         params.outputFormat = RenderOutputFormat::RGB8;
         params.sizeMode = RenderSizeMode::Native;
-        params.intent = RenderIntent::Preview;
+        params.intent = RenderIntent::Final;
         params.displayInput = true;
         params.processingVersion = ProcessingVersion::C5V2;
         params.localMasks = opts;
@@ -147,8 +147,10 @@ int main() {
         double sumDn = 0.0;
         const size_t n = gpuOut.pixels.size();
         for (size_t i = 0; i < n; ++i) {
-            auto toDn = [](float x) -> int {
-                return static_cast<int>(std::lround(std::clamp(x, 0.0f, 1.0f) * 255.0f));
+            auto toDn = [](float lin) -> int {
+                const float c = std::clamp(lin, 0.0f, 1.0f);
+                const float s = (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+                return std::clamp(static_cast<int>(std::lround(s * 255.0f)), 0, 255);
             };
             const int dr = std::abs(toDn(gpuOut.pixels[i].r) - toDn(cpuOut.pixels[i].r));
             const int dg = std::abs(toDn(gpuOut.pixels[i].g) - toDn(cpuOut.pixels[i].g));
