@@ -1,6 +1,10 @@
 package com.rawlab.android.editor
 
 import androidx.compose.ui.geometry.Offset
+import com.rawlab.android.adjustments.AdjustmentPayload
+import com.rawlab.android.adjustments.AdjustmentScope
+import com.rawlab.android.adjustments.AdjustmentTransfer
+import com.rawlab.android.adjustments.AdjustmentTransferContext
 import com.rawlab.android.editor.canvas.MaskCanvasGestureSession
 import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoViewport
@@ -140,6 +144,15 @@ class MaskZoomTest {
 
         val near = a + Offset(20f, 30f)
         touch(radial(place(a), place(b)), listOf(b, near)).components().single().radial.let { assertPlaces("a small radius", listOf(it.center, it.handle()), listOf(a, near)) }
+    }
+
+    /** 0.0001f 换成双精度比核心允许的下限小一点点，写出时要写成下限本身。 */
+    @Test fun aGradientShrunkToNothingCanStillBeCopied() = with(View(GeometrySettings(), scale = 4f, x = 9000f, y = -4000f, width = 9504, height = 6336)) {
+        val shrunk = touch(radial(place(a), place(b)), listOf(b, a))!!.value
+        val copied = AdjustmentTransfer.capture(
+            AdjustmentScope.Custom(emptySet(), includeMasks = true, includeHeal = false), shrunk, AdjustmentTransferContext("photo", isRaw = true),
+        )
+        assertEquals(shrunk.localMasks, AdjustmentPayload.decode(copied.encode()).localMasks)
     }
 
     @Test fun onlyTheVisiblePhotoTakesTheFinger() {
