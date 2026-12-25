@@ -20,9 +20,8 @@ public sealed class PhotoCanvasCaptureTests
         canvas.Measure(new Size(400, 200));
         canvas.Arrange(new Rect(0, 0, 400, 200));
         canvas.UpdateLayout();
-        canvas.SetLocalOverlayState(mask == null ? LocalCanvasEditMode.SpotHeal : LocalCanvasEditMode.LocalMasks, false,
-            mask == null ? new() : new([new LocalMaskLayer(components: [mask])]), 0, 0, heal ?? new(), 0, new(),
-            0.05, 50, 100, 100, erase, false, SpotHealMode.Heal, SpotHealSourceMode.Auto, 0.02, 50, 100);
+        Show(canvas, mask == null ? LocalCanvasEditMode.SpotHeal : LocalCanvasEditMode.LocalMasks,
+            mask == null ? new() : new([new LocalMaskLayer(components: [mask])]), 0, 0, heal ?? new(), 0, erase);
         // 没有桌面会话就拿不到真正的捕获；按 WPF 的顺序，在释放时同步触发 LostMouseCapture。
         canvas.ReleaseMouseCaptureOverride = () => LoseCapture(canvas);
         canvas.MaskStackChangedFromCanvas += (next, commit) => { if (commit) masks.Add(next.Layers[0].Components[0]); else previews++; };
@@ -30,6 +29,11 @@ public sealed class PhotoCanvasCaptureTests
         canvas.LocalDragCancelled += () => cancelled++;
         return canvas;
     }
+
+    private static void Show(PhotoCanvas canvas, LocalCanvasEditMode mode, LocalMaskStackSettings masks, int layer, int component,
+        SpotHealSettings heal, int spot, bool erase = false, double radius = 0.05) =>
+        canvas.SetLocalOverlayState(mode, false, masks, layer, component, heal, spot, new(),
+            radius, 50, 100, 100, erase, false, SpotHealMode.Heal, SpotHealSourceMode.Auto, 0.02, 50, 100);
 
     private static void LoseCapture(PhotoCanvas canvas) =>
         canvas.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.LostMouseCaptureEvent });
@@ -110,6 +114,58 @@ public sealed class PhotoCanvasCaptureTests
         Assert.Empty(spots);
         Assert.False(Canvas(Mask(LocalMaskComponentKind.Brush)).CancelLocalDrag());
         Assert.Equal(expected, cancelled);
+    }
+
+    [StaFact]
+    [Trait("Category", "Model")]
+    public void ChangingTheToolOrTheTargetHalfwayCancelsTheGesture()
+    {
+        var other = new LocalMaskLayer(id: "other", components: [new(LocalMaskComponentKind.Brush, id: "other")]);
+        var expected = 0;
+        foreach (var kind in new[] { LocalMaskComponentKind.Brush, LocalMaskComponentKind.LinearGradient, LocalMaskComponentKind.RadialGradient })
+        {
+            var layer = new LocalMaskLayer(id: "layer", components: [Mask(kind), new(kind, id: "second")]);
+            void During(Action<PhotoCanvas> change, bool cancels)
+            {
+                var canvas = Canvas(Mask(kind));
+                Show(canvas, LocalCanvasEditMode.LocalMasks, new([layer, other]), 0, 0, new(), -1);
+                var saved = masks.Count;
+                Assert.Equal(!cancels, Drag(canvas, new(0.5, 0.5), new(0.7, 0.6), change));
+                Assert.Equal(cancels ? ++expected : expected, cancelled);
+                Assert.Equal(cancels ? saved : saved + 1, masks.Count);
+            }
+            During(canvas => Show(canvas, LocalCanvasEditMode.None, new([layer, other]), 0, 0, new(), -1), cancels: true);
+            During(canvas => Show(canvas, LocalCanvasEditMode.SpotHeal, new([layer, other]), 0, 0, new(), -1), cancels: true);
+            During(canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new([layer, other]), 1, 0, new(), -1), cancels: true);
+            During(canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new([layer, other]), 0, 1, new(), -1), cancels: true);
+            // 撤销或外部更新拿走了图层，同一个序号上换成了别的图层。
+            During(canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new([other]), 0, 0, new(), -1), cancels: true);
+            During(canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new([other, layer]), 0, 0, new(), -1), cancels: true);
+            During(canvas => canvas.MaskRangeEyedropperEnabled = true, cancels: true);
+            During(canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new([layer]), 0, 0, new(), -1, radius: 0.1), cancels: false);
+        }
+
+        var kept = new SpotHealItem(id: "kept", target: new(0.8, 0.8));
+        var spot = OneSpot().Items[0];
+        void DuringSpot(Point from, Action<PhotoCanvas> change, bool cancels)
+        {
+            var canvas = Canvas(heal: new([kept, spot]));
+            var saved = spots.Count;
+            Assert.Equal(!cancels, Drag(canvas, from, new(0.5, 0.6), change));
+            Assert.Equal(cancels ? ++expected : expected, cancelled);
+            Assert.Equal(cancels ? saved : saved + 1, spots.Count);
+        }
+        foreach (var from in new[] { new Point(0.3, 0.3), new Point(0.1, 0.5) })
+        {
+            DuringSpot(from, canvas => Show(canvas, LocalCanvasEditMode.None, new(), -1, -1, new([kept, spot]), 1), cancels: true);
+            DuringSpot(from, canvas => Show(canvas, LocalCanvasEditMode.LocalMasks, new(), -1, -1, new([kept, spot]), 1), cancels: true);
+        }
+        DuringSpot(new(0.3, 0.3), canvas => Show(canvas, LocalCanvasEditMode.SpotHeal, new(), -1, -1, new([kept, spot]), 0), cancels: true);
+        DuringSpot(new(0.3, 0.3), canvas => Show(canvas, LocalCanvasEditMode.SpotHeal, new(), -1, -1, new([kept]), 0), cancels: true);
+        DuringSpot(new(0.3, 0.3), canvas => Show(canvas, LocalCanvasEditMode.SpotHeal, new(), -1, -1, new([spot]), 0), cancels: true);
+        // 新污点还不属于任何污点，列表变了照样加进去。
+        DuringSpot(new(0.1, 0.5), canvas => Show(canvas, LocalCanvasEditMode.SpotHeal, new(), -1, -1, new([kept]), 0), cancels: false);
+        Assert.Equal(["kept", spots[^1].Items[1].Id], spots[^1].Items.Select(item => item.Id));
     }
 
     [StaFact]

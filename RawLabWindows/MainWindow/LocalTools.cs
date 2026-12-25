@@ -60,6 +60,16 @@ public partial class MainWindow
         ResultCanvas.MaskRangeEyedropperRejected += CancelMaskRangeEyedropper;
     }
 
+    private LocalCanvasEditMode LocalCanvasMode =>
+        documentController.File == null || documentController.Settings.IsHDREditing || canvasController.Transform.Active
+            ? LocalCanvasEditMode.None
+            : inspectorController.ToolMode switch
+            {
+                EditorToolMode.LocalMasks => LocalCanvasEditMode.LocalMasks,
+                EditorToolMode.SpotHeal => LocalCanvasEditMode.SpotHeal,
+                _ => LocalCanvasEditMode.None
+            };
+
     private bool CanUseMaskRangeEyedropper =>
         documentController.File != null &&
         !documentController.Closing &&
@@ -275,16 +285,8 @@ public partial class MainWindow
         InspectorExpansionModeButton.ToolTip = $"{Loc.Text("面板展开模式")} · {modeStatus}";
         System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
 
-        var canvasMode = file == null || hdrEditing || canvasController.Transform.Active
-            ? LocalCanvasEditMode.None
-            : toolMode == EditorToolMode.LocalMasks
-                ? LocalCanvasEditMode.LocalMasks
-                : toolMode == EditorToolMode.SpotHeal
-                    ? LocalCanvasEditMode.SpotHeal
-                    : LocalCanvasEditMode.None;
-
         ResultCanvas.SetLocalOverlayState(
-            canvasMode,
+            LocalCanvasMode,
             showMaskOverlay && !hdrEditing && toolMode == EditorToolMode.LocalMasks,
             settings.LocalMasks,
             MaskEditor.SelectedLayerIndex,

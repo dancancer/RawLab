@@ -77,6 +77,7 @@ public sealed partial class PhotoCanvas
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
     internal event Action<int>? SpotSelectionChangedFromCanvas;
     internal event Action? LocalDragCancelled;
+    internal LocalCanvasEditMode LocalEditMode => localEditMode;
     internal event Action<Point>? MaskRangeEyedropperClicked;
     internal event Action? MaskRangeEyedropperCancelled;
     internal event Action? MaskRangeEyedropperRejected;
@@ -88,7 +89,7 @@ public sealed partial class PhotoCanvas
         {
             if (maskRangeEyedropperEnabled == value) return;
             maskRangeEyedropperEnabled = value;
-            if (value) ResetLocalDrag();
+            if (value) CancelLocalDrag();
             if (!GeometryEditing) UpdateCanvasCursor(lastHoverCanvasPoint);
             DrawLocalOverlay();
         }
@@ -116,14 +117,11 @@ public sealed partial class PhotoCanvas
         double spotOpacity)
     {
         var modeChanged = localEditMode != mode;
-        if (modeChanged)
+        var dragTarget = LocalDragTarget;
+        if (modeChanged && mode != LocalCanvasEditMode.None)
         {
-            ResetLocalDrag();
-            if (mode != LocalCanvasEditMode.None)
-            {
-                pendingZoomClick = false;
-                CancelHold();
-            }
+            pendingZoomClick = false;
+            CancelHold();
         }
         localEditMode = mode;
         if (modeChanged && !GeometryEditing)
@@ -146,6 +144,9 @@ public sealed partial class PhotoCanvas
         spotToolRadius = spotRadius;
         spotToolFeather = spotFeather;
         spotToolOpacity = spotOpacity;
+        // 工具或拖动的对象换了，松手时就会改到别处，或者根本不提交；和按 Esc 一样结束。
+        // 撤回时会再次进入这里，所以要等新状态都写好。
+        if (modeChanged || dragTarget != LocalDragTarget) CancelLocalDrag();
         DrawMaskOverlayVisual();
         DrawLocalOverlay();
     }
@@ -212,6 +213,15 @@ public sealed partial class PhotoCanvas
         selectedMaskComponentIndex >= 0 && selectedMaskComponentIndex < localMaskStack.Layers[selectedMaskLayerIndex].Components.Count
             ? localMaskStack.Layers[selectedMaskLayerIndex].Components[selectedMaskComponentIndex]
             : null;
+
+    // 拖动会改到的图层和组件，或污点；新污点还不属于任何对象。
+    private (string? Owner, string? Item) LocalDragTarget => localDragKind switch
+    {
+        LocalDragKind.None or LocalDragKind.NewSpot => default,
+        LocalDragKind.SpotTarget or LocalDragKind.SpotSource =>
+            (null, selectedSpotIndex == dragSpotItemIndex ? spotHealSettings.Items.ElementAtOrDefault(dragSpotItemIndex)?.Id : null),
+        _ => (localMaskStack.Layers.ElementAtOrDefault(selectedMaskLayerIndex)?.Id, ActiveMaskComponent?.Id)
+    };
 
     internal bool HandleLocalDown(Point point)
     {

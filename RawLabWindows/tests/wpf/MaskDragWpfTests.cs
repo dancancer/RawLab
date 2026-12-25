@@ -83,6 +83,23 @@ public sealed class MaskDragWpfTests
             Assert.True(Window.Settings.LocalMasks.Equals(stored.LocalMasks ?? new()) && Window.Settings.SpotHeal.Equals(stored.SpotHeal ?? new()), step);
         }
 
+        // 拖到一半被 interrupt 打断：蒙版、污点和撤销记录都回到拖动之前，之后松手也不再改动。
+        internal void AssertEndedBy(Action interrupt, string step, Point from, Point to)
+        {
+            Assert.True(Window.SaveEditsForTests(), step);
+            var masks = Window.Settings.LocalMasks;
+            var spots = Window.Settings.SpotHeal;
+            Guid? LastStep() => Window.TransferSessionForTests.PhotoHistoryID(Photo, undo: true);
+            var lastStep = LastStep();
+            var end = PressAndMove(from, to);
+            interrupt();
+            Window.ResultCanvas.HandleLocalMove(end);
+            Assert.False(Window.ResultCanvas.HandleLocalUp(end), step);
+            Assert.True(masks.Equals(Window.Settings.LocalMasks) && spots.Equals(Window.Settings.SpotHeal), step);
+            AssertSaved(step);
+            Assert.True(lastStep == LastStep(), step);
+        }
+
         public void Dispose()
         {
             Window.UpdateQuitApproved = true;
@@ -149,24 +166,10 @@ public sealed class MaskDragWpfTests
     {
         using var editor = new Editor();
         var window = editor.Window;
-        var canvas = window.ResultCanvas;
         void AssertCancelled(string drag, double fromX, double fromY, double toX, double toY)
         {
-            Assert.True(window.SaveEditsForTests());
-            var masks = window.Settings.LocalMasks;
-            var spots = window.Settings.SpotHeal;
-            Guid? LastStep() => window.TransferSessionForTests.PhotoHistoryID(editor.Photo, undo: true);
-            var lastStep = LastStep();
-            foreach (var interrupt in new[] { editor.PressEscape, canvas.ReleaseMouseCaptureOverride! })
-            {
-                var end = editor.PressAndMove(new(fromX, fromY), new(toX, toY));
-                interrupt();
-                canvas.HandleLocalMove(end);
-                Assert.False(canvas.HandleLocalUp(end), drag);
-                Assert.True(masks.Equals(window.Settings.LocalMasks) && spots.Equals(window.Settings.SpotHeal), drag);
-                editor.AssertSaved(drag);
-                Assert.True(lastStep == LastStep(), drag);
-            }
+            foreach (var interrupt in new[] { editor.PressEscape, window.ResultCanvas.ReleaseMouseCaptureOverride! })
+                editor.AssertEndedBy(interrupt, drag, new(fromX, fromY), new(toX, toY));
         }
 
         window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush);
@@ -192,5 +195,48 @@ public sealed class MaskDragWpfTests
             .Single(box => AutomationProperties.GetAutomationId(box) == "spotHeal.sourceMode").SelectedIndex = (int)SpotHealSourceMode.Manual;
         var source = window.Settings.SpotHeal.Items[0].Source!.Value;
         AssertCancelled("spot source", source.X, source.Y, 0.7, 0.2);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    [Trait("Suite", "agent-hot-reload")]
+    public void ChangingTheToolOrTheSelectionDuringADragEndsItLikeEscape() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        foreach (var kind in new[] { LocalMaskComponentKind.Brush, LocalMaskComponentKind.RadialGradient, LocalMaskComponentKind.LinearGradient })
+            window.ActivateLocalMaskShortcut(kind);
+        window.ToggleSpotHealShortcut();
+        editor.Drag(new(0.3, 0.3), new(0.3, 0.3));
+        editor.Drag(new(0.7, 0.7), new(0.7, 0.7));
+        Assert.Equal((3, 2), (window.Settings.LocalMasks.Layers.Count, window.Settings.SpotHeal.Items.Count));
+
+        foreach (var (name, change) in new (string, Action)[]
+        {
+            ("brush", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush)),
+            ("other gradient", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient)),
+            ("masks off", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient)),
+            ("heal", window.ToggleSpotHealShortcut),
+            ("white balance", window.ToggleWbProbeShortcut),
+            ("quick presets", () => { window.ShowQuickPresets(); window.CloseQuickPresets(); }),
+        })
+        {
+            window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient);
+            Assert.Equal((EditorToolMode.LocalMasks, LocalMaskComponentKind.LinearGradient), (window.ToolMode, window.MaskEditor.SelectedComponentKind));
+            editor.AssertEndedBy(change, "gradient, " + name, new(0.75, 0.5), new(0.8, 0.8));
+        }
+        foreach (var (name, change) in new (string, Action)[]
+        {
+            ("other spot", () => window.SpotHealEditor.SelectItem(1)),
+            ("masks", () => window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush)),
+            ("white balance", window.ToggleWbProbeShortcut),
+            ("quick presets", () => { window.ShowQuickPresets(); window.CloseQuickPresets(); }),
+        })
+        {
+            if (window.ToolMode != EditorToolMode.SpotHeal) window.ToggleSpotHealShortcut();
+            Assert.Equal(EditorToolMode.SpotHeal, window.ToolMode);
+            editor.AssertEndedBy(change, "spot, " + name, new(0.3, 0.3), new(0.5, 0.4));
+        }
     });
 }
