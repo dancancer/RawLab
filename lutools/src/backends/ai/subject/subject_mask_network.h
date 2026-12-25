@@ -7,6 +7,7 @@
 
 // 选择主体的模型运行部分。头文件不依赖 ONNX Runtime；没有编进运行库的平台由调用方直接报告不支持。
 namespace sony2fuji::ai {
+struct LinuxVulkanDeviceInfo;
 
 enum class SubjectRunStatus {
     Ok,
@@ -38,6 +39,9 @@ std::string subjectModelPath(const std::string& directory, int inputSize);
 SubjectRun runSubjectNetwork(const std::string& modelPath, int inputSize, const std::string& device,
                              const std::function<void(float*)>& fillInput,
                              const std::function<bool()>& shouldStop);
+
+// 手机上这块显卡能不能跑模型：必须是实体显卡并支持 16 位浮点。单独列出来便于测试。
+bool canRunSubjectModel(const LinuxVulkanDeviceInfo& device) noexcept;
 
 // 把运行库的报错归类，单独列出来便于测试。文字会随版本变化，所以认不出来（Failed）不等于与内存无关。
 SubjectRunStatus classifySubjectError(const std::string& message);

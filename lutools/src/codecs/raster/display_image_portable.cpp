@@ -94,7 +94,9 @@ RenderStatus loadDisplayPortableImpl(const char* path,
                                      uint32_t previewEdge,
                                      OwnedPixelBuffer& output,
                                      uint32_t* orientedSourceWidth,
-                                     uint32_t* orientedSourceHeight) {
+                                     uint32_t* orientedSourceHeight,
+                                     bool* gainMap) {
+    if (gainMap) *gainMap = false;
     if (orientedSourceWidth) *orientedSourceWidth = 0;
     if (orientedSourceHeight) *orientedSourceHeight = 0;
     output.reset();
@@ -110,7 +112,7 @@ RenderStatus loadDisplayPortableImpl(const char* path,
     RenderStatus status = RenderStatus::Unsupported;
     switch (detected.container) {
         case SONY2FUJI_FILE_CONTAINER_JPEG:
-            status = decodeJpegPortable(path, isPreview, previewEdge, result);
+            status = decodeJpegPortable(path, isPreview, previewEdge, result, gainMap);
             break;
         case SONY2FUJI_FILE_CONTAINER_PNG:
             status = decodePngPortable(path, isPreview, previewEdge, result);
@@ -119,7 +121,7 @@ RenderStatus loadDisplayPortableImpl(const char* path,
             status = decodeTiffPortable(path, isPreview, previewEdge, result);
             break;
         case SONY2FUJI_FILE_CONTAINER_HEIF:
-            status = decodeHeifPortable(path, isPreview, previewEdge, result);
+            status = decodeHeifPortable(path, isPreview, previewEdge, result, gainMap);
             break;
         default:
             return RenderStatus::Unsupported;
@@ -130,6 +132,27 @@ RenderStatus loadDisplayPortableImpl(const char* path,
     if (orientedSourceWidth) *orientedSourceWidth = result.orientedSourceWidth;
     if (orientedSourceHeight) *orientedSourceHeight = result.orientedSourceHeight;
     return RenderStatus::Ok;
+}
+
+RenderStatus loadDisplayPortable(const char* path,
+                                 bool isPreview,
+                                 uint32_t previewEdge,
+                                 OwnedPixelBuffer& output,
+                                 uint32_t* orientedSourceWidth,
+                                 uint32_t* orientedSourceHeight,
+                                 bool* gainMap) {
+    RenderStatus status = RenderStatus::ProcessingError;
+    try {
+        return loadDisplayPortableImpl(
+            path, isPreview, previewEdge, output, orientedSourceWidth, orientedSourceHeight, gainMap);
+    } catch (const std::bad_alloc&) {
+        status = RenderStatus::OutOfMemory;
+    } catch (...) {
+    }
+    if (orientedSourceWidth) *orientedSourceWidth = 0;
+    if (orientedSourceHeight) *orientedSourceHeight = 0;
+    output.reset();
+    return status;
 }
 
 struct CmsProfileDeleter {
@@ -646,10 +669,10 @@ RenderStatus decodeTiffPortable(const char* path, bool isPreview, uint32_t previ
 }
 
 RenderStatus decodeHeifPortable(const char* path, bool isPreview, uint32_t previewEdge,
-                                PortableDecodeResult& out) {
+                                PortableDecodeResult& out, bool* gainMap) {
     try {
         incrementDisplayImageDecodeCount();
-        auto decoded = sony2fuji::hdr::decodeSDRHEIFFile(path);
+        auto decoded = sony2fuji::hdr::decodeSDRHEIFFile(path, gainMap);
         const bool sixteenBit = decoded.bitsPerComponent == 16;
         const size_t pixelBytes = sixteenBit ? 8u : 4u;
         if (decoded.width == 0 || decoded.height == 0 ||
@@ -718,15 +741,7 @@ void resetDisplayImageDecodeCount() {
 }
 
 RenderStatus loadDisplayImage(const char* path, OwnedPixelBuffer& output) {
-    try {
-        return portable_raster::loadDisplayPortableImpl(path, false, 0, output, nullptr, nullptr);
-    } catch (const std::bad_alloc&) {
-        output.reset();
-        return RenderStatus::OutOfMemory;
-    } catch (...) {
-        output.reset();
-        return RenderStatus::ProcessingError;
-    }
+    return portable_raster::loadDisplayPortable(path, false, 0, output, nullptr, nullptr, nullptr);
 }
 
 RenderStatus loadDisplayPreview(const char* path,
@@ -734,20 +749,18 @@ RenderStatus loadDisplayPreview(const char* path,
                                 OwnedPixelBuffer& output,
                                 uint32_t* orientedSourceWidth,
                                 uint32_t* orientedSourceHeight) {
-    try {
-        return portable_raster::loadDisplayPortableImpl(
-            path, true, edge, output, orientedSourceWidth, orientedSourceHeight);
-    } catch (const std::bad_alloc&) {
-        if (orientedSourceWidth) *orientedSourceWidth = 0;
-        if (orientedSourceHeight) *orientedSourceHeight = 0;
-        output.reset();
-        return RenderStatus::OutOfMemory;
-    } catch (...) {
-        if (orientedSourceWidth) *orientedSourceWidth = 0;
-        if (orientedSourceHeight) *orientedSourceHeight = 0;
-        output.reset();
-        return RenderStatus::ProcessingError;
-    }
+    return portable_raster::loadDisplayPortable(
+        path, true, edge, output, orientedSourceWidth, orientedSourceHeight, nullptr);
+}
+
+RenderStatus loadDisplaySdrBase(const char* path,
+                                uint32_t edge,
+                                OwnedPixelBuffer& output,
+                                uint32_t* orientedSourceWidth,
+                                uint32_t* orientedSourceHeight,
+                                bool& hasGainMap) {
+    return portable_raster::loadDisplayPortable(
+        path, edge > 0, edge, output, orientedSourceWidth, orientedSourceHeight, &hasGainMap);
 }
 
 }

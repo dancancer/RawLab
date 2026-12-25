@@ -261,7 +261,7 @@ Window {
                 if (developController.cropToolActive) {
                     developController.setCropToolActive(false)
                     event.accepted = true
-                } else if (developController.localTools.handleEscape()) {
+                } else if (localToolsOverlayItem.cancelActiveDrag() || developController.localTools.handleEscape()) {
                     event.accepted = true
                 } else if (developController.loupe.handleEscape()) {
                     event.accepted = true

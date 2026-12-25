@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
+#include <QQuickWindow>
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,16 @@
 #include <utility>
 
 namespace rawlab {
+namespace {
+
+// 按着鼠标时也能用键盘换照片。换之前让手里的手柄、笔触或滑块先在原来的照片上收尾，
+// 否则后面的移动和松手会写进下一张。
+void endPointerDrag(const RawViewportItem* viewport) {
+    const QQuickWindow* window = viewport ? viewport->window() : nullptr;
+    if (QQuickItem* held = window ? window->mouseGrabberItem() : nullptr) held->ungrabMouse();
+}
+
+}  // namespace
 
 DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     settleTimer_.setSingleShot(true);
@@ -163,6 +174,7 @@ void DevelopController::openFile(const QString& path) {
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) return;
 
+    endPointerDrag(viewport_);
     (void)flushPendingSave();
     const bool hadPhoto = hasPhoto_;
     settleTimer_.stop();
@@ -207,6 +219,7 @@ void DevelopController::openFile(const QString& path) {
 
     isRasterPhoto_ = false;
     isX3fPhoto_ = false;
+    isHdrPhoto_ = false;
     if (openInfo.exists() && openInfo.isFile()) {
         sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
         sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
@@ -342,6 +355,7 @@ void DevelopController::setGpuMode(int mode) {
 
 void DevelopController::clearPhoto() {
     if (agent_ && agent_->takeoverLocked()) return;
+    endPointerDrag(viewport_);
     (void)flushPendingSave();
     settleTimer_.stop();
     saveTimer_.stop();
@@ -401,6 +415,7 @@ void DevelopController::clearPhoto() {
     hasPhoto_ = false;
     isRasterPhoto_ = false;
     isX3fPhoto_ = false;
+    isHdrPhoto_ = false;
     currentPath_.clear();
     fileName_.clear();
     imageWidth_ = 0;

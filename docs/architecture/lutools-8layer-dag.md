@@ -2,9 +2,9 @@
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
 > **Scope**: `lutools/src/` (568 files across 8 unidirectional layers + independent `analog/` plugin).
-> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
+> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`569/569` bijection, `1485/1485` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
-This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
+This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 569-file bijection table enforced by `verify_arch_dag_map.py --strict`.
 
 ---
 
@@ -33,10 +33,10 @@ Every `#include` under `lutools/src/` MUST point strictly downward (same-layer o
 ```mermaid
 flowchart TD
     L8["Layer 8: cli/ (13)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
-    L7["Layer 7: ffi/ (29)"] --> L6["Layer 6: pipeline/ (52)"]
-    L6 --> L5["Layer 5: backends/ (170: cpu_hwy, gpu, ai)"]
+    L7["Layer 7: ffi/ (33)"] --> L6["Layer 6: pipeline/ (60)"]
+    L6 --> L5["Layer 5: backends/ (180: cpu_hwy, gpu, ai)"]
     L6 --> AN["Plugin: analog/ (17, analog_engine_entry.h only)"]
-    L6 --> L4["Layer 4: domain/ (141)"]
+    L6 --> L4["Layer 4: domain/ (154)"]
     L6 --> L3["Layer 3: codecs/ (69)"]
     L5 --> L4
     L5 --> L2["Layer 2: platform/ (7)"]
@@ -72,9 +72,9 @@ flowchart TD
 Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directory_topology.py`):
 
 - `codecs/` (69): `codecs/hdr/` (16), `codecs/raster/` (24), `codecs/raw/` (29).
-- `domain/` (141):
+- `domain/` (154):
   - `domain/gpu_plan/` (7): VRAM tier planner (`gpu_execution_plan.*`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h`).
-  - `domain/recipe/` (25): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
+  - `domain/recipe/` (27): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
   - `domain/store/` (27): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
   - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
   - `domain/tone/` (10): `photo_auto_adjust.*`, `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
@@ -119,7 +119,7 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ---
 
-## 4. Complete File-by-File Bijection Table (533 Files)
+## 4. Complete File-by-File Bijection Table (569 Files)
 
 Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 569 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 

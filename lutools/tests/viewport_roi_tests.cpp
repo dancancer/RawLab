@@ -1414,9 +1414,62 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
     }
 }
 
+// 局部画面要和完整画面用同一套目标色域编码，否则放大查看时颜色会变。
+void testRoiUsesTheCommittedColorSpace() {
+    const uint32_t width = 240, height = 160;
+    const auto pixels = makePatternRgb8(width, height);
+    for (const auto gpuMode : {SONY2FUJI_GPU_OFF, SONY2FUJI_GPU_AUTO}) {
+        for (const auto space : {SONY2FUJI_COLOR_SRGB, SONY2FUJI_COLOR_DISPLAY_P3, SONY2FUJI_COLOR_ADOBE_RGB,
+                                 SONY2FUJI_COLOR_PROPHOTO_RGB}) {
+            sony2fuji::EditRecipe recipe;
+            recipe.schemaVersion = 24;
+            recipe.exportColorSpace = space;
+            const std::string json = sony2fuji::serializeEditRecipe(recipe);
+            auto session = createSession();
+            const sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), gpuMode};
+            require(sony2fuji_session_set_gpu_config(session.get(), &gpu) == SONY2FUJI_STATUS_OK, "color space roi gpu mode");
+
+            sony2fuji_render_options_v1 opts{};
+            opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+            opts.struct_size = sizeof(opts);
+            opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+            opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+            opts.input_pixels = pixels.data();
+            opts.input_width = width;
+            opts.input_height = height;
+            opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+            opts.output_target = SONY2FUJI_TARGET_BUFFER;
+            opts.output_format = SONY2FUJI_OUTPUT_RGB8;
+            opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+            opts.intent = SONY2FUJI_INTENT_FINAL;
+            BufferGuard full, tile;
+            require(sony2fuji_session_render(session.get(), &opts, json.c_str(), &full.buf, nullptr) == SONY2FUJI_STATUS_OK,
+                "color space full render");
+
+            const sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.25, 0.25, 0.75, 0.75, 4096};
+            sony2fuji_viewport_roi_result meta{sizeof(meta)};
+            opts.intent = SONY2FUJI_INTENT_PREVIEW;
+            opts.viewport_roi = &roi;
+            require(sony2fuji_session_render(session.get(), &opts, json.c_str(), &tile.buf, &meta) == SONY2FUJI_STATUS_OK &&
+                meta.active == 1, "color space roi render");
+
+            int worst = 0;
+            for (uint32_t y = 0; y < tile.buf.height; ++y) {
+                const auto* a = static_cast<const uint8_t*>(full.buf.data) + size_t(y + meta.native_y0) * full.buf.stride_bytes +
+                    size_t(meta.native_x0) * 3u;
+                const auto* b = static_cast<const uint8_t*>(tile.buf.data) + size_t(y) * tile.buf.stride_bytes;
+                for (uint32_t i = 0; i < tile.buf.width * 3u; ++i) worst = std::max(worst, std::abs(int(a[i]) - int(b[i])));
+            }
+            rawlab::test::checkPass(worst <= 2, "ROI matches the full render in color space " +
+                std::to_string(int(space)) + ", gpu mode " + std::to_string(int(gpuMode)) + ", max diff " + std::to_string(worst));
+        }
+    }
+}
+
 }
 
 RAWLAB_TEST_MAIN(
+    testRoiUsesTheCommittedColorSpace();
     testStageOrderRoiMatchesFullRender();
     testBasicToneFieldBeforeCalibrationAcrossPaths();
     testSdrBufferRoiParity(240, 160, 0, 2);

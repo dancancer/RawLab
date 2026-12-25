@@ -1472,23 +1472,24 @@ std::vector<uint8_t> sanitizeXmpPacket(
         searchPos = qStart + 3;
     }
 
-    if (!includeLocation) {
-        stripXmpElementsByPrefixOrExact(xml, "exif:GPS", true);
-        stripXmpAttributesByPrefixOrExact(xml, "exif:GPS", true);
-    }
+    const auto strip = [&xml](const char* name, bool prefixMatch) {
+        stripXmpElementsByPrefixOrExact(xml, name, prefixMatch);
+        stripXmpAttributesByPrefixOrExact(xml, name, prefixMatch);
+    };
+    if (!includeLocation) strip("exif:GPS", true);
     if (!includeSerialNumbers) {
-        for (const char* tag : {
-                 "aux:SerialNumber",
-                 "aux:LensSerialNumber",
-                 "aux:OwnerName",
-                 "exifEX:BodySerialNumber",
-                 "exifEX:LensSerialNumber",
-                 "exifEX:CameraOwnerName",
-             }) {
-            stripXmpElementsByPrefixOrExact(xml, tag, false);
-            stripXmpAttributesByPrefixOrExact(xml, tag, false);
+        for (const char* tag : {"aux:SerialNumber", "aux:LensSerialNumber", "aux:OwnerName",
+                                "exifEX:BodySerialNumber", "exifEX:LensSerialNumber", "exifEX:CameraOwnerName"}) {
+            strip(tag, false);
         }
     }
+    // 输出的 TIFF 没有增益图；留着原照片的声明，读取端会把它当 HDR 照片拒绝。
+    for (const char* name : {"hdrgm:", "HDRGainMap:", "Container:Directory", "xmlns:hdrgm", "xmlns:HDRGainMap"}) {
+        strip(name, true);
+    }
+    std::string lower = xml;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower.find("gainmap") != std::string::npos || lower.find("hdrgm") != std::string::npos) return {};
 
     return std::vector<uint8_t>(xml.begin(), xml.end());
 }

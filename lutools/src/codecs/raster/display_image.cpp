@@ -561,4 +561,9 @@ RenderStatus loadDisplayPreview(const char* path,
 #endif
 }
 
+RenderStatus loadDisplaySdrBase(const char*, uint32_t, OwnedPixelBuffer& output, uint32_t*, uint32_t*, bool&) {
+    output.reset();
+    return RenderStatus::Unsupported;
+}
+
 }

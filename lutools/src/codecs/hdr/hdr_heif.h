@@ -17,5 +17,6 @@ struct DecodedSDRImage {
 };
 
 DecodedSDRImage decodeSDRHEIFBytes(const void* data, size_t size);
-DecodedSDRImage decodeSDRHEIFFile(const char* path);
+// 默认拒绝带增益图的文件。传入 gainMap 时解码其中的 SDR 主图并报告是否带增益图；PQ/HLG 仍然拒绝。
+DecodedSDRImage decodeSDRHEIFFile(const char* path, bool* gainMap = nullptr);
 }

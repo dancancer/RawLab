@@ -41,6 +41,8 @@ internal fun LocalMasksControls(
     enabled: Boolean,
     colorEyedropperEnabled: Boolean,
     onToggleColorEyedropper: (Boolean) -> Unit,
+    subjectMask: SubjectMaskActions = SubjectMaskActions(),
+    comparing: Boolean = false,
     onUpdateDraft: (AdjustmentDraft, Boolean) -> Unit,
 ) {
     val stack = draft.value.localMasks
@@ -137,6 +139,8 @@ internal fun LocalMasksControls(
                 Text(stringResource(R.string.mask_add_layer))
             }
         }
+
+        if (subjectMask.state.available) SubjectMaskControls(subjectMask, draft, enabled, comparing)
 
         if (layers.isEmpty()) {
             Text(

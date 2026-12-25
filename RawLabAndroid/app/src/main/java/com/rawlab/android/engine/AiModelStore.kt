@@ -23,7 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-enum class AiModelFailure { INVALID_CATALOG, DISK_SPACE, NETWORK, DAMAGED, FILE_SYSTEM }
+/** [SERVER] 是连上了服务器但拿不到文件，检查网络没有用；[NETWORK] 才是连不上或中途断开。 */
+enum class AiModelFailure { INVALID_CATALOG, DISK_SPACE, NETWORK, SERVER, DAMAGED, FILE_SYSTEM }
 
 /** [requiredBytes] 只在 [AiModelFailure.DISK_SPACE] 时有值；[message] 是写日志用的英文细节。 */
 class AiModelException(
@@ -60,6 +61,9 @@ class AiModelStore internal constructor(
     /** 装好的目录，没有时返回 null。只核对文件和大小，摘要在安装时已经核对过。会读磁盘，不要放在界面线程。 */
     fun installedDirectory(): File? = verifiedDirectory(verifyHashes = false)
 
+    /** 模型和没下完的临时文件一共占用的空间，没有时为 0。会读磁盘，不要放在界面线程。 */
+    fun usedBytes(): Long = root.walkTopDown().filter(File::isFile).sumOf(File::length)
+
     private fun verifiedDirectory(verifyHashes: Boolean): File? = try {
         packageDirectory().also { DomainNative.nativeAiModelVerifyPackage(it.path, descriptorJson, verifyHashes) }
     } catch (_: IOException) {
@@ -71,11 +75,10 @@ class AiModelStore internal constructor(
         withContext(Dispatchers.IO) {
             // 排队时别处可能已经装好。再装一次要换掉目录，会打断正在读它的识别。
             if (verifiedDirectory(verifyHashes = true) != null) {
-                // 上次刚装好就被杀的话，旧包和临时文件还占着空间；清不掉也不影响使用。
                 try {
-                    DomainNative.nativeAiModelCleanupStaleTemp(root.path)
-                    discardOtherVersions()
+                    discardLeftovers()
                 } catch (_: IOException) {
+                    // 清不掉也不影响使用。
                 }
                 return@withContext
             }
@@ -98,6 +101,11 @@ class AiModelStore internal constructor(
                 staging.deleteRecursively()
             }
         }
+    }
+
+    /** 清掉上次升级没来得及删的旧包。与 [download] 不同，绝不联网：包已损坏时也不会悄悄重新下载。 */
+    suspend fun finishUpgrade() = installing.withLock {
+        withContext(Dispatchers.IO) { if (installedDirectory() != null) discardLeftovers() }
     }
 
     suspend fun remove() = installing.withLock {
@@ -135,7 +143,7 @@ class AiModelStore internal constructor(
                 FileOutputStream(archive).use { output ->
                     wrapping(AiModelFailure.NETWORK) {
                         call.execute().use { response ->
-                            if (response.code != 200) throw IOException("HTTP ${response.code}")
+                            if (response.code != 200) throw AiModelException(AiModelFailure.SERVER, "HTTP ${response.code}")
                             val body = response.body ?: throw IOException("Empty response")
                             copyLimited(body.byteStream(), output, onProgress)
                         }
@@ -209,6 +217,12 @@ class AiModelStore internal constructor(
         if (destination.exists()) discard(destination)
         if (!staging.renameTo(destination)) throw AiModelException(AiModelFailure.FILE_SYSTEM, "Unable to publish $destination")
         // 新包生效后才删。
+        discardOtherVersions()
+    }
+
+    // 上次刚装好就被杀的话，旧包和临时文件还占着空间。
+    private fun discardLeftovers() {
+        DomainNative.nativeAiModelCleanupStaleTemp(root.path)
         discardOtherVersions()
     }
 

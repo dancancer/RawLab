@@ -494,6 +494,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         Action stopSaveTimer,
         Action clearTransferNotices,
         Action refreshControls,
+        Func<bool> coversMaskChange,
         Action schedule,
         Action enqueueSave)
     {
@@ -507,6 +508,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         editGesture = null;
         stopSaveTimer();
         if (file != gesture.Path || OpenRevision != gesture.OpenRevision) return true;
+        var (previous, previousLut) = (settings, lut);
         var aiEnabled = settings.ActiveAIDenoise;
         var aiChanged = aiEnabled != gesture.Before.Settings.ActiveAIDenoise;
         settings = gesture.Before.Settings.Restore();
@@ -515,7 +517,7 @@ internal sealed partial class EditorDocumentController : IDisposable
         persistence.RevertGesture(gesture.WasDirty, aiChanged);
         clearTransferNotices();
         refreshControls();
-        schedule();
+        if (!OnlyMasksChangedFrom(previous, previousLut) || !coversMaskChange()) schedule();
         if (aiChanged && !Closing) enqueueSave();
         return true;
     }

@@ -4,6 +4,7 @@ import com.rawlab.android.ui.AppIcons
 
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.PointColorProbeActions
+import com.rawlab.android.editor.controls.SubjectMaskActions
 import com.rawlab.android.editor.controls.WbProbeActions
 import com.rawlab.android.editor.inspection.FocusPointProjection
 import com.rawlab.android.editor.inspection.FocusPointStatus
@@ -161,7 +162,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
-    onMaskBrushFull: () -> Unit = {},
+    onMaskBrushFull: () -> Unit = {}, subjectMask: SubjectMaskActions = SubjectMaskActions(),
     masterRecipePreviews: Map<String, android.graphics.Bitmap> = emptyMap(),
     onMasterRecipePickerVisibilityChange: (Boolean) -> Unit = {},
     snapshotLibrary: SnapshotLibraryUiState = SnapshotLibraryUiState(),
@@ -537,6 +538,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     BackHandler(targetMode) { hslTarget.enabled(false) }
     BackHandler(wbTargetMode) { wbProbe.enabled(false) }
     BackHandler(pointColorTargetMode) { pointColorProbe.setEnabled(false) }
+    BackHandler(subjectMask.state.handlesBack, subjectMask.back)
     val cancelAdjustment = onCancelAdjustment
     val cancelRuler: (() -> Unit) -> Unit = { restore ->
         if (liveSourceKey == sourceKey) {
@@ -594,6 +596,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         onDispose { lifecycle.removeObserver(observer); view = view.cancelHold(); liveTarget.cancel(); liveWbProbe.cancel(); livePointColorProbe.cancel() }
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
+    DisposableEffect(windowFocused, pendingLeave != null) { subjectMask.setWindowReady(windowFocused && pendingLeave == null); onDispose { subjectMask.setWindowReady(false) } }
     LaunchedEffect(windowFocused, menu, zoomMenu, pendingLeave, preparedReset, state.recoverUnusableRecord, state.operation) {
         if (!windowFocused || menu || zoomMenu || pendingLeave != null || preparedReset != null || state.recoverUnusableRecord || state.operation != Operation.NONE) { view = view.cancelHold(); liveTarget.cancel(); liveWbProbe.cancel(); livePointColorProbe.cancel() }
     }
@@ -710,7 +713,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             captureSharpening = CaptureSharpeningUiActions(captureSharpeningMaskActive, onCaptureSharpeningMaskPreviewChange,
                 photoCanvas.zoom?.scale ?: 1f, { photoCanvas.zoom = com.rawlab.android.editor.canvas.PhotoZoom(1f) }),
             onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
-            maskColorEyedropperEnabled = maskColorEyedropperEnabled, onToggleMaskColorEyedropper = onToggleMaskColorEyedropper,
+            maskColorEyedropperEnabled = maskColorEyedropperEnabled, onToggleMaskColorEyedropper = onToggleMaskColorEyedropper, subjectMask = subjectMask,
             masterRecipePreviews = masterRecipePreviews)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
@@ -1163,7 +1166,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     localMaskOverlay = localMaskOverlay,
                                     maskColorEyedropperEnabled = maskColorEyedropperEnabled,
                                     onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
-                                    onPickMaskColorRange = onPickMaskColorRange, onMaskBrushFull = onMaskBrushFull,
+                                    onPickMaskColorRange = onPickMaskColorRange, onMaskBrushFull = onMaskBrushFull, subjectMask = subjectMask,
                                     onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
                                     referenceView = referenceView,
                                     onClearReferenceView = onClearReferenceView,
@@ -1222,7 +1225,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             localMaskOverlay = localMaskOverlay,
                             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
                             onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
-                            onPickMaskColorRange = onPickMaskColorRange, onMaskBrushFull = onMaskBrushFull,
+                            onPickMaskColorRange = onPickMaskColorRange, onMaskBrushFull = onMaskBrushFull, subjectMask = subjectMask,
                             onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
                             referenceView = referenceView,
                             onClearReferenceView = onClearReferenceView,

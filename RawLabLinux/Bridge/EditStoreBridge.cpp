@@ -318,6 +318,12 @@ QJsonObject buildMergedMacRecord(
     settings.remove(QStringLiteral("settingsVersion"));
     settings.remove(QStringLiteral("lutID"));
     settings.remove(QStringLiteral("lutStrength"));
+    // 这里只编辑 SDR 底图。记录若仍标成 HDR，其他客户端会打开旧的 HDR 调整，看不到这次编辑；HDR 数值保留。
+    QJsonObject hdr = settings.value(QStringLiteral("hdr")).toObject();
+    if (isRaster && hdr.value(QStringLiteral("mode")).toString() == QStringLiteral("hdr")) {
+        hdr.insert(QStringLiteral("mode"), QStringLiteral("sdr"));
+        settings.insert(QStringLiteral("hdr"), hdr);
+    }
 
     if (std::abs(state.params.blackPoint) > 1e-6f ||
         std::abs(state.params.whitePoint) > 1e-6f ||

@@ -352,7 +352,8 @@ internal fun PhotoCanvas(
                         DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
-                        MaskSpotCanvasOverlay(maskCanvas, image, pair)
+                        MaskSpotCanvasOverlay(maskCanvas, fullImage, pair)
+                        SubjectBoxOverlay(maskCanvas.subject.state, area, fullImage, pair, targetDividerRadius)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {
@@ -1074,7 +1075,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         var targetStarted = false; var targetEnded = false
         var inspectionStarted = false
         var probeDownPoint: Offset? = null
-        var maskSession: MaskCanvasGestureSession? = null
+        var maskSession: MaskCanvasGesture? = null
         if (targeting != null) {
             val point = targetHit(down.position)
             if (point != null) {
@@ -1084,8 +1085,10 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         } else if (activeProbe != null || activePointProbe != null) {
             probeDownPoint = targetHit(down.position)
         } else if (!wipeHit && maskCanvas() != null && maskPair != null && !maskBlocked(down.position)) {
-            val candidate = MaskCanvasGestureSession(maskCanvas()!!, image, maskPair, maskHitRadiusPx)
-            if (candidate.tryBegin(down.position - maskResultOrigin)) {
+            val point = down.position - maskResultOrigin
+            val candidate = touchedPhotoRect(area, state.view.project(area), point.x, point.y)
+                ?.let { maskCanvas()!!.gesture(it, maskPair, maskHitRadiusPx) }
+            if (candidate?.tryBegin(point) == true) {
                 maskSession = candidate
                 if (candidate.blocksDefaultPanOnDrag) down.consume()
             }

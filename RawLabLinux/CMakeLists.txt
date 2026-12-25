@@ -488,6 +488,12 @@ target_compile_definitions(photo_switch_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAK
 target_link_libraries(photo_switch_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME photo_switch_tests COMMAND photo_switch_tests)
 
+qt_add_executable(hdr_as_sdr_tests tests/hdr_as_sdr_tests.cpp)
+target_compile_options(hdr_as_sdr_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(hdr_as_sdr_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(hdr_as_sdr_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME hdr_as_sdr_tests COMMAND hdr_as_sdr_tests)
+
 qt_add_executable(photo_marks_tests tests/photo_marks_tests.cpp)
 target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)
 target_link_libraries(photo_marks_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)

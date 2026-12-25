@@ -66,6 +66,7 @@ struct LinuxVulkanDeviceInfo {
     std::string deviceName;
     bool hardware = false;
     bool discrete = false;
+    bool shaderFloat16 = false;  // 16-bit float arithmetic and storage, as Dawn requires for shader-f16.
 };
 
 // Asks the system Vulkan loader (Linux and Android). Empty without a loader, and on other platforms.
