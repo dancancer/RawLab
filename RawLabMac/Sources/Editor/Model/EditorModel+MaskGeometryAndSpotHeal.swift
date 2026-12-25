@@ -327,6 +327,14 @@ extension EditorModel {
         }
     }
 
+    /// 拖着渐变或污点时按 Esc：退回拖动前的样子，画布不再跟着指针走。
+    func cancelLocalEditDrag() -> Bool {
+        guard localEditMode != .none, interactionEntry != nil else { return false }
+        cancelAdjustmentInteraction()
+        endSpotHealGesture()
+        return true
+    }
+
     func updateSpotHealItem(id: String, mutate: (inout SpotHealItem) -> Void) {
         guard !settings.isHDREditing else { return }
         var heal = settings.spotHealSettings
@@ -442,11 +450,17 @@ extension EditorModel {
 
     func clearMaskOverlayCache() {
         maskOverlayRequestEpoch &+= 1
+        maskOverlayRequestedLayerID = nil
         maskOverlayLoading = false
         maskOverlayImage = nil
         if activeBrushPreview.stroke?.awaitingOverlayEpoch != nil {
             activeBrushPreview.stroke = nil
         }
+    }
+
+    var maskOverlayLUT: URL? {
+        if missingFilm || missingMasterRecipe { return nil }
+        return settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url
     }
 
     func refreshMaskOverlayIfNeeded() {
@@ -468,11 +482,11 @@ extension EditorModel {
             targetLayerIndex = -1
         }
         let snapshot = settings
-        let degradedLook = missingFilm || missingMasterRecipe
-        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let lut = maskOverlayLUT
         let edge = min(renderPreviewLongEdge, 960)
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1
+        maskOverlayRequestedLayerID = targetLayerID
         let epoch = maskOverlayRequestEpoch
         maskOverlayLoading = true
         let readerLease = aiModelAccessTracker.beginReader()
@@ -521,6 +535,10 @@ extension EditorModel {
               let chars = charactersIgnoringModifiers else { return false }
         let mods = modifiers.intersection([.command, .control, .option, .shift])
 
+        if objectSelect.state.isOpen, mods.isEmpty, chars == "\r" || chars == "\u{3}" {
+            finishObjectSelect()
+            return true
+        }
         if chars.lowercased() == "o", mods.isEmpty {
             guard localEditMode == .localMasks || !settings.localMaskSettings.isEmpty else { return false }
             maskOverlayEnabled.toggle()

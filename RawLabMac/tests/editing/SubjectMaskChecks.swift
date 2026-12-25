@@ -47,6 +47,7 @@ enum SubjectMaskChecks {
         try failureChecks(model)
         try lensChangeChecks(model, raw: raw, other: other)
         try sharedMaskChecks(model, reopened: makeModel(), raw: raw)
+        try objectChecks(makeModel(), photo: photo, other: other, raw: raw)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
         try check(!processors.isEmpty && SubjectMaskDetector.hardwareDevice(in: processors) == nil,

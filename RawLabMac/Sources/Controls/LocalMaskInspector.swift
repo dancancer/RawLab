@@ -336,6 +336,7 @@ struct LocalMaskInspector: View {
             .accessibilityIdentifier("localMasks.component.enabled.\(index)")
 
             Button {
+                model.closeObjectSelect()
                 model.selectedMaskComponentID = comp.id
                 if comp.kind != .luminanceRange && comp.kind != .colorRange {
                     model.cancelMaskRangeEyedropper()

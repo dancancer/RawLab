@@ -321,10 +321,12 @@ extension EditorModel {
         }
         if let photo = request.photo {
             acceptAdjustmentOutcomes(request.undo ? session.undoPhoto(photo, transactionID: request.transactionID, isCurrent: current)
-                : session.redoPhoto(photo, transactionID: request.transactionID, isCurrent: current))
+                : session.redoPhoto(photo, transactionID: request.transactionID, isCurrent: current),
+                selectRestoredMaskLayer: true)
         } else {
             acceptAdjustmentOutcomes(request.undo ? session.undoTransaction(request.transactionID, skipping: skipping, isCurrent: current)
-                : session.redoTransaction(request.transactionID, skipping: skipping, isCurrent: current))
+                : session.redoTransaction(request.transactionID, skipping: skipping, isCurrent: current),
+                selectRestoredMaskLayer: true)
         }
     }
 }

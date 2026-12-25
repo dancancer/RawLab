@@ -25,12 +25,21 @@ extension EditorModel {
     }
 
     var canSelectSubject: Bool {
-        canAddSubjectMask && !isSelectingSubject && settings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers
+        canAddDetectedMask && !isSelectingSubject && !objectSelect.state.isOpen && settings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers
     }
 
-    private var canAddSubjectMask: Bool {
+    var canAddDetectedMask: Bool {
         !settings.isHDREditing && geometryDraft == nil && pendingGeometryPresentation == nil
             && !exporting && adjustmentSheet == nil && result != nil
+    }
+
+    /// 正在拖动滑块或裁剪时先不写入，否则会和那次调整合成一步撤销。
+    var canWriteDetectedMask: Bool { canAddDetectedMask && !scheduler.interacting }
+
+    /// 把识别出来的蒙版加成一层，单独占一步撤销。额度不够时返回 false。
+    func writeDetectedMask(_ raster: LocalMaskRaster, name: String) -> Bool {
+        _ = saveEditsAsync()
+        return settings.localMaskSettings.hasRasterBudget(for: raster) && appendMaskLayer(payload: .raster(raster), name: name) != nil
     }
 
     func selectSubject() {
@@ -72,9 +81,10 @@ extension EditorModel {
         }
         let misaligned = mark.isMisaligned(with: settings.localMaskSettings)
         if toolState.subjectMasksMisaligned != misaligned { toolState.subjectMasksMisaligned = misaligned }
+        updateObjectSelectPhoto()
     }
 
-    private func lensMark(of settings: Adjustments) -> SubjectMaskLensMark {
+    func lensMark(of settings: Adjustments) -> SubjectMaskLensMark {
         SubjectMaskLensMark(settings.lensSettings, correctionAvailable: canUseLensCorrection)
     }
 
@@ -90,19 +100,13 @@ extension EditorModel {
         case .success(let value): raster = value.marked(lensMark(of: snapshot))
         case .failure(let error): return subjectMaskState = .failed(error as? SubjectMaskFailure ?? .failed)
         }
-        guard canAddSubjectMask, !scheduler.interacting else {
-            // 正在拖动滑块或裁剪时先不写入，否则会和那次调整合成一步撤销。
+        guard canWriteDetectedMask else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.finishSubjectMask(request, result: result, detectedWith: snapshot)
             }
             return
         }
-        _ = saveEditsAsync()
-        guard settings.localMaskSettings.hasRasterBudget(for: raster),
-              appendMaskLayer(payload: .raster(raster), name: L10n.text("主体")) != nil else {
-            return subjectMaskState = .failed(.stackFull)
-        }
-        subjectMaskState = .idle
+        subjectMaskState = writeDetectedMask(raster, name: L10n.text("主体")) ? .idle : .failed(.stackFull)
     }
 }
 
