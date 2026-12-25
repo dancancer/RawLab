@@ -313,11 +313,11 @@ public sealed class DarkroomAgentOrchestrator
         return diff;
     }
 
-    public static ResolvedDarkroomProposal ResolveProposal(
+    internal static ResolvedDarkroomProposal ResolveProposal(
         DarkroomAgentRunResult proposal,
         Adjustments currentSettings,
         string? currentFilmId,
-        IReadOnlyList<FilmLook>? films = null)
+        IReadOnlyList<FilmEntry>? films = null)
     {
         var baseMasks = proposal.BaseMasks ?? new LocalMaskStackSettings();
         var masksChanged = !currentSettings.LocalMasks.Equals(baseMasks);

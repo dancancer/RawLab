@@ -36,7 +36,7 @@ public static partial class AgentV25ParameterMapper
             try
             {
                 var parsedCurve = tcEl.Deserialize<ToneCurveShape>();
-                if (parsedCurve != null && parsedCurve.IsValid) toneCurve = parsedCurve;
+                if (parsedCurve != null) toneCurve = parsedCurve;
             }
             catch { }
         }

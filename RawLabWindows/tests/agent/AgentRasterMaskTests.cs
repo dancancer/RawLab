@@ -655,7 +655,10 @@ public sealed class AgentRasterMaskTests
                     var feather = (double)rng.Next(40);
                     layers[subjectIdx]!["components"]![0]!["raster"]!["feather"] = feather;
                     var comps = expected[subjectIdx].Components.ToList();
-                    comps[0] = comps[0].With(raster: comps[0].Raster!.WithFeather(feather));
+                    var c0 = comps[0];
+                    var r = c0.Raster!;
+                    comps[0] = new LocalMaskComponent(LocalMaskComponentKind.Raster, id: c0.Id, op: c0.Op, enabled: c0.Enabled, inverted: c0.Inverted, opacity: c0.Opacity,
+                        raster: new LocalMaskRasterParams(r.Width, r.Height, r.Data, r.Source, feather, r.Rect));
                     expected[subjectIdx] = expected[subjectIdx].With(components: comps);
                 }
                 else if (sub == 1)
