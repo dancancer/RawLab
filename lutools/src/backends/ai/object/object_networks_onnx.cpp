@@ -22,6 +22,8 @@ constexpr Backend kBackend = Backend::WebGpu;
 #else
 constexpr Backend kBackend = Backend::LinuxGpu;
 #endif
+// Linux 上留着的解码器决定后来的大模型怎么用显存：不留缓存时跑完就还（T10 上从 2.5 GB 降到 0.6 GB），时间没有变长。
+constexpr bool kDecoderSavesMemory = kBackend == Backend::LinuxGpu;
 
 struct Tensor {
     const char* name;
@@ -172,7 +174,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
     networks.decode = [device, decoder](const std::string& path, const ObjectFeatures& features, const object::Question& question,
                                         const std::function<bool()>& shouldStop, ObjectAnswer& answer) {
         return guarded([&](bool& stopped) {
-            if (!*decoder) *decoder = std::make_unique<Network>(path, device, false, questionTensors(), answerTensors());
+            if (!*decoder) *decoder = std::make_unique<Network>(path, device, kDecoderSavesMemory, questionTensors(), answerTensors());
             std::vector<float> none;
             if (question.mask.empty()) none.resize(static_cast<size_t>(kLogitSide * kLogitSide));
             const float hasMask = question.mask.empty() ? 0.0f : 1.0f;
@@ -184,6 +186,7 @@ ObjectNetworks objectNetworks(const std::string& device) {
         });
     };
     networks.release = [decoder] { decoder->reset(); };
+    networks.releaseBeforeLargeModels = kBackend == Backend::WebGpu;
     return networks;
 }
 }

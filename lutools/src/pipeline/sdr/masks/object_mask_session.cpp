@@ -161,10 +161,7 @@ std::unique_ptr<Session> Session::open(const OpenRequest& request, Runtime runti
 
     ObjectRun run = session->encode({0, 0, request.picture.width, request.picture.height}, stop, session->features_);
     if (stop.cancelled() || run.status != SubjectRunStatus::Ok) return fail(stop.explain(run));
-    Question blank;
-    blank.labels.fill(-1.0f);
-    std::vector<float> ignored;
-    run = session->decode(session->features_, blank, stop, ignored);
+    run = session->warmUp(stop);
     if (stop.cancelled() || run.status != SubjectRunStatus::Ok) return fail(stop.explain(run));
     result = failure(Outcome::Ok);
     return session;
@@ -192,10 +189,11 @@ ObjectRun Session::encode(const Crop& crop, Stop& stop, ai::ObjectFeatures& feat
     return run;
 }
 
-ObjectRun Session::decode(const ai::ObjectFeatures& features, const Question& question, Stop& stop, std::vector<float>& logits) const {
+ObjectRun Session::decode(const ai::ObjectFeatures& features, const Question& question, Stop& stop, std::vector<float>& logits) {
     ai::ObjectAnswer answer;
     ObjectRun run = stop.settled(runtime_.networks.decode(model_.decoder, features, question, stop.check(), answer));
     if (run.status != SubjectRunStatus::Ok) return run;
+    decoderLoaded_ = true;
     const auto finite = [](const std::vector<float>& values) {
         return std::all_of(values.begin(), values.end(), [](float value) { return std::isfinite(value); });
     };
@@ -204,6 +202,19 @@ ObjectRun Session::decode(const ai::ObjectFeatures& features, const Question& qu
     const auto first = answer.masks.begin() + pickCandidate(answer.masks.data(), answer.quality.data(), question.firstClick) * kLogits;
     logits.assign(first, first + kLogits);
     return run;
+}
+
+// 装好解码器并空跑一次，免得用户的第一个框或下一次点击多等约一秒。
+ObjectRun Session::warmUp(Stop& stop) {
+    Question blank;
+    blank.labels.fill(-1.0f);
+    std::vector<float> ignored;
+    return decode(features_, blank, stop, ignored);
+}
+
+void Session::release() {
+    runtime_.networks.release();
+    decoderLoaded_ = false;
 }
 
 const Session::Answer* Session::remembered(const Prompt& prompt, size_t count) {
@@ -279,7 +290,7 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
         const std::string name = "birefnet-" + std::to_string(size);
         const std::string path = hardware.modelPath(options.fineModelDirectories[static_cast<size_t>(level)], size);
         if (path.empty()) continue;
-        if (!enoughFor(peakBytes)) runtime_.networks.release();
+        if (!enoughFor(peakBytes)) release();
         if (!enoughFor(peakBytes)) {
             append(notes, name, "Not enough memory");
             continue;
@@ -292,7 +303,7 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
         append(notes, name, run.message);
         if (run.status == SubjectRunStatus::Unsupported) break;
         // 失败多半是内存不够（见 subject::detect），所以放掉小模型，再低一档试。
-        runtime_.networks.release();
+        release();
     }
     return {};
 }
@@ -325,6 +336,7 @@ Result Session::refine(const Prompt& prompt, const RefineOptions& options, const
     Result result;
     Refined best;
     if (const auto crop = cropAround(logits, picture_.width, picture_.height)) {
+        if (runtime_.networks.releaseBeforeLargeModels) release();
         for (const auto attempt : {&Session::refineWithNetwork, &Session::refineWithSam}) {
             // 已经有粗选区了，修边缘出什么错都不能让用户什么也拿不到。
             try {
@@ -335,6 +347,8 @@ Result Session::refine(const Prompt& prompt, const RefineOptions& options, const
             if (stop.cancelled()) return failure(Outcome::Cancelled);
             if (best.mask) break;
         }
+        if (!decoderLoaded_) (void)warmUp(stop);  // 给大模型让过路；装不回来也不要紧，下次用到再装
+        if (stop.cancelled()) return failure(Outcome::Cancelled);
     }
     const StoreStatus stored = store(best.mask ? *best.mask : coarse.pixels(), {options.freePixels, options.freeChars, true}, result.mask);
     if (stored != StoreStatus::Ok)
@@ -345,6 +359,6 @@ Result Session::refine(const Prompt& prompt, const RefineOptions& options, const
     return result;
 }
 
-void Session::idle() { runtime_.networks.release(); }
+void Session::idle() { release(); }
 
 }

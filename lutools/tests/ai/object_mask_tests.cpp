@@ -134,7 +134,7 @@ struct FakeApp {
     std::optional<uint64_t> available = 16000 * kMiB;
     std::vector<int> levels;  // BiRefNet 依次跑了哪些边长
     std::string problem;
-    bool gpu = true, installed = true, apple = false;
+    bool gpu = true, installed = true, apple = false, releaseFirst = false;
     uint64_t savingBytes = 0;
     // 细蒙版的替身：默认红色就是主体，连细丝都看得见。
     std::function<ai::SubjectRun(int, std::vector<float>&, const std::function<bool()>&)> fine = [](int, std::vector<float>& input, const auto&) {
@@ -165,6 +165,7 @@ struct FakeApp {
             return fake->decode(features, question, stop, answer);
         };
         out.networks.release = [fake] { ++fake->releases; fake->decoderLoaded = false; };
+        out.networks.releaseBeforeLargeModels = releaseFirst;
         if (apple) out.networks.fineMask = [fake](const subject::Picture&, const subject::Crop& crop, const auto& stop, const auto& found) {
             ++fake->fines;
             return fake->instances(crop, stop, found);
@@ -592,6 +593,27 @@ void testFailures() {
         return FakeApp().fine(size, input, stop);
     };
     CHECK(session->refine(click, kGenerous, kNever).source == "sam2.1-small/object/1;edge=birefnet-768" && app.levels == (std::vector<int>{1024, 768}), "a failed level steps down");
+    CHECK(app.model->decoderLoaded, "and is back before the user clicks again");
+
+    // 安卓：小模型不放掉，大模型用过的内存就不还。
+    FakeApp phone;
+    phone.releaseFirst = true;
+    const auto held = phone.open(picture);
+    bool together = false;
+    phone.fine = [&](int size, std::vector<float>& input, const auto& stop) {
+        together = together || phone.model->decoderLoaded;
+        return FakeApp().fine(size, input, stop);
+    };
+    CHECK(held->refine(click, kGenerous, kNever).edge == Edge::Fine && !together && phone.model->decoderLoaded, "a large model runs alone, then the small one comes back");
+    phone.fine = [](int, std::vector<float>&, const auto&) { return ai::SubjectRun{}; };
+    phone.model->beforeEncode = [&](const auto&) { together = together || phone.model->decoderLoaded; return FakeModel::ok(); };
+    CHECK(held->refine(click, kGenerous, kNever).edge == Edge::Sam && !together && phone.model->decoderLoaded, "also for the second look");
+    phone.fine = FakeApp().fine;
+    phone.model->beforeDecode = [](const auto&) { return ObjectRun{SubjectRunStatus::Failed, "device lost"}; };
+    CHECK(held->refine(click, kGenerous, kNever).edge == Edge::Fine, "a small model that does not come back costs nothing yet");
+    bool leaving = false;
+    phone.model->beforeDecode = [&](const auto&) { leaving = true; return FakeModel::ok(); };
+    CHECK(held->refine(click, kGenerous, [&] { return leaving; }).outcome == Outcome::Cancelled, "leaving while the small one comes back cancels");
     // 手机上快没内存了：停下，不等系统杀进程。
     app.levels.clear();
     app.fine = [&](int, std::vector<float>&, const std::function<bool()>& stop) {

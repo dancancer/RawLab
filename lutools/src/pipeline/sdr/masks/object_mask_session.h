@@ -76,7 +76,9 @@ private:
     Session(const OpenRequest& request, Runtime runtime);
     bool enoughFor(uint64_t bytes) const;
     ai::ObjectRun encode(const subject::Crop& crop, Stop& stop, ai::ObjectFeatures& features) const;
-    ai::ObjectRun decode(const ai::ObjectFeatures& features, const Question& question, Stop& stop, std::vector<float>& logits) const;
+    ai::ObjectRun decode(const ai::ObjectFeatures& features, const Question& question, Stop& stop, std::vector<float>& logits);
+    ai::ObjectRun warmUp(Stop& stop);
+    void release();
     const Answer* remembered(const Prompt& prompt, size_t count);
     std::optional<Result> answer(const Prompt& prompt, Stop& stop, const float*& logits);
     // 两种修法，参数相同以便依次试；没成功的原因写进 notes。
@@ -92,6 +94,7 @@ private:
     ai::ObjectModel model_;
     ai::ObjectFeatures features_;
     std::list<Answer> answers_;  // 最近用过的在前
+    bool decoderLoaded_ = false;
 };
 
 }

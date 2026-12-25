@@ -233,6 +233,7 @@ int run(int argc, char** argv) {
         return probe.failed() ? 1 : 0;
     }
     for (const Photo& photo : photos) {
+        if (photo.prompts.empty()) continue;
         const Picture picture(cases.parent_path() / photo.file);
         sony2fuji_object_session* session = probe.open(picture, {}, photo.file);
         memory.report("open");
@@ -245,6 +246,10 @@ int run(int argc, char** argv) {
         }
         sony2fuji_object_session_idle(session);
         memory.report("idle");
+        Prompt again = photo.prompts.front();  // 没问过的提示，量放掉模型以后再点一次要等多久
+        again.id = "resume";
+        again.box[2] -= 0.01f;
+        probe.ask(session, again, false, {});
         sony2fuji_object_session_close(session);
     }
     return probe.failed() ? 1 : 0;

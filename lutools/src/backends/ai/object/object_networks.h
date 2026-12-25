@@ -47,6 +47,9 @@ struct ObjectNetworks {
     std::function<ObjectRun(const subject::Picture& picture, const subject::Crop& crop, const std::function<bool()>& shouldStop,
                             const std::function<void(const float*)>& found)> fineMask;
     std::function<void()> release;
+    // 安卓：大模型用过的内存要等显卡上下文销毁才还给系统，而解码器留着，上下文就还在（实测占着 1.2–3.5 GB）。
+    // 所以跑大模型之前要先 release。
+    bool releaseBeforeLargeModels = false;
 };
 
 // 下面两个只在编进了推理部分的平台有：苹果全部，其余平台要有 SONY2FUJI_ENABLE_SUBJECT_MASK。
