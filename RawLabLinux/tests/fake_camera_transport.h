@@ -73,8 +73,10 @@ public:
     bool plugged = true;
     QString usbPort = QStringLiteral("usb:001,007");  // 每次重新插上都会变
     QString twinPort;                  // 不为空时还插着另一台同型号的相机
-    int opens = 0;
+    int opens = 0, closes = 0;
     bool holdOpen = false;             // 置位时连接一直停着，直到清除或取消
+    bool ignoreOpenAbort = false;      // 模拟不可中断的驱动：忽略 abort，放行后照常返回成功
+    bool opening = false;              // 有一次连接正停在 open() 中
     bool holdPreviews = false;         // 同上，用于缩略图
     bool abandonsDownloads = false;    // 像 Wi-Fi 连接那样可以放弃当前这张
     std::map<QString, QByteArray> thumbnails;
@@ -108,8 +110,12 @@ public:
     rawlab::CameraError open(const rawlab::CameraPort& port, rawlab::CaptureTarget target, rawlab::CameraInfo* info,
                              std::shared_ptr<const std::atomic<bool>> abort) override {
         Access access(*this);
-        while (camera_->holdOpen && !*abort) camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
-        if (*abort) return {FakeCamera::Code::Cancelled, {}, {}};
+        camera_->opening = camera_->holdOpen;
+        while (camera_->holdOpen && (camera_->ignoreOpenAbort || !*abort)) {
+            camera_->changed.wait_for(access.lock, std::chrono::milliseconds(5));
+        }
+        camera_->opening = false;
+        if (!camera_->ignoreOpenAbort && *abort) return {FakeCamera::Code::Cancelled, {}, {}};
         ++camera_->opens;
         if (!camera_->plugged) return gone();
         if (port.path.startsWith(QStringLiteral("usb:")) && port.path != camera_->usbPort) return {FakeCamera::Code::NoCamera, port.path, {}};
@@ -118,7 +124,10 @@ public:
         *info = {QStringLiteral("Sony"), camera_->model, camera_->serial, true, !camera_->previewJpeg.isEmpty()};
         return {};
     }
-    void close() override { const Access access(*this); }
+    void close() override {
+        const Access access(*this);
+        ++camera_->closes;
+    }
 
     rawlab::CameraError listCard(std::vector<rawlab::CardPhoto>* photos, const std::atomic<bool>& cancel) override {
         Access access(*this);

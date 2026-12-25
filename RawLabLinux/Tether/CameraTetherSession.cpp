@@ -271,7 +271,15 @@ void CameraTetherSession::connectTo(const CameraPort& port, CaptureTarget target
     status_.port = port;
     enter(CameraPhase::Connecting);
     CameraInfo info;
-    if (CameraError error = transport_->open(port, target, &info, abort)) {
+    CameraError error = abort->load(std::memory_order_acquire)
+        ? CameraError{CameraErrorCode::Cancelled, {}, {}}
+        : transport_->open(port, target, &info, abort);
+    // 不能中断的驱动可能在取消之后仍返回成功：立刻关掉，不再进入 Ready。
+    if (!error && abort->load(std::memory_order_acquire)) {
+        transport_->close();
+        error = {CameraErrorCode::Cancelled, {}, {}};
+    }
+    if (error) {
         // 刚接通就被挂断，对用户来说是没连上，不是用到一半断线。
         if (error.code == CameraErrorCode::ConnectionLost) error.code = CameraErrorCode::NoCamera;
         enter(CameraPhase::Idle, error);
