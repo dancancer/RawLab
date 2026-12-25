@@ -6,13 +6,13 @@
 
 ## 1. 总体分层与仓库拓扑
 
-RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LICENSE-ALIYUN-RUM-EXCEPTION` / `LICENSE-RAWLAB-ANALOG-EXCEPTION`）。所有色彩科学、几何坐标映射、显影算子与持久化存储收敛在共享 C++17 核心 `lutools` 中，由四端原生客户端、开发中的 Linux 桌面客户端与 CLI / MCP 薄壳复用：
+RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LICENSE-ALIYUN-RUM-EXCEPTION` / `LICENSE-RAWLAB-ANALOG-EXCEPTION`）。所有色彩科学、几何坐标映射、显影算子与持久化存储收敛在共享 C++17 核心 `lutools` 中，由四端原生客户端、Linux 桌面客户端（测试版）与 CLI / MCP 薄壳复用：
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Native Clients & Automation Shells                                        │
 │  iOS (RawLab) · macOS (RawLabMac) · Android (RawLabAndroid) ·              │
-│  Windows WPF (RawLabWindows) · Linux Qt (RawLabLinux, in development) ·    │
+│  Windows WPF (RawLabWindows) · Linux Qt (RawLabLinux, beta) ·              │
 │  CLI (sony2fuji) · MCP (tools/mcp)                                         │
 ├───────────────────────────────────┬────────────────────────────────────────┤
 │  Apple Shared SwiftPM             │  Single-Source Specs & Generators      │
@@ -43,7 +43,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
 | 规格、外观与洁净胶片数据 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json)、[Shared/AnalogAssets](../../Shared/AnalogAssets/) | 调整字段契约（`total_fields: 120` / `transfer_fields: 117` / `local_only_fields: 3` / `divergent_fields: 60`）、大师配方（[Shared/master-recipes.json](../../Shared/master-recipes.json)，14 款 v5 白盒）、内置外观（[Shared/BundledLooks/catalog.json](../../Shared/BundledLooks/catalog.json)，24 款 SDR + HDR Silver）、洁净室 Analog 资产（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`，由 [tools/film-data/README.md](../../tools/film-data/README.md) 生成）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
 | Apple 共享层 | [Package.swift](../../Package.swift)、`Shared/RawLabAppleUI/` | Swift 6.0 静态库（`macOS 14+` / `iOS 18+`）：`RawLabKit`、`RawLabNativeTypes`、`RawLabInspectionNative`、`RawLabNative`，以及独立的跨端 Apple 视图层 `Shared/RawLabAppleUI` |
 | 四端原生壳 | [macOS](../../RawLabMac/README.md)、[iOS](../../lutools/platform/ios/README.md)、[Android](../../RawLabAndroid/README.md)、[Windows](../../RawLabWindows/README.md) | macOS（`RawLabMac/{Sources,Resources,scripts,tests}`）、iOS/iPadOS（`RawLab/`）、Android（Kotlin + Compose，[build.gradle.kts](../../RawLabAndroid/app/build.gradle.kts)）、Windows x64（`.NET 8` + WPF + Velopack，`RawLabWindows/{App,Features,MainWindow,Rendering,Core/*}`，[RawLabWindows.csproj](../../RawLabWindows/RawLabWindows.csproj)） |
-| Linux 桌面壳（开发中，尚未公开发布） | [RawLabLinux](../../RawLabLinux/README.md) | Qt 6.11 Quick + C++17，只经冻结 C ABI 调用核心；用 OpenGL ES 3.1 显影，画面经 DMA-BUF 零拷贝上屏，不可用时改走内存拷贝 |
+| Linux 桌面壳（测试版，0.19.0 起公开发布） | [RawLabLinux](../../RawLabLinux/README.md) | Qt 6.11 Quick + C++17，只经冻结 C ABI 调用核心；用 OpenGL ES 3.1 显影，画面经 DMA-BUF 零拷贝上屏，不可用时改走内存拷贝 |
 | MCP 与无线传图工具 | [tools/mcp/README.md](../../tools/mcp/README.md)、[tools/camera-transfer/README.md](../../tools/camera-transfer/README.md) | Python stdio MCP 适配器（`rawlab_mcp`，支持只读诊断、`--enable-gui-sync` 持久化与 `--enable-takeover` 桌面接管）；Go 实验性 Sony Wi-Fi 传图验证工具 |
 | E2E 与性能基准 | [tests/e2e_perf/TEST_INFRA.md](../../tests/e2e_perf/TEST_INFRA.md) | 236 个黑盒 E2E 用例（Tier 1–4）与四端/CLI/MCP 基准回归套件（含 `R-PERF-1` / `R-PERF-2`） |
 

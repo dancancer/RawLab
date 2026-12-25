@@ -2,7 +2,7 @@
 
 Linux 桌面客户端（Qt 6.11 Quick + C++17），与其他客户端一样只经冻结 C ABI [`sony2fuji_c.h`](../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 调用 `libsony2fuji.so`。架构、目录规划与分阶段里程碑见 [Linux 桌面版规划](../docs/design/linux-desktop-plan.md)。
 
-尚未公开发布，可以自己打包（见“打包”）。第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
+测试版从 0.19.0 开始公开发布，也可以自己打包（见“打包”）。第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
 
 ## 构建
 
