@@ -30,7 +30,7 @@
 | 7 | `RawLab-Linux-<version>-third-party-sources.tar` | AppImage 内 LGPL、GPL、MPL 组件的源码，须与 AppImage 一同上传 |
 | 8 | `RawLab-Android-<version>.apk` | Android 正式签名 APK（`arm64-v8a` + `x86_64`，16 KiB 对齐，含 RUM） |
 | 9 | `RawLab-iOS-<version>-unsigned.ipa` | iOS 未签名正式包（含 `sony2fuji.framework` 与 RUM SDK） |
-| 10 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的纯净源码归档（`git archive`） |
+| 10 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的源码，加上 `dependency-sources/` 里各平台自行编译的依赖库源码（约 350 MB） |
 | 11 | `appcast-arm64.xml` | 已签名 macOS Apple Silicon Sparkle 更新源 |
 | 12 | `appcast-x86_64.xml` | 已签名 macOS Intel Sparkle 更新源 |
 | 13 | `windows-stable.json` | 已 P-256 签名 Windows 更新描述文件 |
@@ -59,10 +59,10 @@
 2. **生成源码归档与 UTF-8 发布说明**：
 
    ```bash
-   git archive --format=tar.gz --prefix="RawLab-$VERSION/" "$COMMIT_SHA" \
-     -o "$DIST/RawLab-$VERSION-source.tar.gz"
-   tar -tzf "$DIST/RawLab-$VERSION-source.tar.gz" | head
+   python3 "../rawtools-worktrees/v$VERSION-pkg/scripts/release/source_archive.py" "$DIST"
    ```
+
+   **门禁判断**：退出 `0`，第一行的提交与 `$COMMIT_SHA` 一致；记下第二行的 SHA-256。不要直接用 `git archive`：`0.9.0` 到 `0.18.4` 就是这样漏掉了依赖库源码，`upload-draft-release.sh` 会拒绝这样的归档。
 
    准备 UTF-8 格式 `$NOTES_FILE`（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `upload-draft-release.sh --notes-file`）。
 

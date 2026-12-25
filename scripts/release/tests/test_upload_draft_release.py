@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -75,12 +76,18 @@ class UploadDraftReleaseTests(unittest.TestCase):
         self.dist = self.root / "dist"; self.dist.mkdir()
         for index, name in enumerate(ASSETS):
             (self.dist / name).write_bytes(f"{name}\n".encode() * (index + 1))
-        self.write_sums()
+        self.write_source_archive("README.md", "dependency-sources/README.md")
         self.notes = self.root / "notes.md"; self.notes.write_text("Release notes\n", encoding="utf-8")
         self.state = self.root / "state"; self.state.mkdir()
         self.gh = self.root / "gh"
         self.gh.write_text(f"#!{sys.executable}\n{FAKE_GH}")
         self.gh.chmod(0o755)
+
+    def write_source_archive(self, *names):
+        with tarfile.open(self.dist / f"RawLab-{VERSION}-source.tar.gz", "w:gz") as tar:
+            for name in names:
+                tar.addfile(tarfile.TarInfo(f"RawLab-{VERSION}/{name}"))
+        self.write_sums()
 
     def write_sums(self):
         lines = [f"{hashlib.sha256((self.dist / n).read_bytes()).hexdigest()}  {n}" for n in ASSETS]
@@ -161,12 +168,14 @@ class UploadDraftReleaseTests(unittest.TestCase):
             "empty": lambda: (self.dist / appimage).write_bytes(b""),
             "extra": lambda: (self.dist / "RawLab.Desktop-stable-Portable.zip").write_bytes(b"portable"),
             "sum-mismatch": lambda: (self.dist / "BUILD-PROVENANCE.json").write_bytes(b"tampered"),
+            "plain-git-archive": lambda: self.write_source_archive("README.md"),
         }
         messages = {"missing": "missing asset: appcast-x86_64.xml",
                     "missing-linux": f"missing asset: {appimage}",
                     "empty": f"asset is empty or not a regular file: {appimage}",
                     "extra": "unexpected file in dist: RawLab.Desktop-stable-Portable.zip",
-                    "sum-mismatch": "SHA256SUMS.txt mismatch: BUILD-PROVENANCE.json"}
+                    "sum-mismatch": "SHA256SUMS.txt mismatch: BUILD-PROVENANCE.json",
+                    "plain-git-archive": f"RawLab-{VERSION}-source.tar.gz has no dependency sources"}
         for name, mutate in cases.items():
             with self.subTest(case=name):
                 self.setUp()
