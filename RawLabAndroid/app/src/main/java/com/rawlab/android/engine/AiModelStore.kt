@@ -155,8 +155,8 @@ class AiModelStore internal constructor(
     }
 
     private suspend fun fetch(archive: File, mayReconnect: () -> Boolean, onProgress: (Long) -> Unit) {
-        // 一开始就连不上的只再试一次，没有网络时马上能看到原因。
-        var pauses = reconnectPausesMs.take(1)
+        // 一开始就连不上的只再试两次，没有网络时很快就能看到原因。
+        var pauses = reconnectPausesMs.take(2)
         var fruitless = 0
         while (true) {
             val done = archive.length()

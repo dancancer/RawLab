@@ -276,7 +276,7 @@ class AiModelStoreTest {
         val archive = large(1)
         val offline = Server { null }
         assertEquals(AiModelFailure.NETWORK, failure(store(archive, offline)))
-        assertEquals("no long wait without any network", 2, offline.requests.size)
+        assertEquals("no long wait without any network", 3, offline.requests.size)
 
         val fading = Server { from -> if (from == null || from == 100_000) rest(archive.bytes, from, 100_000) else null }
         assertEquals(AiModelFailure.NETWORK, failure(store(archive, fading)))
@@ -324,13 +324,17 @@ class AiModelStoreTest {
     fun aServerWithoutRangesStartsOver() = runBlocking {
         val archive = large(1)
         interrupt(archive)
+        val server = Server(archive.bytes)
+        val store = store(archive, server)
+        store.download()
+        assertInstalled(archive)
+        assertEquals(listOf<Int?>(100_000), server.requests.toList())
+        store.remove()
+
+        interrupt(archive)
         val broken = Server(archive.bytes, limit = 50_000)
         assertEquals("it never gets further", AiModelFailure.NETWORK, failure(store(archive, broken)))
         assertEquals(50_000L, store(archive, broken).usedBytes())
-        val server = Server(archive.bytes)
-        store(archive, server).download()
-        assertInstalled(archive)
-        assertEquals(listOf<Int?>(50_000), server.requests.toList())
     }
 
     @Test
