@@ -1325,9 +1325,9 @@ struct MacAgentTests {
         }
         try await checkEditsWithoutImageMasks(model) { try await apply($0, changes: $1).result }
         func component(_ id: String, _ blob: Int) -> [String: Any] {
-            ["id": id, "kind": "raster", "op": "add", "raster": [
-                "width": 8, "height": 4, "encoding": "zlib-r8", "data": blobs[blob], "source": "test/\(blob)",
-            ]]
+            var raster: [String: Any] = ["width": 8, "height": 4, "encoding": "zlib-r8", "data": blobs[blob], "source": "test/\(blob)"]
+            if blob == 0 { raster["rect"] = [0.1, 0.25, 0.7, 1] }
+            return ["id": id, "kind": "raster", "op": "add", "raster": raster]
         }
         let brush: [String: Any] = ["id": "stroke", "kind": "brush", "op": "subtract", "brush": ["strokes": [["radius": 0.05, "points": [["x": 0.2, "y": 0.3]]]]]]
         let created = try await apply([
@@ -1338,6 +1338,9 @@ struct MacAgentTests {
         let carriesData = { (text: String) in blobs.contains { text.replacingOccurrences(of: "\\/", with: "/").contains($0) } }
         check(created.error == nil && original.layers.map { $0.components.map(\.kind) } == [[.raster, .raster, .brush], [.raster]],
               "an agent can add image masks with data (\(created.error ?? ""))")
+        if case .raster(let mask) = original.layers.first?.components.first?.payload {
+            check(mask.rect.edges == [0.1, 0.25, 0.7, 1], "an agent can add an image mask that covers a part of the photo")
+        }
         check(!carriesData(created.text), "apply_edits describes image masks without their data")
         let state = try await call("get_state")
         check(!carriesData(state.text) && state.text.contains("\"width\":8"), "get_state describes image masks without their data")
@@ -1394,6 +1397,7 @@ struct MacAgentTests {
             ("unknown component", edited(1, 0) { $0["id"] = "dog" }),
             ("other size", edited(0, 0, raster { $0["width"] = 7 })),
             ("other source", edited(0, 0, raster { $0["source"] = "test/1" })),
+            ("other area", edited(0, 0, raster { $0["rect"] = [0.1, 0.25, 0.7, 0.9] })),
             ("no component list", edited(0) { $0["components"] = nil }),
             ("no kind", edited(0, 0) { $0["kind"] = nil; $0["raster"] = nil }),
             ("null kind", edited(0, 0) { $0["kind"] = NSNull(); $0["raster"] = nil }),

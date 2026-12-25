@@ -459,7 +459,9 @@ inline bool packLocalMasksGpuDescriptor(
             case MaskComponentKind::Raster: {
                 const RasterMaskImage& image = *comp.raster.image;
                 gc.strokeOffset = static_cast<uint32_t>(rasterImages.size());  // 布局确定后改写为字偏移
-                gc.rasterWidth = image.width; gc.rasterHeight = image.height;
+                gc.rasterWidth = image.gridWidth; gc.rasterHeight = image.gridHeight;
+                std::copy_n(image.origin, 2, gc.p0); std::copy_n(image.scale, 2, gc.p0 + 2);
+                std::copy_n(image.area, 4, gc.p1);
                 expandBbox(image.bounds[0], image.bounds[1], image.bounds[2], image.bounds[3]);
                 rasterImages.push_back(&image);
                 break;
@@ -749,9 +751,12 @@ LM_FN float lmRasterTexel(uint wordOffset, uint w, uint h, int x, int y LM_CTX_D
     uint idx = uint(clamp(y, 0, int(h) - 1)) * w + uint(clamp(x, 0, int(w) - 1));
     return float((LM_DESC_U(wordOffset + (idx >> 2u)) >> ((idx & 3u) * 8u)) & 255u);
 }
-LM_FN float lmSampleRasterMask(uint wordOffset, uint w, uint h, float u, float v LM_CTX_DECL) {
-    if (!(u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0)) return 0.0;
-    float x = u * float(w) - 0.5, y = v * float(h) - 0.5;
+LM_FN float lmSampleRasterMask(uint compBase, float u, float v LM_CTX_DECL) {
+    if (!(u >= LM_DESC_F(compBase + 12u) && u <= LM_DESC_F(compBase + 14u) &&
+          v >= LM_DESC_F(compBase + 13u) && v <= LM_DESC_F(compBase + 15u))) return 0.0;
+    uint wordOffset = LM_DESC_U(compBase + 5u), w = LM_DESC_U(compBase + 6u), h = LM_DESC_U(compBase + 7u);
+    float x = (u - LM_DESC_F(compBase + 8u)) * LM_DESC_F(compBase + 10u) - 0.5;
+    float y = (v - LM_DESC_F(compBase + 9u)) * LM_DESC_F(compBase + 11u) - 0.5;
     int ix = int(floor(x)), iy = int(floor(y));
     float tx = x - floor(x), ty = y - floor(y);
     float top = lmRasterTexel(wordOffset, w, h, ix, iy LM_CTX_ARG) * (1.0 - tx) + lmRasterTexel(wordOffset, w, h, ix + 1, iy LM_CTX_ARG) * tx;
@@ -899,7 +904,7 @@ LM_FN float lmEvalComponentWeight(
         float d = min(1.0, sqrt(nh * nh + ns * ns + nl * nl));
         outW = 1.0 - d * d * (3.0 - 2.0 * d);
     } else if (kind == 6u) {
-        outW = lmSampleRasterMask(LM_DESC_U(compBase + 5u), LM_DESC_U(compBase + 6u), LM_DESC_U(compBase + 7u), u, v LM_CTX_ARG);
+        outW = lmSampleRasterMask(compBase, u, v LM_CTX_ARG);
     } else {
         float threshold = LM_DESC_F(compBase + 8u);
         float invFeather = LM_DESC_F(compBase + 9u);

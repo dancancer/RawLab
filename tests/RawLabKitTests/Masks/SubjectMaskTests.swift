@@ -23,6 +23,27 @@ final class SubjectMaskTests: XCTestCase {
                        "apple-vision/subject/1;lens=ba5724f5")
     }
 
+    /// C 接口（Windows、Linux）按同一份用例检查。
+    func testMarksMatchTheOtherPlatforms() throws {
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                let distortion, autoCrop: Bool
+                let profile: String?
+                let focalLength, cropFactor: Double?
+                let mark: String
+            }
+            let cases: [Case]
+        }
+        let url = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/subject-lens-marks-v1.json")
+        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
+        XCTAssertFalse(cases.isEmpty)
+        for item in cases {
+            let lens = LensCorrectionSettings(distortion: true, autoCrop: item.autoCrop, mode: item.profile == nil ? .automatic : .manual,
+                                              profileID: item.profile, focalLength: item.focalLength, cropFactor: item.cropFactor)
+            XCTAssertEqual(SubjectMaskLensMark(lens, correctionAvailable: item.distortion).text, item.mark, "\(item)")
+        }
+    }
+
     func testMisalignmentFollowsTheLensSettingsThatMoveThePicture() {
         let made = LensCorrectionSettings(distortion: true)
         let masks = stack(raster.marked(SubjectMaskLensMark(made, correctionAvailable: true)))
@@ -43,6 +64,13 @@ final class SubjectMaskTests: XCTestCase {
             let foreign = LocalMaskRaster(width: 1, height: 1, data: "eA==", source: source)!
             XCTAssertFalse(misaligned(.init(), stack(foreign)), source)
         }
+    }
+
+    func testMarkingKeepsEverythingElse() throws {
+        let rect = try XCTUnwrap(LocalMaskRasterRect(edges: [0.1, 0.2, 0.3, 0.4]))
+        let part = try XCTUnwrap(LocalMaskRaster(width: 1, height: 1, data: "eA==", source: "a", feather: 5, rect: rect))
+        XCTAssertEqual(part.marked(SubjectMaskLensMark(.init(), correctionAvailable: true)),
+                       LocalMaskRaster(width: 1, height: 1, data: "eA==", source: "a;lens=off", feather: 5, rect: rect))
     }
 
     func testAnOverlongSourceKeepsTheMask() {

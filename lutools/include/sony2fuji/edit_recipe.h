@@ -185,6 +185,7 @@ struct EditRasterMaskConfig {
     std::string data;
     std::string source;
     float feather = 0.0f;  // 0..100，渲染时柔化选区边缘，data 不变
+    std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};  // data 盖住照片的哪一块：左、上、右、下，之外都没选中
 };
 
 struct EditMaskComponentConfig {

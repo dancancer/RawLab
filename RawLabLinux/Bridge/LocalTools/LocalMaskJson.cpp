@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace rawlab {
 namespace {
@@ -75,6 +76,21 @@ bool isBase64Text(QStringView data) noexcept {
 uint32_t rasterSideFromJson(const QJsonValue& value) noexcept {
     const double side = value.toDouble(0.0);
     return side >= 1.0 && side <= kLocalMaskMaxRasterSide && side == std::floor(side) ? static_cast<uint32_t>(side) : 0u;
+}
+
+// 没有这个字段时是整张照片；不合规时返回空。lutools 用单精度计算，所以宽高也按单精度检查。
+std::optional<std::array<float, 4>> rasterRectFromJson(const QJsonValue& value) {
+    std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
+    if (value.isUndefined()) return rect;
+    const QJsonArray edges = value.toArray();
+    if (edges.size() != 4) return std::nullopt;
+    for (qsizetype i = 0; i < 4; ++i) {
+        const double edge = edges.at(i).toDouble(-1.0);
+        if (!(edge >= 0.0 && edge <= 1.0)) return std::nullopt;
+        rect[static_cast<size_t>(i)] = static_cast<float>(edge);
+    }
+    if (rect[2] - rect[0] < kLocalMaskMinRasterRectSide || rect[3] - rect[1] < kLocalMaskMinRasterRectSide) return std::nullopt;
+    return rect;
 }
 
 inline QString opToWire(MaskBooleanOp op) {
@@ -342,7 +358,8 @@ LowSatProtectMaskParams LowSatProtectMaskParams::fromJson(const QJsonObject& obj
 std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonObject& obj) {
     static const QStringList kKeys = {
         QStringLiteral("width"), QStringLiteral("height"), QStringLiteral("encoding"),
-        QStringLiteral("data"), QStringLiteral("source"), QStringLiteral("feather")
+        QStringLiteral("data"), QStringLiteral("source"), QStringLiteral("feather"),
+        QStringLiteral("rect")
     };
     auto out = std::make_shared<RasterMaskParams>();
     out->json = obj;
@@ -352,8 +369,9 @@ std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonOb
     const QJsonValue sourceValue = obj.value(QStringLiteral("source"));
     const QString source = sourceValue.toString();
     const QJsonValue feather = obj.value(QStringLiteral("feather"));
+    const auto rect = rasterRectFromJson(obj.value(QStringLiteral("rect")));
     const QStringList keys = obj.keys();
-    const bool valid = width != 0u && height != 0u &&
+    const bool valid = width != 0u && height != 0u && rect &&
         obj.value(QStringLiteral("encoding")).toString() == QStringLiteral("zlib-r8") && isBase64Text(data) &&
         (sourceValue.isUndefined() || sourceValue.isString()) &&
         (feather.isUndefined() || (feather.isDouble() && feather.toDouble() >= 0.0 && feather.toDouble() <= 100.0)) &&
@@ -364,6 +382,7 @@ std::shared_ptr<const RasterMaskParams> RasterMaskParams::fromJson(const QJsonOb
         out->width = width;
         out->height = height;
         out->dataChars = static_cast<size_t>(data.size());
+        out->rect = *rect;
     }
     return out;
 }
