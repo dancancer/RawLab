@@ -216,8 +216,9 @@ internal class EditorDependencies(
     },
     /** 测试里代替真正的绘制；为 null 时用本机处理器画。 */
     val maskOverlayRenderer: ((EditSettings, MaskOverlayRenderKey) -> Bitmap?)? = null,
+    /** 没有网络时系统也回答“按流量计费”，那会让断网后的重接停下来。 */
     val networkMetered: () -> Boolean = {
-        storage.appContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        storage.appContext.getSystemService(ConnectivityManager::class.java)?.run { activeNetwork != null && isActiveNetworkMetered } == true
     },
 ) {
     companion object {

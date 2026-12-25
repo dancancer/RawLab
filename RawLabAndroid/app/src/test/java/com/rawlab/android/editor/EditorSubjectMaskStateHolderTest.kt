@@ -18,6 +18,7 @@ import com.rawlab.android.engine.SubjectMaskCalls
 import com.rawlab.android.engine.SubjectMaskEngine
 import com.rawlab.android.engine.SubjectMaskNativeResult
 import com.rawlab.android.engine.TestModelArchive
+import com.rawlab.android.engine.TestModelReply
 import com.rawlab.android.engine.TestModelServer
 import com.rawlab.android.settings.*
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,6 +34,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
@@ -115,7 +117,7 @@ class EditorSubjectMaskStateHolderTest {
 
         private fun root(level: SubjectLevel) = File(harness.root, "AiModels/$level")
         private fun store(level: SubjectLevel, url: String, claimedBytes: Long) = AiModelStore(root(level),
-            archives.getValue(level).catalog(url, claimedBytes), TestModelArchive.KEY, allowLoopbackHttp = true)
+            archives.getValue(level).catalog(url, claimedBytes), TestModelArchive.KEY, allowLoopbackHttp = true, reconnectPausesMs = listOf(50, 50))
 
         /** 升级后没来得及删掉的旧模型。 */
         fun oldModel(level: SubjectLevel) = File(root(level), "0".repeat(64)).apply { mkdirs() }
@@ -876,18 +878,53 @@ class EditorSubjectMaskStateHolderTest {
             awaitReady()
             selectWithoutModel()
             ui({ holder.download() })
-            assertTrue(server.started.await(10, TimeUnit.SECONDS))
+            await("nothing arrived") { stores.sumOf { it.usedBytes() } == 1000L }
             ui({ holder.cancelDownload() })
             assertEquals(listOf(null, null, SubjectMaskPhase.Idle), subject.run { listOf(download, notice, phase) })
-            await("the partial file still takes space") { stores.sumOf { it.usedBytes() } == 0L }
             server.resume()
             settle()
+            assertEquals("kept for the next time", 1000L, stores.sumOf { it.usedBytes() })
             assertEquals(1, detections.size)
             assertEquals(emptySet<SubjectLevel>(), subject.installed)
 
             selectWithoutModel()
             ui({ holder.download() })
             await("it cannot be downloaded again") { detections.size == 3 }
+        }
+    }
+
+    /** 第一次连接断开之前发生的事，决定要不要自己接着下。 */
+    @Test fun aBrokenDownloadGoesOnOnlyWhereTheUserWantsIt() {
+        val bytes = archives.getValue(BALANCED).bytes
+        val half = bytes.size / 2
+        for ((name, goesOn, event) in listOf<Triple<String, Boolean, Scene.() -> Unit>>(
+            Triple("nothing", true) {},
+            Triple("left the tool", false) { ui({ model.discardDraft() }) },
+            Triple("Wi-Fi was replaced by mobile data", false) { metered = true },
+        )) {
+            val server = TestModelServer { from ->
+                if (from == null) TestModelReply(bytes.copyOf(half), length = bytes.size, stall = true)
+                else TestModelReply(bytes.copyOfRange(from, bytes.size), 206, range = "bytes $from-")
+            }
+            scene(emptySet(), mapOf(BALANCED to server)) {
+                openTool()
+                awaitReady()
+                val prompt = selectWithoutModel()
+                ui({ holder.download() })
+                await("$name: nothing arrived") { stores.sumOf { it.usedBytes() } == half.toLong() }
+                event()
+                server.resume()
+                await("$name: still downloading") { subject.download == null }
+                settle()
+                assertEquals(name, if (goesOn) setOf(BALANCED) else emptySet<SubjectLevel>(), subject.installed)
+                if (!goesOn) {
+                    assertEquals("$name: no other request", listOf<Int?>(null), server.requests.toList())
+                    if (metered) assertEquals(prompt.copy(metered = true), subject.phase) else { openTool(); selectWithoutModel() }
+                    ui({ holder.download() })
+                    await("$name: the next try did not finish") { subject.installed == setOf(BALANCED) }
+                }
+                assertEquals("$name: the rest is asked for once", listOf(null, half), server.requests.toList())
+            }
         }
     }
 
@@ -902,17 +939,47 @@ class EditorSubjectMaskStateHolderTest {
         )) scene(emptySet(), mapOf(BALANCED to problem), claimedBytes = if (failure == AiModelFailure.DISK_SPACE) huge else 0) {
             openTool()
             awaitReady()
+            metered = true
             val prompt = selectWithoutModel()
             val root = File(harness.root, "AiModels")
             if (failure == AiModelFailure.FILE_SYSTEM) root.apply { deleteRecursively() }.writeText("not a folder")
-            metered = true
+            metered = false
             ui({ holder.download() })
             await("$failure was not reported") { subject.notice != null }
             val notice = subject.notice as SubjectMaskNotice.DownloadFailed
             assertEquals(failure, notice.failure)
             assertTrue("$failure: ${notice.requiredMb} MB", if (failure == AiModelFailure.DISK_SPACE) notice.requiredMb > 100_000_000 else notice.requiredMb == 0)
-            assertEquals(prompt.copy(metered = true) to null, subject.phase to subject.download)
+            assertEquals(prompt.copy(metered = false) to null, subject.phase to subject.download)
             assertEquals(1, detections.size)
+        }
+    }
+
+    /** 说明显示出来以后才换成移动网络，不能一点就用流量下载几十 MB。 */
+    @Test fun aTapNeverStartsADownloadOverMobileDataWithoutSayingSo() {
+        val bytes = archives.getValue(BALANCED).bytes
+        for (offlineFirst in listOf(true, false)) {
+            val online = AtomicBoolean(!offlineFirst)
+            val server = TestModelServer { if (online.get()) TestModelReply(bytes) else null }
+            scene(emptySet(), mapOf(BALANCED to server)) {
+                openTool()
+                awaitReady()
+                val prompt = selectWithoutModel()
+                if (offlineFirst) {
+                    ui({ holder.download() })
+                    await("the failure was not reported") { subject.notice == SubjectMaskNotice.DownloadFailed(AiModelFailure.NETWORK, 0) }
+                }
+                assertEquals("no network is not a metered one", prompt.copy(metered = false), subject.phase)
+                val before = server.requests.size
+                metered = true
+                online.set(true)
+                ui({ holder.download() })
+                settle()
+                assertEquals("offline first: $offlineFirst", listOf(prompt.copy(metered = true), null, null), subject.run { listOf(phase, download, notice) })
+                assertEquals("nothing is sent yet", before, server.requests.size)
+                ui({ holder.download() })
+                await("the user agreed") { subject.installed == setOf(BALANCED) }
+                assertEquals(before + 1, server.requests.size)
+            }
         }
     }
 

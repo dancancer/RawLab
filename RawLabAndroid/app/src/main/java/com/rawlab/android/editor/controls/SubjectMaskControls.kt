@@ -215,6 +215,7 @@ private fun SubjectModelPrompt(prompt: SubjectMaskPhase.NeedsModel, canDownload:
     )
     if (prompt.metered) Text(
         stringResource(R.string.subject_metered),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
