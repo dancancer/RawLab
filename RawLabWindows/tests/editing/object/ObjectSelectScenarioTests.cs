@@ -94,6 +94,21 @@ public sealed class ObjectSelectScenarioTests
         ]);
         Assert.False(mixed.SelectsOnlyObjects());
         Assert.Equal(new ObjectPrompt.Point(0, 1, true), new ObjectPrompt.Point(-0.2, 1.5, true));
+
+        // 仅存在物体蒙版且镜头设置变化时，SubjectMaskState 提示「请重新选择物体」而非「主体」。
+        var photo = new SubjectMaskPhoto("a.dng", 1, new LensSettings(), X3fMode.Normal);
+        var subjectState = new SubjectMaskState(new(
+            () => photo, p => p.Lens.Distortion ? ";lens=ed07aff9" : ";lens=off",
+            () => true, () => true,
+            (_, _, _) => Task.FromResult(new SubjectMaskDetection(SubjectMaskOutcome.NoSubject)),
+            (_, _, _) => Task.CompletedTask, _ => 0, _ => true, () => Task.CompletedTask, _ => { }, () => { }));
+        subjectState.Sync(Stack(1, 4, 4, "sam2.1-small/object/1;lens=ed07aff9"));
+        Assert.Equal(Loc.Text("照片设置已变化，请重新选择物体。"), subjectState.NoticeText());
+        subjectState.Sync(new([
+            new LocalMaskLayer(id: "o", components: [new(LocalMaskComponentKind.Raster, id: "c1", raster: new(4, 4, "AAAA", "sam2.1-small/object/1;lens=ed07aff9"))]),
+            new LocalMaskLayer(id: "s", components: [new(LocalMaskComponentKind.Raster, id: "c2", raster: new(4, 4, "AAAA", "birefnet-lite/subject/1;lens=ed07aff9"))])
+        ]));
+        Assert.Equal(Loc.Text("照片设置已变化，请重新选择主体。"), subjectState.NoticeText());
     }
 
     private static void VerifyInside(Inside inside)

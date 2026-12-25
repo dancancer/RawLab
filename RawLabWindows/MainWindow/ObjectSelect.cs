@@ -86,6 +86,7 @@ public partial class MainWindow
         };
         ResultCanvas.ObjectSelectBoxDrawn += box => ChangeObjectSelect(s => s.Draw(box));
         ResultCanvas.ObjectSelectClicked += (x, y, hit) => ChangeObjectSelect(s => s.Click(x, y, hit));
+        MaskEditor.BindObject(new(SelectObject, StepBackObjectSelect, CancelObjectSelect, FinishObjectSelect, DownloadObjectModel));
         PreviewKeyDown += ObjectSelectPreviewKeyDown;
     }
 
@@ -566,9 +567,14 @@ public partial class MainWindow
         RefreshObjectSelectUi();
     }
 
+    private SettingsWindow.ObjectModelActions ObjectModelSettings => new(
+        UsedBytes: () => ObjectModel.UsedBytes(),
+        RemoveAsync: RemoveObjectModelAsync,
+        InUse: () => IsObjectSelectModelDownloading);
+
     private void RefreshObjectSelectUi()
     {
-        MaskEditor.RefreshSubject();
+        MaskEditor.RefreshObject(CurrentObjectSelectUi());
     }
 
     private static int ObjectModelMegabytes(ulong bytes) => (int)((bytes + 500_000UL) / 1_000_000UL);
