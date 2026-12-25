@@ -135,6 +135,7 @@ void appendLinuxAiExecutionProvider(
     Ort::Env& env,
     Ort::SessionOptions& options,
     const DirectMLAdapter& adapter,
-    AIDiagnostics* diagnostics = nullptr);
+    AIDiagnostics* diagnostics = nullptr,
+    bool saveMemory = false);
 
 }  // namespace sony2fuji::ai

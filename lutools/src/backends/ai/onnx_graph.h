@@ -9,6 +9,7 @@
 
 namespace Ort {
 struct Env;
+struct SessionOptions;
 }
 
 namespace sony2fuji::ai {
@@ -16,6 +17,13 @@ namespace sony2fuji::ai {
 // WebGpu 是编进 Android 运行库的提供者；Linux 的 WebGPU 是插件，走 LinuxGpu。
 enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3, LinuxGpu = 4, WebGpu = 5 };
 Ort::Env& sharedOrtEnvironment();
+struct HardwareProvider {
+    std::string name;                 // 出现在报错和诊断里
+    std::string luid;                 // 只有 DirectML 有
+    std::shared_ptr<void> keepAlive;  // 必须比用它的会话活得久
+};
+// 选显卡，并且不许退回处理器。CPU 后端什么都不做。中途失败时 provider 里已经填好的部分仍可用来报错。
+void appendHardwareProvider(Ort::SessionOptions& options, Backend backend, const AIExecution& execution, HardwareProvider& provider);
 enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine, SubjectMask };
 struct GraphSignature {
     std::vector<std::string> inputNames;

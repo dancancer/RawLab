@@ -193,7 +193,7 @@ if(SONY2FUJI_ENABLE_AI_DENOISE)
         set_source_files_properties(src/backends/ai/coreml_graph.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         target_link_libraries(rawlab_dualdn_runtime PUBLIC "-framework CoreML" "-framework Foundation")
     else()
-        target_sources(rawlab_dualdn_runtime PRIVATE src/backends/ai/coreml_graph_stub.cpp)
+        target_sources(rawlab_dualdn_runtime PRIVATE src/backends/ai/coreml_graph_stub.cpp src/backends/ai/object/object_networks_onnx.cpp)
         if(UNIX AND NOT WIN32 AND NOT ANDROID)
             target_link_libraries(rawlab_dualdn_runtime PUBLIC ${CMAKE_DL_LIBS})
         endif()
@@ -369,6 +369,7 @@ if(ANDROID AND SONY2FUJI_ENABLE_SUBJECT_MASK)
     endif()
     # 不链接 libonnxruntime.so：由 android_ort_loader.cpp 在第一次使用时加载。
     add_library(rawlab_subject_mask_runtime STATIC src/backends/ai/subject/subject_mask_network.cpp src/backends/ai/subject/subject_mask_errors.cpp
+        src/backends/ai/object/object_networks_onnx.cpp
         src/backends/ai/android_ort_loader.cpp src/backends/ai/onnx_graph.cpp src/backends/ai/ai_diagnostics.cpp
         src/backends/ai/model_sha256.cpp src/backends/ai/directml_device.cpp src/backends/ai/directml_device_policy.cpp
         src/backends/ai/linux/linux_ai_device.cpp src/backends/ai/linux/linux_ai_device_policy.cpp src/backends/ai/linux/vulkan_probe.cpp)
