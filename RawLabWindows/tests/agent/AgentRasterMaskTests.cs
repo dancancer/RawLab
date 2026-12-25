@@ -151,9 +151,9 @@ public sealed class AgentRasterMaskTests
     // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本。唯一的差别是现在每个图层和组件都有 id。
     [Theory]
     [InlineData("""[{"kind":"radial"},{"kind":"linear"}]""", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0; mask-2/Mask 2[mask-2-c1:LinearGradient] 0,0,0")]
-    [InlineData("[" + Full + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01")]
+    [InlineData("[" + Full + "]", "a/[a-c1:RadialGradient] 0.5,1,1")]
     [InlineData("{\"layers\":[" + Full + "]}", "a/[a-c1:RadialGradient] 0.5,1,1")]
-    [InlineData("[" + Full + "," + Linear + "]", "a/Mask 1[a-c1:RadialGradient] 0.5,0.01,-0.01; s/Mask 2[s:LinearGradient] 0.3,0,0")]
+    [InlineData("[" + Full + "," + Linear + "]", "a/[a-c1:RadialGradient] 0.5,1,1; s/Mask 2[s:LinearGradient] 0.3,0,0")]
     [InlineData("""[{"components":[""" + Radial + "]}]", "mask-1/Mask 1[mask-1-c1:RadialGradient] 0,0,0")]
     [InlineData("""{"layers":[{"enabled":true,"inverted":false,"amount":100,"components":[""" + Radial + """],"adjustments":{}}]}""", "mask-1/[mask-1-c1:RadialGradient] 0,0,0")]
     [InlineData("""[{"id":"a","components":[],"center":{"x":0.2,"y":0.2},"adjustments":{"light.exposure":0.5}}]""", "a/Mask 1[a:RadialGradient] 0.5,0,0")]
@@ -544,6 +544,82 @@ public sealed class AgentRasterMaskTests
     }
 
     [Fact]
+    public void Rev2ShorthandPreservesBrushCanonicalSlidersAndOmittedComponents()
+    {
+        var customCurve = new ToneCurveShape(ToneCurveMode.Custom, [
+            new ToneCurvePoint(0.0, 0.0), new ToneCurvePoint(0.5, 0.72), new ToneCurvePoint(1.0, 1.0)
+        ]);
+        var brushComp = new LocalMaskComponent(
+            LocalMaskComponentKind.Brush,
+            id: "b1",
+            brush: new LocalMaskBrushParams([
+                new LocalMaskBrushStroke([new LocalMaskPoint(0.2, 0.3), new LocalMaskPoint(0.4, 0.5)], 0.05),
+                new LocalMaskBrushStroke([new LocalMaskPoint(0.6, 0.7)], 0.08)
+            ]));
+        var brushLayer = new LocalMaskLayer(
+            id: "face", name: "Face", enabled: true, inverted: false, amount: 80,
+            components: [brushComp],
+            adjustments: new LocalMaskAdjustments(ExposureEv: 0.4, Contrast: 0.25, Highlights: -0.35, Shadows: 0.4, ToneCurve: customCurve));
+
+        static JsonArray Listed(Adjustments s) =>
+            JsonSerializer.SerializeToNode(AgentV25ParameterMapper.SnapshotUIState(s, null)["local.masks"])!["layers"]!.AsArray();
+
+        // Finding 1A: 无图像蒙版时，简写改画笔层曝光必须保留手绘画笔笔触、未点名滑块与曲线。
+        var settings = new Adjustments { LocalMasks = new LocalMaskStackSettings([brushLayer]) };
+        string? film = null;
+        var edit1A = Listed(settings);
+        edit1A[0]!["adjustments"] = JsonNode.Parse("""{"light.exposure":-0.5}""");
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(edit1A) },
+            settings, ref film, mode: "diff", units: "ui");
+        Assert.Equal([brushComp], settings.LocalMasks.Layers[0].Components);
+        Assert.Equal(-0.5, settings.LocalMasks.Layers[0].Adjustments.ExposureEv, 4);
+        Assert.Equal(0.4, settings.LocalMasks.Layers[0].Adjustments.Shadows, 4);
+        Assert.Equal(customCurve, settings.LocalMasks.Layers[0].Adjustments.ToneCurve);
+
+        // Finding 1B: 旁路追加简写图层时，未动的手绘画笔层与规范滑块不得退化、缩小 100 倍或翻转高光符号。
+        settings = new Adjustments { LocalMasks = new LocalMaskStackSettings([brushLayer]) };
+        var edit1B = Listed(settings);
+        edit1B.Add(JsonNode.Parse("""{"id":"sky","kind":"linear","adjustments":{"light.exposure":-1.0}}"""));
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(edit1B) },
+            settings, ref film, mode: "diff", units: "ui");
+        Assert.Equal(2, settings.LocalMasks.Layers.Count);
+        Assert.Equal(brushLayer, settings.LocalMasks.Layers[0]);
+
+        // Finding 2 (Probes 1-3): 省略 components 以及未加前缀的 shadows=30 / temperature=25 均保留组件、滑块、曲线与元数据。
+        var linearComp = new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: "grad");
+        var skyLayer = new LocalMaskLayer(
+            id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+            components: [linearComp],
+            adjustments: new LocalMaskAdjustments(ExposureEv: 0.5, Contrast: 0.25, Shadows: 0.4, ToneCurve: customCurve));
+
+        foreach (var (payload, expExp, expShadows, expTemp) in new (string, double, double, double)[]
+        {
+            ("""[{"id":"sky","adjustments":{"light.exposure":-0.75}}]""", -0.75, 0.4, 0.0),
+            ("""[{"id":"sky","adjustments":{"shadows":30}}]""", 0.5, 0.30, 0.0),
+            ("""[{"id":"sky","adjustments":{"temperature":25}}]""", 0.5, 0.4, 25.0),
+            ("""[{"id":"sky","components":[{"id":"grad","kind":"linear_gradient"}],"adjustments":{"temperature":25}}]""", 0.5, 0.4, 25.0),
+        })
+        {
+            var st = new Adjustments { LocalMasks = new LocalMaskStackSettings([skyLayer]) };
+            using var doc = JsonDocument.Parse(payload);
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["local.masks"] = doc.RootElement.Clone() },
+                st, ref film, mode: "diff", units: "ui");
+            var layer = st.LocalMasks.Layers[0];
+            Assert.Equal([linearComp], layer.Components);
+            Assert.Equal(expExp, layer.Adjustments.ExposureEv, 4);
+            Assert.Equal(0.25, layer.Adjustments.Contrast, 4);
+            Assert.Equal(expShadows, layer.Adjustments.Shadows, 4);
+            Assert.Equal(expTemp, layer.Adjustments.Temperature, 4);
+            Assert.Equal(customCurve, layer.Adjustments.ToneCurve);
+            Assert.Equal("Sky", layer.Name);
+            Assert.Equal(85.0, layer.Amount, 4);
+        }
+    }
+
+    [Fact]
     public void RandomInterleavedAgentAndUserEditsPreserveEveryUnnamedMaskAndSlider()
     {
         var rng = new Random(0x5241574C);
@@ -584,6 +660,121 @@ public sealed class AgentRasterMaskTests
 
         double Signed(double maxAbs) => Math.Round((rng.NextDouble() * 2.0 - 1.0) * maxAbs, 2);
 
+        // Phase 1 (120 步，无图像蒙版)：覆盖画笔 + 线性渐变栈，检验 non-raster 路径不把画笔退化为径向渐变且不缩小规范滑块。
+        var brushComp = new LocalMaskComponent(
+            LocalMaskComponentKind.Brush,
+            id: "stroke-1",
+            brush: new LocalMaskBrushParams([
+                new LocalMaskBrushStroke([new LocalMaskPoint(0.25, 0.35), new LocalMaskPoint(0.45, 0.55)], 0.06)
+            ]));
+        var nonRaster = new Adjustments
+        {
+            LocalMasks = new LocalMaskStackSettings([
+                new LocalMaskLayer("face", "Face", true, false, 85, [brushComp],
+                    new LocalMaskAdjustments(ExposureEv: 0.3, Contrast: 0.2, Highlights: -0.25, Shadows: 0.35, ToneCurve: curveA)),
+                new LocalMaskLayer("sky", "Sky", true, false, 90,
+                    [new LocalMaskComponent(LocalMaskComponentKind.LinearGradient, id: "grad")],
+                    new LocalMaskAdjustments(ExposureEv: -0.3, Contrast: 0.1, ToneCurve: curveB))
+            ]),
+            SpotHeal = settings.SpotHeal,
+            Geometry = settings.Geometry
+        };
+        nonRaster.Set(Parameter.Exposure, 0.1);
+        nonRaster.Set(Parameter.Contrast, 0.1);
+
+        for (var step = 0; step < 120; step++)
+        {
+            if (step % 4 == 0)
+            {
+                var cur = nonRaster.LocalMasks.Layers.ToList();
+                var idx = rng.Next(cur.Count);
+                cur[idx] = rng.Next(2) == 0
+                    ? cur[idx].With(adjustments: cur[idx].Adjustments with { Shadows = Signed(0.6) })
+                    : cur[idx].With(inverted: !cur[idx].Inverted);
+                nonRaster.LocalMasks = new LocalMaskStackSettings(cur);
+            }
+            var before = nonRaster.Capture().Restore();
+            var mode = modes[rng.Next(modes.Length)];
+            var action = rng.Next(5);
+            if (action == 0)
+            {
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["light.exposure"] = Signed(0.8) },
+                    nonRaster, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks, nonRaster.LocalMasks);
+                Assert.Equal(before.SpotHeal, nonRaster.SpotHeal);
+                Assert.Equal(before.Geometry, nonRaster.Geometry);
+            }
+            else if (action == 1)
+            {
+                var layers = ListedLayers(before);
+                var targetIdx = rng.Next(layers.Count);
+                var expected = before.LocalMasks.Layers.ToList();
+                var keyKind = rng.Next(3);
+                if (keyKind == 0)
+                {
+                    var v = Signed(1.5);
+                    layers[targetIdx]!["adjustments"] = JsonNode.Parse(FormattableString.Invariant($$"""{"light.exposure":{{v}}}"""));
+                    expected[targetIdx] = expected[targetIdx].With(adjustments: expected[targetIdx].Adjustments with { ExposureEv = v });
+                }
+                else if (keyKind == 1)
+                {
+                    var pct = (rng.Next(61) + 20) * (rng.Next(2) == 0 ? 1 : -1);
+                    layers[targetIdx]!["adjustments"] = JsonNode.Parse(FormattableString.Invariant($$"""{"shadows":{{pct}}}"""));
+                    expected[targetIdx] = expected[targetIdx].With(adjustments: expected[targetIdx].Adjustments with { Shadows = pct / 100.0 });
+                }
+                else
+                {
+                    var temp = rng.Next(81) - 40;
+                    layers[targetIdx]!["adjustments"] = JsonNode.Parse(FormattableString.Invariant($$"""{"temperature":{{temp}}}"""));
+                    layers[targetIdx]!.AsObject().Remove("enabled");
+                    layers[targetIdx]!.AsObject().Remove("inverted");
+                    layers[targetIdx]!.AsObject().Remove("amount");
+                    expected[targetIdx] = expected[targetIdx].With(adjustments: expected[targetIdx].Adjustments with { Temperature = temp });
+                }
+                if (rng.Next(2) == 0) layers[targetIdx]!.AsObject().Remove("components");
+                if (rng.Next(2) == 0) layers[targetIdx]!.AsObject().Remove("name");
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    nonRaster, ref film, mode: mode, units: "ui");
+                Assert.Equal(new LocalMaskStackSettings(expected), nonRaster.LocalMasks);
+            }
+            else if (action == 2)
+            {
+                var layers = ListedLayers(before);
+                layers.Add(JsonNode.Parse("""{"kind":"linear","adjustments":{"light.exposure":-0.5}}"""));
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    nonRaster, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks.Layers, nonRaster.LocalMasks.Layers.Take(before.LocalMasks.Layers.Count));
+                var trimmed = ListedLayers(nonRaster);
+                trimmed.RemoveAt(trimmed.Count - 1);
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(trimmed) },
+                    nonRaster, ref film, mode: "diff", units: "ui");
+                Assert.Equal(before.LocalMasks, nonRaster.LocalMasks);
+            }
+            else if (action == 3)
+            {
+                var layers = ListedLayers(before);
+                var expected = before.LocalMasks.Layers.ToList();
+                var first = layers[0]!; layers.RemoveAt(0); layers.Add(first);
+                var firstExp = expected[0]; expected.RemoveAt(0); expected.Add(firstExp);
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["local.masks"] = JsonSerializer.SerializeToElement(layers) },
+                    nonRaster, ref film, mode: mode, units: "ui");
+                Assert.Equal(new LocalMaskStackSettings(expected), nonRaster.LocalMasks);
+            }
+            else
+            {
+                AgentV25ParameterMapper.ApplyChanges(
+                    new Dictionary<string, object?> { ["geometry.straighten_degrees"] = Signed(8.0) },
+                    nonRaster, ref film, mode: mode, units: "ui");
+                Assert.Equal(before.LocalMasks, nonRaster.LocalMasks);
+            }
+        }
+
+        // Phase 2 (240 步，含图像蒙版)
         for (var step = 0; step < 240; step++)
         {
             // 每 4 步穿插一次用户手动编辑。

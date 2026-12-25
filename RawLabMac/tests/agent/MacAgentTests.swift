@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try await testRev2BrushOmitComponentsAndApprovalRace()
         try testRandomInterleavedAgentAndUserEditsInvariant()
         try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
         try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
@@ -1229,8 +1230,8 @@ struct MacAgentTests {
              "mask-1/Mask 1[mask-1-c1:radial_gradient] 0.0,0.0,0.0; mask-2/Mask 2[mask-2-c1:linear_gradient] 0.0,0.0,0.0"),
             ("full layer", [full], "a/[a-c1:radial_gradient] 0.5,1.0,1.0"),
             ("full layer without ids", [["components": [radial, brush]]], "mask-1/[mask-1-c1:radial_gradient mask-1-c2:brush] 0.0,0.0,0.0"),
-            ("full layer next to shorthand", [full, linear], "a/Mask 1[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
-            ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/Mask 1[a-c1:radial_gradient] 0.0,0.0,0.0; \(s)"),
+            ("full layer next to shorthand", [full, linear], "a/[a-c1:radial_gradient] 0.5,1.0,1.0; \(s)"),
+            ("brush next to shorthand", [["id": "a", "components": [brush]], linear], "a/[a-c1:brush] 0.0,0.0,0.0; \(s)"),
             ("empty component list", [["id": "a", "components": [Any]()]], "a/[] 0.0,0.0,0.0"),
             ("empty component list and a shape", [["id": "a", "components": [Any](), "center": ["x": 0.2, "y": 0.2], "adjustments": ["light.exposure": 0.5]]],
              "a/Mask 1[a:radial_gradient] 0.5,0.0,0.0"),
@@ -1785,6 +1786,157 @@ struct MacAgentTests {
         check(updatedShape.name == "Sky" && abs(updatedShape.amount - 85) < 1e-6, "shorthand preserves omitted layer metadata on shape layer")
     }
 
+    @MainActor
+    static func testRev2BrushOmitComponentsAndApprovalRace() async throws {
+        let customCurve = ToneCurveShape(
+            mode: .custom,
+            points: [ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0)]
+        )
+        let strokes = [
+            LocalMaskBrushStroke(radius: 0.05, points: [LocalMaskPoint(x: 0.2, y: 0.3), LocalMaskPoint(x: 0.4, y: 0.5)]),
+            LocalMaskBrushStroke(radius: 0.08, points: [LocalMaskPoint(x: 0.6, y: 0.7)]),
+        ]
+        let brushComp = LocalMaskComponent(id: "b1", op: .add, payload: .brush(LocalMaskBrush(strokes: strokes)))
+        let brushLayer = LocalMaskLayer(
+            id: "face", name: "Face", enabled: true, inverted: false, amount: 80,
+            components: [brushComp],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.4, contrast: 0.25, highlights: -0.35, shadows: 0.4, toneCurve: customCurve)
+        )
+        var settings = Adjustments()
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [brushLayer])
+        var filmID = ""
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+        let listed = ((snap["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+
+        // Finding 1A: 无图像蒙版时，外部 Agent 对用户手绘画笔层用简写 adjustments 改曝光，必须保留画笔笔触、未点名滑块和曲线。
+        var edit1A = listed
+        edit1A[0]["adjustments"] = ["light.exposure": -0.5]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": edit1A], to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [brushComp],
+              "Finding 1A: shorthand edit on non-raster brush layer preserves hand-painted brush strokes")
+        check(abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - (-0.5)) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 1A: shorthand edit on brush layer updates exposure and keeps unnamed sliders & curve")
+
+        // Finding 1B: 暗房助手原样回传用户未动的画笔层并旁路追加简写图层，不得把画笔层降级为 radial_gradient。
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [brushLayer])
+        let edit1B = listed + [["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.0]]]
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": edit1B], to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers.count == 2
+                && settings.localMaskSettings.layers[0] == brushLayer,
+              "Finding 1B: adding shorthand layer next to untouched brush layer preserves brush layer identically")
+
+        // Finding 2: 按已有图层 id 传简写 adjustments（含未加前缀的 shadows: 30 / temperature: 25）且省略 components 时，
+        // 保留原有组件（linear_gradient）与未点名滑块/曲线/元数据。
+        let linearComp = LocalMaskComponent(id: "grad", op: .add, payload: .linear(.init()))
+        let skyLayer = LocalMaskLayer(
+            id: "sky", name: "Sky", enabled: true, inverted: false, amount: 85,
+            components: [linearComp],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.5, contrast: 0.25, shadows: 0.4, toneCurve: customCurve)
+        )
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["light.exposure": -0.75]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - (-0.75)) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve
+                && settings.localMaskSettings.layers[0].name == "Sky"
+                && abs(settings.localMaskSettings.layers[0].amount - 85) < 1e-6,
+              "Finding 2: omitting components on existing layer id keeps existing linear component, sliders, curve, and metadata")
+
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["shadows": 30]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.30) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - 0.5) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 2 Probe 1: unprefixed percent shadows=30 merges without losing exposure, curve, or linear component")
+
+        settings.localMaskSettings = LocalMaskStackSettings(layers: [skyLayer])
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [["id": "sky", "adjustments": ["temperature": 25]]]],
+            to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        check(settings.localMaskSettings.layers[0].components == [linearComp]
+                && abs(settings.localMaskSettings.layers[0].adjustments.temperature - 25.0) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.exposureEv - 0.5) < 1e-6
+                && abs(settings.localMaskSettings.layers[0].adjustments.shadows - 0.4) < 1e-6
+                && settings.localMaskSettings.layers[0].adjustments.toneCurve == customCurve,
+              "Finding 2 Probe 2: unprefixed temperature=25 merges without losing exposure, shadows, curve, or linear component")
+
+        // Finding 3A & 3B: Mac 接管审批等待期新建图像蒙版 + !masksChanged 预览与实际应用一致。
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-rev2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let photo = scratch.appendingPathComponent("scene.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
+        check(opened, "Finding 3 fixture opens")
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+        model.agentController.autoTakeoverDecisionForTesting = nil
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let userRasterStack = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        let rpcTask = Task { @MainActor in
+            try await model.handleAgentRpc(method: "apply_edits", params: [
+                "session_id": "rev2-race",
+                "changes": ["local.masks": [["id": "a", "kind": "radial"]], "light.contrast": 2.0],
+                "mask_stack": [["id": "b", "kind": "linear"]],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Two lists race"],
+            ])
+        }
+        let dialogShown = await waitUntil(5.0) { model.agentController.pendingTakeoverConfirmation != nil }
+        check(dialogShown,
+              "Finding 3A: takeover approval dialog appears before addMaskStack commits")
+        model.settings.localMaskSettings = userRasterStack
+        model.agentController.resolveTakeoverConfirmation(allowed: true)
+        let rpcResult = try await rpcTask.value
+        check((rpcResult["clamped_fields"] as? [String])?.contains("local.masks") == true
+                && model.settings.localMaskSettings == userRasterStack,
+              "Finding 3A: user raster mask created during approval dialog survives dual-list apply_edits")
+        model.agentController.stopActiveTakeover()
+
+        // Finding 3B: !masksChanged 时用户新增污点修复和调整饱和度，零写入预览必须与 applyDarkroomProposal 一致。
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "slight contrast",
+            vlmClient: FixedVlmClient(changes: ["light.contrast": .number(3.0)])
+        )
+        let userSpot = SpotHealItem(id: "spot-after", radius: 0.03, target: SpotHealPoint(x: 0.5, y: 0.5))
+        model.settings.spotHealSettings = SpotHealSettings(items: [userSpot])
+        model.settings.saturation = 1.35
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+        let previewSettings = model.activeAgentPreviewSettings!
+        _ = try model.applyDarkroomProposal(proposal)
+        check(previewSettings.spotHealSettings == model.settings.spotHealSettings
+                && model.settings.spotHealSettings.items.count == 1
+                && abs(previewSettings.saturation - model.settings.saturation) < 1e-6
+                && abs(model.settings.saturation - 1.35) < 1e-6,
+              "Finding 3B: zero-write preview matches applyDarkroomProposal even when user edited non-mask fields after planning")
+    }
+
     static func testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol() throws {
         let raster = LocalMaskRaster(
             width: 8, height: 4,
@@ -1913,7 +2065,7 @@ struct MacAgentTests {
 
         let blobs = [
             "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
-            "eJxjYGRiYmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFW8B8A==",
+            "eJwLDQkPCwwIDoqNiY+LjIiOcnVxd3N0cHby9fH38/Tw9gIAqoAJ8Q==",
         ]
         let curveA = ToneCurveShape(mode: .custom, points: [
             ToneCurvePoint(x: 0.0, y: 0.0), ToneCurvePoint(x: 0.5, y: 0.72), ToneCurvePoint(x: 1.0, y: 1.0),
@@ -1962,6 +2114,112 @@ struct MacAgentTests {
             return (obj?["layers"] as? [[String: Any]]) ?? []
         }
 
+        // Phase 1 (120 步，无图像蒙版)：覆盖画笔 + 线性渐变栈，检验 non-raster 路径下的简写、省略 components 与旁路追加不退化画笔。
+        var nonRaster = Adjustments()
+        nonRaster.exposure = 0.1
+        nonRaster.contrast = 1.1
+        nonRaster.saturation = 1.05
+        let brushComp = LocalMaskComponent(id: "stroke-1", op: .add, payload: .brush(LocalMaskBrush(strokes: [
+            LocalMaskBrushStroke(radius: 0.06, points: [LocalMaskPoint(x: 0.25, y: 0.35), LocalMaskPoint(x: 0.45, y: 0.55)])
+        ])))
+        nonRaster.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "face", name: "Face", enabled: true, inverted: false, amount: 85,
+                components: [brushComp],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.3, contrast: 0.2, highlights: -0.25, shadows: 0.35, toneCurve: curveA)
+            ),
+            LocalMaskLayer(
+                id: "sky", name: "Sky", enabled: true, inverted: false, amount: 90,
+                components: [LocalMaskComponent(id: "grad", payload: .linear(.init()))],
+                adjustments: LocalMaskAdjustments(exposureEv: -0.3, contrast: 0.1, toneCurve: curveB)
+            ),
+        ])
+        nonRaster.spotHealSettings = settings.spotHealSettings
+        nonRaster.geometrySettings = settings.geometrySettings
+        for step in 0..<120 {
+            if step % 4 == 0 {
+                var masks = nonRaster.localMaskSettings
+                let idx = rng.int(masks.layers.count)
+                if rng.int(2) == 0 {
+                    masks.layers[idx].adjustments.shadows = rng.signed(0.6)
+                } else {
+                    masks.layers[idx].inverted.toggle()
+                }
+                nonRaster.localMaskSettings = masks
+            }
+            let before = nonRaster
+            let mode = modes[rng.int(modes.count)]
+            let action = rng.int(5)
+            switch action {
+            case 0:
+                let expVal = rng.signed(0.8)
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.exposure": expVal], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] global \(mode) keeps brush/linear masks")
+                check(nonRaster.spotHealSettings == before.spotHealSettings && nonRaster.geometrySettings == before.geometrySettings,
+                      "nonRaster[\(step)] global \(mode) keeps heal & geometry")
+            case 1:
+                // 简写改已有图层的一个滑块（含 light.exposure / shadows: 百分制 / temperature），允许省略 components 与 name。
+                var layers = listedLayers(from: before)
+                let targetIdx = rng.int(layers.count)
+                let keyKind = rng.int(3)
+                var expectedMasks = before.localMaskSettings
+                if keyKind == 0 {
+                    let v = rng.signed(1.5)
+                    layers[targetIdx]["adjustments"] = ["light.exposure": v]
+                    expectedMasks.layers[targetIdx].adjustments.exposureEv = v
+                } else if keyKind == 1 {
+                    let pct = Double(rng.int(61) + 20) * (rng.int(2) == 0 ? 1.0 : -1.0)
+                    layers[targetIdx]["adjustments"] = ["shadows": pct]
+                    expectedMasks.layers[targetIdx].adjustments.shadows = pct / 100.0
+                } else {
+                    let temp = Double(rng.int(81) - 40)
+                    layers[targetIdx]["adjustments"] = ["temperature": temp]
+                    layers[targetIdx]["enabled"] = nil
+                    layers[targetIdx]["inverted"] = nil
+                    layers[targetIdx]["amount"] = nil
+                    expectedMasks.layers[targetIdx].adjustments.temperature = temp
+                }
+                if rng.int(2) == 0 { layers[targetIdx]["components"] = nil }
+                if rng.int(2) == 0 { layers[targetIdx]["name"] = nil }
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == expectedMasks, "nonRaster[\(step)] shorthand \(mode) preserves brush strokes & unnamed fields")
+            case 2:
+                // 在未动的画笔层旁追加一个简写线性层，再移除，验证画笔层始终零退化。
+                var layers = listedLayers(from: before)
+                layers.append(["kind": "linear", "adjustments": ["light.exposure": -0.5]])
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(Array(nonRaster.localMaskSettings.layers.prefix(before.localMaskSettings.layers.count)) == before.localMaskSettings.layers,
+                      "nonRaster[\(step)] appending shorthand layer next to brush preserves brush layer verbatim")
+                var trimmed = listedLayers(from: nonRaster)
+                trimmed.removeLast()
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": trimmed], to: &nonRaster, filmID: &filmID, films: [], mode: "diff", units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] removing appended layer restores exact stack")
+            case 3:
+                var layers = listedLayers(from: before)
+                layers.reverse()
+                var expectedMasks = before.localMaskSettings
+                expectedMasks.layers.reverse()
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["local.masks": layers], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == expectedMasks, "nonRaster[\(step)] reorder preserves brush & linear layers")
+            default:
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["geometry.straighten_degrees": rng.signed(8.0)], to: &nonRaster, filmID: &filmID, films: [], mode: mode, units: "ui"
+                )
+                check(nonRaster.localMaskSettings == before.localMaskSettings, "nonRaster[\(step)] geometry keeps brush masks")
+            }
+        }
+
+        // Phase 2 (240 步，含图像蒙版)：覆盖含栅格蒙版栈。
         for step in 0..<240 {
             // 每 4 步穿插一次用户手动编辑，模拟用户与代理交替操作。
             if step % 4 == 0 {
@@ -2546,9 +2804,10 @@ struct MacAgentTests {
 
         // Scenario E: restoreBeforeAgentEdit while a zero-write preview override is active clears override,
         // restores baseline 2400x1600 geometry, and reloads detail tiles without deadlocking publishedResultTileRenderID.
+        // Live cropHeight is 86% after Scenario B; applying proposal's -20% diff yields 66% (~1056px), matching applyDarkroomProposal.
         model.toggleAssistantZeroWritePreview(proposal, enabled: true)
         let overrideBeforeRestoreLoaded = await waitUntil(20.0) {
-            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1280) <= 2 && !model.detailTiles.isEmpty
+            !model.busy && !model.detailLoading && abs((model.result?.nativeHeight ?? 0) - 1056) <= 2 && !model.detailTiles.isEmpty
         }
         check(overrideBeforeRestoreLoaded, "preview override active prior to restoreBeforeAgentEdit")
         check(model.restoreBeforeAgentEdit(), "restoreBeforeAgentEdit succeeds while preview override is active")

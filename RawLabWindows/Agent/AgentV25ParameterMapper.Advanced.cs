@@ -396,19 +396,6 @@ public static partial class AgentV25ParameterMapper
         {
             var json = ToJsonElement(raw);
             if (json.ValueKind == JsonValueKind.Null) return true;
-            if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("layers", out _))
-            {
-                try
-                {
-                    var parsed = JsonSerializer.Deserialize<LocalMaskStackSettings>(json.GetRawText());
-                    if (parsed != null && parsed.IsValid)
-                    {
-                        stack = parsed;
-                        return true;
-                    }
-                }
-                catch { /* Fall through to shorthand parser. */ }
-            }
 
             var layerArray = json.ValueKind == JsonValueKind.Array
                 ? json
@@ -424,7 +411,9 @@ public static partial class AgentV25ParameterMapper
             foreach (var item in layerArray.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object || layers.Count >= LocalMaskLimits.MaxLayers) continue;
-                layers.Add(ReadShorthandLayer(item, ++idx, stored));
+                idx++;
+                var existing = FindUniqueStoredLayer(stored, ReadString(item, "id") ?? "");
+                layers.Add(TryReadCanonicalLayer(item, existing, out var exact) ? exact : ReadShorthandLayer(item, idx, stored));
             }
             stack = new LocalMaskStackSettings(layers);
             return stack.IsValid;
@@ -445,23 +434,29 @@ public static partial class AgentV25ParameterMapper
         var inverted = item.TryGetProperty("inverted", out _) ? ReadBool(item, "inverted", defaultValue: false) : existing?.Inverted ?? false;
         var amount = item.TryGetProperty("amount", out _) ? Math.Clamp(ReadNumber(item, "amount", 100.0), 0.0, 100.0) : existing?.Amount ?? 100.0;
 
-        var components = ParseShorthandComponents(item);
+        var components = ParseShorthandComponents(item, existing);
         var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
         var adjs = ParseShorthandMaskAdjustments(adjEl, existing?.Adjustments);
         return new LocalMaskLayer(layerId, name, enabled, inverted, amount, components, adjs);
     }
 
-    private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl)
+    private static List<LocalMaskComponent> ParseShorthandComponents(JsonElement layerEl, LocalMaskLayer? existing = null)
     {
+        if (!layerEl.TryGetProperty("components", out var compArr) || compArr.ValueKind == JsonValueKind.Null)
+        {
+            if (existing != null && !NamesShapeJson(layerEl))
+                return [.. existing.Components];
+            return [BuildShorthandComponent(layerEl)];
+        }
         var comps = new List<LocalMaskComponent>();
-        if (layerEl.TryGetProperty("components", out var compArr) && compArr.ValueKind == JsonValueKind.Array)
+        if (compArr.ValueKind == JsonValueKind.Array)
         {
             foreach (var cEl in compArr.EnumerateArray())
             {
                 if (cEl.ValueKind != JsonValueKind.Object || comps.Count >= LocalMaskLimits.MaxComponentsPerLayer) continue;
-                comps.Add(BuildShorthandComponent(cEl));
+                comps.Add(ReadExact(cEl, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(cEl));
             }
-            if (comps.Count > 0) return comps;
+            if (comps.Count > 0 || !HasInlineShapeFields(layerEl)) return comps;
         }
         comps.Add(BuildShorthandComponent(layerEl));
         return comps;
@@ -525,6 +520,8 @@ public static partial class AgentV25ParameterMapper
                 return new LocalMaskComponent(LocalMaskComponentKind.LowSatProtect, id, op, enabled, inverted, opacity,
                     lowSatProtect: new LocalMaskLowSatProtectParams(threshold, feather, strength));
             }
+            case "brush" when TryBuildShorthandBrush(el, id, op, enabled, inverted, opacity, out var brushComp):
+                return brushComp!;
             // 缺少数据的栅格组件必须整体拒绝；落入下面的默认分支会把它悄悄换成径向渐变。
             case "raster":
                 return new LocalMaskComponent(LocalMaskComponentKind.Raster, id, op, enabled, inverted, opacity,
@@ -546,6 +543,7 @@ public static partial class AgentV25ParameterMapper
 
     private static string InferShorthandKind(JsonElement el)
     {
+        if (el.TryGetProperty("brush", out _)) return "brush";
         if (el.TryGetProperty("luminance_range", out _)) return "luminance_range";
         if (el.TryGetProperty("color_range", out _)) return "color_range";
         if (el.TryGetProperty("low_sat_protect", out _)) return "low_sat_protect";

@@ -116,7 +116,9 @@ extension AgentV25AdvancedMapper {
     /// 列出来的组件和调整先按正式格式读，原样送回时数值不变；读不了的再按简写格式读。
     private static func imageMaskLayer(_ dict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
         guard var layer = shorthandLayer(dict, index: index, stored: stored) else { return nil }
-        guard !isAbsent(dict["components"]) else { return keepsKind(dict, layer.components[0]) ? layer : nil }
+        guard !isAbsent(dict["components"]) else {
+            return (layer.components.first.map { keepsKind(dict, $0) } ?? true) ? layer : nil
+        }
         guard let items = dict["components"] as? [[String: Any]], items.count <= LocalMaskLimits.maxComponentsPerLayer else { return nil }
         layer.components = []
         for item in items {
@@ -124,7 +126,13 @@ extension AgentV25AdvancedMapper {
                   keepsKind(item, component) else { return nil }
             layer.components.append(component)
         }
-        if let adjustments = dict["adjustments"], let exact = decodeStrict(LocalMaskAdjustments.self, from: adjustments) { layer.adjustments = exact }
+        let existing = findUniqueStoredLayer(id: layer.id, in: stored)
+        let isFullCanonicalLayer = existing == nil || (dict["enabled"] != nil && dict["inverted"] != nil && dict["amount"] != nil)
+        if isFullCanonicalLayer,
+           let adjustments = dict["adjustments"],
+           let exact = decodeStrict(LocalMaskAdjustments.self, from: adjustments) {
+            layer.adjustments = exact
+        }
         return layer
     }
 
@@ -216,26 +224,32 @@ extension AgentV25AdvancedMapper {
 
     public static func decodeFlexibleLocalMaskStack(_ rawVal: Any, stored: LocalMaskStackSettings = .init()) -> LocalMaskStackSettings? {
         let obj: Any = (rawVal as? [Any]).map { ["layers": $0] } ?? rawVal
-        if JSONSerialization.isValidJSONObject(obj),
-           let data = try? JSONSerialization.data(withJSONObject: obj),
-           let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) {
-            let clamped = decoded.canonicalClamped()
-            return clamped.isValid ? clamped : nil
-        }
         guard let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] else {
             return nil
         }
         var layers: [LocalMaskLayer] = []
         for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
-            guard let layer = shorthandLayer(layerDict, index: idx, stored: stored) else { return nil }
+            guard let layer = flexibleLayer(layerDict, index: idx, stored: stored) else { return nil }
             layers.append(layer)
         }
         let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
         return stack.isValid ? stack : nil
     }
 
+    /// 逐层判断：完整正式层优先严格解码（保留画笔等所有原样组件与数值），局部简写层走合并路径以保留未点名滑块与组件。
+    private static func flexibleLayer(_ layerDict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
+        let id = layerDict["id"] as? String ?? ""
+        let existing = findUniqueStoredLayer(id: id, in: stored)
+        let isFullCanonicalCandidate = !isAbsent(layerDict["components"])
+            && (existing == nil || (layerDict["enabled"] != nil && layerDict["inverted"] != nil && layerDict["amount"] != nil))
+        if isFullCanonicalCandidate, let exact = decodeStrict(LocalMaskLayer.self, from: layerDict) {
+            return exact
+        }
+        return shorthandLayer(layerDict, index: index, stored: stored)
+    }
+
     /// 没写 id 的图层和组件先留空，读完整个列表后由 givingFreeIDs 统一补。
-    /// 命中已有唯一图层 id 时，省略的图层元数据和简写 adjustments 未点名的滑块与曲线保持原值。
+    /// 命中已有唯一图层 id 时，省略的组件、图层元数据和简写 adjustments 未点名的滑块与曲线保持原值。
     private static func shorthandLayer(_ layerDict: [String: Any], index: Int, stored: LocalMaskStackSettings) -> LocalMaskLayer? {
         let id = layerDict["id"] as? String ?? ""
         let existing = findUniqueStoredLayer(id: id, in: stored)
@@ -244,17 +258,31 @@ extension AgentV25AdvancedMapper {
         let inverted = (layerDict["inverted"] as? Bool) ?? existing?.inverted ?? false
         let amount = clamp(AgentV25ParameterMapper.numericValue(layerDict["amount"] as Any) ?? existing?.amount ?? 100.0, 0, 100)
         // 简写格式补不出蒙版数据。数据缺失或无效时整项不改，免得把已有蒙版换成别的形状。
-        guard let components = parseShorthandComponents(layerDict) else { return nil }
+        guard let components = parseShorthandComponents(layerDict, existing: existing) else { return nil }
         let maskAdj = parseShorthandMaskAdjustments(layerDict["adjustments"] as? [String: Any], base: existing?.adjustments)
         return LocalMaskLayer(id: id, name: name, enabled: enabled, inverted: inverted, amount: amount, components: components, adjustments: maskAdj)
     }
 
-    private static func parseShorthandComponents(_ layerDict: [String: Any]) -> [LocalMaskComponent]? {
-        var rawComps = layerDict["components"] as? [[String: Any]] ?? []
-        if rawComps.isEmpty { rawComps = [layerDict] }
+    private static func parseShorthandComponents(_ layerDict: [String: Any], existing: LocalMaskLayer?) -> [LocalMaskComponent]? {
+        if isAbsent(layerDict["components"]) {
+            if let existing, !namesShape(layerDict) {
+                return existing.components
+            }
+            guard let single = buildComponent(from: layerDict) else { return nil }
+            return [single]
+        }
+        guard let rawComps = layerDict["components"] as? [[String: Any]] else { return nil }
+        if rawComps.isEmpty {
+            // 空组件列表同时带内联形状字段时按旧简写兼容解析该形状，否则保持空列表。
+            if !layerKeys.isSuperset(of: layerDict.keys) {
+                guard let single = buildComponent(from: layerDict) else { return nil }
+                return [single]
+            }
+            return []
+        }
         var components: [LocalMaskComponent] = []
         for cDict in rawComps.prefix(LocalMaskLimits.maxComponentsPerLayer) {
-            guard let component = buildComponent(from: cDict) else { return nil }
+            guard let component = decodeStrict(LocalMaskComponent.self, from: cDict) ?? buildComponent(from: cDict) else { return nil }
             components.append(component)
         }
         return components
@@ -305,6 +333,20 @@ extension AgentV25AdvancedMapper {
                 feather: clamp(AgentV25ParameterMapper.numericValue(ls["feather"] as Any) ?? 0.25, 0, 1),
                 strength: clamp(AgentV25ParameterMapper.numericValue(ls["strength"] as Any) ?? 100.0, 0, 100)
             ))
+        case "brush":
+            if let rawBrush = dict["brush"], let brush = decodeStrict(LocalMaskBrush.self, from: rawBrush), !brush.strokes.isEmpty {
+                payload = .brush(brush)
+            } else if let rawBrush = dict["brush"] as? [String: Any],
+                      let rawStrokes = rawBrush["strokes"] as? [[String: Any]], !rawStrokes.isEmpty {
+                let strokes = rawStrokes.compactMap(parseShorthandBrushStroke)
+                if !strokes.isEmpty {
+                    payload = .brush(LocalMaskBrush(strokes: strokes))
+                } else {
+                    payload = .radial(LocalMaskRadial())
+                }
+            } else {
+                payload = .radial(LocalMaskRadial())
+            }
         case "raster":
             guard let raw = dict["raster"] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: raw),
@@ -324,7 +366,20 @@ extension AgentV25AdvancedMapper {
         return LocalMaskComponent(id: id, op: op, enabled: enabled, inverted: inverted, opacity: opacity, payload: payload)
     }
 
+    private static func parseShorthandBrushStroke(_ dict: [String: Any]) -> LocalMaskBrushStroke? {
+        guard let rawPoints = dict["points"] as? [Any], !rawPoints.isEmpty else { return nil }
+        let points = rawPoints.map { parsePoint($0, fallback: LocalMaskPoint(x: 0.5, y: 0.5)) }
+        let radius = clamp(AgentV25ParameterMapper.numericValue(dict["radius"] as Any) ?? 0.05, 0.001, 0.5)
+        let feather = clamp(AgentV25ParameterMapper.numericValue(dict["feather"] as Any) ?? 50.0, 0, 100)
+        let flow = clamp(AgentV25ParameterMapper.numericValue(dict["flow"] as Any) ?? 100.0, 0, 100)
+        let density = clamp(AgentV25ParameterMapper.numericValue(dict["density"] as Any) ?? 100.0, 0, 100)
+        let autoMask = (dict["auto_mask"] as? Bool) ?? false
+        let erase = (dict["erase"] as? Bool) ?? false
+        return LocalMaskBrushStroke(radius: radius, feather: feather, flow: flow, density: density, autoMask: autoMask, erase: erase, points: points)
+    }
+
     private static func inferComponentKind(_ dict: [String: Any]) -> String {
+        if dict["brush"] != nil { return "brush" }
         if dict["luminance_range"] != nil { return "luminance_range" }
         if dict["color_range"] != nil { return "color_range" }
         if dict["low_sat_protect"] != nil { return "low_sat_protect" }

@@ -201,7 +201,36 @@ bool hasShorthandAdjustmentKeys(const QJsonObject& adj) {
                        [&](const QString& key) { return adj.contains(key); });
 }
 
-// 简写 adjustments 只覆盖明确点名的滑块；命中已有图层 id 时，保留未点名的滑块、色调曲线与省略的图层元数据。
+bool hasPercentScaleUnitSlider(const QJsonObject& adj) {
+    static const QStringList kUnitKeys = {
+        QStringLiteral("contrast"), QStringLiteral("highlights"), QStringLiteral("shadows"),
+        QStringLiteral("black_point"), QStringLiteral("white_point"), QStringLiteral("saturation"),
+        QStringLiteral("texture"), QStringLiteral("clarity"), QStringLiteral("dehaze"),
+        QStringLiteral("sharpening"), QStringLiteral("denoise")
+    };
+    return std::any_of(kUnitKeys.cbegin(), kUnitKeys.cend(), [&](const QString& key) {
+        const QJsonValue val = adj.value(key);
+        return val.isDouble() && std::isfinite(val.toDouble()) && std::abs(val.toDouble()) > 1.0;
+    });
+}
+
+bool layerNamesInlineShape(const QJsonObject& layer) {
+    static const QStringList kShapes = {
+        QStringLiteral("linear"), QStringLiteral("linear_gradient"),
+        QStringLiteral("radial"), QStringLiteral("radial_gradient"),
+        QStringLiteral("brush"), QStringLiteral("luminance_range"),
+        QStringLiteral("color_range"), QStringLiteral("low_sat_protect")
+    };
+    const QJsonValue kindVal = layer.value(QStringLiteral("kind"));
+    if (!kindVal.isUndefined() && !kindVal.isNull()) {
+        return kShapes.contains(kindVal.toString());
+    }
+    return std::any_of(kShapes.cbegin(), kShapes.cend(), [&](const QString& key) {
+        return layer.contains(key) && !layer.value(key).isNull();
+    });
+}
+
+// 简写 adjustments 只覆盖明确点名的滑块；命中已有图层 id 时，保留省略的组件、未点名的滑块、色调曲线与图层元数据。
 QJsonArray resolveShorthandLayerAdjustments(QJsonArray layers, const LocalMaskStackState& storedMasks) {
     auto clampF = [](double value, float lo, float hi) -> float {
         return std::isfinite(value) ? static_cast<float>(std::clamp(value, static_cast<double>(lo), static_cast<double>(hi))) : 0.0f;
@@ -224,36 +253,55 @@ QJsonArray resolveShorthandLayerAdjustments(QJsonArray layers, const LocalMaskSt
     for (qsizetype i = 0; i < layers.size(); ++i) {
         if (!layers.at(i).isObject()) continue;
         QJsonObject layer = layers.at(i).toObject();
-        const QJsonValue adjVal = layer.value(QStringLiteral("adjustments"));
-        if (!adjVal.isObject()) continue;
-        const QJsonObject adjObj = adjVal.toObject();
-        if (!hasShorthandAdjustmentKeys(adjObj)) continue;
-
         const LocalMaskLayerState* existing = findUniqueStoredLayer(storedMasks, layer.value(QStringLiteral("id")).toString());
-        LocalAdjustmentsState merged = existing ? existing->adjustments : LocalAdjustmentsState{};
-        double v = 0.0;
-        if (readNumber(adjObj, {"light.exposure", "exposure_ev", "exposure"}, v)) merged.exposureEv = clampF(v, -4.0f, 4.0f);
-        if (readNumber(adjObj, {"light.contrast", "contrast"}, v)) merged.contrast = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"light.highlights", "highlights"}, v)) merged.highlights = clampF(scaleUnit(v, true), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"light.shadows", "shadows"}, v)) merged.shadows = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"tone.black_point", "black_point"}, v)) merged.blackPoint = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"tone.white_point", "white_point"}, v)) merged.whitePoint = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"temperature"}, v)) merged.temperature = clampF(v, -100.0f, 100.0f);
-        if (readNumber(adjObj, {"tint"}, v)) merged.tint = clampF(v, -100.0f, 100.0f);
-        if (readNumber(adjObj, {"color.saturation", "saturation"}, v)) merged.saturation = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"hue_shift"}, v)) merged.hueShift = clampF(v, -180.0f, 180.0f);
-        if (readNumber(adjObj, {"effects.texture", "texture"}, v)) merged.texture = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"effects.clarity", "clarity"}, v)) merged.clarity = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"effects.dehaze", "dehaze"}, v)) merged.dehaze = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"detail.sharpening", "sharpening"}, v)) merged.sharpening = clampF(scaleUnit(v), -1.0f, 1.0f);
-        if (readNumber(adjObj, {"denoise"}, v)) merged.denoise = clampF(v > 1.0 ? v / 100.0 : v, 0.0f, 1.0f);
-        if (adjObj.value(QStringLiteral("tone_curve")).isObject()) {
-            merged.toneCurve = ToneCurveShape::fromJson(adjObj.value(QStringLiteral("tone_curve")).toObject());
-        } else if (adjObj.value(QStringLiteral("toneCurve")).isObject()) {
-            merged.toneCurve = ToneCurveShape::fromJson(adjObj.value(QStringLiteral("toneCurve")).toObject());
+        const bool hadComponents = layer.contains(QStringLiteral("components")) && !layer.value(QStringLiteral("components")).isNull();
+        const bool isPartialPatch = existing != nullptr &&
+            (!hadComponents || !layer.contains(QStringLiteral("enabled")) ||
+             !layer.contains(QStringLiteral("inverted")) || !layer.contains(QStringLiteral("amount")));
+
+        // 命中已有非栅格图层且省略 components 时，保留该图层原有组件，避免简写局部改滑块清空画笔/渐变形状。
+        if (existing != nullptr && !hadComponents && !layerNamesInlineShape(layer)) {
+            const bool existingHasRaster = std::any_of(existing->components.begin(), existing->components.end(),
+                                                       [](const MaskComponentState& c) { return c.kind == MaskComponentKind::Raster; });
+            if (!existingHasRaster) {
+                layer.insert(QStringLiteral("components"), existing->toJson().value(QStringLiteral("components")));
+            }
         }
-        layer.insert(QStringLiteral("adjustments"), merged.normalized().toJson());
-        if (existing != nullptr) {
+
+        const QJsonValue adjVal = layer.value(QStringLiteral("adjustments"));
+        const QJsonObject adjObj = adjVal.isObject() ? adjVal.toObject() : QJsonObject{};
+        const bool shouldMergeAdjustments = adjVal.isObject() &&
+            (hasShorthandAdjustmentKeys(adjObj) || hasPercentScaleUnitSlider(adjObj) || isPartialPatch);
+
+        if (shouldMergeAdjustments) {
+            LocalAdjustmentsState merged = existing ? existing->adjustments : LocalAdjustmentsState{};
+            double v = 0.0;
+            if (readNumber(adjObj, {"light.exposure", "exposure_ev", "exposure"}, v)) merged.exposureEv = clampF(v, -4.0f, 4.0f);
+            if (readNumber(adjObj, {"light.contrast", "contrast"}, v)) merged.contrast = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"light.highlights", "highlights"}, v)) merged.highlights = clampF(scaleUnit(v, true), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"light.shadows", "shadows"}, v)) merged.shadows = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"tone.black_point", "black_point"}, v)) merged.blackPoint = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"tone.white_point", "white_point"}, v)) merged.whitePoint = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"temperature"}, v)) merged.temperature = clampF(v, -100.0f, 100.0f);
+            if (readNumber(adjObj, {"tint"}, v)) merged.tint = clampF(v, -100.0f, 100.0f);
+            if (readNumber(adjObj, {"color.saturation", "saturation"}, v)) merged.saturation = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"hue_shift"}, v)) merged.hueShift = clampF(v, -180.0f, 180.0f);
+            if (readNumber(adjObj, {"effects.texture", "texture"}, v)) merged.texture = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"effects.clarity", "clarity"}, v)) merged.clarity = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"effects.dehaze", "dehaze"}, v)) merged.dehaze = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"detail.sharpening", "sharpening"}, v)) merged.sharpening = clampF(scaleUnit(v), -1.0f, 1.0f);
+            if (readNumber(adjObj, {"denoise"}, v)) merged.denoise = clampF(v > 1.0 ? v / 100.0 : v, 0.0f, 1.0f);
+            if (adjObj.value(QStringLiteral("tone_curve")).isObject()) {
+                merged.toneCurve = ToneCurveShape::fromJson(adjObj.value(QStringLiteral("tone_curve")).toObject());
+            } else if (adjObj.value(QStringLiteral("toneCurve")).isObject()) {
+                merged.toneCurve = ToneCurveShape::fromJson(adjObj.value(QStringLiteral("toneCurve")).toObject());
+            }
+            layer.insert(QStringLiteral("adjustments"), merged.normalized().toJson());
+        } else if (isPartialPatch && !adjVal.isObject() && existing != nullptr) {
+            layer.insert(QStringLiteral("adjustments"), existing->adjustments.normalized().toJson());
+        }
+
+        if (existing != nullptr && (shouldMergeAdjustments || isPartialPatch)) {
             if (!layer.contains(QStringLiteral("name")) && !existing->name.empty()) {
                 layer.insert(QStringLiteral("name"), QString::fromStdString(existing->name));
             }

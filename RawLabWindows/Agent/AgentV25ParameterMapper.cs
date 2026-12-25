@@ -625,10 +625,15 @@ public static partial class AgentV25ParameterMapper
         {
             var components = listed.EnumerateArray().Select(el =>
                 KeepKind(el, ReadExact(el, LocalMaskValidation.ReadComponent) ?? BuildShorthandComponent(el))).ToList();
-            var exact = item.TryGetProperty("adjustments", out var adjustments) ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments) : null;
+            var existing = FindUniqueStoredLayer(stored, layer.Id);
+            var isFullCanonical = existing == null ||
+                (item.TryGetProperty("enabled", out _) && item.TryGetProperty("inverted", out _) && item.TryGetProperty("amount", out _));
+            var exact = isFullCanonical && item.TryGetProperty("adjustments", out var adjustments)
+                ? ReadExact(adjustments, LocalMaskValidation.ReadAdjustments)
+                : null;
             layer = layer.With(components: components, adjustments: exact);
         }
-        else KeepKind(item, layer.Components[0]);
+        else if (layer.Components.Count > 0) KeepKind(item, layer.Components[0]);
         var isStoredWithoutName = !item.TryGetProperty("name", out _) && stored.Layers.Any(l => l.Id == layer.Id && l.Name.Length == 0);
         return isStoredWithoutName ? layer.With(name: "") : layer;
     }
