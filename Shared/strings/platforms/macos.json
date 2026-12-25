@@ -8480,14 +8480,6 @@
       "ja": "効果マスクを表示",
       "zh-Hans": "显示作用蒙版"
     },
-    "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)": {
-      "de": "Maskenbereich in Magenta ein- oder ausblenden, ohne die Anpassungen zu ändern (O)",
-      "en": "Show or hide the magenta mask area without changing the adjustments (O)",
-      "es": "Mostrar u ocultar la zona de la máscara en magenta sin cambiar los ajustes (O)",
-      "fr": "Afficher ou masquer la zone du masque en magenta sans modifier les réglages (O)",
-      "ja": "調整に影響せずにマゼンタのマスク範囲を表示/非表示 (O)",
-      "zh-Hans": "显示或隐藏洋红色的蒙版区域，不影响调整效果 (O)"
-    },
     "显示裁剪三分网格": {
       "de": "Drittelraster für den Zuschnitt anzeigen",
       "en": "Show Rule of Thirds Crop Grid",
