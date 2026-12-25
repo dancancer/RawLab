@@ -75,9 +75,9 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 | Sony Wi-Fi import & live tethering | Experimental CLI | Experimental CLI | Not included | **Supported** | **Preview** |
 | In-app automatic updates | Sparkle (EdDSA) | Sparkle (EdDSA) | Velopack Setup (P-256) | Manual APK | Manual re-signed IPA |
 
-### Linux (Test Build)
+### Linux Beta Differences
 
-Linux is in development and has no public download yet. The tables in this manual do not cover it. You can build it yourself with the [Linux build guide](../../RawLabLinux/README.md) (in Chinese).
+The Linux beta is first published with 0.19.0. The tables in this manual do not cover it. To install it and see what is untested, go to [Section 3](#3-download-installation--first-launch-approval).
 
 - **Phone HDR photos**: Photos with a gain map open, edit, and export as ordinary SDR photos, and the status bar shows `HDR → SDR`. PQ and HLG HEIF files do not open yet.
 - **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Auto Exposure, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging on the photo to adjust HSL or the tone curve; DCP camera profiles; Pro Scopes, color sampling, Side-by-Side, Reference Split View, and the five visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; importing or exporting adjustment JSON; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
@@ -117,6 +117,61 @@ Download official `0.18.0` packages and `SHA256SUMS.txt` from the [Official Down
 ### iPhone / iPad (iOS 18+)
 
 RawLab publishes an unsigned IPA (`RawLab-iOS-0.18.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
+
+### Linux Beta (x86_64)
+
+The Linux beta is first published with 0.19.0. Earlier releases have no Linux download.
+
+**Systems**: a computer with a 64-bit Intel or AMD processor (x86_64) and glibc 2.39 or newer. It has been started on Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43. Run `ldd --version` to see your glibc version.
+
+**Not tested yet**:
+
+- It has been tried only with NVIDIA graphics. AMD graphics, Intel graphics, and computers with two graphics cards have not been tested.
+- AI denoise stays off when the computer has two graphics cards, unless you choose one. See the [AI Model Installation Guide](ai-model-installation.md#5-linux-beta).
+- Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera.
+
+**Download and check**: get `RawLab-Linux-<version>-x86_64.AppImage` and `SHA256SUMS.txt` from the [latest release](https://github.com/dancancer/RawLab/releases/latest) and put them in the same folder. Open a terminal in that folder and run the command below. The AppImage line must end in `OK`.
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+**Start**: the first command allows the file to run and is needed only once.
+
+```bash
+chmod +x RawLab-Linux-*-x86_64.AppImage
+./RawLab-Linux-*-x86_64.AppImage
+```
+
+If a message mentions FUSE, install the `fuse3` package. You can also add `--appimage-extract-and-run` to the start command; this leaves about 450 MB of unpacked files in `/tmp`.
+
+**Add it to the application menu** (optional): run these commands in the download folder. They move RawLab to the `Applications` folder in your home folder and add a menu entry with an icon. If the entry does not appear after a few seconds, log out and in again.
+
+```bash
+mkdir -p ~/Applications ~/.local/share/applications ~/.local/share/icons/hicolor/256x256/apps
+mv RawLab-Linux-*-x86_64.AppImage ~/Applications/RawLab.AppImage
+~/Applications/RawLab.AppImage --appimage-extract 'io.raw_lab.RawLab.*'
+sed "s|^Exec=rawlab|Exec=\"$HOME/Applications/RawLab.AppImage\"|" squashfs-root/io.raw_lab.RawLab.desktop > ~/.local/share/applications/io.raw_lab.RawLab.desktop
+cp squashfs-root/io.raw_lab.RawLab.png ~/.local/share/icons/hicolor/256x256/apps/
+rm -r squashfs-root
+```
+
+If you start RawLab with `--appimage-extract-and-run`, also add it to the `Exec=` line in `~/.local/share/applications/io.raw_lab.RawLab.desktop`, right after the closing quotation mark of the path.
+
+**Updates**: RawLab automatically asks GitHub for a newer version, at most once in 24 hours. GitHub sees your IP address; no photos, edits, or file names are sent. When there is a new version, a notice appears at the right end of the menu bar, and clicking it opens the download page. RawLab never downloads or replaces itself: download the new AppImage, check it, run the `chmod` command above, and replace the old file with it. Keep the old file name so that the menu entry still works. To turn the check off, open **Help → About RawLab** and switch off **Automatically check for updates**.
+
+**Your data**: edits, presets, marks, and downloaded AI models are in `~/.local/share/RawLab/`. Caches are in `~/.cache/RawLab/` and `~/.cache/rawlab/`. If you set `XDG_DATA_HOME` or `XDG_CACHE_HOME`, these folders are there instead. Photos imported from a camera go to `RawLab Imports` in your pictures folder unless you choose another folder.
+
+**Remove it**: quit RawLab, then delete the program, its menu entry, and the caches. If you did not add it to the menu, delete the AppImage where you put it.
+
+```bash
+rm ~/Applications/RawLab.AppImage
+rm ~/.local/share/applications/io.raw_lab.RawLab.desktop
+rm ~/.local/share/icons/hicolor/256x256/apps/io.raw_lab.RawLab.png
+rm -rf ~/.cache/RawLab ~/.cache/rawlab
+```
+
+> **Warning**: `~/.local/share/RawLab/` is not removed by these commands because it holds all your edits and presets. Delete it only if you no longer need them. Your photos are not in this folder.
 
 ---
 
