@@ -47,14 +47,14 @@ class MaskZoomTest {
         fun apart(one: MaskPoint, other: MaskPoint) =
             hypot((one.x - other.x) * source.first, (one.y - other.y) * source.second) * zoom.scale
 
-        /** 手指依次经过 [fingers]。没有画上时返回 null。 */
-        fun touch(draft: AdjustmentDraft, fingers: List<Offset>): AdjustmentDraft? {
+        /** 手指依次经过 [fingers]，在最后一处抬起。没有画上时返回 null。 */
+        fun touch(draft: AdjustmentDraft, fingers: List<Offset>, moves: List<Offset> = fingers.drop(1)): AdjustmentDraft? {
             val photo = touchedPhotoRect(canvas, zoom, fingers[0].x, fingers[0].y) ?: return null
             var next: AdjustmentDraft? = null
             val state = MaskCanvasState(draft, onUpdateDraft = { value, _ -> next = value })
             val session = MaskCanvasGestureSession(state, photo, TestBitmaps.pair(width, height, renderedGeometry = geometry), hitRadiusPx = 63f)
             if (!session.tryBegin(fingers[0])) return null
-            fingers.drop(1).forEach { session.onMove(it, pastSlop = true) }
+            moves.forEach { session.onMove(it, pastSlop = true) }
             session.onUp(fingers.last(), dragged = fingers.size > 1)
             return next
         }
@@ -141,18 +141,26 @@ class MaskZoomTest {
         val short = listOf(a, a + Offset(22f, 0f), a + Offset(30f, 0f))
         val healing = touch(spots().withSpotHealWorkspace(shape = SpotHealShape.STROKE.wireValue), short)
         assertPlaces("a short healing stroke", healing.spot().points, short)
+        val lifted = listOf(a, a + Offset(20f, 0f))
+        val flick = touch(spots().withSpotHealWorkspace(shape = SpotHealShape.STROKE.wireValue), lifted, moves = emptyList())
+        assertPlaces("a healing stroke that only ends elsewhere", flick.spot().points, lifted)
 
         val near = a + Offset(20f, 30f)
         touch(radial(place(a), place(b)), listOf(b, near)).components().single().radial.let { assertPlaces("a small radius", listOf(it.center, it.handle()), listOf(a, near)) }
+        val along = a + (b - a) * .07f
+        touch(radial(place(a), place(b), upright = true), listOf(b, along)).components().single().radial
+            .let { assertPlaces("a small height", listOf(it.center, it.handle(upright = true)), listOf(a, along)) }
     }
 
     /** 0.0001f 换成双精度比核心允许的下限小一点点，写出时要写成下限本身。 */
     @Test fun aGradientShrunkToNothingCanStillBeCopied() = with(View(GeometrySettings(), scale = 4f, x = 9000f, y = -4000f, width = 9504, height = 6336)) {
-        val shrunk = touch(radial(place(a), place(b)), listOf(b, a))!!.value
-        val copied = AdjustmentTransfer.capture(
-            AdjustmentScope.Custom(emptySet(), includeMasks = true, includeHeal = false), shrunk, AdjustmentTransferContext("photo", isRaw = true),
-        )
-        assertEquals(shrunk.localMasks, AdjustmentPayload.decode(copied.encode()).localMasks)
+        for (upright in listOf(false, true)) {
+            val shrunk = touch(radial(place(a), place(b), upright), listOf(b, a))!!.value
+            val copied = AdjustmentTransfer.capture(
+                AdjustmentScope.Custom(emptySet(), includeMasks = true, includeHeal = false), shrunk, AdjustmentTransferContext("photo", isRaw = true),
+            )
+            assertEquals(shrunk.localMasks, AdjustmentPayload.decode(copied.encode()).localMasks)
+        }
     }
 
     @Test fun onlyTheVisiblePhotoTakesTheFinger() {
@@ -173,17 +181,20 @@ class MaskZoomTest {
         assertNull("a handle outside the canvas", view.touch(linear, listOf(hidden, a)))
     }
 
-    /** 右边的把手在 [handle] 的径向渐变，另一个把手远在画布外。 */
-    private fun radial(center: MaskPoint, handle: MaskPoint) = mask(LocalMaskComponent(
-        kind = MaskComponentKind.RADIAL_GRADIENT,
-        radial = RadialGradientMask(
-            center, radiusX = hypot(handle.x - center.x, handle.y - center.y), radiusY = 3f,
-            rotationDeg = (atan2(handle.y - center.y, handle.x - center.x) * 180 / PI).toFloat(),
-        ),
-    ))
+    /** 右边的把手（[upright] 时是下边的）在 [handle] 的径向渐变，另一个把手远在画布外。 */
+    private fun radial(center: MaskPoint, handle: MaskPoint, upright: Boolean = false): AdjustmentDraft {
+        val radius = hypot(handle.x - center.x, handle.y - center.y)
+        val turned = (atan2(handle.y - center.y, handle.x - center.x) * 180 / PI).toFloat()
+        return mask(LocalMaskComponent(
+            kind = MaskComponentKind.RADIAL_GRADIENT,
+            radial = if (upright) RadialGradientMask(center, radiusX = 3f, radiusY = radius, rotationDeg = turned - 90)
+            else RadialGradientMask(center, radiusX = radius, radiusY = 3f, rotationDeg = turned),
+        ))
+    }
 
-    private fun RadialGradientMask.handle(): MaskPoint {
-        val turned = (rotationDeg * PI / 180).toFloat()
-        return MaskPoint(center.x + radiusX * cos(turned), center.y + radiusX * sin(turned))
+    private fun RadialGradientMask.handle(upright: Boolean = false): MaskPoint {
+        val turned = ((if (upright) rotationDeg + 90 else rotationDeg) * PI / 180).toFloat()
+        val radius = if (upright) radiusY else radiusX
+        return MaskPoint(center.x + radius * cos(turned), center.y + radius * sin(turned))
     }
 }
