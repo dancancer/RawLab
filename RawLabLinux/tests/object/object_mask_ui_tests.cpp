@@ -114,7 +114,6 @@ struct ObjectWindow {
         core = nextCore;
         ObjectMaskServices svc;
         svc.core = core;
-        svc.descriptorOverridden = true;
         svc.settleDelayMs = settleMs;
         svc.slowDelayMs = 40;
         svc.writeRetryMs = 30;
