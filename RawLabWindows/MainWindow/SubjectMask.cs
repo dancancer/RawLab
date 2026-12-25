@@ -18,7 +18,7 @@ public partial class MainWindow
         LensMark: photo => SubjectMaskLensMark.Of(new Adjustments { Lens = photo.Lens, X3fMode = photo.X3fMode }, photo.Path),
         CanSelect: () => CanSelectSubject,
         CanWrite: () => CanAddSubjectLayer,
-        Detect: (photo, limit, token) => (DetectSubjectHook ?? DetectSubjectAsync)(photo, limit, token),
+        Detect: DetectOneSubjectAtATimeAsync,
         Download: DownloadSubjectModelAsync,
         DownloadBytes: level => SubjectModels.DownloadBytes(level),
         AddLayer: AddSubjectLayer,
@@ -77,6 +77,14 @@ public partial class MainWindow
         MaskEditor.RefreshSubject();
     }
 
+    private async Task<SubjectMaskDetection> DetectOneSubjectAtATimeAsync(SubjectMaskPhoto photo, SubjectMaskLevel limit, CancellationToken token)
+    {
+        // 取消后马上再点，上一次可能还没停下；两次同时运行要两份显存。
+        await subjectDetectionGate.WaitAsync(token);
+        try { return await (DetectSubjectHook ?? DetectSubjectAsync)(photo, limit, token); }
+        finally { subjectDetectionGate.Release(); }
+    }
+
     private async Task<SubjectMaskDetection> DetectSubjectAsync(SubjectMaskPhoto photo, SubjectMaskLevel limit, CancellationToken token)
     {
         var settings = documentController.Settings.Clone();
@@ -85,21 +93,13 @@ public partial class MainWindow
         var aiDevice = workspaceController.AiPreference.DeviceID;
         return await Task.Run(async () =>
         {
-            // 取消后马上再点，上一次可能还没停下；两次同时运行要两份显存。
-            await subjectDetectionGate.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                if (!SubjectMaskNative.IsAvailable()) return new(SubjectMaskOutcome.Unsupported);
-                bool DeviceMissing(bool refresh) => aiDevice.Length > 0 && !RenderEngine.GetAIDevices(refresh).IsAvailable(aiDevice);
-                if (DeviceMissing(refresh: false)) return new(SubjectMaskOutcome.DeviceMissing);
-                var picture = await RenderSubjectPictureAsync(photo.Path, settings, gpuMode, aiBackend, aiDevice, token).ConfigureAwait(false);
-                var found = SubjectMaskNative.Detect(picture, limit, SubjectModels.Directories(), aiDevice, token);
-                // 上面用的是记下的显卡列表，拔掉或停用显卡以后要重新查一次才知道。
-                return found.Outcome == SubjectMaskOutcome.Failed && DeviceMissing(refresh: true)
-                    ? found with { Outcome = SubjectMaskOutcome.DeviceMissing }
-                    : found;
-            }
-            finally { subjectDetectionGate.Release(); }
+            if (!SubjectMaskNative.IsAvailable()) return new(SubjectMaskOutcome.Unsupported);
+            var picture = await RenderSubjectPictureAsync(photo.Path, settings, gpuMode, aiBackend, aiDevice, token).ConfigureAwait(false);
+            var found = SubjectMaskNative.Detect(picture, limit, SubjectModels.Directories(), aiDevice, token);
+            // 核心只报失败。记下的显卡列表可能过时，要重新查一次才知道是不是显卡不在了。
+            return found.Outcome == SubjectMaskOutcome.Failed && aiDevice.Length > 0 && !RenderEngine.GetAIDevices(refresh: true).IsAvailable(aiDevice)
+                ? found with { Outcome = SubjectMaskOutcome.DeviceMissing }
+                : found;
         }, token);
     }
 

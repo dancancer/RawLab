@@ -66,7 +66,6 @@ public sealed class SubjectMaskPictureTests
         Assert.True(Native.IsNativeLibraryAvailable());
         Assert.Equal((104, 40), (Marshal.SizeOf<SubjectMaskNative.Request>(), Marshal.SizeOf<SubjectMaskNative.Result>()));
         Assert.Equal("subject-mask-directml-1024", SubjectMaskNative.CatalogKey(SubjectMaskLevel.Fine));
-        if (!SubjectMaskNative.IsAvailable()) return;
         var picture = new SubjectMaskPicture(new byte[64 * 48 * 4], 64, 48, 64 * 4);
         var found = SubjectMaskNative.Detect(picture, SubjectMaskLevel.Fast, [null, null, null], "", default);
         Assert.True(found.Outcome is SubjectMaskOutcome.ModelMissing or SubjectMaskOutcome.Unsupported, $"{found}");

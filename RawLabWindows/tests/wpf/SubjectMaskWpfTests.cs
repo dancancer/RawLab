@@ -232,6 +232,38 @@ public sealed class SubjectMaskWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    public void ANewDetectionStartsAfterTheCancelledOneHasStopped() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        editor.Select();
+        editor.Window.SubjectMaskForTests.Cancel();
+        editor.Select();
+        Editor.Pump(200);
+        Assert.Single(editor.Detections);
+        editor.Detections[0].Result.SetResult(new(SubjectMaskOutcome.Cancelled));
+        WpfTestHost.PumpUntil(() => editor.Detections.Count == 2);
+        editor.Find();
+        WpfTestHost.PumpUntil(() => editor.Layers.Count == 1);
+    });
+
+    [StaFact]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "editing")]
+    public void AnAiGpuThatIsGoneIsNamedAsTheReason() => WpfTestHost.Run(() =>
+    {
+        Assert.True(Native.IsNativeLibraryAvailable());
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.DetectSubjectHook = null;
+        window.AiPreferenceValue = new AIGpuPreference("adapter-that-is-gone", "Old GPU");
+        editor.Select();
+        WpfTestHost.PumpUntil(() => !window.SubjectMaskForTests.IsDetecting);
+        Assert.Equal(SubjectMaskNative.IsAvailable() ? SubjectMaskNotice.DeviceMissing : SubjectMaskNotice.Unsupported, window.SubjectMaskForTests.Notice);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
     public void ClosingWaitsUntilTheDetectionHasStopped() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();
