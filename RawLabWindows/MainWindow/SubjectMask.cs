@@ -48,7 +48,11 @@ public partial class MainWindow
     private bool CanAddSubjectLayer =>
         CanSelectSubject && IsEnabled && !documentController.Interacting && documentController.EditGesture == null &&
         !documentController.HasPendingEditSaves && !documentController.Syncing && !ResultCanvas.LocalDragActive && !MaskEditor.IsRenaming &&
-        !ParameterRows(AdjustmentPanel).Any(row => row.HasPendingInput) && !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
+        !ParameterRows(AdjustmentPanel).Any(HasActiveNumberInput) && !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
+
+    // 被拒绝且已失焦的输入框仍会保持 HasPendingInput，但用户已经离开，不能让它一直拦住识别结果。
+    private static bool HasActiveNumberInput(ParameterRow row) =>
+        row.HasPendingInput && (row.Number.IsKeyboardFocused || !row.HasInvalidInput);
 
     private bool AIWorkStopped => workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true;
 

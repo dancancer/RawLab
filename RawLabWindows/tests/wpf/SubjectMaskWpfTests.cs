@@ -263,6 +263,99 @@ public sealed class SubjectMaskWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
+    public void ARefusedUnfocusedNumberDoesNotHoldBackTheResult() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush);
+        editor.Settle();
+        window.UpdateLayout();
+
+        var button = WpfTestHost.Descendants<Button>(window.MaskEditor).Single(b => AutomationProperties.GetAutomationId(b) == "mask.subject.select");
+        var exposure = WpfTestHost.Descendants<ParameterRow>(window.MaskEditor).First(row => AutomationProperties.GetName(row.Number) == Loc.Text("曝光"));
+        var feather = WpfTestHost.Descendants<ParameterRow>(window.MaskEditor).Single(row => AutomationProperties.GetAutomationId(row) == "mask.raster.feather");
+
+        static void WaitLayers(Editor e, int expected)
+        {
+            var clock = Stopwatch.StartNew();
+            WpfTestHost.PumpUntil(() => e.Layers.Count == expected || clock.ElapsedMilliseconds > 5000);
+            Assert.Equal(expected, e.Layers.Count);
+        }
+
+        static void SendKey(UIElement target, Key key) =>
+            target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, Environment.TickCount, key)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+
+        // 1. 蒙版曝光输入被步进拒绝的数值，焦点移到“选择主体”按钮后，点击即可立即落入新图层。
+        Assert.True(exposure.Number.Focus());
+        exposure.Number.Text = "0.33";
+        Assert.True(button.Focus());
+        Assert.True(exposure.HasPendingInput);
+        Assert.True(exposure.HasInvalidInput);
+        Assert.False(exposure.Number.IsKeyboardFocused);
+
+        WpfTestHost.Click(button);
+        editor.Find();
+        WaitLayers(editor, 2);
+        Assert.Equal(SubjectMaskPhase.Idle, window.SubjectMaskForTests.Phase);
+        Assert.False(exposure.HasPendingInput);
+
+        // 2. 图像蒙版边缘羽化输入被拒绝的数值并通过 Tab 离开，仍不阻塞下一次选择主体。
+        window.UpdateLayout();
+        Assert.True(feather.IsVisible);
+        Assert.True(feather.Number.Focus());
+        feather.Number.Text = "12.5";
+        Assert.True(feather.Number.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)));
+        Assert.True(feather.HasPendingInput);
+        Assert.True(feather.HasInvalidInput);
+        Assert.False(feather.Number.IsKeyboardFocused);
+
+        WpfTestHost.Click(button);
+        editor.Find();
+        WaitLayers(editor, 3);
+        Assert.False(feather.HasPendingInput);
+
+        // 3. 被拒输入框按 Enter 仍保焦点，失焦后重新获得焦点时会继续等待，改回有效值按 Enter 落回旧图层。
+        Assert.True(exposure.Number.Focus());
+        exposure.Number.Text = "0.33";
+        SendKey(exposure.Number, Key.Enter);
+        Assert.True(exposure.HasPendingInput && exposure.HasInvalidInput && exposure.Number.IsKeyboardFocused);
+        Assert.True(button.Focus());
+        Assert.False(exposure.Number.IsKeyboardFocused);
+
+        WpfTestHost.Click(button);
+        Assert.True(exposure.Number.Focus());
+        Assert.True(exposure.Number.IsKeyboardFocused);
+        editor.Find();
+        Editor.Pump(350);
+        Assert.Equal(3, editor.Layers.Count);
+        exposure.Number.Text = "0.35";
+        SendKey(exposure.Number, Key.Enter);
+        WaitLayers(editor, 4);
+        Assert.Equal(0.35, editor.Layers[2].Adjustments.ExposureEv);
+
+        // 4. 识别期间切到其他分组并在数值框留下被拒且失焦的输入，同样不能阻塞主体图层落地；切照片后会清空。
+        WpfTestHost.Click(button);
+        window.SelectToolForTests(EditorAdjustmentTool.Exposure);
+        editor.Settle();
+        window.UpdateLayout();
+        var globalExposure = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);
+        Assert.True(globalExposure.IsVisible);
+        Assert.True(globalExposure.Number.Focus());
+        globalExposure.Number.Text = "99";
+        Assert.True(window.ResultCanvas.Focus());
+        Assert.True(globalExposure.HasPendingInput && globalExposure.HasInvalidInput && !globalExposure.Number.IsKeyboardFocused);
+
+        editor.Find();
+        WaitLayers(editor, 5);
+        editor.Open("b.png");
+        Assert.False(globalExposure.HasPendingInput);
+        Assert.False(globalExposure.HasInvalidInput);
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
     public void TheButtonIsOffWhereAMaskCannotBeAdded() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor(open: false);
