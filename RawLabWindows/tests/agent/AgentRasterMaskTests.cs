@@ -53,7 +53,7 @@ public sealed class AgentRasterMaskTests
     private static readonly string[] Blobs = ["eJxjcGj4L6AAAAaDAfA=", "eNrjEpHTMLIBAAI2ANM="];
 
     private static LocalMaskComponent Mask(string id, int blob) => new(LocalMaskComponentKind.Raster, id: id,
-        raster: new LocalMaskRasterParams(3, 2, Blobs[blob], $"test/{blob}"));
+        raster: new LocalMaskRasterParams(3, 2, Blobs[blob], $"test/{blob}", rect: blob == 0 ? new(0.1, 0.25, 0.7, 1) : null));
 
     private static LocalMaskStackSettings TwoImageLayers() => new([
         new LocalMaskLayer(id: "subject", name: "Subject", components: [
@@ -125,6 +125,7 @@ public sealed class AgentRasterMaskTests
         { "component id", layers => layers[1]!["components"]![0]!["id"] = "dog" },
         { "width", layers => layers[0]!["components"]![0]!["raster"]!["width"] = 2 },
         { "source", layers => layers[0]!["components"]![0]!["raster"]!["source"] = "test/1" },
+        { "rect", layers => layers[0]!["components"]![0]!["raster"]!["rect"] = JsonNode.Parse("[0.1,0.25,0.7,0.9]") },
         { "no component list", layers => layers[0]!.AsObject().Remove("components") },
         { "no kind", layers => { layers[0]!["components"]![0]!.AsObject().Remove("kind"); layers[0]!["components"]![0]!.AsObject().Remove("raster"); } },
         { "unknown kind", layers => layers[0]!["components"]![0]!["kind"] = "subject" }

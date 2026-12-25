@@ -219,7 +219,7 @@ private extension RawSettings {
                 guard case .raster(let raster) = masks.layers[layer].components[index].payload else { continue }
                 guard let mapped = LocalMaskRaster(width: raster.width, height: raster.height,
                                                    data: try transform(raster.data), source: raster.source,
-                                                   feather: raster.feather) else {
+                                                   feather: raster.feather, rect: raster.rect) else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 masks.layers[layer].components[index].payload = .raster(mapped)

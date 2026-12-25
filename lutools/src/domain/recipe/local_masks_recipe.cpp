@@ -3,6 +3,7 @@
 #include "domain/effects/raster_mask_codec.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
@@ -75,6 +76,17 @@ std::string readString(const Json& node, const char* key, const std::string& pat
     if (!node.contains(key)) throw std::invalid_argument(path + "." + key + " is required");
     if (!node.at(key).is_string()) throw std::invalid_argument(path + "." + key + " must be a string");
     return node.at(key).get<std::string>();
+}
+
+std::array<float, 4> readRect(const Json& value, const std::string& path) {
+    std::array<float, 4> rect{};
+    const bool numbers = value.is_array() && value.size() == rect.size() &&
+        std::all_of(value.begin(), value.end(), [](const Json& edge) {
+            return edge.is_number() && edge.get<double>() >= 0.0 && edge.get<double>() <= 1.0;
+        });
+    if (!numbers) throw std::invalid_argument(path + ".rect must be four numbers within 0..1");
+    std::transform(value.begin(), value.end(), rect.begin(), [](const Json& edge) { return edge.get<float>(); });
+    return rect;
 }
 
 template <typename Stack, typename Kind>
@@ -157,7 +169,7 @@ RasterMask rasterMaskFromEdit(const EditRasterMaskConfig& config, const std::str
     }
     const char* error = nullptr;
     RasterMask mask;
-    mask.image = decodeRasterMask(config.width, config.height, config.data, &error, config.feather);
+    mask.image = decodeRasterMask(config.width, config.height, config.data, &error, config.feather, config.rect);
     if (!mask.image) throw std::invalid_argument(path + "." + error);
     mask.source = config.source;
     return mask;
@@ -170,6 +182,7 @@ EditRasterMaskConfig rasterMaskToEdit(const RasterMask& mask) {
         out.height = mask.image->height;
         out.data = mask.image->data;
         out.feather = mask.image->feather;
+        out.rect = mask.image->rect;
     }
     out.source = mask.source;
     return out;
@@ -180,7 +193,7 @@ RasterMask parseRasterMaskJson(const Json& node, const std::string& path, Raster
     for (const auto& item : node.items()) {
         const std::string& key = item.key();
         if (key != "width" && key != "height" && key != "encoding" && key != "data" && key != "source" &&
-            key != "feather") {
+            key != "feather" && key != "rect") {
             throw std::invalid_argument(path + "." + key + " is unsupported");
         }
     }
@@ -196,6 +209,7 @@ RasterMask parseRasterMaskJson(const Json& node, const std::string& path, Raster
         if (!node.at("feather").is_number()) throw std::invalid_argument(path + ".feather must be a number");
         config.feather = node.at("feather").get<float>();
     }
+    if (node.contains("rect")) config.rect = readRect(node.at("rect"), path);
     return rasterMaskFromEdit(config, path, budget);
 }
 
@@ -208,6 +222,7 @@ Json rasterMaskToJson(const EditRasterMaskConfig& config) {
     };
     if (!config.source.empty()) out["source"] = config.source;
     if (config.feather != 0.0f) out["feather"] = config.feather;
+    if (config.rect != kRasterMaskWholePhoto) out["rect"] = config.rect;
     return out;
 }
 
@@ -216,6 +231,7 @@ void appendRasterMaskBlob(std::vector<uint8_t>& out, const RasterMask& mask) {
     writeU32LE(out, config.width);
     writeU32LE(out, config.height);
     writeF32LE(out, config.feather);
+    for (const float edge : config.rect) writeF32LE(out, edge);
     appendText(out, config.source);
     appendText(out, config.data);
 }
@@ -224,13 +240,14 @@ bool decodeRasterMaskBlob(const uint8_t* data, size_t size, size_t& pos, RasterM
     EditRasterMaskConfig config;
     if (!readU32LE(data, size, pos, config.width) || !readU32LE(data, size, pos, config.height) ||
         !readF32LE(data, size, pos, config.feather) ||
+        !std::all_of(config.rect.begin(), config.rect.end(), [&](float& edge) { return readF32LE(data, size, pos, edge); }) ||
         !readText(data, size, pos, kRasterMaskMaxSourceBytes, config.source) ||
         !readText(data, size, pos, kRasterMaskMaxDataChars, config.data) ||
         !RasterMask::validSource(config.source) ||
         !budget.admit(config.width, config.height, config.data.size())) {
         return false;
     }
-    out.image = decodeRasterMask(config.width, config.height, std::move(config.data), nullptr, config.feather);
+    out.image = decodeRasterMask(config.width, config.height, std::move(config.data), nullptr, config.feather, config.rect);
     out.source = std::move(config.source);
     return out.image != nullptr;
 }
