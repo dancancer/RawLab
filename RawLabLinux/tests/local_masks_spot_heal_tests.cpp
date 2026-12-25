@@ -4,6 +4,7 @@
 #include "Bridge/CatalogModels.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
+#include "Bridge/LocalizedText.h"
 #include "Bridge/LocalTools/LocalMaskTypes.h"
 #include "Bridge/LocalTools/SpotHealTypes.h"
 #include "Bridge/Rfb1Encoder.h"
@@ -544,6 +545,7 @@ private slots:
     void testAgentEditsWithoutImageMasksStayAsTheyWere();
     void testReplaceModePreservesUserWork();
     void testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve();
+    void testImageMaskRefusalsLocalizedInUiAndEnglishInProtocol();
     void testRasterMaskPanelNamesItWithoutOfferingToCreateIt();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect_data();
     void testStrokeRendersThePhotoOnlyWhenTheLayerHasAnEffect();
@@ -1856,6 +1858,51 @@ void LocalMasksSpotHealTests::testShorthandMaskAdjustmentsPreserveUnnamedSliders
     QCOMPARE(sLayer.adjustments.toneCurve.mode, rawlab::ToneCurveMode::Custom);
     QCOMPARE(sLayer.name, std::string("Sky"));
     QVERIFY(std::abs(sLayer.amount - 85.0f) < 1e-4f);
+}
+
+void LocalMasksSpotHealTests::testImageMaskRefusalsLocalizedInUiAndEnglishInProtocol() {
+    rawlab::CatalogRepository catalog;
+    rawlab::DarkroomState state{};
+    state.params.rasterInput = true;
+    state.params.localMasks = rawlab::LocalMaskStackState::fromJson(QJsonDocument::fromJson(
+        R"({"layers":[{"id":"subject","components":[{"id":"person","kind":"raster","op":"add","raster":{"width":2,"height":2,"encoding":"zlib-r8","data":"eNpj+N/gAAAEQQHA","source":"test/0"}}],"adjustments":{"exposure_ev":0.5}}]})"
+    ).object());
+    const QJsonArray listed = QJsonDocument::fromJson(R"([{"id":"subject","components":[{"id":"person","kind":"raster"}]}])").array();
+
+    // 1. 找不到对应图像蒙版：对外 qMessage 保持英文，uiMessage 走 Shared/strings 本地化。
+    try {
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("local.masks"), QJsonDocument::fromJson(R"([{"id":"other","components":[{"id":"person","kind":"raster"}]}])").array()}},
+            state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+        QFAIL("unknown image mask must throw");
+    } catch (const rawlab::AgentRpcException& ex) {
+        QVERIFY(ex.qMessage().contains(QStringLiteral("Image mask not found")));
+        QCOMPARE(ex.uiMessage(), rawlab::localizedText(QStringLiteral("找不到对应的图像蒙版，已保留当前照片中的蒙版。")));
+    }
+
+    // 2. 重复编号：对外保持英文，uiMessage 本地化。
+    try {
+        QJsonArray dup = listed;
+        dup.append(QJsonDocument::fromJson(R"({"id":"subject","components":[]})").object());
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("local.masks"), dup}},
+            state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+        QFAIL("duplicate mask id must throw");
+    } catch (const rawlab::AgentRpcException& ex) {
+        QVERIFY(ex.qMessage().contains(QStringLiteral("Give each one its own id")));
+        QCOMPARE(ex.uiMessage(), rawlab::localizedText(QStringLiteral("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。")));
+    }
+
+    // 3. 多份蒙版列表：对外保持英文，uiMessage 本地化。
+    try {
+        (void)rawlab::AgentParameterMapper::applyChanges(
+            QJsonObject{{QStringLiteral("local.masks"), listed}, {QStringLiteral("masks"), QJsonDocument::fromJson(R"([{"id":"z","components":[]}])").array()}},
+            state, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+        QFAIL("multiple mask lists must throw");
+    } catch (const rawlab::AgentRpcException& ex) {
+        QVERIFY(ex.qMessage().contains(QStringLiteral("more than one mask list")));
+        QCOMPARE(ex.uiMessage(), rawlab::localizedText(QStringLiteral("已保留原有图像蒙版：本次修改包含多份蒙版列表。")));
+    }
 }
 
 // 不涉及图像蒙版的修改，结果照抄自支持图像蒙版之前的版本：不补 id，也不认写在图层上的形状。

@@ -818,10 +818,11 @@ extension EditorModel: AgentWindowRpcHandler {
                 "state": state,
             ]
         } catch {
+            let uiDetail = (error as? AgentRpcError)?.userFacingMessage ?? error.localizedDescription
             agentController.appendOrUpdateStep(AgentStepRecord(
                 stepIndex: stepIdx,
                 title: sourceNote.isEmpty ? "Failed" : sourceNote,
-                detail: error.localizedDescription,
+                detail: uiDetail,
                 status: .failed
             ))
             throw error

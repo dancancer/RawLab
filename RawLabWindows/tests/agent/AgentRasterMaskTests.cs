@@ -485,6 +485,44 @@ public sealed class AgentRasterMaskTests
         Assert.Equal(85, updatedShape.Amount, 4);
     }
 
+    [Fact]
+    public async Task ImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
+    {
+        // 1. 未知图像蒙版：对外异常 Message 保持英文，界面 UserFacingMessage 与暗房助手步骤提示走 Shared/strings 本地化。
+        var exNotFound = Assert.Throws<AgentRpcException>(() => Edit(layers => layers[0]!["id"] = "other"));
+        Assert.Contains("Image mask not found", exNotFound.Message);
+        Assert.Equal(Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"), exNotFound.UserFacingMessage);
+
+        // 2. 重复编号：对外保持英文，界面本地化。
+        var exDup = Assert.Throws<AgentRpcException>(() => Edit(layers => layers.Add(JsonNode.Parse("""{"id":"sky","kind":"radial"}"""))));
+        Assert.Contains("Give each one its own id", exDup.Message);
+        Assert.Equal(Loc.Text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"), exDup.UserFacingMessage);
+
+        // 3. 软拒绝（HDR、多份列表、无效/超限）：返回本地化 UI 原因。
+        var listed = Listed();
+        _ = AgentV25ParameterMapper.ResolveImageMasks(
+            new Dictionary<string, object?> { ["local.masks"] = listed }, TwoImageLayers(), isHdr: true, out var hdrRefused, out var hdrUi);
+        Assert.True(hdrRefused);
+        Assert.Equal(Loc.Text("HDR 模式下无法编辑图像蒙版。"), hdrUi);
+
+        _ = AgentV25ParameterMapper.ResolveImageMasks(
+            new Dictionary<string, object?> { ["local.masks"] = listed, ["masks"] = JsonNode.Parse("""[{"id":"z","kind":"radial"}]""") },
+            TwoImageLayers(), isHdr: false, out var multiRefused, out var multiUi);
+        Assert.True(multiRefused);
+        Assert.Equal(Loc.Text("已保留原有图像蒙版：本次修改包含多份蒙版列表。"), multiUi);
+
+        _ = AgentV25ParameterMapper.ResolveImageMasks(
+            new Dictionary<string, object?> { ["local.masks"] = null }, TwoImageLayers(), isHdr: false, out var badRefused, out var badUi);
+        Assert.True(badRefused);
+        Assert.Equal(Loc.Text("已保留原有图像蒙版：蒙版列表无效或超出上限。"), badUi);
+
+        // 4. 暗房助手拒绝未知图像蒙版时，步骤记录带有本地化原因。
+        var renamed = await new DarkroomAgentOrchestrator(
+                new EchoMasksClient(layers => layers[0]!["id"] = "other"), new MaskEnvironment())
+            .RunAsync("darken the sky", AgentVlmProviderConfig.Default, null, zeroWritePreview: true);
+        Assert.Equal(Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"), Assert.Single(renamed.Steps).MaskRefusalNotice);
+    }
+
     /// <summary>照着提示词里的蒙版列表返回修改，和真实模型一样看不到蒙版数据。</summary>
     private sealed class EchoMasksClient(Action<JsonArray> change) : IAgentVlmClient
     {

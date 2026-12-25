@@ -521,16 +521,37 @@ public static partial class AgentV25ParameterMapper
     /// 其他接受不了的情况去掉蒙版这一项，refused 为 true。
     /// </summary>
     internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
-        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused)
+        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused) =>
+        ResolveImageMasks(changes, stored, isHdr, out refused, out _);
+
+    internal static IReadOnlyDictionary<string, object?> ResolveImageMasks(
+        IReadOnlyDictionary<string, object?> changes, LocalMaskStackSettings stored, bool isHdr, out bool refused, out string? refusalUiMessage)
     {
         refused = false;
+        refusalUiMessage = null;
         var masks = changes.Where(kv => ResolveCanonicalKey(kv.Key) == "local.masks").ToList();
         if (!masks.Any(kv => stored.HasRaster || (kv.Value != null && MentionsRaster(ToJsonElement(kv.Value))))) return changes;
         var resolved = changes.Where(kv => ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        if (isHdr)
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("HDR 模式下无法编辑图像蒙版。");
+            return resolved;
+        }
         // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。null 不表示清空图像蒙版。
-        if (!isHdr && masks.Count == 1 && masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
+        if (masks.Count > 1)
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("已保留原有图像蒙版：本次修改包含多份蒙版列表。");
+            return resolved;
+        }
+        if (masks[0].Value is { } value && ReadImageMaskStack(ToJsonElement(value), stored) is { } stack)
             resolved[masks[0].Key] = JsonSerializer.SerializeToElement(stack);
-        else refused = true;
+        else
+        {
+            refused = true;
+            refusalUiMessage = Loc.Text("已保留原有图像蒙版：蒙版列表无效或超出上限。");
+        }
         return resolved;
     }
 
@@ -559,7 +580,10 @@ public static partial class AgentV25ParameterMapper
         var twice = stack.Layers.Select(l => l.Components.Select(c => c.Id)).Prepend(stack.Layers.Select(l => l.Id))
             .SelectMany(ids => ids.Where(id => id.Length > 0).GroupBy(id => id, StringComparer.Ordinal)).FirstOrDefault(ids => ids.Count() > 1);
         if (twice != null)
-            throw new AgentRpcException(AgentIpcErrorCode.InvalidParams, $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id");
+            throw new AgentRpcException(
+                AgentIpcErrorCode.InvalidParams,
+                $"Two mask layers or components have the id \"{twice.Key}\". Give each one its own id",
+                localizedUiMessage: Loc.Text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"));
         return WithFreeIds(stack);
     }
 
@@ -636,8 +660,10 @@ public static partial class AgentV25ParameterMapper
     {
         var layerId = Text(layer["id"]) ?? "";
         var rasters = stored.Layers.Where(l => l.Id == layerId).SelectMany(l => l.Components).Where(c => c.Raster != null).ToList();
-        AgentRpcException NotFound(string id) => new(AgentIpcErrorCode.InvalidParams,
-            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source");
+        AgentRpcException NotFound(string id) => new(
+            AgentIpcErrorCode.InvalidParams,
+            $"Image mask not found: layer \"{layerId}\", component \"{id}\". Send it back as listed, with the same ids, size and source",
+            localizedUiMessage: Loc.Text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"));
 
         // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
         if (layer["components"] is JsonArray { Count: 0 } && layer.Any(field => !LayerKeys.Contains(field.Key))) layer.Remove("components");

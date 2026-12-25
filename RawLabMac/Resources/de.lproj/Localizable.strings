@@ -89,6 +89,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "Die HDR-Gain-Map ist beschädigt. Das Foto kann nicht rekonstruiert werden.";
 "HDR 处理失败（%@）。" = "HDR-Verarbeitung fehlgeschlagen (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "HDR-Anzeige nicht verfügbar. SDR wird angezeigt.";
+"HDR 模式下无法编辑图像蒙版。" = "Bildmasken können im HDR-Modus nicht bearbeitet werden.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Lokale Masken und Bereichsreparatur werden im HDR-Modus nicht unterstützt. Deaktiviere sie und versuche es erneut.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.";
 "HDR 模式暂不支持局部蒙版。" = "Lokale Masken sind im HDR-Modus nicht verfügbar.";
@@ -498,6 +499,7 @@
 "存为预设" = "Als Preset sichern";
 "存储与缓存" = "Speicher & Cache";
 "存入钥匙串" = "Im Schlüsselbund sichern";
+"存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。" = "Zwei Maskenebenen oder -komponenten haben dieselbe ID; die aktuellen Masken des Fotos wurden beibehalten.";
 "安装支持与恢复说明" = "Installationshilfe und Wiederherstellungsanleitung";
 "安装更新" = "Update installieren";
 "完成" = "Fertig";
@@ -595,6 +597,8 @@
 "已保存至钥匙串" = "Im Schlüsselbund gespeichert";
 "已保存调色快照" = "Bearbeitungsschnappschuss gesichert";
 "已保存预设：%@" = "Preset gespeichert: %@";
+"已保留原有图像蒙版：本次修改包含多份蒙版列表。" = "Bildmasken blieben unverändert, da die Bearbeitung mehrere Maskenlisten enthielt.";
+"已保留原有图像蒙版：蒙版列表无效或超出上限。" = "Bildmasken blieben unverändert, da die Maskenliste ungültig ist oder das Limit überschreitet.";
 "已停用" = "Deaktiviert";
 "已允许使用统计；可随时关闭。" = "Die Nutzungsanalyse ist erlaubt. Sie können sie jederzeit deaktivieren.";
 "已关闭" = "Aus";
@@ -752,6 +756,7 @@
 "批量编辑" = "Stapelbearbeitung";
 "批量编辑…" = "Stapelbearbeitung…";
 "找不到 HDR 相机配置，请重新导入。" = "Das HDR-Kameraprofil fehlt. Importieren Sie es erneut.";
+"找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "Die angegebene Bildmaske wurde nicht gefunden; die aktuellen Masken des Fotos wurden beibehalten.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "Das importierte Kamera-Eingabeprofil wurde nicht gefunden. Bitte erneut importieren.";
 "拆分点" = "Trennpunkte";
 "拉直" = "Begradigen";

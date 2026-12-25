@@ -595,6 +595,19 @@ public sealed class DarkroomAssistantPanel : Border
             st.Children.Add(diffTb);
         }
 
+        if (!string.IsNullOrWhiteSpace(step.MaskRefusalNotice))
+        {
+            var maskRefusalTb = new TextBlock
+            {
+                Text = step.MaskRefusalNotice,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            maskRefusalTb.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
+            maskRefusalTb.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            st.Children.Add(maskRefusalTb);
+        }
+
         if (step.ClampedOrScrubbedFields.Count > 0)
         {
             var guardrailTb = new TextBlock

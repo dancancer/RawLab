@@ -1,4 +1,5 @@
 #include "AgentMaskMapper.h"
+#include "Bridge/LocalizedText.h"
 #include "Bridge/Workflow/AdjustmentTransferBridge.h"
 
 #include <QJsonObject>
@@ -58,14 +59,15 @@ QJsonArray fillRasterData(QJsonArray layers, const LocalMaskStackState& storedMa
         const auto notFound = [&](const QString& componentId) {
             return AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral(
                 "Image mask not found: layer \"%1\", component \"%2\". Send it back as listed, with the same ids, size and source")
-                .arg(layerId, componentId));
+                .arg(layerId, componentId), {}, localizedText(QStringLiteral("找不到对应的图像蒙版，已保留当前照片中的蒙版。")));
         };
         const QStringList layerKeys = layer.keys();
         if (layer.value(QStringLiteral("components")).toArray().isEmpty() &&
             std::any_of(layerKeys.begin(), layerKeys.end(), [](const QString& key) { return !kLayerKeys.contains(key); })) {
             // 形状直接写在图层上时这里读不出来，存下来会是一个空图层。
             throw AgentRpcException(AgentRpcErrorCode::InvalidParams,
-                QStringLiteral("Mask layer \"%1\" must list its shape in components").arg(layerId));
+                QStringLiteral("Mask layer \"%1\" must list its shape in components").arg(layerId),
+                {}, localizedText(QStringLiteral("已保留原有图像蒙版：蒙版列表无效或超出上限。")));
         }
         if (!layer.value(QStringLiteral("components")).isArray()) {
             if (!rasters.empty()) throw notFound(rasters.front().value(QStringLiteral("id")).toString());
@@ -127,7 +129,8 @@ void giveFreeIds(Items& items, const std::string& prefix, const std::string& mar
     for (const auto& item : items) {
         if (item.id.empty() || taken.insert(item.id).second) continue;
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral(
-            "Two mask layers or components have the id \"%1\". Give each one its own id").arg(QString::fromStdString(item.id)));
+            "Two mask layers or components have the id \"%1\". Give each one its own id").arg(QString::fromStdString(item.id)),
+            {}, localizedText(QStringLiteral("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。")));
     }
     size_t position = 0u;
     for (auto& item : items) {
@@ -265,7 +268,8 @@ QJsonArray resolveShorthandLayerAdjustments(QJsonArray layers, const LocalMaskSt
 
 LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStackState& storedMasks) {
     if (!value.isArray() && !value.isObject()) {
-        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"));
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks must be an array or object"),
+            {}, storedMasks.hasRaster() ? localizedText(QStringLiteral("已保留原有图像蒙版：蒙版列表无效或超出上限。")) : QString());
     }
     QJsonObject wrapper = value.toObject();
     if (value.isArray()) wrapper.insert(QStringLiteral("layers"), value.toArray());
@@ -277,7 +281,8 @@ LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStack
         return LocalMaskStackState::fromJson(wrapper).normalized();
     }
     if (!wrapper.value(QStringLiteral("layers")).isArray()) {
-        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks.layers must be an array"));
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks.layers must be an array"),
+            {}, localizedText(QStringLiteral("已保留原有图像蒙版：蒙版列表无效或超出上限。")));
     }
     const QJsonArray layers = resolveShorthandLayerAdjustments(
         fillRasterData(wrapper.value(QStringLiteral("layers")).toArray(), storedMasks), storedMasks);
@@ -298,7 +303,8 @@ LocalMaskStackState masksFromAgent(const QJsonValue& value, const LocalMaskStack
     for (auto& layer : masks.layers) giveFreeIds(layer.components, layer.id, "-c");
     // 不合规、解不开或因超出图层数量被截掉的图像蒙版，写进照片后无法还原，整次修改都不接受。
     if (kept != sent || !masks.rastersValid() || !rasterDataDecodes(masks)) {
-        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"));
+        throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("local.masks contains an invalid raster component"),
+            {}, localizedText(QStringLiteral("已保留原有图像蒙版：蒙版列表无效或超出上限。")));
     }
     return masks;
 }

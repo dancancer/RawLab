@@ -1,5 +1,6 @@
 #include "AgentParameterMapper.h"
 #include "AgentMaskMapper.h"
+#include "Bridge/LocalizedText.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonArray>
@@ -562,7 +563,8 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
     if (maskLists.size() > 1 && (inOutState.params.localMasks.hasRaster() || mentionsRaster(maskLists))) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams,
-            QStringLiteral("Image masks were left unchanged: the edit has more than one mask list"));
+            QStringLiteral("Image masks were left unchanged: the edit has more than one mask list"),
+            {}, localizedText(QStringLiteral("已保留原有图像蒙版：本次修改包含多份蒙版列表。")));
     }
 
     for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {

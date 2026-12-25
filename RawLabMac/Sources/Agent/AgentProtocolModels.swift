@@ -139,11 +139,15 @@ public struct AgentRpcError: LocalizedError, Sendable, Equatable {
     public let code: AgentIpcErrorCode
     public let message: String
     public let data: [String: JSONValue]
+    public let uiMessage: String?
     public var errorDescription: String? { message }
+    /// 应用内界面显示用的本地化说明；对外 JSON-RPC 协议仍保持英文 `message`。
+    public var userFacingMessage: String { uiMessage ?? message }
 
-    public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:]) {
+    public init(code: AgentIpcErrorCode, message: String, data: [String: JSONValue] = [:], uiMessage: String? = nil) {
         self.code = code
         self.message = message
+        self.uiMessage = uiMessage
         var merged = data
         if merged["reason"] == nil {
             merged["reason"] = .string(code.reason)
@@ -654,7 +658,7 @@ public enum AgentV25ParameterMapper {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
         }
-        let (rawChanges, maskRefusal) = try AgentV25AdvancedMapper.resolvingImageMasks(
+        let (rawChanges, maskRefusal, _) = try AgentV25AdvancedMapper.resolvingImageMasks(
             in: rawChanges, from: settings.localMaskSettings, isHDREditing: settings.isHDREditing
         )
 

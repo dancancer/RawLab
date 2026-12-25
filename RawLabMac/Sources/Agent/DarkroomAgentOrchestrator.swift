@@ -380,7 +380,12 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         var changes = response.changes.mapValues(\.foundationObject)
         var refusal: String?
         do {
-            (changes, refusal) = try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: stored, isHDREditing: isHDR)
+            let resolved = try AgentV25AdvancedMapper.resolvingImageMasks(in: changes, from: stored, isHDREditing: isHDR)
+            changes = resolved.changes
+            refusal = resolved.uiRefusal ?? resolved.refusal
+        } catch let err as AgentRpcError {
+            refusal = err.userFacingMessage
+            changes = changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
         } catch {
             refusal = error.localizedDescription
             changes = changes.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }

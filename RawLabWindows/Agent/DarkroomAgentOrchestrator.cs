@@ -8,7 +8,8 @@ public sealed record DarkroomStepTrace(
     IReadOnlyDictionary<string, object?> AppliedChanges,
     IReadOnlyList<string> ClampedOrScrubbedFields,
     bool PreservedExistingMasks,
-    AgentScopesMetrics? ScopesAfter);
+    AgentScopesMetrics? ScopesAfter,
+    string? MaskRefusalNotice = null);
 
 public sealed record DarkroomAgentRunResult(
     bool Succeeded,
@@ -130,7 +131,7 @@ public sealed class DarkroomAgentOrchestrator
                 var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var (report, clampedThisStep) = Sanitize(plan, currentUiState, photoMasks, workingSettings.IsHDREditing);
+                var (report, clampedThisStep, maskRefusalNotice) = Sanitize(plan, currentUiState, photoMasks, workingSettings.IsHDREditing);
                 allClampedOrScrubbed.AddRange(clampedThisStep);
 
                 var hadMasksBefore = !workingSettings.LocalMasks.IsDefault;
@@ -143,7 +144,7 @@ public sealed class DarkroomAgentOrchestrator
                     {
                         var traceDenied = new DarkroomStepTrace(
                             step, isConvergence, plan.Reasoning, plan.Mode,
-                            new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes);
+                            new Dictionary<string, object?>(), clampedThisStep, hadMasksBefore, currentScopes, maskRefusalNotice);
                         steps.Add(traceDenied);
                         onStepCompleted?.Invoke(traceDenied);
                         return new DarkroomAgentRunResult(
@@ -194,7 +195,8 @@ public sealed class DarkroomAgentOrchestrator
                     report.SanitizedChanges,
                     clampedThisStep,
                     preservedAnyMasks,
-                    currentScopes);
+                    currentScopes,
+                    maskRefusalNotice);
                 steps.Add(trace);
                 onStepCompleted?.Invoke(trace);
 
@@ -259,22 +261,24 @@ public sealed class DarkroomAgentOrchestrator
         }
     }
 
-    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；接受不了时只去掉蒙版这一项，并和其他被拒绝的字段一起显示给用户。
-    private static (AgentClampSanitizeReport Report, List<string> Refused) Sanitize(
+    // 模型看到的图像蒙版没有数据，先从照片当前的蒙版补齐；接受不了时只去掉蒙版这一项，并把本地化原因显示给用户。
+    private static (AgentClampSanitizeReport Report, List<string> Refused, string? MaskRefusalNotice) Sanitize(
         AgentVlmPlannerResponse plan, IReadOnlyDictionary<string, object?> uiState, LocalMaskStackSettings photoMasks, bool isHdr)
     {
         IReadOnlyDictionary<string, object?> changes;
         bool refused;
-        try { changes = AgentV25ParameterMapper.ResolveImageMasks(plan.Changes, photoMasks, isHdr, out refused); }
-        catch (AgentRpcException)
+        string? refusalNotice;
+        try { changes = AgentV25ParameterMapper.ResolveImageMasks(plan.Changes, photoMasks, isHdr, out refused, out refusalNotice); }
+        catch (AgentRpcException ex)
         {
             changes = plan.Changes.Where(kv => AgentV25ParameterMapper.ResolveCanonicalKey(kv.Key) != "local.masks").ToDictionary(kv => kv.Key, kv => kv.Value);
             refused = true;
+            refusalNotice = ex.UserFacingMessage;
         }
         var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
             changes, plan.Mode, uiState, isHdr, allowLocalMasks: true, storedMasks: photoMasks);
         string[] masks = refused ? ["local.masks"] : [];
-        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList());
+        return (report, masks.Concat(report.ClampedFields).Concat(report.ScrubbedFields).Distinct(StringComparer.Ordinal).ToList(), refusalNotice);
     }
 
     public static Dictionary<string, object?> ComputeNetDiff(

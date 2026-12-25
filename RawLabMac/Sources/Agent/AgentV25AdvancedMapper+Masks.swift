@@ -20,22 +20,26 @@ extension AgentV25AdvancedMapper {
 
     /// 代理修改图像蒙版的唯一入口。照片当前的蒙版 stored 和这次修改里都没有图像蒙版时原样返回，解析和回复都不变。
     /// 代理看到的图像蒙版没有数据，在这里从 stored 补齐；找不到唯一对应的蒙版就抛错，调用方不得应用这次修改。
-    /// 其他接受不了的情况去掉蒙版这一项，refusal 是原因。
+    /// 其他接受不了的情况去掉蒙版这一项：refusal 供外部协议保持英文，uiRefusal 供应用界面显示本地化文案。
     static func resolvingImageMasks(
         in changes: [String: Any], from stored: LocalMaskStackSettings, isHDREditing: Bool
-    ) throws -> (changes: [String: Any], refusal: String?) {
+    ) throws -> (changes: [String: Any], refusal: String?, uiRefusal: String?) {
         let masks = changes.filter { resolveCanonicalFieldID($0.key) == "local.masks" }
-        guard let (key, value) = masks.first, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil) }
+        guard let (key, value) = masks.first, stored.containsRaster || masks.values.contains(where: mentionsRaster) else { return (changes, nil, nil) }
         var resolved = changes.filter { masks[$0.key] == nil }
-        guard !isHDREditing else { return (resolved, "Image masks cannot be edited in HDR mode") }
+        guard !isHDREditing else {
+            return (resolved, "Image masks cannot be edited in HDR mode", L10n.text("HDR 模式下无法编辑图像蒙版。"))
+        }
         // 一次修改用两个字段名各给一份列表时，后应用的一份会顶替图像蒙版，所以两份都不接受。
-        guard masks.count == 1 else { return (resolved, "Image masks were left unchanged: the edit has more than one mask list") }
+        guard masks.count == 1 else {
+            return (resolved, "Image masks were left unchanged: the edit has more than one mask list", L10n.text("已保留原有图像蒙版：本次修改包含多份蒙版列表。"))
+        }
         guard let stack = try decodeImageMaskStack(value, from: stored).flatMap(AgentV25ParameterMapper.localMasksJSON),
               let list = AgentV25ParameterMapper.sanitizeLocalMasksJSON(stack.foundationObject, stored: stored) else {
-            return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit")
+            return (resolved, "Image masks were left unchanged: the mask list is invalid or over the limit", L10n.text("已保留原有图像蒙版：蒙版列表无效或超出上限。"))
         }
         resolved[key] = list.foundationObject
-        return (resolved, nil)
+        return (resolved, nil, nil)
     }
 
     private static func mentionsRaster(_ value: Any) -> Bool {
@@ -59,7 +63,11 @@ extension AgentV25AdvancedMapper {
         for ids in [stack.layers.map(\.id)] + stack.layers.map({ $0.components.map(\.id) }) {
             var seen = Set<String>()
             for id in ids where !id.isEmpty && !seen.insert(id).inserted {
-                throw AgentRpcError(code: .invalidParams, message: "Two mask layers or components have the id \"\(id)\". Give each one its own id")
+                throw AgentRpcError(
+                    code: .invalidParams,
+                    message: "Two mask layers or components have the id \"\(id)\". Give each one its own id",
+                    uiMessage: L10n.text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。")
+                )
             }
         }
         return givingFreeIDs(to: stack)
@@ -141,8 +149,12 @@ extension AgentV25AdvancedMapper {
             return ($0.id, fields)
         }
         func notFound(_ componentID: String) -> AgentRpcError {
-            AgentRpcError(code: .invalidParams, message: "Image mask not found: layer \"\(layerID)\", component \"\(componentID)\". "
-                + "Send it back as listed, with the same ids, size and source")
+            AgentRpcError(
+                code: .invalidParams,
+                message: "Image mask not found: layer \"\(layerID)\", component \"\(componentID)\". "
+                    + "Send it back as listed, with the same ids, size and source",
+                uiMessage: L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
+            )
         }
         // 空列表表示删掉全部组件；同时写了形状字段时按新形状读，不能把形状丢掉。
         if (layer["components"] as? [Any])?.isEmpty == true, !layerKeys.isSuperset(of: layer.keys) { layer["components"] = nil }

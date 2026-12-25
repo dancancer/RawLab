@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
         try testShorthandMaskAdjustmentsPreserveUnnamedSlidersAndToneCurve()
         testV25MapperAndGuardrails()
         try testDarkroomSkillAndV25AdvancedMapper()
@@ -1411,7 +1412,7 @@ struct MacAgentTests {
             check(reply.error?.contains("Image mask not found") == true, "\(name): refused with a clear error (\(reply.error ?? "no error"))")
             check(model.settings.localMaskSettings == original && model.editSnapshots.count == snapshots, "\(name): a refused edit changes nothing")
             check(model.agentController.steps.last?.status == .failed
-                    && model.agentController.steps.last?.detail.contains("Image mask not found") == true, "\(name): the window shows why")
+                    && model.agentController.steps.last?.detail == L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。"), "\(name): the window shows localized reason")
         }
         let crowded = try await apply((0..<16).map { ["id": "m\($0)", "kind": "radial", "adjustments": ["light.exposure": 0.1]] } + listed)
         check((crowded.result?["clamped_fields"] as? [String])?.contains("local.masks") == true && model.settings.localMaskSettings == original,
@@ -1522,8 +1523,8 @@ struct MacAgentTests {
         })
         check(refused.proposedChanges.keys.sorted() == ["light.contrast"] && refused.targetSettings.localMaskSettings == original,
               "the assistant keeps the image masks when the model names an unknown one")
-        let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail.contains("Image mask not found") } }
-        check(shown, "the assistant shows that the masks were not applied")
+        let shown = await waitUntil(5.0) { model.agentController.steps.contains { $0.status == .failed && $0.detail == L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。") } }
+        check(shown, "the assistant shows localized message that the masks were not applied")
     }
 
     static func testReplaceModePreservesUserWork() throws {
@@ -1780,6 +1781,70 @@ struct MacAgentTests {
         check(abs(updatedShape.adjustments.contrast - 0.25) < 1e-6, "shorthand preserves unnamed contrast on shape layer")
         check(updatedShape.adjustments.toneCurve == customCurve, "shorthand preserves toneCurve on shape layer")
         check(updatedShape.name == "Sky" && abs(updatedShape.amount - 85) < 1e-6, "shorthand preserves omitted layer metadata on shape layer")
+    }
+
+    static func testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol() throws {
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        let stored = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(
+                id: "subject", name: "Subject",
+                components: [LocalMaskComponent(id: "person", payload: .raster(raster))],
+                adjustments: LocalMaskAdjustments(exposureEv: 0.5)
+            )
+        ])
+        let listed: [[String: Any]] = [[
+            "id": "subject",
+            "components": [["id": "person", "kind": "raster"]],
+        ]]
+
+        // 1. Unknown image mask: external protocol stays English, in-app UI message uses Shared/strings L10n.
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": [["id": "other", "components": [["id": "person", "kind": "raster"]]]]],
+                from: stored,
+                isHDREditing: false
+            )
+            check(false, "unknown image mask must throw AgentRpcError")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Image mask not found"), "external RPC error stays English for unknown image mask")
+            let expectedUI = L10n.text("找不到对应的图像蒙版，已保留当前照片中的蒙版。")
+            check(err.userFacingMessage == expectedUI, "in-app UI error uses Shared/strings localized text for unknown image mask (got: \(err.userFacingMessage))")
+        }
+
+        // 2. Duplicate mask id: external protocol stays English, in-app UI uses Shared/strings L10n.
+        do {
+            _ = try AgentV25AdvancedMapper.resolvingImageMasks(
+                in: ["local.masks": listed + [["id": "subject", "kind": "radial"]]],
+                from: stored,
+                isHDREditing: false
+            )
+            check(false, "duplicate mask id must throw AgentRpcError")
+        } catch let err as AgentRpcError {
+            check(err.message.contains("Give each one its own id"), "external RPC error stays English for duplicate mask id")
+            check(err.userFacingMessage == L10n.text("存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"),
+                  "in-app UI error uses Shared/strings localized text for duplicate mask id")
+        }
+
+        // 3. Soft refusals (HDR, multiple lists, invalid/over-limit): English protocol + localized UI.
+        let hdr = try AgentV25AdvancedMapper.resolvingImageMasks(in: ["local.masks": listed], from: stored, isHDREditing: true)
+        check(hdr.refusal?.contains("HDR mode") == true, "HDR refusal protocol stays English")
+        check(hdr.uiRefusal == L10n.text("HDR 模式下无法编辑图像蒙版。"), "HDR refusal UI uses Shared/strings localized text")
+
+        let multi = try AgentV25AdvancedMapper.resolvingImageMasks(
+            in: ["local.masks": listed, "masks": [["id": "z", "kind": "radial"]]],
+            from: stored,
+            isHDREditing: false
+        )
+        check(multi.refusal?.contains("more than one mask list") == true, "multi-list refusal protocol stays English")
+        check(multi.uiRefusal == L10n.text("已保留原有图像蒙版：本次修改包含多份蒙版列表。"), "multi-list refusal UI uses Shared/strings localized text")
+
+        let bad = try AgentV25AdvancedMapper.resolvingImageMasks(in: ["local.masks": NSNull()], from: stored, isHDREditing: false)
+        check(bad.refusal?.contains("invalid or over the limit") == true, "invalid-list refusal protocol stays English")
+        check(bad.uiRefusal == L10n.text("已保留原有图像蒙版：蒙版列表无效或超出上限。"), "invalid-list refusal UI uses Shared/strings localized text")
     }
 
     static func testGeometryV25MapperAndCropDiffDisambiguation() throws {

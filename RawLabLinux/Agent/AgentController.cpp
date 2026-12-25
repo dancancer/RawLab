@@ -540,7 +540,7 @@ QJsonObject AgentController::executeApprovedApplyEdits(
         out.insert(QStringLiteral("state"), fullState);
         return out;
     } catch (const AgentRpcException& ex) {
-        session_.updateStep(stepIdx, stepTitle, ex.qMessage(), QStringLiteral("failed"));
+        session_.updateStep(stepIdx, stepTitle, ex.uiMessage(), QStringLiteral("failed"));
         throw;
     }
 }
