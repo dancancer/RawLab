@@ -22,6 +22,8 @@ constexpr double kThickCells = 2.5;   // 差别里放得下半径为 min(这么�
 constexpr double kThickShare = 0.06;
 constexpr int kGrowth = 3;            // 粗的差别连同它的边角一起听粗选区：向外扩这么多倍半径
 constexpr double kPointReach = 6.0;   // 用户的点管多远，单位是上面的半径
+// 界面按“到没到一半”认一个点在选区里还是外面，所以点说了算的地方至少停在一半的这一边或那一边。
+constexpr float kJustSelected = 128.0f / 255.0f, kJustUnselected = 127.0f / 255.0f;
 constexpr int kStoredZeros = 2;       // 只存一块时四周留的 0，取样才会在边上淡出
 constexpr uint32_t kStoredLongEdges[] = {2048, 1536, 1024, 512};
 constexpr size_t kRowGrain = 16;
@@ -242,6 +244,26 @@ Plane<float> blur(const Bits& image, double sigma) {
 
 double softness(double cell) noexcept { return std::max(0.7, 0.3 * cell); }
 
+// 柔化会把小碎块和细条拉到一半以下，把小洞和细缝拉到一半以上。点所在的那一块要留在用户要的一边，
+// 不然界面会把下一次点认反。只管点附近。
+void keepSides(const Bits& inside, const std::vector<Point>& points, double cell, Plane<float>& soft) {
+    const int reach = static_cast<int>(std::ceil(kSpeckCells * cell));
+    for (const Point& point : points) {
+        const Pixel at = pixelAt(point, static_cast<uint32_t>(inside.width), static_cast<uint32_t>(inside.height));
+        const uint8_t side = point.add ? 1 : 0;
+        const int left = std::max(0, at.x - reach), top = std::max(0, at.y - reach);
+        Bits piece(std::min(inside.width, at.x + reach + 1) - left, std::min(inside.height, at.y + reach + 1) - top);
+        for (int y = 0; y < piece.height; ++y) std::copy_n(inside.row(top + y) + left, piece.width, piece.row(y));
+        const Parts parts(piece, side, false);
+        const int part = parts.partAt({at.x - left, at.y - top});  // 模型没听这个点时没有这一块
+        for (const Run& run : parts.runs) {
+            if (run.part != part) continue;
+            float* row = soft.row(top + run.y) + left;
+            for (int x = run.x0; x < run.x1; ++x) row[x] = point.add ? std::max(row[x], kJustSelected) : std::min(row[x], kJustUnselected);
+        }
+    }
+}
+
 uint8_t toByte(float value) noexcept { return static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
 // 非零像素的外接框；全是 0 时宽高为 0。
@@ -438,7 +460,7 @@ void hearPoints(const Pair& pair, const std::vector<Pixel>& places, const std::v
             const float smooth = pair.smooth.values[i], detail = pair.detail.values[i];
             float& out = value.values[i];
             // 这一块里点说了算：柔化会把细丝和尖角拉到一半以下（或以上），点了会像没点一样。
-            if (mine.values[i]) out = add ? std::max({smooth, detail, 128.0f / 255.0f}) : std::min({smooth, detail, 127.0f / 255.0f});
+            if (mine.values[i]) out = add ? std::max({smooth, detail, kJustSelected}) : std::min({smooth, detail, kJustUnselected});
             else if (!owner.values[i]) out += ((add ? std::max(smooth, detail) : std::min(smooth, detail)) - out) * weight.values[i];
         }
     }
@@ -476,6 +498,7 @@ Selection tidy(const float* logits, uint32_t width, uint32_t height, const std::
         }
     }
     Plane<float> soft = blur(inside, softness(cell));
+    keepSides(inside, points, cell, soft);
     return {width, height, std::move(inside.values), std::move(soft.values)};
 }
 

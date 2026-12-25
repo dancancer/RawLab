@@ -214,6 +214,35 @@ void testTidy() {
     CHECK(preview.inside[size_t(152 * 1.5) * 512 + 304] == 1 && preview.inside[size_t(51 * 1.5) * 512 + 302] == 0, "the limits follow the output size");
 }
 
+// 界面拿这张蒙版判断下一次点是加还是去：点留下的碎块和小洞，在点上必须看得出来。
+void testKeptPiecesShowTheirSide() {
+    // 选中的大块里一个小洞，外面一个小碎块；数值越小，线性放大以后越窄。
+    struct Case {
+        uint32_t width, height;
+        float strength;
+    };
+    for (const Case& size : {Case{512, 384, 10.0f}, Case{2048, 1536, 2.0f}}) {
+        Logits logits;
+        logits.fill(50, 50, 100, 100).fill(75, 75, 76, 76, -size.strength).fill(150, 50, 151, 51, size.strength);
+        const auto center = [](int cell) { return (cell + 0.5f) / kLogitSize; };
+        const Point speck{center(150), center(50), true}, hole{center(75), center(75), false};
+        const auto shown = [&](const std::vector<Point>& points, const Point& point) {
+            return value(tidy(logits.data(), size.width, size.height, points).pixels(), int(point.x * size.width), int(point.y * size.height));
+        };
+        const std::vector<Point> both{speck, hole};
+        CHECK(shown(both, speck) >= 128 && shown(both, hole) < 128, "a kept speck reads as selected and a kept hole as not selected");
+        CHECK(shown({}, speck) < 128 && shown({}, hole) >= 128, "without the points they are noise");
+        const Selection selection = tidy(logits.data(), size.width, size.height, both);
+        CHECK(selection.pixels().values[0] == 0 && shown(both, {center(60), center(60), true}) == 255, "the rest stays as it was");
+    }
+    // 大物体上伸出的细条也一样，但只改点附近。
+    Logits line;
+    line.fill(100, 100, 150, 150).fill(20, 120, 100, 121, 1.0f);
+    const MaskPixels plain = tidy(line.data(), kWidth, kHeight, {}).pixels(), pointed = tidy(line.data(), kWidth, kHeight, {at(330, 361, true)}).pixels();
+    REQUIRE(value(plain, 330, 361) < 128 && value(plain, 120, 361) < 128, "softening hides the line");
+    CHECK(value(pointed, 330, 361) >= 128 && value(pointed, 120, 361) == value(plain, 120, 361), "it shows around the point only");
+}
+
 void testInstances() {
     const Selection coarse = tidy(Logits().fill(100, 100, 150, 150).data(), kWidth, kHeight, {});  // [400,600)×[300,450)
     const Crop crop{350, 250, 300, 250};
@@ -453,6 +482,7 @@ TEST_MAIN(
     testCrop();
     testQuestionInCrop();
     testTidy();
+    testKeptPiecesShowTheirSide();
     testInstances();
     testFitToCrop();
     testFineEdgeIsUsed();
