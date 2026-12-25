@@ -54,6 +54,7 @@ public partial class MainWindow
             SpotHealEditor.SelectItem(selIndex);
         };
         ResultCanvas.SpotSelectionChangedFromCanvas += selIndex => SpotHealEditor.SelectItem(selIndex);
+        ResultCanvas.LocalDragCancelled += CancelEditGesture;
         ResultCanvas.MaskRangeEyedropperClicked += SampleMaskRangeAt;
         ResultCanvas.MaskRangeEyedropperCancelled += CancelMaskRangeEyedropper;
         ResultCanvas.MaskRangeEyedropperRejected += CancelMaskRangeEyedropper;

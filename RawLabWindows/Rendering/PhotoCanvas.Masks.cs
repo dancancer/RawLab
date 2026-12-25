@@ -72,6 +72,7 @@ public sealed partial class PhotoCanvas
     internal event Action<LocalMaskStackSettings, bool>? MaskStackChangedFromCanvas;
     internal event Action<SpotHealSettings, int, bool>? SpotHealChangedFromCanvas;
     internal event Action<int>? SpotSelectionChangedFromCanvas;
+    internal event Action? LocalDragCancelled;
     internal event Action<Point>? MaskRangeEyedropperClicked;
     internal event Action? MaskRangeEyedropperCancelled;
     internal event Action? MaskRangeEyedropperRejected;
@@ -83,7 +84,7 @@ public sealed partial class PhotoCanvas
         {
             if (maskRangeEyedropperEnabled == value) return;
             maskRangeEyedropperEnabled = value;
-            if (value) CancelLocalDrag();
+            if (value) ResetLocalDrag();
             if (!GeometryEditing) UpdateCanvasCursor(lastHoverCanvasPoint);
             DrawLocalOverlay();
         }
@@ -113,7 +114,7 @@ public sealed partial class PhotoCanvas
         var modeChanged = localEditMode != mode;
         if (modeChanged)
         {
-            CancelLocalDrag();
+            ResetLocalDrag();
             if (mode != LocalCanvasEditMode.None)
             {
                 pendingZoomClick = false;
@@ -511,7 +512,7 @@ public sealed partial class PhotoCanvas
                 break;
         }
 
-        CancelLocalDrag();
+        ResetLocalDrag();
         DrawLocalOverlay();
         return true;
     }
@@ -522,7 +523,18 @@ public sealed partial class PhotoCanvas
         else if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
-    private void CancelLocalDrag()
+    // 放弃进行中的拖动。拖动时的预览已经写进设置，由窗口收到通知后还原。
+    internal bool CancelLocalDrag()
+    {
+        if (localDragKind == LocalDragKind.None) return false;
+        ResetLocalDrag();
+        ReleasePointerCapture();
+        LocalDragCancelled?.Invoke();
+        DrawLocalOverlay();
+        return true;
+    }
+
+    private void ResetLocalDrag()
     {
         localDragKind = LocalDragKind.None;
         localDragInitialLinear = null;
