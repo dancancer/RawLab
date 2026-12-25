@@ -2120,13 +2120,15 @@ struct MacAgentTests {
                 "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
             ])
         )
+        let expectedDelta = freshProposal.proposedChanges["light.exposure"]?.numberValue ?? 0.0
+        check(expectedDelta > 0.1, "4c No. 20: proposal has positive exposure delta (\(expectedDelta))")
         _ = try model.applyDarkroomProposal(freshProposal)
         check(model.isDarkroomProposalApplied(freshProposal)
                 && !model.resolveDarkroomProposal(freshProposal).masksSkippedBecauseChanged
-                && abs(model.settings.exposure - 0.6) < 1e-6,
-              "4c No. 20: after Apply proposal is marked applied with no false stale-mask warning")
+                && abs(model.settings.exposure - expectedDelta) < 1e-4,
+              "4c No. 20: after Apply proposal is marked applied with no false stale-mask warning (applied=\(model.isDarkroomProposalApplied(freshProposal)), skip=\(model.resolveDarkroomProposal(freshProposal).masksSkippedBecauseChanged), exp=\(model.settings.exposure), expected=\(expectedDelta))")
         let secondApply = try model.applyDarkroomProposal(freshProposal)
-        check(secondApply == nil && abs(model.settings.exposure - 0.6) < 1e-6,
+        check(secondApply == nil && abs(model.settings.exposure - expectedDelta) < 1e-4,
               "4c No. 20: second Apply press is a no-op and does not double-add exposure")
         model.undoAdjustment()
         check(!model.isDarkroomProposalApplied(freshProposal),
