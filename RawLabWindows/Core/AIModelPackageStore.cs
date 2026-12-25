@@ -146,9 +146,7 @@ internal sealed partial class AIModelPackageStore
             throw new AIModelPackageException(AIModelPackageErrorCode.InsufficientDiskSpace, requiredBytes: required, availableBytes: available);
     }
 
-    internal async Task<string> DownloadAndInstallAsync(
-        CancellationToken cancellationToken = default,
-        Action<AIModelInstallPhase>? onProgress = null)
+    private async Task<string> InstallAsync(CancellationToken cancellationToken, Action<AIModelInstallPhase>? onProgress)
     {
         if (Descriptor is not { } descriptor)
             throw new AIModelPackageException(AIModelPackageErrorCode.InvalidCatalog, "AI model catalog unavailable");

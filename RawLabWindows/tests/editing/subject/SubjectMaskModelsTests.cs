@@ -39,8 +39,10 @@ public sealed class SubjectMaskModelsTests : IDisposable
         if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
     }
 
-    private AIModelPackageStore Store(bool resume = true) => new(root, descriptor, availableSpaceProvider: _ => ulong.MaxValue,
-        httpClientFactory: () => new HttpClient(server, disposeHandler: false), resumeDownloads: resume);
+    private AIModelPackageStore Store(bool resume = true, Action? beforeUnpack = null) => new(root, descriptor, availableSpaceProvider: _ => ulong.MaxValue,
+        onBeforeUnpack: beforeUnpack, httpClientFactory: () => new HttpClient(server, disposeHandler: false), resumeDownloads: resume);
+
+    private string Part => Path.Combine(root, "partial-" + descriptor.ArchiveSha256);
 
     /// <summary>给出 <see cref="CutAfter"/> 个字节后断开；记下每次要的起点。</summary>
     private sealed class Server(byte[] archive) : HttpMessageHandler
@@ -133,12 +135,65 @@ public sealed class SubjectMaskModelsTests : IDisposable
         Assert.Equal(0, Store().UsedBytes());
 
         server.RangeShift = 0;
-        var part = Path.Combine(root, "partial-" + descriptor.ArchiveSha256);
-        File.WriteAllBytes(part, new byte[100_000]);
+        File.WriteAllBytes(Part, new byte[100_000]);
         Assert.Equal(AIModelPackageErrorCode.ArchiveDigestMismatch, await Fails(Store().DownloadAndInstallAsync()));
-        Assert.False(File.Exists(part));
+        Assert.False(File.Exists(Part));
         await Store().DownloadAndInstallAsync();
         Assert.NotNull(Store().InstalledPackageDirectory());
+    }
+
+    /// <summary>不续传的是 AI 降噪模型，用的是同一个仓库。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CheckingAndInstallingLeaveTheCallingThreadFree(bool resume)
+    {
+        if (resume)
+        {
+            // 上次已经下完，只是没有装好：没有网络可等，也不能在调用的线程上接着做。
+            Directory.CreateDirectory(root);
+            File.WriteAllBytes(Part, archive);
+        }
+        using var returned = new ManualResetEventSlim();
+        var returnedFirst = false;
+        var store = Store(resume, beforeUnpack: () => returnedFirst = returned.Wait(TimeSpan.FromSeconds(5)));
+        List<AIModelInstallPhaseKind> phases = [], onCaller = [];
+        Task<string>? install = null;
+        Thread? caller = null;
+        caller = new Thread(() =>
+        {
+            install = store.DownloadAndInstallAsync(onProgress: step => (Thread.CurrentThread == caller ? onCaller : phases).Add(step.Kind));
+            returned.Set();
+        });
+        caller.Start();
+        caller.Join();
+        Assert.Equal(await install!, store.InstalledPackageDirectory());
+        Assert.True(returnedFirst, "the call returned only after the installation");
+        Assert.Empty(onCaller);
+        Assert.Equal([AIModelInstallPhaseKind.Verifying, AIModelInstallPhaseKind.Installing], phases.Where(kind => kind != AIModelInstallPhaseKind.Downloading));
+        Assert.Equal(resume ? 0 : 1, server.Starts.Count);
+    }
+
+    [Fact]
+    public async Task ANewDownloadWaitsUntilTheCancelledInstallationHasStopped()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var unpacking = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        var store = Store(beforeUnpack: () => { unpacking.Set(); goOn.Wait(TimeSpan.FromSeconds(5)); });
+        var first = store.DownloadAndInstallAsync(cancellation.Token);
+        Assert.True(unpacking.Wait(TimeSpan.FromSeconds(5)));
+        cancellation.Cancel();
+        using var begun = new ManualResetEventSlim();
+        using var cancelledWhileWaiting = new CancellationTokenSource(50);
+        Assert.Equal(AIModelPackageErrorCode.Cancelled, await Fails(store.DownloadAndInstallAsync(cancelledWhileWaiting.Token, _ => begun.Set())));
+        var second = store.DownloadAndInstallAsync(onProgress: _ => begun.Set());
+        Assert.False(begun.Wait(200));
+        goOn.Set();
+        Assert.Equal(AIModelPackageErrorCode.Cancelled, await Fails(first));
+        Assert.Equal(await second, store.InstalledPackageDirectory());
+        // 第一次已经下完的文件留着，不用再下载。
+        Assert.Single(server.Starts);
     }
 
     [Fact]
