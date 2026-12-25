@@ -475,21 +475,31 @@ private slots:
         QImage image(3000, 1000, QImage::Format_RGB888);
         image.fill(QColor(200, 100, 50));
         QVERIFY(image.save(path));
-        DarkroomState state;
-        state.params.rasterInput = true;
-        SubjectMaskRequest request;
-        request.photoPath = path.toStdString();
-        request.rasterPhoto = true;
-        request.gpuMode = SONY2FUJI_GPU_OFF;
-        const CatalogRepository catalog;
-        request.editStateJson = buildSessionEditStateJson(subjectPictureState(state, catalog), catalog, true, path, nullptr);
         QString error;
-        const QImage rendered = renderSubjectPicture(request, &error);
+        const QImage rendered = ordinaryPicture(path, &error);
         QVERIFY2(!rendered.isNull(), qPrintable(error));
         QCOMPARE(rendered.width(), 2048);
         QVERIFY(std::abs(rendered.height() - 683) <= 1);
-        const QColor middle = rendered.pixelColor(1000, 300);
-        QVERIFY(std::abs(middle.red() - 200) <= 2 && std::abs(middle.green() - 100) <= 2 && std::abs(middle.blue() - 50) <= 2);
+        QVERIFY(near(rendered.pixelColor(1000, 300), QColor(200, 100, 50), 2));
+    }
+
+    // 带增益图的手机 HDR 照片在编辑器里能打开，就要能选择主体；识别用的是看到的那张 SDR 图。
+    void phoneHdrPhotoUsesItsSdrImage_data() {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<bool>("chart");
+        QTest::newRow("Apple gain map") << QStringLiteral("chart-apple-gainmap.heic") << true;
+        QTest::newRow("ISO gain map") << QStringLiteral("chart-iso-gainmap.heic") << true;
+        QTest::newRow("Apple JPEG") << QStringLiteral("apple-legacy-macos26.jpg") << false;
+    }
+    void phoneHdrPhotoUsesItsSdrImage() {
+        QFETCH(QString, file);
+        QFETCH(bool, chart);
+        QString error;
+        const QImage rendered = ordinaryPicture(QStringLiteral(RAWLAB_SOURCE_ROOT "/lutools/tests/fixtures/hdr/") + file, &error);
+        QVERIFY2(!rendered.isNull(), qPrintable(error));
+        if (!chart) return;
+        QCOMPARE(rendered.size(), QSize(128, 64));
+        QVERIFY(near(rendered.pixelColor(56, 16), QColor(118, 118, 118), 5));  // 线性 0.18 的灰，HDR 版本亮到 4 倍
     }
 
 private:
@@ -503,6 +513,20 @@ private:
     }
     static QImage picture(const DarkroomState& state, const CatalogRepository& catalog) {
         return renderSubjectPicture(requestFor(state, catalog));
+    }
+    static QImage ordinaryPicture(const QString& path, QString* error) {
+        DarkroomState state;
+        state.params.rasterInput = true;
+        SubjectMaskRequest request;
+        request.photoPath = path.toStdString();
+        request.rasterPhoto = true;
+        request.gpuMode = SONY2FUJI_GPU_OFF;
+        const CatalogRepository catalog;
+        request.editStateJson = buildSessionEditStateJson(subjectPictureState(state, catalog), catalog, true, path, nullptr);
+        return renderSubjectPicture(request, error);
+    }
+    static bool near(const QColor& a, const QColor& b, int limit) {
+        return std::abs(a.red() - b.red()) <= limit && std::abs(a.green() - b.green()) <= limit && std::abs(a.blue() - b.blue()) <= limit;
     }
 };
 

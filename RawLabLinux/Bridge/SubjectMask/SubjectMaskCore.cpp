@@ -152,7 +152,7 @@ QImage renderSubjectPicture(const SubjectMaskRequest& request, QString* errorOut
     options.interactive_preview = 1;  // RAW 按一半分辨率解码，画面位置不变
     options.viewport_preview = 1;
     if (request.rasterPhoto) {
-        status = sony2fuji_load_display_image(request.photoPath.c_str(), &raster);
+        status = sony2fuji_load_display_sdr_base(request.photoPath.c_str(), 0u, &raster, nullptr, nullptr, nullptr);
         if (status != SONY2FUJI_STATUS_OK || raster.data == nullptr) return failed("Decode", status);
         options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
         options.input_pixel_format = raster.pixel_format;
