@@ -44,7 +44,7 @@ source "$HOME/.config/rawlab/website-env.sh"
 
 2. 在 `$RAWLAB_WEBSITE_DIR` 更新以下文件：
    - `package.json`：更新 `"version"`；
-   - `src/data/releases.ts`：同步版本号、构建号、发布日期、亮点摘要及 9 个用户下载资产（macOS `arm64` ZIP、macOS `x86_64` ZIP、Windows Setup EXE、Windows Manual ZIP、Android APK、iOS Unsigned IPA、Source Tarball、`SHA256SUMS.txt`、`BUILD-PROVENANCE.json`）的精确 URL 与字节数；
+   - `src/data/releases.ts`：同步版本号、构建号、发布日期、亮点摘要及 10 个用户下载资产（macOS `arm64` ZIP、macOS `x86_64` ZIP、Windows Setup EXE、Windows Manual ZIP、Linux AppImage（标注“测试版 / beta”）、Android APK、iOS Unsigned IPA、Source Tarball、`SHA256SUMS.txt`、`BUILD-PROVENANCE.json`）的精确 URL 与字节数；
    - `src/data/i18n.ts` 及相关页面模板（`src/components/pages/{Home,Color,Download,Changelog,Developers}Page.astro`）中的版本角标与标题；
    - `ChangelogPage.astro`：置顶最新版本的双语变更条目，保留历史归档。
 
