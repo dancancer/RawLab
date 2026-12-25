@@ -499,10 +499,14 @@ GlesPhotoRenderer::~GlesPhotoRenderer() = default;
 GpuRenderOutcome GlesPhotoRenderer::renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
     GpuRenderOutcome outcome;
-    try {
-        (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
-    } catch (const std::bad_alloc& error) {
-        outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, error.what()};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        outcome = {};
+        try {
+            (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
+        } catch (const std::bad_alloc& error) {
+            outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, error.what()};
+        }
+        if (outcome.failure != GpuFailureKind::OutOfMemory || attempt > 0 || !requestGpuMemoryYield()) break;
     }
     return outcome;
 }

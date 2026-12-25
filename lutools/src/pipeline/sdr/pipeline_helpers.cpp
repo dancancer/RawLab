@@ -1,4 +1,5 @@
 #include "pipeline/sdr/pipeline.h"
+#include "base/gpu_memory_budget.h"
 
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/lut_parser.h"
@@ -181,6 +182,7 @@ void Pipeline::releaseCaches() noexcept {
         runtime_->releaseGpuSourceCaches();
         runtime_->releaseGpuWorkspaces();
     }
+    (void)requestGpuMemoryYield();
 }
 
 uint64_t Pipeline::computeSourceIdentityKey(

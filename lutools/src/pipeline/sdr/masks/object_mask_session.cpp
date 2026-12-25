@@ -20,6 +20,7 @@ using subject::kMiB;
 
 constexpr size_t kRememberedAnswers = 1 + kMaxPoints;  // 每个 256 KB；一条最长的提示正好记得下
 constexpr const char* kSource = "sam2.1-small/object/1;edge=";
+constexpr uint64_t kFineResidentMarginBytes = 1024 * kMiB;  // 常驻精细模型额外预留 1 GiB 余量
 
 Result failure(Outcome outcome, std::string message = {}) {
     Result result;
@@ -110,6 +111,15 @@ Runtime hardwareRuntime(const std::string& device) {
 #elif defined(SONY2FUJI_ENABLE_SUBJECT_MASK)
     runtime.hardware = subject::hardwareRuntime();
     runtime.networks = ai::objectNetworks(device);
+    if (runtime.networks.runFineModel) {
+        auto runFine = runtime.networks.runFineModel;
+        runtime.hardware.run = [runFine = std::move(runFine)](
+                                   const std::string& path, int inputSize, const std::string&,
+                                   const std::function<void(float*)>& fillInput,
+                                   const std::function<bool()>& shouldStop) {
+            return runFine(path, inputSize, fillInput, shouldStop);
+        };
+    }
     runtime.findModel = [](const std::string& directory) { return ai::findObjectModel(directory, "onnx-mixed"); };
 #if defined(__ANDROID__)
     runtime.encodeBytes = 2200 * kMiB;  // 骁龙 8+ Gen 1 实测 1.88 GB
@@ -144,6 +154,8 @@ Session::Session(const OpenRequest& request, Runtime runtime)
     for (uint32_t y = 0; y < from.height; ++y) std::memcpy(pixels_.data() + y * rowBytes, from.pixels + y * from.rowBytes, rowBytes);
     picture_ = {pixels_.data(), from.width, from.height, rowBytes, from.channels, from.bgr};
 }
+
+Session::~Session() { releaseFineModel(); }
 
 std::unique_ptr<Session> Session::open(const OpenRequest& request, Runtime runtime, Result& result) {
     std::unique_ptr<Session> session(new Session(request, std::move(runtime)));
@@ -180,17 +192,34 @@ bool Session::enoughFor(uint64_t bytes) const {
     return !available || *available >= bytes;
 }
 
-ObjectRun Session::encode(const Crop& crop, Stop& stop, ai::ObjectFeatures& features) const {
+// 仅在显存充裕时保持桌面精细模型常驻：需要至少（本档峰值 + 下一张照片编码器 + 1 GiB）余量。
+// 安卓绝不常驻；查不到显存数值（如 Linux 核显）绝不常驻。
+bool Session::canKeepFineModel(uint64_t peakBytes) const {
+    if (runtime_.networks.releaseBeforeLargeModels) return false;
+    if (!runtime_.networks.releaseFineModel) return false;
+    if (runtime_.networks.fineMask) return true;
+    const auto live = runtime_.hardware.liveAvailableBytes();
+    const auto available = live ? live : runtime_.hardware.availableBytes(device_);
+    if (!available) return false;
+    return *available >= peakBytes + runtime_.encodeBytes + kFineResidentMarginBytes;
+}
+
+ObjectRun Session::encode(const Crop& crop, Stop& stop, ai::ObjectFeatures& features) {
     ObjectRun run{SubjectRunStatus::OutOfMemory, "Not enough memory to read the picture"};
     for (const bool saving : {false, true}) {
         const uint64_t needed = saving ? runtime_.savingEncodeBytes : runtime_.encodeBytes;
         if (saving && needed == 0u) break;
+        if (!enoughFor(needed)) {
+            releaseFineModel();
+            (void)requestGpuMemoryYield();
+        }
         if (!enoughFor(needed)) continue;
         run = stop.settled(runtime_.networks.encode(
             model_.encoder, saving, [&](float* input) { subject::fillNetworkInput(picture_, crop, kNetworkSize, input); }, stop.check(), features));
         // 报错文字随驱动变化，内存不够不一定认得出来，所以除了明确与内存无关的，都换省显存的跑法再试一次。
         if (run.status != SubjectRunStatus::OutOfMemory && run.status != SubjectRunStatus::Failed) break;
         if (stop.cancelled()) break;
+        releaseFineModel();
     }
     return run;
 }
@@ -218,7 +247,12 @@ ObjectRun Session::warmUp(Stop& stop) {
     return decode(features_, blank, stop, ignored);
 }
 
+void Session::releaseFineModel() {
+    if (runtime_.networks.releaseFineModel) runtime_.networks.releaseFineModel();
+}
+
 void Session::release() {
+    releaseFineModel();
     runtime_.networks.release();
     decoderLoaded_ = false;
 }
@@ -293,12 +327,17 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
         return {};
     }
     const subject::Runtime& hardware = runtime_.hardware;
+    bool triedFineModel = false;
     for (int level = static_cast<int>(options.fineLevel); level >= 0; --level) {
         const auto [size, peakBytes] = subject::spec(static_cast<subject::Level>(level));
         const std::string name = "birefnet-" + std::to_string(size);
         const std::string path = hardware.modelPath(options.fineModelDirectories[static_cast<size_t>(level)], size);
         if (path.empty()) continue;
-        if (!enoughFor(peakBytes)) release();
+        triedFineModel = true;
+        if (!enoughFor(peakBytes)) {
+            release();
+            (void)requestGpuMemoryYield();
+        }
         if (!enoughFor(peakBytes)) {
             append(notes, name, "Not enough memory");
             continue;
@@ -306,13 +345,23 @@ Session::Refined Session::refineWithNetwork(const Selection& coarse, const float
         const int side = size;
         const ai::SubjectRun run = stop.settled(hardware.run(
             path, side, device_, [&](float* input) { subject::fillNetworkInput(picture_, crop, side, input); }, stop.check()));
-        if (stop.cancelled()) return {};
-        if (run.status == SubjectRunStatus::Ok) return refined(fitToCrop(run.mask.data(), size, crop), name);
+        if (stop.cancelled()) {
+            releaseFineModel();
+            return {};
+        }
+        if (run.status == SubjectRunStatus::Ok) {
+            if (!canKeepFineModel(peakBytes)) releaseFineModel();
+            return refined(fitToCrop(run.mask.data(), size, crop), name);
+        }
         append(notes, name, run.message);
-        if (run.status == SubjectRunStatus::Unsupported) break;
-        // 失败多半是内存不够（见 subject::detect），所以放掉小模型，再低一档试。
+        if (run.status == SubjectRunStatus::Unsupported) {
+            releaseFineModel();
+            break;
+        }
+        // 失败多半是内存不够（见 subject::detect），所以放掉小模型与精细模型，再低一档试。
         release();
     }
+    if (!triedFineModel) releaseFineModel();
     return {};
 }
 

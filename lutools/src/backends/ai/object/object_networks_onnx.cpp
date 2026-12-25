@@ -187,6 +187,69 @@ ObjectNetworks objectNetworks(const std::string& device) {
     };
     networks.release = [decoder] { decoder->reset(); };
     networks.releaseBeforeLargeModels = kBackend == Backend::WebGpu;
+    // 桌面端（Windows / Linux）由 objectNetworks 持有常驻 BiRefNet；安卓保持今日行为（每次单次加载即放）。
+    if (kBackend != Backend::WebGpu) {
+        auto fine = FineNetworkCache<OnnxGraph>::create();
+        networks.runFineModel = [device, fine](const std::string& path, int inputSize,
+                                               const std::function<void(float*)>& fillInput,
+                                               const std::function<bool()>& shouldStop) {
+            const FineNetworkKey key{path, inputSize, device};
+            return fine->run(
+                key, fillInput, shouldStop,
+                [](const FineNetworkKey& wanted) {
+                    std::optional<DirectMLAdapter> chosen;
+                    if (!wanted.device.empty()) {
+                        chosen = kBackend == Backend::DirectML ? findDirectMLAdapter(wanted.device) : findLinuxAiAdapter(wanted.device);
+                    }
+                    return std::make_unique<OnnxGraph>(
+                        wanted.path, GraphKind::SubjectMask, wanted.inputSize, kBackend,
+                        AIExecution{chosen ? &*chosen : nullptr, nullptr});
+                },
+                [](OnnxGraph& graph, const std::function<void(float*)>& fill, const std::function<bool()>& stop) {
+                    SubjectRun result;
+                    bool stopped = false;
+                    try {
+                        fill(graph.inputSlotData(0, 0));
+                        if (stop && stop()) {
+                            result.status = SubjectRunStatus::Stopped;
+                            result.message = "Stopped before running the fine edge model";
+                            return result;
+                        }
+                        StopWatch watch([&graph] { graph.terminate(); }, stop);
+                        try {
+                            const float* output = graph.runSlot(0);
+                            stopped = watch.finish();
+                            if (stopped || (stop && stop())) {
+                                result.status = SubjectRunStatus::Stopped;
+                                result.message = "Stopped during fine edge model run";
+                                return result;
+                            }
+                            result.mask.assign(output, output + graph.outputElementCount());
+                            result.status = SubjectRunStatus::Ok;
+                        } catch (...) {
+                            stopped = watch.finish();
+                            throw;
+                        }
+                    } catch (const std::bad_alloc&) {
+                        result.status = SubjectRunStatus::OutOfMemory;
+                        result.message = "Out of memory";
+                    } catch (const ModelContractError& error) {
+                        result.status = SubjectRunStatus::BadModel;
+                        result.message = error.what();
+                    } catch (const std::exception& error) {
+                        result.status = stopped ? SubjectRunStatus::Stopped : classifySubjectError(error.what());
+                        result.message = error.what();
+                    }
+                    return result;
+                },
+                classifySubjectError);
+        };
+        networks.releaseFineModel = [fine] { (void)fine->release(); };
+        networks.release = [decoder, fine] {
+            (void)fine->release();
+            decoder->reset();
+        };
+    }
     return networks;
 }
 }

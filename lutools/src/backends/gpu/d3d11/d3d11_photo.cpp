@@ -336,6 +336,7 @@ bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, Color
         planned = planned || attemptPlanned;
         plan = attemptPlanned ? impl_->lastPlan : GpuExecutionPlan{};
         if (outcome.fault != GpuBackendFault::VramBudget) return GpuTierAttempt::Done;
+        (void)requestGpuMemoryYield();
         if (outcome.failure == GpuFailureKind::OutOfMemory) {
             if (impl_) {
                 impl_->releaseSourceCache();

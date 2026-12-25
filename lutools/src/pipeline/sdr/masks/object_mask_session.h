@@ -63,6 +63,7 @@ public:
     Result refine(const Prompt& prompt, const RefineOptions& options, const std::function<bool()>& cancelled);
     // 放掉模型，留着照片、特征和答案。不排队：别的会话在跑也能马上放。
     void idle();
+    ~Session();
 
 private:
     class Stop;
@@ -75,9 +76,11 @@ private:
 
     Session(const OpenRequest& request, Runtime runtime);
     bool enoughFor(uint64_t bytes) const;
-    ai::ObjectRun encode(const subject::Crop& crop, Stop& stop, ai::ObjectFeatures& features) const;
+    bool canKeepFineModel(uint64_t peakBytes) const;
+    ai::ObjectRun encode(const subject::Crop& crop, Stop& stop, ai::ObjectFeatures& features);
     ai::ObjectRun decode(const ai::ObjectFeatures& features, const Question& question, Stop& stop, std::vector<float>& logits);
     ai::ObjectRun warmUp(Stop& stop);
+    void releaseFineModel();
     void release();
     const Answer* remembered(const Prompt& prompt, size_t count);
     std::optional<Result> answer(const Prompt& prompt, Stop& stop, const float*& logits);
