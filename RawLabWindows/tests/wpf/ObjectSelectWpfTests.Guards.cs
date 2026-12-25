@@ -214,6 +214,8 @@ public sealed partial class ObjectSelectWpfTests
                 languagePreferencePath: window.Paths.LanguagePreferencePath,
                 usageAnalytics: TestWindowState.CreateDisabledAnalytics(window.Paths),
                 appPaths: window.Paths);
+            dialog.SelectedCategoryIndex = 1;
+            dialog.Show();
             var aiGpuCombo = WpfTestHost.Descendants<ComboBox>(dialog)
                 .Single(c => c.SelectedValuePath == "DeviceID");
             aiGpuCombo.SelectedValue = targetDeviceId;
@@ -249,5 +251,55 @@ public sealed partial class ObjectSelectWpfTests
         Assert.False(window.ObjectSelectStateForTests.IsOpen);
         Assert.Single(editor.Layers);
         WpfTestHost.PumpUntil(() => editor.Core.Calls.LastOrDefault() == "close");
+    });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void NormalX3fOverlayUsesLegacyWithoutLensOrAiDenoiseAndKeepsPhotoSettings() => WpfTestHost.Run(() =>
+    {
+        using var editor = new Editor();
+        var window = editor.Window;
+        var x3fPath = editor.Photo("sample.x3f");
+        File.WriteAllBytes(x3fPath, [0x46, 0x4F, 0x56, 0x62]);
+        window.CurrentFile = x3fPath;
+        Assert.Equal(x3fPath, window.CurrentFile);
+
+        window.Settings.X3fMode = X3fMode.Normal;
+        window.Settings.Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true);
+        window.Settings.AIDenoiseEnabled = true;
+        window.ObjectMaskOverlayOverrideForTests = null;
+        window.RenderObjectOverlayBitmapForTests = () => editor.OverlayBitmap;
+
+        editor.OpenObjectTool();
+        editor.ClickAt(0.5, 0.5);
+        WpfTestHost.PumpUntil(() => window.ResultCanvas.ObjectSelectOverlayBitmapForTests != null &&
+            window.LastObjectOverlaySettingsForTests != null);
+
+        var shown = window.LastObjectOverlaySettingsForTests!;
+        Assert.Equal(X3fMode.Legacy, shown.X3fMode);
+        Assert.False(shown.Lens.Enabled);
+        Assert.False(shown.AIDenoiseEnabled);
+        // 照片自身设置不得被改写。
+        Assert.Equal(X3fMode.Normal, window.Settings.X3fMode);
+        Assert.True(window.Settings.Lens.Distortion);
+        Assert.True(window.Settings.Lens.Tca);
+        Assert.True(window.Settings.Lens.Vignetting);
+        Assert.True(window.Settings.AIDenoiseEnabled);
+
+        // Legacy 模式 X3F 保留镜头校正，仅关闭 AI 降噪。
+        window.CancelObjectSelectForTests();
+        window.Settings.X3fMode = X3fMode.Legacy;
+        window.Settings.Lens = new LensSettings(Distortion: true);
+        window.Settings.AIDenoiseEnabled = true;
+        editor.OpenObjectTool();
+        editor.ClickAt(0.5, 0.5);
+        WpfTestHost.PumpUntil(() => window.ResultCanvas.ObjectSelectOverlayBitmapForTests != null &&
+            window.LastObjectOverlaySettingsForTests?.Lens.Distortion == true);
+
+        Assert.Equal(X3fMode.Legacy, window.LastObjectOverlaySettingsForTests!.X3fMode);
+        Assert.True(window.LastObjectOverlaySettingsForTests.Lens.Distortion);
+        Assert.False(window.LastObjectOverlaySettingsForTests.AIDenoiseEnabled);
+        Assert.True(window.Settings.AIDenoiseEnabled);
     });
 }

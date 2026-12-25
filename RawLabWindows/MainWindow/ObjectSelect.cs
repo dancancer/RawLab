@@ -58,6 +58,7 @@ public partial class MainWindow
     internal bool HasObjectOverlayEngineForTests => Volatile.Read(ref objectOverlayEngine) != null;
     internal int ObjectOverlayEngineCreationCountForTests => objectOverlayEngineCreationCount;
     internal int ObjectOverlayThreadForTests { get; private set; }
+    internal Adjustments? LastObjectOverlaySettingsForTests { get; private set; }
     internal Func<BitmapSource?>? RenderObjectOverlayBitmapForTests { get; set; }
     internal void SelectObjectForTests() => SelectObject();
     internal void FinishObjectSelectForTests() => FinishObjectSelect();
@@ -395,6 +396,13 @@ public partial class MainWindow
             name: "",
             components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, raster: selection.Raster)]);
         var shown = documentController.Settings.Clone();
+        // 选区只要照片的长宽比：普通模式要解码整张 X3F 才知道尺寸，Legacy 读文件头就有。
+        if (PhotoInput.IsNormalX3f(file, shown))
+        {
+            shown.X3fMode = X3fMode.Legacy;
+            shown.Lens = new LensSettings();
+        }
+        shown.AIDenoiseEnabled = false;
         shown.LocalMasks = new LocalMaskStackSettings([layer]);
         var lut = documentController.Lut;
         var gpuMode = RequestedGpuMode;
@@ -418,6 +426,7 @@ public partial class MainWindow
             {
                 if (epoch != Interlocked.Read(ref objectOverlayRequestEpoch)) return;
                 ObjectOverlayThreadForTests = Environment.CurrentManagedThreadId;
+                LastObjectOverlaySettingsForTests = shown;
                 var engine = Volatile.Read(ref objectOverlayEngine);
                 if (engine == null)
                 {
