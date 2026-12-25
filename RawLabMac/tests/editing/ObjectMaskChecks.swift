@@ -515,6 +515,60 @@ extension SubjectMaskChecks {
         try check(model.maskOverlayRequestedLayerID == model.selectedMaskLayerID && model.selectedMaskLayerID != layer2.id,
                   "deleteMaskLayer refreshes overlay to surviving selected layer")
 
+        // 6. 外部热重载与 Agent 编辑新增蒙版图层时，不得抢走用户当前选中的图层和组件；叠加也保持在原选中图层。
+        model.selectMaskLayer(id: layer1.id)
+        let selectedCompID = model.settings.localMaskSettings.layers.first { $0.id == layer1.id }!.components.last!.id
+        model.selectedMaskComponentID = selectedCompID
+        try saved(model)
+        try wait("layer1 overlay before outside edit") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+
+        // 6a. 模拟外部进程写入新增图层并热重载
+        let externalStore = try MacEditPersistence(directory: model.editDirectory)
+        let identity = try OriginalFileIdentity(model.file!)
+        var externalSettings = model.settings
+        let extComp = LocalMaskComponent(id: "ext-comp-1", op: .add, enabled: true, inverted: false, opacity: 100.0,
+                                         payload: .radial(LocalMaskRadial(center: .init(x: 0.8, y: 0.8), radiusX: 0.15, radiusY: 0.15)))
+        let extLayer = LocalMaskLayer(id: "ext-layer-1", name: "External", enabled: true, inverted: false, amount: 100.0,
+                                      components: [extComp], adjustments: LocalMaskAdjustments())
+        externalSettings.localMaskSettings.layers.append(extLayer)
+        let savedExt = try externalStore.saveState(identity: identity, state: MacPhotoEditState(settings: externalSettings, filmID: model.selectedFilmID))
+        model.evaluateExternalEditsRecord(savedExt)
+        try wait("overlay after outside edit") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.settings.localMaskSettings.layers.contains { $0.id == "ext-layer-1" }, "outside edit added new layer")
+        try check(model.selectedMaskLayerID == layer1.id && model.selectedMaskComponentID == selectedCompID,
+                  "outside edit adding a layer leaves selected layer and component alone")
+        try check(model.maskOverlayRequestedLayerID == layer1.id,
+                  "outside edit keeps overlay on the user's selected layer")
+
+        // 6b. 模拟 Agent 编辑在保留现有图层的同时新增一层
+        let preserved = model.settings.localMaskSettings.layers.map { l -> [String: Any] in
+            ["id": l.id, "name": l.name, "components": l.components.map { c -> [String: Any] in
+                switch c.payload {
+                case .raster: return ["kind": "raster", "id": c.id]
+                default: return ["kind": "radial_gradient", "id": c.id, "center_x": 0.5, "center_y": 0.5, "radius_x": 0.25, "radius_y": 0.25]
+                }
+            }]
+        }
+        let agentAdded: [String: Any] = [
+            "id": "agent-layer-1", "name": "Agent Layer",
+            "components": [["kind": "luminance_range", "low": 0.5, "high": 0.9]],
+            "adjustments": ["exposure": 0.2],
+        ]
+        _ = try MainActor.assumeIsolated {
+            try model.applyAgentMutation(
+                sessionID: "mask-selection-check",
+                changes: ["local.masks": preserved + [agentAdded]],
+                mode: "diff", units: "ui", confirmLargeJump: false,
+                sourceKind: .agentMCP, sourceNote: "Add one mask layer"
+            )
+        }
+        try wait("overlay after agent edit") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.settings.localMaskSettings.layers.contains { $0.id == "agent-layer-1" }, "agent edit added new layer")
+        try check(model.selectedMaskLayerID == layer1.id && model.selectedMaskComponentID == selectedCompID,
+                  "agent edit adding a layer leaves selected layer and component alone")
+        try check(model.maskOverlayRequestedLayerID == layer1.id,
+                  "agent edit keeps overlay on the user's selected layer")
+
         model.resetAllLocalMasks(); try saved(model)
     }
 
