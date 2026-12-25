@@ -1881,13 +1881,14 @@ struct MacAgentTests {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let photo = scratch.appendingPathComponent("scene.png")
-        try makeRichFixturePNG(at: photo)
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
         let model = EditorModel(
             lookDirectory: scratch.appendingPathComponent("Looks"),
             editDirectory: scratch.appendingPathComponent("Edits"),
             batchDirectory: scratch.appendingPathComponent("Batch"),
             presetDirectory: scratch.appendingPathComponent("Presets")
         )
+        model.updatePreviewLongEdge(400)
         model.open(photo)
         let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
         check(opened, "Finding 3 fixture opens")
@@ -2013,13 +2014,14 @@ struct MacAgentTests {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let photo = scratch.appendingPathComponent("scene.png")
-        try makeRichFixturePNG(at: photo)
+        try makeLargeGridFixturePNG(at: photo, width: 1200, height: 800)
         let model = EditorModel(
             lookDirectory: scratch.appendingPathComponent("Looks"),
             editDirectory: scratch.appendingPathComponent("Edits"),
             batchDirectory: scratch.appendingPathComponent("Batch"),
             presetDirectory: scratch.appendingPathComponent("Presets")
         )
+        model.updatePreviewLongEdge(400)
         model.open(photo)
         let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
         check(opened, "4c fixture opens")
@@ -2074,18 +2076,23 @@ struct MacAgentTests {
         check(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
               "4c No. 7: 5 slider steps resolve once per step and never re-decode unchanged image masks (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
 
-        // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且重新出块。
+        // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且像素同步更新。
+        model.schedule(forceExact: true)
+        let fittedReady = await waitUntil(15.0) { !model.busy && model.publishedResultTileRenderID == model.detailTileRenderID }
+        check(fittedReady, "4c No. 18: fitted preview catches up after slider steps")
         let tileReq = PhotoDetailRequest(
-            visibleRect: CGRect(x: 0.0, y: 0.0, width: 0.5, height: 0.5),
-            overscanRect: CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0),
-            zoomScale: 2.0,
-            baseScale: 1.0,
+            visibleRect: CGRect(x: 0.15, y: 0.15, width: 0.45, height: 0.45),
+            overscanRect: CGRect(x: 0.10, y: 0.10, width: 0.65, height: 0.65),
+            zoomScale: 1.0,
+            baseScale: 400.0 / 1200.0,
             maxOutputLongEdge: ViewportNative.defaultTileSize
         )
+        model.fullResolution = true
         model.updateDetailRequest(tileReq)
         let tilesBeforeIdle = await waitUntil(15.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
         check(tilesBeforeIdle, "4c No. 18: initial preview detail tiles load")
         let oldTileID = model.detailTileRenderID
+        let oldTileBytes = model.detailTiles.first?.cgImage?.dataProvider?.data as Data?
         _ = model.appendMaskLayer(payload: .radial(.init()), name: "Idle")
         check(model.detailTileRenderID != oldTileID,
               "4c No. 18: adding zero-effect mask layer while proposal preview active renews detailTileRenderID")
@@ -2094,6 +2101,10 @@ struct MacAgentTests {
                 && model.detailTiles.allSatisfy { $0.renderID == model.detailTileRenderID }
         }
         check(tilesAfterIdle, "4c No. 18: sharp tiles reload with renewed renderID after resolved preview changes")
+        let newTileBytes = model.detailTiles.first?.cgImage?.dataProvider?.data as Data?
+        check(oldTileBytes != nil && newTileBytes != nil && oldTileBytes != newTileBytes,
+              "4c No. 18: reloaded sharp tile pixels actually update after proposal mask is skipped")
+        model.fullResolution = false
         model.updateDetailRequest(nil)
 
         // No. 20: Apply 后提案标记为已应用：无误报警告、二次点击不重复叠加；Undo 后重新可应用。
