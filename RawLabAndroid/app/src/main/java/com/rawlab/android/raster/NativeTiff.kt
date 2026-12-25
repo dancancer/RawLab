@@ -2,6 +2,7 @@ package com.rawlab.android.raster
 
 import android.graphics.Bitmap
 import com.rawlab.android.R
+import com.rawlab.android.format.PhotoReadException
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
@@ -55,7 +56,7 @@ internal object NativeTiff {
     }
 
     private fun translateLimitError(error: IOException): IOException =
-        if (error.message == TIFF16_TOO_LARGE) IOException(AppStrings.text(R.string.message_tiff16_decode_limit), error)
+        if (error.message == TIFF16_TOO_LARGE) PhotoReadException(AppStrings.text(R.string.message_tiff16_decode_limit), error)
         else error
 
     private external fun nativeValidate(path: String)

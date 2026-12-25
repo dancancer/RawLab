@@ -293,7 +293,7 @@ if(APPLE)
     set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm src/backends/ai/object/object_networks_apple.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
 else()
-    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_sdr.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
 endif()
 list(APPEND CORE_SOURCES src/codecs/hdr/jpeg_mpf.cpp src/codecs/hdr/hdr_jpeg.cpp
     src/codecs/raw/proraw_source.cpp src/codecs/hdr/hdr_storage.cpp src/pipeline/hdr/hdr_stream.cpp)

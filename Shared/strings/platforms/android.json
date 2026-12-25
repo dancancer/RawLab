@@ -6864,6 +6864,16 @@
       "source": "相册",
       "types": []
     },
+    "open_failed_photo_kept": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "新照片没有打开，现在显示的仍是 {0}。",
+      "types": [
+        "s"
+      ]
+    },
     "open_file": {
       "file": "strings.xml",
       "formats": [],
@@ -11153,6 +11163,14 @@
       "fr": "Sélectionner plusieurs fichiers",
       "ja": "複数ファイルを選択",
       "zh-Hans": "文件多选"
+    },
+    "新照片没有打开，现在显示的仍是 {0}。": {
+      "de": "Das neue Foto wurde nicht geöffnet. {0} wird weiterhin angezeigt.",
+      "en": "The new photo was not opened. {0} is still shown.",
+      "es": "No se abrió la foto nueva. Se sigue mostrando {0}.",
+      "fr": "La nouvelle photo n’a pas été ouverte. {0} reste affichée.",
+      "ja": "新しい写真は開けませんでした。表示しているのは引き続き {0} です。",
+      "zh-Hans": "新照片没有打开，现在显示的仍是 {0}。"
     },
     "方向修正": {
       "de": "Ausrichtungskorrektur",

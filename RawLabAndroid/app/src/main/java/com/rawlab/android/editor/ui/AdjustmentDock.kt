@@ -613,7 +613,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         }
         }
         }
-        if (state.draft != null && !quickPresetsVisible) {
+        // 草稿要等预览画好才开始，画不出来时也得能从这里离开工具。
+        if ((toolOpen || state.draft != null) && !quickPresetsVisible) {
             Column {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

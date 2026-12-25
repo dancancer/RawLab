@@ -7,6 +7,11 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import com.rawlab.android.engine.NativeProcessingException
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportFormat
@@ -31,11 +36,11 @@ class BatchExportTest {
             val target = BatchTarget(PhotoIdentity("target"), input, input.name)
             val job = BatchJob(BatchSourceSnapshot(PhotoIdentity("source"), input, EditSettings()), listOf(target))
             fun runJob(render: (BatchTarget, EditSettings) -> String, shouldCancel: () -> Boolean): Triple<Boolean, Boolean, BatchRowStatus> {
-                var published = false
-                var disposed = false
-                val result = BatchRunner.run(job, render, { _, _, _ -> published = true }, shouldCancel,
-                    dispose = { disposed = true })
-                return Triple(published, disposed, result.rows.single().status)
+                val published = AtomicBoolean(false)
+                val disposed = AtomicBoolean(false)
+                val result = BatchRunner.run(job, render, { _, _, _ -> published.set(true) }, shouldCancel,
+                    dispose = { disposed.set(true) })
+                return Triple(published.get(), disposed.get(), result.rows.single().status)
             }
             val (earlyPublished, earlyDisposed, earlyStatus) = runJob(
                 { _, _ -> throw com.rawlab.android.engine.NativeProcessingException(
@@ -45,8 +50,8 @@ class BatchExportTest {
             assertFalse(earlyPublished)
             assertFalse(earlyDisposed)
             assertEquals(BatchRowStatus.CANCELLED, earlyStatus)
-            var cancelled = false
-            val (published, disposed, status) = runJob({ _, _ -> cancelled = true; "output" }, { cancelled })
+            val cancelled = AtomicBoolean(false)
+            val (published, disposed, status) = runJob({ _, _ -> cancelled.set(true); "output" }, cancelled::get)
             assertTrue(published)
             assertTrue(disposed)
             assertEquals(BatchRowStatus.SUCCESS, status)
@@ -66,7 +71,7 @@ class BatchExportTest {
                 settingsMode = BatchSettingsMode.PER_TARGET_FROZEN)
             val journal = BatchJournal(root)
             assertThrows(IllegalArgumentException::class.java) { journal.save(job.copy(settingsMode = BatchSettingsMode.UNIFORM_FROZEN)) }
-            val exposures = mutableListOf<Float>()
+            val exposures = CopyOnWriteArrayList<Float>()
             BatchRunner.run(job, render = { _, settings -> exposures += settings.exposure; Unit }, write = { _, _, _ -> },
                 shouldCancel = { exposures.size == 1 }, journal = journal)
             val restored = journal.load(job.id)!!
@@ -211,7 +216,7 @@ class BatchExportTest {
                 BatchTarget(PhotoIdentity("one"), File(root, "one.raw"), "one.raw"),
                 BatchTarget(PhotoIdentity("two"), File(root, "two.raw"), "two.raw"),
             ))
-            val disposed = mutableListOf<File>()
+            val disposed = CopyOnWriteArrayList<File>()
             val success = BatchRunner.run(job(), render = { target, _ ->
                 File(root, "${target.id}.payload").also { it.writeText("payload") }
             }, write = { payload, _, _ -> assertTrue(payload.isFile) }, dispose = { payload ->
@@ -236,11 +241,11 @@ class BatchExportTest {
             assertTrue(disposed.none(File::exists))
 
             disposed.clear()
-            var renders = 0
+            val renders = AtomicInteger(0)
             val cancelled = BatchRunner.run(job(), render = { target, _ ->
-                renders++
+                renders.incrementAndGet()
                 File(root, "${target.id}.cancelled").also { it.writeText("payload") }
-            }, write = { _, _, _ -> }, shouldCancel = { renders > 0 }, dispose = { payload ->
+            }, write = { _, _, _ -> }, shouldCancel = { renders.get() > 0 }, dispose = { payload ->
                 disposed += payload
                 assertTrue(payload.delete())
             })
@@ -313,18 +318,18 @@ class BatchExportTest {
             val job = BatchJob(source, (1..2).map { BatchTarget(PhotoIdentity("$it"), File(root, "$it.raw"), "$it.raw") }, outputFormat = ExportFormat.PNG)
             assertTrue(job.rows.all { it.outputName.endsWith(".png") })
             val journal = BatchJournal(root)
-            var renders = 0
-            var writes = 0
-            val updates = mutableListOf<BatchJob>()
-            val stopped = BatchRunner.run(job, { _, _ -> renders++; byteArrayOf(1) }, { _, _, _ -> },
-                shouldCancel = { renders == 1 }, journal = journal, didUpdate = { updates += it },
-                publish = { _, _, _, checkpoint -> writes++; checkpoint("content://output/$writes") })
+            val renders = AtomicInteger(0)
+            val writes = AtomicInteger(0)
+            val updates = CopyOnWriteArrayList<BatchJob>()
+            val stopped = BatchRunner.run(job, { _, _ -> renders.incrementAndGet(); byteArrayOf(1) }, { _, _, _ -> },
+                shouldCancel = { renders.get() == 1 }, journal = journal, didUpdate = { updates += it },
+                publish = { _, _, _, checkpoint -> checkpoint("content://output/${writes.incrementAndGet()}") })
             assertEquals(1, stopped.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertTrue(updates.any { it.rows[0].status == BatchRowStatus.PUBLISHING && it.rows[0].outputUri != null })
             assertEquals(listOf(job.id), journal.pending())
             assertEquals(source.settings, journal.load(job.id)!!.source.settings)
-            val resumed = BatchRunner.run(journal.load(job.id)!!, { _, _ -> byteArrayOf(1) }, { _, _, _ -> writes++ })
-            assertEquals(2, writes)
+            val resumed = BatchRunner.run(journal.load(job.id)!!, { _, _ -> byteArrayOf(1) }, { _, _, _ -> writes.incrementAndGet() })
+            assertEquals(2, writes.get())
             assertTrue(resumed.rows.all { it.status == BatchRowStatus.SUCCESS })
             val uncertain = job.withRows(job.rows.map { it.copy(status = BatchRowStatus.PUBLISHING) })
             journal.save(uncertain)
@@ -341,11 +346,11 @@ class BatchExportTest {
                     geometry = GeometrySettings(.1f, .2f, .6f, .8f, 1, true, false, 4.5f)))
             val targets = (1..6).map { BatchTarget(PhotoIdentity("target-$it"), File(root, "same.raw"), "same.raw") }
             var job = BatchJob(source, targets)
-            var settingsSeen = EditSettings()
-            job = BatchRunner.run(job, render = { _, settings -> settingsSeen = settings; ByteArray(1) }, write = { _, _, _ -> })
-            assertEquals(.75f, settingsSeen.exposure)
-            assertEquals(source.settings.denoise, settingsSeen.denoise)
-            assertEquals(source.settings.geometry, settingsSeen.geometry)
+            val settingsSeen = AtomicReference(EditSettings())
+            job = BatchRunner.run(job, render = { _, settings -> settingsSeen.set(settings); ByteArray(1) }, write = { _, _, _ -> })
+            assertEquals(.75f, settingsSeen.get().exposure)
+            assertEquals(source.settings.denoise, settingsSeen.get().denoise)
+            assertEquals(source.settings.geometry, settingsSeen.get().geometry)
             assertEquals(6, job.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertEquals(6, job.rows.map { it.outputName }.toSet().size)
         } finally { root.deleteRecursively() }
@@ -380,14 +385,14 @@ class BatchExportTest {
             assertEquals(stored.denoise, rawTarget.denoise)
             assertEquals(stored.exposure, rawTarget.exposure)
             assertEquals(stored, rasterSource.settingsFor(PhotoInputKind.RASTER))
-            var rendered: EditSettings? = null
+            val rendered = AtomicReference<EditSettings?>()
             BatchRunner.run(
                 BatchJob(rasterSource, listOf(BatchTarget(PhotoIdentity("raw-target"), File(root, "target.arw"),
                     "target.arw", inputKind = PhotoInputKind.RAW))),
-                render = { _, effective -> rendered = effective; ByteArray(1) },
+                render = { _, effective -> rendered.set(effective); ByteArray(1) },
                 write = { _, _, _ -> },
             )
-            assertEquals(rawTarget, rendered)
+            assertEquals(rawTarget, rendered.get())
 
             val rawSource = BatchSourceSnapshot(PhotoIdentity("raw-source"), File(root, "source.arw"),
                 stored, inputKind = PhotoInputKind.RAW)
@@ -410,22 +415,22 @@ class BatchExportTest {
             val source = BatchSourceSnapshot(PhotoIdentity("source"), File(root, "source.raw"), EditSettings())
             val targets = (1..6).map { BatchTarget(PhotoIdentity("target-$it"), File(root, "$it.raw"), "$it.raw") }
             var job = BatchJob(source, targets)
-            var failed = true
+            val failed = AtomicBoolean(true)
             job = BatchRunner.run(job, render = { target, _ ->
-                if (target.id == "target-3" && failed) throw IllegalStateException("fixture")
+                if (target.id == "target-3" && failed.get()) throw IllegalStateException("fixture")
                 ByteArray(1)
             }, write = { _, _, _ -> })
             assertEquals(5, job.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertEquals(1, job.rows.count { it.status == BatchRowStatus.FAILED })
             val successCount = job.rows.count { it.status == BatchRowStatus.SUCCESS }
-            failed = false
+            failed.set(false)
             job = BatchRunner.retryFailed(job, render = { _, _ -> ByteArray(1) }, write = { _, _, _ -> })
             assertEquals(6, job.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertEquals(successCount, 5)
 
             var cancelled = BatchJob(source, targets)
-            var renderedCount = 0
-            cancelled = BatchRunner.run(cancelled, render = { _, _ -> renderedCount++; ByteArray(1) }, write = { _, _, _ -> }, shouldCancel = { renderedCount >= 2 })
+            val renderedCount = AtomicInteger(0)
+            cancelled = BatchRunner.run(cancelled, render = { _, _ -> renderedCount.incrementAndGet(); ByteArray(1) }, write = { _, _, _ -> }, shouldCancel = { renderedCount.get() >= 2 })
             assertEquals(2, cancelled.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertTrue(cancelled.rows.drop(2).all { it.status == BatchRowStatus.CANCELLED })
         } finally { root.deleteRecursively() }
@@ -494,7 +499,7 @@ class BatchExportTest {
             store.save(savedLegacyTarget.identity, EditSettings(x3fMode = X3fMode.LEGACY))
             store.save(savedNormalTarget.identity, EditSettings(x3fMode = X3fMode.NORMAL))
 
-            val defaultCalls = mutableListOf<String>()
+            val defaultCalls = CopyOnWriteArrayList<String>()
             val resolver = BatchJob.x3fModeResolver(store::readState) { file ->
                 defaultCalls += file.name
                 when (file.name) {
@@ -508,7 +513,7 @@ class BatchExportTest {
 
             val targets = listOf(savedLegacyTarget, savedNormalTarget, unsavedNormalTarget, unsavedLegacyTarget, nonX3fTarget)
             val job = BatchJob(source, targets)
-            val rendered = mutableMapOf<String, EditSettings>()
+            val rendered = ConcurrentHashMap<String, EditSettings>()
             val finished = BatchRunner.run(
                 job,
                 render = { target, effective -> rendered[target.id] = effective; ByteArray(1) },
