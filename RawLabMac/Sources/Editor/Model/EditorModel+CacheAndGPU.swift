@@ -71,6 +71,7 @@ extension EditorModel {
         clearScopesCache()
         clearExportSizeEstimate()
         cancelAdjacentPrefetch()
+        releaseObjectSelectMemory()
         queue.async { [weak self] in
             if let self {
                 self.clearWarmSessionCache()

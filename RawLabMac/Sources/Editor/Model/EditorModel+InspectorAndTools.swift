@@ -130,6 +130,7 @@ extension EditorModel {
         if active != .maskRange && toolState.maskRangeEyedropperEnabled {
             cancelMaskRangeEyedropper()
         }
+        if active != .object { closeObjectSelect() }
     }
 
     var hslTargetEnabled: Bool {

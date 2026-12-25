@@ -308,6 +308,7 @@ struct EditorView: View {
             onCommandKeyDown: handleCommandShortcut,
             onEscape: {
                 if showsSnapshots { showsSnapshots = false; return true }
+                if showsPhotoWorkspace, model.objectSelect.state.isOpen { model.cancelObjectSelect(); return true }
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
                 if model.isMaskBrushStrokeActive {

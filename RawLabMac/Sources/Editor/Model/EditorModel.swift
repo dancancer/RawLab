@@ -207,6 +207,7 @@ final class EditorModel {
     let settingsState = SettingsState()
     let toolState = ToolState()
     var activeBrushPreview = ActiveBrushPreviewState()
+    var objectSelect = ObjectSelectTool()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
@@ -299,7 +300,7 @@ final class EditorModel {
     }
 
     enum CanvasProbeKind {
-        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
+        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin, object
     }
 
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }

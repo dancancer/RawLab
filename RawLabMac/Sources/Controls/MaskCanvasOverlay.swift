@@ -18,6 +18,7 @@ struct MaskCanvasOverlay: View {
     var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
 
     @State private var hoverViewPoint: CGPoint?
+    private var objectSelect: ObjectSelectCanvas { .init(model: model, imageRect: imageRect, sourceSize: sourceSize, geometry: geometry) }
 
     var body: some View {
         ZStack {
@@ -26,9 +27,11 @@ struct MaskCanvasOverlay: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            if objectSelect.isOpen { ObjectSelectOverlay(canvas: objectSelect) }
 
             MaskCanvasInteractionView(
                 model: model,
+                objectSelect: objectSelect,
                 imageRect: imageRect,
                 sourceSize: sourceSize,
                 geometry: geometry,
@@ -46,7 +49,7 @@ struct MaskCanvasOverlay: View {
     }
 
     private func drawOverlay(in context: inout GraphicsContext) {
-        guard imageRect.width > 0, imageRect.height > 0,
+        guard imageRect.width > 0, imageRect.height > 0, !objectSelect.isOpen,
               sourceSize.width >= 1, sourceSize.height >= 1 else { return }
 
         if model.localEditMode == .localMasks {
@@ -364,6 +367,7 @@ struct MaskCanvasOverlay: View {
 
 private struct MaskCanvasInteractionView: NSViewRepresentable {
     var model: EditorModel
+    var objectSelect: ObjectSelectCanvas
     var imageRect: CGRect
     var sourceSize: CGSize
     var geometry: GeometrySettings
@@ -402,6 +406,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             case spotHealNew
             case spotManualSource(itemID: String)
             case spotTargetMove(itemID: String)
+            case objectSelect
         }
 
         var owner: MaskCanvasInteractionView?
@@ -420,6 +425,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         func configure(_ next: MaskCanvasInteractionView) {
             let needsCursorReset = owner?.imageRect != next.imageRect ||
                 owner?.spacePanActive != next.spacePanActive ||
+                owner?.objectSelect.isOpen != next.objectSelect.isOpen ||
                 owner?.model.maskRangeEyedropperActive != next.model.maskRangeEyedropperActive ||
                 owner?.model.localEditMode != next.model.localEditMode
             if owner?.spacePanActive == true && !next.spacePanActive && isSpacePanning {
@@ -439,7 +445,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard !clipped.isEmpty else { return }
             if owner.spacePanActive {
                 addCursorRect(clipped, cursor: isSpacePanning ? .closedHand : .openHand)
-            } else if owner.model.maskRangeEyedropperActive {
+            } else if owner.model.maskRangeEyedropperActive || owner.objectSelect.isOpen {
                 addCursorRect(clipped, cursor: .crosshair)
             }
         }
@@ -505,10 +511,11 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
-            case .none, .spacePan:
+            case .none, .spacePan, .objectSelect:
                 break
             }
             dragMode = .none
+            owner?.model.objectSelect.drag = nil
             owner?.onHoverViewPoint(nil)
             owner?.onHover(nil)
             owner?.onPanEnd()
@@ -555,6 +562,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 window?.invalidateCursorRects(for: self)
                 return
             }
+            if owner.objectSelect.down(at: pt) { return dragMode = .objectSelect }
 
             if owner.model.localEditMode == .localMasks {
                 if owner.model.maskRangeEyedropperActive {
@@ -634,10 +642,11 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 owner.onPan(delta)
                 return
             }
+            if case .objectSelect = dragMode { return owner.objectSelect.drag(to: pt) }
             guard let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) else { return }
 
             switch dragMode {
-            case .none, .spacePan:
+            case .none, .spacePan, .objectSelect:
                 break
             case .linearStart(let lid, let cid):
                 let nextPt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.coordRange)
@@ -739,6 +748,8 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 dragMode = .none
                 window?.invalidateCursorRects(for: self)
                 return
+            case .objectSelect:
+                owner?.objectSelect.up(at: convert(event.locationInWindow, from: nil))
             case .none:
                 break
             }

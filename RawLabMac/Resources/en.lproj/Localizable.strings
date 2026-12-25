@@ -160,6 +160,7 @@
 "下载失败（HTTP %@），请稍后重试。" = "Download failed (HTTP %@). Please try again later.";
 "下载或安装模型失败，请重试。" = "Failed to download or install the models. Please retry.";
 "下载模型" = "Download Models";
+"下载的文件不完整，已删除。请重新下载。" = "The downloaded file was incomplete and has been removed. Download it again.";
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "The downloaded model file size did not match. Temporary files were removed; please retry.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "The downloaded model file failed verification. Temporary files were removed; please retry.";
 "下载超时，请检查网络后重试。" = "The download timed out. Check your connection and try again.";
@@ -241,6 +242,7 @@
 "低饱和度保护" = "Low Saturation Protect";
 "作者的小红书主页" = "Author on Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Uses RawLab neutral rendering as the base. This does not reproduce the camera’s Standard style.";
+"使用「%@」要先下载识别模型，约 %@ MB，只需下载一次。" = "“%@” needs a one-time model download of about %@ MB.";
 "使用可调降噪" = "Use adjustable noise reduction";
 "使用当前调整批量导出…" = "Batch Export with Current Adjustments…";
 "使用方向键移动，按住 Shift 精细调整。" = "Use arrow keys to move; hold Shift for fine adjustments.";
@@ -417,6 +419,7 @@
 "受影响色域：%@" = "Affected ranges: %@";
 "另存" = "Save As";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "You can compare visually first. Before calculating differences, check the conditions below; the result describes only how close this preview is to the reference and does not certify the author's look.";
+"可用内存不够。请关掉一些应用后再试。" = "There isn’t enough free memory. Close some apps and try again.";
 "可选颜色" = "Selective Color";
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
 "同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
@@ -1057,16 +1060,19 @@
 "正在下载 AI 降噪模型…" = "Downloading AI denoise models…";
 "正在下载 AI 降噪模型… %@ / %@ MB" = "Downloading AI denoise models… %@ / %@ MB";
 "正在下载更新…" = "Downloading update…";
+"正在下载识别模型… %@ / %@ MB" = "Downloading model… %@ / %@ MB";
 "正在保存" = "Saving";
 "正在保存 AI 结果" = "Saving AI result";
 "正在停止…" = "Stopping…";
 "正在准备 AI 降噪" = "Preparing AI denoise";
 "正在准备导出…" = "Preparing export…";
+"正在准备照片…可以先画框。" = "Preparing the photo… You can draw a box now.";
 "正在准备编辑画布…" = "Preparing Editing Canvas…";
 "正在匹配原画面…" = "Matching the original appearance…";
 "正在取色…" = "Sampling…";
 "正在处理 RAW 噪声" = "Processing RAW noise";
 "正在处理更新，编辑暂不可用。" = "An update is in progress. Editing is temporarily unavailable.";
+"正在处理边缘…" = "Refining edges…";
 "正在处理颜色噪声" = "Processing color noise";
 "正在安装 AI 降噪模型…" = "Installing AI denoise models…";
 "正在安装更新…" = "Installing update…";
@@ -1079,6 +1085,7 @@
 "正在校验并准备更新…" = "Verifying and preparing update…";
 "正在检查 RAW 照片…" = "Checking RAW photos…";
 "正在检查启动状态…" = "Checking startup status…";
+"正在检查并安装识别模型…" = "Checking and installing the model…";
 "正在检查更新…" = "Checking for updates…";
 "正在检查照片…" = "Checking photos…";
 "正在检查目标…" = "Checking photos…";
@@ -1089,6 +1096,7 @@
 "正在编辑另一目录的照片" = "Editing a photo in another folder";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
 "正在识别主体…" = "Finding subject…";
+"正在识别物体…" = "Finding object…";
 "正在读取目录…" = "Loading folder…";
 "正在读取镜头信息…" = "Reading Lens Information…";
 "正在预览镜头校正…" = "Previewing Lens Correction…";
@@ -1122,6 +1130,7 @@
 "此照片的调整保留原处理版本。" = "This photo keeps its previous processing version.";
 "此目录没有 RAW 照片。" = "This folder contains no RAW photos.";
 "此目录没有照片。" = "This folder contains no photos.";
+"此设备不支持选择物体。" = "Select Object is not supported on this device.";
 "此输入不支持镜头校正" = "Lens Correction Unsupported for This Input";
 "此配置与预览照片类型不匹配，请更换照片或配置。" = "These settings do not match the preview photo type. Choose another photo or configuration.";
 "此镜头没有所选校正的标定数据" = "No Calibration Data for the Selected Corrections";
@@ -1188,7 +1197,9 @@
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Click or tap to add a point; double-tap a point or drag it outside to delete.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Click a neutral gray area on the photo to sample. Press Esc to exit.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Click on the photo to sample (Stage 4 linear color), or press Esc to cancel.";
+"点已经够多了。先按「完成」，再用画笔修改。" = "That’s the maximum number of points. Choose Done, then fix the rest with the brush.";
 "点曲线" = "Point Curve";
+"点没选上的地方会加上，点多选的地方会去掉。" = "Click a missed area to add it, or an extra area to remove it.";
 "点选添加锚点" = "Click to Pin Anchor";
 "点选画布中" = "Picking on Canvas";
 "点选锚点" = "Pick Anchors";
@@ -1205,7 +1216,10 @@
 "照片编辑尚未保存" = "Photo edits have not been saved";
 "照片缺少有效焦距，未应用校正" = "No Valid Focal Length; Correction Not Applied";
 "照片设置已变化，请重新选择主体。" = "The photo settings changed. Select the subject again.";
+"照片设置已变化，请重新选择物体。" = "The photo settings changed. Select the object again.";
 "版本 %@" = "Version %@";
+"物体" = "Object";
+"物体轮廓太复杂，蒙版超出大小上限。" = "The object outline is too complex and the mask exceeds the size limit.";
 "物理柔光镜" = "Optical Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Coupled Grain (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "The available parameter ranges cannot preserve the recipe's full appearance. Cancel, or separately confirm resetting all adjustments.";
@@ -1497,6 +1511,7 @@
 "负片扫描" = "Negative Scan";
 "负片欠曝增强" = "Negative Shadow Boost";
 "负片非对称" = "Negative Asymmetric";
+"贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Drag a box closely around the whole object. Or click the object.";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
 "跟随系统" = "Follow system";
 "跳过" = "Skip";
@@ -1533,10 +1548,14 @@
 "近似基础 · 未验证" = "Approximate base · Unverified";
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
+"还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Still not right? Draw a new box, or step back to the start and click the object.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
+"这次的边缘没有修细，可以用画笔修整。" = "The edges weren’t refined this time. You can touch them up with the brush.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.";
+"这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "No clear object here. Try another spot, or drag a box around it.";
 "迭代次数" = "Iterations";
+"退一步" = "Step Back";
 "退出参考视图" = "Exit Reference View";
 "退出白平衡吸管" = "Exit WB Eyedropper";
 "退出目标调整" = "Exit target adjustment";
@@ -1557,6 +1576,9 @@
 "选择此组" = "Select Group";
 "选择照片…" = "Select Photos…";
 "选择照片和方案后显示预览" = "Choose a photo and option to see a preview";
+"选择物体" = "Select Object";
+"选择物体失败，请重试。" = "Could not select the object. Try again.";
+"选择物体的识别模型" = "Select Object Model";
 "选择相机 DCP 配置文件" = "Choose Camera DCP Profile";
 "选择胶片模拟" = "Select Film Simulation";
 "选择要编辑的照片" = "Choose photos to edit";

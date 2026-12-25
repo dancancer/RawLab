@@ -449,6 +449,11 @@ extension EditorModel {
         }
     }
 
+    var maskOverlayLUT: URL? {
+        if missingFilm || missingMasterRecipe { return nil }
+        return settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url
+    }
+
     func refreshMaskOverlayIfNeeded() {
         guard maskOverlayEnabled,
               localEditMode == .localMasks,
@@ -468,8 +473,7 @@ extension EditorModel {
             targetLayerIndex = -1
         }
         let snapshot = settings
-        let degradedLook = missingFilm || missingMasterRecipe
-        let lut: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion) ?? selectedFilm?.url)
+        let lut = maskOverlayLUT
         let edge = min(renderPreviewLongEdge, 960)
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1
@@ -521,6 +525,10 @@ extension EditorModel {
               let chars = charactersIgnoringModifiers else { return false }
         let mods = modifiers.intersection([.command, .control, .option, .shift])
 
+        if objectSelect.state.isOpen, mods.isEmpty, chars == "\r" || chars == "\u{3}" {
+            finishObjectSelect()
+            return true
+        }
         if chars.lowercased() == "o", mods.isEmpty {
             guard localEditMode == .localMasks || !settings.localMaskSettings.isEmpty else { return false }
             maskOverlayEnabled.toggle()
