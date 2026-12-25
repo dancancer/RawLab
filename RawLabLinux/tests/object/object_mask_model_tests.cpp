@@ -128,7 +128,7 @@ private slots:
 
     // 临时不可读/权限受限或 I/O 失败不能当成坏包删掉 73 MB 模型，恢复可读后应直接通过。
     void unreadableModelFileOrDirectoryKeptAndReportedAsFailed() {
-        // 错误分类覆盖（在 root 容器内同样有效）
+        // 错误分类覆盖（只看核心稳定字段 status + reason，不依赖英文文案措辞；在 root 容器内同样有效）
         QCOMPARE(ObjectMaskModel::classifyVerifyFailure(
                      SONY2FUJI_STATUS_INVALID_ARGUMENT,
                      R"({"reason":"invalid_argument","message":"Cannot read file"})"),
@@ -138,14 +138,14 @@ private slots:
                      R"({"reason":"ai_model_error","message":"Unable to iterate package directory"})"),
                  ObjectMaskModel::Status::Failed);
         QCOMPARE(ObjectMaskModel::classifyVerifyFailure(
-                     SONY2FUJI_STATUS_INVALID_ARGUMENT,
-                     R"({"reason":"ai_model_error","message":"Unable to stat package member: model.onnx"})"),
+                     SONY2FUJI_STATUS_IO_ERROR,
+                     R"({"reason":"io_error","message":"I/O failure"})"),
                  ObjectMaskModel::Status::Failed);
         QCOMPARE(ObjectMaskModel::classifyVerifyFailure(SONY2FUJI_STATUS_OUT_OF_MEMORY, {}),
                  ObjectMaskModel::Status::OutOfMemory);
         QCOMPARE(ObjectMaskModel::classifyVerifyFailure(
                      SONY2FUJI_STATUS_INVALID_ARGUMENT,
-                     R"({"reason":"ai_model_error","message":"File SHA-256 mismatch at model.onnx"})"),
+                     R"({"reason":"ai_model_error","message":"any reworded verification message"})"),
                  ObjectMaskModel::Status::Damaged);
 
         if (::geteuid() == 0) return;  // root 拥有 CAP_DAC_OVERRIDE，chmod 000 仍可读

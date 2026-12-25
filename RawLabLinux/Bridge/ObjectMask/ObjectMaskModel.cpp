@@ -18,24 +18,12 @@ AiModelDownloadOptions withResume(AiModelDownloadOptions options) noexcept {
     return options;
 }
 
-// 只有核心明确报出清单/成员摘要或结构不符时才认定坏包并删除；临时 I/O、文件忙、权限受限等必须保留文件。
+// 核心用稳定字段表达坏包：仅 status == INVALID_ARGUMENT 且 reason == "ai_model_error" 为校验损坏；
+// 其余状态或 reason（含 I/O、文件不可读、OOM 等）一律保留模型文件。
 bool isConfirmedPackageDamage(sony2fuji_status status, const QByteArray& errorJson) {
     if (status != SONY2FUJI_STATUS_INVALID_ARGUMENT) return false;
     const QJsonObject err = QJsonDocument::fromJson(errorJson).object();
-    if (err.value(QStringLiteral("reason")).toString() != QStringLiteral("ai_model_error")) {
-        return false;
-    }
-    const QString msg = err.value(QStringLiteral("message")).toString();
-    return msg.startsWith(QStringLiteral("File SHA-256 mismatch")) ||
-           msg.startsWith(QStringLiteral("File size mismatch")) ||
-           msg.startsWith(QStringLiteral("Missing expected items")) ||
-           msg.startsWith(QStringLiteral("Unexpected item in package")) ||
-           msg.startsWith(QStringLiteral("Duplicate item in package")) ||
-           msg.startsWith(QStringLiteral("Package contains symlink")) ||
-           msg.startsWith(QStringLiteral("Expected directory at")) ||
-           msg.startsWith(QStringLiteral("Expected regular file at")) ||
-           msg.startsWith(QStringLiteral("File has multiple hard links")) ||
-           msg == QStringLiteral("Package directory missing or invalid");
+    return err.value(QStringLiteral("reason")).toString() == QStringLiteral("ai_model_error");
 }
 
 }  // namespace
