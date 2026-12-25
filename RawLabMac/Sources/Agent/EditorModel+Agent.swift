@@ -625,12 +625,10 @@ extension EditorModel: AgentWindowRpcHandler {
             }
 
         case "apply_edits":
-            guard var changes = params["changes"] as? [String: Any] else {
+            guard let changes = params["changes"] as? [String: Any] else {
                 throw AgentRpcError(code: .invalidParams, message: "apply_edits requires changes object")
             }
-            if let topLevelMaskStack = params["mask_stack"] {
-                AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &changes, stored: await MainActor.run { settings.localMaskSettings })
-            }
+            let topLevelMaskStack = params["mask_stack"]
             let explicitSessionID = (params["session_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let sessionID: String = await MainActor.run {
                 if let explicitSessionID, !explicitSessionID.isEmpty {
@@ -659,6 +657,7 @@ extension EditorModel: AgentWindowRpcHandler {
             return try await executeApplyEditsRpc(
                 sessionID: sessionID,
                 changes: changes,
+                topLevelMaskStack: topLevelMaskStack,
                 mode: mode,
                 units: units,
                 confirmJump: confirmJump,
@@ -752,6 +751,7 @@ extension EditorModel: AgentWindowRpcHandler {
     private func executeApplyEditsRpc(
         sessionID: String,
         changes: [String: Any],
+        topLevelMaskStack: Any? = nil,
         mode: String,
         units: String,
         confirmJump: Bool,
@@ -766,18 +766,24 @@ extension EditorModel: AgentWindowRpcHandler {
             sourceNote: sourceNote
         )
 
+        var effectiveChanges = changes
+        if let topLevelMaskStack {
+            // 审批通过后再结合当前照片实时蒙版合并 mask_stack，避免审批等待期间用户新建的图像蒙版被误判为无栅格路径。
+            AgentV25AdvancedMapper.addMaskStack(topLevelMaskStack, to: &effectiveChanges, stored: settings.localMaskSettings)
+        }
+
         let stepIdx = agentController.steps.count + 1
         agentController.appendOrUpdateStep(AgentStepRecord(
             stepIndex: stepIdx,
             title: sourceNote.isEmpty ? "Apply edits (\(sourceKind.rawValue))" : sourceNote,
-            detail: "\(changes.count) parameter(s)",
+            detail: "\(effectiveChanges.count) parameter(s)",
             status: .running
         ))
 
         do {
             let applied = try applyAgentMutation(
                 sessionID: sessionID,
-                changes: changes,
+                changes: effectiveChanges,
                 mode: mode,
                 units: units,
                 confirmLargeJump: confirmJump,

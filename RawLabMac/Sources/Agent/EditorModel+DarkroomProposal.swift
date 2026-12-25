@@ -65,15 +65,7 @@ extension EditorModel {
             ? proposal.proposedChanges.filter { AgentV25AdvancedMapper.resolveCanonicalFieldID($0.key) != "local.masks" }
             : proposal.proposedChanges
 
-        if !masksChanged {
-            return ResolvedDarkroomProposal(
-                changes: resolvedChanges,
-                targetSettings: proposal.targetSettings,
-                targetFilmID: proposal.targetFilmID,
-                masksSkippedBecauseChanged: false
-            )
-        }
-
+        // 始终基于当前照片实时设置合成预览结果，确保无论用户事后改了蒙版还是污点修复/全局滑块，零写入预览都与应用结果完全一致。
         var candidateSettings = settings
         var candidateFilmID = selectedFilmID
         if !resolvedChanges.isEmpty {
