@@ -313,12 +313,14 @@ public sealed partial class PhotoCanvas
             return true;
         }
 
-        if (comp.Kind == LocalMaskComponentKind.Brush)
+        if (comp.Kind is LocalMaskComponentKind.Brush or LocalMaskComponentKind.Raster)
         {
             if (!ImageBounds.Contains(point)) return false;
             var layer = localMaskStack.Layers[selectedMaskLayerIndex];
-            if ((comp.Brush?.Strokes.Count ?? 0) >= LocalMaskLimits.MaxBrushStrokesPerComponent ||
-                layer.TotalBrushPoints >= LocalMaskLimits.MaxBrushPointsPerLayer)
+            if (comp.Kind == LocalMaskComponentKind.Raster
+                ? LocalMaskBrushTarget.IsFull(localMaskStack, selectedMaskLayerIndex, brushToolErase)
+                : (comp.Brush?.Strokes.Count ?? 0) >= LocalMaskLimits.MaxBrushStrokesPerComponent ||
+                  layer.TotalBrushPoints >= LocalMaskLimits.MaxBrushPointsPerLayer)
                 return false;
 
             localDragKind = LocalDragKind.BrushStroke;
@@ -573,6 +575,13 @@ public sealed partial class PhotoCanvas
 
     private void CommitBrushStroke()
     {
+        if (ActiveMaskComponent?.Kind == LocalMaskComponentKind.Raster && activeBrushPoints.Count > 0)
+        {
+            if (LocalMaskBrushTarget.Paint(localMaskStack, selectedMaskLayerIndex, NewBrushStroke(activeBrushPoints)) is not { } painted) return;
+            localMaskStack = painted;
+            MaskStackChangedFromCanvas?.Invoke(localMaskStack, true);
+            return;
+        }
         if (ActiveMaskComponent is not { Kind: LocalMaskComponentKind.Brush, Brush: { } brush } comp) return;
         if (activeBrushPoints.Count == 0) return;
 
@@ -582,14 +591,7 @@ public sealed partial class PhotoCanvas
 
         var cap = Math.Min(LocalMaskLimits.MaxBrushPointsPerStroke, remaining);
         var pts = LocalMaskCanvasMath.DecimateMaskStrokePoints(activeBrushPoints, cap);
-        var stroke = new LocalMaskBrushStroke(
-            pts,
-            brushToolRadius,
-            brushToolFeather,
-            brushToolFlow,
-            brushToolDensity,
-            brushToolAutoMask,
-            brushToolErase);
+        var stroke = NewBrushStroke(pts);
         stroke.Validate();
 
         var nextStrokes = brush.Strokes.Concat([stroke]).ToList();
@@ -601,6 +603,9 @@ public sealed partial class PhotoCanvas
         localMaskStack = new LocalMaskStackSettings(layers);
         MaskStackChangedFromCanvas?.Invoke(localMaskStack, true);
     }
+
+    private LocalMaskBrushStroke NewBrushStroke(IEnumerable<LocalMaskPoint> points) => new(
+        points, brushToolRadius, brushToolFeather, brushToolFlow, brushToolDensity, brushToolAutoMask, brushToolErase);
 
     private void CommitNewSpot(Point upPoint)
     {

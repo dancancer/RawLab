@@ -860,7 +860,7 @@ public partial class MainWindow
         documentController.Dispose();
         photoFolderRefresh.Stop();
         workspaceController.Dispose();
-        ResetAITask();
+        StopAIWork();
         previewResize.Stop();
         if (documentController.BatchWindow is { } batch)
         {
@@ -877,7 +877,7 @@ public partial class MainWindow
         workspaceController.VisibleThumbnails.Clear();
         LibraryEntry.SharedThumbnailCache.Clear();
         ClearMasterRecipePreviews();
-        if (previewController.Scheduler.Busy || documentController.Exporting || !workspaceController.AiJob.Completion.IsCompleted)
+        if (previewController.Scheduler.Busy || documentController.Exporting || !AIWorkStopped)
         {
             e.Cancel = true;
             documentController.Closing = true;
@@ -893,7 +893,7 @@ public partial class MainWindow
     {
         if (documentController.CloseFinished || documentController.AnalyticsDisposed ||
             previewController.Scheduler.Active != null || documentController.Exporting ||
-            !workspaceController.AiJob.Completion.IsCompleted) return;
+            !AIWorkStopped) return;
         documentController.AnalyticsDisposed = true;
         IsEnabled = false;
         // 离线时 SDK 关闭可能一直等网络：最多等 ShutdownLimit，之后照常退出
