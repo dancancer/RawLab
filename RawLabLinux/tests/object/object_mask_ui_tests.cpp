@@ -10,6 +10,8 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QLocalSocket>
 #include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
@@ -288,6 +290,19 @@ private slots:
         QCOMPARE(w.layers().size(), size_t{1});
         QVERIFY(std::abs(w.ctrl->contrast() - 0.2) < 1e-4);
         QVERIFY2(w.warnings.isEmpty(), w.warnings.isEmpty() ? "" : qPrintable(w.warnings.first().toString()));
+    }
+
+    // 工具开着时动过滑块，「选择主体」读到的是不能按；取消后要马上恢复
+    void subjectButtonComesBackAfterCancel() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        QVERIFY(w.openTool());
+        w.ctrl->setExposureEv(0.3);
+        QVERIFY(waitForPhoto(*w.ctrl));
+        QVERIFY(!w.item("selectSubjectButton")->isEnabled());
+        QVERIFY(w.click("objectCancelButton"));
+        QVERIFY(!w.obj().isOpen());
+        QVERIFY(w.item("selectSubjectButton")->isEnabled());
     }
 
     // ObjectMaskChecks::objectGestureChecks
@@ -677,6 +692,149 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(w.layers().size(), size_t{3}, 5000);
         QCOMPARE(w.lt->selectedLayerIndex(), 0);
         QCOMPARE(w.lt->selectedComponentIndex(), 0);
+    }
+
+    // 智能体接管只推迟写入：工具和选区留着，按过的「完成」等接管结束再写。
+    // 第一次接管要用户点「允许」；同一个智能体以后再改就不问了，两条路都要试。
+    void agentTakeoverKeepsToolAndDelaysDone() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        QTemporaryDir ipc(QStringLiteral("/tmp/rl-obj-XXXXXX"));
+        auto* agent = w.ctrl->agent();
+        QVERIFY(agent->startIpcServer(ipc.path(), QStringLiteral("win-object")));
+        QLocalSocket socket;
+        const auto send = [&](const QString& method, QJsonObject params) {
+            socket.abort();  // 每个请求一条连接
+            socket.connectToServer(agent->endpointPath());
+            QVERIFY(socket.waitForConnected(2000));
+            params.insert(QStringLiteral("_auth"), QJsonObject{{QStringLiteral("token"), agent->bearerToken()}});
+            params.insert(QStringLiteral("session_id"), QStringLiteral("object"));
+            socket.write(QJsonDocument(QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")}, {QStringLiteral("id"), 1},
+                                                   {QStringLiteral("method"), method}, {QStringLiteral("params"), params}})
+                             .toJson(QJsonDocument::Compact) + '\n');
+        };
+
+        for (const bool asksUser : {true, false}) {
+            const size_t layersBefore = w.layers().size();
+            QVERIFY(w.openTool());
+            const auto refineGate = w.core->hold("refine");
+            w.clickSource(kBrightCenter);
+            QTRY_VERIFY(w.obj().state().selection().has_value() && w.core->calls().back() == "refine");
+            QTest::keyClick(w.window, Qt::Key_Return);
+            QVERIFY(w.obj().state().isFinishing());
+
+            const double exposure = asksUser ? 0.3 : 0.6;
+            send(QStringLiteral("apply_edits"), {
+                {QStringLiteral("mode"), QStringLiteral("diff")},
+                {QStringLiteral("units"), QStringLiteral("ui")},
+                {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), 0.3}}},
+                {QStringLiteral("provenance"), QJsonObject{{QStringLiteral("source_kind"), QStringLiteral("agent_cli")},
+                                                           {QStringLiteral("source_note"), QStringLiteral("test")}}},
+            });
+            if (asksUser) {
+                QTRY_VERIFY(agent->confirmationPending());
+                agent->allowPendingTakeover();
+            }
+            QTRY_VERIFY2(std::abs(w.ctrl->exposureEv() - exposure) < 1e-4, socket.readAll().constData());
+            QVERIFY(agent->takeoverLocked());
+
+            refineGate->release();
+            QTest::qWait(300);
+            QVERIFY(w.obj().isOpen() && w.obj().state().isFinishing());
+            QCOMPARE(w.layers().size(), layersBefore);
+
+            send(QStringLiteral("release"), {});  // 由智能体自己交还；用户按停止的话下次又会询问
+            QTRY_VERIFY(!agent->takeoverLocked());
+            QTRY_COMPARE(w.layers().size(), layersBefore + 1u);
+            QCOMPARE(QString::fromStdString(w.layers().back().name), QStringLiteral("物体"));
+            QVERIFY(!w.obj().isOpen());
+            // 智能体的调整和「物体」各占一步撤销
+            w.ctrl->undo();
+            QCOMPARE(w.layers().size(), layersBefore);
+            QVERIFY(std::abs(w.ctrl->exposureEv() - exposure) < 1e-4);
+            w.ctrl->redo();
+            QCOMPARE(w.layers().size(), layersBefore + 1u);
+            QVERIFY(waitForPhoto(*w.ctrl));
+        }
+    }
+
+    // 按住「\」看原图时识别结果到了：松开后要看得到它，而不是没有颜色或停在旧的边缘。
+    void areaArrivingWhileComparingShowsAfterwards() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        w.ctrl->setPreviewLongEdge(2048);
+        for (const char* late : {"select", "refine"}) {
+            QVERIFY(w.openTool());
+            const auto gate = w.core->hold(late);
+            w.clickSource(kBrightCenter);
+            QTRY_VERIFY2(w.core->calls().back() == late, late);
+            const bool coarseShown = std::string(late) == "refine";
+            if (coarseShown) QTRY_VERIFY(!w.obj().overlayImage().isNull());
+            const quint64 before = w.obj().overlayRevision();
+
+            QTest::keyPress(w.window, Qt::Key_Backslash);
+            QVERIFY(w.ctrl->comparingBefore());
+            gate->release();
+            QTRY_VERIFY2(w.obj().state().selection() && w.obj().state().selection()->hasFineEdge, late);
+            QTest::qWait(400);
+            QTest::keyRelease(w.window, Qt::Key_Backslash);
+            QVERIFY(!w.ctrl->comparingBefore());
+            QTRY_VERIFY2(!w.obj().overlayImage().isNull() && w.obj().overlayRevision() > before, late);
+            w.obj().cancel();
+        }
+    }
+
+    // X3F 的 Normal 模式只有解码整张照片才知道尺寸，要好几秒；画选区只要长宽比，不能等这个。
+    void areaOfNormalX3fDoesNotNeedAFullDecode() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        const QString photo = w.tmp.filePath(QStringLiteral("a.x3f"));
+        QVERIFY(QFile::copy(QStringLiteral(RAWLAB_SOURCE_ROOT "/lutools/tests/fixtures/bayer-demosaic.dng"), photo));
+        w.ctrl->openFile(photo);
+        QVERIFY(waitForPhoto(*w.ctrl));
+        w.ctrl->setX3fMode(static_cast<int>(SONY2FUJI_X3F_NORMAL));
+        const std::vector<uint8_t> px(64 * 48, 255u);
+        const auto job = w.lt->buildObjectMaskOverlayJob(object_test::encodeRaster(px, 64, 48), true, 1u);
+        QVERIFY(job);
+        const QJsonObject edit = QJsonDocument::fromJson(QByteArray::fromStdString(job->editStateJson)).object();
+        QCOMPARE(edit.value(QStringLiteral("x3f_mode")).toString(), QStringLiteral("legacy"));
+        QCOMPARE(w.ctrl->x3fMode(), static_cast<int>(SONY2FUJI_X3F_NORMAL));
+    }
+
+    // Normal 模式不允许镜头校正：叠加任务借用 Legacy 时必须把镜头校正一并关掉，且不改照片自身设置；
+    // Legacy 模式本身允许镜头校正，叠加任务仍保留镜头校正。
+    void normalX3fOverlayDisablesLensCorrectionWhileLegacyKeepsIt() {
+        ObjectWindow w;
+        QVERIFY(w.ready);
+        const QString photo = w.tmp.filePath(QStringLiteral("lens.x3f"));
+        QVERIFY(QFile::copy(QStringLiteral(RAWLAB_SOURCE_ROOT "/lutools/tests/fixtures/bayer-demosaic.dng"), photo));
+        w.ctrl->openFile(photo);
+        QVERIFY(waitForPhoto(*w.ctrl));
+
+        w.ctrl->setLensDistortion(true);
+        QVERIFY(w.ctrl->lensCorrectionState().value(QStringLiteral("distortion")).toBool());
+
+        const std::vector<uint8_t> px(64 * 48, 255u);
+        const auto raster = object_test::encodeRaster(px, 64, 48);
+
+        // Legacy 模式保留镜头校正
+        w.ctrl->setX3fMode(static_cast<int>(SONY2FUJI_X3F_LEGACY));
+        const auto legacyJob = w.lt->buildObjectMaskOverlayJob(raster, true, 1u);
+        QVERIFY(legacyJob);
+        const QJsonObject legacyRoot = QJsonDocument::fromJson(QByteArray::fromStdString(legacyJob->editStateJson)).object();
+        QCOMPARE(legacyRoot.value(QStringLiteral("x3f_mode")).toString(), QStringLiteral("legacy"));
+        const QJsonObject legacyLens = legacyRoot.value(QStringLiteral("edits")).toObject().value(QStringLiteral("lens_correction")).toObject();
+        QVERIFY(legacyLens.value(QStringLiteral("distortion")).toBool());
+
+        // Normal 模式切到叠加任务：x3f_mode 借用 legacy，但必须关掉镜头校正，同时照片自身保持 Normal + distortion=true
+        w.ctrl->setX3fMode(static_cast<int>(SONY2FUJI_X3F_NORMAL));
+        const auto normalJob = w.lt->buildObjectMaskOverlayJob(raster, true, 2u);
+        QVERIFY(normalJob);
+        const QJsonObject normalRoot = QJsonDocument::fromJson(QByteArray::fromStdString(normalJob->editStateJson)).object();
+        QCOMPARE(normalRoot.value(QStringLiteral("x3f_mode")).toString(), QStringLiteral("legacy"));
+        QVERIFY(!normalRoot.value(QStringLiteral("edits")).toObject().contains(QStringLiteral("lens_correction")));
+        QCOMPARE(w.ctrl->x3fMode(), static_cast<int>(SONY2FUJI_X3F_NORMAL));
+        QVERIFY(w.ctrl->lensCorrectionState().value(QStringLiteral("distortion")).toBool());
     }
 
 private:

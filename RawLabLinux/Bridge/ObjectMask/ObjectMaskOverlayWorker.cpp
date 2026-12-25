@@ -1,6 +1,7 @@
 #include "ObjectMaskOverlayWorker.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace rawlab {
 
@@ -43,15 +44,6 @@ void ObjectMaskOverlayWorker::cancel(uint64_t newOverlayEpoch) {
     pending_.reset();
 }
 
-void ObjectMaskOverlayWorker::clearCache() {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (shuttingDown_.load(std::memory_order_relaxed)) return;
-        clearCacheRequested_ = true;
-    }
-    cv_.notify_one();
-}
-
 int32_t ObjectMaskOverlayWorker::cancelCallback(void* context) noexcept {
     const auto* self = static_cast<const ObjectMaskOverlayWorker*>(context);
     if (!self) return 0;
@@ -82,14 +74,6 @@ bool ObjectMaskOverlayWorker::ensureSession() {
     return true;
 }
 
-void ObjectMaskOverlayWorker::releaseCachedRaster() noexcept {
-    if (cachedRaster_.data != nullptr) {
-        sony2fuji_release_buffer(&cachedRaster_);
-        cachedRaster_ = {};
-    }
-    cachedRasterPath_.clear();
-}
-
 void ObjectMaskOverlayWorker::processJob(const ObjectMaskOverlayJob& job) {
     activePhotoEpoch_.store(job.photoEpoch, std::memory_order_release);
     activeOverlayEpoch_.store(job.overlayEpoch, std::memory_order_release);
@@ -114,28 +98,18 @@ void ObjectMaskOverlayWorker::processJob(const ObjectMaskOverlayJob& job) {
     opts.interactive_preview = 1;
     opts.viewport_preview = 1;
 
-    if (job.isRaster) {
-        if (cachedRasterPath_ != job.photoPath || cachedRaster_.data == nullptr) {
-            releaseCachedRaster();
-            sony2fuji_buffer loaded{};
-            const sony2fuji_status loadSt = sony2fuji_load_display_sdr_base(
-                job.photoPath.c_str(), 0u, &loaded, nullptr, nullptr, nullptr
-            );
-            if (loadSt != SONY2FUJI_STATUS_OK || loaded.data == nullptr) {
-                sony2fuji_release_buffer(&loaded);
-                return;
-            }
-            cachedRaster_ = loaded;
-            cachedRasterPath_ = job.photoPath;
-        }
+    // 图像蒙版只看照片尺寸，不看像素。接口要一个像素指针，给一块没填过的内存，不用再把照片解码一遍。
+    QImage unread;
+    if (!job.rasterSize.isEmpty()) {
+        unread = QImage(job.rasterSize, QImage::Format_RGBA8888);
+        if (unread.isNull()) return;
         opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
-        opts.input_pixel_format = cachedRaster_.pixel_format;
-        opts.input_pixels = cachedRaster_.data;
-        opts.input_width = cachedRaster_.width;
-        opts.input_height = cachedRaster_.height;
+        opts.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        opts.input_pixels = std::as_const(unread).constBits();
+        opts.input_width = static_cast<uint32_t>(unread.width());
+        opts.input_height = static_cast<uint32_t>(unread.height());
         opts.input_is_linear = 0;
     } else {
-        releaseCachedRaster();
         opts.input_type = SONY2FUJI_INPUT_RAW;
         opts.input_path = job.photoPath.c_str();
     }
@@ -179,33 +153,23 @@ void ObjectMaskOverlayWorker::processJob(const ObjectMaskOverlayJob& job) {
 void ObjectMaskOverlayWorker::workerLoop() {
     while (true) {
         std::optional<ObjectMaskOverlayJob> job;
-        bool shouldClear = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this] {
                 return shuttingDown_.load(std::memory_order_acquire) ||
-                       pending_.has_value() ||
-                       clearCacheRequested_;
+                       pending_.has_value();
             });
             if (shuttingDown_.load(std::memory_order_acquire)) break;
-            if (clearCacheRequested_) {
-                shouldClear = true;
-                clearCacheRequested_ = false;
-            }
             if (pending_.has_value()) {
                 job = std::move(*pending_);
                 pending_.reset();
             }
-        }
-        if (shouldClear) {
-            releaseCachedRaster();
         }
         if (job.has_value()) {
             processJob(*job);
         }
     }
 
-    releaseCachedRaster();
     if (session_ != nullptr) {
         (void)sony2fuji_session_set_cancellation_callback(session_, nullptr, nullptr);
         (void)sony2fuji_session_destroy(session_);

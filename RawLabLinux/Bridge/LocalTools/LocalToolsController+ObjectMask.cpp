@@ -48,6 +48,12 @@ std::optional<ObjectMaskOverlayJob> LocalToolsController::buildObjectMaskOverlay
     overlayState.params.rasterInput = owner_->isRasterPhoto_;
     overlayState.params.x3fInput = owner_->isX3fPhoto_;
     overlayState.params.aiDenoiseEnabled = false;
+    // 选区只要照片的长宽比。Normal 模式要解码整张 X3F 才知道尺寸，Legacy 读文件头就有，两者比例只差千分之几。
+    if (owner_->isX3fPhoto_ && overlayState.params.x3fMode == static_cast<uint32_t>(SONY2FUJI_X3F_NORMAL)) {
+        // Normal 模式不允许镜头校正；叠加任务改用 Legacy 时一并关掉，避免 Legacy 误套原图没有的校正。
+        overlayState.params.lensCorrection = LensCorrectionState{};
+    }
+    overlayState.params.x3fMode = static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY);
     overlayState.params.localMasks = std::move(previewStack);
 
     const int limit = hasFineEdge ? 2048 : 1024;
@@ -57,7 +63,10 @@ std::optional<ObjectMaskOverlayJob> LocalToolsController::buildObjectMaskOverlay
     job.photoEpoch = owner_->photoEpoch_;
     job.overlayEpoch = overlayEpoch;
     job.photoPath = owner_->currentPath_.toStdString();
-    job.isRaster = owner_->isRasterPhoto_;
+    if (owner_->isRasterPhoto_) {
+        job.rasterSize = QSize(static_cast<int>(owner_->orientedSourceWidth_), static_cast<int>(owner_->orientedSourceHeight_));
+        if (job.rasterSize.isEmpty()) return std::nullopt;
+    }
     job.editStateJson = buildSessionEditStateJson(
         overlayState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr
     );

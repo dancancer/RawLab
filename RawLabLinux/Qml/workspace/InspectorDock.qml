@@ -20,6 +20,7 @@ Rectangle {
 
     function syncLocalToolForActiveGroup() {
         if (!controller || !controller.localTools) return
+        if (editingModeActive && takeoverLocked && activeGroup === "masks" && controller.localTools.object.open) return
         if (!editingModeActive || takeoverLocked) {
             if (controller.localTools.activeTool !== 0) {
                 controller.localTools.deactivateTools()

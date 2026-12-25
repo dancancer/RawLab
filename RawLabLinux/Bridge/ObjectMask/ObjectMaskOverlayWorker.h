@@ -19,7 +19,7 @@ struct ObjectMaskOverlayJob {
     uint64_t photoEpoch = 0u;
     uint64_t overlayEpoch = 0u;
     std::string photoPath;
-    bool isRaster = false;
+    QSize rasterSize;  // JPEG、PNG、HEIF 的照片尺寸（已按相机方向转好）；RAW 为空，由核心读文件头
     std::string editStateJson;
     uint32_t longEdge = 1024u;
 };
@@ -37,13 +37,11 @@ public:
 
     void enqueue(ObjectMaskOverlayJob job);
     void cancel(uint64_t newOverlayEpoch);
-    void clearCache();
 
 private:
     static int32_t cancelCallback(void* context) noexcept;
     bool isSuperseded(uint64_t photoEpoch, uint64_t overlayEpoch) const noexcept;
     bool ensureSession();
-    void releaseCachedRaster() noexcept;
     void processJob(const ObjectMaskOverlayJob& job);
     void workerLoop();
 
@@ -51,7 +49,6 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::optional<ObjectMaskOverlayJob> pending_;
-    bool clearCacheRequested_ = false;
 
     std::atomic<bool> shuttingDown_{false};
     std::atomic<uint64_t> latestPhotoEpoch_{0u};
@@ -60,8 +57,6 @@ private:
     std::atomic<uint64_t> activeOverlayEpoch_{0u};
 
     sony2fuji_session* session_ = nullptr;
-    std::string cachedRasterPath_;
-    sony2fuji_buffer cachedRaster_{};
 
     std::thread worker_;
 };
