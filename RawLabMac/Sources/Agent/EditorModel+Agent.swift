@@ -434,6 +434,7 @@ extension EditorModel: AgentWindowRpcHandler {
         agentController.clearPreviewOverride()
         let restored = applyEditSnapshot(banner.baselineSnapshot)
         if restored {
+            agentController.appliedProposalID = nil
             agentController.dismissRecentEditBanner()
         }
         return restored

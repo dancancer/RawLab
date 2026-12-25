@@ -1694,6 +1694,7 @@ struct MacAgentTests {
 
         // Mask-only proposal when masks changed: skips without overwriting and reports notice.
         var maskOnlyProposal = proposal
+        maskOnlyProposal.id = UUID()
         maskOnlyProposal.proposedChanges = proposal.proposedChanges.filter { $0.key == "local.masks" }
         model.settings.localMaskSettings = userEditedMasks
         let beforeMaskOnly = model.settings
