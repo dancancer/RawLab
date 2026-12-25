@@ -1,6 +1,6 @@
 # Third-party components
 
-RawLabLinux has no public release package yet. This file lists what the AppImage from
+RawLabLinux is released as an AppImage from 0.19.0 on. This file lists what the AppImage from
 `Packaging/build-appimage.sh` carries. Its licence texts are inside the AppImage, in
 `usr/share/doc/rawlab/licenses`; packaging stops when a bundled program or library has none:
 
@@ -9,8 +9,9 @@ RawLabLinux has no public release package yet. This file lists what the AppImage
 - `ubuntu/`, `common-licenses/`: the libraries from Ubuntu packages
 - `appimage-runtime-20251108.txt`: the launcher at the start of the AppImage
 
-`./RawLab-Linux-*.AppImage --appimage-extract 'usr/share/doc/rawlab/*'` unpacks them. Source code is
-linked here and in `licenses/SOURCES.txt`; it is not attached to the package. RawLab's own source:
+`./RawLab-Linux-*.AppImage --appimage-extract 'usr/share/doc/rawlab/*'` unpacks them. Each release has
+the source of the LGPL, GPL and MPL parts in `RawLab-Linux-<version>-third-party-sources.tar`; the rest is
+linked here and in `licenses/SOURCES.txt`. RawLab's own source:
 https://github.com/dancancer/RawLab
 
 ## Bundled libraries
@@ -41,7 +42,7 @@ https://github.com/dancancer/RawLab
   Vulkan, used under the MIT License. An AppImage built with AI denoise carries the
   official Linux binaries, checked by SHA-256 in `Packaging/fetch-ai-runtime.sh`, and
   their license and third-party notice files in `usr/share/doc/rawlab`. Packaging only
-  changes the library search path of the plugin. These versions do not contain the usage
+  changes the library search path of the plugin. Both contain Eigen (`MPL-2.0`). These versions do not contain the usage
   reporting to Microsoft that newer official builds turn on by default. The models are not
   included; users download them in the app under the terms in `docs/reference/licensing.md`.
 - AppImage launcher (https://github.com/AppImage/type2-runtime/tree/20251108, MIT): an unmodified static

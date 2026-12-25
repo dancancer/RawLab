@@ -75,9 +75,9 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 | Sony 无线导图与联机实拍 | 实验 CLI | 实验 CLI | 不含 | **正式支持** | **预览状态** |
 | 应用内自动更新 | Sparkle（EdDSA） | Sparkle（EdDSA） | Velopack 安装版（P-256） | 手动 APK | 手动重签名 IPA |
 
-### Linux（测试版）
+### Linux 测试版的差异
 
-Linux 版还在开发，目前没有公开下载，本手册的表格也不包含它。可以按 [Linux 构建说明](../../RawLabLinux/README.md) 自己构建。
+Linux 测试版从 0.19.0 开始发布，本手册的表格不包含它。安装方法和还没测过的内容见[第三部分](#3-下载安装与首次启动放行)。
 
 - **手机 HDR 照片**：带增益图的照片会当作普通 SDR 照片打开、编辑和导出，状态栏显示“HDR → SDR”。PQ 和 HLG 格式的 HEIF 还打不开。
 - **还没有的功能**：HDR 编辑和导出；白平衡吸管、自动曝光、相机校准、点颜色、可选颜色和黑白混合器；在照片上拖动来调整 HSL 和色调曲线；DCP 相机配置；专业示波器、取色采样、并排对比、参考对照和五种视觉检视层；命名快照和操作历史；暗房助手；导入 `.cube` / `.rlook` / `.dcp` / `.xmp` 文件；导入或导出调整 JSON；导出 PNG 和 DNG；继续中断的批量导出、重试单张照片；诊断日志；设置窗口。Linux 版不收集使用统计。
@@ -117,6 +117,61 @@ Linux 版还在开发，目前没有公开下载，本手册的表格也不包�
 ### iPhone / iPad（iOS 18+）
 
 官方发布未签名包 `RawLab-iOS-0.18.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
+
+### Linux 测试版（x86_64）
+
+Linux 测试版从 0.19.0 开始发布，更早的版本没有 Linux 下载。
+
+**系统要求**：使用 64 位 Intel 或 AMD 处理器（x86_64）的电脑，glibc 2.39 或更新。已在 Ubuntu 24.04 和 26.04、Debian 13、Fedora 43 上启动过。运行 `ldd --version` 可以查看 glibc 版本。
+
+**还没有测过的内容**：
+
+- 应用窗口目前只在软件渲染下试过，还没有在真实显卡上试过。AI 降噪只在一块 NVIDIA 显卡（Tesla T10）上实测过。AMD 显卡、Intel 显卡和装有两块显卡的电脑都没有测过。
+- 电脑有两块显卡时，AI 降噪不会启用，除非你指定其中一块。方法见 [AI 降噪模型安装指南](ai-model-installation.zh-CN.md#五linux-测试版)。
+- 从相机导入照片和联机拍摄（USB 和 Sony Wi-Fi）都没有用真实相机试过。
+
+**下载并校验**：从[最新版本](https://github.com/dancancer/RawLab/releases/latest)下载 `RawLab-Linux-<版本>-x86_64.AppImage` 和 `SHA256SUMS.txt`，放在同一个文件夹里。在这个文件夹里打开终端，运行下面的命令。AppImage 那一行的结尾应该是 `OK`（中文系统显示“成功”）。
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+**启动**：第一条命令允许这个文件运行，只需要做一次。
+
+```bash
+chmod +x RawLab-Linux-*-x86_64.AppImage
+./RawLab-Linux-*-x86_64.AppImage
+```
+
+如果提示里出现 FUSE，请安装 `fuse3` 软件包。也可以在启动命令后面加上 `--appimage-extract-and-run`，这样会在 `/tmp` 里留下约 450 MB 解压后的文件。
+
+**添加到应用菜单**（可选）：在下载文件夹里运行下面的命令。它们会把 RawLab 移到个人文件夹下的 `Applications`，并添加带图标的菜单项。几秒后菜单里还没有出现时，请注销后重新登录。
+
+```bash
+mkdir -p ~/Applications ~/.local/share/applications ~/.local/share/icons/hicolor/256x256/apps
+mv RawLab-Linux-*-x86_64.AppImage ~/Applications/RawLab.AppImage
+~/Applications/RawLab.AppImage --appimage-extract 'io.raw_lab.RawLab.*'
+sed "s|^Exec=rawlab|Exec=\"$HOME/Applications/RawLab.AppImage\"|" squashfs-root/io.raw_lab.RawLab.desktop > ~/.local/share/applications/io.raw_lab.RawLab.desktop
+cp squashfs-root/io.raw_lab.RawLab.png ~/.local/share/icons/hicolor/256x256/apps/
+rm -r squashfs-root
+```
+
+如果你用 `--appimage-extract-and-run` 启动，还要把它加到 `~/.local/share/applications/io.raw_lab.RawLab.desktop` 的 `Exec=` 一行里，紧跟在路径的后引号之后。
+
+**更新**：RawLab 会自动向 GitHub 查询新版本，24 小时内最多一次。GitHub 会看到你的 IP 地址，但不会收到照片、编辑或文件名。有新版本时，菜单栏右侧会出现提示，点击后打开下载页面。RawLab 不会自己下载或替换文件：请下载新的 AppImage，校验后运行上面的 `chmod` 命令，再用它替换旧文件。已经添加到应用菜单时，文件名要保持 `RawLab.AppImage`，菜单项才能继续使用。没有添加时，请先删除旧的 AppImage；两个版本放在同一个文件夹里，上面的启动命令打开的是旧版。不想自动查询时，打开 **帮助 → 关于 RawLab**，关闭 **自动检查更新**。
+
+**数据位置**：编辑记录、预设、标记和下载的 AI 模型在 `~/.local/share/RawLab/`。缓存在 `~/.cache/RawLab/` 和 `~/.cache/rawlab/`。设了 `XDG_DATA_HOME` 或 `XDG_CACHE_HOME` 时，这些文件夹在你指定的位置。从相机导入的照片默认存到图片文件夹下的 `RawLab Imports`，也可以另选文件夹。
+
+**卸载**：先退出 RawLab，再删除程序、菜单项和缓存。没有添加到菜单时，直接删除你存放的 AppImage 文件。如果用过 `--appimage-extract-and-run`，还要删除 `/tmp` 里名字以 `appimage_extracted_` 开头的文件夹；别的 AppImage 也用同样的名字，请先退出它们。
+
+```bash
+rm ~/Applications/RawLab.AppImage
+rm ~/.local/share/applications/io.raw_lab.RawLab.desktop
+rm ~/.local/share/icons/hicolor/256x256/apps/io.raw_lab.RawLab.png
+rm -rf ~/.cache/RawLab ~/.cache/rawlab
+```
+
+> **警告**：上面的命令不会删除 `~/.local/share/RawLab/`，因为你的全部编辑记录和预设都在里面。确定不再需要时才删除它。你的照片不在这个文件夹里。
 
 ---
 
@@ -275,6 +330,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 > **注意**：
 > - 模型按需下载，可在 **设置 → 性能与 AI** 随时删除以释放磁盘空间。
 > - AI 降噪 v2 **仅在硬件 GPU 上运行**，无 CPU 神经网络回退（Intel Mac 与移动端不含此功能）。
+> - **Linux 测试版**使用 Windows 的模型包，在 **查看 → AI 降噪模型管理…** 里下载或删除；使用限制见 [AI 降噪模型安装指南](ai-model-installation.zh-CN.md#五linux-测试版)。
 > - **Ansel / DualDn / NAFNet** 模型受独立**仅限非商业用途**许可约束，详见 [许可与归属说明](../reference/licensing.md)。
 
 ---
@@ -574,7 +630,7 @@ RawLab `0.18.0` 将以 `GPL-3.0-only` 开源的 **RawLab Analog** 物理胶片�
 | --- | --- | --- |
 | macOS 首次提示“无法验证开发者” | 固定自签名证书，未做 Apple 公证 | **系统设置 → 隐私与安全性 → 仍要打开** |
 | Windows SmartScreen 警告 | 未使用商业 Authenticode 证书 | **更多信息 → 仍要运行**（自动更新校验 P-256 签名） |
-| 找不到 AI 降噪或提示不支持 | Intel Mac、移动端、未下载模型或缺少 DirectML 显卡 | 仅 Apple Silicon Mac 与 Windows x64 DirectML 独显支持；在 **设置 → 性能与 AI** 下载模型，或参考 [AI 模型手动/镜像安装指南](ai-model-installation.zh-CN.md) |
+| 找不到 AI 降噪或提示不支持 | Intel Mac、移动端、未下载模型或缺少 DirectML 显卡 | 仅 Apple Silicon Mac 与 Windows x64 DirectML 独显支持；在 **设置 → 性能与 AI** 下载模型，或参考 [AI 模型手动/镜像安装指南](ai-model-installation.zh-CN.md)。Linux 见[该指南第五部分](ai-model-installation.zh-CN.md#五linux-测试版) |
 | 导出大图或开蒙版报错渲染失败 | 手动设为 **强制 GPU** 且显存不足 | 在 **设置 → 性能与 AI** 改回 **GPU 自动**（或切至 `Fast` AI 降噪） |
 | 提示“外部外观缺失” | `.cube` / `.rlook` / `.dcp` 文件被移动或删除 | 放回原位、重新导入或切换内置外观 |
 | HDR 模式无法使用局部蒙版或污点修复 | `Mask Stack v1` 与 `Spot Heal v1` 仅支持 SDR | 切回 SDR 编辑轨道执行局部精修 |

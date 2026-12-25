@@ -1,15 +1,15 @@
 #!/bin/bash
 # ============================================================================
-#  把 13 个标准发布资产上传到 GitHub Draft Release，并用 API 逐个核对 size 与 SHA-256。
+#  把标准发布资产（名单只写在下面的 expected 里）上传到 GitHub Draft Release，并用 API 逐个核对 size 与 SHA-256。
 #  用法：
 #    GH_TOKEN="$(gh auth token --user dancancer)" bash scripts/release/upload-draft-release.sh \
 #        --dist "$DIST" --notes-file "$NOTES_FILE" [--version X.Y.Z] [--repo dancancer/RawLab] \
 #        [--jobs 4] [--attempts 4] [--verify-only]
 #  流程：
-#    1. 本地核对：$DIST 恰好是 13 个标准文件，SHA256SUMS.txt 覆盖其余 12 个且全部校验通过；
+#    1. 本地核对：$DIST 恰好是名单里的文件，SHA256SUMS.txt 覆盖自身以外的全部文件且校验通过；
 #    2. 先建空 Draft（不带资产）。已有同 tag 的 Draft 则复用；同 tag 已正式发布则拒绝；
 #    3. 3–4 路并发上传，单个资产失败按退避重试（--clobber 覆盖半截资产），全部失败项汇总到 stderr；
-#    4. 通过 API 读取 Draft 资产：数量 13、文件名集合一致、每个 size 与 digest(sha256) 与本地一致。
+#    4. 通过 API 读取 Draft 资产：数量与文件名集合一致、每个 size 与 digest(sha256) 与本地一致。
 #  本脚本只上传与核验，从不转正；核验通过后由发布人按发布规范执行 gh release edit --draft=false。
 #  测试钩子：GH 指定 gh 可执行文件，RAWLAB_UPLOAD_BACKOFF 指定重试退避基数（秒）。
 # ============================================================================
@@ -67,7 +67,7 @@ fi
 case "$jobs" in ''|*[!0-9]*) echo "--jobs must be a positive integer" >&2; exit 2 ;; esac
 case "$attempts" in ''|*[!0-9]*) echo "--attempts must be a positive integer" >&2; exit 2 ;; esac
 [ "$jobs" -ge 1 ] && [ "$attempts" -ge 1 ] || { echo "--jobs and --attempts must be >= 1" >&2; exit 2; }
-[ -n "$dist" ] && [ -d "$dist" ] || { echo "--dist must name the directory holding the 13 release assets" >&2; exit 2; }
+[ -n "$dist" ] && [ -d "$dist" ] || { echo "--dist must name the directory holding the release assets" >&2; exit 2; }
 dist="$(cd "$dist" && pwd)"
 if [ "$verify_only" = 0 ]; then
     [ -n "$notes" ] && [ -f "$notes" ] || { echo "--notes-file must name the UTF-8 release notes file" >&2; exit 2; }
@@ -81,6 +81,8 @@ expected=(
     "RawLab.Desktop-stable-Setup.exe"
     "RawLab.Desktop-$version-stable-full.nupkg"
     "RawLab-Windows-$version-x64.zip"
+    "RawLab-Linux-$version-x86_64.AppImage"
+    "RawLab-Linux-$version-third-party-sources.tar"
     "RawLab-Android-$version.apk"
     "RawLab-iOS-$version-unsigned.ipa"
     "RawLab-$version-source.tar.gz"
@@ -115,7 +117,7 @@ if not errors:
         sums[name.lstrip("*")] = digest.strip().lower()
     covered = sorted(n for n in expected if n != "SHA256SUMS.txt")
     if sorted(sums) != covered:
-        errors.append(f"SHA256SUMS.txt must list exactly the other 12 assets, found: {sorted(sums)}")
+        errors.append(f"SHA256SUMS.txt must list exactly the other {len(covered)} assets, found: {sorted(sums)}")
     else:
         for name in covered:
             local = hashlib.sha256((dist / name).read_bytes()).hexdigest()
@@ -125,7 +127,7 @@ if errors:
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
     sys.exit(1)
-print(f"local: 13/13 assets present, SHA256SUMS.txt 12/12 OK")
+print(f"local: {len(expected)}/{len(expected)} assets present, SHA256SUMS.txt {len(covered)}/{len(covered)} OK")
 PY
 
 release_state() {

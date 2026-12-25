@@ -2,7 +2,7 @@
 
 Linux 桌面客户端（Qt 6.11 Quick + C++17），与其他客户端一样只经冻结 C ABI [`sony2fuji_c.h`](../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 调用 `libsony2fuji.so`。架构、目录规划与分阶段里程碑见 [Linux 桌面版规划](../docs/design/linux-desktop-plan.md)。
 
-尚未公开发布，可以自己打包（见“打包”）。第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
+测试版从 0.19.0 开始公开发布，也可以自己打包（见“打包”）。第三方组件见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
 
 ## 构建
 
@@ -43,13 +43,17 @@ bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测�
 bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13 及之后的系统。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
+输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13、Fedora 43 及之后的系统。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
-- AppImage 不会自己登记到桌面。要在应用菜单里看到它、让 GNOME 任务栏显示图标：
-  1. 运行 `./RawLab-Linux-*.AppImage --appimage-extract 'io.raw_lab.RawLab.*'`，文件会出现在 `squashfs-root/`。
-  2. 把其中的 `.desktop` 放进 `~/.local/share/applications/`，把 `Exec=` 后的 `rawlab` 改成 AppImage 的完整路径，路径含空格时加英文双引号。
-  3. 把 `.png` 放进 `~/.local/share/icons/hicolor/256x256/apps/`，再重新登录。
-- 提示缺少 FUSE 时，在命令后加 `--appimage-extract-and-run`。
+正式发布从 0.19.0 开始，叫“Linux 测试版”。发布前还要收集第三方源码，并在干净的系统里检查能否启动：
+
+```bash
+python3 RawLabLinux/Packaging/collect_sources.py <AppImage> <输出目录>   # 生成 RawLab-Linux-<版本>-third-party-sources.tar
+bash RawLabLinux/scripts/check-package.sh <AppImage> [照片]
+```
+
+- AppImage 不会自己登记到桌面。校验、启动、添加到应用菜单和卸载的步骤见[用户操作手册](../docs/guides/user-manual.zh-CN.md#linux-测试版x86_64)。
+- 提示缺少 FUSE 时，安装 `fuse3`，或在命令后加 `--appimage-extract-and-run`；后者退出后会在临时目录留下约 450 MB 的解包文件，下次启动接着用。
 - 桌面的 portal 服务没有响应时，启动最多多等 3 秒，这次运行改用 Qt 自带的文件对话框，并在终端输出一行说明。自己设了 `QT_QPA_PLATFORMTHEME` 就不做这项检查。
 - 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库（例如 `libwayland-cursor0`、`libwayland-egl1`）；缺库时脚本会列出名字。
 - 包内 `usr/share/doc/rawlab/licenses/` 收齐了每个程序和库的许可，`SOURCES.txt` 写明 Ubuntu 库的软件包、版本和源码地址。查不到许可的文件会让打包停下并列出名字，所以系统库要用 `apt` 安装，不能用手工解包的。
@@ -73,7 +77,7 @@ bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 - 模型用 `Shared/ai-models/catalog.json` 里的 `windows-x64` ONNX 包，装在 `<数据目录>/AI/DualDn/<清单摘要>/`；处理结果缓存在 `~/.cache/RawLab/DualDn/`，所选显卡记在 `<数据目录>/ai-denoise.json`。
 - `RAWLAB_AI_MODEL_OVERRIDE` 指向本地模型目录时直接使用该目录，不校验也不下载。
 - 启动时若没有设置 `VK_LOADER_DRIVERS_DISABLE`，应用会设为 `*lvp*`，让 Vulkan 忽略软件驱动 lavapipe；用户自己的设置优先。
-- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`；这种电脑还没有实测过。这个变量只能按驱动选，两块显卡用同一个驱动时（例如都是 AMD）仍然不能用 AI。
+- AI 只在 Vulkan 看得到唯一一块显卡时启用。电脑有两块显卡时要自己指定一块再启动，例如 `VK_LOADER_DRIVERS_SELECT='*nvidia*'`。目前只在 NVIDIA 显卡上实测过，AMD 显卡、Intel 显卡和有两块显卡的电脑都没有测过。这个变量只能按驱动选，两块显卡用同一个驱动时（例如都是 AMD）仍然不能用 AI。
 
 `RAWLAB_AI_SCREENSHOT_DIR=<目录> ./ai_ui_tests` 会顺带保存六种语言下各状态的 1440x920 截图。
 
