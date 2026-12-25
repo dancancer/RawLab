@@ -1874,6 +1874,41 @@ void LocalMasksSpotHealTests::testShorthandMaskAdjustmentsPreserveUnnamedSliders
         QCOMPARE(l.name, std::string("Sky"));
         QVERIFY(std::abs(l.amount - 85.0f) < 1e-4f);
     }
+
+    // 4. 4c No. 17: 带点号简写键始终按百分制解析（含 -1..1），纯名允许 -1..1，light.exposure 保持 EV。
+    rawlab::DarkroomState dotState{};
+    dotState.params.rasterInput = true;
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("local.masks"), QJsonDocument::fromJson(
+            R"([{"id":"m1","components":[{"id":"g1","kind":"linear_gradient"}],"adjustments":{"light.exposure":0.5,"light.contrast":1,"light.highlights":1,"light.shadows":-0.5,"effects.clarity":0.5}}])").array()}},
+        dotState, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    const auto& dAdj = dotState.params.localMasks.layers[0].adjustments;
+    QVERIFY(std::abs(dAdj.exposureEv - 0.5f) < 1e-5f);
+    QVERIFY(std::abs(dAdj.contrast - 0.01f) < 1e-5f);
+    QVERIFY(std::abs(dAdj.highlights - (-0.01f)) < 1e-5f);
+    QVERIFY(std::abs(dAdj.shadows - (-0.005f)) < 1e-5f);
+    QVERIFY(std::abs(dAdj.clarity - 0.005f) < 1e-5f);
+
+    rawlab::DarkroomState plainState{};
+    plainState.params.rasterInput = true;
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("local.masks"), QJsonDocument::fromJson(
+            R"([{"id":"m2","components":[{"id":"g2","kind":"linear_gradient"}],"adjustments":{"contrast":0.5,"highlights":1}}])").array()}},
+        plainState, catalog, QStringLiteral("diff"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    QVERIFY(std::abs(plainState.params.localMasks.layers[0].adjustments.contrast - 0.5f) < 1e-5f);
+    QVERIFY(std::abs(plainState.params.localMasks.layers[0].adjustments.highlights - 1.0f) < 1e-5f);
+
+    // 5. 4c No. 22: 超大 quarter_turns 在整数转换前取模限幅，不得产生 UB 或溢出。
+    rawlab::DarkroomState hugeState{};
+    hugeState.params.rasterInput = true;
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("geometry.quarter_turns"), 1e30}},
+        hugeState, catalog, QStringLiteral("absolute"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    QVERIFY(hugeState.params.geometry.quarterTurns >= 0 && hugeState.params.geometry.quarterTurns <= 3);
+    (void)rawlab::AgentParameterMapper::applyChanges(
+        QJsonObject{{QStringLiteral("geometry.quarter_turns"), -1e30}},
+        hugeState, catalog, QStringLiteral("absolute"), QStringLiteral("ui"), true, true, std::nullopt, QStringLiteral("w"));
+    QVERIFY(hugeState.params.geometry.quarterTurns >= 0 && hugeState.params.geometry.quarterTurns <= 3);
 }
 
 void LocalMasksSpotHealTests::testImageMaskRefusalsLocalizedInUiAndEnglishInProtocol() {

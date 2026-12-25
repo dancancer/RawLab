@@ -134,6 +134,7 @@ struct MacAgentTests {
 
     @MainActor
     static func runAllTests() async throws {
+        try await test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock()
         try await testRev2BrushOmitComponentsAndApprovalRace()
         try testRandomInterleavedAgentAndUserEditsInvariant()
         try testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol()
@@ -1935,6 +1936,190 @@ struct MacAgentTests {
                 && abs(previewSettings.saturation - model.settings.saturation) < 1e-6
                 && abs(model.settings.saturation - 1.35) < 1e-6,
               "Finding 3B: zero-write preview matches applyDarkroomProposal even when user edited non-mask fields after planning")
+    }
+
+    @MainActor
+    static func test4cProposalCachingTilesAppliedStatePercentHdrReplaceIntClampAndTakeoverLock() async throws {
+        // No. 17: 带点号简写键始终按百分制解析（即使值在 -1..1 之间），纯名允许 -1..1，light.exposure 保持 EV。
+        var pctSettings = Adjustments()
+        var filmID = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "m1", "kind": "linear",
+                "adjustments": [
+                    "light.exposure": 0.5,
+                    "light.contrast": 1.0,
+                    "light.highlights": 1.0,
+                    "light.shadows": -0.5,
+                    "effects.clarity": 0.5,
+                ],
+            ]]],
+            to: &pctSettings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        let dotAdj = pctSettings.localMaskSettings.layers[0].adjustments
+        check(abs(dotAdj.exposureEv - 0.5) < 1e-6
+                && abs(dotAdj.contrast - 0.01) < 1e-6
+                && abs(dotAdj.highlights - (-0.01)) < 1e-6
+                && abs(dotAdj.shadows - (-0.005)) < 1e-6
+                && abs(dotAdj.clarity - 0.005) < 1e-6,
+              "4c No. 17: dot-prefixed mask sliders are always percent even in -1..1 while light.exposure stays EV")
+
+        var plainSettings = Adjustments()
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["local.masks": [[
+                "id": "m2", "kind": "linear",
+                "adjustments": ["contrast": 0.5, "highlights": 1.0],
+            ]]],
+            to: &plainSettings, filmID: &filmID, films: [], mode: "diff", units: "ui"
+        )
+        let plainAdj = plainSettings.localMaskSettings.layers[0].adjustments
+        check(abs(plainAdj.contrast - 0.5) < 1e-6 && abs(plainAdj.highlights - 1.0) < 1e-6,
+              "4c No. 17: plain mask slider names still accept canonical -1..1 values")
+
+        // No. 9: HDR 下的 replace 必须复制原始 localMasks 字段，保留 SDR 侧蒙版。
+        var hdrSettings = Adjustments()
+        let savedSdrMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "sdr-1", name: "SDR 1", components: [LocalMaskComponent(id: "c1", payload: .radial(.init()))]),
+            LocalMaskLayer(id: "sdr-2", name: "SDR 2", components: [LocalMaskComponent(id: "c2", payload: .linear(.init()))]),
+        ])
+        hdrSettings.localMasks = savedSdrMasks
+        hdrSettings.hdr = HDRSettings()
+        check(hdrSettings.isHDREditing, "4c No. 9 fixture is in HDR mode")
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["light.exposure": 0.3], to: &hdrSettings, filmID: &filmID, films: [], mode: "replace", units: "ui"
+        )
+        check(hdrSettings.localMasks == savedSdrMasks, "4c No. 9: replace in HDR preserves raw SDR localMasks")
+
+        // No. 22: 超大数字在转 Int 前先限幅，任何 Agent 输入不得导致崩溃。
+        var hugeSettings = Adjustments()
+        check(JSONValue.number(1e30).intValue == nil && JSONValue.number(-1e30).intValue == nil,
+              "4c No. 22: JSONValue.intValue safely returns nil for out-of-Int-range doubles")
+        let clampedHuge = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.quarter_turns": 1e30, "detail.denoise.raw_level": 1e19],
+            to: &hugeSettings, filmID: &filmID, films: [], mode: "absolute", units: "ui"
+        )
+        check((0...3).contains(hugeSettings.geometrySettings.quarterTurns)
+                && clampedHuge.contains("detail.denoise.raw_level"),
+              "4c No. 22: huge double inputs clamp cleanly without crashing Int conversion")
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.quarter_turns": -1e30],
+            to: &hugeSettings, filmID: &filmID, films: [], mode: "absolute", units: "ui"
+        )
+        check((0...3).contains(hugeSettings.geometrySettings.quarterTurns),
+              "4c No. 22: negative huge quarter_turns clamps cleanly")
+
+        // No. 7 + No. 18 + No. 20 + Item 7 (canWriteDetectedMask during takeover)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-4c-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let photo = scratch.appendingPathComponent("scene.png")
+        try makeRichFixturePNG(at: photo)
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let opened = await waitUntil(15.0) { !model.busy && model.result != nil }
+        check(opened, "4c fixture opens")
+
+        // Item 7: 外部接管期间 canWriteDetectedMask / canSelectSubject / canSelectObject 必须为 false，结束后恢复。
+        check(model.canWriteDetectedMask && model.canSelectSubject, "4c Item 7: canWriteDetectedMask true before takeover")
+        model.agentController.beginOrContinueTakeover(sessionID: "lock-4c", sourceKind: .agentMCP, label: "Lock")
+        check(model.isAgentTakeoverLocked && !model.canWriteDetectedMask && !model.canSelectSubject && !model.canSelectObject,
+              "4c Item 7: detected mask write & start blocked during agent takeover")
+        model.agentController.stopActiveTakeover()
+        check(!model.isAgentTakeoverLocked && model.canWriteDetectedMask && model.canSelectSubject,
+              "4c Item 7: canWriteDetectedMask restored after takeover ends")
+
+        // No. 7: 含图像蒙版的提案开启预览后，重复读取命中缓存（0 次解析），拖动 5 步滑块仅解析 5 次且图像蒙版 0 次重复解码。
+        let raster = LocalMaskRaster(
+            width: 8, height: 4,
+            data: "eJxjYGRiZmFlY+fg5OLm4eXjFxAUEhYRFROXkJSSlpGVkwcAFXAB8Q==",
+            source: "test/0"
+        )!
+        model.settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        _ = model.saveEdits()
+        let listed = ((AgentV25ParameterMapper.snapshotUIState(
+            from: model.settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: false
+        )["state_ui"]?.objectValue?["local.masks"]?.foundationObject as? [String: Any])?["layers"] as? [[String: Any]]) ?? []
+        var proposedLayers = listed
+        proposedLayers.append(["id": "sky", "kind": "linear", "adjustments": ["light.exposure": -1.5]])
+        let proposal = try await model.runDarkroomAssistant(
+            prompt: "darken sky and lift exposure",
+            vlmClient: FixedVlmClient(changes: [
+                "light.exposure": .number(0.6),
+                "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+            ])
+        )
+        model.resetDarkroomProposalMetricsForTesting()
+        for _ in 0..<10 {
+            _ = model.activeAgentPreviewSettings
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(proposal)
+        }
+        check(model.darkroomProposalResolutionCountForTesting == 0 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+              "4c No. 7: repeated preview reads with unchanged settings hit cache (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+        for step in 1...5 {
+            let old = model.settings
+            model.settings.contrast = 1.0 + Double(step) * 0.05
+            model.renewEditRevision(from: old)
+            _ = model.activeAgentPreviewSettings
+            _ = model.activeAgentPreviewFilmID
+            _ = model.resolveDarkroomProposal(proposal)
+        }
+        check(model.darkroomProposalResolutionCountForTesting == 5 && model.darkroomProposalMaskDecodeCountForTesting == 0,
+              "4c No. 7: 5 slider steps resolve once per step and never re-decode unchanged image masks (res=\(model.darkroomProposalResolutionCountForTesting), masks=\(model.darkroomProposalMaskDecodeCountForTesting))")
+
+        // No. 18: 缩放预览开启时，用户新增零调整蒙版层使提案蒙版被跳过，高清分块 renderID 必须刷新且重新出块。
+        let tileReq = PhotoDetailRequest(
+            visibleRect: CGRect(x: 0.0, y: 0.0, width: 0.5, height: 0.5),
+            overscanRect: CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0),
+            zoomScale: 2.0,
+            baseScale: 1.0,
+            maxOutputLongEdge: ViewportNative.defaultTileSize
+        )
+        model.updateDetailRequest(tileReq)
+        let tilesBeforeIdle = await waitUntil(15.0) { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
+        check(tilesBeforeIdle, "4c No. 18: initial preview detail tiles load")
+        let oldTileID = model.detailTileRenderID
+        _ = model.appendMaskLayer(payload: .radial(.init()), name: "Idle")
+        check(model.detailTileRenderID != oldTileID,
+              "4c No. 18: adding zero-effect mask layer while proposal preview active renews detailTileRenderID")
+        let tilesAfterIdle = await waitUntil(15.0) {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+                && model.detailTiles.allSatisfy { $0.renderID == model.detailTileRenderID }
+        }
+        check(tilesAfterIdle, "4c No. 18: sharp tiles reload with renewed renderID after resolved preview changes")
+        model.updateDetailRequest(nil)
+
+        // No. 20: Apply 后提案标记为已应用：无误报警告、二次点击不重复叠加；Undo 后重新可应用。
+        model.settings.exposure = 0.0
+        model.settings.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "subj", name: "Subject", components: [LocalMaskComponent(id: "p", payload: .raster(raster))])
+        ])
+        _ = model.saveEdits()
+        let freshProposal = try await model.runDarkroomAssistant(
+            prompt: "apply once",
+            vlmClient: FixedVlmClient(changes: [
+                "light.exposure": .number(0.6),
+                "local.masks": JSONValue.from(foundation: ["layers": proposedLayers])!,
+            ])
+        )
+        _ = try model.applyDarkroomProposal(freshProposal)
+        check(model.isDarkroomProposalApplied(freshProposal)
+                && !model.resolveDarkroomProposal(freshProposal).masksSkippedBecauseChanged
+                && abs(model.settings.exposure - 0.6) < 1e-6,
+              "4c No. 20: after Apply proposal is marked applied with no false stale-mask warning")
+        let secondApply = try model.applyDarkroomProposal(freshProposal)
+        check(secondApply == nil && abs(model.settings.exposure - 0.6) < 1e-6,
+              "4c No. 20: second Apply press is a no-op and does not double-add exposure")
+        model.undoAdjustment()
+        check(!model.isDarkroomProposalApplied(freshProposal),
+              "4c No. 20: Undo clears applied flag so proposal can be applied again")
     }
 
     static func testImageMaskRefusalsAreLocalizedInUiAndEnglishInProtocol() throws {

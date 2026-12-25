@@ -619,6 +619,94 @@ public sealed class AgentRasterMaskTests
     }
 
     [Fact]
+    public void Rev4cProposalCacheDotPercentAndIntClamp()
+    {
+        // No. 17: 带点号简写名始终按百分制解析（含 -1..1），纯名允许 -1..1，light.exposure 保持 EV。
+        var pctSettings = new Adjustments();
+        string? film = null;
+        using (var doc = JsonDocument.Parse("""
+            [{"id":"m1","kind":"linear","adjustments":{
+                "light.exposure":0.5,
+                "light.contrast":1,
+                "light.highlights":1,
+                "light.shadows":-0.5,
+                "effects.clarity":0.5
+            }}]
+            """))
+        {
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["local.masks"] = doc.RootElement.Clone() },
+                pctSettings, ref film, mode: "diff", units: "ui");
+        }
+        var dotAdj = pctSettings.LocalMasks.Layers[0].Adjustments;
+        Assert.Equal(0.5, dotAdj.ExposureEv, 6);
+        Assert.Equal(0.01, dotAdj.Contrast, 6);
+        Assert.Equal(-0.01, dotAdj.Highlights, 6);
+        Assert.Equal(-0.005, dotAdj.Shadows, 6);
+        Assert.Equal(0.005, dotAdj.Clarity, 6);
+
+        var plainSettings = new Adjustments();
+        using (var doc = JsonDocument.Parse("""[{"id":"m2","kind":"linear","adjustments":{"contrast":0.5,"highlights":1}}]"""))
+        {
+            AgentV25ParameterMapper.ApplyChanges(
+                new Dictionary<string, object?> { ["local.masks"] = doc.RootElement.Clone() },
+                plainSettings, ref film, mode: "diff", units: "ui");
+        }
+        Assert.Equal(0.5, plainSettings.LocalMasks.Layers[0].Adjustments.Contrast, 6);
+        Assert.Equal(1.0, plainSettings.LocalMasks.Layers[0].Adjustments.Highlights, 6);
+
+        // No. 22: 超大数字在整数转换前限幅/取模，不得溢出崩溃。
+        var hugeSettings = new Adjustments();
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["geometry.quarter_turns"] = 1e30 },
+            hugeSettings, ref film, mode: "absolute", units: "ui");
+        Assert.InRange(hugeSettings.Geometry.QuarterTurns, 0, 3);
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["geometry.quarter_turns"] = -1e30 },
+            hugeSettings, ref film, mode: "absolute", units: "ui");
+        Assert.InRange(hugeSettings.Geometry.QuarterTurns, 0, 3);
+
+        // No. 7: DarkroomProposalResolutionCache 相同状态只解析一次，滑块变化时不重复解码未变图像蒙版。
+        var baseMasks = TwoImageLayers();
+        var liveSettings = new Adjustments { LocalMasks = baseMasks.Copy() };
+        var listed = JsonSerializer.SerializeToNode(LocalMaskRasterParams.WithoutData(
+            AgentV25ParameterMapper.SnapshotUIState(liveSettings, null)["local.masks"]))!["layers"]!.AsArray();
+        listed.Add(JsonNode.Parse("""{"id":"sky-new","kind":"linear","adjustments":{"light.exposure":-1.0}}"""));
+        var proposal = new DarkroomAgentRunResult(
+            Succeeded: true,
+            ZeroWritePreview: true,
+            CancelledByUser: false,
+            FailureReason: null,
+            Steps: [],
+            FinalUiState: new Dictionary<string, object?>(),
+            NetDiff: new Dictionary<string, object?>
+            {
+                ["light.exposure"] = 0.4,
+                ["local.masks"] = JsonSerializer.SerializeToElement(new { layers = listed })
+            },
+            AllClampedOrScrubbedFields: [],
+            PreservedExistingMasks: false,
+            FinalSettings: liveSettings.Capture().Restore(),
+            FinalFilmId: null,
+            BaseMasks: baseMasks.Copy());
+
+        var cache = new DarkroomProposalResolutionCache();
+        for (var i = 0; i < 10; i++)
+            _ = DarkroomAgentOrchestrator.ResolveProposal(proposal, liveSettings, null, cache: cache);
+        Assert.Equal(1, cache.ResolutionCount);
+        Assert.Equal(1, cache.MaskDecodeCount);
+
+        for (var step = 1; step <= 5; step++)
+        {
+            liveSettings.Set(Parameter.Contrast, 1.0 + step * 0.05);
+            _ = DarkroomAgentOrchestrator.ResolveProposal(proposal, liveSettings, null, cache: cache);
+            _ = DarkroomAgentOrchestrator.ResolveProposal(proposal, liveSettings, null, cache: cache);
+        }
+        Assert.Equal(6, cache.ResolutionCount);
+        Assert.Equal(1, cache.MaskDecodeCount);
+    }
+
+    [Fact]
     public void RandomInterleavedAgentAndUserEditsPreserveEveryUnnamedMaskAndSlider()
     {
         var rng = new Random(0x5241574C);
