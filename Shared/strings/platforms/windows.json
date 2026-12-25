@@ -1402,10 +1402,6 @@
       "formats": [],
       "source": "切换到处理 v4"
     },
-    "切换叠加显示 (O)": {
-      "formats": [],
-      "source": "切换叠加显示 (O)"
-    },
     "切换曲线模式": {
       "formats": [],
       "source": "切换曲线模式"
@@ -3680,10 +3676,6 @@
     "显影强度": {
       "formats": [],
       "source": "显影强度"
-    },
-    "显示/隐藏": {
-      "formats": [],
-      "source": "显示/隐藏"
     },
     "显示图像": {
       "formats": [],
@@ -7593,14 +7585,6 @@
       "ja": "処理 v4 に切り替え",
       "zh-Hans": "切换到处理 v4"
     },
-    "切换叠加显示 (O)": {
-      "de": "Überlagerung umschalten (O)",
-      "en": "Toggle Overlay (O)",
-      "es": "Alternar superposición (O)",
-      "fr": "Basculer l'incrustation (O)",
-      "ja": "オーバーレイ切替 (O)",
-      "zh-Hans": "切换叠加显示 (O)"
-    },
     "初始半径模式": {
       "de": "Anfangsradius-Modus",
       "en": "Initial Radius Mode",
@@ -8360,14 +8344,6 @@
       "fr": "Mémoire vidéo insuffisante pour tout niveau d’exécution Direct3D 11",
       "ja": "どの Direct3D 11 実行階層にもビデオメモリが足りません",
       "zh-Hans": "显存不足，Direct3D 11 各执行层级都放不下"
-    },
-    "显示/隐藏": {
-      "de": "Ein- / Ausblenden",
-      "en": "Show / Hide",
-      "es": "Mostrar / Ocultar",
-      "fr": "Afficher / Masquer",
-      "ja": "表示/非表示",
-      "zh-Hans": "显示/隐藏"
     },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",

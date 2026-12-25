@@ -307,7 +307,8 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
         LocalMaskBrushParams? brush = null,
         LocalMaskLuminanceRangeParams? luminanceRange = null,
         LocalMaskColorRangeParams? colorRange = null,
-        LocalMaskLowSatProtectParams? lowSatProtect = null) =>
+        LocalMaskLowSatProtectParams? lowSatProtect = null,
+        LocalMaskRasterParams? raster = null) =>
         new(
             Kind,
             id ?? Id,
@@ -321,7 +322,7 @@ public sealed class LocalMaskComponent : IEquatable<LocalMaskComponent>
             luminanceRange ?? LuminanceRange,
             colorRange ?? ColorRange,
             lowSatProtect ?? LowSatProtect,
-            Raster);
+            raster ?? Raster);
 
     public bool IsValid
     {
@@ -985,6 +986,7 @@ internal static partial class LocalMaskValidation
                         break;
                     }
                     case LocalMaskComponentKind.Raster:
+                        writer.WritePropertyName("raster");
                         comp.Raster!.WriteJson(writer);
                         break;
                 }

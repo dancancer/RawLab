@@ -1281,19 +1281,15 @@ class NativeProcessor(
             settings: EditSettings,
         ): Pair<Int, Int>? {
             if (inputKind == PhotoInputKind.RASTER) {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.path, opts)
-                if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    val rotation = runCatching { ExifInterface(file).rotationDegrees }.getOrDefault(0)
-                    val orientedW = if (rotation == 90 || rotation == 270) opts.outHeight else opts.outWidth
-                    val orientedH = if (rotation == 90 || rotation == 270) opts.outWidth else opts.outHeight
+                val oriented = RasterImageDecoder.orientedSize(file)
+                if (oriented != null) {
                     val sized = runCatching {
-                        NativeHDRBridge.geometrySize(orientedW, orientedH, settings.geometry)
+                        NativeHDRBridge.geometrySize(oriented.first, oriented.second, settings.geometry)
                     }.getOrNull()
                     if (sized != null && sized.size == 2 && sized[0] > 0 && sized[1] > 0) {
                         return sized[0] to sized[1]
                     }
-                    return orientedW to orientedH
+                    return oriented
                 }
             }
             val info = runCatching {

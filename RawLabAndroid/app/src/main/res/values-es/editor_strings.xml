@@ -601,6 +601,7 @@
     <string name="mask_raster_feather">"Suavizado del borde"</string>
     <string name="mask_rename">"Renombrar"</string>
     <string name="mask_rotation">"Rotación"</string>
+    <string name="open_failed_photo_kept">"No se abrió la foto nueva. Se sigue mostrando %1$s."</string>
     <string name="output_destination">"Ubicación de guardado"</string>
     <string name="overlay_gray_50" formatted="false">"Gris neutro 50 %"</string>
     <string name="overlay_none">"Sin capa"</string>

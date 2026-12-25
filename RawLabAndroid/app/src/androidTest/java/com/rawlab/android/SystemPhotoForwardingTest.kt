@@ -166,7 +166,7 @@ class SystemPhotoForwardingTest {
                 ).use { it.readBytes().toString(Charsets.UTF_8) }
                 assertFalse(output, output.contains("Error:"))
                 compose.waitUntil(30_000) {
-                    main.intent.getStringExtra(SystemPhotoForwarding.EXTRA_REQUEST_ID) != null && main.model.state.value.error != null
+                    main.intent.getStringExtra(SystemPhotoForwarding.EXTRA_REQUEST_ID) != null && main.model.state.value.openFailure != null
                 }
 
                 assertFalse(main.isDestroyed)
@@ -179,9 +179,11 @@ class SystemPhotoForwardingTest {
                 assertEquals(deniedUri, main.intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
                 assertNull(main.intent.clipData!!.getItemAt(0).uri)
                 assertThrows(SecurityException::class.java) { context.contentResolver.openInputStream(deniedUri)?.close() }
-                val error = main.model.state.value.error!!
-                assertTrue(error, error.startsWith(AppStrings.text(R.string.process_error)))
-                compose.onNodeWithText(error, substring = true).assertIsDisplayed()
+                assertNull(main.model.state.value.error)
+                val shown = AppStrings.format(R.string.open_failed_photo_kept, before.photo!!.name)
+                val notice = "$shown\n${AppStrings.text(R.string.message_unable_to_read_file)}"
+                assertEquals(notice, main.model.state.value.openFailure)
+                compose.onNodeWithText(notice).assertIsDisplayed()
             }
         } finally { source.delete() }
     }
@@ -230,7 +232,7 @@ class SystemPhotoForwardingTest {
                 assertArrayEquals(bytes, imported.sourceFile.readBytes())
                 assertThrows(SecurityException::class.java) { context.contentResolver.openInputStream(deniedUri)?.close() }
                 assertNull(main.model.collection.value.error)
-                assertTrue(main.model.state.value.error.orEmpty().startsWith(AppStrings.text(R.string.process_error)))
+                assertTrue(main.model.state.value.openFailure.orEmpty().endsWith(AppStrings.text(R.string.message_unable_to_read_file)))
             }
         } finally {
             lifecycle.removeLifecycleCallback(callback)

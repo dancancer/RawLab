@@ -37,7 +37,7 @@ public sealed partial class PhotoCanvas
         {
             DrawRadialMaskOverlay(dc, primaryPen, shadowPen, rad);
         }
-        else if (comp?.Kind == LocalMaskComponentKind.Brush)
+        else if (comp?.Kind is LocalMaskComponentKind.Brush or LocalMaskComponentKind.Raster)
         {
             DrawBrushMaskOverlay(dc, shadowPen);
         }

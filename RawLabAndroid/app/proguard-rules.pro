@@ -13,6 +13,7 @@
 -keep class com.rawlab.android.raster.NativeMpf { *; }
 -keep class com.rawlab.android.raster.NativePng16 { *; }
 -keep class com.rawlab.android.raster.NativeTiff { *; }
+-keep class com.rawlab.android.raster.NativeHeif { *; }
 -keep class com.rawlab.android.format.NativeFileDetect { *; }
 -keep class com.rawlab.android.editor.inspection.InspectionNative { *; }
 -keep class com.rawlab.android.editor.canvas.ViewportNative { *; }

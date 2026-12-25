@@ -69,6 +69,8 @@ val prepareTestAssets by tasks.registering(Sync::class) {
     from(repo.resolve("lutools/tests/fixtures/bayer-demosaic.dng"))
     from(repo.resolve("lutools/tests/fixtures/hdr-look-linear.cube"))
     from(repo.resolve("lutools/tests/fixtures/hdr/apple-legacy-macos26.jpg"))
+    from(repo.resolve("lutools/tests/fixtures/hdr/chart-pq.heic"))
+    from(repo.resolve("lutools/tests/fixtures/heif")) { include("*.heic") }
     from(repo.resolve("Shared/fixtures/adjustment-presets-v1.json"))
     if (testRaw.isPresent) from(testRaw.get()) { rename { "sample.RAW" } }
     if (testX3f.isPresent) from(testX3f.get()) { rename { "sample.X3F" } }

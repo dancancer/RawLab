@@ -5,6 +5,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.diagnostics.DiagnosticRegistry
 import com.rawlab.android.engine.NativeProcessor
 import kotlinx.coroutines.CancellationException
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.Semaphore
@@ -62,9 +63,23 @@ internal object SourceExif {
             null
         }
 
+    /** 小文件（栅格照片）直接读；大 RAW 走 [read] 或 [readTags]。 */
+    fun open(file: File): ExifInterface = ExifInterface(file).let { heifExif(file, it) ?: it }
+
+    /**
+     * androidx 只按 heic 品牌识别 HEIF 并借系统解码器取 EXIF；非 heic 品牌（如 heix）或系统不支持的
+     * 像素格式/位深（如 10 位、4:2:2）会连尺寸都读不出，这时直接读容器里的 EXIF 块。
+     */
+    private fun heifExif(file: File, parsed: ExifInterface): ExifInterface? {
+        if (parsed.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0) > 0) return null
+        val tiff = ExifLensSerial.heifExif(file) ?: return null
+        val block = EXIF_HEADER + tiff
+        return ExifInterface(ByteArrayInputStream(block), ExifInterface.STREAM_TYPE_EXIF_DATA_ONLY)
+    }
+
     private fun <T> parse(file: File, purpose: String, block: (ExifInterface, Boolean) -> T): T {
         val length = file.length()
-        if (length <= READ_LIMIT) return block(ExifInterface(file), false)
+        if (length <= READ_LIMIT) return block(open(file), false)
         try {
             oversizedReads.acquire()
         } catch (interrupted: InterruptedException) {
@@ -74,6 +89,7 @@ internal object SourceExif {
         try {
             return BoundedFileInputStream(file, READ_LIMIT).use { stream ->
                 val exif = ExifInterface(stream)
+                heifExif(file, exif)?.let { return block(it, false) }
                 if (stream.reachedLimit) reportTruncated(purpose, length)
                 block(exif, stream.reachedLimit)
             }
@@ -82,6 +98,7 @@ internal object SourceExif {
         }
     }
 
+    private val EXIF_HEADER = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII)
     private const val READ_LIMIT = 16L shl 20
     private val oversizedReads = Semaphore(1)
 
