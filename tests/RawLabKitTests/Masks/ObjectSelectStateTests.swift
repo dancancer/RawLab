@@ -160,6 +160,7 @@ final class ObjectSelectStateTests: XCTestCase {
         XCTAssertEqual(refineNow(asked), [])
         XCTAssertEqual(state.selection?.hasFineEdge, true)
         XCTAssertEqual(state.settled(asked), [], "once is enough")
+        XCTAssertFalse(state.mayWrite(asked, photo: here), "nobody asked for a layer")
         XCTAssertEqual(state.finish(), [.write(asked, answer(asked, state.prompt, fineEdge: true))])
     }
 
@@ -279,9 +280,10 @@ final class ObjectSelectStateTests: XCTestCase {
         XCTAssertEqual(state.finish(), [.refine(shown, state.prompt)])
         _ = state.suspend()
         XCTAssertNotNil(state.selection)
-        XCTAssertEqual(state.refined(shown, .failure(.cancelled)), [])
         let refine = state.resume()
         XCTAssertEqual(refine, [.refine(ticket(refine), state.prompt)])
+        XCTAssertEqual(state.refined(shown, .failure(.cancelled)), [], "the interrupted one answers late")
+        XCTAssertTrue(state.isFinishing)
         let fine = answer(ticket(refine), state.prompt, fineEdge: true)
         XCTAssertEqual(state.refined(ticket(refine), .success(fine)), [.write(ticket(refine), fine)])
 
@@ -412,6 +414,7 @@ final class ObjectSelectStateTests: XCTestCase {
         let again = state.selected(new, .failure(.failed))
         XCTAssertEqual(state.selected(new, .success(answer(new, ObjectPrompt()))), [])
         _ = state.opened(ticket(again), nil)
+        XCTAssertEqual(state.selected(new, .success(answer(new, ObjectPrompt()))), [])
         XCTAssertEqual(state.refined(new, .success(answer(new, ObjectPrompt()))), [])
         XCTAssertEqual(state.opened(new, nil), [])
         XCTAssertNil(state.selection)
@@ -424,6 +427,9 @@ final class ObjectSelectStateTests: XCTestCase {
         let new = answerSelect(state.click(x: 0.9, y: 0.5))
         XCTAssertEqual(state.refined(old, .success(answer(old, ObjectPrompt(), fineEdge: true))), [])
         XCTAssertEqual(state.selection, answer(new, state.prompt))
+        _ = state.settled(new)
+        XCTAssertEqual(state.refined(old, .success(answer(old, ObjectPrompt(), fineEdge: true))), [])
+        XCTAssertEqual(state.selection, answer(new, state.prompt), "nor while the new one is being refined")
         // 退回到同一个提示，编号也已经不同。
         let back = answerSelect(state.stepBack())
         XCTAssertNotEqual(back.ask, old.ask)
@@ -496,7 +502,12 @@ final class ObjectSelectStateRandomTests: XCTestCase {
         var numbers: [Int] = []
         var nextNumber = 0
         var touching = false
-        var lastShown = 0
+        var mail: [(inout State) -> [State.Effect]] = []  // 识别完了，还没有送到主线程的结果
+
+        mutating func deliver() {
+            guard !mail.isEmpty else { return }
+            perform(mail.removeFirst()(&state))
+        }
 
         mutating func perform(_ effects: [State.Effect]) {
             for effect in effects {
@@ -527,14 +538,16 @@ final class ObjectSelectStateRandomTests: XCTestCase {
         switch effect {
         case .open(let ticket):
             client.session = failure == nil ? ticket.opening : nil
-            client.perform(client.state.opened(ticket, failure))
+            client.mail.append { $0.opened(ticket, failure) }
         case .select(let ticket, let prompt):
             if !cancelled { XCTAssertEqual(client.session, ticket.opening, "asked a session that is not open") }
             let found: ObjectSelection? = broken && random.next() % 10 == 0 ? nil : answer(ticket, prompt)
-            client.perform(client.state.selected(ticket, failure.map(Result.failure) ?? .success(found)))
+            let result: Result<ObjectSelection?, ObjectMaskFailure> = failure.map(Result.failure) ?? .success(found)
+            client.mail.append { $0.selected(ticket, result) }
         case .refine(let ticket, let prompt):
             if !cancelled { XCTAssertEqual(client.session, ticket.opening, "refined in a session that is not open") }
-            client.perform(client.state.refined(ticket, failure.map(Result.failure) ?? .success(answer(ticket, prompt, fineEdge: random.next() % 4 > 0))))
+            let result: Result<ObjectSelection?, ObjectMaskFailure> = failure.map(Result.failure) ?? .success(answer(ticket, prompt, fineEdge: random.next() % 4 > 0))
+            client.mail.append { $0.refined(ticket, result) }
         case .close: client.session = nil
         case .idle, .cancel, .cancelRefine, .settle, .write: break
         }
@@ -602,6 +615,7 @@ final class ObjectSelectStateRandomTests: XCTestCase {
                 case 57..<60: client.touching.toggle()
                 case 60..<72: if !client.timers.isEmpty { client.perform(client.state.settled(client.timers.remove(at: Int(random.next() % UInt64(client.timers.count))))) }
                 case 72..<80: tryToWrite(&client)
+                case 80..<90: client.deliver()
                 default: runNext(&client, &random, broken: seed % 2 == 0)
                 }
                 XCTAssertLessThanOrEqual(client.layers.count, layers + 1)
@@ -622,13 +636,17 @@ final class ObjectSelectStateRandomTests: XCTestCase {
             client.perform(client.state.draw(CGRect(x: 0.25, y: 0.25, width: 0.25, height: 0.25)))
             client.perform(client.state.finish())
             let layers = client.layers.count
-            for _ in 0..<200 where client.state.isOpen {
+            for _ in 0..<500 where client.state.isOpen {
                 runNext(&client, &random, broken: false)
+                client.deliver()
                 tryToWrite(&client)
             }
             XCTAssertFalse(client.state.isOpen, "seed \(seed): Done got stuck")
             XCTAssertEqual(client.layers.count, layers + 1)
-            for _ in 0..<20 { runNext(&client, &random, broken: false) }
+            for _ in 0..<100 {
+                runNext(&client, &random, broken: false)
+                client.deliver()
+            }
             client.timers.forEach { XCTAssertEqual(client.state.settled($0), []) }
             tryToWrite(&client)
             XCTAssertEqual(client.layers.count, layers + 1)
