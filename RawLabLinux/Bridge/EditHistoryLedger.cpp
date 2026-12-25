@@ -66,11 +66,22 @@ void EditHistoryLedger::recordBeforeMutation(
 
     Entry entry{EditableSnapshot::fromState(beforeState), labelKey};
     undoStack_.push_back(std::move(entry));
-    while (undoStack_.size() > kMaxSteps) {
+    displacedUndo_.reset();
+    if (undoStack_.size() > kMaxSteps) {
+        displacedUndo_ = std::move(undoStack_.front());
         undoStack_.pop_front();
     }
-    gestureRedo_ = std::exchange(redoStack_, {});
+    displacedRedo_ = std::exchange(redoStack_, {});
     activeGestureKey_ = (interactive && !gestureKey.isEmpty()) ? gestureKey : QString();
+}
+
+void EditHistoryLedger::dropLastStep() {
+    undoStack_.pop_back();
+    if (displacedUndo_) {
+        undoStack_.push_front(std::move(*displacedUndo_));
+        displacedUndo_.reset();
+    }
+    redoStack_ = std::exchange(displacedRedo_, {});
 }
 
 void EditHistoryLedger::finalizeMutation(const DarkroomState& afterState) {
@@ -78,7 +89,7 @@ void EditHistoryLedger::finalizeMutation(const DarkroomState& afterState) {
         return;
     }
     if (EditableSnapshot::fromState(afterState) == undoStack_.back().snapshot) {
-        undoStack_.pop_back();
+        dropLastStep();
     }
 }
 
@@ -91,7 +102,7 @@ bool EditHistoryLedger::endGesture(const QString& gestureKey, const DarkroomStat
     }
     activeGestureKey_.clear();
     if (!undoStack_.empty() && EditableSnapshot::fromState(currentState) == undoStack_.back().snapshot) {
-        undoStack_.pop_back();
+        dropLastStep();
         return true;
     }
     return false;
@@ -103,15 +114,15 @@ bool EditHistoryLedger::cancelGesture(DarkroomState& inOutState) {
     }
     activeGestureKey_.clear();
     undoStack_.back().snapshot.applyToState(inOutState);
-    undoStack_.pop_back();
-    redoStack_ = std::exchange(gestureRedo_, {});
+    dropLastStep();
     return true;
 }
 
 void EditHistoryLedger::clear() noexcept {
     undoStack_.clear();
     redoStack_.clear();
-    gestureRedo_.clear();
+    displacedUndo_.reset();
+    displacedRedo_.clear();
     activeGestureKey_.clear();
 }
 

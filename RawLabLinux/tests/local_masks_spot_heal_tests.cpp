@@ -557,6 +557,7 @@ private slots:
     void testEscapeDuringADragPutsEverythingBack();
     void testClickingAHandleChangesNothing_data();
     void testClickingAHandleChangesNothing();
+    void testEscapeKeepsTheOldestUndoStep();
     void testADragIsNotSavedBeforeTheRelease();
     void testInterruptedDragsLeaveNothingOpen();
     void testADragStaysOnItsPhoto_data();
@@ -2342,6 +2343,22 @@ void LocalMasksSpotHealTests::testClickingAHandleChangesNothing() {
         w.ctrl->undo();
         QCOMPARE(w.edit(), edit);
     }
+}
+
+// 撤销历史已满时放弃拖动，最早那一步仍然能撤销到。
+void LocalMasksSpotHealTests::testEscapeKeepsTheOldestUndoStep() {
+    CanvasWindow w;
+    QVERIFY(w.window && w.ready);
+    w.add(0);
+    constexpr int kSteps = static_cast<int>(rawlab::EditHistoryLedger::kMaxSteps);
+    for (int i = 0; i <= kSteps; ++i) w.ctrl->setExposureEv(0.01 * (i + 1), false);
+    QCOMPARE(w.ctrl->undoCount(), kSteps);
+    w.hold({0.5, 0.25}, {0.3, 0.6});
+    w.key(Qt::Key_Escape);
+    w.release(w.at({0.3, 0.6}));
+    QCOMPARE(w.ctrl->undoCount(), kSteps);
+    while (w.ctrl->canUndo()) w.ctrl->undo();
+    QVERIFY(std::abs(w.ctrl->exposureEv() - 0.01) < 1e-6);
 }
 
 // 上一步还在等自动保存时就开始下一次拖动：先存好上一步，拖了一半的样子不写进去。

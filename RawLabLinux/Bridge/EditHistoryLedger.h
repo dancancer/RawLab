@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <optional>
 
 namespace rawlab {
 
@@ -58,9 +59,13 @@ public:
     bool redo(DarkroomState& inOutState);
 
 private:
+    void dropLastStep();
+
     std::deque<Entry> undoStack_;
     std::deque<Entry> redoStack_;
-    std::deque<Entry> gestureRedo_;  // 手势开始时清掉的重做步骤，放弃手势时还回去
+    // 记最近一步时腾掉的：最早的一步和全部重做步骤。这一步作废时还回去。
+    std::optional<Entry> displacedUndo_;
+    std::deque<Entry> displacedRedo_;
     QString activeGestureKey_;
 };
 
