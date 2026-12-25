@@ -280,6 +280,9 @@ internal object RasterFiles {
             mime?.equals("image/tiff", ignoreCase = true) == true ||
             mime?.equals("image/x-tiff", ignoreCase = true) == true
     }
+    fun isHeifDeclaration(name: String, mime: String? = null): Boolean =
+        name.substringAfterLast('.', "").lowercase() in setOf("heic", "heif", "hif") ||
+            mime?.startsWith("image/hei", ignoreCase = true) == true
 }
 
 object RawFiles {
