@@ -450,6 +450,7 @@ extension EditorModel {
 
     func clearMaskOverlayCache() {
         maskOverlayRequestEpoch &+= 1
+        maskOverlayRequestedLayerID = nil
         maskOverlayLoading = false
         maskOverlayImage = nil
         if activeBrushPreview.stroke?.awaitingOverlayEpoch != nil {
@@ -485,6 +486,7 @@ extension EditorModel {
         let edge = min(renderPreviewLongEdge, 960)
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1
+        maskOverlayRequestedLayerID = targetLayerID
         let epoch = maskOverlayRequestEpoch
         maskOverlayLoading = true
         let readerLease = aiModelAccessTracker.beginReader()

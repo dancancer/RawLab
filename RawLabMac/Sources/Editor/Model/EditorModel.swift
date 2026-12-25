@@ -495,6 +495,7 @@ final class EditorModel {
     @ObservationIgnored var interactionEntry: MacPhotoEditState?
     @ObservationIgnored var interactionWasDirty = false
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var maskOverlayRequestedLayerID: String?
     @ObservationIgnored var maskOverlayLoading = false
     @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false

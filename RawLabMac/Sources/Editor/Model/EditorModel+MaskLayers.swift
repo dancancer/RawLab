@@ -98,9 +98,9 @@ extension EditorModel {
             adjustments: LocalMaskAdjustments()
         )
         stack.layers.append(layer)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = layer.id
         selectedMaskComponentID = component.id
+        settings.localMaskSettings = stack
         if payload.kind != .luminanceRange && payload.kind != .colorRange {
             maskRangeEyedropperEnabled = false
         }
@@ -227,9 +227,9 @@ extension EditorModel {
         )
         closeObjectSelect()
         stack.layers[lIdx].components.append(component)
-        settings.localMaskSettings = stack
         selectedMaskLayerID = targetLayerID
         selectedMaskComponentID = component.id
+        settings.localMaskSettings = stack
         cancelMaskRangeEyedropper()
         return component
     }

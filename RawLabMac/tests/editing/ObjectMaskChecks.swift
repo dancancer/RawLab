@@ -76,6 +76,7 @@ extension SubjectMaskChecks {
         try objectLeavingChecks(model, photo: photo, other: other)
         try objectNoticeChecks(model, raw: raw)
         try objectModelChecks(model)
+        try maskOverlayLayerSelectionChecks(model)
         try gradientEscapeChecks(model)
     }
 
@@ -406,6 +407,115 @@ extension SubjectMaskChecks {
         pkg.manager.removeDownloadedModel()
         try wait("closed after model removal") { !model.objectSelect.state.isOpen && delCore.calls.contains("close") }
         try check(!pkg.manager.state.isInstalled, "removing model in settings closes tool and session")
+    }
+
+    /// 已有图层时通过选择物体、选择主体、加组件、移动、删除及撤销/重做，叠加层必须请求并最终显示当前选中图层。
+    private static func maskOverlayLayerSelectionChecks(_ model: EditorModel) throws {
+        func makeRaster(x0: Int, y0: Int, x1: Int, y1: Int, source: String) throws -> LocalMaskRaster {
+            let w = 240, h = 160
+            var px = [UInt8](repeating: 0, count: w * h)
+            for y in y0..<y1 { for x in x0..<x1 { px[y * w + x] = 255 } }
+            let data = try SubjectMaskDetector.encode(px, width: w, height: h)!
+            return LocalMaskRaster(width: w, height: h, data: data, source: source)!
+        }
+        final class FixedRasterCore: ObjectMaskCore, @unchecked Sendable {
+            let raster: LocalMaskRaster, coverage: Data
+            init(_ raster: LocalMaskRaster, coverage: Data) { self.raster = raster; self.coverage = coverage }
+            func modelDirectory() throws -> URL { URL(fileURLWithPath: "/model") }
+            func open(_ image: CGImage, modelDirectory: URL, request: SubjectMaskRequest) throws {}
+            func select(_ prompt: ObjectPrompt, request: SubjectMaskRequest) throws -> ObjectSelection? {
+                ObjectSelection(raster: raster, coverage: coverage, hasFineEdge: false)
+            }
+            func refine(_ prompt: ObjectPrompt, freePixels: Int, freeCharacters: Int, request: SubjectMaskRequest) throws -> ObjectSelection? {
+                ObjectSelection(raster: raster, coverage: coverage, hasFineEdge: true)
+            }
+            func idle() {}
+            func close() {}
+        }
+
+        model.selectLocalEditMode(.localMasks)
+        model.resetAllLocalMasks(); try saved(model)
+        model.maskOverlayEnabled = true
+
+        // 1. 先建第 1 层（左侧区域 x: 12..60, y: 20..120）
+        let leftRaster = try makeRaster(x0: 12, y0: 20, x1: 60, y1: 120, source: "sam2.1-small/object/1;edge=vision;lens=off")
+        guard let layer1 = model.appendMaskLayer(payload: .raster(leftRaster), name: L10n.text("物体")) else {
+            throw NSError(domain: "append layer1 failed", code: 1)
+        }
+        try saved(model)
+        try wait("layer1 overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.selectedMaskLayerID == layer1.id && model.maskOverlayRequestedLayerID == layer1.id,
+                  "layer1 requests overlay for layer1")
+        let area1 = try selectedArea(model.maskOverlayImage!)
+        try check(area1.maxX < 0.35, "layer1 overlay shows left area (\(area1))")
+
+        // 2. 已有图层时通过「选择物体」按完成新增第 2 层（右侧区域 x: 170..228, y: 30..130）
+        let rightRaster = try makeRaster(x0: 170, y0: 30, x1: 228, y1: 130, source: "sam2.1-small/object/1;edge=vision")
+        var rightCov = [UInt8](repeating: 0, count: 240 * 160)
+        for y in 30..<130 { for x in 170..<228 { rightCov[y * 240 + x] = 255 } }
+        use(FixedRasterCore(rightRaster, coverage: Data(rightCov)), model)
+        model.selectObject()
+        try wait("tool ready for layer2") { model.objectSelect.hint == .draw }
+        Canvas(model).click(CGPoint(x: 0.8, y: 0.5))
+        try wait("layer2 selected") { model.objectSelect.state.selection != nil }
+        model.finishObjectSelect()
+        try wait("layer2 written") { !model.objectSelect.state.isOpen }
+        try saved(model)
+        try wait("layer2 overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        let layer2 = model.settings.localMaskSettings.layers[1]
+        try check(model.selectedMaskLayerID == layer2.id && model.maskOverlayRequestedLayerID == layer2.id,
+                  "Done on 2nd object requests overlay for the new layer, not the old one")
+        let area2 = try selectedArea(model.maskOverlayImage!)
+        try check(area2.minX > 0.65, "Done on 2nd object arrives with the new layer's right area (\(area2))")
+
+        // 3. 撤销（回到第 1 层）与重做（回到第 2 层）
+        model.undoAdjustment(); try saved(model)
+        try wait("undo overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.selectedMaskLayerID == layer1.id && model.maskOverlayRequestedLayerID == layer1.id,
+                  "Undo requests overlay for surviving layer1")
+        let areaUndo = try selectedArea(model.maskOverlayImage!)
+        try check(areaUndo.maxX < 0.35, "Undo arrives with layer1 left area (\(areaUndo))")
+
+        model.redoAdjustment(); try saved(model)
+        try wait("redo overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.selectedMaskLayerID == layer2.id && model.maskOverlayRequestedLayerID == layer2.id,
+                  "Redo requests overlay for restored layer2")
+        let areaRedo = try selectedArea(model.maskOverlayImage!)
+        try check(areaRedo.minX > 0.65, "Redo arrives with layer2 right area (\(areaRedo))")
+
+        // 4. 已有图层时通过「选择主体」新增第 3 层（中下区域 x: 96..144, y: 100..150）
+        let bottomRaster = try makeRaster(x0: 96, y0: 100, x1: 144, y1: 150, source: "apple-vision/subject/1")
+        model.detectSubjectOperation = { _, _ in bottomRaster }
+        _ = try selectSubject(model); try saved(model)
+        try wait("subject overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        let layer3 = model.settings.localMaskSettings.layers[2]
+        try check(model.selectedMaskLayerID == layer3.id && model.maskOverlayRequestedLayerID == layer3.id,
+                  "Select Subject requests overlay for the new layer3")
+        let area3 = try selectedArea(model.maskOverlayImage!)
+        try check(area3.minX > 0.35 && area3.maxX < 0.65 && area3.minY > 0.55,
+                  "Select Subject arrives with layer3 bottom-center area (\(area3))")
+
+        // 5. 给非当前选中图层加组件（当前选中 layer3，向 layer1 加组件）与移动、删除
+        _ = model.addMaskComponent(kind: .radialGradient, toLayerID: layer1.id); try saved(model)
+        try wait("addComponent overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.selectedMaskLayerID == layer1.id && model.maskOverlayRequestedLayerID == layer1.id,
+                  "addMaskComponent on another layer switches overlay to that layer")
+
+        model.selectMaskLayer(id: layer2.id)
+        try wait("select layer2") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        model.moveMaskLayer(id: layer2.id, delta: -1); try saved(model)
+        try wait("move layer2 overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.selectedMaskLayerID == layer2.id && model.maskOverlayRequestedLayerID == layer2.id,
+                  "moveMaskLayer keeps overlay on moved layer2")
+        let areaMoved = try selectedArea(model.maskOverlayImage!)
+        try check(areaMoved.minX > 0.65, "moveMaskLayer arrives with layer2 right area (\(areaMoved))")
+
+        model.deleteMaskLayer(id: layer2.id); try saved(model)
+        try wait("delete layer2 overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.maskOverlayRequestedLayerID == model.selectedMaskLayerID && model.selectedMaskLayerID != layer2.id,
+                  "deleteMaskLayer refreshes overlay to surviving selected layer")
+
+        model.resetAllLocalMasks(); try saved(model)
     }
 
     /// 拖着渐变和污点时按 Esc。

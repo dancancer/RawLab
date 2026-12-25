@@ -236,6 +236,7 @@ extension EditorModel {
     func restoreAdjustmentState(_ snapshot: MacPhotoEditState) {
         let returningToCameraSDR = sourceSupportsCameraHDR && settings.isHDREditing && !snapshot.settings.isHDREditing
         let camera = settings.asShotWhiteBalance, support = settings.supportsRawNoiseReduction
+        let previousLayerIDs = Set(settings.localMaskSettings.layers.map(\.id))
         updatingMetadata = true
         settings = snapshot.settings
         if sourceUsesSDRFallback { settings.hdr?.mode = .sdr }
@@ -246,6 +247,10 @@ extension EditorModel {
         selectedFilmID = snapshot.settings.masterRecipeID != nil ? "" :
             films.first(where: { $0.id == snapshot.filmID || "builtin:\($0.url.lastPathComponent)" == snapshot.filmID })?.id ?? (snapshot.filmID ?? "")
         updatingMetadata = false
+        if let restoredLayer = settings.localMaskSettings.layers.last(where: { !previousLayerIDs.contains($0.id) }) {
+            selectedMaskLayerID = restoredLayer.id
+            selectedMaskComponentID = restoredLayer.components.first?.id
+        }
         normalizeAdjustmentNavigation()
         reconcileLocalEditSelections()
         if maskOverlayEnabled { refreshMaskOverlayIfNeeded() }
