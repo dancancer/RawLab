@@ -16,7 +16,6 @@ Catalog of committed, self-contained synthetic fixtures and externalized/local f
 | `linear-uncompressed.dng`, `linear-normalized.dng`, `linear-doubled.dng`, `linear-halved.dng`, `linear-channel-levels.dng` | Uncompressed Linear DNG white/black-level scaling & channel level invariance |
 | `linear-crop-doubled.dng`, `linear-default-crop-doubled.dng`, `linear-lens.dng` | Active-area / `DefaultCrop` geometry and embedded OpcodeList / lens DNG tags |
 | `linear-jxl*.dng` (`linear-jxl.dng`, `_gain`, `_crop-gain`, `_default-crop-gain`, `_channel-levels`, `_lens`, `_stage1`, `_stage3-lens`, `_required-unknown`) | DNG 1.7+ JPEG XL (`JXL`) tiled compression, GainMap, OpcodeList stage invariants, and required unknown tag rejection |
-| `synthetic-merrill.x3f` | 64x48 Sigma Merrill photo with five white balance presets, written by `merrill_photo()` in [`wb_tests.rs`](../../x3f-bridge/src/native/wb_tests.rs); `x3f_render` changes its header to compare spellings and check the replacement note |
 | `raw-references.json`, `raw-gate-samples.json`, `raw-frontend-quality-v1.json` | Procedural scene reference metrics and RAW front-end regression bounds (`raw_frontend_quality` / `color` CTest suites) |
 
 ---

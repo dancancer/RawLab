@@ -49,8 +49,21 @@ if(NOT IOS AND NOT ANDROID)
         NAME x3f_render
         SOURCES tests/x3f_render_tests.cpp
         LIBRARIES sony2fuji_core
+        DEFINES TEST_SYNTHETIC_X3F="${CMAKE_CURRENT_BINARY_DIR}/synthetic-merrill.x3f"
         LABELS x3f raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    if(SONY2FUJI_ENABLE_X3F)
+        # 仓库不收 X3F 文件：由 Rust 测试的构造器现做一张，EditModelTests.swift 也从构建目录读它。
+        find_program(RAWLAB_RUSTC rustc HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+        set(x3f_photo_source "${x3f_source}/src/native/wb_tests/synthetic_photo.rs")
+        set(x3f_photo_builder "${CMAKE_CURRENT_BINARY_DIR}/synthetic-x3f-builder${CMAKE_EXECUTABLE_SUFFIX}")
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/synthetic-merrill.x3f"
+            COMMAND "${RAWLAB_RUSTC}" --edition 2021 "${x3f_photo_source}" -o "${x3f_photo_builder}"
+            COMMAND "${x3f_photo_builder}" "${CMAKE_CURRENT_BINARY_DIR}/synthetic-merrill.x3f"
+            DEPENDS "${x3f_photo_source}"
+            VERBATIM)
+        target_sources(x3f_render_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/synthetic-merrill.x3f")
+    endif()
     rawlab_add_test(
         NAME jpeg_size_estimate
         SOURCES tests/jpeg_size_estimate_tests.cpp
