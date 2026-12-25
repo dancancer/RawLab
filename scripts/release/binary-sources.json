@@ -1,16 +1,43 @@
 {
-  "windows-onnxruntime": {
-    "binary": "ONNX Runtime DirectML 1.23.0 in the Windows packages (MIT, contains MPL-2.0 files)",
-    "binary_sha256": "a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7",
+  "onnxruntime-1.23": {
+    "binary": "the MPL-2.0 files in ONNX Runtime 1.23.2 for macOS and 1.23.0 for Windows, which are the same in both",
+    "pinned_in": {
+      "RawLabMac/build.sh": "d306d2bc768540766c7ed8a1e0ff05d2870c77a934ebeee4a7bafa1b732ef299",
+      "RawLabWindows/scripts/build-ai-dependencies.ps1": "a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7"
+    },
     "sources": {
       "https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip": "6a60d76351f97132669daeeb721d6bf14b008101883ad2d687a3201c5c461eb0",
-      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.0/include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h": "0abf19a83eedf5d53de6b87679991bbd023d7c9f0e2b7832402cc9deb574cb19",
-      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.0/include/onnxruntime/core/platform/Barrier.h": "536e79c70c3f9420209793aeff41d923f174b9803fb5872b8bd356859a5abc18"
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h": "0abf19a83eedf5d53de6b87679991bbd023d7c9f0e2b7832402cc9deb574cb19",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/include/onnxruntime/core/platform/Barrier.h": "536e79c70c3f9420209793aeff41d923f174b9803fb5872b8bd356859a5abc18"
     }
   },
-  "windows-exiftool": {
-    "binary": "ExifTool 13.59 for Windows with Perl 5.32.1, GNU MP and the GCC 8.3.0 runtime (GPL, LGPL)",
-    "binary_sha256": "577257dd22baebe77157d905792d6ed2c5916cd03aa627f40b2175db12110ac6",
+  "onnxruntime-1.31.1": {
+    "binary": "the MPL-2.0 files in ONNX Runtime 1.31.1, for Android builds with subject selection",
+    "pinned_in": {
+      "RawLabAndroid/scripts/onnxruntime.properties": "b7f2149cce8c81980dc434dbbfd0bb3778270329a8273a4c9d6c5635736a4ec0"
+    },
+    "sources": {
+      "https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip": "6a60d76351f97132669daeeb721d6bf14b008101883ad2d687a3201c5c461eb0",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/cmake/patches/eigen/s390x-build.patch": "6d41f4504f665bc591336c668a1aa16ffc5e0f02fe9c2f9c46c6f5660b54c849",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/cmake/patches/eigen/s390x-build-werror.patch": "a1a7b0ca8382cb00542587b6bc725f59abd59ad5bb491825f7876ad6e344ef0b",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h": "030b6c3d8ff11add5ecb5d5d148facb60e6567fefea7e5b8ef54f55ee3f5e916",
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.1/include/onnxruntime/core/platform/Barrier.h": "536e79c70c3f9420209793aeff41d923f174b9803fb5872b8bd356859a5abc18"
+    }
+  },
+  "okhttp-4.12.0": {
+    "binary": "the Public Suffix List (MPL-2.0) in OkHttp for Android",
+    "pinned_in": {
+      "RawLabAndroid/app/build.gradle.kts": "com.squareup.okhttp3:okhttp:4.12.0"
+    },
+    "sources": {
+      "https://raw.githubusercontent.com/square/okhttp/parent-4.12.0/okhttp/src/test/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat": "e8b273972eb5a70e888bd3e7d7c5b9b04e600a59d69def9136a74d70ae6fcdd3"
+    }
+  },
+  "exiftool-13.59": {
+    "binary": "Perl 5.32.1, GNU MP and the GCC 8.3.0 runtime (GPL, LGPL) in ExifTool for Windows",
+    "pinned_in": {
+      "RawLabWindows/scripts/build-exiftool.ps1": "577257dd22baebe77157d905792d6ed2c5916cd03aa627f40b2175db12110ac6"
+    },
     "sources": {
       "https://ftp.gnu.org/gnu/gmp/gmp-6.1.2.tar.xz": "87b565e89a9a684fe4ebeeddb8399dce2599f9c9049854ca8c0dfbdea0e21912",
       "https://cpan.metacpan.org/authors/id/P/PJ/PJACKLAM/Math-BigInt-GMP-1.6007.tar.gz": "5d725e6d20ccb37e072673628f0b0dd10e5dd011619f70f50ad58aded454c01f",

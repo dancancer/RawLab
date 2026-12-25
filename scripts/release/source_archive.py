@@ -98,8 +98,8 @@ def readme(version: str, archives: dict[str, Pin]) -> str:
     binaries = "\n".join(f"- `{folder}`: {group['binary']}." for folder, group in groups.items())
     return f"""# Source code of the libraries in RawLab {version}
 
-These are the unchanged source archives of the libraries that RawLab's build scripts compile, for all platforms. The
-build scripts download the same files and check the same SHA-256. RawLab's changes to them, such as
+These are the unchanged source archives of the libraries that RawLab's build scripts compile. They are for all platforms
+together; no platform uses every one. The build scripts download the same files and check the same SHA-256. RawLab's changes to them, such as
 `lutools/cmake/patch-libraw.cmake`, and the build scripts are in the project folders next to this one. The licence texts
 are in each archive.
 
@@ -114,8 +114,8 @@ Not in this folder:
   {DNG_SDK.url}
   SHA-256 `{DNG_SDK.sha256}`
 - Libraries whose source is part of the project, in `lutools/third_party` and `lutools/x3f-bridge/vendor`.
-- Packages that the build tools fetch in fixed versions: Rust crates (`lutools/x3f-bridge/Cargo.lock`), Swift packages
-  (`Package.resolved`), Gradle and NuGet packages.
+- Packages under permissive licences that the build tools fetch in fixed versions: Rust crates
+  (`lutools/x3f-bridge/Cargo.lock`), Swift packages (`Package.resolved`), Gradle and NuGet packages.
 - The other parts of ready-made programs. The third-party notices of each platform link to their source.
 - The LGPL, GPL and MPL parts that only the Linux AppImage contains, such as Qt. They are in
   `RawLab-Linux-{version}-third-party-sources.tar`, on the same release page.

@@ -42,12 +42,12 @@ class PinTests(unittest.TestCase):
 
 
     def test_sources_of_ready_made_programs_fit_the_versions_in_the_packages(self):
-        scripts = "".join((source_archive.ROOT / name).read_text(encoding="utf-8-sig")
-                          for name in tracked("*.ps1", "*.sh", "*.properties"))
         groups = json.loads((source_archive.ROOT / "scripts/release/binary-sources.json").read_text())
         for folder, group in groups.items():
-            with self.subTest(folder):
-                self.assertIn(group["binary_sha256"], scripts, "this version changed; its sources must change with it")
+            for name, pin in group["pinned_in"].items():
+                with self.subTest(folder, file=name):
+                    self.assertIn(pin, (source_archive.ROOT / name).read_text(encoding="utf-8"),
+                                  "this version changed; its sources must change with it")
         self.assertEqual(len(source_archive.binary_pins()), sum(len(group["sources"]) for group in groups.values()))
 
 
