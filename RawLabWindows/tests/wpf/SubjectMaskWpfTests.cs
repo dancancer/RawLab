@@ -125,7 +125,7 @@ public sealed class SubjectMaskWpfTests
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "editing")]
-    public void TheResultWaitsForDragsSlidersNamesDialogsAndSaves() => WpfTestHost.Run(() =>
+    public void TheResultWaitsForDragsSlidersNamesNumbersDialogsAndSaves() => WpfTestHost.Run(() =>
     {
         using var editor = new Editor();
         var window = editor.Window;
@@ -156,6 +156,9 @@ public sealed class SubjectMaskWpfTests
             var box = WpfTestHost.Descendants<TextBox>(window.MaskEditor).Single(b => AutomationProperties.GetName(b) == Loc.Text("图层名称"));
             box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(box)!, Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
         });
+        var exposure = WpfTestHost.Descendants<ParameterRow>(window.MaskEditor).First(row => AutomationProperties.GetName(row.Number) == Loc.Text("曝光"));
+        WaitsDuring("typed number", () => exposure.Number.Text = "0.5", () => Assert.True(exposure.Commit()));
+        Assert.Equal(0.5, Assert.Single(editor.Layers).Adjustments.ExposureEv);
         using var saved = new ManualResetEventSlim();
         void HoldSave(PhotoEditState _) => saved.Wait(TimeSpan.FromSeconds(10));
         WaitsDuring("save", () =>

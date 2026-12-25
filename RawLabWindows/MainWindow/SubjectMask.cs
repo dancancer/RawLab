@@ -41,11 +41,14 @@ public partial class MainWindow
         !canvasController.CanvasProbes.AnyActive && inspectorController.PendingAllReset == null &&
         documentController.Settings.LocalMasks.Layers.Count < LocalMaskLimits.MaxLayers;
 
-    /// <summary>拖动、改名、对话框或上一次保存没有结束时写入，会和那次调整合成一步撤销，或者被它盖掉。</summary>
+    /// <summary>
+    /// 拖动、改名、对话框或上一次保存没有结束时写入，会和那次调整合成一步撤销，或者被它盖掉。
+    /// 新图层会被选中，参数栏跟着换成它的，输入了一半的数字就丢了。
+    /// </summary>
     private bool CanAddSubjectLayer =>
         CanSelectSubject && IsEnabled && !documentController.Interacting && documentController.EditGesture == null &&
         !documentController.HasPendingEditSaves && !documentController.Syncing && !ResultCanvas.LocalDragActive && !MaskEditor.IsRenaming &&
-        !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
+        !ParameterRows(AdjustmentPanel).Any(row => row.HasPendingInput) && !System.Windows.Interop.ComponentDispatcher.IsThreadModal;
 
     private bool AIWorkStopped => workspaceController.AiJob.Completion.IsCompleted && subjectMask?.IsDetecting != true;
 
