@@ -375,6 +375,7 @@ void merrillHeaderVariants(const char* source) {
         {
             std::ofstream trunc(lazyFail, std::ios::binary | std::ios::trunc);
             trunc.write("FOVb\0\0\0\0", 8);
+            require(bool(trunc), "truncate lazy reopen X3F fixture");
         }
         sony2fuji::RAWProcessOptions legacyOpts;
         legacyOpts.x3fMode = sony2fuji::X3fMode::Legacy;
