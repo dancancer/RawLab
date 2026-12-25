@@ -144,6 +144,10 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/SubjectMask/SubjectMaskCore.cpp
     Bridge/SubjectMask/SubjectMaskController.h
     Bridge/SubjectMask/SubjectMaskController.cpp
+    Bridge/ObjectMask/ObjectSelection.h
+    Bridge/ObjectMask/ObjectSelection.cpp
+    Bridge/ObjectMask/ObjectSelectState.h
+    Bridge/ObjectMask/ObjectSelectState.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -307,6 +311,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
@@ -463,6 +468,14 @@ add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
 
 foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests)
     qt_add_executable(${test} tests/subject/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
+
+foreach(test object_select_scenario_tests)
+    qt_add_executable(${test} tests/object/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
