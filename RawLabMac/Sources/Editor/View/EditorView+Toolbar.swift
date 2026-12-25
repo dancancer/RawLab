@@ -54,7 +54,7 @@ extension EditorView {
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
                     .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
-                Button(L10n.text("撤销"), action: model.undoAdjustment).disabled(!model.canUndoAdjustment)
+                Button(L10n.text("撤销"), action: model.undoStep).disabled(!model.canUndoStep)
                 Button(L10n.text("重做"), action: model.redoAdjustment).disabled(!model.canRedoAdjustment)
                 Button(L10n.text("本次会话历史…")) { model.requestAdjustmentSheet(.history) }
                     .disabled(model.isAgentTakeoverLocked)
