@@ -20,9 +20,17 @@ struct Selection {
     bool empty() const noexcept;
     subject::MaskPixels pixels() const;
 };
+inline constexpr uint32_t kPreviewLongEdge = 512;
+struct PreviewSize {
+    uint32_t width, height;
+};
+PreviewSize previewSize(uint32_t width, uint32_t height) noexcept;
 // 原始值放大到 width×height（整张照片，或 SAM 再跑一次时的那块裁切），去掉小碎块，补上小洞；
 // 含“加”点的碎块和含“去”点的小洞留着，而且在点上看得出来：加的不小于一半，去的小于一半。
-Selection tidy(const float* logits, uint32_t width, uint32_t height, const std::vector<Point>& points);
+// 只剩碎块时，留下用户框里最大的一块。
+// 选中了什么总是在预览大小上决定，照片大小照着放大，所以两边说法一样；选中了就至少有一处不小于一半。
+Selection tidy(const float* logits, uint32_t width, uint32_t height, const std::vector<Point>& points,
+               const std::optional<subject::Box>& box = std::nullopt);
 
 // 系统识别一次给出好几个物体（裁切大小，0..1）：一半以上落在选区里，或盖住选区一半以上的才算。
 bool belongsTo(const Selection& coarse, const float* instance, const subject::Crop& crop) noexcept;

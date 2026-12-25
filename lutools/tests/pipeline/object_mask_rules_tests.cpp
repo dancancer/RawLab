@@ -214,6 +214,73 @@ void testTidy() {
     CHECK(preview.inside[size_t(152 * 1.5) * 512 + 304] == 1 && preview.inside[size_t(51 * 1.5) * 512 + 302] == 0, "the limits follow the output size");
 }
 
+// 圆点，圆心和半径都按格算，不必落在格子上；像真模型那样，越靠边数越小。
+Logits dot(double x, double y, double radius, double steep, float sign = 1.0f) {
+    Logits logits;
+    for (int row = 0; row < kLogitSize; ++row)
+        for (int column = 0; column < kLogitSize; ++column)
+            logits.values[size_t(row) * kLogitSize + column] = sign * float(std::clamp(steep * (radius - std::hypot(column + 0.5 - x, row + 0.5 - y)), -10.0, 10.0));
+    return logits;
+}
+
+// 预览和修边缘用的大小不同，对同一条提示的说法必须一样：选中了什么，或者没有物体。
+void testSmallObjectsAtEverySize() {
+    const Box box{96.0f / kLogitSize, 116.0f / kLogitSize, 106.0f / kLogitSize, 126.0f / kLogitSize};
+    int kept = 0, dropped = 0, split = 0, hidden = 0, lost = 0, holes = 0, splitHoles = 0;
+    const auto shows = [](const Selection& selection) {
+        const MaskPixels pixels = selection.pixels();
+        return std::any_of(pixels.values.begin(), pixels.values.end(), [](uint8_t value) { return value >= 128; });
+    };
+    // 六格大的圆，半径是 1.38 格。
+    for (const double radius : {0.3, 0.8, 1.2, 1.38, 1.5, 1.8}) {
+        for (int step = 0; step < 64; ++step) {
+            const double x = 100 + step % 8 / 8.0, y = 120 + step / 8 / 8.0;
+            const std::vector<Point> click{{float(x / kLogitSize), float(y / kLogitSize), true}};
+            for (const double steep : {0.5, 8.0}) {
+                const Logits logits = dot(x, y, radius, steep);
+                const bool selected = *std::max_element(logits.values.begin(), logits.values.end()) > 0.0f;
+                const Selection small = tidy(logits.data(), 512, 384, {}, box), large = tidy(logits.data(), kWidth, kHeight, {}, box);
+                lost += selected && (small.empty() || large.empty());
+                hidden += selected && !(shows(small) && shows(large));
+                const Selection clicked[]{tidy(logits.data(), 512, 384, click), tidy(logits.data(), kWidth, kHeight, click)};
+                split += clicked[0].empty() != clicked[1].empty();
+                hidden += !clicked[0].empty() && !(shows(clicked[0]) && shows(clicked[1]));
+                const bool alone[]{tidy(logits.data(), 512, 384, {}).empty(), tidy(logits.data(), kWidth, kHeight, {}).empty()};
+                split += alone[0] != alone[1];
+                (alone[0] ? dropped : kept) += selected;
+                const Logits hole = dot(x, y, radius, steep, -1.0f);
+                const auto filled = [&](uint32_t width, uint32_t height) {
+                    const Selection selection = tidy(hole.data(), width, height, {});
+                    return std::find(selection.inside.begin(), selection.inside.end(), 0) == selection.inside.end();
+                };
+                const bool closed = filled(kWidth, kHeight);
+                splitHoles += closed != filled(512, 384);
+                holes += closed;
+            }
+        }
+    }
+    CHECK(lost == 0, "whatever the model selects in the box of the user is an object, however small");
+    CHECK(hidden == 0, "and it can be seen at both sizes, also under a click");
+    REQUIRE(kept > 50 && dropped > 50 && holes > 50 && holes < 700, "the positions lie on both sides of the limit");
+    CHECK(split == 0, "without a box, clicked or not, a dot is noise at both sizes or at none");
+    CHECK(splitHoles == 0, "a hole is closed at both sizes or at none");
+}
+
+void testLonePieceInTheBox() {
+    const Box box{90.0f / kLogitSize, 90.0f / kLogitSize, 120.0f / kLogitSize, 120.0f / kLogitSize};
+    const auto selected = [](const Selection& selection, int cellX, int cellY) { return selection.inside[size_t(cellY * 3 + 1) * kWidth + cellX * 4 + 2] == 1; };
+    Logits crumbs;
+    crumbs.fill(100, 100, 101, 102).fill(110, 110, 112, 111).fill(110, 111, 111, 112).fill(200, 200, 202, 202);
+    const Selection largest = tidy(crumbs.data(), kWidth, kHeight, {}, box);
+    CHECK(selected(largest, 110, 110) && !selected(largest, 100, 100) && !selected(largest, 201, 201), "only the largest crumb in the box stays");
+    CHECK(tidy(Logits().fill(200, 200, 202, 202).data(), kWidth, kHeight, {}, box).empty(), "a crumb outside the box is still noise");
+    CHECK(tidy(Logits().fill(100, 100, 101, 101).data(), kWidth, kHeight, {{100.5f / kLogitSize, 100.5f / kLogitSize, false}}, box).empty(),
+          "so is one the user removes");
+    crumbs.fill(94, 94, 97, 97);
+    const Selection larger = tidy(crumbs.data(), kWidth, kHeight, {}, box);
+    CHECK(selected(larger, 95, 95) && !selected(larger, 110, 110) && !selected(larger, 100, 100), "crumbs beside a larger piece go away");
+}
+
 // 界面拿这张蒙版判断下一次点是加还是去：点留下的碎块和小洞，在点上必须看得出来。
 void testKeptPiecesShowTheirSide() {
     // 选中的大块里一个小洞，外面一个小碎块；数值越小，线性放大以后越窄。
@@ -221,7 +288,7 @@ void testKeptPiecesShowTheirSide() {
         uint32_t width, height;
         float strength;
     };
-    for (const Case& size : {Case{512, 384, 10.0f}, Case{2048, 1536, 2.0f}}) {
+    for (const Case& size : {Case{512, 384, 10.0f}, Case{2048, 1536, 2.0f}, Case{2048, 1536, 0.3f}}) {
         Logits logits;
         logits.fill(50, 50, 100, 100).fill(75, 75, 76, 76, -size.strength).fill(150, 50, 151, 51, size.strength);
         const auto center = [](int cell) { return (cell + 0.5f) / kLogitSize; };
@@ -235,9 +302,17 @@ void testKeptPiecesShowTheirSide() {
         const Selection selection = tidy(logits.data(), size.width, size.height, both);
         CHECK(selection.pixels().values[0] == 0 && shown(both, {center(60), center(60), true}) == 255, "the rest stays as it was");
     }
+    // 点落在两格之间：最近的一格没选中，旁边一格选中了，放大后点上仍是选中的。
+    Logits between;
+    between.fill(90, 90, 110, 110, -1.0f).fill(100, 100, 101, 101);
+    const Point beside{101.1f / kLogitSize, 100.5f / kLogitSize, true};
+    for (const Case& size : {Case{512, 384, 0.0f}, Case{2048, 1536, 0.0f}}) {
+        const MaskPixels mask = tidy(between.data(), size.width, size.height, {beside}).pixels();
+        CHECK(value(mask, int(beside.x * size.width), int(beside.y * size.height)) >= 128, "a point beside the selected value keeps it");
+    }
     // 大物体上伸出的细条也一样，但只改点附近。
     Logits line;
-    line.fill(100, 100, 150, 150).fill(20, 120, 100, 121, 1.0f);
+    line.fill(100, 100, 150, 150).fill(20, 120, 100, 121, 2.5f);
     const MaskPixels plain = tidy(line.data(), kWidth, kHeight, {}).pixels(), pointed = tidy(line.data(), kWidth, kHeight, {at(330, 361, true)}).pixels();
     REQUIRE(value(plain, 330, 361) < 128 && value(plain, 120, 361) < 128, "softening hides the line");
     CHECK(value(pointed, 330, 361) >= 128 && value(pointed, 120, 361) == value(plain, 120, 361), "it shows around the point only");
@@ -400,7 +475,7 @@ void testEveryPointIsObeyed() {
     }
     // 粗选区里一个像素宽的细条，柔化以后不到一半；同样宽的缝，柔化以后超过一半。点仍然算数。
     Scene thin;
-    thin.coarse = tidy(Logits().fill(100, 100, 150, 150).fill(80, 120, 100, 121, 1.0f).fill(105, 130, 145, 131, -1.0f).data(), kWidth, kHeight, {});
+    thin.coarse = tidy(Logits().fill(100, 100, 150, 150).fill(80, 120, 100, 121, 2.5f).fill(105, 130, 145, 131, -2.5f).data(), kWidth, kHeight, {});
     const MaskPixels soft = thin.coarse.pixels();
     REQUIRE(thin.coarse.inside[size_t(361) * kWidth + 380] == 1 && value(soft, 380, 361) < 128, "a selected line that softening hides");
     REQUIRE(thin.coarse.inside[size_t(391) * kWidth + 500] == 0 && value(soft, 500, 391) >= 128, "a gap that softening closes");
@@ -502,6 +577,8 @@ TEST_MAIN(
     testCrop();
     testQuestionInCrop();
     testTidy();
+    testSmallObjectsAtEverySize();
+    testLonePieceInTheBox();
     testKeptPiecesShowTheirSide();
     testPhotoBorderOfTheSecondLook();
     testInstances();

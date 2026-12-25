@@ -508,6 +508,21 @@ void testObjectCutOffByThePicture() {
     CHECK(valueAt(closer, 290, 799) == 0 && valueAt(system, 290, 799) == 0, "without growing sideways");
 }
 
+// 只框一个很小的东西：预览里有，修边缘时就不能说没有物体。
+void testSmallObject() {
+    for (uint32_t size : {4u, 6u, 8u, 10u, 12u}) {
+        TestPicture picture(kWidth, kHeight);
+        picture.fill(500, 300, 500 + size, 300 + size, 0);
+        FakeApp app;
+        const auto session = app.open(picture);
+        const Prompt prompt{picture.box(480, 280, 530, 330), {}};
+        const Result coarse = session->select(prompt, kNever), fine = session->refine(prompt, kGenerous, kNever);
+        CHECK(coarse.outcome == fine.outcome, "both steps say the same about a small object");
+        const auto shown = [](const Result& result) { return result.outcome == Outcome::Ok && valueAt(result, 502, 302) >= 128; };
+        CHECK(size < 8 || (shown(coarse) && shown(fine)), "one that the model sees stays selected");
+    }
+}
+
 void testStorageLimits() {
     const TestPicture picture = scene();
     const Prompt click{std::nullopt, {red(picture)}};
@@ -850,6 +865,7 @@ TEST_MAIN(
     testRefine();
     testAppleInstances();
     testObjectCutOffByThePicture();
+    testSmallObject();
     testStorageLimits();
     testFailures();
     testModelFiles();

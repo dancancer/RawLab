@@ -18,7 +18,6 @@ using ai::SubjectRunStatus;
 using subject::Crop;
 using subject::kMiB;
 
-constexpr uint32_t kSelectLongEdge = 512;
 constexpr size_t kRememberedAnswers = 1 + kMaxPoints;  // 每个 256 KB；一条最长的提示正好记得下
 constexpr const char* kSource = "sam2.1-small/object/1;edge=";
 
@@ -255,9 +254,8 @@ Result Session::select(const Prompt& prompt, const std::function<bool()>& cancel
     const float* logits = nullptr;
     if (auto failed = answer(prompt, stop, logits)) return *std::move(failed);
 
-    const double scale = std::min(1.0, static_cast<double>(kSelectLongEdge) / std::max(picture_.width, picture_.height));
-    const auto side = [scale](uint32_t full) { return std::max(1u, static_cast<uint32_t>(std::lround(full * scale))); };
-    const Selection selection = tidy(logits, side(picture_.width), side(picture_.height), prompt.points);
+    const auto [width, height] = previewSize(picture_.width, picture_.height);
+    const Selection selection = tidy(logits, width, height, prompt.points, prompt.box);
     if (selection.empty()) return failure(Outcome::NoSubject);
     Result result;
     constexpr uint64_t kUnlimited = std::numeric_limits<uint64_t>::max();
@@ -335,7 +333,7 @@ Result Session::refine(const Prompt& prompt, const RefineOptions& options, const
     const float* logits = nullptr;
     if (auto failed = answer(prompt, stop, logits)) return *std::move(failed);
 
-    const Selection coarse = tidy(logits, picture_.width, picture_.height, prompt.points);
+    const Selection coarse = tidy(logits, picture_.width, picture_.height, prompt.points, prompt.box);
     if (coarse.empty()) return failure(Outcome::NoSubject);
     Result result;
     Refined best;
