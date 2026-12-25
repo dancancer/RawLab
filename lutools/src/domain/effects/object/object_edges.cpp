@@ -264,19 +264,25 @@ void keepSides(const Bits& inside, const std::vector<Point>& points, double cell
     }
 }
 
-// 用户框里最大的一块；没有就是 -1。用户点了“去”的那一块不算。
-int largestIn(const subject::Box& box, const Bits& image, const Parts& parts, const std::vector<Point>& points) {
-    std::vector<int64_t> areas(parts.areas.size());
+// 用户框住的是哪一块；没有就是 -1。被“去”点点中的碎块不算。
+// 框常常画得松，旁边的大物体会伸进来，所以既看它占了框里多少，也看它自己有多少在框里。
+int boxedPart(const subject::Box& box, const Bits& image, const Parts& parts, const std::vector<Point>& points, const std::vector<uint8_t>& keep) {
+    const double left = box.x0 * image.width, right = box.x1 * image.width, top = box.y0 * image.height, bottom = box.y1 * image.height;
+    std::vector<double> scores(parts.areas.size());
     for (const Run& run : parts.runs) {
-        if (run.x0 < box.x1 * image.width && run.x1 > box.x0 * image.width && run.y < box.y1 * image.height && run.y + 1 > box.y0 * image.height)
-            areas[run.part] = parts.areas[run.part];
+        const double across = std::min<double>(run.x1, right) - std::max<double>(run.x0, left);
+        const double down = std::min(run.y + 1.0, bottom) - std::max<double>(run.y, top);
+        if (across > 0.0 && down > 0.0) scores[run.part] += across * down;
+    }
+    for (size_t part = 0; part < scores.size(); ++part) {
+        if (scores[part] > 0.0) scores[part] *= scores[part] / static_cast<double>(parts.areas[part]);
     }
     for (const Point& point : points) {
         const int part = point.add ? -1 : parts.partAt(pixelAt(point, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height)));
-        if (part >= 0) areas[part] = 0;
+        if (part >= 0 && !keep[part]) scores[part] = 0.0;
     }
-    const auto largest = std::max_element(areas.begin(), areas.end());
-    return largest == areas.end() || *largest == 0 ? -1 : static_cast<int>(largest - areas.begin());
+    const auto best = std::max_element(scores.begin(), scores.end());
+    return best == scores.end() || *best == 0.0 ? -1 : static_cast<int>(best - scores.begin());
 }
 
 // 点所在的像素选没选中，按点的准确位置算；按像素中心算的话，很细的地方在不同大小上会不一样。
@@ -293,9 +299,12 @@ void setPoints(Bits& image, const float* logits, const std::vector<Point>& point
     }
 }
 
-// 选中了哪些像素：去掉碎块，补上小洞。
-Bits decided(const float* logits, uint32_t width, uint32_t height, const std::vector<Point>& points, const std::optional<subject::Box>& box) {
-    Bits inside(static_cast<int>(width), static_cast<int>(height));
+// 选中了哪些像素：去掉碎块，补上小洞。boxed 是其中用户框住的那一块。
+struct Decision {
+    Bits inside, boxed;
+};
+Decision decided(const float* logits, uint32_t width, uint32_t height, const std::vector<Point>& points, const std::optional<subject::Box>& box) {
+    Bits inside(static_cast<int>(width), static_cast<int>(height)), boxed(inside.width, inside.height);
     LogitRows rows(logits, {0, 0, width, height}, width, height, inside.width, inside.height);
     for (int y = 0; y < inside.height; ++y) {
         const float* row = rows.row(y);
@@ -312,19 +321,22 @@ Bits decided(const float* logits, uint32_t width, uint32_t height, const std::ve
         const Parts parts(inside, value, false);
         std::vector<uint8_t> keep(parts.areas.size());
         std::transform(parts.areas.begin(), parts.areas.end(), keep.begin(), [cell](int64_t area) { return area >= kSpeckCells * cell * cell; });
+        if (value == 1 && box) {
+            const int part = boxedPart(*box, inside, parts, points, keep);
+            if (part >= 0) keep[part] = 1;
+            for (const Run& run : parts.runs) {
+                if (run.part == part) fill(boxed, run, 1);
+            }
+        }
         for (const Point& point : points) {
             const Pixel at = pixelAt(point, width, height);
             if (point.add == (value == 1) && inside.row(at.y)[at.x] == value) keep[parts.partAt(at)] = 1;
-        }
-        if (value == 1 && box && std::find(keep.begin(), keep.end(), uint8_t{1}) == keep.end()) {
-            const int part = largestIn(*box, inside, parts, points);
-            if (part >= 0) keep[part] = 1;
         }
         for (const Run& run : parts.runs) {
             if (!keep[run.part]) fill(inside, run, value ^ 1);
         }
     }
-    return inside;
+    return {std::move(inside), std::move(boxed)};
 }
 
 // 选中的像素里原始值最大的一个；没有选中时为空。
@@ -589,24 +601,28 @@ PreviewSize previewSize(uint32_t width, uint32_t height) noexcept {
 
 Selection tidy(const float* logits, uint32_t width, uint32_t height, const std::vector<Point>& points, const std::optional<subject::Box>& box) {
     const PreviewSize small = previewSize(width, height);
-    const Bits preview = decided(logits, small.width, small.height, points, box);
+    const Decision decision = decided(logits, small.width, small.height, points, box);
+    const Bits& preview = decision.inside;
+    const std::optional<Point> boxed = surestSelected(decision.boxed, logits);
     Bits inside = small.width == width && small.height == height ? preview : enlarged(preview, logits, width, height);
     const auto sameAsPreview = [&](const Point& point) {
         const Pixel from = pixelAt(point, small.width, small.height), to = pixelAt(point, width, height);
         inside.row(to.y)[to.x] = preview.row(from.y)[from.x];
     };
-    std::for_each(points.begin(), points.end(), sameAsPreview);
+    std::vector<Point> held = points;
+    if (boxed) held.push_back(*boxed);
+    std::for_each(held.begin(), held.end(), sameAsPreview);
 
     const double cell = cellSize(width, height);
     Plane<float> soft = blur(inside, softness(cell));
-    keepSides(inside, points, cell, soft);
+    keepSides(inside, held, cell, soft);
     if (*std::max_element(soft.values.begin(), soft.values.end()) < kJustSelected) {  // 选中的太细小，一处都看不出来
         if (const auto surest = surestSelected(preview, logits)) {
             sameAsPreview(*surest);
             keepSides(inside, {*surest}, cell, soft);
         }
     }
-    return {width, height, std::move(inside.values), std::move(soft.values)};
+    return {width, height, std::move(inside.values), std::move(soft.values), boxed};
 }
 
 bool belongsTo(const Selection& coarse, const float* instance, const Crop& crop) noexcept {
@@ -665,12 +681,14 @@ std::optional<MaskPixels> refineEdges(const Selection& coarse, const float* fine
         const float* detail = pair.detail.row(y);
         for (int x = 0; x < value.width; ++x) out[x] = detail[x] + (smooth[x] - detail[x]) * out[x];
     });
+    std::vector<Point> heard = points;
+    if (coarse.boxed) heard.push_back(*coarse.boxed);
     std::vector<Pixel> places;
-    for (const Point& point : points) {
+    for (const Point& point : heard) {
         const Pixel at = pixelAt(point, coarse.width, coarse.height);
         places.push_back({at.x - static_cast<int>(area.x), at.y - static_cast<int>(area.y)});
     }
-    hearPoints(pair, places, points, radius, cell, value);
+    hearPoints(pair, places, heard, radius, cell, value);
 
     MaskPixels result{coarse.width, coarse.height, std::vector<uint8_t>(coarse.inside.size())};
     for (int y = 0; y < value.height; ++y) {

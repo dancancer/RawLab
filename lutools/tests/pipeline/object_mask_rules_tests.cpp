@@ -264,6 +264,10 @@ void testSmallObjectsAtEverySize() {
     REQUIRE(kept > 50 && dropped > 50 && holes > 50 && holes < 700, "the positions lie on both sides of the limit");
     CHECK(split == 0, "without a box, clicked or not, a dot is noise at both sizes or at none");
     CHECK(splitHoles == 0, "a hole is closed at both sizes or at none");
+
+    // 没有框也没有点的地方，一条比照片像素粗不了多少的细线。
+    const Logits line = Logits().fill(60, 120, 90, 121, 2.3f);
+    CHECK(shows(tidy(line.data(), 512, 384, {})) && shows(tidy(line.data(), 2048, 1536, {})), "a thin line can be seen at both sizes");
 }
 
 void testLonePieceInTheBox() {
@@ -277,8 +281,54 @@ void testLonePieceInTheBox() {
     CHECK(tidy(Logits().fill(100, 100, 101, 101).data(), kWidth, kHeight, {{100.5f / kLogitSize, 100.5f / kLogitSize, false}}, box).empty(),
           "so is one the user removes");
     crumbs.fill(94, 94, 97, 97);
-    const Selection larger = tidy(crumbs.data(), kWidth, kHeight, {}, box);
-    CHECK(selected(larger, 95, 95) && !selected(larger, 110, 110) && !selected(larger, 100, 100), "crumbs beside a larger piece go away");
+    const auto cell = [](int x, int y, bool add) { return Point{(x + 0.5f) / kLogitSize, (y + 0.5f) / kLogitSize, add}; };
+    // 模型没听“去”点时，被点的大块还在，也还是框里最大的。
+    for (const std::vector<Point>& points : {std::vector<Point>{}, {cell(200, 200, true)}, {cell(95, 95, false)}}) {
+        const Selection larger = tidy(crumbs.data(), kWidth, kHeight, points, box);
+        CHECK(selected(larger, 95, 95) && !selected(larger, 110, 110) && !selected(larger, 100, 100), "crumbs beside a larger piece go away");
+    }
+}
+
+// 先框一个很小的东西，再点第二处：不管第二处多大、离得多近，先框的那个都不能消失，修边缘时也一样。
+void testBoxedPieceStaysWhenMoreIsAdded() {
+    const Box box{96.0f / kLogitSize, 96.0f / kLogitSize, 106.0f / kLogitSize, 106.0f / kLogitSize};
+    const Point away{100.5f / kLogitSize, 100.5f / kLogitSize, false};
+    struct First {
+        int cells;
+        float strength, besides;  // 后一个是第二处的
+    };
+    struct Second {
+        int x0, y0, x1, y1;
+    };
+    // 第二处：同样小的、大的、伸进框里的面积比框住的东西还大的。
+    for (const Second& second : {Second{150, 100, 152, 102}, Second{150, 90, 190, 120}, Second{105, 90, 145, 120}}) {
+        const Point more{(second.x1 - 1.0f) / kLogitSize, (second.y0 + 1.0f) / kLogitSize, true};
+        const auto strongest = [](const MaskPixels& mask, int from, int to) {  // 这几列格子里最大的值
+            int most = 0;
+            for (uint32_t y = 0; y < mask.height; ++y) {
+                const auto row = mask.values.begin() + y * mask.width, begin = row + from * mask.width / kLogitSize, end = row + to * mask.width / kLogitSize;
+                most = std::max<int>(most, *std::max_element(begin, end));
+            }
+            return most;
+        };
+        const auto shown = [&](const MaskPixels& mask) { return strongest(mask, 98, 104) >= 128 && strongest(mask, second.x0 + 1, second.x1) >= 128; };
+        // 两格宽的，柔化以后看不出来的，从预览的像素之间漏过去的。
+        for (const First& first : {First{2, 10.0f, 10.0f}, First{1, 7.0f, 10.0f}, First{1, 3.0f, 2.0f}}) {
+            Logits logits;
+            logits.fill(100, 100, 100 + first.cells, 100 + first.cells, first.strength).fill(second.x0, second.y0, second.x1, second.y1, first.besides);
+            for (const uint32_t scale : {1u, 2u, 4u}) {
+                const Selection both = tidy(logits.data(), 512 * scale, 384 * scale, {more}, box);
+                CHECK(shown(both.pixels()), "what the user boxed stays and shows when a second place is added");
+                const MaskPixels removed = tidy(logits.data(), 512 * scale, 384 * scale, {more, away}, box).pixels();
+                CHECK(strongest(removed, 98, 104) < 128 && strongest(removed, second.x0 + 1, second.x1) >= 128, "unless the user removes it");
+            }
+            if (second.x1 - second.x0 < 40) continue;  // 两处都很小，没有边缘可修
+            const Selection coarse = tidy(logits.data(), kWidth, kHeight, {more}, box);
+            const Crop whole{0, 0, kWidth, kHeight};
+            const auto refined = refineEdges(coarse, Drawing().fill(second.x0 * 4, second.y0 * 3, second.x1 * 4, second.y1 * 3).cut(whole).data(), whole, {more});
+            CHECK(refined && shown(*refined), "a fine mask that sees only the second place cannot drop it");
+        }
+    }
 }
 
 // 界面拿这张蒙版判断下一次点是加还是去：点留下的碎块和小洞，在点上必须看得出来。
@@ -579,6 +629,7 @@ TEST_MAIN(
     testTidy();
     testSmallObjectsAtEverySize();
     testLonePieceInTheBox();
+    testBoxedPieceStaysWhenMoreIsAdded();
     testKeptPiecesShowTheirSide();
     testPhotoBorderOfTheSecondLook();
     testInstances();

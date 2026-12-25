@@ -533,6 +533,24 @@ void testSmallObject() {
     }
 }
 
+// 先框一个很小的东西，再点别处的大物体：先框的那个还在，只看见大物体的细蒙版也去不掉它。
+void testBoxedSmallObjectBesideALargeOne() {
+    TestPicture picture(kWidth, kHeight);
+    picture.fill(100, 100, 110, 110, 0).fill(850, 300, 1050, 500, 1);
+    const Prompt prompt{picture.box(90, 90, 120, 120), {green(picture)}};
+    FakeApp app;
+    app.fine = [](int, std::vector<float>& input, const auto&) {
+        const size_t count = input.size() / 3;
+        ai::SubjectRun run{SubjectRunStatus::Ok, std::vector<float>(count), {}};
+        for (size_t i = 0; i < count; ++i) run.mask[i] = std::clamp(input[count + i] * 0.224f + 0.456f, 0.0f, 1.0f);
+        return run;
+    };
+    const auto session = app.open(picture);
+    const Result coarse = session->select(prompt, kNever), fine = session->refine(prompt, kGenerous, kNever);
+    CHECK(selected(coarse, 105, 105) && selected(coarse, 950, 400), "the preview shows both");
+    CHECK(fine.edge == Edge::Fine && selected(fine, 105, 105) && selected(fine, 950, 400), "so does the mask to save");
+}
+
 void testStorageLimits() {
     const TestPicture picture = scene();
     const Prompt click{std::nullopt, {red(picture)}};
@@ -876,6 +894,7 @@ TEST_MAIN(
     testAppleInstances();
     testObjectCutOffByThePicture();
     testSmallObject();
+    testBoxedSmallObjectBesideALargeOne();
     testStorageLimits();
     testFailures();
     testModelFiles();
