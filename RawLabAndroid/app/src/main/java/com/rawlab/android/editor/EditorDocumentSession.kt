@@ -244,6 +244,10 @@ internal class EditorDocumentSession(
                 strings.text(R.string.force_gpu_unsupported)
             error is com.rawlab.android.engine.NativeProcessingException && error.isAnalogLicenseRequired ->
                 strings.text(R.string.analog_export_license_required)
+            error is com.rawlab.android.engine.NativeProcessingException &&
+                error.status == com.rawlab.android.engine.NativeProcessingException.UNSUPPORTED &&
+                !error.message.isNullOrBlank() ->
+                error.message!!
             else -> strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName)
         }
     }

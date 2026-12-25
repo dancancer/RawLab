@@ -25,6 +25,13 @@ from rawlab_mcp.config import ServerConfig  # noqa: E402
 import rawlab_mcp.gui_sync as gui_sync  # noqa: E402
 
 
+async def wait_until_set(event):
+    # 不在线程里等：事件一直不来时，那个线程会让整个测试进程退不出来。
+    async with asyncio.timeout(30):
+        while not event.is_set():
+            await asyncio.sleep(0.005)
+
+
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="rawlab-mcp-test-")
@@ -695,6 +702,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(os.name == "posix", "hard-link fallback is exercised on POSIX")
     async def test_cancellation_waits_for_fallback_copy_before_cleanup(self):
         adapter = self.adapter()
+        adapter.config = ServerConfig(self.cli, (self.read_root,), (self.write_root,), timeout=30)
         await adapter.start()
         unsupported = OSError(errno.ENOTSUP, "operation unsupported")
         copy_started = threading.Event()
@@ -703,17 +711,15 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         def blocked_copy(source, output):
             copy_started.set()
-            release.wait(1)
+            release.wait(10)
             output.write(source.read())
             copy_finished.set()
 
-        release_timer = threading.Timer(0.3, release.set)
-        release_timer.start()
         try:
             with patch.object(adapter_module.os, "link", side_effect=unsupported), \
                     patch.object(adapter_module.shutil, "copyfileobj", side_effect=blocked_copy):
                 task = asyncio.create_task(adapter.export_photo(self.recipe_path))
-                await asyncio.wait_for(asyncio.to_thread(copy_started.wait), 1)
+                await wait_until_set(copy_started)
                 task.cancel()
                 await asyncio.sleep(0.05)
                 self.assertFalse(task.done(), "cancellation did not wait for fallback copy")
@@ -723,13 +729,13 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     await task
         finally:
             release.set()
-            release_timer.cancel()
         self.assertTrue(copy_finished.is_set())
         self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
 
     @unittest.skipUnless(os.name == "posix", "hard-link fallback is exercised on POSIX")
     async def test_repeated_cancellation_waits_for_fallback_copy_before_cleanup(self):
         adapter = self.adapter()
+        adapter.config = ServerConfig(self.cli, (self.read_root,), (self.write_root,), timeout=30)
         await adapter.start()
         unsupported = OSError(errno.ENOTSUP, "operation unsupported")
         copy_started = threading.Event()
@@ -738,17 +744,15 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         def blocked_copy(source, output):
             copy_started.set()
-            release.wait(1)
+            release.wait(10)
             output.write(source.read())
             copy_finished.set()
 
-        release_timer = threading.Timer(0.5, release.set)
-        release_timer.start()
         try:
             with patch.object(adapter_module.os, "link", side_effect=unsupported), \
                     patch.object(adapter_module.shutil, "copyfileobj", side_effect=blocked_copy):
                 task = asyncio.create_task(adapter.export_photo(self.recipe_path))
-                await asyncio.wait_for(asyncio.to_thread(copy_started.wait), 1)
+                await wait_until_set(copy_started)
                 task.cancel()
                 await asyncio.sleep(0.05)
                 task.cancel()
@@ -760,13 +764,13 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     await task
         finally:
             release.set()
-            release_timer.cancel()
         self.assertTrue(copy_finished.is_set())
         self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
 
     @unittest.skipUnless(os.name == "posix", "hard-link fallback is exercised on POSIX")
     async def test_anyio_cancellation_waits_without_spinning(self):
         adapter = self.adapter()
+        adapter.config = ServerConfig(self.cli, (self.read_root,), (self.write_root,), timeout=30)
         await adapter.start()
         started = threading.Event()
         finished = threading.Event()
@@ -774,12 +778,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         def blocked_copy(source, output):
             started.set()
-            release.wait(1)
+            release.wait(10)
             output.write(source.read())
             finished.set()
 
         timer = threading.Timer(0.3, release.set)
-        timer.start()
         real_shield = asyncio.shield
         try:
             with patch.object(adapter_module.os, "link", side_effect=OSError(errno.ENOTSUP, "unsupported")), \
@@ -787,7 +790,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(adapter_module.asyncio, "shield", wraps=real_shield) as shield:
                 async with anyio.create_task_group() as group:
                     group.start_soon(adapter.export_photo, self.recipe_path)
-                    await anyio.to_thread.run_sync(started.wait)
+                    await wait_until_set(started)
+                    timer.start()
                     group.cancel_scope.cancel()
                 self.assertLess(shield.call_count, 20, "level cancellation spun while waiting for the worker")
         finally:

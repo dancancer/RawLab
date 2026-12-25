@@ -906,6 +906,8 @@ public partial class MainWindow
     {
         RefreshHDRControls();
         if (!documentController.Ready) return;
+        // 拖动中的快速刷新不会告诉画布换了工具，所以先结束拖动。
+        if (ResultCanvas.LocalEditMode != LocalCanvasMode) ResultCanvas.CancelLocalDrag();
         documentController.Syncing = true;
         try
         {
@@ -1571,7 +1573,7 @@ public partial class MainWindow
 
     private void Report(Exception error)
     {
-        documentController.DiagnosticSession.RecordError("editor", "report", error);
+        documentController.DiagnosticSession.RecordError("editor", "report", error, BuildPreviewErrorContext());
         SetStatus(error is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
             ? Loc.Text("无法加载显影组件。请通过 build.ps1 构建，并保留程序目录内的 DLL。")
             : error.Message, true);

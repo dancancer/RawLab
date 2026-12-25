@@ -49,14 +49,26 @@ public partial class MainWindow
         ResultCanvas.MaskStackChangedFromCanvas += (nextStack, commit) => ApplyMaskStackEdit(nextStack, commit);
         ResultCanvas.SpotHealChangedFromCanvas += (nextHeal, selIndex, commit) =>
         {
-            SpotHealEditor.SelectItem(selIndex);
+            // 选中会按已写入的设置刷新画布，所以先写入；反过来画布总慢一步，松手时污点退回上一次移动的位置。
             ApplySpotHealEdit(nextHeal, commit);
+            SpotHealEditor.SelectItem(selIndex);
         };
         ResultCanvas.SpotSelectionChangedFromCanvas += selIndex => SpotHealEditor.SelectItem(selIndex);
+        ResultCanvas.LocalDragCancelled += CancelEditGesture;
         ResultCanvas.MaskRangeEyedropperClicked += SampleMaskRangeAt;
         ResultCanvas.MaskRangeEyedropperCancelled += CancelMaskRangeEyedropper;
         ResultCanvas.MaskRangeEyedropperRejected += CancelMaskRangeEyedropper;
     }
+
+    private LocalCanvasEditMode LocalCanvasMode =>
+        documentController.File == null || documentController.Settings.IsHDREditing || canvasController.Transform.Active
+            ? LocalCanvasEditMode.None
+            : inspectorController.ToolMode switch
+            {
+                EditorToolMode.LocalMasks => LocalCanvasEditMode.LocalMasks,
+                EditorToolMode.SpotHeal => LocalCanvasEditMode.SpotHeal,
+                _ => LocalCanvasEditMode.None
+            };
 
     private bool CanUseMaskRangeEyedropper =>
         documentController.File != null &&
@@ -273,16 +285,8 @@ public partial class MainWindow
         InspectorExpansionModeButton.ToolTip = $"{Loc.Text("面板展开模式")} · {modeStatus}";
         System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
 
-        var canvasMode = file == null || hdrEditing || canvasController.Transform.Active
-            ? LocalCanvasEditMode.None
-            : toolMode == EditorToolMode.LocalMasks
-                ? LocalCanvasEditMode.LocalMasks
-                : toolMode == EditorToolMode.SpotHeal
-                    ? LocalCanvasEditMode.SpotHeal
-                    : LocalCanvasEditMode.None;
-
         ResultCanvas.SetLocalOverlayState(
-            canvasMode,
+            LocalCanvasMode,
             showMaskOverlay && !hdrEditing && toolMode == EditorToolMode.LocalMasks,
             settings.LocalMasks,
             MaskEditor.SelectedLayerIndex,

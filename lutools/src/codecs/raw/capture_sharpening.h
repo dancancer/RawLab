@@ -57,13 +57,17 @@ noise_model::LumaNoiseFit estimateCaptureSharpeningNoisePacked(
     int height,
     const float cameraToRgb[3][4]);
 
+const uint16_t* tryPackCaptureFallback(const uint16_t (*image)[4], int width, int height,
+                                       std::vector<uint16_t>& out);
+
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
                                  const CaptureSharpeningParams& params, CaptureSharpeningStats* stats = nullptr,
                                  const noise_model::LumaNoiseFit* precomputedNoise = nullptr,
                                  CaptureSharpeningGpuFn gpuFn = nullptr,
                                  void* gpuContext = nullptr,
-                                 bool forceGpu = false);
+                                 bool forceGpu = false,
+                                 const uint16_t* cleanPackedRgb3 = nullptr);
 
 ErrorCode renderCaptureSharpeningMaskPreview(
     const uint16_t (*image)[4],

@@ -141,12 +141,15 @@ pub unsafe extern "C" fn rawlab_x3f_error(handle: *const RawlabX3fHandle) -> *co
     }
 }
 
+/// Pixels, width, height, orientation, encoding, and the note on a replaced white balance.
+type Decoded = (Vec<f32>, u32, u32, u32, u32, Option<String>);
+
 fn decode(
     path: &Path,
     pipeline: u32,
     orientation: u32,
     cancel: &AtomicBool,
-) -> Result<(Vec<f32>, u32, u32, u32, u32), String> {
+) -> Result<Decoded, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("X3F conversion cancelled".into());
     }
@@ -206,13 +209,13 @@ fn decode(
                 let gain = dp1s::scene_gain(&settings)?;
                 let extended =
                     highlight_extend::extend_srgb_to_linear(&pixels, &scene.data, gain, cancel)?;
-                Ok((extended, scene.width, scene.height, orientation, 2))
+                Ok((extended, scene.width, scene.height, orientation, 2, None))
             } else {
-                Ok((pixels, scene.width, scene.height, orientation, 1))
+                Ok((pixels, scene.width, scene.height, orientation, 1, None))
             }
         });
     }
-    let (pixels, width, height) = run_in_bounded_pool(|| {
+    let (pixels, width, height, note) = run_in_bounded_pool(|| {
         native::render(path, merrill.as_ref(), cancel).map_err(|e| e.to_string())
     })?;
     if highlight_extend::has_bright_highlights(&pixels) {
@@ -240,11 +243,11 @@ fn decode(
                     [1.0; 3],
                     cancel,
                 )?;
-                return Ok((extended, width, height, orientation, 2));
+                return Ok((extended, width, height, orientation, 2, note));
             }
         }
     }
-    Ok((pixels, width, height, orientation, 1))
+    Ok((pixels, width, height, orientation, 1, note))
 }
 
 fn format_panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -270,7 +273,7 @@ unsafe fn rawlab_x3f_decode_with<F>(
     run: F,
 ) -> i32
 where
-    F: FnOnce(&Path, &AtomicBool) -> Result<(Vec<f32>, u32, u32, u32, u32), String>,
+    F: FnOnce(&Path, &AtomicBool) -> Result<Decoded, String>,
 {
     if handle.is_null() || output.is_null() {
         return 1;
@@ -310,10 +313,12 @@ where
         return 4;
     }
     match result {
-        Ok(Ok((pixels, width, height, orientation, encoding)))
+        Ok(Ok((pixels, width, height, orientation, encoding, note)))
             if pixels.iter().all(|v| v.is_finite()) =>
         {
             handle.pixels = pixels;
+            // 白平衡名来自文件，{:?} 已把控制字符写成转义，这里不会再有 NUL。
+            handle.error = CString::new(note.unwrap_or_default()).unwrap_or_default();
             unsafe {
                 ptr::write(
                     output,

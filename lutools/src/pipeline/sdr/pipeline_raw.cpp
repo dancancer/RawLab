@@ -241,6 +241,10 @@ ErrorCode runRawProcessWithScopes(
     return processor.process(options, decoded);
 }
 
+void captureX3fLoadError(const std::string& path, bool normalX3f, const std::string& detail, std::string& out) {
+    if (!detail.empty() && (normalX3f || hasX3fSignature(path) || hasX3fExtension(path))) out = detail;
+}
+
 ErrorCode estimateRawPreviewAnchor(
     RAWProcessor& processor, const RAWProcessOptions& wbOptions, bool actualHalfDecode,
     int rawNoiseReduction, const PipelineEditState& state, PipelineRawCache& rawCache, float& outBaselineEv
@@ -545,9 +549,8 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->processorKey.clear();
             auto processor = std::make_unique<RAWProcessor>(legacySonyCrop);
             const auto loaded = processor->loadFile(params.inputPath, state_->x3fMode);
-            if (loaded != ErrorCode::Success) return mapErrorCode(loaded);
-            rawCache_->rawProcessor = std::move(processor);
-            rawCache_->processorKey = fileKey;
+            if (loaded != ErrorCode::Success) { captureX3fLoadError(params.inputPath, normalX3f, processor->getLastError(), fieldCaches_->x3fError); return mapErrorCode(loaded); }
+            rawCache_->rawProcessor = std::move(processor); rawCache_->processorKey = fileKey;
         }
         auto& processor = *rawCache_->rawProcessor;
         if (resolvedInputProfile) {
@@ -567,8 +570,8 @@ RenderStatus Pipeline::loadRawImage(
             const ErrorCode anchorResult = estimateRawPreviewAnchor(
                 processor, wbOptions, actualHalfDecode, rawNoiseReduction, *state_, *rawCache_, anchorBaselineEv);
             if (anchorResult != ErrorCode::Success) {
-                rawCache_->rawProcessor.reset();
-                rawCache_->processorKey.clear();
+                captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
+                rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
                 return mapErrorCode(anchorResult);
             }
             computedAnchor = true;
@@ -624,9 +627,8 @@ RenderStatus Pipeline::loadRawImage(
         }
 #endif
         if (result != ErrorCode::Success) {
-            fieldCaches_->x3fError = processor.getLastError();
-            rawCache_->rawProcessor.reset();
-            rawCache_->processorKey.clear();
+            captureX3fLoadError(params.inputPath, normalX3f, processor.getLastError(), fieldCaches_->x3fError);
+            rawCache_->rawProcessor.reset(); rawCache_->processorKey.clear();
             return mapErrorCode(result);
         }
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -665,6 +667,7 @@ RenderStatus Pipeline::loadRawImage(
         }
         ++rawCache_->rawDecodeCount;
         rawCache_->rawDisplayReferred = processor.isDisplayReferred();
+        rawCache_->x3fNotice = processor.getLastError();
         fieldCaches_->rawLensReport = processor.getLensCorrectionReport();
         if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
         rawCache_->rawKey = (allowViewportHalfSize && halfSize && !usedFastViewportAhd) ? exactKey : key;

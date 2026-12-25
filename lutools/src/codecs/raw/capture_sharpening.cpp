@@ -4,6 +4,7 @@
 #include "base/parallel_pixels.h"
 #include "base/processing_cancellation.h"
 #include "base/simd_ops.h"
+#include "platform/sdr_memory_admission.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -553,13 +554,38 @@ noise_model::LumaNoiseFit estimateCaptureSharpeningNoisePacked(
     }, ProcessingVersion::FrontEndV4);
 }
 
+const uint16_t* tryPackCaptureFallback(const uint16_t (*image)[4], int width, int height, std::vector<uint16_t>& out) {
+    if (!image || width <= 0 || height <= 0) return nullptr;
+    const uint64_t bytes = sdrFrameBytes(uint64_t(width), uint64_t(height), 3u * sizeof(uint16_t));
+#if defined(__ANDROID__) || defined(SONY2FUJI_PLATFORM_IOS)
+    constexpr uint64_t kMaxFallbackBytes = 64ull * 1024ull * 1024ull;
+#else
+    constexpr uint64_t kMaxFallbackBytes = 256ull * 1024ull * 1024ull;
+#endif
+    if (bytes == 0 || bytes > kMaxFallbackBytes || (bytes / sizeof(uint16_t)) > size_t(-1)) return nullptr;
+    try {
+        admitSdrMemory(bytes);
+        out.resize(size_t(bytes / sizeof(uint16_t)));
+        parallelRowRanges(height, width, [&](int a, int b) {
+            for (int y = a; y < b; ++y) {
+                const uint16_t (*src)[4] = image + size_t(y) * size_t(width);
+                uint16_t* dst = out.data() + size_t(y) * size_t(width) * 3u;
+                for (int x = 0; x < width; ++x) { dst[size_t(x) * 3u] = src[x][0]; dst[size_t(x) * 3u + 1u] = src[x][1]; dst[size_t(x) * 3u + 2u] = src[x][2]; }
+            }
+        });
+        return out.data();
+    } catch (const ProcessingCancelled&) { out.clear(); out.shrink_to_fit(); throw; }
+    catch (...) { out.clear(); out.shrink_to_fit(); return nullptr; }
+}
+
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
                                  const CaptureSharpeningParams& params, CaptureSharpeningStats* stats,
                                  const noise_model::LumaNoiseFit* precomputedNoise,
                                  CaptureSharpeningGpuFn gpuFn,
                                  void* gpuContext,
-                                 bool forceGpu) {
+                                 bool forceGpu,
+                                 const uint16_t* cleanPackedRgb3) {
     if (stats) *stats = {};
     if (!validateInputs(image, width, height, channels, cameraToRgb, clip, params)) return ErrorCode::InvalidFormat;
     if (params.iterations == 0) return ErrorCode::Success;
@@ -613,8 +639,25 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
             }
             return ErrorCode::Success;
         }
-        if (forceGpu || gpuRes.partialMutation) {
+        if (forceGpu) {
             return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
+        }
+        checkProcessingCancellation();
+        if (gpuRes.partialMutation) {
+            if (!cleanPackedRgb3) {
+                return gpuRes.errorCode != ErrorCode::Success ? gpuRes.errorCode : ErrorCode::ProcessingError;
+            }
+            parallelRowRanges(height, width, [&](int a, int b) {
+                for (int y = a; y < b; ++y) {
+                    uint16_t (*dst)[4] = image + size_t(y) * size_t(width);
+                    const uint16_t* src = cleanPackedRgb3 + size_t(y) * size_t(width) * 3u;
+                    for (int x = 0; x < width; ++x) {
+                        dst[x][0] = src[size_t(x) * 3u + 0u];
+                        dst[x][1] = src[size_t(x) * 3u + 1u];
+                        dst[x][2] = src[size_t(x) * 3u + 2u];
+                    }
+                }
+            });
         }
     }
 

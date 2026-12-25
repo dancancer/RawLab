@@ -352,7 +352,7 @@ internal fun PhotoCanvas(
                         DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
                     }
                     if (!neutralOnly && !before && maskCanvas != null) {
-                        MaskSpotCanvasOverlay(maskCanvas, image, pair)
+                        MaskSpotCanvasOverlay(maskCanvas, fullImage, pair)
                     }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {
@@ -1084,8 +1084,10 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         } else if (activeProbe != null || activePointProbe != null) {
             probeDownPoint = targetHit(down.position)
         } else if (!wipeHit && maskCanvas() != null && maskPair != null && !maskBlocked(down.position)) {
-            val candidate = MaskCanvasGestureSession(maskCanvas()!!, image, maskPair, maskHitRadiusPx)
-            if (candidate.tryBegin(down.position - maskResultOrigin)) {
+            val point = down.position - maskResultOrigin
+            val candidate = touchedPhotoRect(area, state.view.project(area), point.x, point.y)
+                ?.let { MaskCanvasGestureSession(maskCanvas()!!, it, maskPair, maskHitRadiusPx) }
+            if (candidate?.tryBegin(point) == true) {
                 maskSession = candidate
                 if (candidate.blocksDefaultPanOnDrag) down.consume()
             }

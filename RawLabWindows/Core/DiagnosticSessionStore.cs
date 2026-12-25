@@ -569,7 +569,7 @@ public sealed class DiagnosticSessionStore
         var safeStage = CleanIdentifier(stage, "failure");
         var safeType = CleanIdentifier(error.GetType().FullName ?? error.GetType().Name, "Exception");
         var safeMsg = CleanText(error.Message, 512);
-        var safeCtx = CleanContext(context);
+        var safeCtx = CleanContext(Native.WithErrorContext(error, context));
         EnqueueBackground(() =>
         {
             lock (gate)

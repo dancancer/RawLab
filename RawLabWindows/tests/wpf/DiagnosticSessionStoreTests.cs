@@ -132,6 +132,52 @@ public sealed class DiagnosticSessionStoreTests
         }
     }
 
+    [Fact]
+    public void RecordError_PersistsNativeStatusAndPreviewContextEvenWhenRecordingIsOff()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-win-diag-errctx-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new DiagnosticSessionStore(root);
+            Assert.False(store.IsRecording);
+            var nativeFailure = Native.CreateNativeException(
+                status: 4,
+                x3fDetail: null,
+                unsupportedReason: Native.UnsupportedReason.None,
+                fallbackReason: Native.GpuFallbackReason.FilterError,
+                gpuError: null);
+            var ctx = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["extension"] = ".x3f",
+                ["x3fMode"] = "Normal",
+                ["gpuMode"] = "0",
+            };
+            store.RecordError("preview", "renderPreview", nativeFailure, ctx);
+            var ioFailure = Native.CreateNativeException(status: 3, x3fDetail: null);
+            store.RecordError("editor", "report", ioFailure);
+            store.FlushPendingWrites();
+
+            var errorsPath = Path.Combine(root, "errors.json");
+            Assert.True(File.Exists(errorsPath));
+            var rootNode = JsonNode.Parse(File.ReadAllText(errorsPath))!.AsObject();
+            var evt = rootNode["events"]![0]!.AsObject();
+            var savedCtx = evt["context"]!.AsObject();
+            Assert.Equal("4", (string?)savedCtx["nativeStatus"]);
+            Assert.Equal("FilterError", (string?)savedCtx["gpuFallbackReason"]);
+            Assert.Equal("Normal", (string?)savedCtx["x3fMode"]);
+            Assert.Equal("0", (string?)savedCtx["gpuMode"]);
+            Assert.Equal("x3f", (string?)savedCtx["extension"]);
+
+            var reportEvt = rootNode["events"]![1]!.AsObject();
+            var reportCtx = reportEvt["context"]!.AsObject();
+            Assert.Equal("3", (string?)reportCtx["nativeStatus"]);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class FakeUploadTransport : IDiagnosticUploadTransport
     {
         public byte[]? CapturedBody { get; private set; }

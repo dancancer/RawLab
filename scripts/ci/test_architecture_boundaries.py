@@ -438,5 +438,87 @@ class ArchitectureBoundariesTests(unittest.TestCase):
             )
 
 
+def check_x3f_and_diagnostic_guards(root: Path = ROOT, *, require_all: bool = False) -> list[str]:
+    errors: list[str] = []
+
+    def _read_required(subsystem: str, rel_path: str) -> str | None:
+        if not require_all and not (root / subsystem).is_dir():
+            return None
+        full = root / rel_path
+        if not full.is_file():
+            errors.append(f"{rel_path}: required guarded file is missing")
+            return None
+        return _strip_comments_only(rel_path, full.read_text(encoding="utf-8"))
+
+    ns_text = _read_required("lutools/x3f-bridge", "lutools/x3f-bridge/src/native_settings.rs")
+    if ns_text is not None and not re.search(r"\bpub\s+fn\s+merrill\s*\(\s*\w+\s*:\s*&MerrillSavedSettings\b", ns_text):
+        errors.append(
+            "lutools/x3f-bridge/src/native_settings.rs: merrill() must take &MerrillSavedSettings "
+            "(from settings::parse_merrill), not Classic SavedSettings"
+        )
+
+    ncs_text = _read_required("RawLabWindows", "RawLabWindows/Core/Native.cs")
+    if ncs_text is not None and re.search(r"\bthrow\s+new\s+InvalidOperationException\s*\(\s*FormatErrorMessage\s*\(", ncs_text):
+        errors.append(
+            "RawLabWindows/Core/Native.cs: use Native.CreateNativeException(...) instead of bare "
+            "InvalidOperationException(FormatErrorMessage(...)) so status/fallback diagnostics reach errors.json"
+        )
+
+    diag_text = _read_required("RawLabWindows", "RawLabWindows/Core/DiagnosticSessionStore.cs")
+    if diag_text is not None:
+        m = re.search(r"\bvoid\s+RecordError\s*\([^)]*\)\s*\{([\s\S]*?)\bEnqueueBackground\b", diag_text)
+        if not m or "Native.WithErrorContext(" not in m.group(1):
+            errors.append(
+                "RawLabWindows/Core/DiagnosticSessionStore.cs: RecordError must merge Native.WithErrorContext(error, context) "
+                "so every caller preserves nativeStatus and fallback diagnostics in errors.json"
+            )
+
+    meta_text = _read_required("lutools/src", "lutools/src/codecs/raw/raw_processor_metadata.cpp")
+    if meta_text is not None:
+        m = re.search(r"inspectCameraHDR\s*\([^)]*\)\s*\{([\s\S]*?)\n\}", meta_text)
+        body = m.group(1) if m else ""
+        sig_pos = body.find("hasX3fSignature")
+        load_pos = body.find("loadFile(")
+        if sig_pos == -1 or (load_pos != -1 and sig_pos > load_pos):
+            errors.append(
+                "lutools/src/codecs/raw/raw_processor_metadata.cpp: inspectCameraHDR must short-circuit "
+                "hasX3fSignature(...) before loadFile(...) so X3F files never fail as HDR errors"
+            )
+
+    return errors
+
+
+class X3fAndDiagnosticBoundaryTests(unittest.TestCase):
+    def test_x3f_and_diagnostic_guards_hold_on_repo(self) -> None:
+        errors = check_x3f_and_diagnostic_guards(ROOT, require_all=(ROOT / ".git").exists())
+        self.assertEqual(errors, [], "X3F/diagnostic boundary violations:\n" + "\n".join(errors))
+
+    def test_x3f_and_diagnostic_guards_reject_past_mistakes(self) -> None:
+        past_mistakes = {
+            "lutools/x3f-bridge/src/native_settings.rs": "pub fn merrill(s: &SavedSettings) -> Result<(), String> { Ok(()) }\n",
+            "RawLabWindows/Core/Native.cs": "void Check() { throw new InvalidOperationException(FormatErrorMessage(4, null)); }\n",
+            "RawLabWindows/Core/DiagnosticSessionStore.cs": (
+                "public void RecordError(string op, string st, Exception error, Dictionary<string, string>? context = null) {\n"
+                "    var safeCtx = CleanContext(context);\n"
+                "    EnqueueBackground(() => {});\n"
+                "}\n"
+            ),
+            "lutools/src/codecs/raw/raw_processor_metadata.cpp": (
+                "ErrorCode RAWProcessor::Impl::inspectCameraHDR(const std::string& p, int& w, int& h, uint64_t& px) {\n"
+                "    const auto s = loadFile(p, X3fMode::Legacy, true);\n"
+                "    return s;\n"
+                "}\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory(prefix="rawlab-x3f-guards-") as tmp:
+            root = Path(tmp)
+            self.assertEqual(len(check_x3f_and_diagnostic_guards(root, require_all=True)), 4, "missing guarded files must fail")
+            for rel_path, text in past_mistakes.items():
+                (root / rel_path).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel_path).write_text(text, encoding="utf-8")
+            errors = check_x3f_and_diagnostic_guards(root, require_all=True)
+            self.assertEqual(len(errors), 4, f"Expected 4 guard failures, got: {errors}")
+
+
 if __name__ == "__main__":
     unittest.main()
