@@ -153,14 +153,17 @@ class ObjectSelectEditorTest {
         compose.onNodeWithTag("draft.apply").assertDoesNotExist()
         compose.onNodeWithTag("draft.cancel").assertDoesNotExist()
 
-        // 拖动中途按返回键：只取消拖动，工具保持打开。
+        // 拖动中途按返回键：只取消拖动，松手不提交框，工具保持打开。
         compose.onNodeWithTag("photo-canvas").performTouchInput {
             down(center - Offset(80f, 80f))
             moveTo(center + Offset(80f, 80f))
         }
         compose.waitUntil(3_000) { model.objectMask.state.value.drag != null }
-        back()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(3_000) { model.objectMask.state.value.drag == null }
+        compose.onNodeWithTag("photo-canvas").performTouchInput { up() }
+        compose.waitForIdle()
+        assertNull("cancelled drag must not commit a box on finger up", model.objectMask.state.value.prompt.box)
         assertTrue("tool stays open after cancelling drag with back key", model.objectMask.state.value.isOpen)
 
         // 再按一次返回键关闭选择物体工具，回到常规蒙版面板。

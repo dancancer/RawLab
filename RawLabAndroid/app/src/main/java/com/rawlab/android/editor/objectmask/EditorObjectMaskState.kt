@@ -54,6 +54,7 @@ data class ObjectSelectActions(
     val draw: (ObjectBox) -> Unit = {},
     val click: (Double, Double, Int?) -> Unit = { _, _, _ -> },
     val setDrag: (ObjectDrag?) -> Unit = {},
+    val isDragging: () -> Boolean = { state.drag != null },
     val stepBack: () -> Unit = {},
     val finish: () -> Unit = {},
     val cancel: () -> Unit = {},

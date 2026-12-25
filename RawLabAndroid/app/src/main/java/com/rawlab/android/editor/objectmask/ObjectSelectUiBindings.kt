@@ -19,6 +19,7 @@ internal fun rememberSubjectMaskActions(model: EditorViewModel): SubjectMaskActi
             draw = ::draw,
             click = ::click,
             setDrag = ::setDrag,
+            isDragging = { model.objectMask.state.value.drag != null },
             stepBack = ::stepBack,
             finish = ::finish,
             cancel = ::cancel,

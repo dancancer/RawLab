@@ -188,7 +188,10 @@ internal class ObjectMaskRunner(
     }
 
     companion object {
-        /** 平板上取消修边缘耗时较长，初始停手等待 1 秒（Step 7 再以实测数据微调）。 */
-        const val DEFAULT_SETTLE_DELAY_MS = 1_000L
+        /**
+         * 平板实测（点击间隔 1.5/2.5/4 s × settle 1/2/3 s）：BiRefNet 精修中途取消需等当前推理结束（1.4–2.1 s），
+         * settle 设为 3 s 时 1.5 s 与 2.5 s 连续点选均 0.17 s 立即响应且 0 次无效取消。
+         */
+        const val DEFAULT_SETTLE_DELAY_MS = 3_000L
     }
 }

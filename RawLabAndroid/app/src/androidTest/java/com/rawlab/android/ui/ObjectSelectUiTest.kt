@@ -212,7 +212,7 @@ class ObjectSelectUiTest {
         val drawn = mutableListOf<ObjectBox>()
         val clicked = mutableListOf<Pair<Double, Double>>()
         var objState by mutableStateOf(ObjectSelectUiState(available = true, isOpen = true, hint = ObjectSelectState.Hint.Draw))
-        val canvasState = PhotoCanvasState().apply { zoom = PhotoZoom(3f) }
+        val canvasState = PhotoCanvasState()
 
         compose.setChineseContent {
             RawLabTheme {
@@ -231,6 +231,7 @@ class ObjectSelectUiTest {
                                     draw = { drawn += it },
                                     click = { x, y, _ -> clicked += x to y },
                                     setDrag = { objState = objState.copy(drag = it) },
+                                    isDragging = { objState.drag != null },
                                 ),
                             ),
                         ),
@@ -239,6 +240,10 @@ class ObjectSelectUiTest {
             }
         }
         compose.waitForIdle()
+        // viewport 首帧就绪后再设置 300% 缩放，否则 setter 会因 viewport == null 被忽略。
+        compose.runOnIdle { canvasState.zoom = PhotoZoom(3f) }
+        compose.waitForIdle()
+        assertEquals(3f, compose.runOnIdle { canvasState.zoom!!.scale }, 0.05f)
         // 300% 放大居中时，600x600 面板中的整张照片占 (-600, -600) 到 (1200, 1200)。
         val fullImage = PhotoImageRect(-600f, -600f, 1200f, 1200f)
         val srcSize = InspectionGeometryMapper.inferSourceSize(pair.nativeWidth, pair.nativeHeight, geometry)

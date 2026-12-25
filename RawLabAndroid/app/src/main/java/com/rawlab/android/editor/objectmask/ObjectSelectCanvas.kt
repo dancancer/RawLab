@@ -50,6 +50,7 @@ internal class ObjectSelectGestureSession(
     private val pointHitRadiusPx = minimumBoxSidePx * 0.5f
     private var down = Offset.Zero
     private var moved = false
+    private var aborted = false
 
     override val blocksDefaultPanOnDrag: Boolean get() = true
 
@@ -57,16 +58,27 @@ internal class ObjectSelectGestureSession(
         // 允许从照片外但仍在照片面板内的区域开始拖框，抬手时裁切到照片内；轻点则要求落在照片内。
         down = downPosition
         moved = false
+        aborted = false
         actions.setDrag(ObjectDrag(downPosition, downPosition, moved = false))
         return true
     }
 
     override fun onMove(canvasPoint: Offset, pastSlop: Boolean) {
+        if (aborted || !actions.isDragging()) {
+            aborted = true
+            return
+        }
         if (pastSlop) moved = true
         actions.setDrag(ObjectDrag(down, canvasPoint, moved))
     }
 
     override fun onUp(canvasPoint: Offset, dragged: Boolean) {
+        // 返回键在拖动中途取消了拖动时，松手不得再提交框选或点击。
+        if (aborted || !actions.isDragging()) {
+            aborted = true
+            actions.setDrag(null)
+            return
+        }
         val wasDrag = moved || dragged
         actions.setDrag(null)
         if (wasDrag) {
@@ -103,6 +115,7 @@ internal class ObjectSelectGestureSession(
     }
 
     override fun cancelOnMultiTouchOrAbort() {
+        aborted = true
         actions.setDrag(null)
         moved = false
     }

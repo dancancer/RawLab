@@ -36,6 +36,7 @@ class ObjectSelectGestureTest {
         draw = { drawnBoxes += it },
         click = { x, y, hit -> clicks += Triple(x, y, hit) },
         setDrag = { uiState = uiState.copy(drag = it) },
+        isDragging = { uiState.drag != null },
     )
 
     private fun gesture() = MaskCanvasState(
@@ -74,6 +75,19 @@ class ObjectSelectGestureTest {
         assertTrue(drawnBoxes.isEmpty())
         assertTrue(clicks.isEmpty())
         assertEquals(0, brushUpdates)
+    }
+
+    @Test
+    fun backCancellingDragPreventsCommitOnFingerUp() {
+        val session = gesture()
+        assertTrue(session.tryBegin(Offset(200f, 150f)))
+        session.onMove(Offset(500f, 400f), pastSlop = true)
+        assertNotNull(uiState.drag)
+        // 模拟返回键清空了 drag 状态，随后用户抬手不能再提交框选。
+        uiState = uiState.copy(drag = null)
+        session.onUp(Offset(500f, 400f), dragged = true)
+        assertTrue(drawnBoxes.isEmpty())
+        assertTrue(clicks.isEmpty())
     }
 
     @Test
