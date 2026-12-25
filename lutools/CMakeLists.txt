@@ -157,6 +157,7 @@ set(CORE_SOURCES
     src/domain/effects/raster_mask_feather.cpp
     src/domain/effects/subject_mask_plan.cpp
     src/domain/effects/object/object_prompt.cpp
+    src/domain/effects/object/object_edges.cpp
     src/domain/effects/photo_spot_heal.cpp
     src/domain/tone/photo_tone_curve.cpp
     src/codecs/raw/white_balance.cpp

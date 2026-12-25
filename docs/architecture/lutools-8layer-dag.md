@@ -1,7 +1,7 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
-> **Scope**: `lutools/src/` (555 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Scope**: `lutools/src/` (557 files across 8 unidirectional layers + independent `analog/` plugin).
 > **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`533/533` bijection, `1409/1409` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
 This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 533-file bijection table enforced by `verify_arch_dag_map.py --strict`.
@@ -17,7 +17,7 @@ This document specifies the 8-layer unidirectional `#include` DAG for `lutools/s
 | **Layer 1** | `lutools/src/base/` | 35 | Allocators, thread-pool executor, cancellation, pixel buffers, SHA-256, GPU VRAM budget POD, CPU `ImageStats` |
 | **Layer 2** | `lutools/src/platform/` | 7 | OS file locks, host page size, host memory admission, UTF-8 NFC normalization |
 | **Layer 3** | `lutools/src/codecs/` | 69 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
-| **Layer 4** | `lutools/src/domain/` | 152 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
+| **Layer 4** | `lutools/src/domain/` | 154 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
 | **Layer 5** | `lutools/src/backends/` | 175 | Execution backends: `cpu_hwy` (10), `gpu/common` (40), `gpu/metal` (33), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (47) |
 | **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
 | **Layer 6** | `lutools/src/pipeline/` | 54 | SDR (`pipeline/sdr/`, 40), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
@@ -60,7 +60,7 @@ flowchart TD
 | **Layer 1: `base/`** | 35 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
 | **Layer 2: `platform/`** | 7 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 3: `codecs/`** | 69 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 4: `domain/`** | 152 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 4: `domain/`** | 154 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 5: `backends/`** | 175 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 6: `pipeline/`** | 54 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
@@ -79,7 +79,7 @@ Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directo
   - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
   - `domain/tone/` (10): `photo_auto_adjust.*`, `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
   - `domain/geometry/` (11): `photo_geometry.*`, `inspection_overlay.*`, `display_lens_correction.*`, `lens_correction.cpp`, `raw_focus_point.*`, `viewport_pyramid.*`.
-  - `domain/effects/` (31): `raster_mask*`, `subject_mask_plan.*`, `object/` (2), `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
+  - `domain/effects/` (33): `raster_mask*`, `subject_mask_plan.*`, `object/` (4), `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
   - `domain/hdr/` (6): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_rendering_types.h`, `hdr_pipeline_types.h`.
 - `backends/` (170):
   - `backends/cpu_hwy/` (10): `simd_hwy.*`, `lut_hwy.*`, `photo_color_hwy.*`, `eaw_hwy.*`, `hdr_hwy.*`.
@@ -121,7 +121,7 @@ To eliminate all cycles without runtime overhead or duplicate math, four structu
 
 ## 4. Complete File-by-File Bijection Table (533 Files)
 
-Every file under `lutools/src/` (555 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 556 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
+Every file under `lutools/src/` (557 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 558 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -473,6 +473,8 @@ Every file under `lutools/src/` (555 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/effects/eaw_denoise_impl.h` | `lutools/src/domain/effects/eaw_denoise_impl.h` | Layer 4 (`domain`) | Edge-avoiding wavelet CPU implementation |
 | `lutools/src/domain/effects/noise_model.cpp` | `lutools/src/domain/effects/noise_model.cpp` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
 | `lutools/src/domain/effects/noise_model.h` | `lutools/src/domain/effects/noise_model.h` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
+| `lutools/src/domain/effects/object/object_edges.cpp` | `lutools/src/domain/effects/object/object_edges.cpp` | Layer 4 (`domain`) | Object selection: tidies the coarse selection, refines its edges and picks the stored size |
+| `lutools/src/domain/effects/object/object_edges.h` | `lutools/src/domain/effects/object/object_edges.h` | Layer 4 (`domain`) | Object selection: tidies the coarse selection, refines its edges and picks the stored size |
 | `lutools/src/domain/effects/object/object_prompt.cpp` | `lutools/src/domain/effects/object/object_prompt.cpp` | Layer 4 (`domain`) | Object selection: turns the box and points into model input and picks the candidate |
 | `lutools/src/domain/effects/object/object_prompt.h` | `lutools/src/domain/effects/object/object_prompt.h` | Layer 4 (`domain`) | Object selection: turns the box and points into model input and picks the candidate |
 | `lutools/src/domain/effects/photo_atmosphere.cpp` | `lutools/src/domain/effects/photo_atmosphere.cpp` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
