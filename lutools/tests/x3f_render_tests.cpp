@@ -560,10 +560,7 @@ int main(int argc, char** argv) {
             out.close();
             errorSemantics(fovb.u8string().c_str());
         }
-        if (sony2fuji_x3f_available()) {
-            const auto fixture = std::filesystem::path(__FILE__).parent_path() / "fixtures" / "synthetic-merrill.x3f";
-            merrillHeaderVariants(fixture.u8string().c_str());
-        }
+        if (sony2fuji_x3f_available()) merrillHeaderVariants(TEST_SYNTHETIC_X3F);
         if (argc == 1) {
             std::cout << "PASS X3F mode validation; real RAW coverage requires explicit fixture arguments\n";
             return 0;

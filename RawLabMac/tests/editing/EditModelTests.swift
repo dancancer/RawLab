@@ -1260,8 +1260,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
     // 换用白平衡的说明要跟着成功的画面走，诊断记录才写得出来。
     private static func x3fReplacedWhiteBalanceChecks(root: URL) throws {
         guard RenderEngine.x3fAvailable else { return }
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../lutools/tests/fixtures/synthetic-merrill.x3f").standardizedFileURL
+        // 这张合成照片随 x3f_render_tests 一起生成在核心的构建目录里。
+        let buildDir = ProcessInfo.processInfo.environment["RAWLAB_BUILD_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../lutools/build-macos").standardizedFileURL
+        let fixture = buildDir.appendingPathComponent("synthetic-merrill.x3f")
         var photo = try Data(contentsOf: fixture)
         photo.replaceSubrange(40..<72, with: Data("ColorTemp".utf8) + Data(count: 23))
         let replaced = root.appendingPathComponent("color-temp.x3f")
