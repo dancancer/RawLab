@@ -108,8 +108,9 @@ struct AdjustmentTransferView: View {
 
     private var copyContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.file?.lastPathComponent ?? "").font(.headline)
-            Text(model.file?.deletingLastPathComponent().path ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Text(model.displayFileName ?? "").font(.headline)
+            Text(model.activeRemotePhoto != nil ? L10n.text("松鸦图库") : (model.file?.deletingLastPathComponent().path ?? ""))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             AdjustmentScopeEditor(
                 scope: $scope,
                 fields: $fields,
@@ -140,7 +141,10 @@ struct AdjustmentTransferView: View {
                 HStack {
                     Text(L10n.format("来源：%@ · %@ 项调整", sourceName(payload), String(AdjustmentTransferSummary(payload: payload, analogAvailable: model.adjustmentAnalogAvailable).count)))
                     if payload.source.identifier.hasPrefix("/") {
-                        PhotoLocationButton(url: URL(fileURLWithPath: payload.source.identifier))
+                        let sourceURL = URL(fileURLWithPath: payload.source.identifier)
+                        if !model.isRemoteCachedURL(sourceURL) {
+                            PhotoLocationButton(url: sourceURL)
+                        }
                     }
                 }
                 if payload.source.recipe != nil {
@@ -228,8 +232,8 @@ struct AdjustmentTransferView: View {
         let historyError = historyResults.first(where: { $0.targetID == id })?.error
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(url.lastPathComponent).fontWeight(.medium)
-                PhotoLocationButton(url: url)
+                Text(model.displayFileName(for: url)).fontWeight(.medium)
+                if !model.isRemoteCachedURL(url) { PhotoLocationButton(url: url) }
                 Spacer()
                 if let outcome { Text(part?.state == .undone ? L10n.text("已撤销") : outcome.status.title).foregroundStyle(.secondary) }
                 Toggle(L10n.text("跳过"), isOn: Binding(get: { skipped.contains(id) }, set: {
@@ -262,13 +266,13 @@ struct AdjustmentTransferView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(L10n.text("历史仅保留在本次会话；已保存的调整会在重新打开时恢复。"))
                     .font(.callout).foregroundStyle(.secondary)
-                if let historyPhoto { Text(historyPhoto.lastPathComponent).fontWeight(.medium) }
+                if let historyPhoto { Text(model.displayFileName(for: historyPhoto)).fontWeight(.medium) }
                 conflictActions
                 if model.adjustmentSession?.transactions.isEmpty != false { Text(L10n.text("暂无编辑历史。")) }
                 ForEach((model.adjustmentSession?.transactions ?? []).filter { focusedHistory == nil || $0.id == focusedHistory }.reversed(), id: \.id) { transaction in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(transaction.action.title).fontWeight(.medium)
-                        Text(transaction.parts.map { URL(fileURLWithPath: $0.identity.path).lastPathComponent }.joined(separator: "、"))
+                        Text(transaction.parts.map { model.displayFileName(forPath: $0.identity.path) }.joined(separator: "、"))
                             .font(.callout).lineLimit(3)
                         HStack {
                             let applied = transaction.parts.filter { $0.state == .applied }.count
@@ -289,7 +293,7 @@ struct AdjustmentTransferView: View {
         if historyID != nil, historyResults.contains(where: \.requiresHistoryDecision) {
             Text(L10n.text("以下目标尚未完成本次历史操作，请检查原因后重试。"))
             ForEach(historyResults.filter(\.requiresHistoryDecision), id: \.targetID) { result in
-                Text(URL(fileURLWithPath: result.targetID).lastPathComponent + " · " + model.adjustmentErrorMessage(result.error))
+                Text(model.displayFileName(forPath: result.targetID) + " · " + model.adjustmentErrorMessage(result.error))
                     .font(.callout).foregroundStyle(.secondary)
                 if model.file?.resolvingSymlinksInPath().standardizedFileURL.path == result.targetID, model.geometryDraft != nil {
                     HStack {
@@ -380,7 +384,7 @@ struct AdjustmentTransferView: View {
     }
     private func sourceName(_ payload: AdjustmentTransferPayload) -> String {
         if let preset { return preset.name }
-        return payload.source.identifier.hasPrefix("/") ? URL(fileURLWithPath: payload.source.identifier).lastPathComponent : payload.source.identifier
+        return model.displayFileName(forPath: payload.source.identifier)
     }
     private func close() {
         invalidatePreparation()

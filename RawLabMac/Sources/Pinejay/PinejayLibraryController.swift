@@ -1,75 +1,48 @@
 import AppKit
+import Combine
 import Foundation
 import Observation
 import RawLabKit
 
-enum WorkspaceLibrarySource: String, CaseIterable, Identifiable, Sendable {
-    case localFiles
-    case pinejay
-
-    var id: String { rawValue }
-}
-
-enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
-    case folders
-    case albums
-    case trips
-    case starred
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .folders: return "文件夹"
-        case .albums: return "相册"
-        case .trips: return "旅行"
-        case .starred: return "星标"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .folders: return "folder"
-        case .albums: return "rectangle.stack"
-        case .trips: return "airplane"
-        case .starred: return "star"
-        }
-    }
-}
-
-/// 松鸦图库主控制器：管理连接、按需目录/相册/旅行/星标浏览、分页照片流、
-/// 原图下载与取消、快速连点去重、低优先级前后预取与本机编辑保护镜像。
+/// 松鸦图库主状态控制器（@MainActor @Observable）：
+/// - 管理连接、局域网/公网凭据、设置项与缓存容量；
+/// - 管理文件夹（逐层按需加载）、相册、旅行、星标导航与照片按需分页；
+/// - 管理原图下载进度、取消、连点去重、预下载无缝接力、低优先级前后预取与左右翻页；
+/// - 统一订阅 `MacEditPersistence.didChangeRecordsNotification`，将所有路径的本机编辑变化同步到镜像。
 @MainActor
 @Observable
 final class PinejayLibraryController {
     let connection: PinejayConnectionStore
+    let localEditMirror: PinejayLocalEditMirror
     let originalCache: PinejayOriginalCache
     let thumbnailCache: PinejayThumbnailCache
-    let localEditMirror: PinejayLocalEditMirror
-    @ObservationIgnored private(set) var client: PinejayClient!
+    let client: PinejayClient
 
-    // 侧栏来源与分类
-    var source: WorkspaceLibrarySource = .localFiles
-    var category: PinejayBrowseCategory = .folders
+    /// 侧栏顶部切换：本地文件 | 松鸦图库（默认本地文件，不改变既有体验）。
+    var source: WorkspaceSource = .local
 
-    // 连接状态
+    // 连接 UI 状态
     var connecting = false
     var connectionError: String?
 
-    // 文件夹 / 相册 / 旅行目录数据
+    // 浏览分类与导航状态
+    var category: PinejayBrowseCategory = .folders
     var folders: [PinejayFolder] = []
     var activeFolder: PinejayFolder?
     var activeDir: String = ""
     var folderChildren: [PinejayFolderChild] = []
     var folderStatusOffline = false
+
     var albums: [PinejayAlbum] = []
     var activeAlbum: PinejayAlbum?
+
     var trips: [PinejayTrip] = []
     var activeTrip: PinejayTrip?
+
     var loadingNav = false
     var navError: String?
 
-    // 分页照片列表
+    // 照片列表与分页状态
     var photos: [PinejayPhotoItem] = []
     var totalPhotos: Int?
     var nextCursor: String?
@@ -77,26 +50,32 @@ final class PinejayLibraryController {
     var loadingMorePhotos = false
     var photosError: String?
 
-    // 原图下载状态
+    // 点开原图下载状态
     var downloading: PinejayDownloadProgress?
     var openError: String?
+
+    // 缓存统计（供设置页显示）
     var cacheStats = PinejayCacheStats(totalBytes: 0, fileCount: 0, protectedBytes: 0, protectedCount: 0)
 
-    @ObservationIgnored var pageSize: Int = 100
-    @ObservationIgnored private var currentFeedQuery: [URLQueryItem] = []
-    @ObservationIgnored private var feedGeneration = UUID()
-    @ObservationIgnored private var navGeneration = UUID()
-    @ObservationIgnored private var activeOpenToken = UUID()
-    @ObservationIgnored private var activeOpenTask: Task<Void, Never>?
-    @ObservationIgnored private var prefetchTask: Task<Void, Never>?
-    @ObservationIgnored private var detailCache: [Int: PinejayPhotoDetail] = [:]
+    private var currentFeedQuery: [URLQueryItem] = []
+    private var feedGeneration = UUID()
+    private var navGeneration = UUID()
+    private var activeOpenToken = UUID()
+    private var activeOpenTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
+    private var prefetchingPhotoID: Int?
+    private var detailCache: [Int: PinejayPhotoDetail] = [:]
+    private var observedEditDirectoryPath: String?
+    private var editPersistenceSubscription: AnyCancellable?
+    private let pageSize = 100
 
     init(
         connection: PinejayConnectionStore? = nil,
         originalCacheDirectory: URL = PinejayOriginalCache.defaultDirectory,
         thumbnailCacheDirectory: URL = PinejayThumbnailCache.defaultDirectory,
         localEditMirrorDirectory: URL = PinejayLocalEditMirror.defaultDirectory,
-        urlSession: URLSession = PinejayClient.makeDefaultSession()
+        urlSessionConfiguration: URLSessionConfiguration = PinejayClient.makeDefaultConfiguration(),
+        chunkWriter: @escaping PinejayClient.ChunkWriter = { handle, data in try handle.write(contentsOf: data) }
     ) {
         let resolvedConnection = connection ?? PinejayConnectionStore()
         self.connection = resolvedConnection
@@ -108,42 +87,56 @@ final class PinejayLibraryController {
         )
         self.thumbnailCache = PinejayThumbnailCache(directory: thumbnailCacheDirectory)
 
-        let credStore = resolvedConnection
         self.client = PinejayClient(
-            session: urlSession,
-            credentials: { [weak credStore] in
-                // 读取凭据在主隔离区快照，避免跨线程直接读 Observable 状态
-                var pair: (URL, String)?
-                let semaphore = DispatchSemaphore(value: 0)
-                if Thread.isMainThread {
-                    MainActor.assumeIsolated {
-                        if let store = credStore,
-                           let url = store.baseURL,
-                           let token = try? store.loadToken(),
-                           !token.isEmpty {
-                            pair = (url, token)
+            configuration: urlSessionConfiguration,
+            credentials: { [weak resolvedConnection] in
+                resolvedConnection?.snapshotCredentials()
+            },
+            onUnauthorized: { [weak resolvedConnection] in
+                Task { @MainActor [weak resolvedConnection] in
+                    resolvedConnection?.markSessionExpired()
+                }
+            },
+            chunkWriter: chunkWriter
+        )
+    }
+
+    // MARK: - 绑定 EditorModel 与编辑库变更通知
+
+    /// 绑定目标 `EditorModel`：监听其 `MacEditPersistence.didChangeRecordsNotification` 统一同步所有路径的本机编辑
+    /// （滑块、预设、粘贴、快照、暗房助手、撤销/重做、重置、处理版本迁移等），并在切换回本地文件时解除原图保护。
+    func attach(to model: EditorModel) {
+        let canonicalDir = model.editDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        if observedEditDirectoryPath != canonicalDir || editPersistenceSubscription == nil {
+            observedEditDirectoryPath = canonicalDir
+            let cache = originalCache
+            let mirror = localEditMirror
+            editPersistenceSubscription = NotificationCenter.default
+                .publisher(for: MacEditPersistence.didChangeRecordsNotification)
+                .sink { [weak self] notification in
+                    guard notification.userInfo?[MacEditPersistence.directoryPathUserInfoKey] as? String == canonicalDir,
+                          let changes = notification.userInfo?[MacEditPersistence.changedRecordsUserInfoKey] as? [String: MacPhotoEditRecord] else {
+                        return
+                    }
+                    let revisions = notification.userInfo?[MacEditPersistence.editedRevisionsUserInfoKey] as? [String: String]
+                    var mirroredAny = false
+                    for (path, record) in changes {
+                        guard let identity = cache.remoteIdentity(forCanonicalPath: path) else { continue }
+                        let isEdited = record.state != nil && (revisions?[path] != nil)
+                        mirror.save(isEdited ? record.state : nil, libraryID: identity.libraryID, fingerprint: identity.fingerprint)
+                        mirroredAny = true
+                    }
+                    if mirroredAny {
+                        Task { @MainActor [weak self] in
+                            await self?.refreshCacheStats()
                         }
                     }
-                    return pair
                 }
-                DispatchQueue.main.async {
-                    if let store = credStore,
-                       let url = store.baseURL,
-                       let token = try? store.loadToken(),
-                       !token.isEmpty {
-                        pair = (url, token)
-                    }
-                    semaphore.signal()
-                }
-                semaphore.wait()
-                return pair
-            },
-            onUnauthorized: { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.connection.markSessionExpired()
-                }
-            }
-        )
+        }
+        model.onRemotePhotoCleared = { [weak self] in
+            guard let self else { return }
+            Task { await self.originalCache.setActive(libraryID: nil, fingerprint: nil) }
+        }
     }
 
     // MARK: - 连接 / 断开 / 缓存设置
@@ -163,7 +156,7 @@ final class PinejayLibraryController {
                 throw PinejayAPIError.desktopTokenModeUnsupported
             }
             if password.isEmpty {
-                connectionError = "请输入松鸦密码。"
+                connectionError = L10n.text("请输入松鸦密码。")
                 return false
             }
             let deviceName = Host.current().localizedName ?? "RawLab Mac"
@@ -185,6 +178,8 @@ final class PinejayLibraryController {
         }
     }
 
+    /// 断开当前松鸦连接。注意：若画布上仍打开着之前的松鸦原图，继续保留其在缓存中的 active 保护，
+    /// 直到 `EditorModel` 真正切换到其他照片（触发 `onRemotePhotoCleared`）才解除。
     func disconnect(clearingRemoteSelectionIn model: EditorModel? = nil) {
         cancelActiveDownload()
         cancelPrefetch()
@@ -192,7 +187,7 @@ final class PinejayLibraryController {
         connectionError = nil
         detailCache.removeAll()
         resetBrowseState()
-        if model?.activeRemotePhoto != nil {
+        if let model, model.activeRemotePhoto == nil {
             Task { await originalCache.setActive(libraryID: nil, fingerprint: nil) }
         }
     }
@@ -226,7 +221,6 @@ final class PinejayLibraryController {
     }
 
     func selectCategory(_ next: PinejayBrowseCategory) {
-        guard category != next || (photos.isEmpty && folders.isEmpty && albums.isEmpty && trips.isEmpty) else { return }
         category = next
         Task { await loadCategory(next) }
     }
@@ -257,100 +251,71 @@ final class PinejayLibraryController {
             case .starred:
                 await loadCategory(.starred)
             }
+            await refreshCacheStats()
         }
     }
 
-    func loadCategory(_ target: PinejayBrowseCategory) async {
+    func loadCategory(_ cat: PinejayBrowseCategory) async {
         guard connection.isConnected else { return }
-        navGeneration = UUID()
-        let gen = navGeneration
+        category = cat
+        let gen = UUID()
+        navGeneration = gen
+        loadingNav = true
         navError = nil
         openError = nil
-        loadingNav = true
 
-        switch target {
-        case .folders:
-            activeFolder = nil
-            activeDir = ""
-            folderChildren = []
-            folderStatusOffline = false
-            clearPhotosFeed()
-            do {
+        do {
+            switch cat {
+            case .folders:
                 let list = try await client.fetchFolders()
                 guard navGeneration == gen else { return }
                 folders = list
                 loadingNav = false
-                if list.count == 1, let only = list.first {
-                    await openFolder(only, dir: "")
+                if let active = activeFolder, let updated = list.first(where: { $0.id == active.id }) {
+                    await openFolder(updated, dir: activeDir)
+                } else if let first = list.first {
+                    await openFolder(first, dir: "")
+                } else {
+                    activeFolder = nil
+                    activeDir = ""
+                    folderChildren = []
+                    clearPhotosFeed()
                 }
-            } catch {
-                guard navGeneration == gen else { return }
-                loadingNav = false
-                navError = error.localizedDescription
-            }
 
-        case .albums:
-            activeAlbum = nil
-            clearPhotosFeed()
-            do {
+            case .albums:
                 let list = try await client.fetchAlbums()
                 guard navGeneration == gen else { return }
                 albums = list
                 loadingNav = false
-            } catch {
-                guard navGeneration == gen else { return }
-                loadingNav = false
-                navError = error.localizedDescription
-            }
+                if let active = activeAlbum, let updated = list.first(where: { $0.id == active.id }) {
+                    await openAlbum(updated)
+                } else if let first = list.first {
+                    await openAlbum(first)
+                } else {
+                    activeAlbum = nil
+                    clearPhotosFeed()
+                }
 
-        case .trips:
-            activeTrip = nil
-            clearPhotosFeed()
-            do {
+            case .trips:
                 let list = try await client.fetchTrips()
                 guard navGeneration == gen else { return }
                 trips = list
                 loadingNav = false
-            } catch {
-                guard navGeneration == gen else { return }
+                if let active = activeTrip, let updated = list.first(where: { $0.id == active.id }) {
+                    await openTrip(updated)
+                } else if let first = list.first {
+                    await openTrip(first)
+                } else {
+                    activeTrip = nil
+                    clearPhotosFeed()
+                }
+
+            case .starred:
                 loadingNav = false
-                navError = error.localizedDescription
+                await loadPhotosFeed(query: [URLQueryItem(name: "starred", value: "true")])
             }
-
-        case .starred:
+        } catch is CancellationError {
             loadingNav = false
-            await startPhotosFeed(queryItems: [URLQueryItem(name: "starred", value: "true")])
-        }
-    }
-
-    func openFolder(_ folder: PinejayFolder, dir: String) async {
-        navGeneration = UUID()
-        let gen = navGeneration
-        activeFolder = folder
-        activeDir = dir
-        folderChildren = []
-        folderStatusOffline = folder.isOffline
-        navError = nil
-        openError = nil
-        loadingNav = true
-        clearPhotosFeed()
-
-        do {
-            let childrenResp = try await client.fetchFolderChildren(folderID: folder.id, dir: dir)
-            guard navGeneration == gen else { return }
-            folderChildren = childrenResp.children
-            folderStatusOffline = childrenResp.isOffline || folder.isOffline
-            loadingNav = false
-            if childrenResp.directPhotos > 0 {
-                await startPhotosFeed(queryItems: [
-                    URLQueryItem(name: "folder_id", value: String(folder.id)),
-                    URLQueryItem(name: "dir", value: dir),
-                    URLQueryItem(name: "include_subfolders", value: "false"),
-                    URLQueryItem(name: "sort", value: "name")
-                ])
-            } else {
-                totalPhotos = 0
-            }
         } catch {
             guard navGeneration == gen else { return }
             loadingNav = false
@@ -358,30 +323,66 @@ final class PinejayLibraryController {
         }
     }
 
-    func goUpFolder() async {
-        guard let folder = activeFolder else { return }
-        if !activeDir.isEmpty {
-            let parts = activeDir.split(separator: "/")
-            let parent = parts.dropLast().joined(separator: "/")
-            await openFolder(folder, dir: parent)
-        } else if folders.count > 1 {
-            activeFolder = nil
-            activeDir = ""
-            folderChildren = []
-            folderStatusOffline = false
-            clearPhotosFeed()
+    func openFolder(_ folder: PinejayFolder, dir: String) async {
+        activeFolder = folder
+        activeDir = dir
+        folderStatusOffline = folder.isOffline
+        openError = nil
+        let gen = UUID()
+        navGeneration = gen
+        loadingNav = true
+        navError = nil
+
+        do {
+            let childrenResp = try await client.fetchFolderChildren(folderID: folder.id, dir: dir)
+            guard navGeneration == gen else { return }
+            folderChildren = childrenResp.children
+            folderStatusOffline = folder.isOffline || childrenResp.isOffline
+            loadingNav = false
+
+            var query: [URLQueryItem] = [
+                URLQueryItem(name: "folder_id", value: String(folder.id)),
+                URLQueryItem(name: "include_subfolders", value: "false"),
+                URLQueryItem(name: "sort", value: "name")
+            ]
+            if !dir.isEmpty {
+                query.append(URLQueryItem(name: "dir", value: dir))
+            }
+            if childrenResp.directPhotos > 0 {
+                await loadPhotosFeed(query: query)
+            } else {
+                clearPhotosFeed()
+                totalPhotos = 0
+            }
+        } catch is CancellationError {
+            loadingNav = false
+        } catch {
+            guard navGeneration == gen else { return }
+            loadingNav = false
+            navError = error.localizedDescription
         }
     }
 
-    var canGoUpFolder: Bool {
-        guard activeFolder != nil else { return false }
-        return !activeDir.isEmpty || folders.count > 1
+    var canGoUpFolder: Bool { activeFolder != nil }
+
+    func goUpFolder() async {
+        guard let folder = activeFolder else { return }
+        if activeDir.isEmpty {
+            activeFolder = nil
+            folderChildren = []
+            folderStatusOffline = false
+            clearPhotosFeed()
+            return
+        }
+        let parts = activeDir.split(separator: "/").dropLast()
+        let parent = parts.joined(separator: "/")
+        await openFolder(folder, dir: parent)
     }
 
     func openAlbum(_ album: PinejayAlbum) async {
         activeAlbum = album
         openError = nil
-        await startPhotosFeed(queryItems: [
+        await loadPhotosFeed(query: [
             URLQueryItem(name: "album_id", value: String(album.id)),
             URLQueryItem(name: "sort", value: "album")
         ])
@@ -390,32 +391,31 @@ final class PinejayLibraryController {
     func openTrip(_ trip: PinejayTrip) async {
         activeTrip = trip
         openError = nil
-        await startPhotosFeed(queryItems: [
+        await loadPhotosFeed(query: [
             URLQueryItem(name: "date_from", value: trip.from),
-            URLQueryItem(name: "date_to", value: trip.to),
-            URLQueryItem(name: "sort", value: "oldest")
+            URLQueryItem(name: "date_to", value: trip.to)
         ])
     }
 
-    // MARK: - 分页加载（只拉可见页，滚到底部再取下一页）
-
-    func startPhotosFeed(queryItems: [URLQueryItem]) async {
-        feedGeneration = UUID()
-        let gen = feedGeneration
-        currentFeedQuery = queryItems
+    private func loadPhotosFeed(query: [URLQueryItem]) async {
+        let gen = UUID()
+        feedGeneration = gen
+        currentFeedQuery = query
+        loadingPhotos = true
+        loadingMorePhotos = false
+        photosError = nil
         photos = []
         totalPhotos = nil
         nextCursor = nil
-        photosError = nil
-        loadingPhotos = true
-        loadingMorePhotos = false
 
         do {
-            let page = try await client.fetchPhotos(queryItems: queryItems, cursor: nil, limit: pageSize)
+            let page = try await client.fetchPhotos(queryItems: query, cursor: nil, limit: pageSize)
             guard feedGeneration == gen else { return }
             photos = page.photos
             totalPhotos = page.total ?? page.photos.count
             nextCursor = page.nextCursor
+            loadingPhotos = false
+        } catch is CancellationError {
             loadingPhotos = false
         } catch {
             guard feedGeneration == gen else { return }
@@ -451,12 +451,13 @@ final class PinejayLibraryController {
         }
     }
 
-    // MARK: - 点开照片、连点取消旧下载、前后预取、左右翻页
+    // MARK: - 点开照片、连点取消旧下载、预下载接力、前后预取、左右翻页
 
     func openPhoto(_ item: PinejayPhotoItem, in model: EditorModel) {
         guard !model.exporting, !model.isAgentTakeoverLocked else { return }
+        attach(to: model)
         cancelActiveDownload()
-        cancelPrefetch()
+        cancelPrefetch(exceptPhotoID: item.id)
         openError = nil
 
         if !item.available {
@@ -474,89 +475,101 @@ final class PinejayLibraryController {
 
         activeOpenTask = Task { @MainActor [weak self, weak model] in
             guard let self, let model else { return }
-            do {
-                let detail: PinejayPhotoDetail
-                if let cached = self.detailCache[item.id] {
-                    detail = cached
-                } else {
-                    detail = try await self.client.fetchPhotoDetail(id: item.id)
-                    self.detailCache[item.id] = detail
-                }
-                guard self.activeOpenToken == token, !Task.isCancelled else { return }
-                guard detail.available else { throw PinejayAPIError.folderOffline }
-                guard let targetFile = detail.preferredFile() else { throw PinejayAPIError.noSupportedFile }
+            await self.performOpenPhoto(item, token: token, libraryID: libraryID, in: model)
+        }
+    }
 
-                let fp = (targetFile.fingerprint?.isEmpty == false ? targetFile.fingerprint! : "file_\(targetFile.id)").lowercased()
-                let isAlreadyCached = await self.originalCache.cachedURLIfPresent(
+    private func performOpenPhoto(
+        _ item: PinejayPhotoItem,
+        token: UUID,
+        libraryID: String,
+        in model: EditorModel
+    ) async {
+        do {
+            let detail = try await fetchDetailCached(photoID: item.id)
+            guard activeOpenToken == token, !Task.isCancelled else { return }
+            guard detail.available else { throw PinejayAPIError.folderOffline }
+            guard let targetFile = detail.preferredFile() else { throw PinejayAPIError.noSupportedFile }
+
+            let knownFP = (targetFile.fingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+                $0.isEmpty ? nil : $0.lowercased()
+            }
+            let isAlreadyCached: Bool
+            if let knownFP {
+                isAlreadyCached = await originalCache.cachedURLIfPresent(
                     libraryID: libraryID,
-                    fingerprint: fp,
+                    fingerprint: knownFP,
                     fileName: targetFile.name
                 ) != nil
+            } else {
+                isAlreadyCached = false
+            }
 
-                if !isAlreadyCached {
-                    self.downloading = PinejayDownloadProgress(
-                        photoID: item.id,
-                        fileName: targetFile.name,
-                        receivedBytes: 0,
-                        totalBytes: targetFile.size
-                    )
-                }
-
-                let cacheURL = try await self.originalCache.ensureCached(
-                    libraryID: libraryID,
-                    file: targetFile,
-                    client: self.client,
-                    isPrefetch: false,
-                    onProgress: { [weak self] received, total in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.activeOpenToken == token else { return }
-                            self.downloading = PinejayDownloadProgress(
-                                photoID: item.id,
-                                fileName: targetFile.name,
-                                receivedBytes: received,
-                                totalBytes: total
-                            )
-                        }
-                    }
-                )
-
-                guard self.activeOpenToken == token, !Task.isCancelled else { return }
-                self.downloading = nil
-
-                // 若系统清理了缓存导致重新下载，按指纹接回本机已保存的编辑参数
-                if let editStore = model.editStore {
-                    self.localEditMirror.reconnectLocalEditIfNeeded(
-                        libraryID: libraryID,
-                        fingerprint: fp,
-                        cacheURL: cacheURL,
-                        editStore: editStore
-                    )
-                }
-
-                let activePhoto = ActivePinejayPhoto(
-                    libraryID: libraryID,
+            if !isAlreadyCached {
+                downloading = PinejayDownloadProgress(
                     photoID: item.id,
-                    fileID: targetFile.id,
                     fileName: targetFile.name,
-                    fileKind: targetFile.kind,
-                    fileSize: targetFile.size,
-                    fingerprint: fp,
-                    downloadURL: targetFile.downloadURL,
-                    cacheURL: cacheURL
+                    receivedBytes: 0,
+                    totalBytes: targetFile.size
                 )
-                await self.originalCache.setActive(libraryID: libraryID, fingerprint: fp)
-                model.openPinejayPhoto(activePhoto)
-                await self.refreshCacheStats()
-                self.scheduleAdjacentPrefetch(aroundPhotoID: item.id)
-            } catch is CancellationError {
-                if self.activeOpenToken == token {
-                    self.downloading = nil
+            }
+
+            let cached = try await originalCache.ensureCached(
+                libraryID: libraryID,
+                file: targetFile,
+                client: client,
+                isPrefetch: false,
+                onProgress: { [weak self] received, total in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeOpenToken == token else { return }
+                        self.downloading = PinejayDownloadProgress(
+                            photoID: item.id,
+                            fileName: targetFile.name,
+                            receivedBytes: received,
+                            totalBytes: total
+                        )
+                    }
                 }
-            } catch {
-                if self.activeOpenToken == token {
-                    self.downloading = nil
-                    self.openError = error.localizedDescription
-                }
+            )
+
+            guard activeOpenToken == token, !Task.isCancelled else { return }
+            downloading = nil
+
+            // 若系统清理了缓存导致重新下载，按真实内容指纹接回本机已保存的编辑参数
+            if let editStore = model.editStore {
+                localEditMirror.reconnectLocalEditIfNeeded(
+                    libraryID: libraryID,
+                    fingerprint: cached.fingerprint,
+                    cacheURL: cached.url,
+                    editStore: editStore
+                )
+            }
+
+            let activePhoto = ActivePinejayPhoto(
+                libraryID: libraryID,
+                photoID: item.id,
+                fileID: targetFile.id,
+                fileName: targetFile.name,
+                fileKind: targetFile.kind,
+                fileSize: targetFile.size,
+                fingerprint: cached.fingerprint,
+                downloadURL: targetFile.downloadURL,
+                cacheURL: cached.url
+            )
+            await originalCache.setActive(libraryID: libraryID, fingerprint: cached.fingerprint)
+            model.openPinejayPhoto(activePhoto)
+            await refreshCacheStats()
+            scheduleAdjacentPrefetch(aroundPhotoID: item.id)
+        } catch is CancellationError {
+            if activeOpenToken == token {
+                downloading = nil
+            }
+        } catch {
+            // 打开失败后清掉详情缓存，避免服务端文件更新或指纹变动后重试死循环
+            detailCache.removeValue(forKey: item.id)
+            if activeOpenToken == token {
+                downloading = nil
+                openError = error.localizedDescription
             }
         }
     }
@@ -568,9 +581,13 @@ final class PinejayLibraryController {
         downloading = nil
     }
 
-    func cancelPrefetch() {
+    func cancelPrefetch(exceptPhotoID keepPhotoID: Int? = nil) {
+        if let keepPhotoID, prefetchingPhotoID == keepPhotoID {
+            return
+        }
         prefetchTask?.cancel()
         prefetchTask = nil
+        prefetchingPhotoID = nil
     }
 
     /// 在当前松鸦列表里按左右方向键翻前/后一张。
@@ -603,6 +620,7 @@ final class PinejayLibraryController {
             for neighbor in neighbors {
                 guard !Task.isCancelled else { return }
                 if await self.originalCache.isForegroundBusy() { return }
+                await MainActor.run { self.prefetchingPhotoID = neighbor.id }
                 do {
                     let detail = try await self.fetchDetailCached(photoID: neighbor.id)
                     guard !Task.isCancelled, detail.available, let file = detail.preferredFile() else { continue }
@@ -616,16 +634,9 @@ final class PinejayLibraryController {
                     // 预取失败静默忽略，不影响当前操作
                 }
             }
+            await MainActor.run { self.prefetchingPhotoID = nil }
             await self.refreshCacheStats()
         }
-    }
-
-    /// 供 `EditorModel` 在本机编辑落盘成功后回调：把该指纹的编辑镜像保存到 Application Support，
-    /// 保证缓存淘汰保护与系统清缓存后的自动接回。
-    func handleLocalEditCommitted(_ record: MacPhotoEditRecord, activePhoto: ActivePinejayPhoto) {
-        let modified = MacPhotoPreviewPlan.isEdited(record)
-        localEditMirror.save(modified ? record.state : nil, libraryID: activePhoto.libraryID, fingerprint: activePhoto.fingerprint)
-        Task { await refreshCacheStats() }
     }
 
     func hasLocalEdit(for photoID: Int) -> Bool {

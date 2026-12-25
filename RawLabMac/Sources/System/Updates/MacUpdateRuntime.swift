@@ -64,6 +64,7 @@ final class MacUpdateRunLease {
             startupError = "recovery"; return
         }
         startupError = nil; updates.retryStartup = nil
+        pinejay.attach(to: candidate)
         model = candidate
         delegate.model = candidate
         candidate.startAgentIpcServerIfNeeded()

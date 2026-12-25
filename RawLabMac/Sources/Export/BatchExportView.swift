@@ -5,7 +5,9 @@ import AppKit
 struct BatchExportWindow: View {
     @Bindable var model: EditorModel
     var body: some View {
-        if let batch=model.batch { BatchExportView(model:batch) }
+        if let batch=model.batch {
+            BatchExportView(model: batch, sourceDisplayName: model.displayFileName(for: batch.job.source))
+        }
         else { BatchExportEmptyView() }
     }
 }
@@ -13,6 +15,7 @@ struct BatchExportWindow: View {
 struct BatchExportView: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: BatchExportModel
+    var sourceDisplayName: String? = nil
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var showPreview = false
     @State private var confirmDiscard = false
@@ -149,7 +152,7 @@ struct BatchExportView: View {
             HStack(spacing: 12) {
                 BatchThumbnail(url: model.job.source).frame(width: 96, height: 76)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(model.job.source.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    Text(sourceDisplayName ?? model.job.source.lastPathComponent).lineLimit(2).truncationMode(.middle)
                     Text(L10n.format("%@ · %@%%", L10n.text(model.job.lookName), String(describing: Int(model.job.settings.strength * 100))))
                         .foregroundStyle(.secondary)
                 }

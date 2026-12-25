@@ -49,7 +49,7 @@ extension EditorModel {
     }
 
     func activeFolderReferenceCandidates(folderPhotos: [URL]? = nil) -> [URL] {
-        guard let file else { return [] }
+        guard let file, activeRemotePhoto == nil else { return [] }
         let currentPath = file.resolvingSymlinksInPath().standardizedFileURL.path
         let candidates: [URL]
         if let folderPhotos, !folderPhotos.isEmpty {

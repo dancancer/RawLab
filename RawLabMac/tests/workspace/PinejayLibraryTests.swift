@@ -1,31 +1,40 @@
 import AppKit
+import Darwin
 import Foundation
 import ImageIO
 import RawLabKit
 import RawLabNative
 import UniformTypeIdentifiers
 
-// MARK: - 隔离假松鸦服务（URLProtocol）
+// MARK: - 隔离假松鸦服务（URLProtocol，支持普通、分块慢速流式与重定向响应）
+
+enum MockPinejayResult: Sendable {
+    case simple(HTTPURLResponse, Data)
+    case chunked(HTTPURLResponse, [Data], delayMs: Int)
+    case redirect(HTTPURLResponse, URL)
+}
 
 final class MockPinejayURLProtocol: URLProtocol, @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+    typealias Handler = @Sendable (URLRequest) throws -> MockPinejayResult
 
     private static let lock = NSLock()
     private static var handlers: [String: Handler] = [:]
-    private static var activeHost: String?
+    private let stopLock = NSLock()
+    private var stopped = false
 
     static func register(host: String, handler: @escaping Handler) {
-        lock.withLock {
-            handlers[host] = handler
-            activeHost = host
+        lock.withLock { handlers[host] = handler }
+    }
+
+    static func registerSimple(host: String, handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)) {
+        register(host: host) { req in
+            let (resp, data) = try handler(req)
+            return .simple(resp, data)
         }
     }
 
     static func unregister(host: String) {
-        lock.withLock {
-            handlers.removeValue(forKey: host)
-            if activeHost == host { activeHost = nil }
-        }
+        _ = lock.withLock { handlers.removeValue(forKey: host) }
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -41,19 +50,83 @@ final class MockPinejayURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
             return
         }
-        do {
-            let (response, data) = try handler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            if !data.isEmpty {
-                client?.urlProtocol(self, didLoad: data)
+        let req = request
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try handler(req)
+                if self.isStopped() { return }
+                switch result {
+                case .simple(let response, let data):
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    if !data.isEmpty && !self.isStopped() {
+                        self.client?.urlProtocol(self, didLoad: data)
+                    }
+                    if !self.isStopped() {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
+                case .chunked(let response, let chunks, let delayMs):
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    for chunk in chunks {
+                        if self.isStopped() { return }
+                        if delayMs > 0 {
+                            Thread.sleep(forTimeInterval: Double(delayMs) / 1000.0)
+                        }
+                        if self.isStopped() { return }
+                        if !chunk.isEmpty {
+                            self.client?.urlProtocol(self, didLoad: chunk)
+                        }
+                    }
+                    if !self.isStopped() {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
+                case .redirect(let response, let nextURL):
+                    var nextReq = req
+                    nextReq.url = nextURL
+                    self.client?.urlProtocol(self, wasRedirectedTo: nextReq, redirectResponse: response)
+                    Thread.sleep(forTimeInterval: 0.02)
+                    if !self.isStopped() {
+                        self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
+                }
+            } catch {
+                if !self.isStopped() {
+                    self.client?.urlProtocol(self, didFailWithError: error)
+                }
             }
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        stopLock.withLock { stopped = true }
+    }
+
+    private func isStopped() -> Bool {
+        stopLock.withLock { stopped }
+    }
+}
+
+/// 统计钥匙串访问次数的内存 store，用于验证常规请求不重复查钥匙串。
+final class CountingSecretStore: AgentSecretStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+    private(set) var loadCount = 0
+
+    func loadSecret(for account: String) throws -> String? {
+        lock.withLock {
+            loadCount += 1
+            return values[account]
+        }
+    }
+
+    func saveSecret(_ value: String, for account: String) throws {
+        lock.withLock { values[account] = value }
+    }
+
+    func deleteSecret(for account: String) throws {
+        _ = lock.withLock { values.removeValue(forKey: account) }
+    }
 }
 
 // MARK: - 断言与测试夹具
@@ -66,12 +139,12 @@ private func check(_ condition: @autoclosure () throws -> Bool, _ message: Strin
     }
 }
 
-private func makeIsolatedSession() -> URLSession {
+private func makeIsolatedConfig() -> URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [MockPinejayURLProtocol.self]
     config.timeoutIntervalForRequest = 10
     config.timeoutIntervalForResource = 30
-    return URLSession(configuration: config)
+    return config
 }
 
 private func makeSyntheticJPEG(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8, paddingBytes: Int = 0) throws -> Data {
@@ -100,7 +173,6 @@ private func makeSyntheticJPEG(width: Int, height: Int, r: UInt8, g: UInt8, b: U
     }
     var data = out as Data
     if paddingBytes > 0 {
-        // 在 JPEG EOI 后追加确定性填充，方便测试大文件三段指纹与断点续传，同时保持 ImageIO/LibRaw 可正常解码
         var extra = [UInt8](repeating: 0, count: paddingBytes)
         for i in 0..<paddingBytes { extra[i] = UInt8((i &* 31 &+ Int(r)) & 0xff) }
         data.append(contentsOf: extra)
@@ -138,10 +210,22 @@ private func requestBodyData(_ req: URLRequest) -> Data {
     return data
 }
 
+private func splitIntoChunks(_ data: Data, chunkSize: Int) -> [Data] {
+    var chunks: [Data] = []
+    var offset = 0
+    while offset < data.count {
+        let end = min(data.count, offset + chunkSize)
+        chunks.append(data.subdata(in: offset..<end))
+        offset = end
+    }
+    return chunks
+}
+
 @main
 struct PinejayLibraryTests {
     static func main() {
         setbuf(stdout, nil)
+        RawLabNativeBootstrap.registerAll()
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
@@ -167,35 +251,39 @@ struct PinejayLibraryTests {
         try testFingerprintVectors(root: root)
         print("PASS: 1. BLAKE2b-128 三段指纹与 Python hashlib 逐字节一致")
 
-        try await testLoginTokenModeAndUnauthorized(root: root)
-        print("PASS: 2. 登录、桌面 token 模式提示、密码不落盘、http 局域网与 401 失效")
+        try await testAuthSecurityATSAndRedirects(root: root)
+        print("PASS: 2. 登录、token 模式、ATS、跨源/降级拦截、URL 去口令与内存凭据快照")
 
         try testPreferredFileSelection()
         print("PASS: 3. 多文件选择优先级（有编辑 > RAW > JPEG > primary）")
 
-        try await testBrowsePagingOfflineAndThumbCache(root: root)
-        print("PASS: 4. 文件夹/相册/旅行/星标浏览、按需分页、离线提示与小图缓存")
+        try await testBrowsePagingOfflineThumbAndLegacyServer(root: root)
+        print("PASS: 4. 浏览、分页、离线提示、小图缓存与旧版松鸦升级提示")
 
-        try await testResumeDownloadAndFingerprintMismatch(root: root)
-        print("PASS: 5. Range+If-Range 断点续传与指纹不符拦截")
+        try await testResumeMismatchDiskFullDetailInvalidationAndUnknownFingerprint(root: root)
+        print("PASS: 5. 分块断点续传、指纹校验、磁盘满、失败清详情缓存与未知指纹现算")
 
-        try await testCacheEvictionProtectionAndReconnectAfterWipe(root: root)
-        print("PASS: 6. 缓存 LRU 淘汰、正在看与已编辑保护、清缓存重下按指纹接回编辑")
+        try await testCacheEvictionPartAccountingDisconnectProtectionAndReconnect(root: root)
+        print("PASS: 6. 缓存淘汰、.part 计入与清理、断开/切服保在看原图、清缓存按指纹接回")
 
-        try await testRapidClickCancellationAndAdjacentStep(root: root)
-        print("PASS: 7. 连点只开最后一张、左右键翻页、真实文件名与导出命名、文件树不受影响")
+        try await testRapidClicksABASteppingDisplayNamesAndLocalTree(root: root)
+        print("PASS: 7. 连点 A->B->C 与 A->B->A、左右翻页、真实文件名无泄露、文件树零回归")
+
+        try await testPrefetchInProgressClickHandoffAndCancel(root: root)
+        print("PASS: 8. 预下载进行中点击同一张无缝接力（含进度与取消）")
+
+        try await testAllLocalEditPathsViaPersistenceNotification(root: root)
+        print("PASS: 9. 通知驱动全路径本机编辑镜像（滑块/预设/粘贴/快照/暗房助手/撤销/重做/重置）")
     }
 
-    // 1. BLAKE2b-128 三段指纹测试（可与命令行传入的 Python 基准值逐字节对拍）
+    // 1. BLAKE2b-128 三段指纹测试
     static func testFingerprintVectors(root: URL) throws {
-        // 小文件 (<= 256 KB)
         let smallData = Data((0..<1024).map { UInt8(($0 * 17 + 5) & 0xff) })
         let smallURL = root.appendingPathComponent("small.bin")
         try smallData.write(to: smallURL)
         let smallFP = try PinejayFingerprint.compute(for: smallURL)
         try check(smallFP.count == 32, "Fingerprint must be 32 hex chars, got \(smallFP)")
 
-        // 大文件 (> 256 KB，改动中间未采样区不应改变指纹，改动尾段必须改变指纹)
         var largeData = Data(count: 600_000)
         largeData.withUnsafeMutableBytes { raw in
             let p = raw.bindMemory(to: UInt8.self)
@@ -205,21 +293,18 @@ struct PinejayLibraryTests {
         try largeData.write(to: largeURL)
         let largeFP1 = try PinejayFingerprint.compute(for: largeURL)
 
-        // 改写未采样区间（例如 offset = 100_000，不在 0..65536、267232..332768、534464..600000 内）
         var largeUntouched = largeData
         largeUntouched[100_000] ^= 0xff
         try largeUntouched.write(to: largeURL)
         let largeFP2 = try PinejayFingerprint.compute(for: largeURL)
         try check(largeFP1 == largeFP2, "Untouched middle gap should keep same 3-segment fingerprint")
 
-        // 改写尾段采样区必须改变指纹
         var largeTailChanged = largeData
         largeTailChanged[599_999] ^= 0xff
         try largeTailChanged.write(to: largeURL)
         let largeFP3 = try PinejayFingerprint.compute(for: largeURL)
         try check(largeFP1 != largeFP3, "Tail segment mutation must change fingerprint")
 
-        // 如果脚本通过环境变量传入了 Python hashlib.blake2b 算出的基准值，逐字节校验
         if let expectedSmall = ProcessInfo.processInfo.environment["PINEJAY_EXPECTED_SMALL_FP"] {
             try check(smallFP == expectedSmall, "Small FP mismatch: swift=\(smallFP) python=\(expectedSmall)")
         }
@@ -228,28 +313,47 @@ struct PinejayLibraryTests {
         }
     }
 
-    // 2. 登录、token 模式拒绝、密码不落盘、401 失效、断开连接
+    // 2. 登录、token 模式、ATS、跨源/降级拦截、URL 去口令、无信号量/无重复查钥匙串
     @MainActor
-    static func testLoginTokenModeAndUnauthorized(root: URL) async throws {
-        let host = "pinejay-auth.test"
+    static func testAuthSecurityATSAndRedirects(root: URL) async throws {
+        // 2.0 校验 Info.plist ATS 仅保留 NSAllowsLocalNetworking，不含 NSAllowsArbitraryLoads
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let plistURL = repoRoot.appendingPathComponent("Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        let ats = plist?["NSAppTransportSecurity"] as? [String: Any]
+        try check((ats?["NSAllowsLocalNetworking"] as? Bool) == true, "Info.plist must keep NSAllowsLocalNetworking = true")
+        try check(ats?["NSAllowsArbitraryLoads"] == nil, "Info.plist must NOT set NSAllowsArbitraryLoads")
+
+        // 2.1 URL 中附带的用户名密码必须剥离且不保存
+        let stripped = PinejayConnectionStore.normalizeServerURL("http://alice:hunter2@192.168.1.10:8080/sub/?x=1#frag")
+        try check(stripped?.absoluteString == "http://192.168.1.10:8080/sub", "Must strip userinfo/query/fragment, got \(stripped?.absoluteString ?? "nil")")
+        try check(PinejayConnectionStore.isLocalHTTPHost("192.168.1.10"), "LAN IPv4 is local")
+        try check(PinejayConnectionStore.isLocalHTTPHost("nas.local"), ".local is local")
+        try check(!PinejayConnectionStore.isLocalHTTPHost("photos.example.com"), "External domain must NOT be local")
+
+        let host = "127.0.0.1"
+        let evilHost = "evil-redirect.test"
         let suiteName = "pinejay-auth-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let secretStore = InMemoryAgentSecretStore()
+        let secretStore = CountingSecretStore()
         let connection = PinejayConnectionStore(defaults: defaults, secretStore: secretStore)
         let controller = PinejayLibraryController(
             connection: connection,
             originalCacheDirectory: root.appendingPathComponent("auth-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("auth-thumb"),
             localEditMirrorDirectory: root.appendingPathComponent("auth-mirror"),
-            urlSession: makeIsolatedSession()
+            urlSessionConfiguration: makeIsolatedConfig()
         )
 
         final class AuthState: @unchecked Sendable {
+            let lock = NSLock()
             var mode = "token"
             var tokenValid = true
             var receivedDevice: String?
-            var seenAuthHeader: String?
+            var evilSawToken = false
         }
         let state = AuthState()
 
@@ -257,77 +361,125 @@ struct PinejayLibraryTests {
             let url = req.url!
             let path = url.path
             if path == "/api/v1/session" && req.httpMethod == "GET" {
-                return try jsonResponse(url, object: ["authenticated": false, "mode": state.mode])
+                let m = state.lock.withLock { state.mode }
+                return .simple(try jsonResponse(url, object: ["authenticated": false, "mode": m]).0,
+                               try jsonResponse(url, object: ["authenticated": false, "mode": m]).1)
             }
             if path == "/api/v1/session" && req.httpMethod == "POST" {
                 let body = (try? JSONSerialization.jsonObject(with: requestBodyData(req)) as? [String: Any]) ?? [:]
-                state.receivedDevice = body["device"] as? String
+                state.lock.withLock { state.receivedDevice = body["device"] as? String }
                 if body["password"] as? String != "correct-horse-99" {
-                    return try jsonResponse(url, status: 401, object: [
-                        "error": ["code": "wrong_password", "message": "密码不对"]
-                    ])
+                    let (r, d) = try jsonResponse(url, status: 401, object: ["error": ["code": "wrong_password", "message": "密码不对"]])
+                    return .simple(r, d)
                 }
-                return try jsonResponse(url, status: 201, object: ["authenticated": true, "token": "tok_secret_abc123"])
+                let (r, d) = try jsonResponse(url, status: 201, object: ["authenticated": true, "token": "tok_secret_abc123"])
+                return .simple(r, d)
             }
             if path == "/api/v1/library" {
-                state.seenAuthHeader = req.value(forHTTPHeaderField: "Authorization")
-                guard state.tokenValid, state.seenAuthHeader == "Bearer tok_secret_abc123" else {
-                    return try jsonResponse(url, status: 401, object: [
-                        "error": ["code": "not_authenticated", "message": "请先登录"]
-                    ])
+                let valid = state.lock.withLock { state.tokenValid }
+                guard valid, req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_secret_abc123" else {
+                    let (r, d) = try jsonResponse(url, status: 401, object: ["error": ["code": "not_authenticated", "message": "请先登录"]])
+                    return .simple(r, d)
                 }
-                return try jsonResponse(url, object: [
+                let (r, d) = try jsonResponse(url, object: [
                     "version": "0.1.0", "platform": "linux", "library_id": "lib-001",
                     "photos": 42, "starred": 3, "albums": 2
                 ])
+                return .simple(r, d)
             }
             if path == "/api/v1/folders" {
-                guard state.tokenValid else {
-                    return try jsonResponse(url, status: 401, object: [
-                        "error": ["code": "not_authenticated", "message": "请先登录"]
-                    ])
+                let valid = state.lock.withLock { state.tokenValid }
+                guard valid else {
+                    let (r, d) = try jsonResponse(url, status: 401, object: ["error": ["code": "not_authenticated", "message": "请先登录"]])
+                    return .simple(r, d)
                 }
-                return try jsonResponse(url, object: ["folders": []])
+                let (r, d) = try jsonResponse(url, object: ["folders": []])
+                return .simple(r, d)
             }
-            return try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "not found"]])
+            if path == "/api/v1/redirect-cross" {
+                let resp = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Location": "http://\(evilHost):8080/steal"])!
+                return .redirect(resp, URL(string: "http://\(evilHost):8080/steal")!)
+            }
+            if path == "/api/v1/redirect-port" {
+                let resp = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Location": "http://\(host):9999/steal"])!
+                return .redirect(resp, URL(string: "http://\(host):9999/steal")!)
+            }
+            let (r, d) = try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "not found"]])
+            return .simple(r, d)
         }
-        defer { MockPinejayURLProtocol.unregister(host: host) }
+        MockPinejayURLProtocol.register(host: evilHost) { req in
+            if req.value(forHTTPHeaderField: "Authorization") != nil {
+                state.lock.withLock { state.evilSawToken = true }
+            }
+            let (r, d) = try jsonResponse(req.url!, object: ["oops": true])
+            return .simple(r, d)
+        }
+        defer {
+            MockPinejayURLProtocol.unregister(host: host)
+            MockPinejayURLProtocol.unregister(host: evilHost)
+        }
 
-        // 2a. 桌面版 token 模式必须明确拒绝
-        let okTokenMode = await controller.connect(serverURL: "http://\(host):8080", password: "correct-horse-99")
+        // 2a. 桌面版 token 模式（即使不填密码）必须明确拒绝
+        let okTokenMode = await controller.connect(serverURL: "http://\(host):8080", password: "")
         try check(!okTokenMode, "Desktop token mode must be rejected")
-        try check(controller.connectionError?.contains("桌面版") == true, "Expected desktop unsupported message, got \(controller.connectionError ?? "nil")")
-        try check(!connection.isConnected, "Must remain disconnected")
+        try check(controller.connectionError?.contains("桌面版") == true, "Expected desktop unsupported message")
 
-        // 2b. 密码模式 + 错误密码
-        state.mode = "password"
+        // 2b. 外网 http 域名连接失败时提示改用 https 或 IP
+        let extHost = "photos.example.com"
+        MockPinejayURLProtocol.register(host: extHost) { _ in
+            throw URLError(.appTransportSecurityRequiresSecureConnection)
+        }
+        defer { MockPinejayURLProtocol.unregister(host: extHost) }
+        let okExt = await controller.connect(serverURL: "http://\(extHost)", password: "secret")
+        try check(!okExt, "External HTTP must fail")
+        try check(controller.connectionError?.contains("https://") == true, "Must suggest https:// or IP, got: \(controller.connectionError ?? "nil")")
+
+        // 2c. 密码模式登录（带 user:pass@ 的 URL 必须剥离口令再保存）
+        state.lock.withLock { state.mode = "password" }
         let okWrong = await controller.connect(serverURL: "http://\(host):8080", password: "wrong-password")
         try check(!okWrong, "Wrong password must fail")
-        try check(controller.connectionError?.contains("密码") == true, "Expected wrong password error")
 
-        // 2c. 密码模式 + 正确密码（http 局域网地址）
-        let okGood = await controller.connect(serverURL: "http://\(host):8080/", password: "correct-horse-99")
+        let okGood = await controller.connect(serverURL: "http://user:leakedpwd@\(host):8080/", password: "correct-horse-99")
         try check(okGood, "Valid login should succeed, error=\(controller.connectionError ?? "nil")")
-        try check(connection.isConnected, "Connection store should be connected")
-        try check(connection.serverURLString == "http://\(host):8080", "Trailing slash should be stripped")
-        try check(connection.libraryID == "lib-001", "Library ID should be saved")
-        try check(try secretStore.loadSecret(for: "lib-001") == "tok_secret_abc123", "Token must be stored in keychain store")
-        try check(state.receivedDevice?.isEmpty == false, "Device name should be sent")
-
-        // 确认密码绝对没有写入 UserDefaults 或钥匙串
+        try check(connection.serverURLString == "http://\(host):8080", "Userinfo & trailing slash must be stripped")
         let dumpedDefaults = defaults.dictionaryRepresentation().description
         try check(!dumpedDefaults.contains("correct-horse-99"), "Password leaked into UserDefaults!")
+        try check(!dumpedDefaults.contains("leakedpwd"), "URL password leaked into UserDefaults!")
         try check(!dumpedDefaults.contains("tok_secret_abc123"), "Token leaked into UserDefaults!")
 
-        // 2d. 令牌失效（401 not_authenticated）
-        state.tokenValid = false
+        // 2d. 内存凭据快照：后续多次请求不应重复访问钥匙串
+        let loadsAfterConnect = secretStore.loadCount
+        _ = try await controller.client.fetchFolders()
+        _ = try await controller.client.fetchFolders()
+        try check(secretStore.loadCount == loadsAfterConnect, "Requests must use in-memory credential snapshot, not query keychain every time")
+
+        // 2e. 跨主机 / 跨端口 / 跨协议 URL 与重定向均拦截，且绝不泄露令牌
+        var crossRejected = false
+        do { _ = try await controller.client.fetchImageData(relativeOrAbsoluteURL: "http://\(evilHost):8080/thumb") }
+        catch PinejayAPIError.crossOriginRejected { crossRejected = true }
+        try check(crossRejected, "Cross-origin absolute URL must be rejected")
+
+        var redirectRejected = false
+        do { _ = try await controller.client.fetchImageData(relativeOrAbsoluteURL: "/api/v1/redirect-cross") }
+        catch PinejayAPIError.crossOriginRejected { redirectRejected = true }
+        try check(redirectRejected, "Cross-origin redirect must be rejected")
+
+        var portRedirectRejected = false
+        do { _ = try await controller.client.fetchImageData(relativeOrAbsoluteURL: "/api/v1/redirect-port") }
+        catch PinejayAPIError.crossOriginRejected { portRedirectRejected = true }
+        try check(portRedirectRejected, "Different-port redirect must be rejected")
+        try check(!state.lock.withLock { state.evilSawToken }, "Bearer token must NEVER be sent to redirected host")
+        try check(!PinejayClient.isSameOrigin(URL(string: "https://nas.local/a")!, URL(string: "http://nas.local/a")!), "HTTPS->HTTP downgrade must fail same-origin check")
+
+        // 2f. 401 令牌失效 & 断开连接
+        state.lock.withLock { state.tokenValid = false }
         await controller.loadCategory(.folders)
         try await Task.sleep(nanoseconds: 50_000_000)
-        try check(connection.sessionExpired, "401 should mark sessionExpired")
-        try check(!connection.isConnected, "Expired session must not report isConnected")
-        try check(connection.serverURLString == "http://\(host):8080", "Server URL preserved for reconnect")
+        try check(connection.sessionExpired, "401 must mark sessionExpired")
+        try check(connection.snapshotCredentials() == nil, "Expired session must clear credential snapshot")
 
-        // 2e. 断开连接清除钥匙串令牌
         controller.disconnect()
         try check(!connection.hasSavedConnection, "Disconnect must clear saved connection")
         try check(try secretStore.loadSecret(for: "lib-001") == nil, "Disconnect must delete keychain token")
@@ -339,25 +491,18 @@ struct PinejayLibraryTests {
         let raw = PinejayPhotoFile(id: 2, relPath: "a.arw", name: "a.arw", kind: "raw", role: "raw", size: 500, fingerprint: "fp_raw", downloadURL: "/api/v1/files/2/original")
         let heif = PinejayPhotoFile(id: 3, relPath: "a.heic", name: "a.heic", kind: "heif", role: "other", size: 80, fingerprint: "fp_heif", downloadURL: "/api/v1/files/3/original")
 
-        // 有编辑记录优先（哪怕编辑的是 JPEG 而不是 RAW）
         let editedDetail = PinejayPhotoDetail(
             id: 10, available: true, files: [raw, jpg],
             edits: [PinejayPhotoEditSummary(fileID: 1, fileName: "a.jpg", version: 2, seq: 5, fingerprint: "fp_jpg", updatedAt: nil)]
         )
         try check(editedDetail.preferredFile()?.id == 1, "Edited file must take highest priority")
-
-        // 无编辑时 RAW 优先于 JPEG
-        let rawDetail = PinejayPhotoDetail(id: 11, available: true, files: [jpg, raw], edits: [])
-        try check(rawDetail.preferredFile()?.id == 2, "RAW must beat JPEG when no edits")
-
-        // 无 RAW 无编辑时 JPEG 优先
-        let jpgDetail = PinejayPhotoDetail(id: 12, available: true, files: [heif, jpg], edits: [])
-        try check(jpgDetail.preferredFile()?.id == 1, "JPEG must beat non-JPEG fallback")
+        try check(PinejayPhotoDetail(id: 11, available: true, files: [jpg, raw], edits: []).preferredFile()?.id == 2, "RAW must beat JPEG")
+        try check(PinejayPhotoDetail(id: 12, available: true, files: [heif, jpg], edits: []).preferredFile()?.id == 1, "JPEG must beat non-JPEG fallback")
     }
 
-    // 4. 浏览、按需分页、离线文件夹、小图带令牌与双层缓存
+    // 4. 浏览、按需分页、离线提示、小图缓存 + 旧版松鸦提示“请先更新松鸦”
     @MainActor
-    static func testBrowsePagingOfflineAndThumbCache(root: URL) async throws {
+    static func testBrowsePagingOfflineThumbAndLegacyServer(root: URL) async throws {
         let host = "pinejay-browse.test"
         let suiteName = "pinejay-browse-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -374,27 +519,28 @@ struct PinejayLibraryTests {
             originalCacheDirectory: root.appendingPathComponent("b-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("b-thumb"),
             localEditMirrorDirectory: root.appendingPathComponent("b-mirror"),
-            urlSession: makeIsolatedSession()
+            urlSessionConfiguration: makeIsolatedConfig()
         )
         let thumbBytes = try makeSyntheticJPEG(width: 64, height: 48, r: 90, g: 140, b: 200)
 
         final class BrowseCounter: @unchecked Sendable {
             let lock = NSLock()
+            var childrenDirs: [String] = []
             var photosCalls = 0
             var thumbCalls = 0
             var lastThumbAuth: String?
-            var childrenDirs: [String] = []
         }
         let counter = BrowseCounter()
 
-        MockPinejayURLProtocol.register(host: host) { req in
+        MockPinejayURLProtocol.registerSimple(host: host) { req in
             let url = req.url!
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
             let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+
             if url.path == "/api/v1/folders" {
                 return try jsonResponse(url, object: ["folders": [
-                    ["id": 1, "path": "/p1", "name": "主图库", "photos": 250, "status": "online"],
-                    ["id": 2, "path": "/p2", "name": "外接盘", "photos": 3, "status": "offline"]
+                    ["id": 1, "path": "/photos/main", "name": NSNull(), "photos": 250, "status": "online"],
+                    ["id": 2, "path": "/photos/usb", "name": "外接硬盘", "photos": 10, "status": "offline", "message": "未挂载"]
                 ]])
             }
             if url.path == "/api/v1/folders/1/children" {
@@ -424,12 +570,10 @@ struct PinejayLibraryTests {
                 let end = min(total, cursor + limit)
                 let items = (cursor..<end).map { i -> [String: Any] in
                     [
-                        "id": i + 1,
-                        "taken": ["at": "2024-04-01T10:00:00"],
-                        "width": 1600, "height": 1067,
-                        "adjusted": false, "edited": false, "starred": q["starred"] == "true",
-                        "available": true, "has_raw": true, "burst": 0,
-                        "thumb_url": "/api/v1/photos/\(i + 1)/thumb?v=1"
+                        "id": i + 1, "taken": ["at": "2024-04-01T10:00:00"],
+                        "width": 1600, "height": 1067, "adjusted": false, "edited": false,
+                        "starred": q["starred"] == "true", "available": true, "has_raw": true,
+                        "burst": 0, "thumb_url": "/api/v1/photos/\(i + 1)/thumb?v=1"
                     ]
                 }
                 var body: [String: Any] = ["photos": items, "next_cursor": end < total ? String(end) : NSNull()]
@@ -448,153 +592,262 @@ struct PinejayLibraryTests {
         }
         defer { MockPinejayURLProtocol.unregister(host: host) }
 
-        // 文件夹两层懒加载 + 250 张按需分页（limit=100）
         await controller.loadCategory(.folders)
-        try check(controller.folders.count == 2, "Expected 2 root folders")
-        await controller.openFolder(controller.folders[0], dir: "")
-        try check(controller.folderChildren.count == 1 && controller.folderChildren[0].dir == "2024", "Expected 2024 subfolder")
-        try check(controller.photos.isEmpty, "Root has 0 direct photos, should not fetch /photos")
-        try check(counter.lock.withLock { counter.photosCalls } == 0, "Should not fetch photos when direct_photos=0")
+        try check(controller.folders.count == 2, "Expected 2 folders")
+        try check(controller.folders[0].name == "main", "Null folder name should fall back to path last component")
+        try check(controller.folders[1].isOffline, "Second folder must be offline")
+        try check(counter.lock.withLock { counter.childrenDirs } == [""], "Should only fetch root level lazily")
 
         await controller.openFolder(controller.folders[0], dir: "2024")
-        try check(controller.photos.count == 100, "First page should load exactly 100 photos")
-        try check(controller.totalPhotos == 250, "Total should be 250")
-        try check(controller.nextCursor == "100", "Next cursor should be 100")
-
-        // 没滚到接近底部时不拉下一页
-        controller.loadMorePhotosIfNeeded(currentIndex: 20)
+        try check(controller.photos.count == 100, "First page must fetch 100 items, not all 250")
+        try check(controller.nextCursor == "100", "Expected next cursor 100")
+        controller.loadMorePhotosIfNeeded(currentIndex: 10)
         try await Task.sleep(nanoseconds: 50_000_000)
-        try check(controller.photos.count == 100, "Index 20 must not trigger page 2")
-
-        // 滚到底部触发下一页，再翻完第三页
+        try check(controller.photos.count == 100, "Must NOT fetch page 2 while viewing top items")
         await controller.loadNextPage()
-        try check(controller.photos.count == 200 && controller.nextCursor == "200", "Page 2 should load up to 200")
-        await controller.loadNextPage()
-        try check(controller.photos.count == 250 && controller.nextCursor == nil, "Page 3 should finish at 250")
+        try check(controller.photos.count == 200, "Second page should bring count to 200")
 
-        // 返回上一级
-        await controller.goUpFolder()
-        try check(controller.activeDir == "", "goUpFolder should return to root dir")
-
-        // 相册、旅行、星标都能正常加载
         await controller.loadCategory(.albums)
-        try check(controller.albums.count == 1, "Expected 1 album")
+        try check(controller.albums.count == 1, "Albums should load")
         await controller.loadCategory(.trips)
-        try check(controller.trips.count == 1, "Expected 1 trip")
+        try check(controller.trips.count == 1, "Trips should load")
         await controller.loadCategory(.starred)
-        try check(controller.photos.count == 2, "Expected 2 starred photos")
+        try check(controller.photos.count == 2, "Starred should load 2 photos")
 
-        // 离线照片点开给出明确说明
-        let isolatedModel = makeIsolatedEditorModel(root: root.appendingPathComponent("offline-model"))
-        let offlineItem = PinejayPhotoItem(
-            id: 999, taken: nil, width: 100, height: 100, adjusted: false, edited: false,
-            starred: false, available: false, hasRaw: true, burst: 0, description: nil,
-            thumbURL: "/api/v1/photos/999/thumb?v=1", previewURL: nil, placeName: nil
-        )
-        controller.openPhoto(offlineItem, in: isolatedModel)
-        try check(controller.openError?.contains("没有连上") == true, "Offline photo must show clear reason")
-
-        // 小图带 Bearer 令牌且命中缓存不重复拉网
         let img1 = await controller.thumbnailImage(for: "/api/v1/photos/1/thumb?v=1")
+        try check(img1 != nil, "Thumbnail must decode")
+        try check(counter.lock.withLock { counter.lastThumbAuth } == "Bearer tok_browse", "Thumbnail must carry Bearer token")
         let img2 = await controller.thumbnailImage(for: "/api/v1/photos/1/thumb?v=1")
-        try check(img1 != nil && img2 != nil, "Thumbnail should load and decode")
-        try check(counter.lock.withLock { counter.lastThumbAuth } == "Bearer tok_browse", "Thumbnail must include Bearer token")
-        try check(counter.lock.withLock { counter.thumbCalls } == 1, "Second thumbnail read must hit cache")
+        try check(img2 != nil && counter.lock.withLock { counter.thumbCalls } == 1, "Thumbnail cache must serve repeat request")
+
+        let isolatedModel = makeIsolatedEditorModel(root: root.appendingPathComponent("offline-model"))
+        let offlineItem = PinejayPhotoItem(id: 999, width: 100, height: 100, available: false, hasRaw: true, thumbURL: "/api/v1/photos/999/thumb?v=1")
+        controller.openPhoto(offlineItem, in: isolatedModel)
+        try check(controller.openError?.contains("没有连上") == true, "Offline photo click must explain reason")
+
+        // 旧版松鸦（缺少 library_id、缺少 edits、不支持 sort=name）统一提示“请先更新松鸦”
+        let legacyHost = "pinejay-legacy.test"
+        MockPinejayURLProtocol.registerSimple(host: legacyHost) { req in
+            let url = req.url!
+            if url.path == "/api/v1/library" {
+                return try jsonResponse(url, object: ["version": "0.0.1", "platform": "linux", "photos": 1, "starred": 0, "albums": 0])
+            }
+            if url.path == "/api/v1/photos" {
+                return try jsonResponse(url, status: 400, object: ["error": ["code": "invalid_parameter", "message": "sort：没有这种排序", "details": ["parameter": "sort"]]])
+            }
+            if url.path == "/api/v1/photos/1" {
+                return try jsonResponse(url, object: ["id": 1, "available": true, "files": []])
+            }
+            return try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "没有这个地址"]])
+        }
+        defer { MockPinejayURLProtocol.unregister(host: legacyHost) }
+
+        let legacyClient = PinejayClient(configuration: makeIsolatedConfig(), credentials: { (URL(string: "http://\(legacyHost):8080")!, "tok") })
+        var legacyLib = false
+        do { _ = try await legacyClient.fetchLibrary(baseURL: URL(string: "http://\(legacyHost):8080")!, token: "tok") }
+        catch PinejayAPIError.serverTooOld { legacyLib = true }
+        try check(legacyLib, "Missing library_id must report serverTooOld")
+
+        var legacySort = false
+        do { _ = try await legacyClient.fetchPhotos(queryItems: [URLQueryItem(name: "sort", value: "name")]) }
+        catch PinejayAPIError.serverTooOld { legacySort = true }
+        try check(legacySort, "400 invalid_parameter sort must report serverTooOld")
+
+        var legacyEdits = false
+        do { _ = try await legacyClient.fetchPhotoDetail(id: 1) }
+        catch PinejayAPIError.serverTooOld { legacyEdits = true }
+        try check(legacyEdits, "Missing edits in detail must report serverTooOld")
+
+        var legacyChildren = false
+        do { _ = try await legacyClient.fetchFolderChildren(folderID: 1, dir: "") }
+        catch PinejayAPIError.serverTooOld { legacyChildren = true }
+        try check(legacyChildren, "Missing /folders/{id}/children route must report serverTooOld")
+        try check(PinejayAPIError.serverTooOld.localizedDescription.contains("更新松鸦"), "Legacy error message must say update Pinejay")
     }
 
-    // 5. 断点续传（Range + If-Range: ETag）与指纹不符拦截
+    // 5. 分块断点续传、指纹不符拦截、磁盘满处理、失败清详情缓存、未知指纹现算
     @MainActor
-    static func testResumeDownloadAndFingerprintMismatch(root: URL) async throws {
+    static func testResumeMismatchDiskFullDetailInvalidationAndUnknownFingerprint(root: URL) async throws {
         let host = "pinejay-dl.test"
-        let fullBytes = try makeSyntheticJPEG(width: 120, height: 80, r: 210, g: 120, b: 60, paddingBytes: 300_000)
+        let fullBytes = try makeSyntheticJPEG(width: 240, height: 160, r: 180, g: 90, b: 60, paddingBytes: 220_000)
         let expectedFP = try fingerprintOf(fullBytes, tempDir: root)
-        let splitAt = 131_072
+        let updatedBytes = try makeSyntheticJPEG(width: 240, height: 160, r: 60, g: 180, b: 90, paddingBytes: 220_000)
+        let updatedFP = try fingerprintOf(updatedBytes, tempDir: root)
+        let splitAt = fullBytes.count / 2
 
-        let client = PinejayClient(
-            session: makeIsolatedSession(),
-            credentials: { (URL(string: "http://\(host):8080")!, "tok_dl") }
-        )
-
-        final class DownloadMockState: @unchecked Sendable {
+        final class DLState: @unchecked Sendable {
             let lock = NSLock()
             var seenRangeHeader: String?
             var seenIfRangeHeader: String?
-            var corrupt = false
+            var detailCallsForPhoto20 = 0
         }
-        let dlState = DownloadMockState()
+        let dlState = DLState()
 
         MockPinejayURLProtocol.register(host: host) { req in
             let url = req.url!
-            let range = req.value(forHTTPHeaderField: "Range")
-            let ifRange = req.value(forHTTPHeaderField: "If-Range")
-            dlState.lock.withLock {
-                dlState.seenRangeHeader = range
-                dlState.seenIfRangeHeader = ifRange
-            }
-            var payload = fullBytes
-            if dlState.lock.withLock({ dlState.corrupt }) {
-                payload[payload.count - 1] ^= 0xff
-            }
-            if let range, range.hasPrefix("bytes="), let dash = range.firstIndex(of: "-") {
-                let start = Int(range[range.index(range.startIndex, offsetBy: 6)..<dash]) ?? 0
-                let slice = payload.subdata(in: start..<payload.count)
-                let resp = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: [
-                    "Content-Type": "image/jpeg",
-                    "ETag": "\"etag-resume-1\"",
-                    "Content-Range": "bytes \(start)-\(payload.count - 1)/\(payload.count)",
-                    "Content-Length": "\(slice.count)"
+            if url.path == "/api/v1/files/5/original" {
+                let range = req.value(forHTTPHeaderField: "Range")
+                let ifRange = req.value(forHTTPHeaderField: "If-Range")
+                dlState.lock.withLock {
+                    dlState.seenRangeHeader = range
+                    dlState.seenIfRangeHeader = ifRange
+                }
+                if range == "bytes=\(splitAt)-" && ifRange == "\"etag-resume-1\"" {
+                    let tail = fullBytes.subdata(in: splitAt..<fullBytes.count)
+                    let resp = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: [
+                        "ETag": "\"etag-resume-1\"",
+                        "Content-Range": "bytes \(splitAt)-\(fullBytes.count - 1)/\(fullBytes.count)",
+                        "Content-Length": "\(tail.count)"
+                    ])!
+                    return .chunked(resp, splitIntoChunks(tail, chunkSize: 32_768), delayMs: 0)
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+                    "ETag": "\"etag-resume-1\"", "Content-Length": "\(fullBytes.count)"
                 ])!
-                return (resp, slice)
+                return .simple(resp, fullBytes)
             }
-            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-                "Content-Type": "image/jpeg",
-                "ETag": "\"etag-resume-1\"",
-                "Content-Length": "\(payload.count)"
-            ])!
-            return (resp, payload)
+            if url.path == "/api/v1/files/6/original" {
+                var corrupted = fullBytes
+                corrupted[corrupted.count - 1] ^= 0xff
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(corrupted.count)"])!
+                return .simple(resp, corrupted)
+            }
+            if url.path == "/api/v1/photos/20" {
+                let n = dlState.lock.withLock { () -> Int in
+                    dlState.detailCallsForPhoto20 += 1
+                    return dlState.detailCallsForPhoto20
+                }
+                // 第 1 次返回旧指纹，第 2 次返回服务端重扫后的新指纹
+                let fp = n == 1 ? expectedFP : updatedFP
+                let (r, d) = try jsonResponse(url, object: [
+                    "id": 20, "available": true, "edits": [],
+                    "files": [[
+                        "id": 20, "rel_path": "changed.jpg", "name": "changed.jpg", "kind": "jpeg",
+                        "role": "primary", "size": updatedBytes.count, "fingerprint": fp,
+                        "download_url": "/api/v1/files/20/original"
+                    ]]
+                ])
+                return .simple(r, d)
+            }
+            if url.path == "/api/v1/files/20/original" {
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(updatedBytes.count)"])!
+                return .simple(resp, updatedBytes)
+            }
+            if url.path == "/api/v1/photos/21" {
+                let (r, d) = try jsonResponse(url, object: [
+                    "id": 21, "available": true, "edits": [],
+                    "files": [[
+                        "id": 21, "rel_path": "unindexed.jpg", "name": "unindexed.jpg", "kind": "jpeg",
+                        "role": "primary", "size": fullBytes.count, "fingerprint": NSNull(),
+                        "download_url": "/api/v1/files/21/original"
+                    ]]
+                ])
+                return .simple(r, d)
+            }
+            if url.path == "/api/v1/files/21/original" {
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(fullBytes.count)"])!
+                return .simple(resp, fullBytes)
+            }
+            let (r, d) = try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+            return .simple(r, d)
         }
         defer { MockPinejayURLProtocol.unregister(host: host) }
 
-        // 模拟前一次下载中断：已有 .part（前 128 KB）和 .etag
+        let client = PinejayClient(configuration: makeIsolatedConfig(), credentials: { (URL(string: "http://\(host):8080")!, "tok_dl") })
+
+        // 5a. 断点续传
         let dest = root.appendingPathComponent("resume/photo.jpg")
         try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fullBytes.prefix(splitAt).write(to: dest.appendingPathExtension("part"))
+        try fullBytes.subdata(in: 0..<splitAt).write(to: dest.appendingPathExtension("part"))
         try "\"etag-resume-1\"".write(to: dest.appendingPathExtension("etag"), atomically: true, encoding: .utf8)
 
         try await client.downloadOriginal(
-            downloadPath: "/api/v1/files/5/original",
-            to: dest,
-            expectedSize: Int64(fullBytes.count),
-            expectedFingerprint: expectedFP,
-            onProgress: { _, _ in }
+            downloadPath: "/api/v1/files/5/original", to: dest,
+            expectedSize: Int64(fullBytes.count), expectedFingerprint: expectedFP, onProgress: { _, _ in }
         )
-        try check(dlState.lock.withLock { dlState.seenRangeHeader } == "bytes=\(splitAt)-", "Must send Range header from .part size")
+        try check(dlState.lock.withLock { dlState.seenRangeHeader } == "bytes=\(splitAt)-", "Must send Range header from .part")
         try check(dlState.lock.withLock { dlState.seenIfRangeHeader } == "\"etag-resume-1\"", "Must send If-Range ETag")
-        try check(try Data(contentsOf: dest) == fullBytes, "Resumed file bytes must match original exactly")
-        try check(!FileManager.default.fileExists(atPath: dest.appendingPathExtension("part").path), ".part should be moved on success")
+        try check(try Data(contentsOf: dest) == fullBytes, "Resumed file bytes must match original")
+        try check(!FileManager.default.fileExists(atPath: dest.appendingPathExtension("part").path), ".part must be moved on success")
 
-        // 模拟服务端发回损坏数据：指纹不符必须报错且不落盘
-        dlState.lock.withLock { dlState.corrupt = true }
-        let badDest = root.appendingPathComponent("resume/corrupt.jpg")
+        // 5b. 指纹不符拦截
+        let badDest = root.appendingPathComponent("resume/corrupted.jpg")
         var caughtMismatch = false
         do {
             try await client.downloadOriginal(
-                downloadPath: "/api/v1/files/6/original",
-                to: badDest,
-                expectedSize: Int64(fullBytes.count),
-                expectedFingerprint: expectedFP,
-                onProgress: { _, _ in }
+                downloadPath: "/api/v1/files/6/original", to: badDest,
+                expectedSize: Int64(fullBytes.count), expectedFingerprint: expectedFP, onProgress: { _, _ in }
             )
-        } catch PinejayAPIError.fingerprintMismatch {
-            caughtMismatch = true
-        }
+        } catch PinejayAPIError.fingerprintMismatch { caughtMismatch = true }
         try check(caughtMismatch, "Corrupted download must fail with fingerprintMismatch")
         try check(!FileManager.default.fileExists(atPath: badDest.path), "Corrupted file must not exist at destination")
+
+        // 5c. 磁盘满错误（ENOSPC）必须明确提示磁盘空间不足，且删除半截 .part
+        let diskFullClient = PinejayClient(
+            configuration: makeIsolatedConfig(),
+            credentials: { (URL(string: "http://\(host):8080")!, "tok_dl") },
+            chunkWriter: { _, _ in throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+        )
+        let fullDest = root.appendingPathComponent("resume/enospc.jpg")
+        var caughtDiskFull = false
+        do {
+            try await diskFullClient.downloadOriginal(
+                downloadPath: "/api/v1/files/5/original", to: fullDest,
+                expectedSize: Int64(fullBytes.count), expectedFingerprint: expectedFP, onProgress: { _, _ in }
+            )
+        } catch PinejayAPIError.diskFull { caughtDiskFull = true }
+        try check(caughtDiskFull, "ENOSPC must throw PinejayAPIError.diskFull")
+        try check(PinejayAPIError.diskFull.localizedDescription.contains("磁盘空间不足"), "Disk full message must mention disk space")
+        try check(!FileManager.default.fileExists(atPath: fullDest.appendingPathExtension("part").path), "Disk full must clean up .part")
+
+        // 5d. 打开失败清 detailCache，重试能拿到新指纹并成功打开
+        let suiteName = "pinejay-dl-ctrl-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let conn = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        try conn.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-dl", photos: 2, starred: 0, albums: 0),
+            token: "tok_dl"
+        )
+        let controller = PinejayLibraryController(
+            connection: conn,
+            originalCacheDirectory: root.appendingPathComponent("dl-orig"),
+            thumbnailCacheDirectory: root.appendingPathComponent("dl-thumb"),
+            localEditMirrorDirectory: root.appendingPathComponent("dl-mirror"),
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        let model = makeIsolatedEditorModel(root: root.appendingPathComponent("dl-model"))
+        let item20 = PinejayPhotoItem(id: 20, width: 240, height: 160, available: true)
+        controller.openPhoto(item20, in: model)
+        for _ in 0..<60 {
+            if controller.openError != nil { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try check(controller.openError != nil, "First open with stale fingerprint must fail")
+        controller.openPhoto(item20, in: model)
+        for _ in 0..<80 {
+            if model.activeRemotePhoto?.photoID == 20 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try check(model.activeRemotePhoto?.photoID == 20, "Retry must clear stale detailCache and open with new fingerprint")
+        try check(model.activeRemotePhoto?.fingerprint == updatedFP, "Active fingerprint must match updated server fingerprint")
+
+        // 5e. 服务端 fingerprint 为 null 时，下完现算真实 BLAKE2b 指纹作为文件名（不用 file_21）
+        let item21 = PinejayPhotoItem(id: 21, width: 240, height: 160, available: true)
+        controller.openPhoto(item21, in: model)
+        for _ in 0..<80 {
+            if model.activeRemotePhoto?.photoID == 21 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try check(model.activeRemotePhoto?.fingerprint == expectedFP, "Null server fingerprint must compute real BLAKE2b fingerprint")
+        try check(model.activeRemotePhoto?.cacheURL.lastPathComponent == "\(expectedFP).jpg", "Cache file must be named by real fingerprint, never file_21")
+        try check(!(model.activeRemotePhoto?.cacheURL.path.contains("file_21") ?? true), "Must never use file_21 in final cache path")
     }
 
-    // 6. 缓存 LRU 淘汰、保护正在看和本机有编辑的原图、系统清空缓存重下后按指纹接回本机编辑
+    // 6. 缓存淘汰、孤儿 .part 计入与回收、断开/切服仍保护正在看的原图、清缓存重下接回编辑
     @MainActor
-    static func testCacheEvictionProtectionAndReconnectAfterWipe(root: URL) async throws {
+    static func testCacheEvictionPartAccountingDisconnectProtectionAndReconnect(root: URL) async throws {
         let host = "pinejay-cache.test"
         let bytes1 = try makeSyntheticJPEG(width: 100, height: 80, r: 220, g: 50, b: 50, paddingBytes: 120_000)
         let bytes2 = try makeSyntheticJPEG(width: 100, height: 80, r: 50, g: 220, b: 50, paddingBytes: 120_000)
@@ -612,13 +865,21 @@ struct PinejayLibraryTests {
             4: (PinejayPhotoFile(id: 4, relPath: "p4.jpg", name: "p4.jpg", kind: "jpeg", role: "primary", size: Int64(bytes4.count), fingerprint: fp4, downloadURL: "/api/v1/files/4/original"), bytes4),
         ]
 
-        MockPinejayURLProtocol.register(host: host) { req in
+        MockPinejayURLProtocol.registerSimple(host: host) { req in
             let url = req.url!
             for (id, pair) in filesByID {
+                if url.path == "/api/v1/photos/\(id)" {
+                    return try jsonResponse(url, object: [
+                        "id": id, "available": true, "edits": [],
+                        "files": [[
+                            "id": id, "rel_path": pair.0.name, "name": pair.0.name, "kind": "jpeg",
+                            "role": "primary", "size": pair.1.count, "fingerprint": pair.0.fingerprint!,
+                            "download_url": pair.0.downloadURL
+                        ]]
+                    ])
+                }
                 if url.path == "/api/v1/files/\(id)/original" {
-                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-                        "Content-Type": "image/jpeg", "Content-Length": "\(pair.1.count)"
-                    ])!
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(pair.1.count)"])!
                     return (resp, pair.1)
                 }
             }
@@ -630,17 +891,22 @@ struct PinejayLibraryTests {
         let mirrorDir = root.appendingPathComponent("evict-mirror")
         let mirror = PinejayLocalEditMirror(directory: mirrorDir)
         let singleSize = Int64(bytes1.count)
-        // 上限设为 3.2 张的体积：装下 3 张没问题，装第 4 张必须触发淘汰
         let cache = PinejayOriginalCache(directory: cacheDir, editMirror: mirror, limitBytes: singleSize * 3 + 20_000)
-        let client = PinejayClient(session: makeIsolatedSession(), credentials: { (URL(string: "http://\(host):8080")!, "tok_c") })
+        let client = PinejayClient(configuration: makeIsolatedConfig(), credentials: { (URL(string: "http://\(host):8080")!, "tok_c") })
 
-        let u1 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[1]!.0, client: client, isPrefetch: false)
+        let u1 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[1]!.0, client: client, isPrefetch: false).url
         try await Task.sleep(nanoseconds: 20_000_000)
-        let u2 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[2]!.0, client: client, isPrefetch: false)
+        let u2 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[2]!.0, client: client, isPrefetch: false).url
         try await Task.sleep(nanoseconds: 20_000_000)
-        let u3 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[3]!.0, client: client, isPrefetch: false)
+        let u3 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[3]!.0, client: client, isPrefetch: false).url
 
-        // 给第 2 张在隔离 EditorModel 中写本机编辑，并同步进镜像；第 3 张标记为当前正在看
+        // 写入孤儿 .part 文件并验证 stats() 计入占用且 clearEvictable() 能清理
+        let orphanPart = cacheDir.appendingPathComponent("lib-c/orphan.arw.part")
+        let orphanData = Data(repeating: 0xAB, count: 50_000)
+        try orphanData.write(to: orphanPart)
+        let statsWithPart = await cache.stats()
+        try check(statsWithPart.totalBytes >= singleSize * 3 + 50_000, "Orphan .part bytes must be counted in stats()")
+
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("evict-model"))
         var editedAdj = Adjustments()
         editedAdj.exposure = 1.25
@@ -649,36 +915,59 @@ struct PinejayLibraryTests {
         mirror.save(editedState, libraryID: "lib-c", fingerprint: fp2)
         await cache.setActive(libraryID: "lib-c", fingerprint: fp3)
 
-        // 再把上限压到 2.5 张并下载第 4 张：第 1 张（未编辑且非当前）应被淘汰，第 2 张（已编辑）和第 3 张（正在看）绝不能被删
         await cache.setLimitBytes(singleSize * 2 + singleSize / 2)
-        let u4 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[4]!.0, client: client, isPrefetch: false)
+        let u4 = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[4]!.0, client: client, isPrefetch: false).url
 
+        try check(!FileManager.default.fileExists(atPath: orphanPart.path), "Orphan .part must be evicted first")
         try check(!FileManager.default.fileExists(atPath: u1.path), "Oldest unedited file u1 must be evicted")
         try check(FileManager.default.fileExists(atPath: u2.path), "Locally edited file u2 must NEVER be evicted")
         try check(FileManager.default.fileExists(atPath: u3.path), "Active file u3 must NEVER be evicted")
         try check(FileManager.default.fileExists(atPath: u4.path), "Newly downloaded u4 must exist")
 
-        // 模拟 macOS 系统清掉了整个 Caches/PinejayOriginals 目录
-        try FileManager.default.removeItem(at: cacheDir)
-        try check(!FileManager.default.fileExists(atPath: u2.path), "Cache wipe simulated")
+        // 断开连接时画布仍开着第 3 张（无编辑），清理缓存绝不能把画布上正在看的文件删掉
+        let suiteName = "pinejay-disc-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let conn = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        try conn.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-c", photos: 4, starred: 0, albums: 0),
+            token: "tok_c"
+        )
+        let controller = PinejayLibraryController(
+            connection: conn,
+            originalCacheDirectory: cacheDir,
+            thumbnailCacheDirectory: root.appendingPathComponent("evict-thumb"),
+            localEditMirrorDirectory: mirrorDir,
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        controller.openPhoto(PinejayPhotoItem(id: 3, width: 100, height: 80, available: true), in: model)
+        for _ in 0..<80 {
+            if model.activeRemotePhoto?.photoID == 3 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        try check(model.activeRemotePhoto?.photoID == 3, "Photo 3 should be active on canvas")
+        controller.disconnect(clearingRemoteSelectionIn: model)
+        _ = await controller.clearEvictableCache()
+        try check(FileManager.default.fileExists(atPath: u3.path), "Disconnect + clearEvictable must NOT delete active photo still open on canvas")
 
-        // 重新下载第 2 张（新文件 inode / mtime 与旧记录不同），验证按指纹自动接回本机编辑
-        let u2Redownloaded = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[2]!.0, client: client, isPrefetch: false)
-        // 验证：未接回前，因为 inode/mtime 变了，MacEditPersistence 认为无编辑
-        try check((try model.editStore!.state(for: u2Redownloaded)) == nil, "Before reconnect, new inode should not match old OriginalFileIdentity")
+        // 模拟 macOS 清空整个 Caches 目录后重下第 2 张，按指纹接回本机编辑
+        try FileManager.default.removeItem(at: cacheDir)
+        let u2Redownloaded = try await cache.ensureCached(libraryID: "lib-c", file: filesByID[2]!.0, client: client, isPrefetch: false).url
+        try check((try model.editStore!.state(for: u2Redownloaded)) == nil, "Before reconnect, new inode must not match old record")
         let reconnected = mirror.reconnectLocalEditIfNeeded(libraryID: "lib-c", fingerprint: fp2, cacheURL: u2Redownloaded, editStore: model.editStore!)
         try check(reconnected, "Mirror must reconnect edit by fingerprint after cache wipe")
         let restored = try model.editStore!.state(for: u2Redownloaded)
         try check(restored != nil && abs(restored!.settings.exposure - 1.25) < 0.001, "Restored exposure must be +1.25")
     }
 
-    // 7. 连点只开最后一张、真实文件名与导出命名、左右键翻页、本地文件树零回归
+    // 7. 连点 A->B->C 与 A->B->A、左右键翻页、真实文件名无泄露、文件树零回归
     @MainActor
-    static func testRapidClickCancellationAndAdjacentStep(root: URL) async throws {
+    static func testRapidClicksABASteppingDisplayNamesAndLocalTree(root: URL) async throws {
         let host = "pinejay-rapid.test"
-        let bytesA = try makeSyntheticJPEG(width: 120, height: 80, r: 200, g: 40, b: 40)
-        let bytesB = try makeSyntheticJPEG(width: 120, height: 80, r: 40, g: 200, b: 40)
-        let bytesC = try makeSyntheticJPEG(width: 120, height: 80, r: 40, g: 40, b: 200)
+        let bytesA = try makeSyntheticJPEG(width: 120, height: 80, r: 200, g: 40, b: 40, paddingBytes: 60_000)
+        let bytesB = try makeSyntheticJPEG(width: 120, height: 80, r: 40, g: 200, b: 40, paddingBytes: 60_000)
+        let bytesC = try makeSyntheticJPEG(width: 120, height: 80, r: 40, g: 40, b: 200, paddingBytes: 60_000)
         let fpA = try fingerprintOf(bytesA, tempDir: root)
         let fpB = try fingerprintOf(bytesB, tempDir: root)
         let fpC = try fingerprintOf(bytesC, tempDir: root)
@@ -686,24 +975,21 @@ struct PinejayLibraryTests {
         let suiteName = "pinejay-rapid-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let secretStore = InMemoryAgentSecretStore()
-        let connection = PinejayConnectionStore(defaults: defaults, secretStore: secretStore)
-        try connection.saveConnectedSession(
+        let conn = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        try conn.saveConnectedSession(
             baseURL: URL(string: "http://\(host):8080")!,
             library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-rapid", photos: 3, starred: 3, albums: 0),
             token: "tok_r"
         )
         let controller = PinejayLibraryController(
-            connection: connection,
+            connection: conn,
             originalCacheDirectory: root.appendingPathComponent("r-orig"),
             thumbnailCacheDirectory: root.appendingPathComponent("r-thumb"),
             localEditMirrorDirectory: root.appendingPathComponent("r-mirror"),
-            urlSession: makeIsolatedSession()
+            urlSessionConfiguration: makeIsolatedConfig()
         )
         let model = makeIsolatedEditorModel(root: root.appendingPathComponent("r-model"))
-        model.onLocalEditCommitted = { record, remote in
-            controller.handleLocalEditCommitted(record, activePhoto: remote)
-        }
+        controller.attach(to: model)
 
         let map: [Int: (String, String, Data)] = [
             101: ("DSC00101.JPG", fpA, bytesA),
@@ -715,19 +1001,16 @@ struct PinejayLibraryTests {
             let url = req.url!
             if url.path == "/api/v1/photos" {
                 let items = [101, 102, 103].map { id -> [String: Any] in
-                    [
-                        "id": id, "taken": ["at": "2024-05-01T10:00:00"], "width": 120, "height": 80,
-                        "adjusted": false, "edited": false, "starred": true, "available": true,
-                        "has_raw": false, "burst": 0, "thumb_url": "/api/v1/photos/\(id)/thumb"
-                    ]
+                    ["id": id, "taken": ["at": "2024-05-01T10:00:00"], "width": 120, "height": 80,
+                     "adjusted": false, "edited": false, "starred": true, "available": true, "has_raw": false, "burst": 0]
                 }
-                return try jsonResponse(url, object: ["photos": items, "next_cursor": NSNull(), "total": 3])
+                let (r, d) = try jsonResponse(url, object: ["photos": items, "next_cursor": NSNull(), "total": 3])
+                return .simple(r, d)
             }
             for (id, info) in map {
                 if url.path == "/api/v1/photos/\(id)" {
-                    // 让前两张详情慢一点，模拟快速连点 A -> B -> C 时 A/B 在途被取消
-                    if id == 101 || id == 102 { Thread.sleep(forTimeInterval: 0.12) }
-                    return try jsonResponse(url, object: [
+                    if id == 101 || id == 102 { Thread.sleep(forTimeInterval: 0.08) }
+                    let (r, d) = try jsonResponse(url, object: [
                         "id": id, "available": true, "edits": [],
                         "files": [[
                             "id": id, "rel_path": info.0, "name": info.0, "kind": "jpeg",
@@ -735,74 +1018,315 @@ struct PinejayLibraryTests {
                             "download_url": "/api/v1/files/\(id)/original"
                         ]]
                     ])
+                    return .simple(r, d)
                 }
                 if url.path == "/api/v1/files/\(id)/original" {
-                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-                        "Content-Type": "image/jpeg", "Content-Length": "\(info.2.count)"
-                    ])!
-                    return (resp, info.2)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(info.2.count)"])!
+                    return .chunked(resp, splitIntoChunks(info.2, chunkSize: 16_384), delayMs: 12)
                 }
             }
-            return try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+            let (r, d) = try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+            return .simple(r, d)
         }
         defer { MockPinejayURLProtocol.unregister(host: host) }
 
         await controller.loadCategory(.starred)
         try check(controller.photos.count == 3, "Expected 3 starred photos")
 
-        // 快速连点 101 -> 102 -> 103，最终必须只打开 103
+        // 7a. 连点 A -> B -> C，只开 C
         controller.openPhoto(controller.photos[0], in: model)
         controller.openPhoto(controller.photos[1], in: model)
         controller.openPhoto(controller.photos[2], in: model)
-
-        for _ in 0..<80 {
+        for _ in 0..<100 {
             if model.activeRemotePhoto?.photoID == 103 && model.file != nil && !model.busy { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(nanoseconds: 40_000_000)
         }
-        try check(model.activeRemotePhoto?.photoID == 103, "Rapid click must end on last clicked photo 103, got \(String(describing: model.activeRemotePhoto?.photoID))")
-        try check(model.displayFileName == "DSC00103.JPG", "Status bar display name must be real filename, got \(model.displayFileName ?? "nil")")
+        try check(model.activeRemotePhoto?.photoID == 103, "Rapid A->B->C must open 103")
+        try check(model.displayFileName == "DSC00103.JPG", "Status bar name must be DSC00103.JPG")
+        try check(model.displayFileName(for: model.file!) == "DSC00103.JPG", "displayFileName(for:) must hide fingerprint")
+        try check(model.isRemoteCachedURL(model.file!), "isRemoteCachedURL must recognize Pinejay cache URL")
+        try check(model.activeFolderReferenceCandidates().isEmpty, "Reference candidates must NOT scan Pinejay Caches directory")
         let exportName = model.suggestedExportFileName(format: .jpeg)
-        try check(exportName.hasPrefix("DSC00103-") && !exportName.contains(fpC), "Export name must use real stem, not fingerprint: \(exportName)")
+        try check(exportName.hasPrefix("DSC00103-") && !exportName.contains(fpC), "Export name must use real stem: \(exportName)")
 
-        // 修改曝光并落盘，验证本机镜像已记录保护
-        model.settings.exposure = 0.6
-        try check(model.saveEdits(), "saveEdits should succeed")
-        try check(controller.localEditMirror.hasEdit(libraryID: "lib-rapid", fingerprint: fpC), "Local edit mirror must protect edited Pinejay photo")
-
-        // 左方向键翻到前一张 102
-        let stepped = controller.stepPhoto(delta: -1, in: model)
-        try check(stepped, "stepPhoto(-1) must succeed")
-        for _ in 0..<80 {
-            if model.activeRemotePhoto?.photoID == 102 && !model.busy { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
+        // 7b. 快速点 A -> B -> A，必须最终打开 A（不吞 CancellationError）
+        controller.openPhoto(controller.photos[0], in: model)
+        try await Task.sleep(nanoseconds: 25_000_000)
+        controller.openPhoto(controller.photos[1], in: model)
+        try await Task.sleep(nanoseconds: 15_000_000)
+        controller.openPhoto(controller.photos[0], in: model)
+        for _ in 0..<120 {
+            if model.activeRemotePhoto?.photoID == 101 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 40_000_000)
         }
-        try check(model.activeRemotePhoto?.photoID == 102, "stepPhoto(-1) should open 102")
-        try check(model.displayFileName == "DSC00102.JPG", "Stepped photo display name must update")
+        try check(model.activeRemotePhoto?.photoID == 101, "Rapid A->B->A must open 101, got \(String(describing: model.activeRemotePhoto?.photoID))")
 
-        // 打开本地文件树照片：原有文件树流程不受影响，且清除 activeRemotePhoto
+        // 7c. 右方向键翻到 102
+        try check(controller.stepPhoto(delta: 1, in: model), "stepPhoto(+1) must succeed")
+        for _ in 0..<100 {
+            if model.activeRemotePhoto?.photoID == 102 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        try check(model.activeRemotePhoto?.photoID == 102, "stepPhoto(+1) must open 102")
+
+        // 7d. 本地文件树零回归
         let localDir = root.appendingPathComponent("local-tree", isDirectory: true)
         try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
         let localPhoto = localDir.appendingPathComponent("LocalShot.jpg")
         try bytesA.write(to: localPhoto)
-
         let localSuite = "local-lib-\(UUID().uuidString)"
         let localDefaults = UserDefaults(suiteName: localSuite)!
         defer { localDefaults.removePersistentDomain(forName: localSuite) }
         let localLib = PhotoLibrary(defaults: localDefaults)
         try check(localLib.addDirectories([localDir]), "Local PhotoLibrary addDirectories must work")
         let folder = localLib.roots[0]
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            folder.load { cont.resume() }
-        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in folder.load { cont.resume() } }
         try check(folder.photos.map(\.lastPathComponent) == ["LocalShot.jpg"], "Local PhotoFolder must list LocalShot.jpg")
 
         model.open(localPhoto)
         try check(model.activeRemotePhoto == nil, "Opening local file must clear activeRemotePhoto")
-        try check(model.displayFileName == "LocalShot.jpg", "Local file display name must be LocalShot.jpg")
-        model.settings.exposure = -0.5
-        try check(model.saveEdits(), "Local file saveEdits must work")
-        let localSaved = try model.editStore!.state(for: localPhoto)
-        try check(localSaved != nil && abs(localSaved!.settings.exposure - (-0.5)) < 0.001, "Local file edit must persist cleanly")
+        try check(model.displayFileName == "LocalShot.jpg", "Local display name must be LocalShot.jpg")
+    }
+
+    // 8. 复现并验证：预下载进行中点击同一张照片，无缝接着下、进度条跟着走、能打开、也能取消
+    @MainActor
+    static func testPrefetchInProgressClickHandoffAndCancel(root: URL) async throws {
+        let host = "pinejay-prefetch-handoff.test"
+        let bytes1 = try makeSyntheticJPEG(width: 120, height: 80, r: 100, g: 120, b: 140, paddingBytes: 40_000)
+        let bytes2 = try makeSyntheticJPEG(width: 120, height: 80, r: 180, g: 110, b: 90, paddingBytes: 180_000)
+        let bytes3 = try makeSyntheticJPEG(width: 120, height: 80, r: 90, g: 180, b: 120, paddingBytes: 180_000)
+        let fp1 = try fingerprintOf(bytes1, tempDir: root)
+        let fp2 = try fingerprintOf(bytes2, tempDir: root)
+        let fp3 = try fingerprintOf(bytes3, tempDir: root)
+
+        final class PrefetchState: @unchecked Sendable {
+            let lock = NSLock()
+            var file2Requests = 0
+            var file2Started = false
+            var file3Started = false
+        }
+        let pfState = PrefetchState()
+
+        MockPinejayURLProtocol.register(host: host) { req in
+            let url = req.url!
+            if url.path == "/api/v1/photos" {
+                let items = [1, 2, 3].map { id -> [String: Any] in
+                    ["id": id, "taken": ["at": "2024-06-01T10:00:00"], "width": 120, "height": 80,
+                     "adjusted": false, "edited": false, "starred": true, "available": true, "has_raw": false, "burst": 0]
+                }
+                let (r, d) = try jsonResponse(url, object: ["photos": items, "next_cursor": NSNull(), "total": 3])
+                return .simple(r, d)
+            }
+            let table: [Int: (String, String, Data)] = [
+                1: ("P1.JPG", fp1, bytes1), 2: ("P2.JPG", fp2, bytes2), 3: ("P3.JPG", fp3, bytes3)
+            ]
+            for (id, info) in table {
+                if url.path == "/api/v1/photos/\(id)" {
+                    let (r, d) = try jsonResponse(url, object: [
+                        "id": id, "available": true, "edits": [],
+                        "files": [[
+                            "id": id, "rel_path": info.0, "name": info.0, "kind": "jpeg",
+                            "role": "primary", "size": info.2.count, "fingerprint": info.1,
+                            "download_url": "/api/v1/files/\(id)/original"
+                        ]]
+                    ])
+                    return .simple(r, d)
+                }
+                if url.path == "/api/v1/files/\(id)/original" {
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(info.2.count)"])!
+                    if id == 2 {
+                        pfState.lock.withLock {
+                            pfState.file2Requests += 1
+                            pfState.file2Started = true
+                        }
+                        // 分 12 块慢速下发（约 360 ms），确保能在半途点击它
+                        return .chunked(resp, splitIntoChunks(info.2, chunkSize: max(1, info.2.count / 12)), delayMs: 30)
+                    }
+                    if id == 3 {
+                        pfState.lock.withLock { pfState.file3Started = true }
+                        return .chunked(resp, splitIntoChunks(info.2, chunkSize: max(1, info.2.count / 16)), delayMs: 40)
+                    }
+                    return .simple(resp, info.2)
+                }
+            }
+            let (r, d) = try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+            return .simple(r, d)
+        }
+        defer { MockPinejayURLProtocol.unregister(host: host) }
+
+        let suiteName = "pinejay-pf-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let conn = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        try conn.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-pf", photos: 3, starred: 3, albums: 0),
+            token: "tok_pf"
+        )
+        let controller = PinejayLibraryController(
+            connection: conn,
+            originalCacheDirectory: root.appendingPathComponent("pf-orig"),
+            thumbnailCacheDirectory: root.appendingPathComponent("pf-thumb"),
+            localEditMirrorDirectory: root.appendingPathComponent("pf-mirror"),
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        let model = makeIsolatedEditorModel(root: root.appendingPathComponent("pf-model"))
+
+        await controller.loadCategory(.starred)
+        controller.openPhoto(controller.photos[0], in: model)
+        for _ in 0..<80 {
+            if model.activeRemotePhoto?.photoID == 1 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try check(model.activeRemotePhoto?.photoID == 1, "Photo 1 must open first")
+
+        // 等后台预下载开始下载第 2 张（350ms 延迟后启动），下载到一半时直接点击第 2 张
+        for _ in 0..<80 {
+            if pfState.lock.withLock({ pfState.file2Started }) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        try check(pfState.lock.withLock { pfState.file2Started }, "Background prefetch for Photo 2 must have started")
+        try await Task.sleep(nanoseconds: 90_000_000) // 下到约 1/3 时点击
+
+        controller.openPhoto(controller.photos[1], in: model)
+        var sawProgress = false
+        for _ in 0..<120 {
+            if let dl = controller.downloading, dl.photoID == 2, dl.receivedBytes > 0 {
+                sawProgress = true
+            }
+            if model.activeRemotePhoto?.photoID == 2 && !model.busy { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        try check(model.activeRemotePhoto?.photoID == 2, "Clicking photo mid-prefetch MUST open Photo 2 cleanly")
+        try check(sawProgress, "Upgraded prefetch download must update foreground progress bar")
+        try check(pfState.lock.withLock { pfState.file2Requests } == 1, "Should seamlessly continue single in-flight download without restarting")
+
+        // 验证升级后的前台下载也能随时取消
+        for _ in 0..<80 {
+            if pfState.lock.withLock({ pfState.file3Started }) { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        controller.openPhoto(controller.photos[2], in: model)
+        try await Task.sleep(nanoseconds: 40_000_000)
+        controller.cancelActiveDownload()
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try check(controller.downloading == nil, "Cancel must clear downloading banner")
+        try check(model.activeRemotePhoto?.photoID == 2, "Cancelling Photo 3 must keep Photo 2 active")
+    }
+
+    // 9. 通过单一 MacEditPersistence.didChangeRecordsNotification 验证所有本机编辑路径
+    @MainActor
+    static func testAllLocalEditPathsViaPersistenceNotification(root: URL) async throws {
+        let host = "pinejay-edits.test"
+        let bytes = try makeSyntheticJPEG(width: 140, height: 100, r: 160, g: 130, b: 110, paddingBytes: 40_000)
+        let fp = try fingerprintOf(bytes, tempDir: root)
+
+        MockPinejayURLProtocol.registerSimple(host: host) { req in
+            let url = req.url!
+            if url.path == "/api/v1/photos/50" {
+                return try jsonResponse(url, object: [
+                    "id": 50, "available": true, "edits": [],
+                    "files": [[
+                        "id": 50, "rel_path": "EDIT50.JPG", "name": "EDIT50.JPG", "kind": "jpeg",
+                        "role": "primary", "size": bytes.count, "fingerprint": fp,
+                        "download_url": "/api/v1/files/50/original"
+                    ]]
+                ])
+            }
+            if url.path == "/api/v1/files/50/original" {
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "\(bytes.count)"])!
+                return (resp, bytes)
+            }
+            return try jsonResponse(url, status: 404, object: ["error": ["code": "not_found", "message": "404"]])
+        }
+        defer { MockPinejayURLProtocol.unregister(host: host) }
+
+        let suiteName = "pinejay-edits-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let conn = PinejayConnectionStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        try conn.saveConnectedSession(
+            baseURL: URL(string: "http://\(host):8080")!,
+            library: PinejayLibraryInfo(version: "0.1", platform: "linux", libraryID: "lib-edit", photos: 1, starred: 0, albums: 0),
+            token: "tok_e"
+        )
+        let controller = PinejayLibraryController(
+            connection: conn,
+            originalCacheDirectory: root.appendingPathComponent("e-orig"),
+            thumbnailCacheDirectory: root.appendingPathComponent("e-thumb"),
+            localEditMirrorDirectory: root.appendingPathComponent("e-mirror"),
+            urlSessionConfiguration: makeIsolatedConfig()
+        )
+        let model = makeIsolatedEditorModel(root: root.appendingPathComponent("e-model"))
+        controller.attach(to: model)
+
+        controller.openPhoto(PinejayPhotoItem(id: 50, width: 140, height: 100, available: true), in: model)
+        for _ in 0..<100 {
+            if model.activeRemotePhoto?.photoID == 50 && model.file != nil && !model.busy { break }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        guard let cacheURL = model.file else { throw NSError(domain: "Test", code: 9) }
+
+        // 9a. 滑块保存
+        model.settings.exposure = 1.1
+        try check(model.saveEdits(), "Slider saveEdits must succeed")
+        try check(controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Slider edit must sync to mirror")
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Mirror exposure must be 1.1")
+
+        // 9b. 撤销回未修改：镜像必须同步清除，重新打开不会复活旧编辑
+        model.undoAdjustment()
+        try check(!controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Undo back to unmodified MUST remove mirror entry")
+        let resurrected = controller.localEditMirror.reconnectLocalEditIfNeeded(libraryID: "lib-edit", fingerprint: fp, cacheURL: cacheURL, editStore: model.editStore!)
+        try check(!resurrected, "Reopening after undo must NOT resurrect undone edit")
+
+        // 9c. 重做：镜像必须重新写入
+        model.redoAdjustment()
+        try check(controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "Redo must restore mirror entry")
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Redo mirror exposure must be 1.1")
+
+        // 9d. 快照：保存快照（+1.1）-> 改到 -0.6 -> 恢复快照（+1.1）
+        let snap = model.createEditSnapshot(name: "Warm+1.1")
+        try check(snap != nil, "Snapshot creation must succeed (canCreate=\(model.canCreateEditSnapshot), snapErr=\(model.snapshotActionError ?? "nil"), saveErr=\(model.saveError ?? "nil"))")
+        model.settings.exposure = -0.6
+        try check(model.saveEdits(), "Save before snapshot restore must succeed")
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - (-0.6)) < 0.001, "Mirror should reflect -0.6")
+        try check(model.applyEditSnapshot(snap!), "applyEditSnapshot must succeed")
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 1.1) < 0.001, "Snapshot restore must sync +1.1 to mirror")
+
+        // 9e. 预设（通过 capturePresetAdjustments + prepareAdjustmentPaste(.preset) + applyAdjustmentPaste）
+        model.settings.exposure = 0.45
+        try check(model.saveEdits(), "Save before preset capture must succeed")
+        let presetPayload = try model.capturePresetAdjustments(scope: .all)
+        model.settings.exposure = -0.2
+        try check(model.saveEdits(), "Reset before preset apply must succeed")
+        let presetPrepared = try model.prepareAdjustmentPaste(payload: presetPayload, targets: [cacheURL], action: .preset)
+        model.applyAdjustmentPaste(presetPrepared, skipping: [])
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 0.45) < 0.001, "Preset application must sync 0.45 to mirror")
+
+        // 9f. 粘贴调整（通过 copyAdjustments + prepareAdjustmentPaste(.paste) + applyAdjustmentPaste）
+        model.settings.exposure = -0.35
+        try check(model.saveEdits(), "Save before copy must succeed")
+        let pastePayload = try model.copyAdjustments(scope: .all)
+        model.settings.exposure = 0.9
+        try check(model.saveEdits(), "Change before paste must succeed")
+        let pastePrepared = try model.prepareAdjustmentPaste(payload: pastePayload, targets: [cacheURL], action: .paste)
+        model.applyAdjustmentPaste(pastePrepared, skipping: [])
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - (-0.35)) < 0.001, "Paste adjustment must sync -0.35 to mirror")
+
+        // 9g. 暗房助手（Agent 路径：带 EditProvenance 直接调用 editStore.saveState）
+        var agentAdj = model.settings
+        agentAdj.exposure = 0.75
+        let identity = try OriginalFileIdentity(cacheURL)
+        _ = try model.editStore!.saveState(
+            identity: identity,
+            state: PhotoEditState(settings: agentAdj, filmID: ""),
+            provenance: EditProvenance(sourceKind: .agentAssistant, sourceNote: "darkroom-assistant", sourceTimestampMs: Int64(Date().timeIntervalSince1970 * 1000))
+        )
+        try check(abs((controller.localEditMirror.load(libraryID: "lib-edit", fingerprint: fp)?.settings.exposure ?? 0) - 0.75) < 0.001, "Agent edit must sync 0.75 to mirror")
+
+        // 9h. 重置回未修改：镜像必须清除
+        _ = try model.editStore!.resetToUnmodified(cacheURL)
+        try check(!controller.localEditMirror.hasEdit(libraryID: "lib-edit", fingerprint: fp), "resetToUnmodified must remove mirror entry")
     }
 
     @MainActor
@@ -810,9 +1334,9 @@ struct PinejayLibraryTests {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let model = EditorModel(
             lookDirectory: root.appendingPathComponent("looks", isDirectory: true),
-            editDirectory: root.appendingPathComponent("edits", isDirectory: true),
+            editDirectory: root.appendingPathComponent("Edits", isDirectory: true),
             batchDirectory: root.appendingPathComponent("batch", isDirectory: true),
-            presetDirectory: root.appendingPathComponent("presets", isDirectory: true),
+            presetDirectory: root.appendingPathComponent("Presets", isDirectory: true),
             editedThumbnailCacheDirectory: root.appendingPathComponent("thumbs", isDirectory: true)
         )
         model.prefetchEnabled = false

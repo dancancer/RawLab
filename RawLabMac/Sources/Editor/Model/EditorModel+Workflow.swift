@@ -81,8 +81,30 @@ extension EditorModel {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
     func openPinejayPhoto(_ photo: ActivePinejayPhoto) {
+        let canonical = photo.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path
+        remoteDisplayNamesByPath[canonical] = photo.fileName
         pendingRemotePhoto = photo
         open(photo.cacheURL)
+    }
+
+    private func resolveMatchingRemotePhoto(for url: URL) -> ActivePinejayPhoto? {
+        let targetStd = url.standardizedFileURL
+        if let pending = pendingRemotePhoto, pending.cacheURL.standardizedFileURL == targetStd {
+            return pending
+        }
+        if let current = activeRemotePhoto, current.cacheURL.standardizedFileURL == targetStd {
+            return current
+        }
+        return nil
+    }
+
+    private func reconcileOpenPrefetch(for url: URL, matchingRemote: ActivePinejayPhoto?) {
+        if matchingRemote == nil {
+            recordOpenedPhotoForPrefetch(url)
+            cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
+        } else {
+            cancelAdjacentPrefetch()
+        }
     }
 
     func open(_ url: URL) {
@@ -91,16 +113,7 @@ extension EditorModel {
             pendingRemotePhoto = nil
             return
         }
-        let targetStd = url.standardizedFileURL
-        let matchingRemote: ActivePinejayPhoto? = {
-            if let pending = pendingRemotePhoto, pending.cacheURL.standardizedFileURL == targetStd {
-                return pending
-            }
-            if let current = activeRemotePhoto, current.cacheURL.standardizedFileURL == targetStd {
-                return current
-            }
-            return nil
-        }()
+        let matchingRemote = resolveMatchingRemotePhoto(for: url)
         pendingRemotePhoto = matchingRemote
         cancelQuickPreset()
         pendingOpenID=UUID(); importing=false
@@ -114,12 +127,7 @@ extension EditorModel {
             pendingRemotePhoto = nil
             return
         }
-        if matchingRemote == nil {
-            recordOpenedPhotoForPrefetch(url)
-            cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
-        } else {
-            cancelAdjacentPrefetch()
-        }
+        reconcileOpenPrefetch(for: url, matchingRemote: matchingRemote)
         ParameterValueField.cancelPendingInputs()
         if geometryDraft != nil {
             requestLeavingGeometryDraft { [weak self] in
@@ -187,26 +195,10 @@ extension EditorModel {
             self.error=L10n.text("此照片没有可编辑的 HDR 增益图。")
             return
         }
-        if restoredRecord.state != nil, candidate.isHDREditing, let hdrSource = info ?? cameraHDR {
-            do {
-                try hdrSource.validateEditDecodeVersion(candidate.proRAWDecodeVersion)
-            } catch HDRSettings.ModeError.invalidSettings {
-                let message = HDRSettings.ModeError.invalidSettings.localizedDescription
-                guard let cleared = recoverUnusableRecordOnOpen(url, message: message, session: session) else {
-                    clearReferenceView(evictCache: true)
-                    return
-                }
-                restoredRecord = cleared
-                do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil, defaults: captureSharpeningDefaultsStore) }
-                catch { clearReferenceView(evictCache: true); self.error = error.localizedDescription; return }
-                if sdrFallback { candidate.hdr?.mode = .sdr }
-                cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
-            } catch {
-                clearReferenceView(evictCache: true)
-                self.error = error.localizedDescription
-                return
-            }
-        }
+        if !validateHDRDecodeOnOpen(
+            url: url, info: info, sdrFallback: sdrFallback, session: session,
+            restoredRecord: &restoredRecord, candidate: &candidate, cameraHDR: &cameraHDR
+        ) { return }
         let opening=UUID(); pendingOpenID=opening
         if candidate.isHDREditing && candidate.hdrCameraAIEnabled {
             activateOpen(url, record: restoredRecord, settings: candidate, isHDR: info != nil, cameraHDR: cameraHDR)
@@ -255,6 +247,40 @@ extension EditorModel {
         }
         importing=false
         activateOpen(url,record:restoredRecord,settings:candidate,isHDR:false,cameraHDR:cameraHDR,sdrFallback:sdrFallback)
+    }
+
+    private func validateHDRDecodeOnOpen(
+        url: URL,
+        info: HDRSourceInfo?,
+        sdrFallback: Bool,
+        session: AdjustmentTransferSession,
+        restoredRecord: inout MacPhotoEditRecord,
+        candidate: inout Adjustments,
+        cameraHDR: inout HDRSourceInfo?
+    ) -> Bool {
+        guard restoredRecord.state != nil, candidate.isHDREditing, let hdrSource = info ?? cameraHDR else {
+            return true
+        }
+        do {
+            try hdrSource.validateEditDecodeVersion(candidate.proRAWDecodeVersion)
+            return true
+        } catch HDRSettings.ModeError.invalidSettings {
+            let message = HDRSettings.ModeError.invalidSettings.localizedDescription
+            guard let cleared = recoverUnusableRecordOnOpen(url, message: message, session: session) else {
+                clearReferenceView(evictCache: true)
+                return false
+            }
+            restoredRecord = cleared
+            do { candidate = try RenderEngine.defaultSettings(for: url, sourceIsHDR: info != nil, defaults: captureSharpeningDefaultsStore) }
+            catch { clearReferenceView(evictCache: true); self.error = error.localizedDescription; return false }
+            if sdrFallback { candidate.hdr?.mode = .sdr }
+            cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
+            return true
+        } catch {
+            clearReferenceView(evictCache: true)
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private func recoverUnusableRecordOnOpen(_ url: URL, message: String, session: AdjustmentTransferSession) -> MacPhotoEditRecord? {

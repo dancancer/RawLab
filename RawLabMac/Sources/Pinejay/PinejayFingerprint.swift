@@ -1,4 +1,5 @@
 import Foundation
+import RawLabKit
 
 /// 松鸦内容指纹（32 位小写十六进制 BLAKE2b-128），与松鸦服务端 `server/pinejay/content.py` 逐字节一致：
 /// 先写入十进制字节长度与 `:`，文件 <= 256 KB 时读全文，否则只读头、中、尾三段各 64 KB。
@@ -12,7 +13,7 @@ enum PinejayFingerprint {
         var errorDescription: String? {
             switch self {
             case .unreadableFile(let url):
-                return "无法读取文件以校验指纹：\(url.lastPathComponent)"
+                return L10n.format("无法读取文件以校验指纹：%@", url.lastPathComponent)
             }
         }
     }

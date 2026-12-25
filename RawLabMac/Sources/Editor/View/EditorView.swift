@@ -130,61 +130,33 @@ struct EditorView: View {
     private var fileBrowser: some View {
         let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
         let canPaste = model.adjustmentClipboard != nil && !model.exporting
-        let canAdd = !model.exporting && !model.importing
         let localSelected = model.activeRemotePhoto == nil ? model.file : nil
-        return VStack(spacing: 0) {
-            Picker("", selection: $pinejay.source) {
-                Text("本地文件").tag(WorkspaceLibrarySource.localFiles)
-                Text("松鸦图库").tag(WorkspaceLibrarySource.pinejay)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .accessibilityIdentifier("workspace.library.sourcePicker")
-            Divider()
-            if pinejay.source == .localFiles {
-                MacWorkspaceLibrary(library: library, navigation: browser, selected: localSelected,
-                    foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
-                    canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
-                    canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
-                    canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
-                    canAddToCollection: canAdd, addToCollection: addToCollection)
-            } else {
-                PinejaySidebarView(
-                    pinejay: pinejay,
-                    model: model,
-                    foldersOnly: workspaceLayout.mode == .selection,
-                    onPhotoOpened: { workspaceLayout.photoOpened() }
-                )
-            }
-        }
-        .disabled(model.exporting || model.isAgentTakeoverLocked)
+        return PinejayWorkspaceSidebar(pinejay: pinejay, model: model, foldersOnly: workspaceLayout.mode == .selection,
+                                       onPhotoOpened: { workspaceLayout.photoOpened() }) {
+            MacWorkspaceLibrary(library: library, navigation: browser, selected: localSelected,
+                foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
+                canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
+                canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+                canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
+                canAddToCollection: !model.exporting && !model.importing, addToCollection: addToCollection)
+        }.disabled(model.exporting || model.isAgentTakeoverLocked)
     }
 
     @ViewBuilder private var centerPane: some View {
-        if workspaceLayout.mode == .selection {
-            if pinejay.source == .pinejay {
-                PinejaySelectionView(
-                    pinejay: pinejay,
-                    model: model,
-                    onPhotoOpened: { workspaceLayout.photoOpened() }
-                )
+        if workspaceLayout.mode == .selection, pinejay.source == .pinejay {
+            PinejaySelectionView(pinejay: pinejay, model: model, onPhotoOpened: { workspaceLayout.photoOpened() })
                 .disabled(model.exporting || model.isAgentTakeoverLocked)
-            } else {
-                let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
-                let canPaste = model.adjustmentClipboard != nil && !model.exporting
-                let localSelected = model.activeRemotePhoto == nil ? model.file : nil
-                MacWorkspaceSelection(library: library, navigation: browser, selected: localSelected,
-                    open: openWorkspacePhoto, canAdd: !model.exporting && !model.importing, onAdd: addToCollection,
-                    showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } },
-                    canApplySettings: model.canApplySettings,
-                    applySettingsToTargets: { model.confirmApplySettings(to: $0) },
-                    canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
-                    canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
-                    .disabled(model.exporting || model.isAgentTakeoverLocked)
-            }
+        } else if workspaceLayout.mode == .selection {
+            let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+            let canPaste = model.adjustmentClipboard != nil && !model.exporting
+            MacWorkspaceSelection(library: library, navigation: browser, selected: model.activeRemotePhoto == nil ? model.file : nil,
+                open: openWorkspacePhoto, canAdd: !model.exporting && !model.importing, onAdd: addToCollection,
+                showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } },
+                canApplySettings: model.canApplySettings,
+                applySettingsToTargets: { model.confirmApplySettings(to: $0) },
+                canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+                canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
+                .disabled(model.exporting || model.isAgentTakeoverLocked)
         } else {
             ObservationBoundary { photoPane }
         }
@@ -200,16 +172,7 @@ struct EditorView: View {
         }
         .onChange(of: model.busy || model.importing || model.exporting || model.aiState.isRunning, initial: true) { _, busy in photoPreviews.isEditorBusy = busy }
         .onChange(of: photoPreviews.isRunningAIThumbnail || photoPreviews.aiPreparationProgress != nil, initial: true) { _, active in model.previewThumbnailAIRunning = active }
-        .onAppear {
-            let controller = pinejay
-            model.onLocalEditCommitted = { [weak controller] record, remote in
-                controller?.handleLocalEditCommitted(record, activePhoto: remote)
-            }
-            model.onRemotePhotoCleared = { [weak controller] in
-                guard let controller else { return }
-                Task { await controller.originalCache.setActive(libraryID: nil, fingerprint: nil) }
-            }
-        }
+        .onAppear { pinejay.attach(to: model) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             photoPreviews.refresh()
             model.markAgentWindowActive()

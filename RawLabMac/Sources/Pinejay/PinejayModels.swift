@@ -1,4 +1,5 @@
 import Foundation
+import RawLabKit
 
 enum PinejayCacheLimitGB: Int, CaseIterable, Identifiable, Sendable {
     case gb5 = 5
@@ -18,6 +19,10 @@ enum PinejayCacheLimitGB: Int, CaseIterable, Identifiable, Sendable {
 enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
     case invalidServerURL
     case desktopTokenModeUnsupported
+    case serverTooOld
+    case externalHTTPBlocked
+    case crossOriginRejected
+    case diskFull
     case unauthorized
     case wrongPassword
     case tooManyAttempts(retryAfter: Int?)
@@ -33,34 +38,42 @@ enum PinejayAPIError: Error, LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidServerURL:
-            return "请输入正确的松鸦地址（http:// 或 https://）。"
+            return L10n.text("请输入正确的松鸦地址（http:// 或 https://）。")
         case .desktopTokenModeUnsupported:
-            return "桌面版松鸦暂不支持连接，请连接设置了密码的松鸦服务。"
+            return L10n.text("桌面版松鸦暂不支持连接，请连接设置了密码的松鸦服务。")
+        case .serverTooOld:
+            return L10n.text("当前松鸦版本过旧，请先更新松鸦后再试。")
+        case .externalHTTPBlocked:
+            return L10n.text("无法通过明文 HTTP 连接外网域名，请改用 https:// 或局域网 IP 地址。")
+        case .crossOriginRejected:
+            return L10n.text("松鸦返回了跨站点或降级跳转地址，为保护令牌已拦截。")
+        case .diskFull:
+            return L10n.text("本机磁盘空间不足，无法下载原图，请先清理空间。")
         case .unauthorized:
-            return "松鸦登录已失效，请在设置或侧栏重新连接。"
+            return L10n.text("松鸦登录已失效，请在设置或侧栏重新连接。")
         case .wrongPassword:
-            return "密码不正确，请重新输入。"
+            return L10n.text("密码不正确，请重新输入。")
         case .tooManyAttempts(let retry):
             if let retry, retry > 0 {
-                return "密码尝试次数过多，请 \(retry) 秒后再试。"
+                return L10n.format("密码尝试次数过多，请 %@ 秒后再试。", String(retry))
             }
-            return "密码尝试次数过多，请稍后再试。"
+            return L10n.text("密码尝试次数过多，请稍后再试。")
         case .folderOffline:
-            return "这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。"
+            return L10n.text("这个文件夹现在没有连上，只能看缩略图，无法下载原图编辑。")
         case .fileMissing:
-            return "松鸦磁盘上找不到这张照片的原文件。"
+            return L10n.text("松鸦磁盘上找不到这张照片的原文件。")
         case .fileChanged:
-            return "这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。"
+            return L10n.text("这张照片在磁盘上已被改动，松鸦尚未重新索引，请稍后再试。")
         case .fingerprintMismatch:
-            return "下载的原图指纹核对不通过，文件可能已变动或下载不完整，请重试。"
+            return L10n.text("下载的原图指纹核对不通过，文件可能已变动或下载不完整，请重试。")
         case .noSupportedFile:
-            return "这张照片没有可供下载的原文件。"
+            return L10n.text("这张照片没有可供下载的原文件。")
         case .serverError(_, _, let message):
             return message
         case .network(let detail):
-            return "无法连接到松鸦：\(detail)"
+            return L10n.format("无法连接到松鸦：%@", detail)
         case .invalidResponse:
-            return "松鸦返回了无法识别的数据。"
+            return L10n.text("松鸦返回了无法识别的数据。")
         }
     }
 }
@@ -73,7 +86,11 @@ struct PinejayErrorEnvelope: Decodable, Sendable {
     }
     struct Details: Decodable, Sendable {
         let retryAfter: Int?
-        enum CodingKeys: String, CodingKey { case retryAfter = "retry_after" }
+        let parameter: String?
+        enum CodingKeys: String, CodingKey {
+            case retryAfter = "retry_after"
+            case parameter
+        }
     }
     let error: Body
 }
@@ -372,7 +389,7 @@ struct PinejayPhotoDetail: Decodable, Equatable, Sendable {
     }
 }
 
-/// 编辑器当前打开的松鸦照片上下文；本地文件树打开时为 nil。
+/// 当前正在画布中编辑的松鸦照片薄上下文（做法 B）。
 struct ActivePinejayPhoto: Equatable, Sendable {
     let libraryID: String
     let photoID: Int
@@ -385,7 +402,8 @@ struct ActivePinejayPhoto: Equatable, Sendable {
     let cacheURL: URL
 
     var displayStem: String {
-        URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        let stem = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        return stem.isEmpty ? fileName : stem
     }
 }
 
@@ -398,5 +416,35 @@ struct PinejayDownloadProgress: Equatable, Sendable {
     var fraction: Double? {
         guard totalBytes > 0 else { return nil }
         return min(1.0, max(0.0, Double(receivedBytes) / Double(totalBytes)))
+    }
+}
+
+enum WorkspaceSource: String, CaseIterable, Identifiable, Sendable {
+    case local
+    case pinejay
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .local: return L10n.text("本地文件")
+        case .pinejay: return L10n.text("松鸦图库")
+        }
+    }
+}
+
+enum PinejayBrowseCategory: String, CaseIterable, Identifiable, Sendable {
+    case folders
+    case albums
+    case trips
+    case starred
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .folders: return L10n.text("文件夹")
+        case .albums: return L10n.text("相册")
+        case .trips: return L10n.text("旅行")
+        case .starred: return L10n.text("星标")
+        }
     }
 }

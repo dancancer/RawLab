@@ -130,7 +130,7 @@ extension EditorModel {
         let panel = NSSavePanel()
         panel.title = L10n.text("导出调整参数 JSON…")
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = file.deletingPathExtension().lastPathComponent + "-transfer.json"
+        panel.nameFieldStringValue = (displayFileStem ?? file.deletingPathExtension().lastPathComponent) + "-transfer.json"
         guard panel.runModal() == .OK, let output = panel.url else { return }
         do {
             let data = try exportAdjustmentTransferData()

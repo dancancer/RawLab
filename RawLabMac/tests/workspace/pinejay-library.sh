@@ -5,8 +5,14 @@ source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_native_env
 rawlab_mac_make_temp_dir OUT rawlab-mac-pinejay
 
-rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
+rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     -parse-as-library \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayFingerprint.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayConnectionStore.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayClient.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayOriginalCache.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayThumbnailCache.swift" \
+    "$ROOT/RawLabMac/Sources/Pinejay/PinejayLibraryController.swift" \
     "$ROOT/RawLabMac/tests/workspace/PinejayLibraryTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 

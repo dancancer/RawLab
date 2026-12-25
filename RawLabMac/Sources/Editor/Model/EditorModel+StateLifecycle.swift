@@ -317,9 +317,32 @@ extension EditorModel {
     }
     var displayFileTooltip: String? {
         if let remote = activeRemotePhoto {
-            return "\(remote.fileName) · 松鸦图库"
+            return L10n.format("%@ · 松鸦图库", remote.fileName)
         }
         return file?.path
+    }
+    func displayFileName(for url: URL) -> String {
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if let remote = activeRemotePhoto,
+           remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path == canonical {
+            return remote.fileName
+        }
+        if let mapped = remoteDisplayNamesByPath[canonical] {
+            return mapped
+        }
+        return url.lastPathComponent
+    }
+    func displayFileName(forPath path: String) -> String {
+        guard path.hasPrefix("/") else { return path }
+        return displayFileName(for: URL(fileURLWithPath: path))
+    }
+    func isRemoteCachedURL(_ url: URL) -> Bool {
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if let remote = activeRemotePhoto,
+           remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path == canonical {
+            return true
+        }
+        return remoteDisplayNamesByPath[canonical] != nil
     }
     var file: URL? {
         get { documentState.file }

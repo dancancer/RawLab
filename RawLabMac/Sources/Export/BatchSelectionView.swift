@@ -125,8 +125,8 @@ struct BatchSelectionView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(L10n.text("同步调整范围")).font(.title2.weight(.semibold))
             HStack {
-                Text(L10n.format("来源：%@", model.file?.lastPathComponent ?? ""))
-                if let url = model.file { PhotoLocationButton(url: url) }
+                Text(L10n.format("来源：%@", model.displayFileName ?? ""))
+                if let url = model.file, model.activeRemotePhoto == nil { PhotoLocationButton(url: url) }
             }
             let source = model.file.flatMap { try? MacBatchExportItem.resourceKey($0) }
             let count = model.batchSelection.targets(excluding: source).count

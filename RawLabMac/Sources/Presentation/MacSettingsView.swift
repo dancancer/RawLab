@@ -52,7 +52,7 @@ struct MacSettingsView: View {
 
             MacPinejaySettingsTab(pinejay: runtime.pinejay, model: runtime.model)
                 .tabItem {
-                    Label("松鸦图库", systemImage: "photo.on.rectangle.angled")
+                    Label(L10n.text("松鸦图库"), systemImage: "photo.on.rectangle.angled")
                 }
                 .tag(MacSettingsTab.pinejay)
 

@@ -47,10 +47,6 @@ extension EditorModel {
                 pendingMigrationClearToken = nil
             }
             if let state = saved.state { recordSavedLookChange(from: previous, to: state) }
-            if let remote = activeRemotePhoto,
-               saved.identity.path == remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path {
-                onLocalEditCommitted?(saved, remote)
-            }
             shareCompletedEditPreview()
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
@@ -102,11 +98,6 @@ extension EditorModel {
                         }
                         if let state = finalOutcome.saved?.state {
                             self.recordSavedLookChange(from: previous, to: state)
-                        }
-                        if let saved = finalOutcome.saved,
-                           let remote = self.activeRemotePhoto,
-                           saved.identity.path == remote.cacheURL.resolvingSymlinksInPath().standardizedFileURL.path {
-                            self.onLocalEditCommitted?(saved, remote)
                         }
                         self.shareCompletedEditPreview()
                         if !self.hasPendingEditCommits {

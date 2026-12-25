@@ -238,7 +238,7 @@ extension EditorView {
             VStack(spacing: 16) {
                 if model.busy {
                     ProgressView().controlSize(.regular)
-                    Text(model.file?.lastPathComponent ?? L10n.text("照片")).font(.headline).lineLimit(1)
+                    Text(model.displayFileName ?? L10n.text("照片")).font(.headline).lineLimit(1)
                 } else if model.aiState.isRunning {
                     ProgressView().controlSize(.regular)
                     Text(model.aiState.progressTitle).font(.headline)
