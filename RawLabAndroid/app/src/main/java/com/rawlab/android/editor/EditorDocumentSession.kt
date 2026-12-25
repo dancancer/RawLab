@@ -300,6 +300,8 @@ internal class EditorDocumentSession(
                         }
                         actions.finishAdjustmentClose()
                         actions.releaseDeferredCollections()
+                        // 提交期间 controlsEnabled 为假，新到或去抖到期的视口尺寸会被跳过，提交结束时补上。
+                        actions.updatePreviewSize(actions.requestedPreviewLongEdge())
                         actions.scheduleDetailIfNeeded()
                     }
                 }
