@@ -74,6 +74,7 @@
    ```
 
    - **门禁判断**：`version`、`docs`、`metal-toolchain`（调用 `lutools/cmake/generate_metal_libraries.py --probe`，缺失时运行 `xcodebuild -downloadComponent MetalToolchain`）、`mac-compile`（含 `RAWLAB_RUM`）与 `models-macos|ios` 须全部打印 `PASS` 并退出 `0`；SwiftPM 缓存位于 `<worktree>/.cache/tmp/release-preflight`（可用 `RAWLAB_PREFLIGHT_CACHE` 覆盖），发布后随 worktree 删除。
+   - **切 `release/*` 前核对 Linux 测试版的清单**：发布说明和中英文用户手册里“还没有的功能”与“还没测过”的内容要和本次版本一致，例如“选择主体”是否已经提供。打 Tag 后手册已封进源码归档，说明也会写进更新信息，来不及再改。
 
 4. **CI 手动 `full` 与 `build` 门禁错峰派发**（若需手动触发 `.github/workflows/ci.yml`）：
    - 先派发 `platform=macos checks=full`（`cold=true`，完成后保存原生缓存），待其 `Save successful native dependencies` 完成或跳过后再派发 `platform=macos checks=build`，避免冷编争用托管并发额度；不同 `(platform, checks)` 互不取消，同一组合重复派发会取消前次。自动触发的 `release/*` / `hotfix/*` / `-> main` PR 默认走 `checks=full`（`cold=false` 复用精确缓存）。
@@ -289,7 +290,6 @@
    **门禁判断**：5 个网络均打印 `PASS ... on WebGPU`，测试显示 `Passed`（显示 `Skipped` 表示没有可用显卡，不算通过）。Vulkan 看到多块显卡时 AI 不启用，要按 [Linux 文档](../../RawLabLinux/README.md#ai-降噪) 指定一块。
 6. **桌面真实启动**：把 AppImage 复制到带实体 GPU 的 Linux 桌面，`chmod +x` 后双击或从终端打开；确认初始无内置模型、打开 RAW、调整并导出，在界面触发一次模型下载并跑通 AI 降噪。
 7. **取回产物**：把两个文件放入 `$DIST/`，用 `shasum -a 256` 核对 AppImage 与第 2 步记下的值一致；显卡型号、驱动版本与各步结果写入 `BUILD-PROVENANCE.json`，本次没有测到的显卡厂商和双显卡电脑写为未覆盖。
-   - 发布说明和两份用户手册里“还没有的功能”与“还没测过”的清单，要和本次版本逐项核对，例如“选择主体”是否已经随这一版提供。
    - AppImage 没有签名，应用也不会自动更新。发布说明里写明用户用同一发布页的 `SHA256SUMS.txt` 核对：两个文件放在同一目录后运行 `sha256sum -c --ignore-missing SHA256SUMS.txt`。
 
 ---
