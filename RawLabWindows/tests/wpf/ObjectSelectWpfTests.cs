@@ -431,7 +431,8 @@ public sealed partial class ObjectSelectWpfTests
             Directory.Exists(dir)
                 ? Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
                     .Where(p => !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) &&
-                                !p.EndsWith("-shm", StringComparison.OrdinalIgnoreCase))
+                                !p.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) &&
+                                !(p.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) && new FileInfo(p).Length == 0))
                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(p => Path.GetRelativePath(dir, p), ReadSharedBytes, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
