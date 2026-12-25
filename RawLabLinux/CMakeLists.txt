@@ -126,6 +126,9 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController.cpp
     Bridge/LocalTools/LocalToolsController+Adjustments.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
+    Bridge/SubjectMask/SubjectMaskTypes.h
+    Bridge/SubjectMask/SubjectMaskModels.h
+    Bridge/SubjectMask/SubjectMaskModels.cpp
     Bridge/Workflow/AdjustmentTransferBridge.h
     Bridge/Workflow/AdjustmentTransferBridge.cpp
     Bridge/Workflow/AdjustmentTransferBridge+Apply.cpp
@@ -437,6 +440,14 @@ target_compile_definitions(ai_ui_tests PRIVATE
 )
 target_link_libraries(ai_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
+
+foreach(test subject_mask_models_tests)
+    qt_add_executable(${test} tests/subject/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 qt_add_executable(camera_import_store_tests tests/camera_import_store_tests.cpp)
 target_compile_options(camera_import_store_tests PRIVATE -Wall -Wextra)
