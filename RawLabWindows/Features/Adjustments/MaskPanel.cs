@@ -302,6 +302,17 @@ public sealed partial class MaskPanel : StackPanel
         SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
     }
 
+    /// <summary>供 Undo/Redo 选中恢复回来的图层，不触发关闭「选择物体」工具。</summary>
+    internal void SelectLayerFromHistory(int layerIndex, LocalMaskStackSettings currentStack)
+    {
+        if (layerIndex < 0 || layerIndex >= currentStack.Layers.Count) return;
+        selectedLayerIndex = layerIndex;
+        selectedComponentIndex = currentStack.Layers[layerIndex].Components.Count > 0 ? 0 : -1;
+        if (!stack.Equals(currentStack)) return;
+        Refresh(stack, sourceIdentity, isHdr);
+        SelectionChanged?.Invoke(selectedLayerIndex, selectedComponentIndex);
+    }
+
     private void WireParameterRows()
     {
         amountRow.Changed += (val, interactive) => UpdateLayer(l => l.With(amount: val), commit: !interactive);
