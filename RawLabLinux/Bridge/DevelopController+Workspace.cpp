@@ -10,9 +10,21 @@
 namespace rawlab {
 namespace {
 
+// 这几组数值存盘时只留四位小数，编辑里的（例如色轮拖出来的）更细。两边都按存下来的样子比，
+// 否则自己刚存的内容也会被当成别的程序改的。
+SdrDevelopParams asStored(SdrDevelopParams p) {
+    p.toneCurve = ToneCurveState::fromStoreJson(p.toneCurve.toStoreJson());
+    p.colorGrading = ColorGradingState::fromStoreJson(p.colorGrading.toStoreJson());
+    p.hsl = HslState::fromStoreJson(p.hsl.toStoreJson());
+    for (double* v : {&p.captureSharpening.radius, &p.captureSharpening.threshold, &p.captureSharpening.cornerBoost}) {
+        *v = std::round(*v * 10000.0) / 10000.0;
+    }
+    return p;
+}
+
 bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool isRaster, bool isX3f) {
-    SdrDevelopParams pa = a.params;
-    SdrDevelopParams pb = b.params;
+    SdrDevelopParams pa = asStored(a.params);
+    SdrDevelopParams pb = asStored(b.params);
     pa.rasterInput = isRaster;
     pb.rasterInput = isRaster;
     pa.x3fInput = isX3f;
@@ -209,9 +221,9 @@ void DevelopController::setAutoSaveTimerEnabled(bool enabled) {
 }
 
 void DevelopController::handleExternalEditsSignal() {
-    if (editStore_.inFlightSaveCount() > 0u) {
-        // Drain in-flight async saves before inspecting disk state so we never
-        // race our own commit or resurrect a pre-save snapshot.
+    if (handledSaveEpoch_ != queuedSaveEpoch_) {
+        // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
+        // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
         deferredExternalEditsCheck_ = true;
         return;
     }

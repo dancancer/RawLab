@@ -66,7 +66,7 @@ void DevelopController::enqueueAsyncSaveCurrent() {
     const uint64_t savedPhotoEpoch = photoEpoch_;
     const uint64_t savedGen = editGeneration_;
     QPointer<DevelopController> self(this);
-    editStore_.enqueueSaveAsync(
+    queuedSaveEpoch_ = editStore_.enqueueSaveAsync(
         pathSnapshot,
         stateSnapshot,
         rasterSnapshot,
@@ -97,7 +97,7 @@ void DevelopController::enqueueAsyncSaveCurrent() {
 }
 
 void DevelopController::handleAsyncSaveCompleted(
-    uint64_t /*epoch*/,
+    uint64_t epoch,
     const QString& photoPath,
     bool ok,
     bool skipped,
@@ -107,6 +107,7 @@ void DevelopController::handleAsyncSaveCompleted(
     uint64_t savedGeneration,
     const DarkroomState& stateSnapshot
 ) {
+    handledSaveEpoch_ = epoch;
     if (ok && !skipped && writeStamp.valid && storeWatcher_) {
         storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
     }
@@ -136,7 +137,7 @@ void DevelopController::handleAsyncSaveCompleted(
         }
         emit persistenceChanged();
     }
-    if (deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
+    if (deferredExternalEditsCheck_ && handledSaveEpoch_ == queuedSaveEpoch_) {
         evaluateExternalEditsChange();
     }
 }
@@ -184,7 +185,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     if (emitSignals) {
         emit persistenceChanged();
     }
-    if (emitSignals && deferredExternalEditsCheck_ && editStore_.inFlightSaveCount() == 0u) {
+    if (emitSignals && deferredExternalEditsCheck_ && handledSaveEpoch_ == queuedSaveEpoch_) {
         evaluateExternalEditsChange();
     }
     return ok;

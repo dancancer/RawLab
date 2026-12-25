@@ -613,6 +613,117 @@ private slots:
                  "Newer edit made while async save completion was queued must not be lost");
     }
 
+    // 自己的保存已经写完、结果还排在界面线程的事件队列里时检查磁盘。
+    // drainPendingSaves 只等保存线程，不处理事件，每次都正好停在这个时刻。
+    void ownSaveIsNotTakenForAnExternalEdit() {
+        QTemporaryDir photoDir;
+        QVERIFY(photoDir.isValid());
+        const QString photo = photoDir.filePath(QStringLiteral("own_save.png"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("golden-raster.png")), photo));
+        rawlab::DevelopController controller;
+        controller.setGpuMode(SONY2FUJI_GPU_OFF);
+        controller.setPreviewLongEdge(256);
+        controller.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.settledEpoch() > 0u, 15000);
+        QSignalSpy banner(&controller, &rawlab::DevelopController::externalReloadChanged);
+        rawlab::EditStoreBridge disk;
+        disk.setDataDir(testDataDir_->path());
+        const auto storedEv = [&] {
+            rawlab::CatalogRepository catalog;
+            rawlab::DarkroomState state{};
+            return disk.loadPhotoEdit(photo, catalog, state, nullptr, true) ? static_cast<double>(state.params.exposureEv) : 0.0;
+        };
+        const auto saveWithoutNoting = [&](double ev) {
+            controller.setExposureEv(ev, false);
+            return controller.drainPendingSaves(5000) && storedEv() == static_cast<double>(static_cast<float>(ev));
+        };
+
+        // 保存之后没有新改动、又改了一次、连着两次保存都没登记，三种时刻都不提示。
+        QVERIFY(saveWithoutNoting(0.25));
+        controller.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QCOMPARE(banner.count(), 0);
+        QVERIFY(saveWithoutNoting(0.5));
+        controller.setExposureEv(0.75, false);
+        controller.checkExternalStoreNow();
+        QCOMPARE(banner.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(storedEv(), 0.75, 5000);  // 自动保存照常继续
+        QVERIFY(saveWithoutNoting(1.0));
+        QVERIFY(saveWithoutNoting(1.25));
+        controller.checkExternalStoreNow();
+        QTest::qWait(600);  // 再过一次 450 毫秒的定时检查
+        QCOMPARE(banner.count(), 0);
+        QCOMPARE(controller.exposureEv(), 1.25);
+
+        // 同一时刻别的程序真的改了：没有新改动就直接换成它的。
+        QVERIFY(saveWithoutNoting(1.5));
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), photo, -0.5));
+        controller.checkExternalStoreNow();
+        QTRY_COMPARE_WITH_TIMEOUT(controller.exposureEv(), -0.5, 5000);
+        QCOMPARE(banner.count(), 0);
+
+        // 有新改动就提示，两边都不覆盖。
+        QVERIFY(saveWithoutNoting(1.75));
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), photo, -0.75));
+        controller.setExposureEv(2.0, false);
+        controller.checkExternalStoreNow();
+        QTRY_VERIFY_WITH_TIMEOUT(controller.externalReloadBannerVisible(), 5000);
+        QTest::qWait(400);
+        QCOMPARE(controller.exposureEv(), 2.0);
+        QCOMPARE(storedEv(), -0.75);
+    }
+
+    // 存盘只留四位小数的数值：存下来的和编辑里的差一点尾数，不能因此当成别的程序改的。
+    void ownRoundedSaveIsNotTakenForAnExternalEdit_data() {
+        QTest::addColumn<int>("setting");
+        const char* names[] = {"colour wheel", "hsl", "parametric curve", "sharpening radius", "sharpening threshold", "corner boost"};
+        for (int i = 0; i < 6; ++i) QTest::newRow(names[i]) << i;
+    }
+
+    void ownRoundedSaveIsNotTakenForAnExternalEdit() {
+        QFETCH(int, setting);
+        QTemporaryDir photoDir;
+        const QString photo = photoDir.filePath(QStringLiteral("rounded.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photo));
+        rawlab::DevelopController c;
+        c.setGpuMode(SONY2FUJI_GPU_OFF);
+        c.setPreviewLongEdge(256);
+        c.openFile(photo);
+        QTRY_VERIFY_WITH_TIMEOUT(c.settledEpoch() > 0u, 15000);
+        QSignalSpy banner(&c, &rawlab::DevelopController::externalReloadChanged);
+
+        c.setExposureEv(0.5, false);
+        switch (setting) {
+            case 0: c.setGradingWheel(1, 58.240512, 75.994433, false); break;
+            case 1: c.setHslValue(0, 0, 33.333333, false); break;
+            case 2: c.setParametricLights(33.333333, false); break;
+            case 3: c.setCaptureSharpeningRadius(0.73333333, false); break;
+            case 4: c.setCaptureSharpeningThreshold(33.33333, false); break;
+            default: c.setCaptureSharpeningCornerBoost(0.33333333, false); break;
+        }
+        const int steps = c.undoCount();
+        QVERIFY(steps >= 2);
+        QVERIFY(c.drainPendingSaves(5000));
+        c.checkExternalStoreNow();
+        QCoreApplication::processEvents();
+        QCOMPARE(c.undoCount(), steps);  // 当成外部编辑的话，撤销历史会被清空
+
+        QVERIFY(c.drainPendingSaves(5000));
+        c.setExposureEv(0.75, false);
+        c.checkExternalStoreNow();
+        QCOMPARE(banner.count(), 0);
+        QVERIFY(c.drainPendingSaves(5000));
+        c.setExposureEv(1.0, false);
+        c.checkExternalStoreNow();
+        QCoreApplication::processEvents();  // 上一次保存登记时，手里已有新的改动
+        QCOMPARE(banner.count(), 0);
+
+        QVERIFY(writeNativeExposureEdit(testDataDir_->path(), photo, -0.5));
+        c.checkExternalStoreNow();
+        QTRY_VERIFY_WITH_TIMEOUT(c.externalReloadBannerVisible(), 5000);
+        QCOMPARE(c.exposureEv(), 1.0);
+    }
+
 private:
     std::unique_ptr<QTemporaryDir> testDataDir_;
 };

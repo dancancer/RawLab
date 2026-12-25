@@ -133,6 +133,8 @@ private slots:
     void testMasterRecipeCurveHslGradingLifecycle();
     void testEditsDbRoundTripAndCliInterop();
     void testUndoRedoMultiStepAndGestureCoalescing();
+    void testAStepThatChangesNothingLeavesTheHistoryAlone_data();
+    void testAStepThatChangesNothingLeavesTheHistoryAlone();
     void testQmlUiInstantiationAndUndoBindings();
 };
 
@@ -604,6 +606,61 @@ void HistoryCurveColorTests::testUndoRedoMultiStepAndGestureCoalescing() {
     QVERIFY(QTest::qWaitFor([&] { return std::abs(ctrl.exposureEv() + 0.6) < 1e-3; }, 3000));
     QCOMPARE(ctrl.undoCount(), 0);
     QCOMPARE(ctrl.redoCount(), 0);
+}
+
+void HistoryCurveColorTests::testAStepThatChangesNothingLeavesTheHistoryAlone_data() {
+    QTest::addColumn<QString>("end");
+    QTest::addColumn<int>("undone");
+    for (const char* end : {"cancelled", "released", "committed", "replaced"}) {
+        QTest::addRow("%s, full history", end) << QString::fromLatin1(end) << 0;
+        QTest::addRow("%s, steps to redo", end) << QString::fromLatin1(end) << 3;
+    }
+}
+
+// 记步骤要给历史腾位置：满 100 步时丢最早一步，还会清掉重做。放弃或最后没有改动的步骤，要把这些都还回来。
+void HistoryCurveColorTests::testAStepThatChangesNothingLeavesTheHistoryAlone() {
+    QFETCH(QString, end);
+    QFETCH(int, undone);
+    constexpr int kSteps = static_cast<int>(rawlab::EditHistoryLedger::kMaxSteps);
+    const QString key = QStringLiteral("light.contrast");
+    const auto ev = [](int step) { return static_cast<float>(step) * 0.05f; };
+    rawlab::EditHistoryLedger ledger;
+    rawlab::DarkroomState state{};
+    for (int i = 1; i <= kSteps; ++i) {
+        ledger.recordBeforeMutation(state, {}, {}, false);
+        state.params.exposureEv = ev(i);
+        ledger.finalizeMutation(state);
+    }
+    for (int i = 0; i < undone; ++i) QVERIFY(ledger.undo(state));
+
+    ledger.recordBeforeMutation(state, {}, key, true);
+    state.params.contrast = 0.5f;
+    ledger.finalizeMutation(state);
+    if (end == QStringLiteral("cancelled")) {
+        QVERIFY(ledger.cancelGesture(state));
+    } else {
+        state.params.contrast = 0.0f;
+        if (end == QStringLiteral("released")) {
+            QVERIFY(ledger.endGesture(key, state));
+        } else {
+            // 松手时才落回原值，或者没松手就去改了别的参数又没改动。
+            ledger.recordBeforeMutation(state, {}, end == QStringLiteral("committed") ? key : QStringLiteral("light.shadows"), false);
+            ledger.finalizeMutation(state);
+        }
+    }
+
+    QCOMPARE(state.params.contrast, 0.0f);
+    QCOMPARE(ledger.undoCount(), kSteps - undone);
+    QCOMPARE(ledger.redoCount(), undone);
+    for (int i = kSteps - undone + 1; i <= kSteps; ++i) {
+        QVERIFY(ledger.redo(state));
+        QCOMPARE(state.params.exposureEv, ev(i));
+    }
+    for (int i = kSteps - 1; i >= 0; --i) {
+        QVERIFY(ledger.undo(state));
+        QCOMPARE(state.params.exposureEv, ev(i));
+    }
+    QVERIFY(!ledger.canUndo());
 }
 
 void HistoryCurveColorTests::testQmlUiInstantiationAndUndoBindings() {
