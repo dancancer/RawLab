@@ -129,13 +129,18 @@ internal class EditorSubjectMaskStateHolder(
         val prompt = state.phase as? SubjectMaskPhase.NeedsModel ?: return
         val draft = session.state.value.draft ?: return
         if (state.download != null) return
+        // 问的时候可能还没有网络，或连着无线网。现在按流量计费就先说清楚，再点一次才下载。
+        if (!prompt.metered && dependencies.networkMetered()) {
+            mutableState.update { it.copy(phase = prompt.copy(metered = true), notice = null) }
+            return
+        }
         // 只用刚下载的这一档：下载期间内存可能又够用原来那一档，那样会马上要求再下载一次。
         afterDownload = Request(tool, draft, prompt.level, state.box)
         mutableState.update {
             it.copy(phase = SubjectMaskPhase.Idle, notice = null, download = SubjectMaskDownload(prompt.level, 0, prompt.megabytes))
         }
         downloading = scope.launch {
-            val failure = fetch(prompt.level)
+            val failure = fetch(prompt)
             refreshModels()
             mutableState.update { it.copy(download = null) }
             if (failure == null) detectAfterDownload() else showDownloadFailure(prompt, failure)
@@ -319,9 +324,10 @@ internal class EditorSubjectMaskStateHolder(
     }
 
     /** 成功时返回 null。 */
-    private suspend fun fetch(level: SubjectLevel): SubjectMaskNotice.DownloadFailed? = try {
-        val store = checkNotNull(engineTask.await()).model(level)
-        store.download { bytes ->
+    private suspend fun fetch(prompt: SubjectMaskPhase.NeedsModel): SubjectMaskNotice.DownloadFailed? = try {
+        val store = checkNotNull(engineTask.await()).model(prompt.level)
+        // 离开了工具就不再自己重接。换成按流量计费的网络时要先问过用户。
+        store.download({ session.state.value.maskToolOpen && (prompt.metered || !dependencies.networkMetered()) }) { bytes ->
             mutableState.update { state ->
                 val download = state.download ?: return@update state
                 val done = if (bytes >= store.downloadBytes) download.totalMb else minOf(megabytes(bytes), download.totalMb - 1)
@@ -332,7 +338,7 @@ internal class EditorSubjectMaskStateHolder(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        Log.w(SUBJECT_TAG, "Unable to download the $level model", error)
+        Log.w(SUBJECT_TAG, "Unable to download the ${prompt.level} model", error)
         val known = error as? AiModelException
         SubjectMaskNotice.DownloadFailed(known?.failure ?: AiModelFailure.FILE_SYSTEM, megabytes(known?.requiredBytes ?: 0))
     }

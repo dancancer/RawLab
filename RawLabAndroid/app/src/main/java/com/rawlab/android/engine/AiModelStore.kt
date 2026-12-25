@@ -5,13 +5,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.File
@@ -43,6 +46,10 @@ class AiModelStore internal constructor(
     private val catalogJson: String,
     private val platform: String,
     private val allowLoopbackHttp: Boolean = false,  // 只给测试里的本机服务器用
+    // 这么久一个字节都没来就当作断了。慢但一直有内容的不受影响；重接从断开的地方继续，所以不必等很久。
+    private val stallTimeoutMs: Long = 15_000,
+    // 断了以后隔多久重接。连着这么多次都没有新内容才放弃，最多大约两分钟。
+    private val reconnectPausesMs: List<Long> = listOf(2_000, 5_000, 10_000, 20_000),
 ) {
     private data class Entry(val directory: Boolean, val bytes: Long)
 
@@ -61,7 +68,7 @@ class AiModelStore internal constructor(
     /** 装好的目录，没有时返回 null。只核对文件和大小，摘要在安装时已经核对过。会读磁盘，不要放在界面线程。 */
     fun installedDirectory(): File? = verifiedDirectory(verifyHashes = false)
 
-    /** 模型和没下完的临时文件一共占用的空间，没有时为 0。会读磁盘，不要放在界面线程。 */
+    /** 模型和没下完的部分一共占用的空间，没有时为 0。会读磁盘，不要放在界面线程。 */
     fun usedBytes(): Long = root.walkTopDown().filter(File::isFile).sumOf(File::length)
 
     private fun verifiedDirectory(verifyHashes: Boolean): File? = try {
@@ -70,8 +77,13 @@ class AiModelStore internal constructor(
         null
     }
 
-    /** 下载、核对并安装；已经完好地装着时直接返回。取消或失败时不留下半成品，原来装好的包不受影响。 */
-    suspend fun download(onProgress: (completedBytes: Long) -> Unit = {}) = installing.withLock {
+    /**
+     * 下载、核对并安装；已经完好地装着时直接返回。连接断了会自己重接，每次重接前问一下 [mayReconnect]。
+     * 取消或网络不通时留下已经下好的部分，下一次从那里继续。原来装好的包不受影响。
+     */
+    suspend fun download(
+        mayReconnect: () -> Boolean = { true }, onProgress: (completedBytes: Long) -> Unit = {},
+    ) = installing.withLock {
         withContext(Dispatchers.IO) {
             // 排队时别处可能已经装好。再装一次要换掉目录，会打断正在读它的识别。
             if (verifiedDirectory(verifyHashes = true) != null) {
@@ -82,11 +94,11 @@ class AiModelStore internal constructor(
                 }
                 return@withContext
             }
-            wrapping(AiModelFailure.FILE_SYSTEM) { prepareRoot() }
-            val archive = temporary(".download-")
+            val archive = partialArchive()
+            wrapping(AiModelFailure.FILE_SYSTEM) { prepareRoot(archive) }
             val staging = temporary(".staging-")
             try {
-                fetch(archive, onProgress)
+                fetch(archive, mayReconnect, onProgress)
                 wrapping(AiModelFailure.DAMAGED) {
                     DomainNative.nativeAiModelVerifyArchive(archive.path, descriptorJson)
                 }
@@ -96,22 +108,27 @@ class AiModelStore internal constructor(
                 }
                 ensureActive()
                 publish(staging)
-            } finally {
                 archive.delete()
+            } catch (error: AiModelException) {
+                // 内容不对、磁盘写满的留着没有用。
+                if (error.failure != AiModelFailure.NETWORK && error.failure != AiModelFailure.SERVER) archive.delete()
+                throw error
+            } finally {
                 staging.deleteRecursively()
             }
         }
     }
 
-    /** 清掉上次升级没来得及删的旧包。与 [download] 不同，绝不联网：包已损坏时也不会悄悄重新下载。 */
+    /** 清掉上次升级没来得及删的旧包，和旧包没下完的部分。与 [download] 不同，绝不联网：包已损坏时也不会悄悄重新下载。 */
     suspend fun finishUpgrade() = installing.withLock {
-        withContext(Dispatchers.IO) { if (installedDirectory() != null) discardLeftovers() }
+        withContext(Dispatchers.IO) { if (installedDirectory() != null) discardLeftovers() else discardPartials(partialArchive()) }
     }
 
     suspend fun remove() = installing.withLock {
         withContext(Dispatchers.IO) {
-            // 下载途中进程被杀会留下几十 MB 的临时文件，用户删除模型时也要一起清掉。
+            // 没下完的部分有几十 MB，用户删除模型时也要一起清掉。
             wrapping(AiModelFailure.FILE_SYSTEM) { DomainNative.nativeAiModelCleanupStaleTemp(root.path) }
+            discardPartials()
             packageDirectories().forEach(::discard)
         }
     }
@@ -123,29 +140,69 @@ class AiModelStore internal constructor(
 
     private fun temporary(prefix: String) = File(root, prefix + UUID.randomUUID())
 
-    private fun prepareRoot() {
+    // 和 Linux、Windows 同名：带校验值，换了模型包不会接错；没有点开头，核心清理残留时不会删掉它。
+    private fun partialArchive() = File(root, PARTIAL_PREFIX + descriptor.getString("archiveSha256"))
+
+    private fun prepareRoot(archive: File) {
         if (!root.isDirectory && !root.mkdirs()) throw IOException("Unable to create $root")
         // 上次异常退出留下的临时文件先清掉，再计算剩余空间。
         DomainNative.nativeAiModelCleanupStaleTemp(root.path)
-        val missing = DomainNative.nativeAiModelMissingDiskSpace(root.path, descriptorJson, DISK_SPACE_MARGIN_BYTES)
+        discardPartials(archive)
+        if (archive.length() > downloadBytes) archive.delete()
+        // 已经下好的部分不用再占空间。
+        val rest = JSONObject(descriptorJson).put("archiveBytes", downloadBytes - archive.length()).toString()
+        val missing = DomainNative.nativeAiModelMissingDiskSpace(root.path, rest, DISK_SPACE_MARGIN_BYTES)
         if (missing > 0) throw AiModelException(AiModelFailure.DISK_SPACE, "Not enough disk space", missing)
     }
 
-    private suspend fun fetch(archive: File, onProgress: (Long) -> Unit) {
+    private suspend fun fetch(archive: File, mayReconnect: () -> Boolean, onProgress: (Long) -> Unit) {
+        // 一开始就连不上的只再试两次，没有网络时很快就能看到原因。
+        var pauses = reconnectPausesMs.take(2)
+        var fruitless = 0
+        // 服务器不肯接着给、又从头发来时，之后收到的都是重复的，不能算有进展，否则可能没完没了地下。
+        var restarted = false
+        while (true) {
+            val done = archive.length()
+            onProgress(done)
+            if (done == downloadBytes) return
+            try {
+                return fetchRest(archive, done, { restarted = true }, onProgress)
+            } catch (error: AiModelException) {
+                if (error.failure != AiModelFailure.NETWORK) throw error
+                if (archive.length() > done && !restarted) {
+                    pauses = reconnectPausesMs
+                    fruitless = 0
+                }
+                delay(pauses.getOrNull(fruitless++) ?: throw error)
+                if (!mayReconnect()) throw error
+            }
+        }
+    }
+
+    private suspend fun fetchRest(archive: File, done: Long, onRestart: () -> Unit, onProgress: (Long) -> Unit) {
         // 不在 http 和 https 之间跳转；GitHub 会跳到另一个 https 地址。
-        val client = OkHttpClient.Builder().followSslRedirects(false)
-            .connectTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
-        val request = Request.Builder().url(descriptor.getString("url")).header("Accept-Encoding", "identity").build()
-        val call = client.newCall(request)
+        // 不留空闲连接：换掉的旧连接若还开着，网络恢复后会把已经在路上的内容再收一遍。
+        val client = OkHttpClient.Builder().followSslRedirects(false).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .connectTimeout(stallTimeoutMs, TimeUnit.MILLISECONDS).readTimeout(stallTimeoutMs, TimeUnit.MILLISECONDS).build()
+        val request = Request.Builder().url(descriptor.getString("url")).header("Accept-Encoding", "identity")
+        if (done > 0) request.header("Range", "bytes=$done-")
+        val call = client.newCall(request.build())
         blockingWithCancel(call::cancel) {
             // 文件先建好再联网，建不了或写不完都是磁盘的问题，不能说成网络问题。
             wrapping(AiModelFailure.FILE_SYSTEM) {
-                FileOutputStream(archive).use { output ->
+                FileOutputStream(archive, true).use { output ->
                     wrapping(AiModelFailure.NETWORK) {
                         call.execute().use { response ->
-                            if (response.code != 200) throw AiModelException(AiModelFailure.SERVER, "HTTP ${response.code}")
+                            val start = startOf(response, done)
                             val body = response.body ?: throw IOException("Empty response")
-                            copyLimited(body.byteStream(), output, onProgress)
+                            val length = body.contentLength()
+                            if (length >= 0 && start + length != downloadBytes)
+                                throw AiModelException(AiModelFailure.DAMAGED, "The archive has the wrong size")
+                            if (start < done) {
+                                onRestart()
+                                wrapping(AiModelFailure.FILE_SYSTEM) { output.channel.truncate(start) }
+                            }
+                            copyLimited(body.byteStream(), output, start, onProgress)
                         }
                     }
                 }
@@ -153,9 +210,18 @@ class AiModelStore internal constructor(
         }
     }
 
-    private fun copyLimited(input: InputStream, output: FileOutputStream, onProgress: (Long) -> Unit) {
+    /** 服务器从哪里开始给。不支持从中间给的会从头给；给错地方时，留着的部分接不上，要删掉重来。 */
+    private fun startOf(response: Response, wanted: Long): Long = when {
+        response.code == 200 -> 0
+        wanted == 0L || response.code != 206 && response.code != 416 ->
+            throw AiModelException(AiModelFailure.SERVER, "HTTP ${response.code}")
+        response.header("Content-Range").orEmpty().startsWith("bytes $wanted-") -> wanted
+        else -> throw AiModelException(AiModelFailure.DAMAGED, "The server cannot continue at $wanted")
+    }
+
+    private fun copyLimited(input: InputStream, output: FileOutputStream, start: Long, onProgress: (Long) -> Unit) {
         val buffer = ByteArray(256 * 1024)
-        var completed = 0L
+        var completed = start
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
@@ -223,7 +289,13 @@ class AiModelStore internal constructor(
     // 上次刚装好就被杀的话，旧包和临时文件还占着空间。
     private fun discardLeftovers() {
         DomainNative.nativeAiModelCleanupStaleTemp(root.path)
+        discardPartials()
         discardOtherVersions()
+    }
+
+    private fun discardPartials(keep: File? = null) {
+        for (file in root.listFiles { file -> file.name.startsWith(PARTIAL_PREFIX) && file != keep }.orEmpty())
+            if (!file.delete()) throw AiModelException(AiModelFailure.FILE_SYSTEM, "Unable to remove $file")
     }
 
     private fun discardOtherVersions() = packageDirectories().filter { it != packageDirectory() }.forEach(::discard)
@@ -238,6 +310,7 @@ class AiModelStore internal constructor(
     private companion object {
         const val DISK_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
         const val TAR_BLOCK = 512
+        const val PARTIAL_PREFIX = "partial-"
         val folderLocks = ConcurrentHashMap<File, Mutex>()
 
         fun tarText(header: ByteArray, offset: Int, length: Int): String {

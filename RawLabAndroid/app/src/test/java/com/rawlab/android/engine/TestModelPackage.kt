@@ -7,41 +7,68 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 
-/** 只认一个地址的本机服务器。[stall] 时发到 [limit] 就停住，直到 [resume]。 */
-internal class TestModelServer(
-    val body: ByteArray, val status: Int = 200, val limit: Int = body.size, val stall: Boolean = false,
-) : AutoCloseable {
+/**
+ * 对一次请求的回答。发完 [sent] 就断开；[stall] 时改为停住，直到 [TestModelServer.resume]；[keepOpen] 时等客户端来断开。
+ * [everyMs] 不为 0 时一小段一小段地发。
+ */
+internal class TestModelReply(
+    val sent: ByteArray, val status: Int = 200, val length: Int? = sent.size, val range: String? = null,
+    val stall: Boolean = false, val rest: ByteArray = ByteArray(0), val everyMs: Long = 0, val keepOpen: Boolean = false,
+)
+
+/** 只认一个地址的本机服务器。[reply] 收到的是请求从第几个字节开始，没有要求时为 null；它返回 null 时不回答就断开。 */
+internal class TestModelServer(private val reply: (from: Int?) -> TestModelReply?) : AutoCloseable {
+    /** 不理会从哪里开始的要求，每次都从头发到 [limit]。 */
+    constructor(body: ByteArray, status: Int = 200, limit: Int = body.size, stall: Boolean = false) : this({
+        TestModelReply(body.copyOf(limit), status, body.size, stall = stall, rest = body.copyOfRange(limit, body.size))
+    })
+
     private val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val started = CountDownLatch(1)
     private val resumed = CountDownLatch(1)
+    /** [TestModelReply.keepOpen] 的连接被客户端断开了。 */
+    val hungUp = CountDownLatch(1)
     val url get() = "http://127.0.0.1:${socket.localPort}/model.tar.gz"
+    /** 每次请求从第几个字节开始。 */
+    val requests = CopyOnWriteArrayList<Int?>()
 
     init {
         thread(isDaemon = true) {
             runCatching {
                 while (true) {
                     val client = socket.accept()
-                    runCatching { client.use(::answer) }  // 客户端可能中途断开
+                    // 停住的那一次还占着连接时，也要能回答下一次。
+                    thread(isDaemon = true) { runCatching { client.use(::answer) } }  // 客户端可能中途断开
                 }
             }
         }
     }
 
     private fun answer(client: Socket) {
-        client.getInputStream().bufferedReader().let { while (it.readLine().isNotEmpty()) Unit }
+        val request = client.getInputStream().bufferedReader().let { input -> generateSequence { input.readLine().ifEmpty { null } }.toList() }
+        val from = request.firstOrNull { it.startsWith("Range: bytes=") }?.substringAfter('=')?.removeSuffix("-")?.toInt()
+        requests += from
+        val reply = reply(from) ?: return
         val output = client.getOutputStream()
-        output.write("HTTP/1.1 $status x\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
-        output.write(body, 0, limit)
+        output.write("HTTP/1.1 ${reply.status} x\r\n".toByteArray())
+        if (!reply.keepOpen) output.write("Connection: close\r\n".toByteArray())
+        reply.length?.let { output.write("Content-Length: $it\r\n".toByteArray()) }
+        reply.range?.let { output.write("Content-Range: $it\r\n".toByteArray()) }
+        output.write("\r\n".toByteArray())
+        if (reply.everyMs == 0L) output.write(reply.sent)
+        else reply.sent.asList().chunked(reply.sent.size / 10 + 1).forEach { output.write(it.toByteArray()); Thread.sleep(reply.everyMs) }
         output.flush()
         started.countDown()
-        if (stall) {
+        if (reply.stall) {
             resumed.await()
-            output.write(body, limit, body.size - limit)
+            output.write(reply.rest)
         }
+        if (reply.keepOpen && client.getInputStream().read() < 0) hungUp.countDown()
     }
 
     fun resume() = resumed.countDown()
@@ -66,13 +93,13 @@ internal class TestModelArchive(val files: Map<String, ByteArray>, extra: Map<St
         }
     }.toByteArray()
 
-    /** [claimedBytes] 让清单里的文件看起来比实际大，用来装不下。 */
-    fun catalog(url: String, claimedBytes: Long = 0): String {
+    /** [claimedBytes] 让清单里的文件看起来比实际大，[archiveBytes] 让压缩包看起来更大，用来装不下。 */
+    fun catalog(url: String, claimedBytes: Long = 0, archiveBytes: Long = bytes.size.toLong()): String {
         val entries = files.map { (name, content) ->
             JSONObject().put("path", name).put("kind", "file").put("bytes", content.size + claimedBytes).put("sha256", sha256(content))
         }
         val descriptor = JSONObject().put("schemaVersion", 1).put("platform", KEY).put("url", url)
-            .put("archiveName", "model.tar.gz").put("archiveSha256", sha256(bytes)).put("archiveBytes", bytes.size)
+            .put("archiveName", "model.tar.gz").put("archiveSha256", sha256(bytes)).put("archiveBytes", archiveBytes)
             .put("manifestSha256", sha256(files.getValue("manifest.json")))
             .put("unpackedBytes", files.values.sumOf { it.size + claimedBytes })
             .put("entries", JSONArray(entries))
