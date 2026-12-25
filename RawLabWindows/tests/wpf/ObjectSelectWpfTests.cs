@@ -449,7 +449,7 @@ public sealed class ObjectSelectWpfTests
         var afterSnapshot = SnapshotEdits(window.Paths.EditsDirectory);
         var afterRecord = window.EditStoreInstance.ReadState(editor.Photo("a.png"));
         Assert.Equal(beforeHistoryId, window.TransferSessionForTests.PhotoHistoryID(editor.Photo("a.png"), undo: true));
-        Assert.Equal(beforeRecord.Edit, afterRecord.Edit);
+        Assert.True(beforeRecord.SameAs(afterRecord));
         Assert.Equal(beforeSnapshot.Keys, afterSnapshot.Keys);
         foreach (var (name, bytes) in beforeSnapshot)
             Assert.Equal(bytes, afterSnapshot[name]);
