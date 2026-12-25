@@ -28,7 +28,7 @@ class PinTests(unittest.TestCase):
             for name in tracked(*patterns):
                 for sha256 in re.findall(pin, (source_archive.ROOT / name).read_text(encoding="utf-8")):
                     used.setdefault(sha256, name)
-        listed = {pin.sha256 for pin in source_archive.pins().values()}
+        listed = {pin.sha256 for pin in [*source_archive.pins().values(), source_archive.DNG_SDK]}
         self.assertEqual({sha: name for sha, name in used.items() if sha not in listed}, {},
                          "add these archives to SCRIPT_PINS in scripts/release/source_archive.py")
         old = [name for name, pin in source_archive.SCRIPT_PINS.items() if pin.sha256 not in used]
@@ -41,6 +41,16 @@ class PinTests(unittest.TestCase):
         self.assertFalse([name for name in names if name.endswith(".whl")])
 
 
+    def test_sources_of_ready_made_programs_fit_the_versions_in_the_packages(self):
+        scripts = "".join((source_archive.ROOT / name).read_text(encoding="utf-8-sig")
+                          for name in tracked("*.ps1", "*.sh", "*.properties"))
+        groups = json.loads((source_archive.ROOT / "scripts/release/binary-sources.json").read_text())
+        for folder, group in groups.items():
+            with self.subTest(folder):
+                self.assertIn(group["binary_sha256"], scripts, "this version changed; its sources must change with it")
+        self.assertEqual(len(source_archive.binary_pins()), sum(len(group["sources"]) for group in groups.values()))
+
+
 class ArchiveTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -49,13 +59,15 @@ class ArchiveTests(unittest.TestCase):
         self.repo = self.tmp / "repo"
         (self.repo / "Shared").mkdir(parents=True)
         (self.repo / "Shared/version.json").write_text(json.dumps({"version": "9.8.7"}))
+        (self.repo / "scripts/release").mkdir(parents=True)
+        (self.repo / "scripts/release/binary-sources.json").write_text("{}")
         self.git("init", "-q")
         self.git("add", ".")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first")
         self.library = self.tmp / "lib-1.0.tar.gz"
         self.library.write_bytes(b"library source")
         pin = source_archive.Pin("https://example.invalid/lib-1.0.tar.gz", "0" * 64)
-        for name, value in (("ROOT", self.repo), ("pins", lambda: {"lib-1.0.tar.gz": pin}),
+        for name, value in (("ROOT", self.repo), ("pins", lambda: {"lib-1.0.tar.gz": pin}), ("binary_pins", dict),
                             ("shared_cache", lambda: self.tmp / "cache"), ("fetch", lambda *_: self.library)):
             patch = mock.patch.object(source_archive, name, value)
             patch.start()
@@ -76,8 +88,11 @@ class ArchiveTests(unittest.TestCase):
         with tarfile.open(archive) as tar:
             files = {entry.name: tar.extractfile(entry).read() for entry in tar if entry.isfile()}
             self.assertEqual(tar.pax_headers["comment"], self.git("rev-parse", "HEAD").decode().strip())
-        self.assertEqual(set(files), {"RawLab-9.8.7/Shared/version.json", "RawLab-9.8.7/dependency-sources/README.md",
-                                      "RawLab-9.8.7/dependency-sources/lib-1.0.tar.gz"})
+        self.assertEqual({name for name in files if "/dependency-sources/" in name},
+                         {"RawLab-9.8.7/dependency-sources/README.md",
+                          "RawLab-9.8.7/dependency-sources/lib-1.0.tar.gz"})
+        self.assertIn("RawLab-9.8.7/Shared/version.json", files)
+        self.assertNotIn("RawLab-9.8.7/untracked.txt", files)
         self.assertEqual(files["RawLab-9.8.7/dependency-sources/lib-1.0.tar.gz"], b"library source")
         self.assertIn(b"https://example.invalid/lib-1.0.tar.gz", files["RawLab-9.8.7/dependency-sources/README.md"])
 

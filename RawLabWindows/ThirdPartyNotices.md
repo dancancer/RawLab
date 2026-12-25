@@ -106,8 +106,10 @@
   the same terms as Perl (Artistic License or GNU GPL). The Windows x64 package
   is from the Windows packager linked by ExifTool:
   https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows.
-  The complete distribution, sources and Perl runtime notices are retained under
-  `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  The complete distribution, its Perl scripts and the Perl runtime notices are retained
+  under `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  From RawLab 0.19.0 on, the source of the compiled Perl, GNU MP and GCC runtime files is
+  in `dependency-sources/windows-exiftool` of `RawLab-<version>-source.tar.gz`.
   The Windows launcher is CC0; see `readme_windows.txt` in that directory.
   Archive URL and SHA-256 are pinned in `build-exiftool.ps1`.
 - Adobe DNG SDK temperature conversion: retained notice in

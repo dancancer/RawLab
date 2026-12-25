@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write RawLab-<version>-source.tar.gz: the checked-out commit and the source of every library that we compile.
+"""Write RawLab-<version>-source.tar.gz: the checked-out commit and the source of the libraries in the packages.
 
 Usage: source_archive.py <out-dir>, in the checkout of the release tag. GitHub's automatic source archives and a plain
 `git archive` hold only the project itself. Downloads are kept in the shared cache that the macOS build uses.
@@ -34,9 +34,6 @@ class Pin(NamedTuple):
 # File name -> pin, for the archives that CMake and shell scripts name themselves. The other pins are in JSON files.
 # test_source_archive.py fails when a build script pins an archive that is not listed.
 SCRIPT_PINS = {
-    "dng_sdk_1_7_1_2724_20260908.zip": Pin(
-        "https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip",
-        "740fbe95c69e09e9cd17654a5e4fef2d7021254b06fd2b8c5557b79a1496b50c"),
     "opencv-4.12.0.tar.gz": Pin(
         "https://github.com/opencv/opencv/archive/refs/tags/4.12.0.tar.gz",
         "44c106d5bb47efec04e531fd93008b3fcd1d27138985c5baf4eafac0e1ec9e9d"),
@@ -67,6 +64,17 @@ SCRIPT_PINS = {
         "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz",
         "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c"),
 }
+# 86 files in its XMP folder, which we do not compile, say that passing them on is strictly forbidden. The README names
+# Adobe's own download instead.
+DNG_SDK = Pin("https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip",
+              "740fbe95c69e09e9cd17654a5e4fef2d7021254b06fd2b8c5557b79a1496b50c")
+
+
+def binary_pins() -> dict[str, Pin]:
+    """The GPL, LGPL and MPL sources of the ready-made programs that the packages contain, in a folder for each."""
+    groups = json.loads((ROOT / "scripts/release/binary-sources.json").read_text())
+    return {f"{folder}/{url.rsplit('/', 1)[1]}": Pin(url, sha256)
+            for folder, group in groups.items() for url, sha256 in group["sources"].items()}
 
 
 def pins() -> dict[str, Pin]:
@@ -86,6 +94,8 @@ def pins() -> dict[str, Pin]:
 
 def readme(version: str, archives: dict[str, Pin]) -> str:
     rows = "\n".join(f"| `{name}` | `{pin.sha256}` | {pin.url} |" for name, pin in archives.items())
+    groups = json.loads((ROOT / "scripts/release/binary-sources.json").read_text())
+    binaries = "\n".join(f"- `{folder}`: {group['binary']}." for folder, group in groups.items())
     return f"""# Source code of the libraries in RawLab {version}
 
 These are the unchanged source archives of the libraries that RawLab's build scripts compile, for all platforms. The
@@ -93,12 +103,20 @@ build scripts download the same files and check the same SHA-256. RawLab's chang
 `lutools/cmake/patch-libraw.cmake`, and the build scripts are in the project folders next to this one. The licence texts
 are in each archive.
 
+Some packages also contain ready-made programs that we do not compile. The source of their GPL, LGPL and MPL parts is in
+a folder for each:
+
+{binaries}
+
 Not in this folder:
 
+- The Adobe DNG SDK. Some of its files do not allow passing them on. Get it from Adobe:
+  {DNG_SDK.url}
+  SHA-256 `{DNG_SDK.sha256}`
 - Libraries whose source is part of the project, in `lutools/third_party` and `lutools/x3f-bridge/vendor`.
 - Packages that the build tools fetch in fixed versions: Rust crates (`lutools/x3f-bridge/Cargo.lock`), Swift packages
   (`Package.resolved`), Gradle and NuGet packages.
-- Ready-made binaries, such as ONNX Runtime. The third-party notices of each platform link to their source.
+- The other parts of ready-made programs. The third-party notices of each platform link to their source.
 - The LGPL, GPL and MPL parts that only the Linux AppImage contains, such as Qt. They are in
   `RawLab-Linux-{version}-third-party-sources.tar`, on the same release page.
 
@@ -141,7 +159,7 @@ def main() -> None:
 
     version = json.loads((ROOT / "Shared/version.json").read_text())["version"]
     cache = shared_cache()
-    archives = pins()
+    archives = pins() | binary_pins()
     files = {name: fetch(pin.url, pin.sha256, [cache / "macos-sources", cache / "hdr-codecs", cache], name)
              for name, pin in archives.items()}
     args.out.mkdir(parents=True, exist_ok=True)

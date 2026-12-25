@@ -30,7 +30,7 @@
 | 7 | `RawLab-Linux-<version>-third-party-sources.tar` | AppImage 内 LGPL、GPL、MPL 组件的源码，须与 AppImage 一同上传 |
 | 8 | `RawLab-Android-<version>.apk` | Android 正式签名 APK（`arm64-v8a` + `x86_64`，16 KiB 对齐，含 RUM） |
 | 9 | `RawLab-iOS-<version>-unsigned.ipa` | iOS 未签名正式包（含 `sony2fuji.framework` 与 RUM SDK） |
-| 10 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的源码，加上 `dependency-sources/` 里各平台自行编译的依赖库源码（约 350 MB） |
+| 10 | `RawLab-<version>-source.tar.gz` | 正式 Tag 提交的源码，加上 `dependency-sources/` 里各平台依赖库的源码（约 370 MB；Adobe DNG SDK 只给官方下载地址） |
 | 11 | `appcast-arm64.xml` | 已签名 macOS Apple Silicon Sparkle 更新源 |
 | 12 | `appcast-x86_64.xml` | 已签名 macOS Intel Sparkle 更新源 |
 | 13 | `windows-stable.json` | 已 P-256 签名 Windows 更新描述文件 |

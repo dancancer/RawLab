@@ -19,7 +19,9 @@ Release packages include `RawLab-GPL-3.0.txt`,
 `RawLab-Aliyun-RUM-Exception.txt`, `RawLab-Analog-Exception.txt` and this notice. The release tag identifies
 the corresponding project source; from 0.19.0 on, the release source archive also
 includes pinned native dependency sources in `dependency-sources/`, next to the
-scripts needed to rebuild them, subject to the narrow exception below.
+scripts needed to rebuild them, subject to the narrow exception below. It also
+holds the source of GPL, LGPL and MPL parts of ready-made programs. Its README
+links to the Adobe DNG SDK, which is not in the archive.
 `scripts/release/source_archive.py` writes that archive. Signing keys,
 build-machine credentials and personal RAW files are not distributed.
 
