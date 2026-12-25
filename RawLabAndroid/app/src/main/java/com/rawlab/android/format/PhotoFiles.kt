@@ -235,7 +235,7 @@ internal object PhotoFiles {
     private fun isSpecialRawTiffHeader(header: ByteArray): Boolean =
         header.asciiSlice(0, 4) in setOf("IIRO", "IIRS", "IIU\u0000") || header.asciiSlice(0, 4) == "\u0000MRM"
 
-    private fun isHeifHeader(header: ByteArray): Boolean =
+    internal fun isHeifHeader(header: ByteArray): Boolean =
         header.size >= 12 && header.asciiSlice(4, 4) == "ftyp" &&
             header.asciiSlice(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1") }
 
@@ -267,6 +267,9 @@ internal object PhotoFiles {
     }
 }
 
+/** [message] 是可以直接给用户看的文案；其他异常的文字多是解码器的英文，只进诊断记录。 */
+internal class PhotoReadException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 internal object RasterFiles {
     private val extensions = setOf("jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif")
     private val mimes = setOf("image/jpeg", "image/png", "image/tiff", "image/x-tiff", "image/heic", "image/heif", "image/heif-sequence")
@@ -280,6 +283,9 @@ internal object RasterFiles {
             mime?.equals("image/tiff", ignoreCase = true) == true ||
             mime?.equals("image/x-tiff", ignoreCase = true) == true
     }
+    fun isHeifDeclaration(name: String, mime: String? = null): Boolean =
+        name.substringAfterLast('.', "").lowercase() in setOf("heic", "heif", "hif") ||
+            mime?.startsWith("image/hei", ignoreCase = true) == true
 }
 
 object RawFiles {

@@ -5,6 +5,7 @@
 #include "codecs/hdr/hdr_image.h"
 #include "codecs/hdr/hdr_metadata.h"
 #include "codecs/hdr/hdr_heif_color.h"
+#include "codecs/hdr/hdr_heif.h"
 #include "base/gpu_memory_budget.h"
 #include <libheif/heif.h>
 #include <lcms2.h>
@@ -229,6 +230,126 @@ struct MemoryBudgetScope {
     }
     ~MemoryBudgetScope() { sony2fuji::hdr::availableMemoryTestOverride = nullptr; }
 };
+
+using Rgb = std::array<int,3>;
+using ChartRow = std::array<Rgb,4>;
+// 与 fixtures/heif/generate-chart.py 的 PATCHES 一致，每格 32x32，按存储方向排列。
+constexpr std::array<ChartRow,3> kHeifChart{{
+    {{{16,16,16},{90,90,90},{170,170,170},{245,245,245}}},
+    {{{200,40,40},{40,160,50},{40,60,200},{220,190,40}}},
+    {{{120,60,150},{30,150,160},{230,150,120},{60,80,60}}},
+}};
+
+// 容器要求逆时针转 90 度：存储坐标 (x,y) 显示在 (y, 宽-1-x)。返回各色块中心的最大误差（8 位）。
+int heifChartError(const sony2fuji::hdr::DecodedSDRImage& image,bool reversedRows=false) {
+    const int cell=int(image.width)/3;
+    const size_t bytes=image.bitsPerComponent==16 ? 8 : 4;
+    int worst=0;
+    for (int row=0;row<3;++row) for (int column=0;column<4;++column) {
+        const int x=row*cell+cell/2, y=int(image.height)-1-(column*cell+cell/2);
+        const auto* pixel=image.pixels.data()+(size_t(y)*image.width+x)*bytes;
+        const auto& expected=kHeifChart[reversedRows ? 2-row : row][column];
+        for (int channel=0;channel<3;++channel) {
+            const int value=bytes==8 ? ((pixel[channel*2]|pixel[channel*2+1]<<8)+128)/257 : pixel[channel];
+            worst=std::max(worst,std::abs(value-expected[channel]));
+        }
+    }
+    return worst;
+}
+
+template<class F> void requireHeifRefusal(F&& decode,sony2fuji::RenderStatus status,const char* message) {
+    try { decode(); }
+    catch (const sony2fuji::hdr::Error& error) {
+        require(error.status==status,(std::string(message)+": wrong status, "+error.what()).c_str());
+        return;
+    }
+    require(false,message);
+}
+
+void cameraHeifChecks(const std::filesystem::path& root) {
+    using namespace sony2fuji;
+    using namespace sony2fuji::hdr;
+    const auto fixtures=std::filesystem::path(TEST_FIXTURE_DIR)/"heif";
+    const auto camera=(fixtures/"chart-422-10bit.heic").u8string();
+    const auto plain=(fixtures/"chart-420-8bit.heic").u8string();
+
+    const auto deep=decodeSDRHEIFFile(camera.c_str());
+    require(deep.width==96 && deep.height==128 && deep.bitsPerComponent==16 && heifChartError(deep)<=2,
+        "10-bit 4:2:2 camera HEIF must open upright in sRGB with 16-bit samples");
+    const auto eight=decodeSDRHEIFFile(plain.c_str());
+    require(eight.width==96 && eight.height==128 && eight.bitsPerComponent==8 && heifChartError(eight)<=3,
+        "8-bit 4:2:0 HEIF must keep its pixels");
+
+    SDRHEIFLimits limits;
+    limits.reduceDepthAbove=96*128-1;
+    const auto reduced=decodeSDRHEIFFile(camera.c_str(),nullptr,limits);
+    require(reduced.bitsPerComponent==8 && reduced.pixels.size()==96u*128u*4u && heifChartError(reduced)<=2,
+        "a photo above the 16-bit limit must open with 8-bit samples");
+    for (size_t index=0;index<reduced.pixels.size();++index) {
+        const uint32_t sample=uint32_t(deep.pixels[index*2])|uint32_t(deep.pixels[index*2+1])<<8;
+        require(reduced.pixels[index]==(sample*255u+32767u)/65535u,"8-bit samples must be the rounded 16-bit samples");
+    }
+    limits.reduceDepthAbove=96*128;
+    require(decodeSDRHEIFFile(camera.c_str(),nullptr,limits).bitsPerComponent==16,"the 16-bit limit itself is still allowed");
+    {
+        // 图卡每像素 16 位要 48 字节、8 位要 24 字节，预算是可用内存的 65%。
+        const MemoryBudgetScope between(uint64_t(96*128*36/.65));
+        require(decodeSDRHEIFFile(camera.c_str(),nullptr,limits).bitsPerComponent==8,"low memory must reduce the depth");
+        requireHeifRefusal([&] { decodeSDRHEIFFile(camera.c_str()); },RenderStatus::OutOfMemory,
+            "callers that ask for full depth are still refused");
+    }
+    {
+        const MemoryBudgetScope scarce(uint64_t(96*128*12/.65));
+        requireHeifRefusal([&] { decodeSDRHEIFFile(camera.c_str(),nullptr,limits); },RenderStatus::OutOfMemory,
+            "too little memory for 8-bit samples must be refused");
+    }
+    limits.maxPixels=96*128-1;
+    requireHeifRefusal([&] { decodeSDRHEIFFile(camera.c_str(),nullptr,limits); },RenderStatus::ProcessingError,
+        "a photo above the pixel limit must be refused");
+    requireHeifRefusal([&] { inspectSDRHEIFFile(camera.c_str(),limits); },RenderStatus::ProcessingError,
+        "inspection must apply the pixel limit");
+
+    for (const auto& path : {camera,plain}) {
+        const auto info=inspectSDRHEIFFile(path.c_str());
+        require(info.width==96 && info.height==128 && info.pixels.empty(),"inspection must give the upright size without pixels");
+    }
+
+    const auto exact=decodeSDRHEIFThumbnail(plain.c_str(),64);
+    require(exact.width==48 && exact.height==64 && exact.bitsPerComponent==8 && heifChartError(exact,true)<=4,
+        "a large enough embedded thumbnail must be used upright");
+    const auto padded=decodeSDRHEIFThumbnail(camera.c_str(),48);
+    require(padded.width==36 && padded.height==48 && padded.bitsPerComponent==8 && heifChartError(padded,true)<=4,
+        "the padding of a camera thumbnail must be cropped away");
+    const auto fromPrimary=decodeSDRHEIFThumbnail(camera.c_str(),49);
+    require(fromPrimary.width==96 && fromPrimary.bitsPerComponent==8 && heifChartError(fromPrimary)<=2,
+        "a too small embedded thumbnail must give way to the photo");
+    auto unsupported=read(std::filesystem::u8path(camera));
+    // 缩略图 item 的类型改成 jpeg，相当于相机附带、这里解不了的那一张。
+    const std::array<uint8_t,8> item{0,21,0,0,'h','v','c','1'};
+    const auto at=std::search(unsupported.begin(),unsupported.end(),item.begin(),item.end());
+    require(at!=unsupported.end(),"thumbnail item is missing from the chart");
+    std::copy_n("jpeg",4,at+4);
+    const auto jpegThumbnail=root/"jpeg-thumbnail.heic";
+    write(jpegThumbnail,unsupported);
+    require(decodeSDRHEIFThumbnail(jpegThumbnail.u8string().c_str(),48).width==96,
+        "an embedded thumbnail that cannot be decoded must give way to the photo");
+    require(decodeSDRHEIFThumbnail((fixtures.parent_path()/"hdr"/"chart-iso-gainmap.heic").u8string().c_str(),64).width==128,
+        "a gain-map photo must show its SDR image as thumbnail");
+
+    for (const char* name : {"chart-pq.heic","chart-hlg.heic"}) {
+        const auto hdrPath=(fixtures.parent_path()/"hdr"/name).u8string();
+        requireHeifRefusal([&] { decodeSDRHEIFFile(hdrPath.c_str(),nullptr,SDRHEIFLimits{}); },RenderStatus::Unsupported,
+            "PQ and HLG photos must stay with the HDR path");
+        requireHeifRefusal([&] { inspectSDRHEIFFile(hdrPath.c_str()); },RenderStatus::Unsupported,
+            "inspection must refuse PQ and HLG photos");
+    }
+    auto truncated=read(std::filesystem::u8path(camera));
+    truncated.resize(truncated.size()/2);
+    const auto broken=root/"truncated.heic";
+    write(broken,truncated);
+    requireHeifRefusal([&] { decodeSDRHEIFFile(broken.u8string().c_str()); },RenderStatus::ProcessingError,
+        "a truncated photo must be refused");
+}
 
 void portableRasterStreamChecks(const std::filesystem::path& root, const char* realFixture) {
     namespace fs = std::filesystem;
@@ -588,6 +709,7 @@ int main(int argc, const char* argv[]) {
     try {
         metadataCompatibility(root);
         sdrNclxColors();
+        cameraHeifChecks(root);
         {
             const auto single=amplifiedExif(1);
             require(sony2fuji::hdr::exifOrientation(single.data(),single.size())==1,"a single whole-block EXIF value stays within the budget");

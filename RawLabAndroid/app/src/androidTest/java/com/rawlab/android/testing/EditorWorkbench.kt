@@ -103,8 +103,9 @@ fun ComposeTestRule.cycleWorkbenchPhotoInfo(label: String) {
 }
 
 fun ComposeTestRule.waitUntilEditorReady(model: com.rawlab.android.editor.EditorViewModel, timeoutMs: Long = 180_000) {
-    waitUntil(timeoutMs) { model.state.value.let { (it.canExport && !it.previewResizePending) || it.error != null } }
+    waitUntil(timeoutMs) { model.state.value.let { (it.canExport && !it.previewResizePending) || it.error != null || it.openFailure != null } }
     org.junit.Assert.assertNull(model.state.value.error)
+    org.junit.Assert.assertNull(model.state.value.openFailure)
 }
 
 fun ComposeTestRule.waitUntilDraftReady(model: com.rawlab.android.editor.EditorViewModel, timeoutMs: Long = 120_000) {

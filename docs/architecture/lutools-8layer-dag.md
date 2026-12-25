@@ -375,6 +375,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/hdr/hdr_heif.h` | `lutools/src/codecs/hdr/hdr_heif.h` | Layer 3 (`codecs`) | Retained in platform/: HEIF adapter header (Sink 2 replaces hdr_image.h) |
 | `lutools/src/codecs/hdr/hdr_heif_color.cpp` | `lutools/src/codecs/hdr/hdr_heif_color.cpp` | Layer 3 (`codecs`) | Retained in platform/: HEIF color conversion (Sink 2 replaces hdr_image.h) |
 | `lutools/src/codecs/hdr/hdr_heif_color.h` | `lutools/src/codecs/hdr/hdr_heif_color.h` | Layer 3 (`codecs`) | Retained in platform/: HEIF color contract |
+| `lutools/src/codecs/hdr/hdr_heif_internal.h` | `lutools/src/codecs/hdr/hdr_heif_internal.h` | Layer 3 (`codecs`) | libheif wrappers shared by the HDR and SDR HEIF decoders |
+| `lutools/src/codecs/hdr/hdr_heif_sdr.cpp` | `lutools/src/codecs/hdr/hdr_heif_sdr.cpp` | Layer 3 (`codecs`) | SDR HEIF decoding, size inspection and thumbnails |
 | `lutools/src/codecs/hdr/hdr_image.h` | `lutools/src/codecs/hdr/hdr_image.h` | Layer 3 (`codecs`) | Sink 2: HDR container decode API (host admitMemory split to platform/host_memory_budget.h) |
 | `lutools/src/codecs/hdr/hdr_image_apple.mm` | `lutools/src/codecs/hdr/hdr_image_apple.mm` | Layer 3 (`codecs`) | Sink 2: Apple ImageIO HDR decoder |
 | `lutools/src/codecs/hdr/hdr_image_portable.cpp` | `lutools/src/codecs/hdr/hdr_image_portable.cpp` | Layer 3 (`codecs`) | Sink 2: portable HDR JPEG/HEIF/ProRAW decoder |
