@@ -34,6 +34,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
@@ -938,17 +939,47 @@ class EditorSubjectMaskStateHolderTest {
         )) scene(emptySet(), mapOf(BALANCED to problem), claimedBytes = if (failure == AiModelFailure.DISK_SPACE) huge else 0) {
             openTool()
             awaitReady()
+            metered = true
             val prompt = selectWithoutModel()
             val root = File(harness.root, "AiModels")
             if (failure == AiModelFailure.FILE_SYSTEM) root.apply { deleteRecursively() }.writeText("not a folder")
-            metered = true
+            metered = false
             ui({ holder.download() })
             await("$failure was not reported") { subject.notice != null }
             val notice = subject.notice as SubjectMaskNotice.DownloadFailed
             assertEquals(failure, notice.failure)
             assertTrue("$failure: ${notice.requiredMb} MB", if (failure == AiModelFailure.DISK_SPACE) notice.requiredMb > 100_000_000 else notice.requiredMb == 0)
-            assertEquals(prompt.copy(metered = true) to null, subject.phase to subject.download)
+            assertEquals(prompt.copy(metered = false) to null, subject.phase to subject.download)
             assertEquals(1, detections.size)
+        }
+    }
+
+    /** 说明显示出来以后才换成移动网络，不能一点就用流量下载几十 MB。 */
+    @Test fun aTapNeverStartsADownloadOverMobileDataWithoutSayingSo() {
+        val bytes = archives.getValue(BALANCED).bytes
+        for (offlineFirst in listOf(true, false)) {
+            val online = AtomicBoolean(!offlineFirst)
+            val server = TestModelServer { if (online.get()) TestModelReply(bytes) else null }
+            scene(emptySet(), mapOf(BALANCED to server)) {
+                openTool()
+                awaitReady()
+                val prompt = selectWithoutModel()
+                if (offlineFirst) {
+                    ui({ holder.download() })
+                    await("the failure was not reported") { subject.notice == SubjectMaskNotice.DownloadFailed(AiModelFailure.NETWORK, 0) }
+                }
+                assertEquals("no network is not a metered one", prompt.copy(metered = false), subject.phase)
+                val before = server.requests.size
+                metered = true
+                online.set(true)
+                ui({ holder.download() })
+                settle()
+                assertEquals("offline first: $offlineFirst", listOf(prompt.copy(metered = true), null, null), subject.run { listOf(phase, download, notice) })
+                assertEquals("nothing is sent yet", before, server.requests.size)
+                ui({ holder.download() })
+                await("the user agreed") { subject.installed == setOf(BALANCED) }
+                assertEquals(before + 1, server.requests.size)
+            }
         }
     }
 

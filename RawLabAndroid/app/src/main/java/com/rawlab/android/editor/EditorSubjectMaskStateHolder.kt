@@ -129,6 +129,11 @@ internal class EditorSubjectMaskStateHolder(
         val prompt = state.phase as? SubjectMaskPhase.NeedsModel ?: return
         val draft = session.state.value.draft ?: return
         if (state.download != null) return
+        // 问的时候可能还没有网络，或连着无线网。现在按流量计费就先说清楚，再点一次才下载。
+        if (!prompt.metered && dependencies.networkMetered()) {
+            mutableState.update { it.copy(phase = prompt.copy(metered = true), notice = null) }
+            return
+        }
         // 只用刚下载的这一档：下载期间内存可能又够用原来那一档，那样会马上要求再下载一次。
         afterDownload = Request(tool, draft, prompt.level, state.box)
         mutableState.update {
