@@ -19,6 +19,9 @@ void MetalPhotoSession::releaseSourceCache() noexcept {
     sourceHostPtr = nullptr;
     lastSourceZeroCopy = false;
     sourceBufferIsZeroCopy = false;
+    localMaskPrefixBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskBrushPool.clear();
 }
 
 void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
@@ -33,11 +36,14 @@ void MetalPhotoSession::releasePreLookResidentOverlap() noexcept {
     spotHealAuxBuf = nil;
     spotHealGpuKey = 0;
     localMaskDescBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskPrefixBuf = nil;
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
+    localMaskBrushPool.clear();
 }
 
 void MetalPhotoSession::releaseWorkspace() noexcept {
@@ -88,11 +94,14 @@ void MetalPhotoSession::releaseWorkspace() noexcept {
     spotHealAuxBuf = nil;
     spotHealGpuKey = 0;
     localMaskDescBuf = nil;
+    localMaskBuildDescBuf = nil;
+    localMaskPrefixBuf = nil;
     localMaskWork0Buf = nil;
     localMaskWork1Buf = nil;
     localMaskAuxBuf = nil;
     localMaskDescHash = 0;
     localMaskDescNeedsSample = false;
+    localMaskBrushPool.clear();
 }
 
 size_t MetalPhotoSession::sourceCacheBytes() const noexcept {
@@ -114,7 +123,8 @@ size_t MetalPhotoSession::workspaceBytes() const noexcept {
         len(chromaTileNoiseBuf) + len(chromaProfileBuf) +
         len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
         len(spotHealDescBuf) + len(spotHealAuxBuf) +
-        len(localMaskDescBuf) + len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
+        len(localMaskDescBuf) + len(localMaskBuildDescBuf) + len(localMaskPrefixBuf) +
+        len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
 }
 
 namespace {

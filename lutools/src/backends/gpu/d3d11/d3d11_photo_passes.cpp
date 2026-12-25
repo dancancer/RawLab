@@ -296,28 +296,29 @@ bool D3D11PhotoRenderer::Impl::runFilmOpticsResident(
 
 void D3D11PhotoRenderer::Impl::dispatchLocalMask(
     ID3D11ComputeShader* sh, D3DLocalMaskGpuParams p,
-    const Buffer* srvs[3], const Buffer* uavs[2], uint32_t dispatchCount) {
+    const Buffer* srvs[4], const Buffer* uavs[3], uint32_t dispatchCount, uint32_t maxChunkElems) {
     context->CSSetShader(sh, nullptr, 0);
     auto cb = localMaskConstants.Get();
     context->CSSetConstantBuffers(0, 1, &cb);
-    ID3D11ShaderResourceView* sViews[3]{};
-    for (int i = 0; i < 3; ++i) sViews[i] = srvs[i] ? srvs[i]->srv.Get() : nullptr;
-    ID3D11UnorderedAccessView* uViews[2]{};
-    for (int i = 0; i < 2; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
-    context->CSSetShaderResources(0, 3, sViews);
-    context->CSSetUnorderedAccessViews(0, 2, uViews, nullptr);
-    constexpr uint32_t kChunk = 65535u * 128u;
+    ID3D11ShaderResourceView* sViews[4]{};
+    for (int i = 0; i < 4; ++i) sViews[i] = srvs[i] ? srvs[i]->srv.Get() : nullptr;
+    ID3D11UnorderedAccessView* uViews[3]{};
+    for (int i = 0; i < 3; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
+    context->CSSetShaderResources(0, 4, sViews);
+    context->CSSetUnorderedAccessViews(0, 3, uViews, nullptr);
+    const uint32_t kChunk = std::max<uint32_t>(4096u, std::min<uint32_t>(65535u * 128u, maxChunkElems));
+    const uint32_t initBase = p.baseIndex;
     for (uint32_t off = 0; off < dispatchCount; off += kChunk) {
         checkProcessingCancellation();
         const uint32_t chunk = std::min(kChunk, dispatchCount - off);
-        p.baseIndex = off;
+        p.baseIndex = initBase + off;
         context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
         context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
     }
-    ID3D11ShaderResourceView* emptyS[3]{};
-    ID3D11UnorderedAccessView* emptyU[2]{};
-    context->CSSetShaderResources(0, 3, emptyS);
-    context->CSSetUnorderedAccessViews(0, 2, emptyU, nullptr);
+    ID3D11ShaderResourceView* emptyS[4]{};
+    ID3D11UnorderedAccessView* emptyU[3]{};
+    context->CSSetShaderResources(0, 4, emptyS);
+    context->CSSetUnorderedAccessViews(0, 3, emptyU, nullptr);
     checked(d3d11DeviceStatus(*device.Get()));
 }
 
@@ -333,9 +334,11 @@ uint32_t D3D11PhotoRenderer::Impl::localMaskLayerBandHalo(const LocalMaskGpuLaye
 
 void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     uint32_t li, const LocalMaskGpuLayerDispatchMeta& meta, uint32_t w, uint32_t h, uint32_t totalPoints,
-    Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn) {
+    Buffer*& curPtr, const std::function<Buffer&()>& nextSlotFn, const Buffer* prefixBuf) {
     const size_t totalPixels = static_cast<size_t>(w) * h;
     const uint32_t pixelCount = static_cast<uint32_t>(totalPixels);
+    const uint32_t brushChunk = gpuLocalMaskMaxPixelsPerDispatch(meta.directBrushPoints);
+    const Buffer* boundPrefix = (prefixBuf && prefixBuf->srv) ? prefixBuf : &filterDummy;
     D3DLocalMaskGpuParams lp{};
     lp.width = w; lp.height = h;
     lp.layerIndex = li;
@@ -344,16 +347,16 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
         Buffer& dst = nextSlotFn();
         allocate(dst, totalPixels, true);
         lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::NonSpatial);
-        const Buffer* srvs[3]{curPtr, &localMaskDesc, curPtr};
-        const Buffer* uavs[2]{&dst, nullptr};
-        dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount);
+        const Buffer* srvs[4]{curPtr, &localMaskDesc, curPtr, boundPrefix};
+        const Buffer* uavs[3]{&dst, nullptr, nullptr};
+        dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount, brushChunk);
         curPtr = &dst;
         return;
     }
     lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::PrepSrgb);
     {
-        const Buffer* srvs[3]{curPtr, &localMaskDesc, curPtr};
-        const Buffer* uavs[2]{&localMaskWork0, nullptr};
+        const Buffer* srvs[4]{curPtr, &localMaskDesc, curPtr, boundPrefix};
+        const Buffer* uavs[3]{&localMaskWork0, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount);
     }
     Buffer* curW = &localMaskWork0;
@@ -363,19 +366,19 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
         lp.blurKind = static_cast<uint32_t>(LocalMaskGpuBlurKind::DehazeMin);
         lp.blurRadius = meta.dehazeRadius;
         lp.blurSigma = 1.0f;
-        const Buffer* srvsH[3]{curW, &localMaskDesc, curW};
-        const Buffer* uavsH[2]{&localMaskAux, nullptr};
+        const Buffer* srvsH[4]{curW, &localMaskDesc, curW, boundPrefix};
+        const Buffer* uavsH[3]{&localMaskAux, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsH, uavsH, pixelCount);
         lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurVApply);
-        const Buffer* srvsV[3]{curW, &localMaskDesc, &localMaskAux};
-        const Buffer* uavsV[2]{altW, nullptr};
+        const Buffer* srvsV[4]{curW, &localMaskDesc, &localMaskAux, boundPrefix};
+        const Buffer* uavsV[3]{altW, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsV, uavsV, pixelCount);
         std::swap(curW, altW);
     }
     if (meta.hasDenoise) {
         lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::Denoise5x5);
-        const Buffer* srvsD[3]{curW, &localMaskDesc, curW};
-        const Buffer* uavsD[2]{altW, nullptr};
+        const Buffer* srvsD[4]{curW, &localMaskDesc, curW, boundPrefix};
+        const Buffer* uavsD[3]{altW, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsD, uavsD, pixelCount);
         std::swap(curW, altW);
     }
@@ -384,12 +387,12 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
         lp.blurKind = static_cast<uint32_t>(kind);
         lp.blurRadius = rad;
         lp.blurSigma = sigma;
-        const Buffer* srvsH[3]{curW, &localMaskDesc, curW};
-        const Buffer* uavsH[2]{&localMaskAux, nullptr};
+        const Buffer* srvsH[4]{curW, &localMaskDesc, curW, boundPrefix};
+        const Buffer* uavsH[3]{&localMaskAux, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsH, uavsH, pixelCount);
         lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurVApply);
-        const Buffer* srvsV[3]{curW, &localMaskDesc, &localMaskAux};
-        const Buffer* uavsV[2]{altW, nullptr};
+        const Buffer* srvsV[4]{curW, &localMaskDesc, &localMaskAux, boundPrefix};
+        const Buffer* uavsV[3]{altW, nullptr, nullptr};
         dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsV, uavsV, pixelCount);
         std::swap(curW, altW);
     };
@@ -399,9 +402,9 @@ void D3D11PhotoRenderer::Impl::executeLocalMaskLayer(
     Buffer& dst = nextSlotFn();
     allocate(dst, totalPixels, true);
     lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SpatialBlend);
-    const Buffer* srvsB[3]{curPtr, &localMaskDesc, curW};
-    const Buffer* uavsB[2]{&dst, nullptr};
-    dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsB, uavsB, pixelCount);
+    const Buffer* srvsB[4]{curPtr, &localMaskDesc, curW, boundPrefix};
+    const Buffer* uavsB[3]{&dst, nullptr, nullptr};
+    dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsB, uavsB, pixelCount, brushChunk);
     curPtr = &dst;
 }
 
@@ -411,11 +414,47 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
     ensureLocalMaskShaders();
     float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, lmRoiRect);
+    const size_t poolBudget = std::min(kDefaultGpuBrushPrefixPoolBytes,
+        budget.maxBufferBytes > 0u ? (budget.maxBufferBytes / 2u) : kDefaultGpuBrushPrefixPoolBytes);
+    localMaskBrushPool.setBudgetBytes(poolBudget);
+    GpuBrushPrefixFramePlan brushPlan = localMaskBrushPool.planFrame(
+        params.localMasks, static_cast<int>(w), static_cast<int>(h), lmRoiRect, true);
+    const GpuBrushPrefixFramePlan* brushPlanPtr = &brushPlan;
+    const Buffer* prefixPtr = nullptr;
+    if (brushPlan.requiredPoolFloats > 0u) {
+        const size_t needBytes = static_cast<size_t>(brushPlan.requiredPoolFloats) * sizeof(float);
+        if (localMaskPrefix.bytes < needBytes) {
+            Buffer grown;
+            allocateTyped(grown, brushPlan.requiredPoolFloats, sizeof(float), true);
+            if (localMaskPrefix.data && localMaskPrefix.bytes > 0u) {
+                D3D11_BOX srcBox{0u, 0u, 0u, static_cast<UINT>(localMaskPrefix.bytes), 1u, 1u};
+                context->CopySubresourceRegion(grown.data.Get(), 0u, 0u, 0u, 0u,
+                                               localMaskPrefix.data.Get(), 0u, &srcBox);
+            }
+            localMaskPrefix = std::move(grown);
+        }
+        prefixPtr = &localMaskPrefix;
+    }
+    if (!brushPlan.buildDispatches.empty() && prefixPtr) {
+        allocateTyped(localMaskBuildDesc, brushPlan.buildDescWords.size(), sizeof(uint32_t), false);
+        writeBytes(localMaskBuildDesc, brushPlan.buildDescWords.data(),
+                   brushPlan.buildDescWords.size() * sizeof(uint32_t));
+        const Buffer* srvs[4]{nullptr, &localMaskBuildDesc, nullptr, nullptr};
+        const Buffer* uavs[3]{nullptr, nullptr, prefixPtr};
+        for (const auto& d : brushPlan.buildDispatches) {
+            D3DLocalMaskGpuParams bp{};
+            bp.width = w; bp.height = h;
+            bp.layerIndex = d.jobIndex;
+            bp.baseIndex = d.pixelOffset;
+            bp.totalPoints = d.pixelCount;
+            dispatchLocalMask(localMasksBuildBrushPrefixShader.Get(), bp, srvs, uavs, d.pixelCount);
+        }
+    }
     LocalMaskGpuPackResult pack;
     if (!packLocalMasksGpuDescriptor(
             params.localMasks, params.precomputedLocalMaskAnchors,
             static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack,
-            usesSceneGamutCompression(params.processingVersion))) {
+            usesSceneGamutCompression(params.processingVersion), brushPlanPtr)) {
         throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
     }
     const size_t totalPixels = static_cast<size_t>(w) * h;
@@ -434,8 +473,8 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
         ap.width = w; ap.height = h;
         ap.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SampleAnchors);
         ap.totalPoints = pack.totalPoints;
-        const Buffer* srvs[3]{curPtr, nullptr, nullptr};
-        const Buffer* uavs[2]{nullptr, &localMaskDesc};
+        const Buffer* srvs[4]{curPtr, nullptr, nullptr, nullptr};
+        const Buffer* uavs[3]{nullptr, &localMaskDesc, nullptr};
         dispatchLocalMask(localMasksSampleAnchorsShader.Get(), ap, srvs, uavs, pack.totalPoints);
     }
     if (pack.anySpatialOps) {
@@ -444,7 +483,7 @@ void D3D11PhotoRenderer::Impl::runLocalMasksResident(
         allocate(localMaskAux, totalPixels, true);
     }
     for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
-        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curPtr, nextSlotFn);
+        executeLocalMaskLayer(li, pack.layers[li], w, h, pack.totalPoints, curPtr, nextSlotFn, prefixPtr);
     }
 }
 

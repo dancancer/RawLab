@@ -153,6 +153,8 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_registry.cpp
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/photo_local_masks_brush_cache.cpp
+    src/backends/gpu/common/gpu_brush_prefix_pool.cpp
     src/domain/effects/raster_mask_codec.cpp
     src/domain/effects/raster_mask_feather.cpp
     src/domain/effects/subject_mask_plan.cpp

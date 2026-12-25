@@ -13,6 +13,7 @@
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
+#include "backends/gpu/common/gpu_brush_prefix_shader.h"
 
 namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
@@ -2767,6 +2768,7 @@ layout(std430, binding = 0) readonly buffer LmSrc { float lmSrc[]; };
 layout(std430, binding = 1) writeonly buffer LmDst { float lmDst[]; };
 layout(std430, binding = 2) buffer LmDesc { uint lmDesc[]; };
 layout(std430, binding = 3) readonly buffer LmAux { float lmAux[]; };
+layout(std430, binding = 4) buffer LmPrefix { float lmPrefix[]; };
 layout(std140, binding = 0) uniform LocalMaskCb {
     uvec4 lmDims;     // width, height, layerIndex, passMode
     uvec4 lmDispatch; // blurKind, blurRadius, totalPoints, baseIndex
@@ -2800,7 +2802,10 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_CTX_ARG
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
-)glsl") + photoLocalMasksShaderBody() + R"glsl(
+#define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
+#define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
+#define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
+)glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2815,41 +2820,31 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #undef LM_CTX_ARG
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
-
+#undef LM_PREFIX_LOAD
+#undef LM_PREFIX_LOAD_RW
+#undef LM_PREFIX_STORE_RW
 void main() {
     uint gid = lmDispatch.w + gl_GlobalInvocationID.x;
     uint passMode = lmDims.w;
+    if (passMode == 7u) { if (gid < lmDispatch.z) lmRunBrushPrefixBuildJob(lmDims.z, gid); return; }
     if (passMode == 6u) {
         if (gid >= lmDispatch.z) return;
-        uint ptsOff = lmDesc[12u];
-        uint pBase = ptsOff + gid * 8u;
-        float u = uintBitsToFloat(lmDesc[pBase + 0u]);
-        float v = uintBitsToFloat(lmDesc[pBase + 1u]);
-        vec4 anc = lmSampleAnchorColor(u, v, lmDims.x, lmDims.y);
-        lmDesc[pBase + 2u] = floatBitsToUint(anc.x);
-        lmDesc[pBase + 3u] = floatBitsToUint(anc.y);
-        lmDesc[pBase + 4u] = floatBitsToUint(anc.z);
-        lmDesc[pBase + 5u] = floatBitsToUint(anc.w);
+        uint pBase = lmDesc[12u] + gid * 8u;
+        vec4 anc = lmSampleAnchorColor(uintBitsToFloat(lmDesc[pBase + 0u]), uintBitsToFloat(lmDesc[pBase + 1u]), lmDims.x, lmDims.y);
+        lmDesc[pBase + 2u] = floatBitsToUint(anc.x); lmDesc[pBase + 3u] = floatBitsToUint(anc.y);
+        lmDesc[pBase + 4u] = floatBitsToUint(anc.z); lmDesc[pBase + 5u] = floatBitsToUint(anc.w);
         return;
     }
     uint count = lmDims.x * lmDims.y;
     if (gid >= count) return;
-    int x = int(gid % lmDims.x);
-    int y = int(gid / lmDims.x);
+    int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
     vec3 outCol = vec3(0.0);
-    if (passMode == 0u) {
-        outCol = lmNonSpatialLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
-    } else if (passMode == 1u) {
-        outCol = lmPrepSrgbPixel(x, y, lmDims.z);
-    } else if (passMode == 4u) {
-        outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
-    } else {
-        outCol = lmSpatialBlendPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
-    }
+    if (passMode == 0u) outCol = lmNonSpatialLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
+    else if (passMode == 1u) outCol = lmPrepSrgbPixel(x, y, lmDims.z);
+    else if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
+    else outCol = lmSpatialBlendPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
     uint outOff = gid * 3u;
-    lmDst[outOff] = outCol.x;
-    lmDst[outOff + 1u] = outCol.y;
-    lmDst[outOff + 2u] = outCol.z;
+    lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
 )glsl";
 
@@ -2894,7 +2889,9 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_CTX_ARG
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
+#define LM_PREFIX_LOAD(idx) 0.0
 )glsl") + photoLocalMasksShaderBody() + R"glsl(
+#undef LM_PREFIX_LOAD
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2909,23 +2906,14 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #undef LM_CTX_ARG
 #undef LM_SRC_LOAD
 #undef LM_AUX_LOAD
-
 void main() {
     uint gid = lmDispatch.w + gl_GlobalInvocationID.x;
     uint count = lmDims.x * lmDims.y;
     if (gid >= count) return;
-    int x = int(gid % lmDims.x);
-    int y = int(gid / lmDims.x);
-    vec3 outCol = vec3(0.0);
-    if (lmDims.w == 2u) {
-        outCol = lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x);
-    } else {
-        outCol = lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x);
-    }
+    int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
+    vec3 outCol = (lmDims.w == 2u) ? lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x) : lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x);
     uint outOff = gid * 3u;
-    lmDst[outOff] = outCol.x;
-    lmDst[outOff + 1u] = outCol.y;
-    lmDst[outOff + 2u] = outCol.z;
+    lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
 )glsl";
 }

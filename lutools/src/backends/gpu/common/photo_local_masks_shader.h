@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/effects/photo_local_masks.h"
+#include "backends/gpu/common/gpu_brush_prefix_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 
 #include <algorithm>
@@ -165,6 +166,7 @@ struct LocalMaskGpuLayerDispatchMeta {
     uint32_t textureRadius = 3u;
     float sharpenSigma = 0.8f;
     uint32_t sharpenRadius = 3u;
+    uint32_t directBrushPoints = 0u;
 };
 
 struct LocalMaskGpuPackResult {
@@ -229,7 +231,8 @@ inline bool packLocalMasksGpuDescriptor(
     int workH,
     const float roiRect[4],
     LocalMaskGpuPackResult& out,
-    bool unbounded = false
+    bool unbounded = false,
+    const GpuBrushPrefixFramePlan* brushPlan = nullptr
 ) {
     out = LocalMaskGpuPackResult{};
     if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
@@ -250,9 +253,13 @@ inline bool packLocalMasksGpuDescriptor(
     std::vector<LocalMaskGpuPoint> gpuPoints;
     std::vector<const RasterMaskImage*> rasterImages;
     size_t anchorCursor = 0u;
+    size_t activeLayerIdx = 0u;
 
     for (const auto& layer : options.layers) {
         if (!layer.active()) continue;
+        const GpuBrushLayerPlan* lp = (brushPlan && activeLayerIdx < brushPlan->layers.size())
+            ? &brushPlan->layers[activeLayerIdx] : nullptr;
+        ++activeLayerIdx;
         LocalMaskGpuLayer gl{};
         LocalMaskGpuLayerDispatchMeta meta{};
         const auto& adj = layer.adjustments;
@@ -355,10 +362,17 @@ inline bool packLocalMasksGpuDescriptor(
             }
         };
 
-        for (const auto& comp : layer.components) {
+        for (size_t ci = 0; ci < layer.components.size(); ++ci) {
+            const auto& comp = layer.components[ci];
             if (!comp.enabled || comp.opacity <= 0.0f) continue;
-            if (comp.inverted) {
-                tightCandidate = false;
+            if (comp.inverted) tightCandidate = false;
+            if (comp.kind == MaskComponentKind::Brush) {
+                const size_t compPtBase = anchorCursor;
+                anchorCursor += comp.brush.totalPoints();
+                lmPackBrushComponentToGpu(comp, ci, compPtBase, lp, precomputedAnchors, fullWorkW, fullWorkH,
+                    roiOffsetX, roiOffsetY, roiScaleX, roiScaleY, gpuComponents, gpuStrokes, gpuPoints,
+                    out.anyAutoMask, meta.directBrushPoints, lmComputeBrushStrokeBounds, expandBbox);
+                continue;
             }
             LocalMaskGpuComponent gc{};
             gc.kind = static_cast<uint32_t>(comp.kind);
@@ -394,40 +408,8 @@ inline bool packLocalMasksGpuDescriptor(
                            comp.radial.center.x + hx, comp.radial.center.y + hy);
                 break;
             }
-            case MaskComponentKind::Brush: {
-                gc.strokeOffset = static_cast<uint32_t>(gpuStrokes.size());
-                gc.strokeCount = static_cast<uint32_t>(comp.brush.strokes.size());
-                for (const auto& stroke : comp.brush.strokes) {
-                    LocalMaskGpuStroke gs{};
-                    const float inner = 1.0f - std::clamp(stroke.feather * 0.01f, 0.0f, 1.0f);
-                    gs.invRadius = 1.0f / std::max(stroke.radius, 1.0e-5f);
-                    gs.inner = inner;
-                    gs.invFeatherSpan = 1.0f / std::max(1.0f - inner, 1.0e-4f);
-                    gs.flowNorm = std::clamp(stroke.flow * 0.01f, 0.0f, 1.0f);
-                    gs.densityNorm = std::clamp(stroke.density * 0.01f, 0.0f, 1.0f);
-                    gs.erase = stroke.erase ? 1u : 0u;
-                    gs.autoMask = stroke.autoMask ? 1u : 0u;
-                    gs.pointOffset = static_cast<uint32_t>(gpuPoints.size());
-                    gs.pointCount = static_cast<uint32_t>(stroke.points.size());
-                    lmComputeBrushStrokeBounds(stroke, fullWorkW, fullWorkH, gs.bbox);
-                    if (!stroke.erase && !stroke.points.empty()) expandBbox(gs.bbox[0], gs.bbox[1], gs.bbox[2], gs.bbox[3]);
-                    if (stroke.autoMask) out.anyAutoMask = true;
-                    for (const auto& pt : stroke.points) {
-                        LocalMaskGpuPoint gp{};
-                        gp.x = pt.x; gp.y = pt.y;
-                        if (precomputedAnchors != nullptr && (anchorCursor * 4u + 3u) < precomputedAnchors->rgbaLum.size()) {
-                            gp.anchorR = precomputedAnchors->rgbaLum[anchorCursor * 4u + 0u];
-                            gp.anchorG = precomputedAnchors->rgbaLum[anchorCursor * 4u + 1u];
-                            gp.anchorB = precomputedAnchors->rgbaLum[anchorCursor * 4u + 2u];
-                            gp.anchorLum = precomputedAnchors->rgbaLum[anchorCursor * 4u + 3u];
-                        }
-                        ++anchorCursor;
-                        gpuPoints.push_back(gp);
-                    }
-                    gpuStrokes.push_back(gs);
-                }
+            case MaskComponentKind::Brush:
                 break;
-            }
             case MaskComponentKind::LuminanceRange: {
                 tightCandidate = false;
                 const float low = comp.luminanceRange.low, high = comp.luminanceRange.high;
@@ -510,10 +492,11 @@ inline bool packLocalMasksGpuDescriptor(
     hdr.totalWords = hdr.pointsWordOffset +
         static_cast<uint32_t>(gpuPoints.size()) * kLocalMaskGpuPointWords;
     for (auto& c : gpuComponents) {
-        if (c.kind != static_cast<uint32_t>(MaskComponentKind::Raster)) continue;
-        const size_t rasterWords = rasterImages[c.strokeOffset]->packedWordCount();
-        c.strokeOffset = hdr.totalWords;
-        hdr.totalWords += static_cast<uint32_t>(rasterWords);
+        if (c.kind == static_cast<uint32_t>(MaskComponentKind::Raster)) {
+            const size_t rasterWords = rasterImages[c.strokeOffset]->packedWordCount();
+            c.strokeOffset = hdr.totalWords;
+            hdr.totalWords += static_cast<uint32_t>(rasterWords);
+        }
     }
     hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
     hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u) | (unbounded ? 4u : 0u);
@@ -532,9 +515,11 @@ inline bool packLocalMasksGpuDescriptor(
         h *= 1099511628211ULL;
     }
     for (const RasterMaskImage* image : rasterImages) {
-        // 像素已由 contentHash 代表，不逐字再算。
         h = (h ^ image->contentHash) * 1099511628211ULL;
         image->appendPackedWords(out.words);
+    }
+    if (brushPlan) {
+        h = (h ^ brushPlan->prefixCacheKeyHash) * 1099511628211ULL;
     }
     out.descriptorHash = h;
     return true;
@@ -764,17 +749,8 @@ LM_FN float lmSampleRasterMask(uint compBase, float u, float v LM_CTX_DECL) {
     return (top * (1.0 - ty) + bottom * ty) / 255.0;
 }
 LM_FN float lmEvalComponentWeight(
-    uint compBase,
-    float u,
-    float v,
-    float scaleX,
-    float scaleY,
-    LM_V3 srgb01,
-    float luma,
-    LM_V3 hsb,
-    uint strokesWordOffset,
-    uint pointsWordOffset
-    LM_CTX_DECL
+    uint compBase, int ix, int iy, float u, float v, float scaleX, float scaleY,
+    LM_V3 srgb01, float luma, LM_V3 hsb, uint strokesWordOffset, uint pointsWordOffset LM_CTX_DECL
 ) {
     uint kind = LM_DESC_U(compBase + 0u);
     float outW = 0.0;
@@ -809,32 +785,30 @@ LM_FN float lmEvalComponentWeight(
         float wFall = 0.5 * (1.0 + cos(3.1415926535897932 * tMid));
         outW = (d >= 1.0) ? 0.0 : ((d <= inner) ? 1.0 : wFall);
     } else if (kind == 2u) {
-        uint strokeCount = LM_DESC_U(compBase + 3u);
-        uint strokeOffset = LM_DESC_U(compBase + 5u);
-        float px = u * scaleX;
-        float py = v * scaleY;
-        float brushAlpha = 0.0;
+        uint strokeCount = LM_DESC_U(compBase + 3u), strokeOffset = LM_DESC_U(compBase + 5u);
+        float px = u * scaleX, py = v * scaleY, brushAlpha = 0.0;
+        uint preOff = LM_DESC_U(compBase + 6u), preW = LM_DESC_U(compBase + 7u);
+        if (preW != 0u) {
+            int bx0 = int(LM_DESC_U(compBase + 8u)), by0 = int(LM_DESC_U(compBase + 9u));
+            int bx1 = int(LM_DESC_U(compBase + 10u)), by1 = int(LM_DESC_U(compBase + 11u));
+            if (ix >= bx0 && ix < bx1 && iy >= by0 && iy < by1) {
+                brushAlpha = LM_PREFIX_LOAD(preOff + uint(iy - by0) * preW + uint(ix - bx0));
+            }
+        }
         for (uint si = 0u; si < strokeCount; ++si) {
             uint sBase = strokesWordOffset + (strokeOffset + si) * 16u;
-            float bx0 = LM_DESC_F(sBase + 8u);
-            float by0 = LM_DESC_F(sBase + 9u);
-            float bx1 = LM_DESC_F(sBase + 10u);
-            float by1 = LM_DESC_F(sBase + 11u);
+            float bx0 = LM_DESC_F(sBase + 8u), by0 = LM_DESC_F(sBase + 9u);
+            float bx1 = LM_DESC_F(sBase + 10u), by1 = LM_DESC_F(sBase + 11u);
             uint ptCount = LM_DESC_U(sBase + 7u);
             if (ptCount > 0u && u >= bx0 && u <= bx1 && v >= by0 && v <= by1) {
-                float invRadius = LM_DESC_F(sBase + 0u);
-                float inner = LM_DESC_F(sBase + 1u);
-                float flowNorm = LM_DESC_F(sBase + 2u);
-                float densityNorm = LM_DESC_F(sBase + 3u);
-                uint isErase = LM_DESC_U(sBase + 4u);
-                uint autoMask = LM_DESC_U(sBase + 5u);
+                float invRadius = LM_DESC_F(sBase + 0u), inner = LM_DESC_F(sBase + 1u);
+                float flowNorm = LM_DESC_F(sBase + 2u), densityNorm = LM_DESC_F(sBase + 3u);
+                uint isErase = LM_DESC_U(sBase + 4u), autoMask = LM_DESC_U(sBase + 5u);
                 uint ptOffset = LM_DESC_U(sBase + 6u);
-                float invSpan = LM_DESC_F(sBase + 12u);
-                float strokeMax = 0.0;
+                float invSpan = LM_DESC_F(sBase + 12u), strokeMax = 0.0;
                 if (ptCount == 1u) {
                     uint pBase = pointsWordOffset + ptOffset * 8u;
-                    float dx = px - LM_DESC_F(pBase + 0u) * scaleX;
-                    float dy = py - LM_DESC_F(pBase + 1u) * scaleY;
+                    float dx = px - LM_DESC_F(pBase + 0u) * scaleX, dy = py - LM_DESC_F(pBase + 1u) * scaleY;
                     float dNorm = sqrt(dx * dx + dy * dy) * invRadius;
                     float tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
                     float wSpat = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
@@ -845,24 +819,38 @@ LM_FN float lmEvalComponentWeight(
                         wEdge = exp(-(0.5 * dot(dc, dc) + 0.5 * dL * dL) * 25.51020408);
                     }
                     strokeMax = wSpat * wEdge;
+                } else if (autoMask == 0u) {
+                    float radius = 1.0 / max(invRadius, 1.0e-6), cutoff2 = radius * radius * 1.0001, minD2 = cutoff2;
+                    uint pBase = pointsWordOffset + ptOffset * 8u;
+                    float ax = LM_DESC_F(pBase + 0u) * scaleX, ay = LM_DESC_F(pBase + 1u) * scaleY;
+                    for (uint pi = 0u; pi + 1u < ptCount; ++pi) {
+                        uint p1Base = pBase + 8u;
+                        float bx = LM_DESC_F(p1Base + 0u) * scaleX, by = LM_DESC_F(p1Base + 1u) * scaleY;
+                        if (px >= min(ax, bx) - radius && px <= max(ax, bx) + radius &&
+                            py >= min(ay, by) - radius && py <= max(ay, by) + radius) {
+                            float abx = bx - ax, aby = by - ay, ab2 = abx * abx + aby * aby;
+                            float tSeg = clamp(((px - ax) * abx + (py - ay) * aby) * ((ab2 > 1.0e-12) ? (1.0 / ab2) : 0.0), 0.0, 1.0);
+                            float dx = px - (ax + tSeg * abx), dy = py - (ay + tSeg * aby);
+                            minD2 = min(minD2, dx * dx + dy * dy);
+                        }
+                        ax = bx; ay = by; pBase = p1Base;
+                    }
+                    if (minD2 < cutoff2) {
+                        float dNorm = sqrt(minD2) * invRadius, tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
+                        strokeMax = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
+                    }
                 } else {
                     for (uint pi = 0u; pi + 1u < ptCount; ++pi) {
-                        uint p0Base = pointsWordOffset + (ptOffset + pi) * 8u;
-                        uint p1Base = p0Base + 8u;
-                        float ax = LM_DESC_F(p0Base + 0u) * scaleX;
-                        float ay = LM_DESC_F(p0Base + 1u) * scaleY;
-                        float abx = LM_DESC_F(p1Base + 0u) * scaleX - ax;
-                        float aby = LM_DESC_F(p1Base + 1u) * scaleY - ay;
+                        uint p0Base = pointsWordOffset + (ptOffset + pi) * 8u, p1Base = p0Base + 8u;
+                        float ax = LM_DESC_F(p0Base + 0u) * scaleX, ay = LM_DESC_F(p0Base + 1u) * scaleY;
+                        float abx = LM_DESC_F(p1Base + 0u) * scaleX - ax, aby = LM_DESC_F(p1Base + 1u) * scaleY - ay;
                         float ab2 = abx * abx + aby * aby;
-                        float invAb2 = (ab2 > 1.0e-12) ? (1.0 / ab2) : 0.0;
-                        float tSeg = clamp(((px - ax) * abx + (py - ay) * aby) * invAb2, 0.0, 1.0);
-                        float dx = px - (ax + tSeg * abx);
-                        float dy = py - (ay + tSeg * aby);
-                        float dNorm = sqrt(dx * dx + dy * dy) * invRadius;
-                        float tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
+                        float tSeg = clamp(((px - ax) * abx + (py - ay) * aby) * ((ab2 > 1.0e-12) ? (1.0 / ab2) : 0.0), 0.0, 1.0);
+                        float dx = px - (ax + tSeg * abx), dy = py - (ay + tSeg * aby);
+                        float dNorm = sqrt(dx * dx + dy * dy) * invRadius, tF = clamp((dNorm - inner) * invSpan, 0.0, 1.0);
                         float wSpat = (dNorm >= 1.0) ? 0.0 : ((dNorm <= inner) ? 1.0 : 0.5 * (1.0 + cos(3.1415926535897932 * tF)));
                         float wEdge = 1.0;
-                        if (autoMask != 0u && dNorm < 1.0) {
+                        if (dNorm < 1.0) {
                             LM_V3 a0 = LM_V3C(LM_DESC_F(p0Base + 2u), LM_DESC_F(p0Base + 3u), LM_DESC_F(p0Base + 4u));
                             LM_V3 a1 = LM_V3C(LM_DESC_F(p1Base + 2u), LM_DESC_F(p1Base + 3u), LM_DESC_F(p1Base + 4u));
                             LM_V3 dc = srgb01 - LM_LERP(a0, a1, tSeg);
@@ -917,11 +905,7 @@ LM_FN float lmEvalComponentWeight(
 )lm");
     out.append(R"lm(
 LM_FN float lmEvalLayerWeight(
-    uint layerIndex,
-    float u,
-    float v,
-    LM_V3 baseLinearRgb
-    LM_CTX_DECL
+    uint layerIndex, int ix, int iy, float u, float v, LM_V3 baseLinearRgb LM_CTX_DECL
 ) {
     float scaleX = LM_DESC_F(2u);
     float scaleY = LM_DESC_F(3u);
@@ -955,7 +939,7 @@ LM_FN float lmEvalLayerWeight(
         for (uint ci = 0u; ci < compCount; ++ci) {
             uint cBase = componentsWordOffset + (compOffset + ci) * 20u;
             float rawW = lmEvalComponentWeight(
-                cBase, u, v, scaleX, scaleY, srgb01, luma, hsb, strokesWordOffset, pointsWordOffset LM_CTX_ARG);
+                cBase, ix, iy, u, v, scaleX, scaleY, srgb01, luma, hsb, strokesWordOffset, pointsWordOffset LM_CTX_ARG);
             if (LM_DESC_U(cBase + 2u) != 0u) rawW = 1.0 - rawW;
             float cw = clamp(rawW * LM_DESC_F(cBase + 4u), 0.0, 1.0);
             uint op = LM_DESC_U(cBase + 1u);
@@ -990,7 +974,7 @@ LM_FN LM_V3 lmNonSpatialLayerPixel(
     LM_V3 baseLin = LM_SRC_LOAD(x, y);
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    float finalW = lmEvalLayerWeight(layerIndex, u, v, baseLin LM_CTX_ARG);
+    float finalW = lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
     LM_V3 resLin = baseLin;
     if (finalW > 1.0e-6) {
         uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
@@ -1033,7 +1017,7 @@ LM_FN LM_V3 lmSpatialBlendPixel(
     LM_V3 baseLin = LM_SRC_LOAD(x, y);
     float u = LM_DESC_F(4u) + (float(x) + 0.5) * LM_DESC_F(0u) * LM_DESC_F(6u);
     float v = LM_DESC_F(5u) + (float(y) + 0.5) * LM_DESC_F(1u) * LM_DESC_F(7u);
-    float finalW = lmEvalLayerWeight(layerIndex, u, v, baseLin LM_CTX_ARG);
+    float finalW = lmEvalLayerWeight(layerIndex, x, y, u, v, baseLin LM_CTX_ARG);
     LM_V3 resLin = baseLin;
     if (finalW > 1.0e-6) {
         uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;

@@ -7,6 +7,8 @@
 #include "domain/color/lut_compatibility.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/tone/photo_tone_curve.h"
+#include "domain/effects/photo_local_masks_brush_cache.h"
+#include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_runtime.h"
@@ -145,6 +147,8 @@ void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
         fieldCaches_->localMaskCache.reset();
     }
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
     if (viewportCache_) {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
@@ -165,6 +169,8 @@ void Pipeline::releaseCaches() noexcept {
         fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
     }
+    clearLocalMaskBrushPrefixCache();
+    clearRasterMaskDecodeCache();
     if (viewportCache_) {
         viewportCache_->clearRoiCaches();
         clearViewportRawCache();
@@ -305,8 +311,13 @@ uint64_t Pipeline::computeGuideAppearanceKey(
 
 void Pipeline::syncSourceIdentityKey(uint64_t key) {
     if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
+        const bool switchedPhoto = fieldCaches_->lastSourceIdentityKey != 0;
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
+        if (switchedPhoto) {
+            clearLocalMaskBrushPrefixCache();
+            clearRasterMaskDecodeCache();
+        }
         if (viewportCache_) {
             viewportCache_->clearRoiCaches();
         }

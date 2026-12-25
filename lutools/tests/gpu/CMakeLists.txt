@@ -205,7 +205,7 @@ if(NOT IOS AND NOT ANDROID)
             src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
             src/domain/color/photo_calibration.cpp src/domain/color/photo_point_color.cpp src/domain/color/photo_selective_color.cpp
             src/domain/color/photo_bw_mixer.cpp src/domain/effects/photo_sharpen_v2.cpp src/domain/effects/photo_defringe.cpp
-            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_spot_heal.cpp
+            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_local_masks_brush_cache.cpp src/backends/gpu/common/gpu_brush_prefix_pool.cpp src/domain/effects/photo_spot_heal.cpp
             src/domain/geometry/photo_geometry.cpp src/pipeline/sdr/analog_registry.cpp src/pipeline/sdr/analog_loader.cpp
             src/base/gpu_memory_budget.cpp src/domain/gpu_plan/gpu_execution_plan.cpp src/domain/gpu_plan/photo_gpu_stages.cpp)
         rawlab_add_test(
