@@ -23,6 +23,27 @@ final class SubjectMaskTests: XCTestCase {
                        "apple-vision/subject/1;lens=ba5724f5")
     }
 
+    /// C 接口（Windows、Linux）按同一份用例检查。
+    func testMarksMatchTheOtherPlatforms() throws {
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                let distortion, autoCrop: Bool
+                let profile: String?
+                let focalLength, cropFactor: Double?
+                let mark: String
+            }
+            let cases: [Case]
+        }
+        let url = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/subject-lens-marks-v1.json")
+        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
+        XCTAssertFalse(cases.isEmpty)
+        for item in cases {
+            let lens = LensCorrectionSettings(distortion: true, autoCrop: item.autoCrop, mode: item.profile == nil ? .automatic : .manual,
+                                              profileID: item.profile, focalLength: item.focalLength, cropFactor: item.cropFactor)
+            XCTAssertEqual(SubjectMaskLensMark(lens, correctionAvailable: item.distortion).text, item.mark, "\(item)")
+        }
+    }
+
     func testMisalignmentFollowsTheLensSettingsThatMoveThePicture() {
         let made = LensCorrectionSettings(distortion: true)
         let masks = stack(raster.marked(SubjectMaskLensMark(made, correctionAvailable: true)))
