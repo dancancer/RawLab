@@ -749,8 +749,8 @@ private:
     bool highlightClipped_ = false;
 
     bool dirtySave_ = false;
-    uint64_t editGeneration_ = 0u;
-    uint64_t lastCommittedGeneration_ = 0u;
+    uint64_t editGeneration_ = 0u; uint64_t lastCommittedGeneration_ = 0u;
+    uint64_t queuedSaveEpoch_ = 0u; uint64_t handledSaveEpoch_ = 0u;  // 最近交出去的、已登记结果的后台保存
     bool autoSaveTimerEnabled_ = true;
     bool deferredExternalEditsCheck_ = false;
     bool externalReloadBannerVisible_ = false;

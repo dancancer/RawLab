@@ -30,6 +30,8 @@ public:
     bool spacePanActive() const noexcept { return spacePanActive_; }
     void setSpacePanActive(bool active);
 
+    Q_INVOKABLE bool cancelActiveDrag();
+
     void paint(QPainter* painter) override;
 
 signals:
@@ -78,9 +80,9 @@ private:
 
     DragKind hitTestMaskGizmo(const QPointF& pos) const noexcept;
     bool hitTestSpotGizmos(const QPointF& pos, DragKind& outKind, int& outIndex) const noexcept;
-    void applyMaskDrag(const QPointF& pos, bool interactive);
+    void beginDrag(DragKind kind, const QPointF& pos);
+    void applyHandleDrag(const QPointF& pos, bool interactive);
     void finalizeActiveDrag();
-    void cancelActiveDrag();
     void updateHoverCursor(const QPointF& pos);
 
     QPointer<DevelopController> controller_;
@@ -90,6 +92,7 @@ private:
     QPointF hoverPos_;
 
     DragKind dragKind_ = DragKind::None;
+    bool dragMoved_ = false;
     int dragLayerIdx_ = -1;
     int dragCompIdx_ = -1;
     int dragSpotIdx_ = -1;
@@ -97,7 +100,6 @@ private:
     ProjectedPoint dragStartSourceNorm_{};
     LinearGradientMaskParams linearBaseline_{};
     RadialGradientMaskParams radialBaseline_{};
-    SpotHealItemState spotBaseline_{};
     bool selfMutating_ = false;
 };
 

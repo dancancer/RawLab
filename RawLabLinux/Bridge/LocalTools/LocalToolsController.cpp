@@ -447,12 +447,12 @@ void LocalToolsController::setLayerAmount(int layerIndex, double amount, bool in
     const float next = static_cast<float>(std::clamp(std::isfinite(amount) ? amount : 100.0, 0.0, 100.0));
     const QString gKey = QStringLiteral("mask.%1.amount").arg(QString::fromStdString(layer.id));
     if (std::abs(next - layer.amount) < 1e-4f) {
-        if (!interactive) finishInteractiveGesture(gKey, false);
+        if (!interactive) finishInteractiveGesture(gKey, true);
         return;
     }
     owner_->recordHistoryBefore(QStringLiteral("蒙版强度"), gKey, interactive);
     layer.amount = next;
-    commitMaskMutation(interactive, false);
+    commitMaskMutation(interactive, true);
 }
 
 void LocalToolsController::setComponentEnabled(int layerIndex, int compIndex, bool enabled) {
@@ -615,6 +615,41 @@ void LocalToolsController::endBrushStroke() {
         owner_->scheduleSave(false);
         requestMaskOverlayRefresh(false);
     }
+}
+
+// 上一步编辑还在等自动保存时先存掉，免得计时器在拖动中途把拖了一半的样子写进去。
+void LocalToolsController::beginCanvasDrag() {
+    if (owner_->saveTimer_.isActive()) owner_->enqueueAsyncSaveCurrent();
+    generationBeforeDrag_ = owner_->editGeneration_;
+    spotBeforeDrag_ = selectedSpotIndex_;
+}
+
+// 没等到松手就结束的手柄拖动。挪动过的位置早已在编辑里，这里只收尾，不再按序号写一遍：
+// 拖动期间编辑可能已经换成别的照片或外部写入的内容，同一个序号指的不再是原来那个手柄。
+void LocalToolsController::finishCanvasDrag() {
+    finishInteractiveGesture({}, true);
+}
+
+// 放弃进行中的拖动，编辑、撤销历史和画面都回到拖动之前。
+// 拖动已经被撤销或别的编辑打断时没有手势可退，只清掉没画完的笔触。
+void LocalToolsController::cancelCanvasDrag() {
+    brushStrokeActive_ = false;
+    spotStrokeActive_ = false;
+    if (!owner_->history_.cancelGesture(owner_->state_)) return;
+    selectedSpotIndex_ = spotBeforeDrag_;
+    // 拖动前的编辑已经写盘，就没有要保存的；没写完，或拖动中途写过、正在写，则照常保存。
+    owner_->dirtySave_ = owner_->lastCommittedGeneration_ != generationBeforeDrag_ ||
+                         owner_->handledSaveEpoch_ != owner_->queuedSaveEpoch_;
+    ++owner_->editGeneration_;  // 正在写的可能是拖了一半的样子，写完后不能当成已是最新
+    if (!owner_->dirtySave_) owner_->lastCommittedGeneration_ = owner_->editGeneration_;
+    owner_->finishHistoryGesture({});
+    emit owner_->adjustmentsChanged();
+    emit owner_->historyChanged();
+    onExternalStateReplaced();
+    if (activeTool_ == ToolLocalMasks) scheduleRenderForMaskChange(false);
+    else owner_->scheduleRender(false);
+    // 拖动期间别的程序改了这份编辑。手里已经没有未保存的改动，照平常那样直接采用。
+    if (!owner_->dirtySave_ && owner_->externalReloadBannerVisible_) owner_->evaluateExternalEditsChange();
 }
 
 void LocalToolsController::onPhotoReset() {
