@@ -635,8 +635,8 @@ internal object LocalMaskSpotHealJson {
                         "radial",
                         JSONObject()
                             .put("center", ptJson(c.radial.center))
-                            .put("radius_x", c.radial.radiusX.toDouble())
-                            .put("radius_y", c.radial.radiusY.toDouble())
+                            .put("radius_x", c.radial.radiusX.toDouble().coerceAtLeast(0.0001))
+                            .put("radius_y", c.radial.radiusY.toDouble().coerceAtLeast(0.0001))
                             .put("rotation_deg", c.radial.rotationDeg.toDouble())
                             .put("feather", c.radial.feather.toDouble())
                             .put("midpoint", c.radial.midpoint.toDouble()),
