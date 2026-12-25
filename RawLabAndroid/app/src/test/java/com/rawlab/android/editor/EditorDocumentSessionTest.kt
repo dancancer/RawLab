@@ -422,4 +422,40 @@ class EditorDocumentSessionTest {
             }
         }
     }
+
+    @Test
+    fun failureSurfacesNativeUnsupportedMessageWithoutProcessErrorPrefix() {
+        EditorViewModelTestHarness().use { harness ->
+            val deps = harness.createDependencies()
+            val session = EditorDocumentSession(deps, harness.scope)
+            try {
+                val unsupportedMsg = "Analog film emulation requires 3-channel color input"
+                assertEquals(
+                    unsupportedMsg,
+                    session.failure(
+                        NativeProcessingException(
+                            NativeProcessingException.UNSUPPORTED,
+                            unsupportedMsg,
+                            NativeProcessingException.UNSUPPORTED_NONE,
+                        ),
+                    ),
+                )
+                val processingFailure = session.failure(
+                    NativeProcessingException(
+                        4,
+                        "boom",
+                        NativeProcessingException.UNSUPPORTED_NONE,
+                    ),
+                )
+                assertTrue(
+                    "Generic processing errors must keep process_error prefix: $processingFailure",
+                    processingFailure.startsWith(deps.strings.text(com.rawlab.android.R.string.process_error)),
+                )
+                assertTrue("Generic processing errors must include detail: $processingFailure", processingFailure.contains("boom"))
+            } finally {
+                session.disposed = true
+                session.adjustmentQueue.close()
+            }
+        }
+    }
 }

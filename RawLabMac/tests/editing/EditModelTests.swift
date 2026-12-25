@@ -1257,6 +1257,28 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: EditorModel reset preparation, stale guards, single commit, draft boundary and retry")
     }
 
+    // 换用白平衡的说明要跟着成功的画面走，诊断记录才写得出来。
+    private static func x3fReplacedWhiteBalanceChecks(root: URL) throws {
+        guard RenderEngine.x3fAvailable else { return }
+        // 这张合成照片随 x3f_render_tests 一起生成在核心的构建目录里。
+        let buildDir = ProcessInfo.processInfo.environment["RAWLAB_BUILD_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../lutools/build-macos").standardizedFileURL
+        let fixture = buildDir.appendingPathComponent("synthetic-merrill.x3f")
+        var photo = try Data(contentsOf: fixture)
+        photo.replaceSubrange(40..<72, with: Data("ColorTemp".utf8) + Data(count: 23))
+        let replaced = root.appendingPathComponent("color-temp.x3f")
+        try photo.write(to: replaced)
+        var settings = Adjustments()
+        settings.x3fMode = .normal
+        let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+        let notice = try engine.render(replaced, settings: settings, lut: nil, edge: 32)?.x3fNotice
+        try check(notice?.contains("ColorTemp") == true && notice?.contains("Auto") == true,
+                  "a frame with a replaced X3F white balance names both settings, got \(notice ?? "no frame")")
+        try check(try engine.render(fixture, settings: settings, lut: nil, edge: 32)?.x3fNotice == "",
+                  "the note does not reach the next photo")
+    }
+
     private static func x3fOpenRepairFailureAndLedgerChecks(root: URL) throws {
         let roDir = root.appendingPathComponent("x3f-ro-edits")
         let roX3f = root.appendingPathComponent("readonly-open.X3F")
@@ -1959,6 +1981,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try memoryPressureReclaimChecks(root: root, lut: rasterLUT)
         try unusableRecordOpenRecoveryChecks(root: root)
         try x3fOpenRepairFailureAndLedgerChecks(root: root)
+        try x3fReplacedWhiteBalanceChecks(root: root)
         print("PASS: EditorModel persistent restore, unseen defaults, reset and failed-save protection")
         try referenceFrameCapChecks(root: root)
         try rawDetailToggleChecks(root: root)

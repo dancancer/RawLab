@@ -481,7 +481,7 @@ extension EditorModel {
                             "height": String(result.pixelHeight),
                             "fullResolution": String(result.isFullResolution),
                             "hdr": String(request.value.settings.isHDREditing),
-                        ]
+                        ].merging(result.x3fNotice.isEmpty ? [:] : ["x3fNotice": result.x3fNotice]) { value, _ in value }
                     )
                     statusState = .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
                     scheduleDetailTilesIfNeeded()

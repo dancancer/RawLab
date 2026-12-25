@@ -45,6 +45,7 @@ struct PipelineRawCache {
     std::pair<uint32_t, uint32_t> maskOverlayExactSize{};  // 最近一次停下来画的区域有多大
     std::pair<int, int> rawNativeSize{};
     std::string rawKey;
+    std::string x3fNotice;  // 这次 X3F 解码换用了哪种白平衡；跟着缓存的画面走，不随处理器释放
     std::string probedHeaderKey;
     ProbeSizeResult probedHeaderResult = ProbeSizeResult::Unsupported;
     uint32_t probedHeaderWidth = 0;
@@ -141,6 +142,7 @@ struct PipelineRawCache {
     void resetDecodedRawCache() noexcept {
         rawCache.reset();
         rawKey.clear();
+        x3fNotice.clear();
         rawCacheWbBaseKey.clear();
         rawCacheWbValid = false;
         rawCacheAnchoredPreview = false;

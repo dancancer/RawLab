@@ -76,8 +76,8 @@ mod entropy;
 // FFI call sites do not need to change.
 mod meta;
 pub use meta::{
-    x3f_get_camf_float, x3f_get_camf_float_vector, x3f_get_camf_matrix, x3f_get_camf_matrix_for_wb,
-    x3f_get_camf_matrix_var, x3f_get_camf_property, x3f_get_camf_property_list,
+    wb_substitution, x3f_get_camf_float, x3f_get_camf_float_vector, x3f_get_camf_matrix,
+    x3f_get_camf_matrix_for_wb, x3f_get_camf_matrix_var, x3f_get_camf_property, x3f_get_camf_property_list,
     x3f_get_camf_signed, x3f_get_camf_signed_vector, x3f_get_camf_text, x3f_get_camf_unsigned,
     x3f_get_max_raw, x3f_get_prop_entry, x3f_get_wb,
 };

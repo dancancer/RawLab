@@ -47,6 +47,16 @@ The local changes preserve the existing output for neutral Merrill controls:
   applying `camera_to_rgb`. Merrill and Quattro paths are unchanged.
 - `src/process.rs`: recognize original `SIGMA SD1` alongside `SIGMA SD1 Merrill`
   in the F20 model checks and WB count scale (`1.0 / 0.55`).
+- `src/meta.rs`, `src/lib.rs`: `x3f_get_wb` returns a name that has calibration
+  data in the file. Every step, x3f-core included, reads the name there. The
+  recorded name is kept when it is calibrated, which leaves the output of files
+  that upstream can render unchanged, except for `Sunlight` in the header with
+  only `Daylight` in the lists: it now reads all `Daylight` tables. The other
+  spelling of the same setting comes next (`Shade`/`Shadow`,
+  `Fluorescent`/`Florescent`, `Sunlight`/`Daylight`). Only Merrill and Quattro
+  files then use the first calibrated name of `Auto`, `Sunlight`, `Daylight`.
+  The new `wb_substitution` reports that replacement, and fails when none of
+  them is calibrated.
 
 The original stage and kernel
 regressions remain available from the bridge's locked dependency graph:
