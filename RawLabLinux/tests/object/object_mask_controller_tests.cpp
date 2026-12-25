@@ -1,14 +1,21 @@
 #include "../ai_test_support.h"
 #include "object_test_support.h"
 
+#include "Bridge/AiDenoise/AiDenoiseController.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/ObjectMask/ObjectMaskController.h"
 #include "Bridge/SubjectMask/SubjectMaskController.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <unistd.h>
 
 using namespace ai_test;
 using object_test::BrightObjectCore;
@@ -293,6 +300,243 @@ private slots:
         QCOMPARE(rig.ctrl.worker().completedCount(), completedBefore);
         // 确认主显影线程当时确实还在渲染那张整图，随后才完成
         QTRY_VERIFY_WITH_TIMEOUT(rig.ctrl.worker().completedCount() > completedBefore, 15000);
+    }
+
+    // HEIF 光栅图不再二次解码：直接用已按 irot 转正的尺寸交给叠加线程渲染出选区（覆盖 8-bit 4:2:0 与 10-bit 4:2:2）。
+    void heifOverlayUsesOrientedSizeWithoutRedecoding() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        auto core = std::make_shared<BrightObjectCore>();
+        auto* obj = rig.ctrl.localTools()->object();
+        obj->setServices(rig.makeServices(core));
+
+        for (const char* name : {"heif/chart-420-8bit.heic", "heif/chart-422-10bit.heic"}) {
+            const QString heif = fixture(name);
+            QVERIFY2(QFileInfo::exists(heif), name);
+            rig.ctrl.setPreviewLongEdge(1024);
+            rig.ctrl.openFile(heif);
+            QVERIFY2(waitForPhoto(rig.ctrl), name);
+            rig.ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+
+            const std::vector<uint8_t> px(64 * 48, 255u);
+            const auto job = rig.ctrl.localTools()->buildObjectMaskOverlayJob(
+                object_test::encodeRaster(px, 64, 48), false, 1u
+            );
+            QVERIFY2(job.has_value(), name);
+            // 存储尺寸 128x96，带 90° 逆时针 irot 后显示尺寸应为 96x128
+            QCOMPARE(job->rasterSize, QSize(96, 128));
+
+            obj->select();
+            QTRY_VERIFY2(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw), name);
+            // (16/96, 16/128) 落在旋转后的左上角 (245, 245, 245) 亮块内
+            obj->clickAt(16.0 / 96.0, 16.0 / 128.0, std::nullopt);
+            QTRY_VERIFY_WITH_TIMEOUT(!obj->overlayImage().isNull(), 5000);
+            const QImage img = obj->overlayImage();
+            QVERIFY2(img.width() > 0 && img.height() > img.width(), name);
+            const double aspect = static_cast<double>(img.width()) / static_cast<double>(img.height());
+            QVERIFY2(std::abs(aspect - (96.0 / 128.0)) < 0.02, name);
+            QVERIFY2(qAlpha(img.pixel(img.width() / 6, img.height() / 8)) > 50, name);
+            obj->cancel();
+        }
+    }
+
+    // 模型文件临时不可读时报错失败而不删除模型，恢复后重新尝试可直接进入画框状态。
+    void unreadableModelReportsFailedWithoutDeletingAndRecoversOnRetry() {
+        const ModelPackage pkg("v1", "object-mask-onnx-mixed");
+        LoopbackServer server({200, pkg.archive});
+
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        const QString modelRoot = QDir(rig.ctrl.dataDir()).filePath(QStringLiteral("AI/ObjectMask"));
+        rawlab::AiModelDownloadOptions dlOpts;
+        dlOpts.allowLoopbackHttp = true;
+        {
+            rawlab::ObjectMaskModel installer(modelRoot, pkg.descriptor(server.url()), dlOpts);
+            std::atomic<bool> cancelled{false};
+            QVERIFY(!installer.download(cancelled, [](rawlab::AiModelInstallStage, uint64_t, uint64_t) {}));
+        }
+
+        const QString pkgDir = QDir(modelRoot).filePath(pkg.descriptor().manifestSha256);
+        const QString weightsPath = QDir(pkgDir).filePath(QStringLiteral("model.onnx"));
+        const QFileDevice::Permissions origPerms = QFileInfo(weightsPath).permissions();
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(weightsPath, origPerms); });
+
+        auto model = std::make_shared<rawlab::ObjectMaskModel>(modelRoot, pkg.descriptor(server.url()), dlOpts);
+        auto core = std::make_shared<BrightObjectCore>();
+        std::atomic<bool> simulateBusy{false};
+        core->onCheckReady = [model, &simulateBusy](const std::string&) {
+            if (simulateBusy.load()) {
+                return rawlab::ObjectMaskReady{ObjectMaskFailure::Failed, {}, false};
+            }
+            const auto r = model->resolveVerified();
+            switch (r.status) {
+                case rawlab::ObjectMaskModel::Status::Ready:
+                    return rawlab::ObjectMaskReady{std::nullopt, r.directory, false};
+                case rawlab::ObjectMaskModel::Status::OutOfMemory:
+                    return rawlab::ObjectMaskReady{ObjectMaskFailure::OutOfMemory, {}, false};
+                case rawlab::ObjectMaskModel::Status::Failed:
+                    return rawlab::ObjectMaskReady{ObjectMaskFailure::Failed, {}, false};
+                case rawlab::ObjectMaskModel::Status::Missing:
+                case rawlab::ObjectMaskModel::Status::Damaged:
+                    return rawlab::ObjectMaskReady{ObjectMaskFailure::ModelMissing, {},
+                                                   r.status == rawlab::ObjectMaskModel::Status::Damaged};
+            }
+            return rawlab::ObjectMaskReady{ObjectMaskFailure::Failed, {}, false};
+        };
+
+        auto* obj = rig.ctrl.localTools()->object();
+        obj->setServices(rig.makeServices(core));
+
+        if (::geteuid() != 0) {
+            QVERIFY(QFile::setPermissions(weightsPath, QFileDevice::Permissions{}));
+        } else {
+            simulateBusy.store(true);
+        }
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().notice() == ObjectSelectState::Notice::Failed);
+        QVERIFY(!obj->needsModel());
+        QVERIFY(QFileInfo::exists(pkgDir));
+        QVERIFY(QFileInfo::exists(weightsPath));
+
+        if (::geteuid() != 0) {
+            QVERIFY(QFile::setPermissions(weightsPath, origPerms));
+        } else {
+            simulateBusy.store(false);
+        }
+        obj->cancel();
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->cancel();
+    }
+
+    // 工具打开期间切图或关图应直接离开，不能先因 adjustmentsChanged 触发一次多余的 photoChanged -> open。
+    void switchingPhotoLeavesWithoutSpuriousOpenOrPictureRender() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+        auto core = std::make_shared<BrightObjectCore>();
+        std::atomic<int> pictureCalls{0};
+        ObjectMaskServices svc = rig.makeServices(core);
+        svc.renderPicture = [&](const rawlab::SubjectMaskRequest& req) {
+            ++pictureCalls;
+            return rawlab::renderSubjectPicture(req);
+        };
+        auto* obj = rig.ctrl.localTools()->object();
+        obj->setServices(svc);
+
+        const auto openCount = [&] {
+            int n = 0;
+            for (const auto& c : core->calls()) if (c == "open") ++n;
+            return n;
+        };
+
+        // 1. 切图：已有选区时 openFile 必须在首次 adjustmentsChanged 就直接 leave，绝不进入 PhotoChanged/Open
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY(obj->state().selection().has_value());
+        const int opensBefore = openCount();
+        const int picsBefore = pictureCalls.load();
+
+        bool sawSpuriousPhotoChanged = false;
+        const auto conn = QObject::connect(obj, &ObjectMaskController::changed, obj, [&] {
+            if (obj->isOpen() &&
+                (obj->state().notice() == ObjectSelectState::Notice::PhotoChanged ||
+                 obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Preparing))) {
+                sawSpuriousPhotoChanged = true;
+            }
+        });
+
+        rig.ctrl.openFile(rig.other);
+        QVERIFY(waitForPhoto(rig.ctrl));
+        QVERIFY(!sawSpuriousPhotoChanged);
+        QVERIFY(!obj->isOpen());
+        QTRY_VERIFY(!core->calls().empty() && core->calls().back() == "close");
+        QCOMPARE(openCount(), opensBefore);
+        QCOMPARE(pictureCalls.load(), picsBefore);
+
+        // 2. 关图：同样直接 leave，不触发多余的 PhotoChanged/Open
+        QObject::disconnect(conn);
+        rig.ctrl.localTools()->setActiveTool(rawlab::LocalToolsController::ToolLocalMasks);
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY(obj->state().selection().has_value());
+        const int opensBeforeClear = openCount();
+        const int picsBeforeClear = pictureCalls.load();
+
+        bool sawSpuriousOnClear = false;
+        const auto connClear = QObject::connect(obj, &ObjectMaskController::changed, obj, [&] {
+            if (obj->isOpen() &&
+                (obj->state().notice() == ObjectSelectState::Notice::PhotoChanged ||
+                 obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Preparing))) {
+                sawSpuriousOnClear = true;
+            }
+        });
+        rig.ctrl.clearPhoto();
+        QObject::disconnect(connClear);
+        QVERIFY(!sawSpuriousOnClear);
+        QVERIFY(!obj->isOpen());
+        QTRY_VERIFY(!core->calls().empty() && core->calls().back() == "close");
+        QCOMPARE(openCount(), opensBeforeClear);
+        QCOMPARE(pictureCalls.load(), picsBeforeClear);
+    }
+
+    // 设置里切换 AI 显卡时，即使工具已经关闭但保留着会话，也要关掉旧会话；紧接着再开工具必须立刻用新显卡，不与异步写盘竞态。
+    void switchingAiDeviceClosesKeptSessionAndUsesNewDeviceImmediately() {
+        ControllerRig rig;
+        QVERIFY(rig.ready);
+
+        // 预写入旧显卡偏好 gpu-a，并配置两张假显卡
+        QVERIFY(QDir().mkpath(rig.ctrl.dataDir()));
+        const QString prefPath = QDir(rig.ctrl.dataDir()).filePath(QStringLiteral("ai-denoise.json"));
+        QVERIFY(writeFile(prefPath, QJsonDocument(QJsonObject{{QStringLiteral("device_id"), QStringLiteral("gpu-a")}}).toJson()));
+
+        auto aiCore = std::make_shared<FakeAiCore>();
+        rawlab::AiDevice devA{QStringLiteral("gpu-a"), QStringLiteral("GPU A"), {}, true};
+        rawlab::AiDevice devB{QStringLiteral("gpu-b"), QStringLiteral("GPU B"), {}, true};
+        aiCore->capability.inventory.devices = {devA, devB};
+        aiCore->capability.inventory.recommendedId = devA.id;
+        rawlab::AiDenoiseServices aiSvc;
+        aiSvc.core = aiCore;
+        rig.ctrl.ai()->setServices(aiSvc);
+        rig.ctrl.ai()->activate();
+        QTRY_VERIFY(rig.ctrl.ai()->canSelectDevice() && rig.ctrl.ai()->selectedDevice() == QStringLiteral("gpu-a"));
+
+        auto core = std::make_shared<BrightObjectCore>();
+        auto* obj = rig.ctrl.localTools()->object();
+        obj->setServices(rig.makeServices(core));  // 不覆写 svc.deviceId，走真实读取逻辑
+
+        // 1. 选完一个物体并按完成：工具关闭，但会话保留在 gpu-a
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        QCOMPARE(core->lastDeviceId(), std::string("gpu-a"));
+        obj->clickAt(60.0 / 240.0, 40.0 / 160.0, std::nullopt);
+        QTRY_VERIFY(obj->state().selection().has_value() && obj->state().selection()->hasFineEdge);
+        obj->finish();
+        QTRY_VERIFY(!obj->isOpen());
+        QTRY_VERIFY(!core->calls().empty() && core->calls().back() == "idle");
+
+        // 2. 切到 gpu-b：留存会话必须立刻关闭；然后把磁盘偏好改回旧值以确定性模拟异步写盘尚未落盘
+        rig.ctrl.ai()->selectDevice(QStringLiteral("gpu-b"));
+        QTRY_VERIFY(!core->calls().empty() && core->calls().back() == "close");
+        QTRY_VERIFY(rawlab::loadAiDevicePreference(prefPath) == QStringLiteral("gpu-b"));
+        QVERIFY(writeFile(prefPath, QJsonDocument(QJsonObject{{QStringLiteral("device_id"), QStringLiteral("gpu-a")}}).toJson()));
+
+        // 立刻重新打开工具：即使磁盘仍是 gpu-a，也必须读到内存里的 gpu-b
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        QCOMPARE(core->lastDeviceId(), std::string("gpu-b"));
+
+        // 3. 工具开着时切回自动选择（空字符串）：工具按取消退出；即使磁盘仍是旧值，再开立刻用空字符串
+        rig.ctrl.ai()->selectDevice(QString());
+        QVERIFY(!obj->isOpen());
+        QTRY_VERIFY(!core->calls().empty() && core->calls().back() == "close");
+        QTRY_VERIFY(rawlab::loadAiDevicePreference(prefPath).isEmpty());
+        QVERIFY(writeFile(prefPath, QJsonDocument(QJsonObject{{QStringLiteral("device_id"), QStringLiteral("gpu-b")}}).toJson()));
+        obj->select();
+        QTRY_VERIFY(obj->isOpen() && obj->state().hint(false) == ObjectSelectState::Hint::simple(ObjectSelectState::HintKind::Draw));
+        QCOMPARE(core->lastDeviceId(), std::string());
+        obj->cancel();
     }
 
 private:

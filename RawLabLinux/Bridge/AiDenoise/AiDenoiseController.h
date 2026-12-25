@@ -89,6 +89,9 @@ public:
     QUrl licenseDirectory() const;
     QVariantList devices() const;
     QString selectedDevice() const { return deviceId_; }
+    std::optional<QString> knownSelectedDevice() const {
+        return deviceKnown_ ? std::optional<QString>(deviceId_) : std::nullopt;
+    }
     bool canSelectDevice() const noexcept;
 
     bool supportsPhoto() const noexcept;
@@ -191,6 +194,7 @@ private:
     AiCapability capability_;
     ModelSnapshot model_;
     QString deviceId_;
+    bool deviceKnown_ = false;
     bool probeRequested_ = false;
     uint64_t probeId_ = 0u;
     CancelFlag modelCancel_;

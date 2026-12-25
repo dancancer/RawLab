@@ -12,6 +12,11 @@ void appendEffects(std::vector<ObjectSelectState::Effect>& target, std::vector<O
 
 }  // namespace
 
+std::optional<ObjectMaskPhoto> ObjectSelectState::photo() const {
+    if (!tool_) return std::nullopt;
+    return tool_->photo;
+}
+
 ObjectPrompt ObjectSelectState::prompt() const {
     if (!tool_ || tool_->steps.empty()) return {};
     return tool_->steps.back();

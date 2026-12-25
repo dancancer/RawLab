@@ -117,12 +117,22 @@ public:
             return out;
         }
         const auto resolved = model_->resolveVerified();
-        if (resolved.status == ObjectMaskModel::Status::Ready) {
-            out.modelDirectory = resolved.directory;
-            return out;
+        switch (resolved.status) {
+            case ObjectMaskModel::Status::Ready:
+                out.modelDirectory = resolved.directory;
+                return out;
+            case ObjectMaskModel::Status::OutOfMemory:
+                out.failure = ObjectMaskFailure::OutOfMemory;
+                return out;
+            case ObjectMaskModel::Status::Failed:
+                out.failure = ObjectMaskFailure::Failed;
+                return out;
+            case ObjectMaskModel::Status::Missing:
+            case ObjectMaskModel::Status::Damaged:
+                out.failure = ObjectMaskFailure::ModelMissing;
+                out.modelDamaged = (resolved.status == ObjectMaskModel::Status::Damaged);
+                return out;
         }
-        out.failure = ObjectMaskFailure::ModelMissing;
-        out.modelDamaged = (resolved.status == ObjectMaskModel::Status::Damaged);
         return out;
     }
 

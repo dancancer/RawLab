@@ -16,7 +16,7 @@ namespace rawlab {
 // 除了 hasDescriptor / downloadBytes 之外的方法都会读写磁盘，只能在后台线程调用。
 class ObjectMaskModel {
 public:
-    enum class Status { Ready, Missing, Damaged };
+    enum class Status { Ready, Missing, Damaged, Failed, OutOfMemory };
 
     struct Resolved {
         Status status = Status::Missing;
@@ -24,6 +24,7 @@ public:
     };
 
     static std::optional<AiModelDescriptor> bundledDescriptor();
+    static Status classifyVerifyFailure(sony2fuji_status status, const QByteArray& errorJson);
 
     ObjectMaskModel(
         const QString& storageRoot,

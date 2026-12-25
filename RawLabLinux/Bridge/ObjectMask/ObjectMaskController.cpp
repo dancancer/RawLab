@@ -117,7 +117,6 @@ ObjectMaskOverlayWorker& ObjectMaskController::overlayWorker() {
                     this,
                     [this, guard, img = std::move(image), photoEpoch, overlayEpoch]() mutable {
                         if (!guard) return;
-                        if (owner_->comparingBefore() || owner_->cropToolActive()) return;
                         handleOverlayFrame(img, photoEpoch, overlayEpoch);
                     },
                     Qt::QueuedConnection
@@ -269,6 +268,8 @@ void ObjectMaskController::change(
         }
     }
     updateSlowTimer();
+    // 「选择主体」能不能按也看这个工具开没开。
+    if (wasOpen != state_.isOpen()) emit tools_->subject()->changed();
     emit changed();
     for (const auto& effect : effects) performEffect(effect);
 }
@@ -280,9 +281,14 @@ void ObjectMaskController::performEffect(const ObjectSelectState::Effect& effect
         return;
     }
     const auto& svc = services();
-    const std::string deviceId = svc.deviceId
-        ? svc.deviceId()
-        : loadAiDevicePreference(aiDevicePreferencePath(owner_->dataDir())).toStdString();
+    std::string deviceId;
+    if (svc.deviceId) {
+        deviceId = svc.deviceId();
+    } else if (const auto known = owner_->ai()->knownSelectedDevice()) {
+        deviceId = known->toStdString();
+    } else {
+        deviceId = loadAiDevicePreference(aiDevicePreferencePath(owner_->dataDir())).toStdString();
+    }
     const ObjectRasterBudget free = freeRasterBudget(tools_->maskStack());
     const QString subjectRoot = QDir(owner_->dataDir()).filePath(QStringLiteral("AI/SubjectMask"));
     const auto fineDirs = svc.fineModelDirectories
@@ -381,7 +387,6 @@ void ObjectMaskController::clearOverlay() {
     overlayGeometry_.reset();
     if (overlayWorker_) {
         overlayWorker_->cancel(nextEpoch);
-        if (!isOpen()) overlayWorker_->clearCache();
     }
     if (!overlayImage_.isNull()) {
         overlayImage_ = QImage();
@@ -408,6 +413,11 @@ void ObjectMaskController::onAdjustmentsChanged() {
         return;
     }
     if (const auto photo = tools_->objectPhoto()) {
+        const auto opened = state_.photo();
+        if (opened && (photo->path != opened->path || photo->photoEpoch != opened->photoEpoch)) {
+            leave();
+            return;
+        }
         change([&photo](ObjectSelectState& s) { return s.photoChanged(*photo); });
     }
     if (isOpen()) {
@@ -420,7 +430,6 @@ void ObjectMaskController::onAdjustmentsChanged() {
 }
 
 void ObjectMaskController::onPhotoStateChanged() {
-    if (overlayWorker_) overlayWorker_->clearCache();
     if (!owner_->hasPhoto()) leave();
     emit changed();
 }

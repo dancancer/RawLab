@@ -101,6 +101,7 @@ public:
 
     // 给界面看
     bool isOpen() const noexcept { return tool_.has_value(); }
+    std::optional<ObjectMaskPhoto> photo() const;
     ObjectPrompt prompt() const;
     std::optional<ObjectSelection> selection() const;
     bool canStepBack() const noexcept { return tool_ && !tool_->steps.empty(); }
