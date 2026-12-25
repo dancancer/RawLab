@@ -87,6 +87,14 @@
     "ja": "50% ニュートラルグレー",
     "zh-Hans": "50% 中性灰"
   },
+  "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。": {
+    "de": "Die Maskenänderung des KI-Assistenten ist ungültig oder überschreitet das Limit; die bisherigen Masken wurden beibehalten.",
+    "en": "The assistant’s mask edit is invalid or over the limit; the current masks were kept.",
+    "es": "La edición de máscaras del asistente no es válida o supera el límite; se conservaron las máscaras actuales.",
+    "fr": "La modification des masques de l’assistant est invalide ou dépasse la limite ; les masques actuels ont été conservés.",
+    "ja": "AI アシスタントのマスク変更が無効か上限を超えているため、現在のマスクを保持しました。",
+    "zh-Hans": "AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。"
+  },
   "AI 降噪": {
     "de": "KI-Entrauschen",
     "en": "AI denoise",
@@ -503,13 +511,13 @@
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
   },
-  "HDR 模式下无法编辑图像蒙版。": {
-    "de": "Bildmasken können im HDR-Modus nicht bearbeitet werden.",
-    "en": "Image masks cannot be edited in HDR mode.",
-    "es": "Las máscaras de imagen no se pueden editar en modo HDR.",
-    "fr": "Les masques d’image ne peuvent pas être modifiés en mode HDR.",
-    "ja": "HDR モードでは画像マスクを編集できません。",
-    "zh-Hans": "HDR 模式下无法编辑图像蒙版。"
+  "HDR 模式下无法编辑蒙版，已保留原有蒙版。": {
+    "de": "Masken können im HDR-Modus nicht bearbeitet werden; die bisherigen Masken wurden beibehalten.",
+    "en": "Masks cannot be edited in HDR mode; the current masks were kept.",
+    "es": "Las máscaras no se pueden editar en modo HDR; se conservaron las máscaras actuales.",
+    "fr": "Les masques ne peuvent pas être modifiés en mode HDR ; les masques actuels ont été conservés.",
+    "ja": "HDR モードではマスクを編集できないため、現在のマスクを保持しました。",
+    "zh-Hans": "HDR 模式下无法编辑蒙版，已保留原有蒙版。"
   },
   "HDR 模式暂不支持 16-bit TIFF 导出。": {
     "de": "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.",
@@ -2087,6 +2095,22 @@
     "ja": "修復モード",
     "zh-Hans": "修复模式"
   },
+  "修改 1 个蒙版": {
+    "de": "1 Maske geändert",
+    "en": "1 mask changed",
+    "es": "1 máscara modificada",
+    "fr": "1 masque modifié",
+    "ja": "マスク 1 件を変更",
+    "zh-Hans": "修改 1 个蒙版"
+  },
+  "修改 {0} 个蒙版": {
+    "de": "{0} Masken geändert",
+    "en": "{0} masks changed",
+    "es": "{0} máscaras modificadas",
+    "fr": "{0} masques modifiés",
+    "ja": "マスク {0} 件を変更",
+    "zh-Hans": "修改 {0} 个蒙版"
+  },
   "候选效果": {
     "de": "Kandidatenergebnisse",
     "en": "Candidate results",
@@ -2646,6 +2670,22 @@
     "fr": "Supprimer",
     "ja": "削除",
     "zh-Hans": "删除"
+  },
+  "删除 1 个蒙版": {
+    "de": "1 Maske entfernt",
+    "en": "1 mask removed",
+    "es": "1 máscara eliminada",
+    "fr": "1 masque supprimé",
+    "ja": "マスク 1 件を削除",
+    "zh-Hans": "删除 1 个蒙版"
+  },
+  "删除 {0} 个蒙版": {
+    "de": "{0} Masken entfernt",
+    "en": "{0} masks removed",
+    "es": "{0} máscaras eliminadas",
+    "fr": "{0} masques supprimés",
+    "ja": "マスク {0} 件を削除",
+    "zh-Hans": "删除 {0} 个蒙版"
   },
   "删除后将释放约 {0} MB 磁盘空间，需要时可重新下载。": {
     "de": "Dadurch werden ca. {0} MB Speicherplatz frei. Du kannst sie jederzeit erneut laden.",
@@ -3847,14 +3887,6 @@
     "ja": "空き容量が不足しています。約 {0} MB の空きが必要です。",
     "zh-Hans": "存储空间不够，需要约 {0} MB 可用空间。"
   },
-  "存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。": {
-    "de": "Zwei Maskenebenen oder -komponenten haben dieselbe ID; die aktuellen Masken des Fotos wurden beibehalten.",
-    "en": "Two mask layers or components share the same ID, so the photo’s current masks were kept.",
-    "es": "Dos capas o componentes de máscara comparten el mismo ID, por lo que se conservaron las máscaras actuales de la foto.",
-    "fr": "Deux calques ou composants de masque partagent le même identifiant ; les masques actuels de la photo ont été conservés.",
-    "ja": "マスクのレイヤーまたはコンポーネントの ID が重複しているため、現在の写真のマスクを保持しました。",
-    "zh-Hans": "存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。"
-  },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
     "en": "Installation support and recovery instructions",
@@ -4662,22 +4694,6 @@
     "fr": "Instantané enregistré",
     "ja": "編集スナップショットを保存しました",
     "zh-Hans": "已保存调色快照"
-  },
-  "已保留原有图像蒙版：本次修改包含多份蒙版列表。": {
-    "de": "Bildmasken blieben unverändert, da die Bearbeitung mehrere Maskenlisten enthielt.",
-    "en": "Image masks were left unchanged because the edit included more than one mask list.",
-    "es": "Las máscaras de imagen no se modificaron porque la edición incluía más de una lista de máscaras.",
-    "fr": "Les masques d’image sont restés inchangés car la modification contenait plusieurs listes de masques.",
-    "ja": "複数のマスク一覧が含まれていたため、画像マスクは変更しませんでした。",
-    "zh-Hans": "已保留原有图像蒙版：本次修改包含多份蒙版列表。"
-  },
-  "已保留原有图像蒙版：蒙版列表无效或超出上限。": {
-    "de": "Bildmasken blieben unverändert, da die Maskenliste ungültig ist oder das Limit überschreitet.",
-    "en": "Image masks were left unchanged because the mask list is invalid or over the limit.",
-    "es": "Las máscaras de imagen no se modificaron porque la lista de máscaras no es válida o supera el límite.",
-    "fr": "Les masques d’image sont restés inchangés car la liste de masques est invalide ou dépasse la limite.",
-    "ja": "マスク一覧が無効か上限を超えているため、画像マスクは変更しませんでした。",
-    "zh-Hans": "已保留原有图像蒙版：蒙版列表无效或超出上限。"
   },
   "已停用": {
     "de": "Deaktiviert",
@@ -6574,6 +6590,22 @@
     "fr": "{0} nouveaux fichiers enregistrés, {1} déjà sur l’appareil",
     "ja": "新規保存 {0} 個、保存済み {1} 個",
     "zh-Hans": "新保存 {0} 个文件，{1} 个已在本机"
+  },
+  "新增 1 个蒙版": {
+    "de": "1 Maske hinzugefügt",
+    "en": "1 mask added",
+    "es": "1 máscara añadida",
+    "fr": "1 masque ajouté",
+    "ja": "マスク 1 件を追加",
+    "zh-Hans": "新增 1 个蒙版"
+  },
+  "新增 {0} 个蒙版": {
+    "de": "{0} Masken hinzugefügt",
+    "en": "{0} masks added",
+    "es": "{0} máscaras añadidas",
+    "fr": "{0} masques ajoutés",
+    "ja": "マスク {0} 件を追加",
+    "zh-Hans": "新增 {0} 个蒙版"
   },
   "新建蒙版": {
     "de": "Neue Maske",

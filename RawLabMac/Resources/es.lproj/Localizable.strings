@@ -24,6 +24,7 @@
 "3:2" = "3:2";
 "4:3" = "4:3";
 "50% 中性灰" = "Gris neutro 50 %";
+"AI 助手的蒙版修改无效或超出上限，已保留原有蒙版。" = "La edición de máscaras del asistente no es válida o supera el límite; se conservaron las máscaras actuales.";
 "AI 已接管降噪，普通降噪参数会保留。白平衡变化需要重新处理。" = "La reducción de ruido con IA está activa. Los ajustes normales se conservan. Cambiar el balance de blancos requiere volver a procesar.";
 "AI 降噪" = "Reducción de ruido con IA";
 "AI 降噪仅支持 RAW 照片。" = "La reducción de ruido con IA solo admite fotos RAW.";
@@ -89,7 +90,7 @@
 "HDR 增益图损坏，无法还原此照片。" = "El mapa de ganancia HDR está dañado. No se puede reconstruir esta foto.";
 "HDR 处理失败（%@）。" = "Error de procesamiento HDR (%@).";
 "HDR 显示不可用，当前显示 SDR。" = "La visualización HDR no está disponible. Se muestra SDR.";
-"HDR 模式下无法编辑图像蒙版。" = "Las máscaras de imagen no se pueden editar en modo HDR.";
+"HDR 模式下无法编辑蒙版，已保留原有蒙版。" = "Las máscaras no se pueden editar en modo HDR; se conservaron las máscaras actuales.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Las máscaras locales y la corrección puntual no son compatibles con el modo HDR. Desmárcalas e inténtalo de nuevo.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "La exportación a TIFF de 16 bits no es compatible en modo HDR.";
 "HDR 模式暂不支持局部蒙版。" = "Las máscaras locales no están disponibles en modo HDR.";
@@ -275,6 +276,8 @@
 "修图意图" = "Indicación";
 "修复" = "Corregir";
 "修复模式" = "Modo";
+"修改 %@ 个蒙版" = "%@ máscaras modificadas";
+"修改 1 个蒙版" = "1 máscara modificada";
 "修正直线弯曲" = "Corregir la curvatura de las líneas";
 "候选效果" = "Resultados candidatos";
 "假色：蓝色为暗部，琥珀色高于参考白，粉色超出屏幕容量。" = "Color falso: azul en sombras, ámbar sobre el blanco de referencia, rosa sobre la capacidad de la pantalla.";
@@ -352,6 +355,8 @@
 "切换至处理 v4" = "Cambiar a Procesamiento v4";
 "初始半径" = "Radio inicial";
 "删除" = "Eliminar";
+"删除 %@ 个蒙版" = "%@ máscaras eliminadas";
+"删除 1 个蒙版" = "1 máscara eliminada";
 "删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。" = "Esto liberará unos %@ MB de espacio en disco. Puedes volver a descargarlos cuando los necesites.";
 "删除图层" = "Eliminar capa";
 "删除已下载模型" = "Eliminar modelos descargados";
@@ -502,7 +507,6 @@
 "存为预设" = "Guardar ajuste";
 "存储与缓存" = "Almacenamiento y caché";
 "存入钥匙串" = "Guardar en Llavero";
-"存在重复的蒙版图层或组件编号，已保留当前照片中的蒙版。" = "Dos capas o componentes de máscara comparten el mismo ID, por lo que se conservaron las máscaras actuales de la foto.";
 "安装支持与恢复说明" = "Asistencia para la instalación e instrucciones de recuperación";
 "安装更新" = "Instalar actualización";
 "完成" = "Listo";
@@ -600,8 +604,6 @@
 "已保存至钥匙串" = "Guardado en Llavero";
 "已保存调色快照" = "Instantánea guardada";
 "已保存预设：%@" = "Ajuste guardado: %@";
-"已保留原有图像蒙版：本次修改包含多份蒙版列表。" = "Las máscaras de imagen no se modificaron porque la edición incluía más de una lista de máscaras.";
-"已保留原有图像蒙版：蒙版列表无效或超出上限。" = "Las máscaras de imagen no se modificaron porque la lista de máscaras no es válida o supera el límite.";
 "已停用" = "Desactivado";
 "已允许使用统计；可随时关闭。" = "El análisis de uso está permitido; puede desactivarlo en cualquier momento.";
 "已关闭" = "Desactivado";
@@ -834,6 +836,8 @@
 "文件已有参数 · 效果未验证" = "Parámetros del archivo · Aspecto sin verificar";
 "文件已有完整颜色参数，仅缺少参考依据；这些参数将原样保留。" = "El archivo tiene parámetros de color completos, pero carece de referencias. Se conservarán sus parámetros.";
 "文件树" = "Árbol de archivos";
+"新增 %@ 个蒙版" = "%@ máscaras añadidas";
+"新增 1 个蒙版" = "1 máscara añadida";
 "新建任务" = "Crear nueva tarea";
 "新建蒙版" = "Nueva máscara";
 "新预设" = "Nuevo ajuste preestablecido";

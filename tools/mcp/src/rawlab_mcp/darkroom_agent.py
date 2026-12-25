@@ -874,14 +874,17 @@ class DarkroomAgentOrchestrator:
 
                 scopes = self.backend.get_scopes(target_photo_path=photo_path or None)
                 result.final_scopes = dict(scopes)
-                result.turns.append({
+                turn_record: dict[str, Any] = {
                     "step": step_idx,
                     "action": "apply_edits",
                     "is_convergence_step": is_conv,
                     "clamped_fields": clamped,
                     "baseline_snapshot_id": result.baseline_snapshot_id,
                     "provenance": prov,
-                })
+                }
+                if isinstance(apply_resp.get("mask_edit"), dict):
+                    turn_record["mask_edit"] = apply_resp["mask_edit"]
+                result.turns.append(turn_record)
 
                 if is_conv:
                     break

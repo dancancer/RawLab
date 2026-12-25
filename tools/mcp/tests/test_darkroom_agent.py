@@ -348,6 +348,42 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["clamped_or_scrubbed_fields"], [])
                     self.assertEqual(result["final_mask_stack"], mask_stack)
 
+    def test_mask_edit_reply_passthrough_and_prompt_contract(self) -> None:
+        from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
+        from rawlab_mcp.server import TakeoverApplyEditsArguments
+
+        schema = TakeoverApplyEditsArguments.model_json_schema()
+        mask_desc = schema["properties"]["mask_stack"]["description"]
+        self.assertIn("differential", mask_desc.lower())
+        self.assertIn('"remove":true', mask_desc)
+        self.assertNotIn("send them back as listed", mask_desc.lower())
+
+        prompt = build_darkroom_system_prompt(requested_profile="landscape_depth")
+        self.assertIn("LOCAL MASKS RULE", prompt)
+        self.assertIn('"remove":true', prompt.replace("'", '"'))
+
+        case = {
+            "session_id": "mask-edit-meta",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}, "initial_scopes": {}},
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}],
+        }
+        mask_edit_reply = {"status": "refused", "reason": "unknown_kind", "detail": "Unknown mask kind", "added": 0, "changed": 0, "removed": 0}
+
+        class MaskEditWindow(_ReplayMockBackend):
+            def apply_edits(self, **arguments) -> dict:
+                return {
+                    **super().apply_edits(**arguments),
+                    "clamped_fields": ["local.masks"],
+                    "mask_edit": mask_edit_reply,
+                    "state_ui": {"light.exposure": 0.1},
+                }
+
+        turn = {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.1}, "mask_stack": [{"id": "x", "kind": "bogus"}]}
+        res = DarkroomAgentOrchestrator(vlm_client=_ReplayVlmClient([turn]), backend=MaskEditWindow(case)).run(intent="Test", session_id="mask-edit-meta").as_dict()
+        self.assertIn("local.masks", res["clamped_or_scrubbed_fields"])
+        self.assertIsNone(res["final_mask_stack"])
+        self.assertEqual(res["turns"][-1]["mask_edit"], mask_edit_reply)
+
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
         packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)

@@ -77,9 +77,12 @@ Edit JSON path: `edits.color_grading`. Preset/IPC IDs: `color.grading.{shadows,m
 ## 8. Local Masks (`Mask Stack v1`, `v22+`/`v25`)
 
 `edits.local_masks.layers` (up to 16 layers, each with up to 16 `components`):
-- Component kinds: `linear_gradient`, `radial_gradient`, `brush`, `luminance_range` (`low`, `high`, `low_feather`, `high_feather` in `[0,1]`), `color_range` (`src_hue`, `src_saturation`, `src_luminance`, `range`, `hue_range`, `sat_range`, `lum_range`), `low_sat_protect` (`threshold`, `feather`, `strength`).
-- Built-in Darkroom Assistant also accepts shorthand component keys (`luminance_range`, `color_range`, `low_sat_protect`) directly and expands them to `MaskComponent`.
-- Adjustments per layer (`Edit JSON` units): `exposure_ev` (`-4..4`), `contrast`/`highlights`/`shadows`/`black_point`/`white_point`/`saturation`/`texture`/`clarity`/`dehaze` (`-1..1`), `temperature`/`tint` (`-100..100`), `hue_shift` (`-180..180`), `tone_curve`, `sharpening`, `denoise`.
+- Component kinds: `linear_gradient`, `radial_gradient`, `brush`, `luminance_range` (`low`, `high`, `low_feather`, `high_feather` in `[0,1]`), `color_range` (`src_hue`, `src_saturation`, `src_luminance`, `range`, `hue_range`, `sat_range`, `lum_range`), `low_sat_protect` (`threshold`, `feather`, `strength`), `raster` (`v28` image mask; listed without `data` over agent IPC).
+- **Agent IPC / Darkroom Assistant rule (`local.masks` / `mask_stack`)**: A mask edit is a differential list of layer changes — unnamed layers, components, sliders, and curves stay untouched, unknown or omitted `id` adds a new layer at the end, and deleting requires `{"id": "...", "remove": true}`.
+  - Change: `[{"id": "mask-1", "adjustments": {"light.exposure": -0.4}}]`
+  - Add: `[{"id": "sky", "kind": "linear_gradient", "adjustments": {"light.exposure": -0.5}}]`
+  - Remove: `[{"id": "mask-1", "remove": true}]`
+- Adjustments per layer (`Edit JSON` units): `exposure_ev` (`-4..4`), `contrast`/`highlights`/`shadows`/`black_point`/`white_point`/`saturation`/`texture`/`clarity`/`dehaze` (`-1..1`), `temperature`/`tint` (`-100..100`), `hue_shift` (`-180..180`), `tone_curve`, `sharpening`, `denoise`. Dotted UI percent keys (`light.contrast`, `light.highlights`, etc.) scale by `/ 100` (`light.highlights` negated; `light.exposure` is EV).
 
 ## 9. `v25` Self-Describing Spec Note
 
