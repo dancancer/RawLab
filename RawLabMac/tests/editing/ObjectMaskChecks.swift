@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import RawLabKit
 import RawLabNative
 import SwiftUI
@@ -12,7 +13,7 @@ private final class BrightObjectCore: ObjectMaskCore, @unchecked Sendable {
     private var bright: (width: Int, height: Int, pixels: [UInt8]) = (0, 0, [])
     var fineEdge = true
     var failure: ObjectMaskFailure?
-    var directory = { URL(fileURLWithPath: "/model") }
+    var directory: () throws -> URL = { URL(fileURLWithPath: "/model") }
 
     var calls: [String] { lock.withLock { log } }
     var prompts: [ObjectPrompt] { lock.withLock { asked } }
@@ -28,7 +29,7 @@ private final class BrightObjectCore: ObjectMaskCore, @unchecked Sendable {
 
     func modelDirectory() throws -> URL {
         if failure == .modelMissing { throw ObjectMaskFailure.modelMissing }
-        return directory()
+        return try directory()
     }
     func open(_ image: CGImage, modelDirectory: URL, request: SubjectMaskRequest) throws {
         note("open")
@@ -321,7 +322,7 @@ extension SubjectMaskChecks {
         try saved(model)
     }
 
-    /// 模型没有装好、装好后又坏掉、设置里删掉模型。
+    /// 模型没有装好、装好后全零损坏、运行中外部被删、设置里删掉模型。
     private static func objectModelChecks(_ model: EditorModel) throws {
         let core = BrightObjectCore()
         core.failure = .modelMissing
@@ -334,23 +335,71 @@ extension SubjectMaskChecks {
         model.cancelObjectSelect()
         try check(!model.objectSelect.state.isOpen, "the tool goes on by itself after the download")
 
-        // 工具打开着，在设置里删掉模型：立刻取消并关闭会话。
+        func sha256(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        func makePackage(in root: URL, weights: Data, onDiskWeights: Data? = nil) throws -> (ObjectMaskModelPackage, URL) {
+            let manifest = Data("{}".utf8)
+            let manifestSha = sha256(manifest)
+            let desc = AIModelPackageDescriptor(
+                schemaVersion: 1, platform: "object-mask-coreml", url: "https://example.com/m.tar.gz", archiveName: "m.tar.gz",
+                archiveSha256: String(repeating: "a", count: 64), archiveBytes: 1024, manifestSha256: manifestSha,
+                unpackedBytes: UInt64(weights.count + manifest.count),
+                entries: [
+                    AIModelArchiveEntry(path: "encoder", kind: .directory, bytes: 0),
+                    AIModelArchiveEntry(path: "encoder/weight.bin", kind: .file, bytes: UInt64(weights.count), sha256: sha256(weights)),
+                    AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifest.count), sha256: manifestSha),
+                ]
+            )
+            let pkgDir = root.appendingPathComponent(manifestSha, isDirectory: true)
+            try FileManager.default.createDirectory(at: pkgDir.appendingPathComponent("encoder"), withIntermediateDirectories: true)
+            try (onDiskWeights ?? weights).write(to: pkgDir.appendingPathComponent("encoder/weight.bin"))
+            try manifest.write(to: pkgDir.appendingPathComponent("manifest.json"))
+            let store = AIModelPackageStore(storageRoot: root, descriptor: desc)
+            return (ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true })), pkgDir)
+        }
+
+        // 1. 磁盘权重全零损坏（大小合法）：打开工具时必须拦截并删掉坏包，且保持工具打开展示损坏提示与下载按钮。
+        let damagedRoot = FileManager.default.temporaryDirectory.appendingPathComponent("obj-dmg-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: damagedRoot) }
+        let (damagedPkg, damagedDir) = try makePackage(in: damagedRoot, weights: Data(repeating: 7, count: 4096), onDiskWeights: Data(count: 4096))
+        let damagedCore = BrightObjectCore()
+        damagedCore.directory = { try damagedPkg.directory() }
+        model.objectSelect = ObjectSelectTool(package: { damagedPkg }, core: { _ in damagedCore })
+        model.selectObject()
+        try wait("damaged package discarded") { !FileManager.default.fileExists(atPath: damagedDir.path) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        guard case .failed(.memberVerificationFailed, _, _) = model.objectSelect.modelState else {
+            throw NSError(domain: "expected damaged modelState, got \(model.objectSelect.modelState)", code: 1)
+        }
+        try check(model.objectSelect.state.isOpen && model.objectSelect.hint == .modelMissing,
+                  "damaged all-zero weights keep tool open in modelMissing with redownload prompt")
+        model.cancelObjectSelect()
+
+        // 2. 首次正常使用后，模型目录在应用外部被删：再次打开工具应保持打开并显示缺失下载提示，而非瞬间关闭。
+        let externalRoot = FileManager.default.temporaryDirectory.appendingPathComponent("obj-ext-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: externalRoot) }
+        let (externalPkg, externalDir) = try makePackage(in: externalRoot, weights: Data(repeating: 5, count: 4096))
+        let externalCore = BrightObjectCore()
+        externalCore.directory = { try externalPkg.directory() }
+        model.objectSelect = ObjectSelectTool(package: { externalPkg }, core: { _ in externalCore })
+        model.selectObject()
+        try wait("open with intact package") { model.objectSelect.hint == .draw }
+        model.leaveObjectSelect()
+        try FileManager.default.removeItem(at: externalDir)
+        model.selectObject()
+        try wait("external delete refreshes modelState") { !model.objectSelect.modelState.isInstalled }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        try check(model.objectSelect.state.isOpen && model.objectSelect.hint == .modelMissing,
+                  "externally deleted model keeps tool open in modelMissing for download")
+        model.cancelObjectSelect()
+
+        // 3. 工具打开着，在设置里主动删掉模型：立刻取消并关闭会话。
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("obj-del-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
-        let manifest = Data("{}".utf8)
-        let manifestSha = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
-        let desc = AIModelPackageDescriptor(
-            schemaVersion: 1, platform: "object-mask-coreml", url: "https://example.com/m.tar.gz", archiveName: "m.tar.gz",
-            archiveSha256: String(repeating: "a", count: 64), archiveBytes: 10, manifestSha256: manifestSha,
-            unpackedBytes: UInt64(manifest.count),
-            entries: [AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifest.count), sha256: manifestSha)]
-        )
-        let pkgDir = tempRoot.appendingPathComponent(manifestSha, isDirectory: true)
-        try FileManager.default.createDirectory(at: pkgDir, withIntermediateDirectories: true)
-        try manifest.write(to: pkgDir.appendingPathComponent("manifest.json"))
-        let store = AIModelPackageStore(storageRoot: tempRoot, descriptor: desc)
-        let pkg = ObjectMaskModelPackage(manager: AIModelPackageManager(store: store, isRuntimeSupported: { true }))
+        let (pkg, _) = try makePackage(in: tempRoot, weights: Data(repeating: 9, count: 1024))
         let delCore = BrightObjectCore()
+        delCore.directory = { try pkg.directory() }
         model.objectSelect = ObjectSelectTool(package: { pkg }, core: { _ in delCore })
         model.selectObject()
         try wait("open with installed package") { model.objectSelect.hint == .draw }

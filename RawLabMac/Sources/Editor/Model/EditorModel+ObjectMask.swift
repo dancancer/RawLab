@@ -199,9 +199,19 @@ extension EditorModel {
             let wasInstalled = self.objectSelect.modelState.isInstalled
             self.objectSelect.modelState = state
             guard wasInstalled != state.isInstalled else { return }
-            // 这时管理器自己的状态还没有换成新的。
-            DispatchQueue.main.async { [weak self] in
-                self?.changeObjectSelect { state.isInstalled ? $0.modelInstalled() : $0.leave() }
+            if state.isInstalled {
+                // 这时管理器自己的状态还没有换成新的。
+                DispatchQueue.main.async { [weak self] in
+                    self?.changeObjectSelect { $0.modelInstalled() }
+                }
+            } else if case .failed(.memberVerificationFailed, _, _) = state {
+                // 装好后权重损坏：由本次 open 的 .modelMissing 留在面板里提示重新下载，不关掉工具。
+                return
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.objectSelect.state.hint(slow: false) != .modelMissing else { return }
+                    self.changeObjectSelect { $0.leave() }
+                }
             }
         }
     }
