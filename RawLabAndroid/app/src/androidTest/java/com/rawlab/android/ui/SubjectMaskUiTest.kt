@@ -286,7 +286,7 @@ class SubjectMaskUiTest {
         remove.assertIsNotEnabled()
         compose.runOnIdle { busy = false }
         remove.performScrollTo().performClick()
-        compose.onNodeWithText("Dadurch werden etwa 96 MB frei.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Dadurch werden ca. 96 MB Speicherplatz frei.", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("settings.removeSubjectModels.confirm").performClick()
         compose.onNodeWithTag("settings.subjectModelsFailed").performScrollTo().assertIsDisplayed()
 
