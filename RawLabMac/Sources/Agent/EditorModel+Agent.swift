@@ -544,13 +544,12 @@ extension EditorModel: AgentWindowRpcHandler {
             customSkillMarkdown: customSkillMD
         )
 
-        var targetSettings = settings
-        var targetFilmID = selectedFilmID
+        agentController.appliedProposalID = nil
         let rawProposal = DarkroomAssistantProposal(
             prompt: prompt,
             proposedChanges: runResult.proposedChanges,
-            targetSettings: targetSettings,
-            targetFilmID: targetFilmID,
+            targetSettings: settings,
+            targetFilmID: selectedFilmID,
             steps: runResult.steps,
             finalScopes: runResult.finalScopes,
             convergenceTriggered: runResult.convergenceTriggered,
@@ -560,21 +559,12 @@ extension EditorModel: AgentWindowRpcHandler {
             previewJPEGBase64: runResult.previewJPEGBase64,
             baseMasks: baseMasks
         )
-        let initialChanges = resolveDarkroomProposal(rawProposal).changes
-        try AgentV25ParameterMapper.applyChanges(
-            initialChanges.mapValues(\.foundationObject),
-            to: &targetSettings,
-            filmID: &targetFilmID,
-            films: films,
-            mode: "diff",
-            units: "ui",
-            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
-        )
+        let resolved = resolveDarkroomProposal(rawProposal)
         var proposal = rawProposal
-        proposal.targetSettings = targetSettings
-        proposal.targetFilmID = targetFilmID
+        proposal.targetSettings = resolved.targetSettings
+        proposal.targetFilmID = resolved.targetFilmID
 
-        agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID, proposal: proposal)
+        agentController.setPreviewOverride(settings: resolved.targetSettings, filmID: resolved.targetFilmID, proposal: proposal)
         schedule(forceExact: true)
         return proposal
     }

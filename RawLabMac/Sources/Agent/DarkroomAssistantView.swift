@@ -379,7 +379,7 @@ struct DarkroomAssistantView: View {
                 }
             }
         }
-        if model.resolveDarkroomProposal(item).masksSkippedBecauseChanged {
+        if !model.isDarkroomProposalApplied(item), model.resolveDarkroomProposal(item).masksSkippedBecauseChanged {
             Text(L10n.text("照片蒙版已更改，应用时将跳过蒙版部分。"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -453,6 +453,7 @@ struct DarkroomAssistantView: View {
             .accessibilityIdentifier("agent.assistant.zeroWritePreviewToggle")
 
             HStack(spacing: 8) {
+                let applyDisabled = item.isEmpty || model.isDarkroomProposalApplied(item) || (item.requiresJumpConfirmation && !item.jumpConfirmed)
                 Button {
                     applyCurrentProposal(item)
                 } label: {
@@ -462,14 +463,14 @@ struct DarkroomAssistantView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(
-                            (item.isEmpty || (item.requiresJumpConfirmation && !item.jumpConfirmed))
+                            applyDisabled
                                 ? Color.yellow.opacity(0.4)
                                 : Color.yellow,
                             in: RoundedRectangle(cornerRadius: 6)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(item.isEmpty || (item.requiresJumpConfirmation && !item.jumpConfirmed))
+                .disabled(applyDisabled)
                 .accessibilityIdentifier("agent.assistant.applyButton")
 
                 Button {
@@ -608,6 +609,7 @@ struct DarkroomAssistantView: View {
         errorText = nil
         do {
             _ = try model.applyDarkroomProposal(item, confirmLargeJump: item.jumpConfirmed)
+            previewEnabled = false
             statusNotice = model.agentController.statusMessage ?? L10n.text("已应用调整并写入版本历史")
         } catch {
             errorText = AgentSecretRedactor.redact(error.localizedDescription)

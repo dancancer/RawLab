@@ -30,7 +30,7 @@ extension EditorModel {
 
     private var canAddSubjectMask: Bool {
         !settings.isHDREditing && geometryDraft == nil && pendingGeometryPresentation == nil
-            && !exporting && adjustmentSheet == nil && result != nil
+            && !exporting && adjustmentSheet == nil && result != nil && !isAgentTakeoverLocked
     }
 
     func selectSubject() {

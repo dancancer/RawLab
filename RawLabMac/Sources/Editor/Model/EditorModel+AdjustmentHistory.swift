@@ -207,6 +207,8 @@ extension EditorModel {
         if adjustmentOutcomes.contains(where: { [.failed, .blocked, .conflict].contains($0.status) }) {
             pendingAdjustmentHistory = request
             adjustmentSheetInCollection = false; adjustmentSheet = .history
+        } else if undo {
+            agentController.appliedProposalID = nil
         }
     }
 

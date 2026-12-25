@@ -18,6 +18,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private string? lastAssistantError;
     private string? lastAssistantNotice;
     private readonly List<DarkroomStepTrace> assistantTraces = [];
+    private readonly DarkroomProposalResolutionCache proposalResolutionCache = new();
 
     internal DarkroomAgentSettingsStore AgentSettingsStore => agentSettingsStore!;
     internal AgentSessionController AgentController => agentController!;
@@ -205,7 +206,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var isLockedByExternal = agentController.ActiveExternalSessionId != null;
         var proposalMasksSkipped = lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } activeProposal &&
             DarkroomAgentOrchestrator.ResolveProposal(
-                activeProposal, documentController.Settings, documentController.Lut, inspectorController.Films).SkippedMasks;
+                activeProposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).SkippedMasks;
         DarkroomAssistantHost.RefreshTexts();
         DarkroomAssistantHost.UpdateState(
             agentSettingsStore,
@@ -351,8 +352,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
             }
             if (result.Succeeded && result.ZeroWritePreview)
             {
+                proposalResolutionCache.Clear();
                 var resolved = DarkroomAgentOrchestrator.ResolveProposal(
-                    result, documentController.Settings, documentController.Lut, inspectorController.Films);
+                    result, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
                 agentController.SetAssistantZeroWritePreview(resolved.PreviewSettings, resolved.PreviewFilmId);
                 Schedule();
             }
@@ -401,7 +403,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
         {
             return DarkroomAgentOrchestrator.ResolveProposal(
-                proposal, documentController.Settings, documentController.Lut, inspectorController.Films).PreviewSettings;
+                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewSettings;
         }
         return agentController.AssistantPreviewSettings;
     }
@@ -412,7 +414,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         if (lastAssistantResult is { Succeeded: true, ZeroWritePreview: true } proposal)
         {
             return DarkroomAgentOrchestrator.ResolveProposal(
-                proposal, documentController.Settings, documentController.Lut, inspectorController.Films).PreviewFilmId;
+                proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache).PreviewFilmId;
         }
         return agentController.AssistantPreviewLut;
     }
@@ -426,7 +428,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         }
 
         var resolved = DarkroomAgentOrchestrator.ResolveProposal(
-            proposal, documentController.Settings, documentController.Lut, inspectorController.Films);
+            proposal, documentController.Settings, documentController.Lut, inspectorController.Films, proposalResolutionCache);
         if (resolved.DiffChanges.Count == 0)
         {
             agentController.ClearAssistantZeroWritePreview();
@@ -481,6 +483,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     internal void DiscardZeroWritePreview()
     {
+        proposalResolutionCache.Clear();
         agentController?.ClearAssistantZeroWritePreview();
         lastAssistantResult = null;
         assistantTraces.Clear();
