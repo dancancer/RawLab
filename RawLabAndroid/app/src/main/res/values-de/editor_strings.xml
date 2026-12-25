@@ -601,6 +601,26 @@
     <string name="mask_raster_feather">"Kantenweichheit"</string>
     <string name="mask_rename">"Umbenennen"</string>
     <string name="mask_rotation">"Drehung"</string>
+    <string name="object_done">"Fertig"</string>
+    <string name="object_download_model">"Modelle laden"</string>
+    <string name="object_failed">"Das Objekt konnte nicht ausgewählt werden. Versuchen Sie es erneut."</string>
+    <string name="object_hint_correct">"Tippen Sie auf fehlende Bereiche, um sie hinzuzufügen, oder auf überflüssige, um sie zu entfernen."</string>
+    <string name="object_hint_draw">"Ziehen Sie einen Rahmen eng um das ganze Objekt. Oder tippen Sie auf das Objekt."</string>
+    <string name="object_hint_finding">"Objekt wird erkannt …"</string>
+    <string name="object_hint_preparing">"Foto wird vorbereitet … Sie können schon einen Rahmen ziehen."</string>
+    <string name="object_hint_refining">"Kanten werden verfeinert …"</string>
+    <string name="object_hint_still_wrong">"Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und tippen Sie auf das Objekt."</string>
+    <string name="object_layer_name">"Objekt"</string>
+    <string name="object_model_remove_confirm">"Dadurch werden ca. %1$d MB Speicherplatz frei. Du kannst sie jederzeit erneut laden."</string>
+    <string name="object_model_title">"Modell für „Objekt auswählen“"</string>
+    <string name="object_notice_edges_not_refined">"Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern."</string>
+    <string name="object_notice_nothing_found">"Hier ist kein klares Objekt zu erkennen. Tippen Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum."</string>
+    <string name="object_notice_photo_changed">"Die Fotoeinstellungen haben sich geändert. Wählen Sie das Objekt erneut aus."</string>
+    <string name="object_notice_too_many_points">"Mehr Punkte sind nicht möglich. Wählen Sie „Fertig“ und bessern Sie den Rest mit dem Pinsel nach."</string>
+    <string name="object_select">"Objekt auswählen"</string>
+    <string name="object_step_back">"Schritt zurück"</string>
+    <string name="object_too_complex">"Der Umriss des Objekts ist zu komplex, die Maske überschreitet die maximale Größe."</string>
+    <string name="object_unsupported">"„Objekt auswählen“ wird auf diesem Gerät nicht unterstützt."</string>
     <string name="open_failed_photo_kept">"Das neue Foto wurde nicht geöffnet. %1$s wird weiterhin angezeigt."</string>
     <string name="output_destination">"Speicherort"</string>
     <string name="overlay_gray_50" formatted="false">"50 % Neutralgrau"</string>
