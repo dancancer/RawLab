@@ -5,9 +5,11 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.os.Debug
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.engine.DisplayLensMetadata
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.photo.PhotoInfoReader
 import com.rawlab.android.photo.PhotoStorage
@@ -97,6 +99,24 @@ class HeifInstrumentedTest {
             assertEquals(name, 8, lens.sourceOrientation)
             val info = PhotoInfoReader.read(input)
             assertEquals(name, "2026:01:02 03:04:05", info.captureTime)
+        }
+    }
+
+    @Test fun exportKeepsPixelsAndCaptureData() = withDirectory { root ->
+        val input = asset(root, CAMERA)
+        NativeProcessor(NativeProcessor.CPU).use { processor ->
+            for (format in listOf(ExportFormat.JPEG, ExportFormat.TIFF)) {
+                val output = File(root, "export.${format.extension}")
+                processor.export(input, null, EditSettings(), output, format, inputKind = PhotoInputKind.RASTER)
+                val exif = ExifInterface(output)
+                assertEquals("$format", "RawLab" to "Chart",
+                    exif.getAttribute(ExifInterface.TAG_MAKE) to exif.getAttribute(ExifInterface.TAG_MODEL))
+                assertEquals("$format", 1, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1))
+                RasterImageDecoder.decode(output).use { exported ->
+                    assertEquals("$format", 96 to 128, exported.width to exported.height)
+                    if (format == ExportFormat.JPEG) assertChart { x, y -> rgb(exported.bitmap.getPixel(x, y)) }
+                }
+            }
         }
     }
 
